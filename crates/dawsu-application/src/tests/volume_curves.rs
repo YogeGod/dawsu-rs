@@ -37,7 +37,7 @@ fn poll_until(app: &mut Application, what: &str, mut done: impl FnMut(&mut Appli
 
 fn open_map(app: &mut Application, path: &Path) {
     app.open_now(OpenSource::Map(path.to_path_buf()));
-    poll_until(app, "the open", |a| !a.busy);
+    poll_until(app, "the open", |a| !a.jobs.busy);
     app.poll(); // the overview follows the open document on the next poll
 }
 

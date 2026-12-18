@@ -111,18 +111,18 @@ impl MediaPreviewState {
 impl Application {
     /// Requests preview outline (and optional playback) for an already-loaded mapset lane.
     pub fn request_media_preview_lane(&mut self, key: String, label: String, lane_row: usize, metadata: Option<AudioFileMetadata>, auto_play: bool) {
-        self.media_preview.cancel_pending_job();
-        self.media_preview.active_key = Some(key);
-        self.media_preview.label = label;
-        self.media_preview.error = None;
+        self.playback.media_preview.cancel_pending_job();
+        self.playback.media_preview.active_key = Some(key);
+        self.playback.media_preview.label = label;
+        self.playback.media_preview.error = None;
 
         let clip = self.document().and_then(|d| d.composer.lanes.get(lane_row)).and_then(|lane| self.listen_clip_for_lane(lane)).cloned();
 
         let Some(clip) = clip else {
-            self.media_preview.outline = None;
-            self.media_preview.wave = None;
-            self.media_preview.metadata = metadata;
-            self.media_preview.active_clip = None;
+            self.playback.media_preview.outline = None;
+            self.playback.media_preview.wave = None;
+            self.playback.media_preview.metadata = metadata;
+            self.playback.media_preview.active_clip = None;
             self.stop_media_preview();
             self.bump_view_revision();
             return;
@@ -130,16 +130,16 @@ impl Application {
 
         let ms = clip.duration_ms();
         let peaks = clip.peaks(PREVIEW_BARS);
-        self.media_preview.outline = Some(SampleOutline { ms, peaks });
-        self.media_preview.wave = Some(Arc::new(preview_wave(&clip)));
-        self.media_preview.metadata = Some(metadata.unwrap_or(AudioFileMetadata {
+        self.playback.media_preview.outline = Some(SampleOutline { ms, peaks });
+        self.playback.media_preview.wave = Some(Arc::new(preview_wave(&clip)));
+        self.playback.media_preview.metadata = Some(metadata.unwrap_or(AudioFileMetadata {
             duration_ms: ms,
             sample_rate: clip.sample_rate,
             channels: u16::try_from(clip.channels).unwrap_or(u16::MAX),
             bit_depth: None,
             codec: AudioCodec::Wav,
         }));
-        self.media_preview.active_clip = Some(clip.clone());
+        self.playback.media_preview.active_clip = Some(clip.clone());
 
         if auto_play && ms > 0.0 {
             self.start_media_preview_clip(clip);
@@ -151,16 +151,16 @@ impl Application {
 
     /// Requests non-blocking background preview decode (and optional playback) for an audio file.
     pub fn request_media_preview_file(&mut self, key: String, label: String, path: PathBuf, metadata: Option<AudioFileMetadata>, auto_play: bool) {
-        self.media_preview.cancel_pending_job();
-        let gen_id = self.media_preview.generation;
-        self.media_preview.active_key = Some(key);
-        self.media_preview.label = label;
-        self.media_preview.metadata = metadata;
-        self.media_preview.error = None;
+        self.playback.media_preview.cancel_pending_job();
+        let gen_id = self.playback.media_preview.generation;
+        self.playback.media_preview.active_key = Some(key);
+        self.playback.media_preview.label = label;
+        self.playback.media_preview.metadata = metadata;
+        self.playback.media_preview.error = None;
 
         // Reuse the single cached clip if the file is unchanged on disk.
         let stamp = sample_watch::file_stamp(&path);
-        if let (Some(live_stamp), Some(cached)) = (stamp, &self.media_preview.cached_file_clip)
+        if let (Some(live_stamp), Some(cached)) = (stamp, &self.playback.media_preview.cached_file_clip)
             && cached.path == path
             && cached.stamp == live_stamp
         {
@@ -168,10 +168,10 @@ impl Application {
             let resolved_meta = metadata.unwrap_or(cached.metadata);
             let ms = resolved_meta.duration_ms.max(clip.duration_ms());
             let peaks = clip.peaks(PREVIEW_BARS);
-            self.media_preview.outline = Some(SampleOutline { ms, peaks });
-            self.media_preview.wave = Some(Arc::new(preview_wave(&clip)));
-            self.media_preview.metadata = Some(resolved_meta);
-            self.media_preview.active_clip = Some(Arc::clone(&clip));
+            self.playback.media_preview.outline = Some(SampleOutline { ms, peaks });
+            self.playback.media_preview.wave = Some(Arc::new(preview_wave(&clip)));
+            self.playback.media_preview.metadata = Some(resolved_meta);
+            self.playback.media_preview.active_clip = Some(Arc::clone(&clip));
             if auto_play && clip.duration_ms() > 0.0 {
                 self.start_media_preview_clip(clip);
             } else {
@@ -182,9 +182,9 @@ impl Application {
         }
 
         self.stop_media_preview();
-        self.media_preview.outline = None;
-        self.media_preview.wave = None;
-        self.media_preview.active_clip = None;
+        self.playback.media_preview.outline = None;
+        self.playback.media_preview.wave = None;
+        self.playback.media_preview.active_clip = None;
 
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = Arc::clone(&cancel);
@@ -195,10 +195,10 @@ impl Application {
         });
         match spawn_result {
             Ok(_) => {
-                self.media_preview.job = Some(PreviewJob { auto_play, cancel, rx });
+                self.playback.media_preview.job = Some(PreviewJob { auto_play, cancel, rx });
             }
             Err(err) => {
-                self.media_preview.error = Some(format!("Preview worker unavailable: {err}"));
+                self.playback.media_preview.error = Some(format!("Preview worker unavailable: {err}"));
             }
         }
         self.bump_view_revision();
@@ -210,7 +210,7 @@ impl Application {
             self.stop_media_preview();
             return;
         }
-        if let Some(clip) = self.media_preview.active_clip.clone()
+        if let Some(clip) = self.playback.media_preview.active_clip.clone()
             && clip.duration_ms() > 0.0
         {
             self.start_media_preview_clip(clip);
@@ -219,7 +219,7 @@ impl Application {
 
     /// Starts (or restarts) playback of the currently loaded preview clip.
     pub fn play_media_preview(&mut self) {
-        if let Some(clip) = self.media_preview.active_clip.clone()
+        if let Some(clip) = self.playback.media_preview.active_clip.clone()
             && clip.duration_ms() > 0.0
         {
             self.start_media_preview_clip(clip);
@@ -227,23 +227,23 @@ impl Application {
     }
 
     fn start_media_preview_clip(&mut self, clip: Arc<AudioClip>) {
-        self.listen_owner = ListenOwner::MediaPreview;
+        self.playback.listen_owner = ListenOwner::MediaPreview;
         let dur_ms = clip.duration_ms().max(0.0);
-        if let Some(audio) = &self.audio {
-            self.media_preview.headless_playback = None;
+        if let Some(audio) = &self.playback.audio {
+            self.playback.media_preview.headless_playback = None;
             audio.listen(Some(clip));
         } else {
-            self.media_preview.headless_playback = Some((Instant::now(), dur_ms));
+            self.playback.media_preview.headless_playback = Some((Instant::now(), dur_ms));
         }
         self.bump_view_revision();
     }
 
     /// Stops Media Preview playback if Media Preview owns the active Listen slot.
     pub fn stop_media_preview(&mut self) {
-        self.media_preview.headless_playback = None;
-        if self.listen_owner == ListenOwner::MediaPreview {
-            self.listen_owner = ListenOwner::None;
-            if let Some(audio) = &self.audio {
+        self.playback.media_preview.headless_playback = None;
+        if self.playback.listen_owner == ListenOwner::MediaPreview {
+            self.playback.listen_owner = ListenOwner::None;
+            if let Some(audio) = &self.playback.audio {
                 audio.listen(None);
             }
             self.bump_view_revision();
@@ -252,22 +252,22 @@ impl Application {
 
     /// Cancels any in-flight preview decode and stops active Media Preview playback.
     pub fn cancel_media_preview(&mut self) {
-        self.media_preview.cancel_pending_job();
+        self.playback.media_preview.cancel_pending_job();
         self.stop_media_preview();
     }
 
     /// Polls in-flight preview decode and reconciles finished preview playback.
     pub(crate) fn poll_media_preview(&mut self) {
-        let received = match self.media_preview.job.as_ref() {
+        let received = match self.playback.media_preview.job.as_ref() {
             Some(job) => match job.rx.try_recv() {
                 Ok(outcome) => {
                     let auto_play = job.auto_play;
-                    self.media_preview.job = None;
+                    self.playback.media_preview.job = None;
                     Some((outcome, auto_play))
                 }
                 Err(mpsc::TryRecvError::Empty) => None,
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    self.media_preview.job = None;
+                    self.playback.media_preview.job = None;
                     None
                 }
             },
@@ -275,16 +275,16 @@ impl Application {
         };
 
         if let Some((outcome, auto_play)) = received {
-            let current_gen = self.media_preview.generation;
+            let current_gen = self.playback.media_preview.generation;
             match outcome {
                 PreviewDecodeOutcome::Ready { generation, path, stamp, clip, outline, wave, metadata } if generation == current_gen => {
-                    self.media_preview.outline = Some(outline);
-                    self.media_preview.wave = Some(wave);
-                    self.media_preview.metadata = Some(metadata);
-                    self.media_preview.error = None;
-                    self.media_preview.active_clip = Some(Arc::clone(&clip));
+                    self.playback.media_preview.outline = Some(outline);
+                    self.playback.media_preview.wave = Some(wave);
+                    self.playback.media_preview.metadata = Some(metadata);
+                    self.playback.media_preview.error = None;
+                    self.playback.media_preview.active_clip = Some(Arc::clone(&clip));
                     if let Some(stamp) = stamp {
-                        self.media_preview.cached_file_clip = Some(CachedPreviewClip { path, stamp, clip: Arc::clone(&clip), metadata });
+                        self.playback.media_preview.cached_file_clip = Some(CachedPreviewClip { path, stamp, clip: Arc::clone(&clip), metadata });
                     }
                     if auto_play && clip.duration_ms() > 0.0 {
                         self.start_media_preview_clip(clip);
@@ -292,40 +292,40 @@ impl Application {
                     self.bump_view_revision();
                 }
                 PreviewDecodeOutcome::Silent { generation, outline, metadata } if generation == current_gen => {
-                    self.media_preview.outline = Some(outline);
-                    self.media_preview.wave = None;
-                    self.media_preview.metadata = Some(metadata);
-                    self.media_preview.active_clip = None;
-                    self.media_preview.error = None;
+                    self.playback.media_preview.outline = Some(outline);
+                    self.playback.media_preview.wave = None;
+                    self.playback.media_preview.metadata = Some(metadata);
+                    self.playback.media_preview.active_clip = None;
+                    self.playback.media_preview.error = None;
                     self.bump_view_revision();
                 }
                 PreviewDecodeOutcome::Error { generation, message } if generation == current_gen => {
-                    self.media_preview.outline = None;
-                    self.media_preview.wave = None;
-                    self.media_preview.active_clip = None;
-                    self.media_preview.error = Some(message);
+                    self.playback.media_preview.outline = None;
+                    self.playback.media_preview.wave = None;
+                    self.playback.media_preview.active_clip = None;
+                    self.playback.media_preview.error = Some(message);
                     self.bump_view_revision();
                 }
                 _ => {}
             }
         }
 
-        if self.listen_owner == ListenOwner::MediaPreview && self.media_preview_playback().is_none() {
-            self.listen_owner = ListenOwner::None;
-            self.media_preview.headless_playback = None;
+        if self.playback.listen_owner == ListenOwner::MediaPreview && self.media_preview_playback().is_none() {
+            self.playback.listen_owner = ListenOwner::None;
+            self.playback.media_preview.headless_playback = None;
             self.bump_view_revision();
         }
     }
 
     /// Returns `(position_ms, duration_ms)` while Media Preview is actively playing.
     pub fn media_preview_playback(&self) -> Option<(f64, f64)> {
-        if self.listen_owner != ListenOwner::MediaPreview {
+        if self.playback.listen_owner != ListenOwner::MediaPreview {
             return None;
         }
-        if let Some(audio) = &self.audio {
+        if let Some(audio) = &self.playback.audio {
             return audio.listen_progress();
         }
-        let (started, dur_ms) = self.media_preview.headless_playback?;
+        let (started, dur_ms) = self.playback.media_preview.headless_playback?;
         if dur_ms <= 0.0 {
             return None;
         }
@@ -335,32 +335,39 @@ impl Application {
 
     /// Current snapshot of the Media Previewer for UI rendering.
     pub fn media_preview_snapshot(&self) -> Option<MediaPreviewSnapshot> {
-        let key = self.media_preview.active_key.clone()?;
+        let key = self.playback.media_preview.active_key.clone()?;
         let playback = self.media_preview_playback();
         let (playing, position_ms, duration_ms) = match playback {
             Some((pos, dur)) => (true, pos, dur),
             None => {
-                let dur = self.media_preview.outline.as_ref().map(|o| o.ms).or_else(|| self.media_preview.metadata.map(|m| m.duration_ms)).unwrap_or(0.0);
+                let dur = self
+                    .playback
+                    .media_preview
+                    .outline
+                    .as_ref()
+                    .map(|o| o.ms)
+                    .or_else(|| self.playback.media_preview.metadata.map(|m| m.duration_ms))
+                    .unwrap_or(0.0);
                 (false, 0.0, dur)
             }
         };
         Some(MediaPreviewSnapshot {
             key,
-            label: self.media_preview.label.clone(),
-            outline: self.media_preview.outline.clone(),
-            wave: self.media_preview.wave.clone(),
-            metadata: self.media_preview.metadata,
-            loading: self.media_preview.job.is_some(),
+            label: self.playback.media_preview.label.clone(),
+            outline: self.playback.media_preview.outline.clone(),
+            wave: self.playback.media_preview.wave.clone(),
+            metadata: self.playback.media_preview.metadata,
+            loading: self.playback.media_preview.job.is_some(),
             playing,
             position_ms,
             duration_ms,
-            error: self.media_preview.error.clone(),
+            error: self.playback.media_preview.error.clone(),
         })
     }
 
     pub(crate) fn media_preview_has_active_work(&self) -> bool {
-        self.media_preview.has_active_work(self.listen_owner)
-            || (self.listen_owner == ListenOwner::MediaPreview && self.audio.as_ref().is_some_and(dawsu_audio::AudioEngine::is_listening))
+        self.playback.media_preview.has_active_work(self.playback.listen_owner)
+            || (self.playback.listen_owner == ListenOwner::MediaPreview && self.playback.audio.as_ref().is_some_and(dawsu_audio::AudioEngine::is_listening))
     }
 }
 

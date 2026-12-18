@@ -18,7 +18,7 @@ fn set_problems(app: &mut Application, _map: &Path, times: &[f64]) {
 
 fn f8(app: &mut Application, mods: Mods) {
     app.key(KeyChord::new(Key::F8, mods));
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 }
 
 #[test]

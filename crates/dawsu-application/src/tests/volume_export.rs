@@ -121,8 +121,8 @@ impl Rig {
         let mut app = Application::headless();
         // Shared Base, curves, backups and receipts stay in the scratch folder.
         let data = scratch.path("data");
-        app.data_root = data.clone();
-        app.project_root = Some(data.join("projects"));
+        app.shell.data_root = data.clone();
+        app.doc_session.project_root = Some(data.join("projects"));
         open(&mut app, source.canonicalize().unwrap());
         Rig { scratch, folder, targets, app }
     }
@@ -195,12 +195,12 @@ impl Rig {
         let backups = self.scratch.path("backups");
         self.app.run_export_in(id, backups).unwrap();
         let deadline = Instant::now() + Duration::from_secs(60);
-        while self.app.busy {
+        while self.app.jobs.busy {
             self.app.poll();
             assert!(Instant::now() < deadline, "export did not finish");
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(self.app.error.is_none(), "{:?}", self.app.error);
+        assert!(self.app.shell.error.is_none(), "{:?}", self.app.shell.error);
         assert_eq!(self.app.export_status().write_error, None);
         details
     }

@@ -102,8 +102,9 @@ impl Application {
     /// Best in-memory estimate of the mapset's longest difficulty length in milliseconds
     /// (zero disk I/O — safe to call on the 60 Hz UI thread).
     pub fn longest_difficulty_ms(&self) -> f64 {
-        let open_last_ms = self.document.as_ref().map(|d| d.composer.hitsounds().moments().iter().map(|m| m.time().ms()).fold(0.0f64, f64::max)).unwrap_or(0.0);
-        let song_ms = self.song.as_ref().map(|s| s.duration_ms()).unwrap_or(0.0);
+        let open_last_ms =
+            self.doc_session.document.as_ref().map(|d| d.composer.hitsounds().moments().iter().map(|m| m.time().ms()).fold(0.0f64, f64::max)).unwrap_or(0.0);
+        let song_ms = self.playback.song.as_ref().map(|s| s.duration_ms()).unwrap_or(0.0);
         open_last_ms.max(song_ms).max(0.0)
     }
 

@@ -489,7 +489,7 @@ impl KeysoundVstRackHandle {
 impl Application {
     /// Attaches a loaded Keysounds VST3 instance's shared-memory audio channel to the live rack.
     pub(crate) fn attach_keysound_vst3_slot(&mut self, track_id: u64, instance_id: &str) {
-        let Ok(Some(shm)) = self.vst3.take_shm(instance_id) else {
+        let Ok(Some(shm)) = self.plugins.vst3.take_shm(instance_id) else {
             return;
         };
         self.attach_keysound_vst_processor(track_id, Box::new(shm));
@@ -498,11 +498,11 @@ impl Application {
     /// Attaches an arbitrary `DrumBlockProcessor` (real `ShmChannel` or mock in tests) for `track_id`.
     pub(crate) fn attach_keysound_vst_processor(&mut self, track_id: u64, processor: Box<dyn DrumBlockProcessor>) {
         self.ensure_keysounds_live_source_attached();
-        let channel = self.keysounds.document.tracks.iter().find(|t| t.id == track_id).map_or(0, |t| t.channel);
-        let audible = crate::keysound_ops::is_track_audible(&self.keysounds.document, track_id);
-        self.keysound_vst.attach_track_processor(track_id, channel, audible, processor);
+        let channel = self.keysound.keysounds.document.tracks.iter().find(|t| t.id == track_id).map_or(0, |t| t.channel);
+        let audible = crate::keysound_ops::is_track_audible(&self.keysound.keysounds.document, track_id);
+        self.keysound.keysound_vst.attach_track_processor(track_id, channel, audible, processor);
         self.sync_keysound_vst_schedules();
-        if self.keysounds_playback {
+        if self.keysound.keysounds_playback {
             self.sync_audio();
         }
     }
@@ -510,76 +510,76 @@ impl Application {
     /// Detaches one track's live VST3 slot and waits briefly for off-thread retirement before the
     /// caller unloads its sidecar process.
     pub(crate) fn detach_keysound_vst_track(&mut self, track_id: u64) {
-        let existed = self.keysound_vst.tracks.remove(&track_id).is_some();
-        self.keysound_vst.headless_slots.remove(&track_id);
+        let existed = self.keysound.keysound_vst.tracks.remove(&track_id).is_some();
+        self.keysound.keysound_vst.headless_slots.remove(&track_id);
         if !existed {
             return;
         }
-        self.keysound_vst.drain_retired();
-        if self.keysound_vst.attached
-            && let Some(tx_lock) = &self.keysound_vst.cmd_tx
+        self.keysound.keysound_vst.drain_retired();
+        if self.keysound.keysound_vst.attached
+            && let Some(tx_lock) = &self.keysound.keysound_vst.cmd_tx
         {
             let pushed = {
                 let mut tx = tx_lock.lock().unwrap_or_else(|e| e.into_inner());
                 tx.try_push(KeysoundRackCmd::RemoveTrack(track_id)).is_ok()
             };
-            if pushed && self.audio.is_some() {
+            if pushed && self.playback.audio.is_some() {
                 let deadline = Instant::now() + Duration::from_millis(40);
-                while self.keysound_vst.drain_retired() == 0 && Instant::now() < deadline {
+                while self.keysound.keysound_vst.drain_retired() == 0 && Instant::now() < deadline {
                     std::thread::sleep(Duration::from_millis(1));
                 }
             }
         }
-        self.keysound_vst.drain_retired();
+        self.keysound.keysound_vst.drain_retired();
     }
 
     /// Detaches all live Keysounds VST3 tracks before unloading sidecars on map/project reset.
     pub(crate) fn detach_all_keysound_vst_tracks(&mut self) {
-        let count = self.keysound_vst.tracks.len();
-        self.keysound_vst.tracks.clear();
-        self.keysound_vst.headless_slots.clear();
+        let count = self.keysound.keysound_vst.tracks.len();
+        self.keysound.keysound_vst.tracks.clear();
+        self.keysound.keysound_vst.headless_slots.clear();
         if count == 0 {
             return;
         }
-        self.keysound_vst.drain_retired();
-        if self.keysound_vst.attached
-            && let Some(tx_lock) = &self.keysound_vst.cmd_tx
+        self.keysound.keysound_vst.drain_retired();
+        if self.keysound.keysound_vst.attached
+            && let Some(tx_lock) = &self.keysound.keysound_vst.cmd_tx
         {
             let pushed = {
                 let mut tx = tx_lock.lock().unwrap_or_else(|e| e.into_inner());
                 tx.try_push(KeysoundRackCmd::ClearAll).is_ok()
             };
-            if pushed && self.audio.is_some() {
+            if pushed && self.playback.audio.is_some() {
                 let deadline = Instant::now() + Duration::from_millis(40);
                 let mut retired = 0;
                 while retired < count && Instant::now() < deadline {
-                    retired += self.keysound_vst.drain_retired();
+                    retired += self.keysound.keysound_vst.drain_retired();
                     if retired < count {
                         std::thread::sleep(Duration::from_millis(1));
                     }
                 }
             }
         }
-        self.keysound_vst.drain_retired();
+        self.keysound.keysound_vst.drain_retired();
     }
 
     /// Re-attaches any reclaimed live Keysounds VST3 slots after `configure_audio_output` opens
     /// a fresh `AudioEngine` (preserving live SHM channels without restarting sidecars).
     pub(crate) fn reattach_keysound_vst_rack_for_new_audio(&mut self) {
-        self.keysound_vst.attached = false;
-        self.keysound_vst.cmd_tx = None;
-        self.keysound_vst.retire_rx = None;
-        self.keysound_live.attached = false;
+        self.keysound.keysound_vst.attached = false;
+        self.keysound.keysound_vst.cmd_tx = None;
+        self.keysound.keysound_vst.retire_rx = None;
+        self.keysound.keysound_live.attached = false;
         let mut slots: Vec<Box<KeysoundVstTrackSlot>> = Vec::new();
-        if let Ok(mut bin) = self.keysound_vst.reclaim.lock() {
+        if let Ok(mut bin) = self.keysound.keysound_vst.reclaim.lock() {
             slots.extend(bin.drain(..));
         }
-        slots.extend(std::mem::take(&mut self.keysound_vst.headless_slots).into_values());
+        slots.extend(std::mem::take(&mut self.keysound.keysound_vst.headless_slots).into_values());
         // Keep only slots whose tracks are still registered.
-        for slot in slots.into_iter().filter(|s| self.keysound_vst.tracks.contains_key(&s.track_id)) {
-            self.keysound_vst.headless_slots.insert(slot.track_id, slot);
+        for slot in slots.into_iter().filter(|s| self.keysound.keysound_vst.tracks.contains_key(&s.track_id)) {
+            self.keysound.keysound_vst.headless_slots.insert(slot.track_id, slot);
         }
-        if self.audio.is_some() && (!self.keysound_vst.headless_slots.is_empty() || !self.keysound_vst.tracks.is_empty()) {
+        if self.playback.audio.is_some() && (!self.keysound.keysound_vst.headless_slots.is_empty() || !self.keysound.keysound_vst.tracks.is_empty()) {
             self.ensure_keysounds_live_source_attached();
             self.sync_keysound_vst_schedules();
         }
@@ -589,13 +589,13 @@ impl Application {
     /// for all live Keysounds VST3 tracks.
     pub(crate) fn sync_keysound_vst_schedules(&self) {
         let (_, include_keysounds) = crate::keysound_ops::transport_cue_visibility(self);
-        self.keysound_vst.playback_active.store(include_keysounds, Ordering::Relaxed);
-        for (&track_id, ctrl) in &self.keysound_vst.tracks {
-            let Some(track) = self.keysounds.document.tracks.iter().find(|t| t.id == track_id) else {
+        self.keysound.keysound_vst.playback_active.store(include_keysounds, Ordering::Relaxed);
+        for (&track_id, ctrl) in &self.keysound.keysound_vst.tracks {
+            let Some(track) = self.keysound.keysounds.document.tracks.iter().find(|t| t.id == track_id) else {
                 ctrl.audible.store(false, Ordering::Relaxed);
                 continue;
             };
-            let audible = crate::keysound_ops::is_track_audible(&self.keysounds.document, track_id);
+            let audible = crate::keysound_ops::is_track_audible(&self.keysound.keysounds.document, track_id);
             ctrl.audible.store(audible, Ordering::Relaxed);
             ctrl.channel.store(track.channel & 0x0F, Ordering::Relaxed);
             let sounding_ends = track.sounding_ends_ms();
@@ -620,7 +620,7 @@ impl Application {
     /// Sends an instant lock-free live preview note to a track's attached VST3 instrument.
     /// Returns `true` when handled by a live slot (caller should skip standalone sidecar spawn).
     pub(crate) fn preview_keysound_vst_note(&self, track_id: u64, pitch: u8, velocity: u8, duration_ms: f64) -> bool {
-        let Some(ctrl) = self.keysound_vst.tracks.get(&track_id) else {
+        let Some(ctrl) = self.keysound.keysound_vst.tracks.get(&track_id) else {
             return false;
         };
         if !ctrl.audible.load(Ordering::Relaxed) {
@@ -634,7 +634,7 @@ impl Application {
 
     /// Sends an indefinite sustained `NoteOn` to a track's live VST3 slot until `live_keysound_vst_note_off`.
     pub(crate) fn live_keysound_vst_note_on(&self, track_id: u64, pitch: u8, velocity: u8) -> bool {
-        let Some(ctrl) = self.keysound_vst.tracks.get(&track_id) else {
+        let Some(ctrl) = self.keysound.keysound_vst.tracks.get(&track_id) else {
             return false;
         };
         if !ctrl.audible.load(Ordering::Relaxed) {
@@ -647,7 +647,7 @@ impl Application {
 
     /// Sends an explicit `NoteOff` to a track's live VST3 slot.
     pub(crate) fn live_keysound_vst_note_off(&self, track_id: u64, pitch: u8) -> bool {
-        let Some(ctrl) = self.keysound_vst.tracks.get(&track_id) else {
+        let Some(ctrl) = self.keysound.keysound_vst.tracks.get(&track_id) else {
             return false;
         };
         let mut tx = ctrl.preview_tx.lock().unwrap_or_else(|e| e.into_inner());
@@ -657,7 +657,7 @@ impl Application {
 
     /// Flushes all held live notes on every live VST3 Keysounds track.
     pub(crate) fn live_keysound_vst_all_notes_off(&self) {
-        for ctrl in self.keysound_vst.tracks.values() {
+        for ctrl in self.keysound.keysound_vst.tracks.values() {
             let mut tx = ctrl.preview_tx.lock().unwrap_or_else(|e| e.into_inner());
             let _ = tx.try_push(LivePreviewCmd::AllNotesOff);
         }
@@ -813,13 +813,13 @@ mod tests {
 
         app.keysounds_action(&json!({ "kind": "add_note", "trackId": t1, "startMs": 1000.0, "endMs": 1200.0, "pitch": 60, "velocity": 100 })).unwrap();
         app.keysounds_action(&json!({ "kind": "add_note", "trackId": t2, "startMs": 1500.0, "endMs": 1700.0, "pitch": 64, "velocity": 100 })).unwrap();
-        app.keysounds.document.tracks[0].sustain_spans.push(dawsu_keysounding::model::SustainSpan { start_ms: 900.0, end_ms: 1800.0 });
+        app.keysound.keysounds.document.tracks[0].sustain_spans.push(dawsu_keysounding::model::SustainSpan { start_ms: 900.0, end_ms: 1800.0 });
 
         let proc = RecordingProcessor::default();
         app.attach_keysound_vst_processor(t1, Box::new(proc));
 
         // Live VST3 track receives sustain-extended MIDI cue.
-        let scheduled = app.keysound_vst.scheduled_cues_for(t1);
+        let scheduled = app.keysound.keysound_vst.scheduled_cues_for(t1);
         assert_eq!(scheduled.len(), 1);
         assert_eq!(scheduled[0].start_ms, 1000.0);
         assert_eq!(scheduled[0].end_ms, 1800.0);
@@ -836,6 +836,6 @@ mod tests {
 
         // Detach removes live track so synth scheduler picks it up again.
         app.detach_keysound_vst_track(t1);
-        assert!(!app.keysound_vst.has_live_track(t1));
+        assert!(!app.keysound.keysound_vst.has_live_track(t1));
     }
 }

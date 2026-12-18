@@ -127,7 +127,7 @@ impl DrumView {
                 if sources.is_empty() && skipped.is_empty() {
                     return Err("Assign drum rows to lanes before saving a sample preset.".into());
                 }
-                let defaults = app.preferences.default_samples.clone();
+                let defaults = app.shell.preferences.default_samples.clone();
                 app.request_preset_write(move |root| crate::drum_sample_presets::save_kit_as_preset(root, &defaults, &name, sources, skipped))?;
             }
             PresetAction::Delete { id } => {
@@ -452,8 +452,8 @@ mod tests {
         fs::write(&path, format!("{HEAD}{objects}")).unwrap();
         let mut app = Application::headless_with_projects(data_root(name));
         app.request_open(path);
-        wait(&mut app, |a| !a.busy);
-        assert!(app.error.is_none(), "{:?}", app.error);
+        wait(&mut app, |a| !a.jobs.busy);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         let map = app.document().unwrap().path.clone();
         let folder = map.parent().unwrap().to_path_buf();
         let mut drums = DrumView::for_editor();
@@ -537,15 +537,15 @@ mod tests {
         let id = f.save(vec![audio("Skin|drum-hitnormal", kick_bytes.clone()), audio("Skin|normal-hitclap", clap_bytes.clone())]);
         // The active lane is a third lane, the clap's normal.
         let third = f.lane_row(&normal());
-        f.app.active_lane = third;
+        f.app.editor_view.active_lane = third;
         let before_files = f.files();
         let before_hits = (f.hits_at(0), f.hits_at(1));
         let steps = f.app.document().unwrap().composer.history.position();
 
         let status = f.apply(&id).unwrap();
         assert_eq!(status, "Applied 2 of 2 samples.");
-        assert_eq!(f.app.status, status);
-        assert_eq!(f.app.active_lane, third, "the active lane stays");
+        assert_eq!(f.app.shell.status, status);
+        assert_eq!(f.app.editor_view.active_lane, third, "the active lane stays");
         let new_kick = f.hits_at(0)[0].clone();
         assert_ne!(new_kick, kick());
         assert_eq!(f.pending_sha(&new_kick), Some(sha256_hex(&kick_bytes)));
@@ -558,10 +558,10 @@ mod tests {
         f.app.command("undo");
         assert_eq!((f.hits_at(0), f.hits_at(1)), before_hits, "one Undo restores both");
         // An unrelated edit, so the Save really writes the map (as in sound_sets.rs).
-        f.app.document.as_mut().unwrap().composer.add(1000.0, clap(), 100, 5.0);
+        f.app.doc_session.document.as_mut().unwrap().composer.add(1000.0, clap(), 100, 5.0);
         f.app.save();
-        wait(&mut f.app, |a| !a.busy);
-        assert!(f.app.error.is_none(), "{:?}", f.app.error);
+        wait(&mut f.app, |a| !a.jobs.busy);
+        assert!(f.app.shell.error.is_none(), "{:?}", f.app.shell.error);
         assert_eq!(f.files(), before_files, "Undo then Save writes no sample");
     }
 
@@ -586,7 +586,7 @@ mod tests {
         f.request(&id).unwrap();
         // The Snare row merges the clap and the normal lane (as a shared sample would).
         let (clap_row, normal_row) = (f.lane_row(&clap()), f.lane_row(&normal()));
-        f.app.drum_row_groups =
+        f.app.editor_view.drum_row_groups =
             Some(DrumRowGroups { groups: vec![vec![clap_row, normal_row]], group_of_lane: HashMap::from([(clap_row, 0), (normal_row, 0)]) });
         assert_eq!(f.finish().unwrap(), "Applied 1 of 1 samples.");
         let hits = f.hits_at(1);
@@ -612,7 +612,8 @@ mod tests {
             .iter()
             .position(|l| matches!(l, SampleIdentity::Standard { sound: Sound::Slider(_), .. }))
             .expect("the slider has a slide lane");
-        f.app.drum_row_groups = Some(DrumRowGroups { groups: vec![vec![clap_row, slide_row]], group_of_lane: HashMap::from([(clap_row, 0), (slide_row, 0)]) });
+        f.app.editor_view.drum_row_groups =
+            Some(DrumRowGroups { groups: vec![vec![clap_row, slide_row]], group_of_lane: HashMap::from([(clap_row, 0), (slide_row, 0)]) });
         assert_eq!(f.finish().unwrap(), "Applied 1 of 2 samples. Skipped: Acoustic Snare.");
         assert_ne!(f.hits_at(0)[0], kick());
         assert!(f.hits_at(1).contains(&clap()), "the skipped row keeps its sample");
@@ -642,7 +643,7 @@ mod tests {
         f.request(&id).unwrap();
         // The difficulty is opened again before the worker's result is taken.
         f.app.request_open(f.map.clone());
-        wait(&mut f.app, |a| !a.busy);
+        wait(&mut f.app, |a| !a.jobs.busy);
         assert_eq!(f.finish().unwrap_err(), "The map changed while the preset loaded. Apply again.");
         let document = f.app.document().unwrap();
         assert!(document.pending.is_empty(), "nothing pending");
@@ -653,7 +654,7 @@ mod tests {
         let mut f = fixture("stale-edit", HITS);
         let id = f.save(vec![audio("Skin|drum-hitnormal", wav(32, 1000))]);
         f.request(&id).unwrap();
-        f.app.document.as_mut().unwrap().composer.add(1000.0, clap(), 100, 5.0);
+        f.app.doc_session.document.as_mut().unwrap().composer.add(1000.0, clap(), 100, 5.0);
         let steps = f.app.document().unwrap().composer.history.position();
         assert_eq!(f.finish().unwrap_err(), "The map changed while the preset loaded. Apply again.");
         let document = f.app.document().unwrap();
@@ -669,7 +670,7 @@ mod tests {
         fs::write(&other, other_text).unwrap();
         f.request(&id).unwrap();
         f.app.request_open(other);
-        wait(&mut f.app, |a| !a.busy);
+        wait(&mut f.app, |a| !a.jobs.busy);
         assert_ne!(f.app.document().unwrap().path, f.map, "the other difficulty is open");
         assert_eq!(f.finish().unwrap_err(), "The map changed while the preset loaded. Apply again.");
         let document = f.app.document().unwrap();
@@ -749,9 +750,9 @@ mod tests {
     #[test]
     fn a_numbered_default_layer_has_no_custom_samples_to_save() {
         let mut f = fixture("save-layer", HITS);
-        f.app.active_lane = f.lane_row(&kick());
+        f.app.editor_view.active_lane = f.lane_row(&kick());
         f.app.add_numbered_layer().unwrap();
-        let layer = f.app.document().unwrap().composer.lanes[f.app.active_lane].clone();
+        let layer = f.app.document().unwrap().composer.lanes[f.app.editor_view.active_lane].clone();
         assert!(matches!(layer, SampleIdentity::Standard { index, .. } if index.get() >= 1), "{layer:?}");
         f.assign(0, &format!("BeatmapFile|{}.wav", crate::lane_name(&layer)));
         assert_eq!(f.save_as("Mine").unwrap_err(), "No custom samples to save.");
@@ -930,7 +931,7 @@ mod tests {
         let file = f._scratch.path("big.dawsudrum");
         let err = export(&mut f, &id, &file).unwrap_err();
         assert!(err.starts_with("A sample in this preset is over 32 MB"), "{err}");
-        assert_eq!(f.app.status, err);
+        assert_eq!(f.app.shell.status, err);
         assert!(!file.exists(), "nothing is written");
     }
 

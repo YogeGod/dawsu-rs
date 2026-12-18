@@ -141,7 +141,7 @@ fn footer(
             // stops the render instead of doing nothing.
             let escape = !*cancelling && ui.input(|i| i.key_pressed(egui::Key::Escape));
             if crate::chrome::secondary_button(ui, "Cancel", !*cancelling).clicked() || escape {
-                app.bounce_cancel.cancel();
+                app.cancel_bounce();
                 *cancelling = true;
             }
         });
@@ -882,7 +882,7 @@ mod tests {
         harness.get_by_label("Cancel").click();
         harness.run_steps(2);
         assert!(harness.state().key_bounce.cancelling, "Cancel was clicked");
-        assert!(harness.state().app.bounce_cancel.is_cancelled(), "Cancel stops the running bounce");
+        assert!(harness.state().app.is_bounce_cancelled(), "Cancel stops the running bounce");
         assert!(harness.query_by_label_contains("Cancelling").is_some());
     }
 
@@ -900,6 +900,6 @@ mod tests {
         harness.run_steps(2);
         assert!(harness.state().key_bounce.open, "the dialog stays open while the render stops");
         assert!(harness.state().key_bounce.cancelling, "Escape starts Cancel");
-        assert!(harness.state().app.bounce_cancel.is_cancelled(), "Escape stops the running bounce");
+        assert!(harness.state().app.is_bounce_cancelled(), "Escape stops the running bounce");
     }
 }

@@ -70,7 +70,7 @@ impl Application {
     /// The open document's song sections: its bookmarks, its kiai intervals (from the in-memory
     /// timing points, the same source as the overview's Song row) and `duration_ms()`.
     pub fn overview_sections(&self) -> Vec<Section> {
-        let Some(d) = &self.document else {
+        let Some(d) = &self.doc_session.document else {
             return Vec::new();
         };
         let duration = self.duration_ms();
@@ -84,15 +84,15 @@ impl Application {
     /// `RulerGesture::Draw` does the guarding (busy, no document, non-finite, too short). This
     /// only checks that it set the locators and picks the reason when it did not.
     pub fn set_cycle_to_section(&mut self, start: f64, end: f64) -> Result<(), String> {
-        let revision = self.view_revision;
+        let revision = self.editor_view.view_revision;
         RulerGesture::Draw.apply(self, start, end, true);
         let expected = (self.snap_playhead_ms(start, true), self.snap_playhead_ms(end, true));
-        if self.view_revision != revision && self.cycle && (self.locator_left, self.locator_right) == expected {
+        if self.editor_view.view_revision != revision && self.editor_view.cycle && (self.editor_view.locator_left, self.editor_view.locator_right) == expected {
             return Ok(());
         }
         Err(if self.is_busy() {
             "Cannot set the cycle while dawsu is busy.".to_owned()
-        } else if self.document.is_none() {
+        } else if self.doc_session.document.is_none() {
             "Open a map before setting the cycle.".to_owned()
         } else if !start.is_finite() || !end.is_finite() {
             "The section has no valid start or end.".to_owned()
@@ -220,7 +220,7 @@ mod tests {
         app.open_now(OpenSource::Map(path.to_path_buf()));
         for _ in 0..5000 {
             app.poll();
-            if !app.busy {
+            if !app.jobs.busy {
                 assert!(app.document().is_some(), "the map did not open");
                 return;
             }
@@ -239,13 +239,13 @@ mod tests {
             kinds(&app.overview_sections()),
             vec![(0.0, 1_000.0, Lead), (1_000.0, 2_000.0, Bookmark), (2_000.0, 4_000.0, Kiai), (4_000.0, 6_000.0, Bookmark), (6_000.0, 10_000.0, Bookmark),]
         );
-        app.song = Some(Arc::new(AudioClip { samples: vec![0.0; 48_000 * 20], channels: 1, sample_rate: 48_000 }));
+        app.playback.song = Some(Arc::new(AudioClip { samples: vec![0.0; 48_000 * 20], channels: 1, sample_rate: 48_000 }));
         assert_eq!(app.duration_ms(), 20_000.0);
         let sections = app.overview_sections();
         assert_eq!(sections.last().map(|s| (s.start, s.end)), Some((6_000.0, 20_000.0)));
         assert_eq!(sections.len(), 5);
         // A song shorter than the bookmarks drops them.
-        app.song = Some(Arc::new(AudioClip { samples: vec![0.0; 48_000 * 3], channels: 1, sample_rate: 48_000 }));
+        app.playback.song = Some(Arc::new(AudioClip { samples: vec![0.0; 48_000 * 3], channels: 1, sample_rate: 48_000 }));
         assert_eq!(kinds(&app.overview_sections()), vec![(0.0, 1_000.0, Lead), (1_000.0, 2_000.0, Bookmark), (2_000.0, 3_000.0, Kiai)]);
     }
 
@@ -270,16 +270,16 @@ mod tests {
         let before = (app.locator_left(), app.locator_right(), app.cycle_enabled());
         let unchanged = |app: &Application| (app.locator_left(), app.locator_right(), app.cycle_enabled());
 
-        app.busy = true;
+        app.jobs.busy = true;
         let err = app.set_cycle_to_section(2_000.0, 4_000.0).unwrap_err();
         assert!(err.contains("busy"), "{err}");
         assert_eq!(unchanged(&app), before);
         // Busy with the locators already on the span is still refused.
-        app.busy = false;
+        app.jobs.busy = false;
         app.set_locators(2_000.0, 4_000.0, true);
-        app.busy = true;
+        app.jobs.busy = true;
         assert!(app.set_cycle_to_section(2_000.0, 4_000.0).is_err());
-        app.busy = false;
+        app.jobs.busy = false;
         app.set_locators(0.0, 500.0, false);
 
         let err = app.set_cycle_to_section(2_000.0, 2_000.0 + MIN_CYCLE_MS / 2.0).unwrap_err();
@@ -323,13 +323,13 @@ mod tests {
     #[test]
     fn set_cycle_to_section_bumps_view_revision() {
         let (_scratch, _path, mut app) = open_map("sections-revision");
-        let before = app.view_revision;
+        let before = app.editor_view.view_revision;
         app.set_cycle_to_section(2_000.0, 4_000.0).unwrap();
-        assert!(app.view_revision > before);
+        assert!(app.editor_view.view_revision > before);
         // A refusal leaves the revision alone.
-        let after = app.view_revision;
-        app.busy = true;
+        let after = app.editor_view.view_revision;
+        app.jobs.busy = true;
         assert!(app.set_cycle_to_section(4_000.0, 6_000.0).is_err());
-        assert_eq!(app.view_revision, after);
+        assert_eq!(app.editor_view.view_revision, after);
     }
 }

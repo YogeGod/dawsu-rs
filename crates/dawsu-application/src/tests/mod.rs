@@ -21,8 +21,7 @@ mod mix_mastering;
 mod overview_playback;
 mod pointer_drag;
 mod problem_cursor;
-mod project_workflow_a;
-mod project_workflow_b;
+mod project_workflow;
 mod ruler_gesture;
 mod samples_and_stems;
 mod scene_snapshot_perf;
@@ -36,12 +35,12 @@ mod volume_write;
 fn open(app: &mut Application, path: PathBuf) {
     app.request_open(path);
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.busy {
+    while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 }
 
 const SLIDER_MAP: &[u8] = b"osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,0,70,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n100,100,2000,2,0,L|200:100,1,140\r\n";
@@ -68,7 +67,7 @@ fn skin(set: SampleSet, sound: Hitsound) -> SampleIdentity {
 
 fn wait(app: &mut Application) {
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.busy {
+    while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
@@ -83,7 +82,7 @@ fn save_through_summary(app: &mut Application, backups: PathBuf) {
         app.answer_save_review(true);
         wait(app);
     }
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 }
 
 fn tail_id(hits: &Hitsounds) -> dawsu_hitsounding::MomentId {
@@ -97,11 +96,11 @@ fn open_left_out_fixture(scratch: &Scratch, project: bool) -> (Application, Path
     std::fs::write(&map, LEFT_OUT_MAP).unwrap();
     let mut app = Application::headless();
     if project {
-        app.project_root = Some(scratch.path("projects"));
+        app.doc_session.project_root = Some(scratch.path("projects"));
     }
     open(&mut app, map.clone());
     app.set_hs_mode(true);
-    app.document.as_mut().unwrap().composer.apply("Draw claps", |hits| {
+    app.doc_session.document.as_mut().unwrap().composer.apply("Draw claps", |hits| {
         let tail = tail_id(hits);
         hits.add_hit(tail, skin(SampleSet::Soft, Hitsound::Clap));
         hits.add_hit(tail, skin(SampleSet::Drum, Hitsound::Clap));
@@ -117,13 +116,13 @@ fn line(bytes: &[u8], start: &str) -> String {
 /// The project as it is on disk now.
 fn stored(app: &Application) -> project::SessionSettings {
     let path = &app.document().unwrap().path;
-    project::Project::load(app.project_root.as_ref().unwrap(), None, path).unwrap().settings
+    project::Project::load(app.doc_session.project_root.as_ref().unwrap(), None, path).unwrap().settings
 }
 
 fn reopen(app: &Application, map: &Path) -> Application {
     let mut reopened = Application::headless();
-    reopened.data_root = app.data_root.clone();
-    reopened.project_root = app.project_root.clone();
+    reopened.shell.data_root = app.shell.data_root.clone();
+    reopened.doc_session.project_root = app.doc_session.project_root.clone();
     open(&mut reopened, map.to_path_buf());
     reopened
 }
@@ -131,12 +130,12 @@ fn reopen(app: &Application, map: &Path) -> Application {
 #[test]
 fn asio_audio_output_without_a_driver_is_refused_and_keeps_the_old_engine() {
     let mut app = Application::headless();
-    let before = app.preferences.clone();
+    let before = app.shell.preferences.clone();
     for device in [None, Some(String::new()), Some("   ".to_string())] {
         let result = app.set_output_settings(OutputBackend::Asio, device.clone(), None);
         assert_eq!(result, Err("Choose an ASIO driver first.".to_string()), "device {device:?}");
-        assert!(app.audio.is_none(), "the old engine stays in place for {device:?}");
-        assert_eq!(app.preferences.audio_backend, before.audio_backend);
-        assert_eq!(app.preferences.audio_device_id, before.audio_device_id);
+        assert!(app.playback.audio.is_none(), "the old engine stays in place for {device:?}");
+        assert_eq!(app.shell.preferences.audio_backend, before.audio_backend);
+        assert_eq!(app.shell.preferences.audio_device_id, before.audio_device_id);
     }
 }

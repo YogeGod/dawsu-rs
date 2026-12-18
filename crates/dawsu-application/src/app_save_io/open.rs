@@ -12,7 +12,7 @@ impl Application {
         }
         self.remember_vst3_instruments();
         if self.is_dirty() {
-            self.pending_open = Some(path);
+            self.shell.pending_open = Some(path);
             self.bump_view_revision();
             return;
         }
@@ -33,7 +33,7 @@ impl Application {
             return;
         }
         if self.is_dirty() {
-            self.error = Some("Save or discard your changes before importing multiple maps.".into());
+            self.shell.error = Some("Save or discard your changes before importing multiple maps.".into());
             self.bump_view_revision();
             return;
         }
@@ -48,44 +48,44 @@ impl Application {
             return;
         }
         if self.is_dirty() {
-            self.error = Some("Save or discard your changes before opening the practice mapset.".into());
+            self.shell.error = Some("Save or discard your changes before opening the practice mapset.".into());
             self.bump_view_revision();
             return;
         }
         self.start_open(OpenSource::Practice, true);
     }
     pub fn confirm_revert(&mut self) {
-        if self.is_mapset_busy() || !std::mem::take(&mut self.revert_requested) {
+        if self.is_mapset_busy() || !std::mem::take(&mut self.doc_session.revert_requested) {
             return;
         }
         self.bump_view_revision();
-        if let Some(path) = self.document.as_ref().map(|d| d.path.clone()) {
-            self.pending_open = None;
+        if let Some(path) = self.doc_session.document.as_ref().map(|d| d.path.clone()) {
+            self.shell.pending_open = None;
             self.start_open(OpenSource::Map(path), false);
         }
     }
 
     pub fn revert_document(&mut self) {
-        if self.is_mapset_busy() || self.document.is_none() {
+        if self.is_mapset_busy() || self.doc_session.document.is_none() {
             return;
         }
-        self.revert_requested = true;
+        self.doc_session.revert_requested = true;
         self.confirm_revert();
     }
 
     pub fn has_original_snapshot(&self) -> bool {
-        self.document.is_some() && self.has_original_snapshot
+        self.doc_session.document.is_some() && self.doc_session.has_original_snapshot
     }
 
     pub fn can_undo_revert(&self) -> bool {
-        if self.document.is_none() { self.restore.fallback.is_some() } else { self.can_undo_revert.load(Ordering::Relaxed) }
+        if self.doc_session.document.is_none() { self.doc_session.restore.fallback.is_some() } else { self.doc_session.can_undo_revert.load(Ordering::Relaxed) }
     }
 
     pub fn discard_and_open(&mut self) {
         if self.is_mapset_busy() {
             return;
         }
-        if let Some(path) = self.pending_open.take() {
+        if let Some(path) = self.shell.pending_open.take() {
             self.bump_view_revision();
             self.open_now(OpenSource::Map(path));
         }
@@ -100,11 +100,11 @@ impl Application {
     }
 
     pub fn dismiss_external_osu_change(&mut self) {
-        self.external_osu_changed = false;
-        if let Some(d) = &self.document {
-            self.osu_watch.dismiss(&d.path);
+        self.doc_session.external_osu_changed = false;
+        if let Some(d) = &self.doc_session.document {
+            self.doc_session.osu_watch.dismiss(&d.path);
         }
-        self.status = "Kept your edits. Save will still check for conflicts.".into();
+        self.shell.status = "Kept your edits. Save will still check for conflicts.".into();
         self.bump_view_revision();
     }
 
@@ -112,7 +112,7 @@ impl Application {
         if self.is_mapset_busy() || self.is_stroke_open() {
             return;
         }
-        let Some(d) = &self.document else {
+        let Some(d) = &self.doc_session.document else {
             return;
         };
         let path = d.path.clone();
@@ -120,10 +120,10 @@ impl Application {
         let preserve = ReloadPreserve {
             position_ms: self.position_ms(),
             view_start: d.composer.view_start,
-            zoom: self.zoom,
-            row_height: self.row_height,
+            zoom: self.editor_view.zoom,
+            row_height: self.editor_view.row_height,
             was_playing: self.is_playing(),
-            playback_speed: self.playback_speed,
+            playback_speed: self.playback.playback_speed,
             song_path,
             forced,
             status_note,
@@ -132,7 +132,7 @@ impl Application {
             spacing: d.composer.spacing,
             hidden_lanes: d.composer.hitsounds().hidden_lanes().cloned().collect(),
         };
-        self.external_osu_changed = false;
+        self.doc_session.external_osu_changed = false;
         self.start_open_inner(OpenSource::Map(path), false, Some(preserve));
     }
 
@@ -142,11 +142,11 @@ impl Application {
 
     pub(crate) fn start_open_inner(&mut self, source: OpenSource, keep_settings: bool, preserve: Option<ReloadPreserve>) {
         // A cleanup the last Save started finishes before the difficulty changes.
-        self.poll_sweep(!self.restore.reopening);
-        self.sweep_after_open = false;
+        self.poll_sweep(!self.doc_session.restore.reopening);
+        self.jobs.sweep_after_open = false;
         self.cancel_timeline_edit();
         if keep_settings && let Err(error) = self.save_session() {
-            self.error = Some(error);
+            self.shell.error = Some(error);
             self.bump_view_revision();
             return;
         }
@@ -155,45 +155,45 @@ impl Application {
             self.stop();
         }
         self.cancel_controller_stroke();
-        if let Some(d) = self.document.as_mut() {
-            self.tools.cancel(&mut d.composer);
+        if let Some(d) = self.doc_session.document.as_mut() {
+            self.editor_view.tools.cancel(&mut d.composer);
         }
-        self.cancel.store(true, Ordering::Relaxed);
-        self.cancel = Arc::new(AtomicBool::new(false));
+        self.jobs.cancel.store(true, Ordering::Relaxed);
+        self.jobs.cancel = Arc::new(AtomicBool::new(false));
         if !is_live_reload {
-            self.song_cancel.store(true, Ordering::Relaxed);
-            self.song_cancel = Arc::new(AtomicBool::new(false));
-            self.song_job = None;
-            self.song_loading = false;
-            self.pending_play_on_song = false;
-            self.pending_locators = None;
-            self.drum_stem_cancel.store(true, Ordering::Relaxed);
-            self.drum_stem_cancel = Arc::new(AtomicBool::new(false));
-            self.drum_stem_job = None;
-            self.drum_stem_loading = false;
-            self.drum_stem_auto_monitor = false;
-            self.drum_vst_cancel.store(true, Ordering::Relaxed);
-            self.drum_vst_cancel = Arc::new(AtomicBool::new(false));
-            self.drum_vst_job = None;
-            self.drum_vst_loading = false;
-            self.drum_vst_generation = self.drum_vst_generation.wrapping_add(1);
-            self.async_jobs.drum_vst_load_result = None;
+            self.jobs.song_cancel.store(true, Ordering::Relaxed);
+            self.jobs.song_cancel = Arc::new(AtomicBool::new(false));
+            self.jobs.song_job = None;
+            self.jobs.song_loading = false;
+            self.jobs.pending_play_on_song = false;
+            self.editor_view.pending_locators = None;
+            self.playback.drum_stem_cancel.store(true, Ordering::Relaxed);
+            self.playback.drum_stem_cancel = Arc::new(AtomicBool::new(false));
+            self.playback.drum_stem_job = None;
+            self.playback.drum_stem_loading = false;
+            self.playback.drum_stem_auto_monitor = false;
+            self.plugins.drum_vst_cancel.store(true, Ordering::Relaxed);
+            self.plugins.drum_vst_cancel = Arc::new(AtomicBool::new(false));
+            self.plugins.drum_vst_job = None;
+            self.plugins.drum_vst_loading = false;
+            self.plugins.drum_vst_generation = self.plugins.drum_vst_generation.wrapping_add(1);
+            self.jobs.async_jobs.drum_vst_load_result = None;
         }
-        let cancel = self.cancel.clone();
-        let defaults = self.preferences.default_samples.clone();
-        let project_root = self.project_root.clone();
-        let data_root = self.data_root.clone();
-        let imports = self.data_root.join("imports");
-        let legacy_root = self.persist_preferences.then(crate::data_folder::legacy_editor_folder).flatten().map(|base| base.join("projects"));
+        let cancel = self.jobs.cancel.clone();
+        let defaults = self.shell.preferences.default_samples.clone();
+        let project_root = self.doc_session.project_root.clone();
+        let data_root = self.shell.data_root.clone();
+        let imports = self.shell.data_root.join("imports");
+        let legacy_root = self.shell.persist_preferences.then(crate::data_folder::legacy_editor_folder).flatten().map(|base| base.join("projects"));
         let (send, receive) = mpsc::channel();
-        self.jobs = Some(receive);
-        self.busy = true;
-        let outgoing = self.document.as_ref().map(|d| d.composer.history.version());
-        let outgoing_mapset = self.document.as_ref().and_then(|d| d.path.parent().map(Path::to_path_buf));
-        let outgoing_had_autosave = self.autosave_id.is_some() || self.autosave_job.is_some();
-        self.status = "Opening map and decoding audio…".into();
-        if self.sweep_detached {
-            self.status = sweep::with_note(&self.status, sweep::STILL_RUNNING);
+        self.jobs.jobs = Some(receive);
+        self.jobs.busy = true;
+        let outgoing = self.doc_session.document.as_ref().map(|d| d.composer.history.version());
+        let outgoing_mapset = self.doc_session.document.as_ref().and_then(|d| d.path.parent().map(Path::to_path_buf));
+        let outgoing_had_autosave = self.recovery.autosave_id.is_some() || self.recovery.autosave_job.is_some();
+        self.shell.status = "Opening map and decoding audio…".into();
+        if self.jobs.sweep_detached {
+            self.shell.status = sweep::with_note(&self.shell.status, sweep::STILL_RUNNING);
         }
         self.bump_view_revision();
         std::thread::spawn(move || {
@@ -271,20 +271,20 @@ impl Application {
         });
     }
     pub fn cancel_job(&mut self) {
-        self.cancel.store(true, Ordering::Relaxed);
-        self.song_cancel.store(true, Ordering::Relaxed);
-        self.pending_play_on_song = false;
-        if !self.busy {
-            self.song_loading = false;
-            self.song_job = None;
-            self.pending_locators = None;
+        self.jobs.cancel.store(true, Ordering::Relaxed);
+        self.jobs.song_cancel.store(true, Ordering::Relaxed);
+        self.jobs.pending_play_on_song = false;
+        if !self.jobs.busy {
+            self.jobs.song_loading = false;
+            self.jobs.song_job = None;
+            self.editor_view.pending_locators = None;
         }
-        self.status = "Cancelling…".into();
+        self.shell.status = "Cancelling…".into();
         self.bump_view_revision();
     }
     pub fn collect_retired_audio(&self) -> bool {
-        self.keysound_vst.drain_retired();
-        self.audio.as_ref().is_some_and(AudioEngine::collect_retired)
+        self.keysound.keysound_vst.drain_retired();
+        self.playback.audio.as_ref().is_some_and(AudioEngine::collect_retired)
     }
 
     pub(crate) fn track_progress(&mut self, label: &'static str) -> JobProgress {
@@ -293,8 +293,8 @@ impl Application {
 
     pub(crate) fn track_progress_with_unit(&mut self, label: &'static str, unit: &'static str) -> JobProgress {
         let progress = JobProgress { label, unit, current: Arc::new(Mutex::new(None)) };
-        self.status = label.into();
-        self.job_progress = Some(progress.clone());
+        self.shell.status = label.into();
+        self.jobs.job_progress = Some(progress.clone());
         self.bump_view_revision();
         progress
     }

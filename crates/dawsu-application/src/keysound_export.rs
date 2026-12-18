@@ -129,22 +129,22 @@ struct ExportPrep {
 }
 
 fn prepare_singular_export(app: &mut Application, payload: &Value, preview_only: bool) -> Result<ExportPrep, String> {
-    if !preview_only && (app.busy || app.is_stroke_open()) {
+    if !preview_only && (app.jobs.busy || app.is_stroke_open()) {
         return Err("Finish the current operation before exporting to Hitsounds.".into());
     }
     let mut settings = export_settings_from_payload_pub(payload);
     settings.flatten_chords = false;
     let apply_batch_norm = resolve_apply_batch_norm_pub(payload);
-    let generation = app.document_generation;
+    let generation = app.doc_session.document_generation;
     let (open_path, folder, pending_taken, pending_hashes) = {
-        let document = app.document.as_ref().ok_or("Open a difficulty first.")?;
+        let document = app.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
         let open_path = document.path.clone();
         let folder = document.path.parent().ok_or("Active beatmap has no parent folder.")?.to_path_buf();
         let pending_hashes: BTreeMap<String, (String, String)> =
             document.pending.files().map(|f| (f.name.to_ascii_lowercase(), (f.name.clone(), f.sha256.clone()))).collect();
         (open_path, folder, document.pending.taken_names(), pending_hashes)
     };
-    let plan = plan_export_singular_hitsounds(&app.keysounds.document, &settings);
+    let plan = plan_export_singular_hitsounds(&app.keysound.keysounds.document, &settings);
     if !preview_only && plan.placements.is_empty() {
         return Err("No audible notes to export on any Keysounds track.".into());
     }
@@ -247,11 +247,11 @@ fn stage_rendered_singular_samples(
 /// Executes background worker for `preview_singular_bounce` or `export_keysounds_to_hitsounds`.
 pub(crate) fn spawn_keysounds_hitsound_export(app: &mut Application, payload: &Value, preview_only: bool) -> Result<(), String> {
     let prep = prepare_singular_export(app, payload, preview_only)?;
-    app.bounce_cancel.reset();
-    let cancel = app.bounce_cancel.clone();
+    app.keysound.bounce_cancel.reset();
+    let cancel = app.keysound.bounce_cancel.clone();
     let (send, recv) = mpsc::channel();
-    app.async_jobs.keysounds_bounce = Some(recv);
-    app.async_jobs.keysounds_bounce_result = None;
+    app.jobs.async_jobs.keysounds_bounce = Some(recv);
+    app.jobs.async_jobs.keysounds_bounce_result = None;
     app.bump_view_revision();
 
     std::thread::spawn(move || {
@@ -304,20 +304,20 @@ pub(crate) fn spawn_keysounds_hitsound_export(app: &mut Application, payload: &V
 pub(crate) fn commit_staged_hitsound_export(app: &mut Application, stage: StagedHitsoundExport) -> Result<Value, String> {
     let StagedHitsoundExport { doc_generation, open_path, plan, to_stage, decoded_clips, newly_loaded_sf } = stage;
     for (path, inst) in newly_loaded_sf {
-        app.keysound_history.soundfont_cache.entry(path).or_insert(inst);
+        app.keysound.keysound_history.soundfont_cache.entry(path).or_insert(inst);
     }
-    let still_valid = app.document_generation == doc_generation && app.document.as_ref().is_some_and(|d| d.path == open_path);
+    let still_valid = app.doc_session.document_generation == doc_generation && app.doc_session.document.as_ref().is_some_and(|d| d.path == open_path);
     if !still_valid {
         return Err("Active difficulty changed while exporting keysounds to Hitsounds.".into());
     }
-    if app.busy || app.is_stroke_open() {
+    if app.jobs.busy || app.is_stroke_open() {
         return Err("Finish the current operation before committing exported hitsounds.".into());
     }
 
     let staged_count = to_stage.len();
     let mut added_names: Vec<String> = Vec::with_capacity(staged_count);
     {
-        let doc = app.document.as_mut().ok_or("Open a difficulty first.")?;
+        let doc = app.doc_session.document.as_mut().ok_or("Open a difficulty first.")?;
         for (name, bytes) in to_stage {
             if let Err(err) = doc.pending.add(&name, &bytes) {
                 for added in &added_names {
@@ -330,12 +330,12 @@ pub(crate) fn commit_staged_hitsound_export(app: &mut Application, stage: Staged
     }
 
     let additions: Vec<(String, Arc<AudioClip>)> = {
-        let doc = app.document.as_ref().expect("open document");
+        let doc = app.doc_session.document.as_ref().expect("open document");
         decoded_clips
             .into_iter()
             .filter(|(name, _)| {
                 let id = SampleIdentity::File(name.clone());
-                !app.samples.contains_key(&id) || doc.composer.hitsounds().lane(&id).is_none()
+                !app.playback.samples.contains_key(&id) || doc.composer.hitsounds().lane(&id).is_none()
             })
             .collect()
     };
@@ -350,7 +350,7 @@ pub(crate) fn commit_staged_hitsound_export(app: &mut Application, stage: Staged
     let target_lanes: BTreeSet<SampleIdentity> = batch_hits.iter().map(|h| h.lane.clone()).collect();
 
     let added_hits = {
-        let doc = app.document.as_mut().expect("open document");
+        let doc = app.doc_session.document.as_mut().expect("open document");
         let composer = &mut doc.composer;
         composer.history.update_external(|hits| {
             for lane in &target_lanes {
@@ -383,7 +383,7 @@ pub(crate) fn commit_staged_hitsound_export(app: &mut Application, stage: Staged
 
     app.refresh_recovery_edit();
     app.sync_audio();
-    app.status = format!(
+    app.shell.status = format!(
         "Exported {} singular {} ({} {} added to Hitsounds).",
         plan.manifest.len(),
         if plan.manifest.len() == 1 { "file" } else { "files" },
@@ -408,8 +408,8 @@ pub(crate) fn commit_staged_hitsound_export(app: &mut Application, stage: Staged
 pub(crate) fn handle_export_action(app: &mut Application, kind: &str, payload: &Value) -> Result<Value, String> {
     let preview_only = kind == "preview_singular_bounce";
     let mut prep = prepare_singular_export(app, payload, preview_only)?;
-    app.bounce_cancel.reset();
-    let cancel = app.bounce_cancel.clone();
+    app.keysound.bounce_cancel.reset();
+    let cancel = app.keysound.bounce_cancel.clone();
     let raw_clips = render_manifest_clips(app, &prep.plan.manifest, &cancel)?;
     if cancel.is_cancelled() {
         return Err("Render cancelled.".into());
@@ -461,7 +461,7 @@ mod tests {
 
     fn poll_until_idle(app: &mut Application) {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy && Instant::now() < deadline {
+        while app.jobs.busy && Instant::now() < deadline {
             app.poll();
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -521,7 +521,7 @@ mod tests {
         // Saving writes compiled/mixed osu! sample files atomically into mapset folder cleanly.
         app.save();
         poll_until_idle(&mut app);
-        assert_eq!(app.status, "Saved with backup");
+        assert_eq!(app.shell.status, "Saved with backup");
         assert!(!app.save_review_pending());
         let saved_osu = fs::read(&map_path).unwrap();
         let disk_files = list_folder(&map_dir).unwrap();

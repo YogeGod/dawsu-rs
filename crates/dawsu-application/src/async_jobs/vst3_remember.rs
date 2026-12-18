@@ -9,7 +9,7 @@
 use crate::Application;
 use crate::keysound_session;
 use crate::preferences::LastVst3Instrument;
-use crate::vst3::{PluginRole, plugin_warnings};
+use crate::vst3::{PluginRole, PluginWarningQueue};
 use dawsu_audio_instruments::host::{HostSession, ProcessTransport, Vst3HostConfig};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -72,11 +72,12 @@ fn is_vst3_path(raw: &str) -> bool {
 
 /// The keysound tracks that saved a VST3 instrument and have no live instance yet.
 pub(crate) fn restore_plan(app: &Application) -> Vec<TrackRestore> {
-    app.keysounds
+    app.keysound
+        .keysounds
         .document
         .tracks
         .iter()
-        .filter(|t| !app.keysound_history.track_instances.contains_key(&t.id))
+        .filter(|t| !app.keysound.keysound_history.track_instances.contains_key(&t.id))
         .filter_map(|t| {
             let path = t.instrument.soundfont_path.as_deref().filter(|p| is_vst3_path(p))?;
             Some(TrackRestore {
@@ -117,9 +118,9 @@ pub(crate) fn send_saved_drum_state(
     plugin_path: &std::path::Path,
     slot: &Mutex<Option<(u64, String)>>,
     generation: u64,
+    warnings: &PluginWarningQueue,
 ) {
-    let default =
-        send_saved_state(session, |s, state| s.set_state(state), |s| s.get_state(), state_b64, |result| plugin_warnings::apply_state(result, plugin_path));
+    let default = send_saved_state(session, |s, state| s.set_state(state), |s| s.get_state(), state_b64, |result| warnings.apply_state(result, plugin_path));
     if let Some(default) = default
         && let Ok(mut slot) = slot.lock()
     {
@@ -186,22 +187,22 @@ fn skip_rejected_default(baselines: &mut HashMap<String, String>, instance_id: &
 /// Reads the current state of the live instance; `None` (keep the old saved state) when the
 /// plug-in cannot answer, answers with nothing, or still has the default it fell back to.
 fn read_state(app: &mut Application, instance_id: &str) -> Option<String> {
-    let state = app.vst3.get_plugin_state(instance_id).ok();
-    skip_rejected_default(&mut app.async_jobs.keysound_vst3_restore.rejected_baselines, instance_id, state)
+    let state = app.plugins.vst3.get_plugin_state(instance_id).ok();
+    skip_rejected_default(&mut app.jobs.async_jobs.keysound_vst3_restore.rejected_baselines, instance_id, state)
 }
 
 impl Application {
     #[cfg(test)]
     pub fn take_keysounds_vst3_load_result(&mut self) -> Option<Result<serde_json::Value, String>> {
-        self.async_jobs.keysounds_vst3_load_result.take()
+        self.jobs.async_jobs.keysounds_vst3_load_result.take()
     }
 
     /// Finished Keysounds VST3 load result, or `None` while the background load runs.
     pub fn poll_keysounds_vst3_load(&mut self) -> Option<Result<serde_json::Value, String>> {
-        if let Some(result) = self.async_jobs.keysounds_vst3_load_result.take() {
+        if let Some(result) = self.jobs.async_jobs.keysounds_vst3_load_result.take() {
             return Some(result);
         }
-        if self.async_jobs.keysounds_vst3_load.is_some() {
+        if self.jobs.async_jobs.keysounds_vst3_load.is_some() {
             return None;
         }
         Some(Err("Keysounds VST3 load was cancelled.".into()))
@@ -210,7 +211,7 @@ impl Application {
     /// Loads the saved VST3 instrument of every keysound track again, in the background and
     /// without a library scan. Replaces any restore still running for an earlier map.
     pub(crate) fn spawn_keysound_vst3_restore(&mut self) {
-        let jobs = &mut self.async_jobs.keysound_vst3_restore;
+        let jobs = &mut self.jobs.async_jobs.keysound_vst3_restore;
         jobs.cancel.store(true, Ordering::Relaxed);
         jobs.rx = None;
         let plan = restore_plan(self);
@@ -220,13 +221,14 @@ impl Application {
         }
         let cancel = Arc::new(AtomicBool::new(false));
         let (send, recv) = mpsc::channel();
-        self.async_jobs.keysound_vst3_restore.cancel = cancel.clone();
-        self.async_jobs.keysound_vst3_restore.rx = Some(recv);
-        let host_exe = self.vst3.host_executable().map_err(|e| e.to_string());
+        self.jobs.async_jobs.keysound_vst3_restore.cancel = cancel.clone();
+        self.jobs.async_jobs.keysound_vst3_restore.rx = Some(recv);
+        let host_exe = self.plugins.vst3.host_executable().map_err(|e| e.to_string());
         let sr = self.live_sample_rate();
-        let generation = self.document_generation;
+        let generation = self.doc_session.document_generation;
         let pid = std::process::id();
-        let shm_names: Vec<String> = plan.iter().map(|_| self.vst3.next_shm_name()).collect();
+        let warnings = self.plugins.vst3.warnings().clone();
+        let shm_names: Vec<String> = plan.iter().map(|_| self.plugins.vst3.next_shm_name()).collect();
         self.bump_view_revision();
         std::thread::spawn(move || {
             for (track, shm_name) in plan.into_iter().zip(shm_names) {
@@ -248,7 +250,7 @@ impl Application {
                         |session, state| session.set_state(state),
                         |session| session.get_state(),
                         track.state_b64.as_deref(),
-                        |result| plugin_warnings::apply_state(result, &track.plugin_path),
+                        |result| warnings.apply_state(result, &track.plugin_path),
                     )
                 });
                 if send.send(RestoredTrack { generation, track, result }).is_err() {
@@ -263,12 +265,12 @@ impl Application {
         self.run_pending_focus_capture();
         let mut failures = Vec::new();
         let mut received = false;
-        while let Some(rx) = self.async_jobs.keysound_vst3_restore.rx.as_ref() {
+        while let Some(rx) = self.jobs.async_jobs.keysound_vst3_restore.rx.as_ref() {
             let done = match rx.try_recv() {
                 Ok(done) => done,
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    self.async_jobs.keysound_vst3_restore.rx = None;
+                    self.jobs.async_jobs.keysound_vst3_restore.rx = None;
                     self.bump_view_revision();
                     break;
                 }
@@ -279,7 +281,7 @@ impl Application {
             }
         }
         if let Some(message) = failures.pop() {
-            self.status = message;
+            self.shell.status = message;
             self.bump_view_revision();
         }
         if received {
@@ -290,7 +292,7 @@ impl Application {
     /// Takes the Drum VST3 load worker's rejected-state default for this load and guards the
     /// attached instance with it (see `skip_rejected_default`).
     pub(crate) fn adopt_drum_rejected_default(&mut self, generation: u64, instance_id: &str) {
-        let jobs = &mut self.async_jobs.keysound_vst3_restore;
+        let jobs = &mut self.jobs.async_jobs.keysound_vst3_restore;
         let taken = jobs.drum_rejected.lock().map(|mut slot| slot.take()).unwrap_or(None);
         if let Some((done_generation, default)) = taken
             && done_generation == generation
@@ -303,9 +305,9 @@ impl Application {
     /// its saved plug-in and state either way.
     fn attach_restored_keysound_vst3(&mut self, done: RestoredTrack) -> Option<String> {
         let RestoredTrack { generation, track, result } = done;
-        let current = self.keysounds.document.tracks.iter().find(|t| t.id == track.track_id);
-        let still_wanted = generation == self.document_generation
-            && !self.keysound_history.track_instances.contains_key(&track.track_id)
+        let current = self.keysound.keysounds.document.tracks.iter().find(|t| t.id == track.track_id);
+        let still_wanted = generation == self.doc_session.document_generation
+            && !self.keysound.keysound_history.track_instances.contains_key(&track.track_id)
             && current.is_some_and(|t| {
                 t.instrument.soundfont_path.as_deref().map(PathBuf::from).as_deref() == Some(track.plugin_path.as_path())
                     && t.instrument.vst3_plugin_uid == track.plugin_uid
@@ -317,13 +319,13 @@ impl Application {
                 None
             }
             Ok((session, rejected_default)) => {
-                let loaded = self.vst3.insert_loaded_session(&track.plugin_path, track.plugin_uid.clone(), PluginRole::Instrument, session);
+                let loaded = self.plugins.vst3.insert_loaded_session(&track.plugin_path, track.plugin_uid.clone(), PluginRole::Instrument, session);
                 if let Some(default) = rejected_default {
-                    self.async_jobs.keysound_vst3_restore.rejected_baselines.insert(loaded.id.clone(), default);
+                    self.jobs.async_jobs.keysound_vst3_restore.rejected_baselines.insert(loaded.id.clone(), default);
                 }
-                self.keysound_history.track_instances.insert(track.track_id, loaded.id.clone());
+                self.keysound.keysound_history.track_instances.insert(track.track_id, loaded.id.clone());
                 self.attach_keysound_vst3_slot(track.track_id, &loaded.id);
-                self.keysound_history.revision = self.keysound_history.revision.saturating_add(1);
+                self.keysound.keysound_history.revision = self.keysound.keysound_history.revision.saturating_add(1);
                 self.bump_view_revision();
                 None
             }
@@ -337,14 +339,14 @@ impl Application {
     /// Reads the state of each live keysound instrument into its track. Returns whether any
     /// track changed. A plug-in that cannot answer keeps its last saved state.
     pub(crate) fn capture_keysound_vst3_states(&mut self) -> bool {
-        let instances: Vec<(u64, String)> = self.keysound_history.track_instances.iter().map(|(t, i)| (*t, i.clone())).collect();
+        let instances: Vec<(u64, String)> = self.keysound.keysound_history.track_instances.iter().map(|(t, i)| (*t, i.clone())).collect();
         let mut changed_tracks = Vec::new();
         for (track_id, instance_id) in instances {
             self.adopt_last_load_rejected_default(track_id, &instance_id);
             let Some(state) = read_state(self, &instance_id) else {
                 continue;
             };
-            if let Some(track) = self.keysounds.document.tracks.iter_mut().find(|t| t.id == track_id)
+            if let Some(track) = self.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == track_id)
                 && track.instrument.vst3_state_b64.as_deref() != Some(state.as_str())
             {
                 track.instrument.vst3_state_b64 = Some(state);
@@ -359,7 +361,7 @@ impl Application {
 
     /// Moves a "Load last instrument" rejection default for `track_id` onto its live instance.
     fn adopt_last_load_rejected_default(&mut self, track_id: u64, instance_id: &str) {
-        let jobs = &mut self.async_jobs.keysound_vst3_restore;
+        let jobs = &mut self.jobs.async_jobs.keysound_vst3_restore;
         let taken = jobs.last_load_rejected.lock().map(|mut map| map.remove(&track_id)).unwrap_or(None);
         if let Some(default) = taken {
             jobs.rejected_baselines.insert(instance_id.to_string(), default);
@@ -369,14 +371,14 @@ impl Application {
     /// Remembers `track_id`'s VST3 instrument and its state as the last used one (preferences),
     /// so a track without an instrument can offer it. Writes the file only on a change.
     pub(crate) fn remember_last_vst3_instrument(&mut self, track_id: u64, plugin_name: Option<&str>) {
-        let Some(track) = self.keysounds.document.tracks.iter().find(|t| t.id == track_id) else {
+        let Some(track) = self.keysound.keysounds.document.tracks.iter().find(|t| t.id == track_id) else {
             return;
         };
         let Some(path) = track.instrument.soundfont_path.as_deref().filter(|p| is_vst3_path(p)) else {
             return;
         };
         let plugin_path = PathBuf::from(path);
-        let previous = self.preferences.last_vst3_instrument.as_ref();
+        let previous = self.shell.preferences.last_vst3_instrument.as_ref();
         let plugin_name = plugin_name
             .map(str::to_string)
             .or_else(|| previous.filter(|p| p.plugin_path == plugin_path).map(|p| p.plugin_name.clone()))
@@ -388,7 +390,7 @@ impl Application {
             plugin_name,
         };
         if previous != Some(&last) {
-            self.preferences.last_vst3_instrument = Some(last);
+            self.shell.preferences.last_vst3_instrument = Some(last);
             self.save_preferences();
         }
     }
@@ -396,10 +398,10 @@ impl Application {
     /// The name of the last used VST3 instrument when `track_id` can offer it: the track has
     /// no instrument saved and none loaded, and no instrument load runs. Never loads anything.
     pub fn last_vst3_instrument_offer(&self, track_id: u64) -> Option<&str> {
-        let last = self.preferences.last_vst3_instrument.as_ref()?;
-        let track = self.keysounds.document.tracks.iter().find(|t| t.id == track_id)?;
+        let last = self.shell.preferences.last_vst3_instrument.as_ref()?;
+        let track = self.keysound.keysounds.document.tracks.iter().find(|t| t.id == track_id)?;
         let empty = track.instrument.soundfont_path.as_deref().is_none_or(|p| p.trim().is_empty());
-        let free = !self.keysound_history.track_instances.contains_key(&track_id) && self.async_jobs.keysounds_vst3_load.is_none();
+        let free = !self.keysound.keysound_history.track_instances.contains_key(&track_id) && self.jobs.async_jobs.keysounds_vst3_load.is_none();
         (empty && free).then_some(last.plugin_name.as_str())
     }
 
@@ -410,7 +412,7 @@ impl Application {
         if self.last_vst3_instrument_offer(track_id).is_none() {
             return Err("This track has no last instrument to load.".into());
         }
-        let last = self.preferences.last_vst3_instrument.clone().ok_or("No last instrument remembered.")?;
+        let last = self.shell.preferences.last_vst3_instrument.clone().ok_or("No last instrument remembered.")?;
         self.spawn_keysounds_vst3_load_with_state(track_id, last.plugin_path, last.plugin_uid, last.plugin_name.clone(), last.state_b64)?;
         Ok(last.plugin_name)
     }
@@ -425,21 +427,22 @@ impl Application {
         plugin_name: String,
         state_b64: Option<String>,
     ) -> Result<(), String> {
-        if self.async_jobs.keysounds_vst3_load.is_some() {
+        if self.jobs.async_jobs.keysounds_vst3_load.is_some() {
             return Err("Wait for the current VST3 instrument to finish loading.".into());
         }
-        if !self.keysounds.document.tracks.iter().any(|t| t.id == track_id) {
+        if !self.keysound.keysounds.document.tracks.iter().any(|t| t.id == track_id) {
             return Err("Keysound track not found".into());
         }
-        let host_executable = self.vst3.host_executable().map_err(|e| e.to_string())?;
-        let shm_name = self.vst3.next_shm_name();
+        let host_executable = self.plugins.vst3.host_executable().map_err(|e| e.to_string())?;
+        let shm_name = self.plugins.vst3.next_shm_name();
         let sr = self.live_sample_rate();
-        let generation = self.document_generation;
+        let generation = self.doc_session.document_generation;
         let pid = std::process::id();
-        let rejected_slot = self.async_jobs.keysound_vst3_restore.last_load_rejected.clone();
+        let warnings = self.plugins.vst3.warnings().clone();
+        let rejected_slot = self.jobs.async_jobs.keysound_vst3_restore.last_load_rejected.clone();
         let (send, recv) = mpsc::channel();
-        self.async_jobs.keysounds_vst3_load = Some(recv);
-        self.async_jobs.keysounds_vst3_load_result = None;
+        self.jobs.async_jobs.keysounds_vst3_load = Some(recv);
+        self.jobs.async_jobs.keysounds_vst3_load_result = None;
         self.bump_view_revision();
 
         std::thread::spawn(move || {
@@ -457,7 +460,7 @@ impl Application {
                 |session, state| session.set_state(state),
                 |session| session.get_state(),
                 state_b64.as_deref(),
-                |result| plugin_warnings::apply_state(result, &plugin_path),
+                |result| warnings.apply_state(result, &plugin_path),
             )
             .map(|(mut session, rejected_default)| {
                 let state =
@@ -473,22 +476,22 @@ impl Application {
     /// the map's session, the keysound track states into the Keysound project. Call before the
     /// map is saved, closed or switched, and when a plug-in window may have closed.
     pub fn remember_vst3_instruments(&mut self) {
-        if let Some(instance_id) = self.drum_vst.as_ref().map(|v| v.instance_id.clone())
+        if let Some(instance_id) = self.plugins.drum_vst.as_ref().map(|v| v.instance_id.clone())
             && let Some(state) = read_state(self, &instance_id)
-            && self.drum_vst_state_b64.as_deref() != Some(state.as_str())
+            && self.plugins.drum_vst_state_b64.as_deref() != Some(state.as_str())
         {
-            self.drum_vst_state_b64 = Some(state);
+            self.plugins.drum_vst_state_b64 = Some(state);
             if let Err(err) = self.write_session(None, None, None, None) {
-                self.status = err;
+                self.shell.status = err;
             }
         }
         if self.capture_keysound_vst3_states() {
-            let history = &mut self.keysound_history;
+            let history = &mut self.keysound.keysound_history;
             history.revision = history.revision.saturating_add(1);
             // A clean project that was saved before is saved again at once, like the Drum VST3
             // session. Otherwise the next Save writes it.
             if history.dirty || history.project_path.is_none() || keysound_session::save_dawsuks_to(self, None, false).is_err() {
-                self.keysound_history.dirty = true;
+                self.keysound.keysound_history.dirty = true;
             }
         }
         self.bump_view_revision();
@@ -497,13 +500,14 @@ impl Application {
     /// The main window got focus back, often because a plug-in window was closed: remember
     /// the instruments' state when a plug-in window was opened.
     pub(crate) fn remember_vst3_instruments_on_focus(&mut self) {
-        let drum = self.drum_vst.as_ref().map(|v| v.instance_id.clone());
-        let any_window = drum.iter().chain(self.keysound_history.track_instances.values()).any(|id| self.vst3.instance_editor_open(id) == Some(true));
+        let drum = self.plugins.drum_vst.as_ref().map(|v| v.instance_id.clone());
+        let any_window =
+            drum.iter().chain(self.keysound.keysound_history.track_instances.values()).any(|id| self.plugins.vst3.instance_editor_open(id) == Some(true));
         if !any_window {
             return;
         }
         let now = Instant::now();
-        let jobs = &mut self.async_jobs.keysound_vst3_restore;
+        let jobs = &mut self.jobs.async_jobs.keysound_vst3_restore;
         if jobs.last_focus_capture.is_some_and(|at| now.duration_since(at) < FOCUS_CAPTURE_INTERVAL) {
             // Too soon after the last read: the poll reads once the interval has passed.
             jobs.focus_capture_pending = true;
@@ -517,7 +521,7 @@ impl Application {
 
     /// Runs a focus capture that came inside the throttle window, once the window has passed.
     fn run_pending_focus_capture(&mut self) {
-        let jobs = &mut self.async_jobs.keysound_vst3_restore;
+        let jobs = &mut self.jobs.async_jobs.keysound_vst3_restore;
         if !jobs.focus_capture_pending || jobs.last_focus_capture.is_some_and(|at| at.elapsed() < FOCUS_CAPTURE_INTERVAL) {
             return;
         }
@@ -534,10 +538,10 @@ mod tests {
 
     fn app_with_tracks(scratch: &Scratch) -> Application {
         let mut app = Application::headless_with_projects(scratch.path("data"));
-        let a = app.keysounds.document.add_track("Piano", 0, false);
-        let b = app.keysounds.document.add_track("Pad", 1, false);
-        let c = app.keysounds.document.add_track("Strings", 2, false);
-        for t in &mut app.keysounds.document.tracks {
+        let a = app.keysound.keysounds.document.add_track("Piano", 0, false);
+        let b = app.keysound.keysounds.document.add_track("Pad", 1, false);
+        let c = app.keysound.keysounds.document.add_track("Strings", 2, false);
+        for t in &mut app.keysound.keysounds.document.tracks {
             if t.id == a {
                 t.instrument.soundfont_path = Some("C:/VST3/Kontakt 7.vst3".into());
                 t.instrument.vst3_plugin_uid = Some("UID-K7".into());
@@ -555,7 +559,7 @@ mod tests {
     fn restore_plan_lists_only_vst3_tracks_with_their_saved_state() {
         let scratch = Scratch::new("ks-vst3-restore-plan");
         let mut app = app_with_tracks(&scratch);
-        let ids: Vec<u64> = app.keysounds.document.tracks.iter().map(|t| t.id).collect();
+        let ids: Vec<u64> = app.keysound.keysounds.document.tracks.iter().map(|t| t.id).collect();
         let plan = restore_plan(&app);
         assert_eq!(plan.len(), 2, "{plan:?}");
         assert_eq!(plan[0].track_id, ids[0]);
@@ -565,7 +569,7 @@ mod tests {
         assert_eq!(plan[1].track_id, ids[2]);
         assert_eq!(plan[1].state_b64, None);
         // A track whose instrument already runs is not loaded twice.
-        app.keysound_history.track_instances.insert(ids[0], "vst3-9".into());
+        app.keysound.keysound_history.track_instances.insert(ids[0], "vst3-9".into());
         assert_eq!(restore_plan(&app).len(), 1);
     }
 
@@ -635,52 +639,52 @@ mod tests {
     fn the_drum_rejected_default_is_adopted_only_for_its_own_load() {
         let scratch = Scratch::new("drum-vst3-rejected-default");
         let mut app = app_with_tracks(&scratch);
-        let slot = app.async_jobs.keysound_vst3_restore.drum_rejected_slot();
+        let slot = app.jobs.async_jobs.keysound_vst3_restore.drum_rejected_slot();
         *slot.lock().unwrap() = Some((4, "DEFAULT".into()));
         app.adopt_drum_rejected_default(5, "vst3-1");
-        assert!(app.async_jobs.keysound_vst3_restore.rejected_baselines.is_empty(), "an older load's default is dropped");
+        assert!(app.jobs.async_jobs.keysound_vst3_restore.rejected_baselines.is_empty(), "an older load's default is dropped");
         assert!(slot.lock().unwrap().is_none());
         *slot.lock().unwrap() = Some((6, "DEFAULT".into()));
         app.adopt_drum_rejected_default(6, "vst3-2");
-        assert_eq!(app.async_jobs.keysound_vst3_restore.rejected_baselines.get("vst3-2").map(String::as_str), Some("DEFAULT"));
+        assert_eq!(app.jobs.async_jobs.keysound_vst3_restore.rejected_baselines.get("vst3-2").map(String::as_str), Some("DEFAULT"));
     }
 
     #[test]
     fn a_throttled_focus_capture_runs_later_from_the_poll() {
         let scratch = Scratch::new("ks-vst3-focus-pending");
         let mut app = app_with_tracks(&scratch);
-        let jobs = &mut app.async_jobs.keysound_vst3_restore;
+        let jobs = &mut app.jobs.async_jobs.keysound_vst3_restore;
         jobs.focus_capture_pending = true;
         jobs.last_focus_capture = Some(Instant::now());
         app.poll_keysound_vst3_restore();
-        assert!(app.async_jobs.keysound_vst3_restore.focus_capture_pending, "still inside the interval");
-        assert!(app.async_jobs.is_active(), "a pending capture keeps the poll running");
+        assert!(app.jobs.async_jobs.keysound_vst3_restore.focus_capture_pending, "still inside the interval");
+        assert!(app.jobs.async_jobs.is_active(), "a pending capture keeps the poll running");
         let past = Instant::now().checked_sub(FOCUS_CAPTURE_INTERVAL + Duration::from_millis(10));
-        app.async_jobs.keysound_vst3_restore.last_focus_capture = past;
+        app.jobs.async_jobs.keysound_vst3_restore.last_focus_capture = past;
         app.poll_keysound_vst3_restore();
-        assert!(!app.async_jobs.keysound_vst3_restore.focus_capture_pending);
-        assert!(app.async_jobs.keysound_vst3_restore.last_focus_capture.is_some_and(|at| at.elapsed() < FOCUS_CAPTURE_INTERVAL));
+        assert!(!app.jobs.async_jobs.keysound_vst3_restore.focus_capture_pending);
+        assert!(app.jobs.async_jobs.keysound_vst3_restore.last_focus_capture.is_some_and(|at| at.elapsed() < FOCUS_CAPTURE_INTERVAL));
     }
 
     #[test]
     fn a_failed_restore_shows_a_message_and_keeps_the_saved_instrument() {
         let scratch = Scratch::new("ks-vst3-restore-fail");
         let mut app = app_with_tracks(&scratch);
-        app.vst3 = crate::vst3::Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(scratch.path("missing-dawsu-vst3-host.exe"));
-        let before = app.keysounds.document.clone();
+        app.plugins.vst3 = crate::vst3::Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(scratch.path("missing-dawsu-vst3-host.exe"));
+        let before = app.keysound.keysounds.document.clone();
         app.spawn_keysound_vst3_restore();
-        assert!(app.async_jobs.is_active());
+        assert!(app.jobs.async_jobs.is_active());
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.async_jobs.keysound_vst3_restore.is_active() {
+        while app.jobs.async_jobs.keysound_vst3_restore.is_active() {
             app.poll_keysound_vst3_restore();
             assert!(Instant::now() < deadline, "restore job timed out");
             std::thread::sleep(Duration::from_millis(2));
         }
-        assert!(app.status.contains("did not load"), "{}", app.status);
-        assert!(app.status.contains("saved instrument stays"), "{}", app.status);
-        assert_eq!(app.keysounds.document, before, "the saved plug-in and state are kept");
-        assert!(app.keysound_history.track_instances.is_empty());
-        assert!(!app.keysound_history.dirty);
+        assert!(app.shell.status.contains("did not load"), "{}", app.shell.status);
+        assert!(app.shell.status.contains("saved instrument stays"), "{}", app.shell.status);
+        assert_eq!(app.keysound.keysounds.document, before, "the saved plug-in and state are kept");
+        assert!(app.keysound.keysound_history.track_instances.is_empty());
+        assert!(!app.keysound.keysound_history.dirty);
     }
 
     #[test]
@@ -688,7 +692,7 @@ mod tests {
         let scratch = Scratch::new("ks-vst3-restore-stale");
         let mut app = app_with_tracks(&scratch);
         let track = restore_plan(&app).remove(0);
-        app.document_generation = 3;
+        app.doc_session.document_generation = 3;
         let stale = RestoredTrack { generation: 2, track, result: Err("no host".into()) };
         assert_eq!(app.attach_restored_keysound_vst3(stale), None);
     }
@@ -706,23 +710,23 @@ mod tests {
     fn a_track_without_an_instrument_offers_the_last_one_and_loads_nothing() {
         let scratch = Scratch::new("ks-vst3-last-offer");
         let mut app = app_with_tracks(&scratch);
-        let empty = app.keysounds.document.add_track("Lead", 3, false);
-        let with_vst3 = app.keysounds.document.tracks[0].id;
+        let empty = app.keysound.keysounds.document.add_track("Lead", 3, false);
+        let with_vst3 = app.keysound.keysounds.document.tracks[0].id;
         assert_eq!(app.last_vst3_instrument_offer(empty), None, "nothing remembered yet");
 
-        app.preferences.last_vst3_instrument = Some(kontakt());
-        let before = app.keysounds.document.clone();
+        app.shell.preferences.last_vst3_instrument = Some(kontakt());
+        let before = app.keysound.keysounds.document.clone();
         assert_eq!(app.last_vst3_instrument_offer(empty), Some("Kontakt 7"));
         // Offering never loads: no job, no instance, the track is unchanged.
-        assert!(!app.async_jobs.is_active());
-        assert!(app.keysound_history.track_instances.is_empty());
-        assert_eq!(app.keysounds.document, before);
+        assert!(!app.jobs.async_jobs.is_active());
+        assert!(app.keysound.keysound_history.track_instances.is_empty());
+        assert_eq!(app.keysound.keysounds.document, before);
 
         // A track with a saved instrument (VST3 or SoundFont) or a live one gets no offer.
-        let soundfont = app.keysounds.document.tracks[1].id;
+        let soundfont = app.keysound.keysounds.document.tracks[1].id;
         assert_eq!(app.last_vst3_instrument_offer(with_vst3), None);
         assert_eq!(app.last_vst3_instrument_offer(soundfont), None);
-        app.keysound_history.track_instances.insert(empty, "vst3-7".into());
+        app.keysound.keysound_history.track_instances.insert(empty, "vst3-7".into());
         assert_eq!(app.last_vst3_instrument_offer(empty), None);
         assert!(app.spawn_keysounds_load_last_vst3(with_vst3).is_err());
     }
@@ -734,13 +738,13 @@ mod tests {
         // A host file that cannot start: the load runs and fails like a broken plug-in.
         let dummy_host = scratch.path("dummy-vst3-host.exe");
         std::fs::write(&dummy_host, b"").unwrap();
-        app.vst3 = crate::vst3::Vst3Manager::with_search_dirs(vec![scratch.path("library")]).with_host_executable(dummy_host);
-        let empty = app.keysounds.document.add_track("Lead", 3, false);
-        app.preferences.last_vst3_instrument = Some(kontakt());
+        app.plugins.vst3 = crate::vst3::Vst3Manager::with_search_dirs(vec![scratch.path("library")]).with_host_executable(dummy_host);
+        let empty = app.keysound.keysounds.document.add_track("Lead", 3, false);
+        app.shell.preferences.last_vst3_instrument = Some(kontakt());
 
         assert_eq!(app.spawn_keysounds_load_last_vst3(empty).as_deref(), Ok("Kontakt 7"));
-        assert!(app.async_jobs.keysounds_vst3_load.is_some(), "the single-plugin load runs");
-        assert!(app.async_jobs.vst3_scan.is_none(), "no library scan");
+        assert!(app.jobs.async_jobs.keysounds_vst3_load.is_some(), "the single-plugin load runs");
+        assert!(app.jobs.async_jobs.vst3_scan.is_none(), "no library scan");
         assert_eq!(app.last_vst3_instrument_offer(empty), None, "no second offer while it loads");
         let deadline = Instant::now() + Duration::from_secs(10);
         let result = loop {
@@ -752,7 +756,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
         };
         assert!(result.is_err(), "the host is missing here");
-        assert_eq!(app.preferences.last_vst3_instrument, Some(kontakt()), "a failed load keeps the memory");
+        assert_eq!(app.shell.preferences.last_vst3_instrument, Some(kontakt()), "a failed load keeps the memory");
         assert_eq!(app.last_vst3_instrument_offer(empty), Some("Kontakt 7"), "offered again");
     }
 
@@ -787,29 +791,29 @@ mod tests {
         // The guard reaches the track's instance on the next capture.
         let scratch = Scratch::new("ks-vst3-last-rejected");
         let mut app = app_with_tracks(&scratch);
-        let id = app.keysounds.document.tracks[0].id;
-        record_rejected(&app.async_jobs.keysound_vst3_restore.last_load_rejected, id, "DEFAULT".into());
+        let id = app.keysound.keysounds.document.tracks[0].id;
+        record_rejected(&app.jobs.async_jobs.keysound_vst3_restore.last_load_rejected, id, "DEFAULT".into());
         app.adopt_last_load_rejected_default(id, "vst3-3");
-        assert_eq!(app.async_jobs.keysound_vst3_restore.rejected_baselines.get("vst3-3").map(String::as_str), Some("DEFAULT"));
+        assert_eq!(app.jobs.async_jobs.keysound_vst3_restore.rejected_baselines.get("vst3-3").map(String::as_str), Some("DEFAULT"));
     }
 
     #[test]
     fn a_loaded_or_changed_keysound_vst3_becomes_the_last_instrument() {
         let scratch = Scratch::new("ks-vst3-last-remember");
         let mut app = app_with_tracks(&scratch);
-        let ids: Vec<u64> = app.keysounds.document.tracks.iter().map(|t| t.id).collect();
+        let ids: Vec<u64> = app.keysound.keysounds.document.tracks.iter().map(|t| t.id).collect();
         app.remember_last_vst3_instrument(ids[1], None);
-        assert_eq!(app.preferences.last_vst3_instrument, None, "a SoundFont is not a VST3");
+        assert_eq!(app.shell.preferences.last_vst3_instrument, None, "a SoundFont is not a VST3");
         app.remember_last_vst3_instrument(ids[0], Some("Kontakt 7"));
-        assert_eq!(app.preferences.last_vst3_instrument, Some(kontakt()));
+        assert_eq!(app.shell.preferences.last_vst3_instrument, Some(kontakt()));
         // A new patch on the same plug-in keeps the name and takes the new state.
-        app.keysounds.document.tracks[0].instrument.vst3_state_b64 = Some("TkVX".into());
+        app.keysound.keysounds.document.tracks[0].instrument.vst3_state_b64 = Some("TkVX".into());
         app.remember_last_vst3_instrument(ids[0], None);
-        let last = app.preferences.last_vst3_instrument.clone().unwrap();
+        let last = app.shell.preferences.last_vst3_instrument.clone().unwrap();
         assert_eq!((last.plugin_name.as_str(), last.state_b64.as_deref()), ("Kontakt 7", Some("TkVX")));
         // Another plug-in without a known name is named after its file.
         app.remember_last_vst3_instrument(ids[2], None);
-        assert_eq!(app.preferences.last_vst3_instrument.unwrap().plugin_name, "Synth");
+        assert_eq!(app.shell.preferences.last_vst3_instrument.unwrap().plugin_name, "Synth");
     }
 
     #[test]
@@ -817,13 +821,13 @@ mod tests {
         let scratch = Scratch::new("ks-vst3-remember-none");
         let mut app = app_with_tracks(&scratch);
         // A dead instance id: the plug-in cannot answer, so the saved state is kept.
-        let id = app.keysounds.document.tracks[0].id;
-        app.keysound_history.track_instances.insert(id, "vst3-gone".into());
-        let before = app.keysounds.document.clone();
+        let id = app.keysound.keysounds.document.tracks[0].id;
+        app.keysound.keysound_history.track_instances.insert(id, "vst3-gone".into());
+        let before = app.keysound.keysounds.document.clone();
         app.remember_vst3_instruments();
-        assert_eq!(app.keysounds.document, before);
-        assert!(!app.keysound_history.dirty);
+        assert_eq!(app.keysound.keysounds.document, before);
+        assert!(!app.keysound.keysound_history.dirty);
         app.remember_vst3_instruments_on_focus();
-        assert_eq!(app.keysounds.document, before);
+        assert_eq!(app.keysound.keysounds.document, before);
     }
 }

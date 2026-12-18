@@ -41,8 +41,20 @@ pub(super) fn synth_chord_clip(pitches: &[u8], velocity: u8, duration_ms: f64) -
 }
 
 pub(crate) enum PreparedKeysoundTrack {
-    SoundFont { path: PathBuf, cached: Option<Arc<SampleInstrument>>, preset_index: usize },
-    Vst3 { host_exe: PathBuf, shm_name: String, plugin_path: PathBuf, plugin_uid: Option<String>, saved_state: Option<String>, channel: u8 },
+    SoundFont {
+        path: PathBuf,
+        cached: Option<Arc<SampleInstrument>>,
+        preset_index: usize,
+    },
+    Vst3 {
+        host_exe: PathBuf,
+        shm_name: String,
+        plugin_path: PathBuf,
+        plugin_uid: Option<String>,
+        saved_state: Option<String>,
+        channel: u8,
+        warnings: Arc<crate::vst3::PluginWarningQueue>,
+    },
     Synth,
 }
 
@@ -58,8 +70,8 @@ pub(crate) fn prepare_keysound_render_job(app: &mut Application, manifest: &[Sam
     }
     let mut track_targets = BTreeMap::new();
     for (tid, indices) in by_track {
-        let live_id = app.keysound_history.track_instances.get(&tid).cloned();
-        let track_meta = app.keysounds.document.tracks.iter().find(|t| t.id == tid).map(|t| {
+        let live_id = app.keysound.keysound_history.track_instances.get(&tid).cloned();
+        let track_meta = app.keysound.keysounds.document.tracks.iter().find(|t| t.id == tid).map(|t| {
             (
                 t.channel,
                 t.instrument.soundfont_path.clone(),
@@ -74,26 +86,34 @@ pub(crate) fn prepare_keysound_render_job(app: &mut Application, manifest: &[Sam
             && Path::new(sf_path_str).is_file()
         {
             let path = PathBuf::from(sf_path_str);
-            let cached = app.keysound_history.soundfont_cache.get(&path).cloned();
+            let cached = app.keysound.keysound_history.soundfont_cache.get(&path).cloned();
             let preset_index = track_meta.as_ref().map_or(0, |m| m.4);
             PreparedKeysoundTrack::SoundFont { path, cached, preset_index }
         } else {
-            let vst3_info = live_id.as_deref().and_then(|id| app.vst3.instance_info(id)).or_else(|| {
+            let vst3_info = live_id.as_deref().and_then(|id| app.plugins.vst3.instance_info(id)).or_else(|| {
                 track_meta.as_ref().and_then(|(_, path, uid, _, _)| {
                     let raw = path.as_deref()?;
                     if raw.to_ascii_lowercase().ends_with(".vst3") || Path::new(raw).exists() { Some((PathBuf::from(raw), uid.clone())) } else { None }
                 })
             });
             if let Some((plugin_path, plugin_uid)) = vst3_info
-                && let Ok(host_exe) = app.vst3.host_executable()
+                && let Ok(host_exe) = app.plugins.vst3.host_executable()
             {
                 let channel = track_meta.as_ref().map_or(0, |m| m.0);
                 let live_state = live_id
                     .as_deref()
-                    .and_then(|id| app.vst3.get_plugin_state(id).ok())
+                    .and_then(|id| app.plugins.vst3.get_plugin_state(id).ok())
                     .filter(|s| !s.is_empty())
                     .or_else(|| track_meta.as_ref().and_then(|m| m.3.as_deref()).filter(|s| !s.is_empty()).map(str::to_owned));
-                PreparedKeysoundTrack::Vst3 { host_exe, shm_name: app.vst3.next_shm_name(), plugin_path, plugin_uid, saved_state: live_state, channel }
+                PreparedKeysoundTrack::Vst3 {
+                    host_exe,
+                    shm_name: app.plugins.vst3.next_shm_name(),
+                    plugin_path,
+                    plugin_uid,
+                    saved_state: live_state,
+                    channel,
+                    warnings: app.plugins.vst3.warnings().clone(),
+                }
             } else {
                 PreparedKeysoundTrack::Synth
             }
@@ -136,7 +156,7 @@ pub(crate) fn render_manifest_clips_standalone(job: &PreparedKeysoundRenderJob, 
                     });
                 }
             }
-            PreparedKeysoundTrack::Vst3 { host_exe, shm_name, plugin_path, plugin_uid, saved_state, channel } => {
+            PreparedKeysoundTrack::Vst3 { host_exe, shm_name, plugin_path, plugin_uid, saved_state, channel, warnings } => {
                 let batches: Vec<Vec<MidiEvent>> = indices
                     .iter()
                     .map(|&idx| {
@@ -155,6 +175,7 @@ pub(crate) fn render_manifest_clips_standalone(job: &PreparedKeysoundRenderJob, 
                     &batches,
                     KEYSOUND_RENDER_RATE,
                     Some(cancel),
+                    warnings,
                 )
                 .map_err(|e| e.to_string())?;
                 for (&idx, buf) in indices.iter().zip(rendered) {
@@ -206,8 +227,8 @@ pub(crate) fn render_manifest_clips(app: &mut Application, manifest: &[SampleMan
         if cancel.is_cancelled() {
             return Err("Render cancelled.".into());
         }
-        let live_id = app.keysound_history.track_instances.get(&tid).cloned();
-        let track_meta = app.keysounds.document.tracks.iter().find(|t| t.id == tid).map(|t| {
+        let live_id = app.keysound.keysound_history.track_instances.get(&tid).cloned();
+        let track_meta = app.keysound.keysounds.document.tracks.iter().find(|t| t.id == tid).map(|t| {
             (
                 t.channel,
                 t.instrument.soundfont_path.clone(),
@@ -236,7 +257,7 @@ pub(crate) fn render_manifest_clips(app: &mut Application, manifest: &[SampleMan
             continue;
         }
 
-        let vst3_info = live_id.as_deref().and_then(|id| app.vst3.instance_info(id)).or_else(|| {
+        let vst3_info = live_id.as_deref().and_then(|id| app.plugins.vst3.instance_info(id)).or_else(|| {
             track_meta.as_ref().and_then(|(_, path, uid, _, _)| {
                 let raw = path.as_deref()?;
                 if raw.to_ascii_lowercase().ends_with(".vst3") || Path::new(raw).exists() { Some((PathBuf::from(raw), uid.clone())) } else { None }
@@ -247,7 +268,7 @@ pub(crate) fn render_manifest_clips(app: &mut Application, manifest: &[SampleMan
         let saved_state = track_meta.as_ref().and_then(|m| m.3.as_deref());
 
         if let Some((plugin_path, plugin_uid)) = vst3_info
-            && app.vst3.is_sidecar_available()
+            && app.plugins.vst3.is_sidecar_available()
         {
             let batches: Vec<Vec<MidiEvent>> = indices
                 .iter()
@@ -257,6 +278,7 @@ pub(crate) fn render_manifest_clips(app: &mut Application, manifest: &[SampleMan
                 })
                 .collect();
             let rendered = app
+                .plugins
                 .vst3
                 .render_midi_batches_via_vst3(
                     crate::vst3::Vst3RenderTarget { live_instance_id: live_id.as_deref(), plugin_path: &plugin_path, plugin_uid, saved_state_b64: saved_state },

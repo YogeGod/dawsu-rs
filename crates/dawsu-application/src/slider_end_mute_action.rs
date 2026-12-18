@@ -12,7 +12,7 @@ impl Application {
     /// not already at 5% volume) the open difficulty has. Returns `0` when no difficulty is open
     /// or when viewing a `[Hitsounds]` difficulty (`hs_mode == true`).
     pub fn count_unmuted_empty_slider_ends(&self) -> usize {
-        let Some(doc) = self.document.as_ref() else {
+        let Some(doc) = self.doc_session.document.as_ref() else {
             return 0;
         };
         if doc.hs_mode {
@@ -28,20 +28,20 @@ impl Application {
     /// Strictly idempotent: when `0` candidates remain (or on a `[Hitsounds]` difficulty), makes
     /// no edit, creates no Undo entry, and does not dirty the document.
     pub fn mute_empty_slider_ends(&mut self) -> Result<usize, String> {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current operation before muting slider ends.".into());
         }
-        let Some(doc) = self.document.as_mut() else {
+        let Some(doc) = self.doc_session.document.as_mut() else {
             return Err("Open a difficulty first.".into());
         };
         if doc.hs_mode {
-            self.status = "No unmuted empty slider ends found".into();
+            self.shell.status = "No unmuted empty slider ends found".into();
             return Ok(0);
         }
         let opts = default_open_diff_mute_options();
         let candidates = find_unmuted_empty_slider_ends(doc.composer.hitsounds(), &doc.file, &opts);
         if candidates.is_empty() {
-            self.status = "No unmuted empty slider ends found".into();
+            self.shell.status = "No unmuted empty slider ends found".into();
             return Ok(0);
         }
         let mut changed = 0usize;
@@ -49,11 +49,11 @@ impl Application {
             changed = apply_slider_end_mutes(hits, &candidates);
         });
         if changed == 0 {
-            self.status = "No unmuted empty slider ends found".into();
+            self.shell.status = "No unmuted empty slider ends found".into();
             return Ok(0);
         }
         let noun = if changed == 1 { "empty slider end" } else { "empty slider ends" };
-        self.status = format!("Muted {changed} {noun} (5% volume)");
+        self.shell.status = format!("Muted {changed} {noun} (5% volume)");
         self.refresh_recovery_edit();
         self.sync_audio();
         self.bump_view_revision();
@@ -90,16 +90,16 @@ mod tests {
     fn open_headless(scratch: &Scratch, path: &std::path::Path) -> Application {
         let mut app = Application::headless();
         let data = scratch.path("data");
-        app.data_root = data.clone();
-        app.project_root = Some(data.join("projects"));
+        app.shell.data_root = data.clone();
+        app.doc_session.project_root = Some(data.join("projects"));
         app.request_open(path.to_path_buf());
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy || app.document.is_none() {
+        while app.jobs.busy || app.doc_session.document.is_none() {
             app.poll();
             assert!(Instant::now() < deadline, "open did not finish");
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         app
     }
 

@@ -62,10 +62,10 @@ impl Application {
         would_change: impl Fn(&dawsu_hitsounding::SliderBody) -> bool,
         mut mutate: impl FnMut(&mut dawsu_hitsounding::Hitsounds, usize, bool),
     ) -> Result<(), String> {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current edit before changing a slider body".into());
         }
-        let doc = self.document.as_ref().ok_or("Open a difficulty first")?;
+        let doc = self.doc_session.document.as_ref().ok_or("Open a difficulty first")?;
         let bodies = doc.composer.hitsounds().bodies();
         let mut valid: Vec<usize> = indices.iter().copied().filter(|&i| i < bodies.len()).collect();
         valid.sort_unstable();
@@ -75,10 +75,10 @@ impl Application {
         }
         let default_mode = doc.composer.default_hitsound_mode;
         let Some(lane_step) = self.begin_lane_step() else { return Err("Open a difficulty first".into()) };
-        let doc = self.document.as_mut().ok_or("Open a difficulty first")?;
+        let doc = self.doc_session.document.as_mut().ok_or("Open a difficulty first")?;
         doc.composer.apply(BODY_STEP, |hits| valid.iter().for_each(|&i| mutate(hits, i, default_mode)));
         let playable_lanes: BTreeSet<SampleIdentity> = {
-            let hits = self.document.as_ref().ok_or("Open a difficulty first")?.composer.history.document();
+            let hits = self.doc_session.document.as_ref().ok_or("Open a difficulty first")?.composer.history.document();
             valid
                 .iter()
                 .flat_map(|&i| {
@@ -94,7 +94,7 @@ impl Application {
         self.sync_audio();
         self.bump_view_revision();
         if let (Some(which), Some(&first)) = (preview, valid.first())
-            && self.preferences.audition
+            && self.shell.preferences.audition
         {
             let _ = self.audition_slider_body(first, which);
         }

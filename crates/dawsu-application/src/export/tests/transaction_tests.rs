@@ -2,19 +2,19 @@ use super::*;
 
 fn corrupt_tracking(app: &Application, set: &Mapset) {
     let folder = set.source.parent().unwrap();
-    let _guard = crate::original_snapshot::writer(&app.data_root, folder).unwrap();
-    dawsu_foundation::safe_write::write_new(&crate::original_snapshot::snapshot_dir(&app.data_root, folder).join("created.json"), b"{").unwrap();
+    let _guard = crate::original_snapshot::writer(&app.shell.data_root, folder).unwrap();
+    dawsu_foundation::safe_write::write_new(&crate::original_snapshot::snapshot_dir(&app.shell.data_root, folder).join("created.json"), b"{").unwrap();
 }
 
 #[test]
 fn transaction_copy_keeps_direct_stamp() {
     let set = mapset("transaction-copy-stamp");
     let mut app = assert_parity(&set.source, options(std::slice::from_ref(&set.target)));
-    let stamp = app.export.stamp.clone().unwrap();
-    let plan = app.output_review.take().unwrap();
+    let stamp = app.save_export.export.stamp.clone().unwrap();
+    let plan = app.save_export.output_review.take().unwrap();
     app.write_reviewed(plan, set.scratch.path("backups"), None);
     wait_main(&mut app);
-    assert_eq!(app.export.stamp, Some(stamp));
+    assert_eq!(app.save_export.export.stamp, Some(stamp));
 }
 
 #[test]
@@ -22,8 +22,8 @@ fn transaction_copy_tracking_failure_rolls_back() {
     let set = mapset("transaction-copy-error");
     let mut app = assert_parity(&set.source, options(std::slice::from_ref(&set.target)));
     corrupt_tracking(&app, &set);
-    let plan = app.output_review.take().unwrap();
-    assert!(transaction::write(&app.data_root, &plan, &set.scratch.path("backups"), &|| false, None).is_err());
+    let plan = app.save_export.output_review.take().unwrap();
+    assert!(transaction::write(&app.shell.data_root, &plan, &set.scratch.path("backups"), &|| false, None).is_err());
     assert_eq!(std::fs::read_to_string(&set.target).unwrap(), set.target_bytes);
 }
 
@@ -32,7 +32,7 @@ fn transaction_save_tracking_failure_rolls_back() {
     let set = mapset("transaction-save-error");
     let mut app = opened(&set.source);
     let before = std::fs::read_to_string(&set.source).unwrap();
-    app.document.as_mut().unwrap().composer.apply("Volume", |h| h.set_volume(dawsu_hitsounding::MomentId(0), 55));
+    app.doc_session.document.as_mut().unwrap().composer.apply("Volume", |h| h.set_volume(dawsu_hitsounding::MomentId(0), 55));
     corrupt_tracking(&app, &set);
     app.save();
     wait_main(&mut app);
@@ -40,18 +40,18 @@ fn transaction_save_tracking_failure_rolls_back() {
         app.answer_save_review(true);
         wait_main(&mut app);
     }
-    assert!(app.is_dirty() && app.error.as_deref().is_some_and(|e| e.contains("EOF")), "{:?}", app.error);
+    assert!(app.is_dirty() && app.shell.error.as_deref().is_some_and(|e| e.contains("EOF")), "{:?}", app.shell.error);
     assert_eq!(std::fs::read_to_string(&set.source).unwrap(), before);
 }
 
 #[test]
 fn transaction_direct_alias_failure_restores_canonical_ledger_and_stages_binary() {
     let (scratch, mut app) = mixed_preview("transaction-alias");
-    let plan = app.export.preview.take().unwrap().plan;
+    let plan = app.save_export.export.preview.take().unwrap().plan;
     let canonical = plan.source.parent().unwrap().canonicalize().unwrap();
     let folder = canonical.as_path();
     let alias = scratch.path("defaults").join("..");
-    let data = &app.data_root;
+    let data = &app.shell.data_root;
     let ledger = crate::pending::Pending::for_mapset(data, folder).ledger().unwrap();
     let prior = ledger.scoped(crate::original_snapshot::recovery_set::optional).unwrap();
     let backups = scratch.path("backups");
@@ -91,7 +91,7 @@ fn transaction_external_edit_keeps_binary_recovery_and_blocks_writers() {
     dawsu_foundation::safe_write::write_new(&other, set.target_bytes.replace("Target", "Other").as_bytes()).unwrap();
     let mut app = assert_parity(&set.source, options(&[set.target.clone(), other.canonicalize().unwrap()]));
     corrupt_tracking(&app, &set);
-    let plan = app.output_review.take().unwrap();
+    let plan = app.save_export.output_review.take().unwrap();
     let first = &plan.files[0];
     let external = b"newer external edit";
     let change_after_first = || {
@@ -100,7 +100,7 @@ fn transaction_external_edit_keeps_binary_recovery_and_blocks_writers() {
         }
         false
     };
-    let data = &app.data_root;
+    let data = &app.shell.data_root;
     let error = transaction::write(data, &plan, &set.scratch.path("backups"), &change_after_first, None).err().unwrap();
     assert_eq!(std::fs::read(&first.path).unwrap(), external);
     let folder = set.source.parent().unwrap();
@@ -117,12 +117,12 @@ fn transaction_external_edit_keeps_binary_recovery_and_blocks_writers() {
 #[test]
 fn transaction_cancel_after_ledger_publish_restores_absence() {
     let (scratch, mut app) = mixed_preview("transaction-cancel");
-    let plan = app.export.preview.take().unwrap().plan;
+    let plan = app.save_export.export.preview.take().unwrap().plan;
     let ledger = plan.ledger.as_ref().unwrap();
     let ledger_path = ledger.scoped(|p| Ok(p.to_owned())).unwrap();
     assert!(!ledger_path.exists());
     let cancel = || ledger_path.exists();
-    let error = transaction::write(&app.data_root, &plan, &scratch.path("backups"), &cancel, None).err().unwrap();
+    let error = transaction::write(&app.shell.data_root, &plan, &scratch.path("backups"), &cancel, None).err().unwrap();
     assert!(error.contains("cancelled"), "{error}");
     assert!(!ledger_path.exists());
     assert!(plan.mix_paths().all(|p| !p.exists()));
@@ -132,8 +132,8 @@ fn transaction_cancel_after_ledger_publish_restores_absence() {
 fn publisher_copy_reconciles_only_written_names_and_restores_exact_metadata_on_failure() {
     for fail in [true, false] {
         let (scratch, mut app) = mixed_preview(if fail { "publisher-copy-error" } else { "publisher-copy" });
-        let plan = app.output_review.take().unwrap();
-        let data = &app.data_root;
+        let plan = app.save_export.output_review.take().unwrap();
+        let data = &app.shell.data_root;
         let folder = plan.source.parent().unwrap();
         let mut manifest = crate::ExportOwnershipManifest::default();
         let name = plan.mixes[0].path.file_name().unwrap().to_str().unwrap();
@@ -162,9 +162,9 @@ fn publisher_copy_reconciles_only_written_names_and_restores_exact_metadata_on_f
 #[test]
 fn publisher_direct_collapses_legacy_alias() {
     let (scratch, mut app) = mixed_preview("publisher-direct");
-    let plan = app.export.preview.take().unwrap().plan;
+    let plan = app.save_export.export.preview.take().unwrap().plan;
     let folder = plan.source.parent().unwrap();
-    let data = &app.data_root;
+    let data = &app.shell.data_root;
     let mut manifest = crate::ExportOwnershipManifest::default();
     let name = plan.mixes[0].path.file_name().unwrap().to_str().unwrap();
     manifest.owned_samples.insert(name.to_ascii_uppercase(), "old".into());

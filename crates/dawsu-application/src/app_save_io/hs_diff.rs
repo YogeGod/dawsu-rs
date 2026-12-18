@@ -44,7 +44,14 @@ impl Application {
     /// When `reuse_existing` is `true` and a hitsound diff already exists in the folder, returns
     /// that path without touching or overwriting its saved project.
     pub fn create_hitsound_diff(&self, sibling_path: &Path, reuse_existing: bool, starter_mode: Option<project::HsStarterMode>) -> Result<PathBuf, String> {
-        Self::create_reference(&self.data_root, self.project_root.as_deref(), sibling_path, reuse_existing, starter_mode, &AtomicBool::new(false))
+        Self::create_reference(
+            &self.shell.data_root,
+            self.doc_session.project_root.as_deref(),
+            sibling_path,
+            reuse_existing,
+            starter_mode,
+            &AtomicBool::new(false),
+        )
     }
 
     fn create_reference(
@@ -187,14 +194,14 @@ impl Application {
     /// uses and no mix or other sample file is written. Unsaved edits are refused (save first),
     /// and the open difficulty stays untouched on disk.
     pub fn create_hitsound_diff_from_current(&self) -> Result<PathBuf, String> {
-        Self::create_saved(&self.data_root, self.project_root.as_deref(), &self.saved_source()?, &AtomicBool::new(false))
+        Self::create_saved(&self.shell.data_root, self.doc_session.project_root.as_deref(), &self.saved_source()?, &AtomicBool::new(false))
     }
 
     fn saved_source(&self) -> Result<PathBuf, String> {
         if self.is_busy() || self.is_stroke_open() {
             return Err("Finish the current operation before creating a Hitsounds diff.".into());
         }
-        let doc = self.document.as_ref().ok_or("Open a difficulty first.")?;
+        let doc = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
         if self.has_dirty_beatmap() || !doc.pending.is_empty() {
             return Err("Save the difficulty first: the Hitsounds diff is a copy of the saved difficulty.".into());
         }
@@ -210,15 +217,15 @@ impl Application {
         if self.is_mapset_busy() || self.has_disk_write_in_flight() || self.is_stroke_open() {
             return Err("Finish the current operation first.".into());
         }
-        let data = self.data_root.clone();
-        let projects = self.project_root.clone();
-        let generation = self.document_generation;
+        let data = self.shell.data_root.clone();
+        let projects = self.doc_session.project_root.clone();
+        let generation = self.doc_session.document_generation;
         let (tx, rx) = std::sync::mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
-        self.cancel = cancel.clone();
-        self.jobs = Some(rx);
-        self.busy = true;
-        self.status = "Creating Hitsounds difficulty…".into();
+        self.jobs.cancel = cancel.clone();
+        self.jobs.jobs = Some(rx);
+        self.jobs.busy = true;
+        self.shell.status = "Creating Hitsounds difficulty…".into();
         self.bump_view_revision();
         std::thread::spawn(move || {
             let result = match starter {
@@ -230,7 +237,7 @@ impl Application {
         Ok(())
     }
     pub fn take_created_difficulty(&mut self) -> bool {
-        std::mem::take(&mut self.created_difficulty)
+        std::mem::take(&mut self.doc_session.created_difficulty)
     }
     fn create_saved(data: &Path, project_root: Option<&Path>, path: &Path, cancel: &AtomicBool) -> Result<PathBuf, String> {
         let folder = path.parent().ok_or("Difficulty has no parent folder.")?;
@@ -308,12 +315,12 @@ mod tests {
     fn open(app: &mut Application, path: PathBuf) {
         app.request_open(path);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     }
 
     /// A copy of the ranked-style fixture (stacked additions, volume and index changes, a slider,
@@ -333,9 +340,9 @@ mod tests {
     fn create_rejects_an_in_flight_keysound_write() {
         let mut app = Application::headless();
         let (_tx, rx) = std::sync::mpsc::channel();
-        app.async_jobs.keysounds_bounce = Some(rx);
+        app.jobs.async_jobs.keysounds_bounce = Some(rx);
         assert!(app.begin_create_hitsound_diff("unused.osu".into(), project::HsStarterMode::Default12).is_err());
-        assert!(app.jobs.is_none());
+        assert!(app.jobs.jobs.is_none());
     }
 
     #[test]
@@ -344,8 +351,8 @@ mod tests {
             let scratch = Scratch::new("hs-create-locked");
             let folder = ranked_copy(&scratch);
             let mut app = Application::headless();
-            app.data_root = scratch.path("data");
-            let guard = crate::original_snapshot::lock(&app.data_root, &folder).unwrap();
+            app.shell.data_root = scratch.path("data");
+            let guard = crate::original_snapshot::lock(&app.shell.data_root, &folder).unwrap();
             let before = names(&folder);
             app.begin_create_hitsound_diff(folder.join(SOURCE), mode).unwrap();
             assert!(app.begin_create_hitsound_diff(folder.join(SOURCE), mode).is_err());
@@ -356,13 +363,13 @@ mod tests {
             assert_eq!(names(&folder), before);
             drop(guard);
             let until = Instant::now() + Duration::from_secs(30);
-            while app.busy {
+            while app.jobs.busy {
                 app.poll();
                 assert!(Instant::now() < until);
                 std::thread::sleep(Duration::from_millis(5));
             }
-            assert!(app.error.is_none(), "{:?}", app.error);
-            assert!(app.document.is_some());
+            assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+            assert!(app.doc_session.document.is_some());
             assert_eq!(names(&folder).difference(&before).count(), 1);
         }
     }
@@ -374,27 +381,27 @@ mod tests {
         let mut app = Application::headless_with_projects(scratch.path("data"));
         open(&mut app, folder.join(SOURCE));
         let before = names(&folder);
-        let guard = crate::original_snapshot::lock(&app.data_root, &folder).unwrap();
+        let guard = crate::original_snapshot::lock(&app.shell.data_root, &folder).unwrap();
         app.generate_hitsound_diff();
         app.poll();
         assert!(app.is_busy());
         app.cancel_job();
         drop(guard);
         let deadline = Instant::now() + Duration::from_secs(30);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(names(&folder), before);
-        app.error = None;
+        app.shell.error = None;
         app.generate_hitsound_diff();
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         assert_eq!(names(&folder).difference(&before).count(), 1);
         assert!(app.take_created_difficulty());
         assert!(!app.take_created_difficulty());
@@ -404,18 +411,18 @@ mod tests {
         let scratch = Scratch::new("hs-create-failed");
         let folder = ranked_copy(&scratch);
         let mut app = Application::headless();
-        app.data_root = scratch.path("data");
-        std::fs::create_dir_all(&app.data_root).unwrap();
-        std::fs::write(app.data_root.join("original-snapshots"), b"blocked").unwrap();
+        app.shell.data_root = scratch.path("data");
+        std::fs::create_dir_all(&app.shell.data_root).unwrap();
+        std::fs::write(app.shell.data_root.join("original-snapshots"), b"blocked").unwrap();
         let before = names(&folder);
         app.begin_create_hitsound_diff(folder.join(SOURCE), project::HsStarterMode::Default12).unwrap();
         let until = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < until);
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(app.error.is_some());
+        assert!(app.shell.error.is_some());
         assert_eq!(names(&folder), before);
     }
 
@@ -452,7 +459,7 @@ mod tests {
         let before = names(&folder);
 
         let mut app = Application::headless();
-        app.project_root = Some(scratch.path("projects"));
+        app.doc_session.project_root = Some(scratch.path("projects"));
         open(&mut app, source.clone());
         let source_moments = app.document().unwrap().composer.hitsounds().moments().to_vec();
         let created = app.create_hitsound_diff_from_current().unwrap();
@@ -528,7 +535,7 @@ mod tests {
         let before = names(&folder);
 
         let mut app = Application::headless();
-        app.project_root = Some(scratch.path("projects"));
+        app.doc_session.project_root = Some(scratch.path("projects"));
         open(&mut app, source.clone());
         let created = app.create_hitsound_diff_from_current().unwrap();
 
@@ -560,7 +567,7 @@ mod tests {
         let before = names(&folder);
 
         let mut app = Application::headless();
-        app.project_root = Some(scratch.path("projects"));
+        app.doc_session.project_root = Some(scratch.path("projects"));
         open(&mut app, folder.join(SOURCE));
         assert!(app.toggle_step_hit(0, 1250.0), "the edit lands");
         assert!(app.has_dirty_beatmap());

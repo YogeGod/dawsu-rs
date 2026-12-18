@@ -2,30 +2,33 @@ use crate::Application;
 
 impl Application {
     pub fn has_active_background_jobs(&self) -> bool {
-        self.busy
-            || self.song_loading
-            || self.drum_stem_loading
-            || self.drum_vst_loading
-            || self.sweep.is_some()
-            || self.sound_set_check_pending
-            || self.export.has_active_work()
-            || self.stem_separation.is_running()
-            || self.async_jobs.is_active()
-            || self.autosave_job.is_some()
+        self.jobs.busy
+            || self.jobs.song_loading
+            || self.playback.drum_stem_loading
+            || self.plugins.drum_vst_loading
+            || self.jobs.sweep.is_some()
+            || self.save_export.sound_set_check_pending
+            || self.save_export.export.has_active_work()
+            || self.plugins.stem_separation.is_running()
+            || self.jobs.async_jobs.is_active()
+            || self.recovery.autosave_job.is_some()
             || self.media_preview_has_active_work()
-            || self.preview_skin_audio.is_active()
-            || self.sample_editor.has_active_work()
+            || self.playback.preview_skin_audio.is_active()
+            || self.editor_view.sample_editor.has_active_work()
     }
 
     pub fn is_busy(&self) -> bool {
         // Sample preset and shared base apply-all jobs write files: closing and editing must wait for them too.
-        self.busy
-            || self.async_jobs.drum_presets.is_active()
-            || self.async_jobs.shared_base_apply_all.is_some()
-            || self.export.cleaning_up()
-            || self.sample_editor.is_bouncing()
+        self.jobs.busy
+            || self.jobs.async_jobs.drum_presets.is_active()
+            || self.jobs.async_jobs.shared_base_apply_all.is_some()
+            || self.save_export.export.cleaning_up()
+            || self.editor_view.sample_editor.is_bouncing()
     }
     pub(crate) fn is_mapset_busy(&self) -> bool {
-        self.busy || self.async_jobs.keysounds_bounce.is_some() || self.async_jobs.shared_base_apply_all.is_some() || self.export.cleaning_up()
+        self.jobs.busy
+            || self.jobs.async_jobs.keysounds_bounce.is_some()
+            || self.jobs.async_jobs.shared_base_apply_all.is_some()
+            || self.save_export.export.cleaning_up()
     }
 }

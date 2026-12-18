@@ -1,0 +1,350 @@
+//! Reviewable map output. Planning reads snapshots; applying checks every target again.
+
+mod execute;
+mod plan;
+mod volume_plan;
+
+use crate::{Document, mixes};
+use dawsu_hitsounding::Hitsounds;
+use dawsu_osu_format::OsuFile;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+pub use dawsu_export::osu_diff::*;
+pub(crate) use dawsu_export::verify::VerifyExpectation;
+pub use dawsu_export::verify::{ExportFileVerificationEntry, ExportVerificationSummary, FileVerificationReport, PlannedFile, VerificationCheckItem};
+pub use execute::copy;
+pub(crate) use execute::copy_report;
+#[cfg(test)]
+pub(crate) use plan::generate_report;
+pub(crate) use plan::{ExportConfig, export_report, generate_report_with_options};
+pub use plan::{generate, new_diff};
+
+pub struct Source {
+    pub file: OsuFile,
+    pub hits: Hitsounds,
+    pub path: PathBuf,
+    pub folder_files: Vec<String>,
+    pub version: u64,
+    /// The open document's pending files: mixes read them and allocations skip their names.
+    pub(crate) pending: crate::pending::Pending,
+    /// Persistent map of mix content SHA-256 hex -> assigned custom index.
+    pub(crate) export_index_schema: std::collections::BTreeMap<String, u32>,
+}
+
+impl Source {
+    pub fn from_document(d: &Document) -> Self {
+        Self {
+            file: d.file.clone(),
+            hits: d.composer.hitsounds().clone(),
+            path: d.path.clone(),
+            // The mapset's files as the editor sees them, pending ones included.
+            folder_files: {
+                let mut files = d.files.clone();
+                files.extend(d.pending.files().map(|file| file.name.clone()));
+                files.sort();
+                files.dedup();
+                files
+            },
+            version: d.composer.history.version(),
+            pending: d.pending.clone(),
+            export_index_schema: d.export_index_schema.clone(),
+        }
+    }
+}
+
+/// What Copy did to one target, counted for the Export window.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TargetCounts {
+    pub path: PathBuf,
+    /// Source moments matched to a target moment.
+    pub matched: usize,
+    /// Source moments with no target moment within Match within.
+    pub unmatched: usize,
+    /// Target moments given a new sound or volume.
+    pub changed: usize,
+    /// Target moments where a later source moment replaced an earlier one.
+    pub collisions: usize,
+    /// Target moments that kept their own sound to avoid a silent hitnormal.
+    pub kept_from_silent: usize,
+    /// Slider and spinner ends muted.
+    pub muted: usize,
+    /// Unmuted empty slider (and optional spinner) ends eligible for muting.
+    pub mute_candidates: usize,
+    /// Unmatched target gameplay object edges given the optional fallback sound.
+    pub fallback_applied: usize,
+}
+
+pub struct WritePlan {
+    pub label: String,
+    pub files: Vec<PlannedFile>,
+    pub(crate) mixes: Vec<mixes::StagedMix>,
+    /// The pending files the planned difficulties play, written with the mixes.
+    pub(crate) pending: Vec<mixes::StagedMix>,
+    /// Where the files this plan creates are recorded.
+    pub(crate) ledger: Option<crate::pending::Ledger>,
+    pub(crate) combinations: Vec<crate::ExportCombination>,
+    pub(crate) generation: Option<PathBuf>,
+    /// The difficulty Generate makes, and how many of the first `mixes` are Generate's own.
+    /// Only these go into Generate's receipt; Copy's files and mixes never do.
+    pub(crate) generated: Option<(PathBuf, usize)>,
+    pub(super) include_slider_audio: bool,
+    pub details: Vec<String>,
+    /// Copy's counts per target, in target order. Empty for Generate.
+    pub targets: Vec<TargetCounts>,
+    /// Copy's per-moment outcomes per target path, in target order. Empty for Generate.
+    pub(crate) moments: Vec<(PathBuf, Vec<dawsu_hitsounding::copy::MomentReport>)>,
+    /// The target difficulties whose per-difficulty project should start with HS mode on.
+    pub(crate) hs_mode_targets: Vec<PathBuf>,
+    /// Non-blocking osu! Ranking Criteria & playback warnings for newly staged mixes.
+    pub sample_warnings: Vec<crate::sample_checks::SampleHealthReport>,
+    /// The custom-index schema after this write, which replaces the mapset's; `None` without mixes.
+    pub(crate) export_index_schema: Option<std::collections::BTreeMap<String, u32>>,
+    /// Slider tick green lines injected by `TickPolicy::Render`, keyed by target filename.
+    pub(crate) tick_writes: std::collections::BTreeMap<String, Vec<dawsu_hitsounding::tick_render::TickWrite>>,
+    pub verification: ExportVerificationSummary,
+    pub(crate) pending_snapshot: Option<crate::pending::Pending>,
+    pub source: PathBuf,
+    pub version: u64,
+}
+
+impl WritePlan {
+    pub fn export_combinations(&self) -> &[crate::ExportCombination] {
+        &self.combinations
+    }
+
+    pub fn includes_slider_audio(&self) -> bool {
+        self.include_slider_audio
+    }
+
+    /// The base hitsound difficulty this plan writes, if Generate is part of it.
+    pub fn generated_file(&self) -> Option<&Path> {
+        self.generated.as_ref().map(|(path, _)| path.as_path())
+    }
+
+    pub fn mix_paths(&self) -> impl Iterator<Item = &Path> {
+        self.mixes.iter().map(|mix| mix.path.as_path())
+    }
+
+    pub fn created_mix_paths(&self) -> impl Iterator<Item = &Path> {
+        self.mixes.iter().filter(|mix| !mix.is_reused()).map(|mix| mix.path.as_path())
+    }
+
+    pub fn reused_mix_paths(&self) -> impl Iterator<Item = &Path> {
+        self.mixes.iter().filter(|mix| mix.is_reused()).map(|mix| mix.path.as_path())
+    }
+
+    /// Total uncompressed bytes of newly staged (non-reused) mixes and pending samples.
+    pub fn staged_new_bytes(&self) -> u64 {
+        self.mixes.iter().chain(self.pending.iter()).filter(|mix| !mix.is_reused()).map(|mix| mix.wav_bytes().len() as u64).fold(0u64, u64::saturating_add)
+    }
+
+    /// Plain-English summary of per-object `.osu` volume updates, timing-line changes, and
+    /// created vs. reused `.wav` mixes for the Write Review modal.
+    pub fn volume_clarity_lines(&self) -> Vec<String> {
+        let mut object_changes = 0usize;
+        let mut timing_changes = 0usize;
+        for target in &self.files {
+            let summary = target.file.change_summary();
+            object_changes += summary.hit_objects_changed;
+            timing_changes += summary.green_lines_added + summary.green_lines_edited + summary.green_lines_removed;
+        }
+        let created_wav = self.created_mix_paths().count();
+        let reused_wav = self.reused_mix_paths().count();
+        let mut lines = Vec::new();
+        if object_changes > 0 && timing_changes == 0 {
+            lines.push(format!("Per-object .osu volumes only: {object_changes} object(s) updated, 0 new timing lines needed."));
+        } else if timing_changes > 0 {
+            lines.push(format!(
+                "Per-object .osu changes: {object_changes} | Timing-line volume changes: {timing_changes} (used where shared moments or slider bodies need distinct volumes)."
+            ));
+        }
+        if created_wav > 0 || reused_wav > 0 {
+            let ext = if self.mixes.iter().all(|mix| mix.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ogg"))) {
+                ".ogg"
+            } else if self.mixes.iter().all(|mix| mix.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("wav"))) {
+                ".wav"
+            } else {
+                "sample file(s)"
+            };
+            lines.push(format!("Sample mixes: {created_wav} new {ext} created, {reused_wav} existing {ext} reused."));
+        }
+        lines
+    }
+
+    /// Plain-English osu! Ranking Criteria warnings and mastering notes for newly staged sample mixes.
+    pub fn sample_warning_lines(&self) -> Vec<String> {
+        let mut lines: Vec<String> = self.sample_warnings.iter().flat_map(crate::sample_checks::SampleHealthReport::warnings).collect();
+        lines.extend(crate::mix_notes::lines(&self.mixes));
+        lines
+    }
+
+    /// Inspects newly staged mixes in this plan and records any RC health warnings.
+    pub(crate) fn check_staged_mixes(&mut self) {
+        self.sample_warnings.clear();
+        for mix in self.mixes.iter().filter(|mix| !mix.is_reused()) {
+            let name = mix.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| mix.path.display().to_string());
+            if let Some(report) = crate::sample_checks::inspect_wav_bytes(name, mix.wav_bytes())
+                && !report.is_healthy()
+            {
+                self.sample_warnings.push(report);
+            }
+        }
+    }
+
+    pub(crate) fn mix_clip(&self, index: usize) -> Option<dawsu_audio::AudioClip> {
+        self.mixes.get(index).map(mixes::StagedMix::clip)
+    }
+
+    pub(crate) fn clean_redundant_greenlines(&mut self) -> usize {
+        let mut total = 0;
+        for target in &mut self.files {
+            let cleaned = dawsu_hitsounding::cleanup::clean_up_green_lines(&target.file);
+            if cleaned.removed > 0 {
+                target.replace_file(cleaned.file);
+                total += cleaned.removed;
+            }
+        }
+        if total > 0 {
+            let noun = if total == 1 { "greenline" } else { "greenlines" };
+            self.details.push(format!("Removed {total} redundant {noun}."));
+        }
+        total
+    }
+
+    /// The names of the pending files this plan writes into the mapset.
+    pub(crate) fn pending_names(&self) -> Vec<String> {
+        self.pending.iter().filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect()
+    }
+
+    pub(crate) fn folder_listing_after_writes(&self) -> Vec<String> {
+        let pending = crate::pending::Pending::default();
+        let mut files = self.source.parent().filter(|root| root.exists()).and_then(|root| crate::pending::listing(root, &pending).ok()).unwrap_or_default();
+        for mix in self.mixes.iter().chain(&self.pending) {
+            if let Some(name) = mix.path.file_name().and_then(|n| n.to_str()) {
+                files.push(name.to_owned());
+            }
+        }
+        files.sort();
+        files.dedup();
+        files
+    }
+
+    /// Runs the full 4-part read-back verification across every planned `.osu` file and pre-warms
+    /// every cached `.osu` line diff. Stores the result in `self.verification` even if any check fails.
+    pub(crate) fn verify_and_finalize(
+        &mut self,
+        source: &Source,
+        pre_envelope_errors: &HashMap<PathBuf, (Option<f64>, String)>,
+        is_hitsound_only: bool,
+    ) -> ExportVerificationSummary {
+        self.pending_snapshot = Some(source.pending.clone());
+        let input =
+            execute::build_verification_input(self.source.parent(), &self.files, &self.mixes, &self.pending, is_hitsound_only, true, Some(&source.pending));
+        let summary = dawsu_export::verify::verify_planned_files(&mut self.files, pre_envelope_errors, &input);
+        self.verification = summary.clone();
+        summary
+    }
+
+    /// Hard pre-write verification gate for both `WritePlan::apply` and isolated hitsound-only export.
+    pub fn verify_planned_files_for_export(&self, is_hitsound_only: bool) -> Result<(), String> {
+        dawsu_export::verify::verify_planned_files_pre_write(&self.files, is_hitsound_only, || {
+            execute::build_verification_input(
+                self.source.parent(),
+                &self.files,
+                &self.mixes,
+                &self.pending,
+                is_hitsound_only,
+                false,
+                self.pending_snapshot.as_ref(),
+            )
+        })
+    }
+
+    /// Hard pre-write verification gate for Direct `WritePlan::apply`.
+    pub fn verify_planned_files_for_apply(&self) -> Result<(), String> {
+        self.verify_planned_files_for_export(false)
+    }
+}
+
+#[cfg(test)]
+use dawsu_hitsounding::copy::CopyOptions;
+#[cfg(test)]
+use plan::difficulty_label;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_copy_target_is_named_by_its_difficulty_not_its_path() {
+        // `\` separates folders only on Windows, so other systems get a path in their own spelling.
+        let path = if cfg!(windows) {
+            Path::new(r"\\?\F:\osu!\Songs\1 A - B\A - B (C) [Insane].osu")
+        } else {
+            Path::new("/osu!/Songs/1 A - B/A - B (C) [Insane].osu")
+        };
+        let named = OsuFile::read(b"osu file format v14\n[Metadata]\nVersion:Akitoshi's Insane\n".to_vec()).file;
+        assert_eq!(difficulty_label(&named, path), "Akitoshi's Insane");
+        let unnamed = OsuFile::read(b"osu file format v14\n[Metadata]\nVersion: \n".to_vec()).file;
+        assert_eq!(difficulty_label(&unnamed, path), "A - B (C) [Insane]");
+    }
+
+    #[test]
+    fn volume_clarity_lines_reports_created_and_reused_mixes() {
+        let dir = std::env::temp_dir().join("dawsu-output-clarity-test");
+        let plan = WritePlan {
+            label: "Test".into(),
+            files: Vec::new(),
+            mixes: vec![mixes::StagedMix::pending(&dir, "new_mix.wav", vec![1, 2, 3])],
+            pending: Vec::new(),
+            ledger: None,
+            combinations: Vec::new(),
+            generation: None,
+            generated: None,
+            include_slider_audio: false,
+            details: Vec::new(),
+            targets: Vec::new(),
+            moments: Vec::new(),
+            hs_mode_targets: Vec::new(),
+            sample_warnings: Vec::new(),
+            export_index_schema: Default::default(),
+            tick_writes: Default::default(),
+            verification: Default::default(),
+            pending_snapshot: None,
+            source: dir.join("map.osu"),
+            version: 1,
+        };
+        let lines = plan.volume_clarity_lines();
+        assert_eq!(plan.created_mix_paths().count(), 1);
+        assert_eq!(plan.reused_mix_paths().count(), 0);
+        assert!(lines.iter().any(|l| l.contains("1 new .wav created, 0 existing .wav reused")));
+    }
+
+    #[test]
+    fn verify_and_finalize_blocks_tampered_output_and_apply_writes_nothing() {
+        let scratch = dawsu_test_support::Scratch::new("verify-tamper");
+        let map_path = scratch.path("src.osu");
+        let target_path = scratch.path("dst.osu");
+        let src_bytes = b"osu file format v14\n\n[General]\nMode:0\nAudioFilename:a.mp3\n\n[Metadata]\nVersion:Src\n\n[Events]\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,2,0:0:0:0:\n";
+        let dst_bytes = b"osu file format v14\n\n[General]\nMode:0\nAudioFilename:a.mp3\n\n[Metadata]\nVersion:Dst\n\n[Events]\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
+        std::fs::write(&map_path, src_bytes).unwrap();
+        std::fs::write(&target_path, dst_bytes).unwrap();
+        let mut doc = crate::Document::read(&map_path).unwrap();
+        let source = Source::from_document(&doc);
+        let mut diagnostics = Vec::new();
+        let mut plan =
+            copy_report(&source, Path::new(""), std::slice::from_ref(&target_path), &CopyOptions::default(), &|| false, &mut diagnostics, &mut |_, _| {})
+                .unwrap();
+        // Tamper with the planned file so verification catches the hitsound mismatch.
+        let tampered_bytes = b"osu file format v14\n\n[General]\nMode:0\nAudioFilename:a.mp3\n\n[Metadata]\nVersion:Dst\n\n[Events]\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
+        plan.files[0].replace_file(OsuFile::read(tampered_bytes.to_vec()).file);
+        let summary = plan.verify_and_finalize(&source, &HashMap::new(), false);
+        assert!(!summary.passed);
+        assert_eq!(summary.failed_files, 1);
+        let err = plan.apply(&scratch.path("backups"), &|| false).unwrap_err();
+        assert!(err.contains("Save verification stopped"), "unexpected error: {err}");
+        assert_eq!(std::fs::read(&target_path).unwrap(), dst_bytes);
+        let _ = &mut doc;
+    }
+}

@@ -334,58 +334,58 @@ fn scan_siblings_worker(
 
 impl Application {
     pub fn set_shared_base_modal_open(&mut self, open: bool) {
-        if self.async_jobs.shared_base_scan.modal_open != open {
-            self.async_jobs.shared_base_scan.modal_open = open;
+        if self.jobs.async_jobs.shared_base_scan.modal_open != open {
+            self.jobs.async_jobs.shared_base_scan.modal_open = open;
             if open {
-                let leniency = self.async_jobs.shared_base_scan.desired_leniency_ms;
+                let leniency = self.jobs.async_jobs.shared_base_scan.desired_leniency_ms;
                 self.request_shared_base_scan(leniency);
             }
         }
     }
 
     pub fn is_shared_base_scanning(&self) -> bool {
-        self.async_jobs.shared_base_scan.is_active()
+        self.jobs.async_jobs.shared_base_scan.is_active()
     }
 
     pub fn request_shared_base_scan(&mut self, leniency_ms: f64) {
         let clamped = clamp_leniency(leniency_ms);
-        self.async_jobs.shared_base_scan.desired_leniency_ms = clamped;
+        self.jobs.async_jobs.shared_base_scan.desired_leniency_ms = clamped;
         self.recompute_scan_cache();
-        if self.document.is_none() {
+        if self.doc_session.document.is_none() {
             return;
         }
-        if self.async_jobs.shared_base_scan.rx.is_some() {
-            self.async_jobs.shared_base_scan.rerun_pending = true;
+        if self.jobs.async_jobs.shared_base_scan.rx.is_some() {
+            self.jobs.async_jobs.shared_base_scan.rerun_pending = true;
             return;
         }
         self.spawn_shared_base_scan_worker();
     }
 
     pub(super) fn recompute_scan_cache(&mut self) {
-        let Some(document) = self.document.as_ref() else {
-            self.async_jobs.shared_base_scan.cached_status = None;
+        let Some(document) = self.doc_session.document.as_ref() else {
+            self.jobs.async_jobs.shared_base_scan.cached_status = None;
             return;
         };
         // Only the status is kept: the difficulty projections are computed where they are shown
         // (`shared_base_diff_projections`). Computing them here on every edit cost ~7 ms a time on
         // a 7,000-hit map and nothing read them (perf/hit-placement).
-        let status = build_status(document, self.base_layer.cache.cached_layer.as_ref());
-        self.async_jobs.shared_base_scan.cached_status = Some(status);
+        let status = build_status(document, self.doc_session.base_layer.cache.cached_layer.as_ref());
+        self.jobs.async_jobs.shared_base_scan.cached_status = Some(status);
     }
 
     fn spawn_shared_base_scan_worker(&mut self) {
-        let Some(document) = self.document.as_ref() else {
+        let Some(document) = self.doc_session.document.as_ref() else {
             return;
         };
         let Some(mapset_root) = document.path.parent().map(Path::to_path_buf) else {
             return;
         };
         let active_path = document.path.clone();
-        let doc_gen = self.document_generation;
-        let siblings_rev = self.osu_watch.siblings_revision();
-        let layer_rev = self.base_layer.cache.layer_revision;
+        let doc_gen = self.doc_session.document_generation;
+        let siblings_rev = self.doc_session.osu_watch.siblings_revision();
+        let layer_rev = self.doc_session.base_layer.cache.layer_revision;
         let history_ver = document.composer.history.version();
-        let scan = &mut self.async_jobs.shared_base_scan;
+        let scan = &mut self.jobs.async_jobs.shared_base_scan;
         scan.last_doc_gen = doc_gen;
         scan.last_siblings_revision = siblings_rev;
         scan.last_layer_revision = layer_rev;
@@ -405,23 +405,23 @@ impl Application {
     }
 
     pub(crate) fn poll_shared_base_scan(&mut self) {
-        let Some(rx) = self.async_jobs.shared_base_scan.rx.as_ref() else {
+        let Some(rx) = self.jobs.async_jobs.shared_base_scan.rx.as_ref() else {
             self.maybe_trigger_shared_base_scan();
             return;
         };
         match rx.try_recv() {
             Ok(outcome) => {
-                self.async_jobs.shared_base_scan.rx = None;
-                let current_root = self.document.as_ref().and_then(|d| d.path.parent().map(Path::to_path_buf));
-                if outcome.doc_generation == self.document_generation && current_root.as_ref() == Some(&outcome.mapset_root) {
-                    let scan = &mut self.async_jobs.shared_base_scan;
+                self.jobs.async_jobs.shared_base_scan.rx = None;
+                let current_root = self.doc_session.document.as_ref().and_then(|d| d.path.parent().map(Path::to_path_buf));
+                if outcome.doc_generation == self.doc_session.document_generation && current_root.as_ref() == Some(&outcome.mapset_root) {
+                    let scan = &mut self.jobs.async_jobs.shared_base_scan;
                     let keep_set: BTreeSet<PathBuf> = outcome.reused_paths.into_iter().collect();
                     scan.sibling_cache.entries.retain(|path, _| keep_set.contains(path));
                     for entry in outcome.updated_entries {
                         scan.sibling_cache.entries.insert(entry.path.clone(), entry);
                     }
                     scan.sibling_cache.skipped_large_paths = outcome.skipped_large_paths.into_iter().collect();
-                    if let Some(doc) = self.document.as_mut()
+                    if let Some(doc) = self.doc_session.document.as_mut()
                         && !outcome.discovered_difficulties.is_empty()
                         && (doc.difficulties != outcome.discovered_difficulties || doc.hs_difficulties != outcome.discovered_hs_difficulties)
                     {
@@ -430,15 +430,15 @@ impl Application {
                     self.recompute_scan_cache();
                     self.bump_view_revision();
                 }
-                if self.async_jobs.shared_base_scan.rerun_pending && self.document.is_some() {
+                if self.jobs.async_jobs.shared_base_scan.rerun_pending && self.doc_session.document.is_some() {
                     self.spawn_shared_base_scan_worker();
                 } else {
                     self.maybe_trigger_shared_base_scan();
                 }
             }
             Err(mpsc::TryRecvError::Disconnected) => {
-                self.async_jobs.shared_base_scan.rx = None;
-                self.async_jobs.shared_base_scan.rerun_pending = false;
+                self.jobs.async_jobs.shared_base_scan.rx = None;
+                self.jobs.async_jobs.shared_base_scan.rerun_pending = false;
                 self.bump_view_revision();
             }
             Err(mpsc::TryRecvError::Empty) => {}
@@ -446,21 +446,21 @@ impl Application {
     }
 
     fn maybe_trigger_shared_base_scan(&mut self) {
-        let Some(document) = self.document.as_ref() else {
-            if self.async_jobs.shared_base_scan.cached_status.is_some()
-                || !self.async_jobs.shared_base_scan.sibling_cache.entries.is_empty()
-                || !self.async_jobs.shared_base_scan.sibling_cache.skipped_large_paths.is_empty()
+        let Some(document) = self.doc_session.document.as_ref() else {
+            if self.jobs.async_jobs.shared_base_scan.cached_status.is_some()
+                || !self.jobs.async_jobs.shared_base_scan.sibling_cache.entries.is_empty()
+                || !self.jobs.async_jobs.shared_base_scan.sibling_cache.skipped_large_paths.is_empty()
             {
-                self.async_jobs.shared_base_scan.clear();
+                self.jobs.async_jobs.shared_base_scan.clear();
             }
             return;
         };
-        let doc_gen = self.document_generation;
-        let siblings_rev = self.osu_watch.siblings_revision();
-        let layer_rev = self.base_layer.cache.layer_revision;
+        let doc_gen = self.doc_session.document_generation;
+        let siblings_rev = self.doc_session.osu_watch.siblings_revision();
+        let layer_rev = self.doc_session.base_layer.cache.layer_revision;
         let history_ver = document.composer.history.version();
-        let leniency_bits = self.async_jobs.shared_base_scan.desired_leniency_ms.to_bits();
-        let scan = &self.async_jobs.shared_base_scan;
+        let leniency_bits = self.jobs.async_jobs.shared_base_scan.desired_leniency_ms.to_bits();
+        let scan = &self.jobs.async_jobs.shared_base_scan;
         let folder_changed = doc_gen != scan.last_doc_gen || siblings_rev != scan.last_siblings_revision;
         let view_changed =
             folder_changed || layer_rev != scan.last_layer_revision || history_ver != scan.last_history_version || leniency_bits != scan.last_leniency_bits;
@@ -468,7 +468,7 @@ impl Application {
         if !view_changed {
             return;
         }
-        let scan = &mut self.async_jobs.shared_base_scan;
+        let scan = &mut self.jobs.async_jobs.shared_base_scan;
         scan.last_doc_gen = doc_gen;
         scan.last_siblings_revision = siblings_rev;
         scan.last_layer_revision = layer_rev;

@@ -27,29 +27,29 @@ fn save_two_hitnormals(scratch: &Scratch, normal: Vec<u8>, soft: Vec<u8>) -> App
     std::fs::write(scratch.path("normal-hitnormal3.wav"), normal).unwrap();
     std::fs::write(scratch.path("soft-hitnormal3.wav"), soft).unwrap();
     let mut app = Application::headless();
-    app.project_root = Some(scratch.path("sessions"));
+    app.doc_session.project_root = Some(scratch.path("sessions"));
     open(&mut app, path);
     let layers = [(hitnormal(SampleSet::Normal), 70), (hitnormal(SampleSet::Soft), 70)];
-    app.document.as_mut().unwrap().composer.apply("Hits", |hits| hits.set_moment_state(dawsu_hitsounding::MomentId(0), 70, layers.iter().cloned()));
+    app.doc_session.document.as_mut().unwrap().composer.apply("Hits", |hits| hits.set_moment_state(dawsu_hitsounding::MomentId(0), 70, layers.iter().cloned()));
     app.save_with_backups(scratch.path("backups"));
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.busy {
+    while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     app
 }
 
 fn wait_save(app: &mut Application) {
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.busy {
+    while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 }
 
 /// A hit sample volume over 100 in the `.osu` (osu! reads it, dawsu! keeps it) on a mix that is
@@ -62,11 +62,16 @@ fn a_mix_at_a_volume_over_100_saves() {
     std::fs::write(scratch.path("normal-hitnormal3.wav"), sound(0, 4800, 0.9)).unwrap();
     std::fs::write(scratch.path("soft-hitnormal3.wav"), sound(0, 4800, 0.9)).unwrap();
     let mut app = Application::headless();
-    app.project_root = Some(scratch.path("sessions"));
+    app.doc_session.project_root = Some(scratch.path("sessions"));
     open(&mut app, path);
-    let volume = app.document.as_ref().unwrap().composer.hitsounds().moments()[0].volume();
+    let volume = app.doc_session.document.as_ref().unwrap().composer.hitsounds().moments()[0].volume();
     let layers = [(hitnormal(SampleSet::Normal), volume), (hitnormal(SampleSet::Soft), volume)];
-    app.document.as_mut().unwrap().composer.apply("Hits", |hits| hits.set_moment_state(dawsu_hitsounding::MomentId(0), volume, layers.iter().cloned()));
+    app.doc_session
+        .document
+        .as_mut()
+        .unwrap()
+        .composer
+        .apply("Hits", |hits| hits.set_moment_state(dawsu_hitsounding::MomentId(0), volume, layers.iter().cloned()));
     app.save_with_backups(scratch.path("backups"));
     wait_save(&mut app);
 }
@@ -84,9 +89,9 @@ fn a_saved_blank_reopens_and_resaves_unchanged() {
     assert_eq!(std::fs::read(scratch.path(&blank)).unwrap(), STANDARD_SILENT_WAV);
 
     let mut reopened = Application::headless();
-    reopened.project_root = Some(scratch.path("sessions"));
+    reopened.doc_session.project_root = Some(scratch.path("sessions"));
     open(&mut reopened, scratch.path("a.osu"));
-    assert!(!reopened.warnings.iter().any(|w| w.contains(blank.as_str())), "{:?}", reopened.warnings);
+    assert!(!reopened.shell.warnings.iter().any(|w| w.contains(blank.as_str())), "{:?}", reopened.shell.warnings);
     reopened.save_with_backups(scratch.path("backups"));
     wait_save(&mut reopened);
     assert_eq!(std::fs::read(scratch.path("a.osu")).unwrap(), saved);
@@ -159,10 +164,10 @@ fn rc_audit_forecasts_the_serialized_mix_without_writing() {
         std::fs::write(scratch.path(name), sound(0, 4800, 0.98)).unwrap();
     }
     let mut app = Application::headless();
-    app.project_root = Some(scratch.path("sessions"));
+    app.doc_session.project_root = Some(scratch.path("sessions"));
     open(&mut app, path.clone());
     let layers = [(hitnormal(SampleSet::Normal), 10), (hitnormal(SampleSet::Soft), 9)];
-    app.document.as_mut().unwrap().composer.apply("Hits", |h| h.set_moment_state(dawsu_hitsounding::MomentId(0), 10, layers.iter().cloned()));
+    app.doc_session.document.as_mut().unwrap().composer.apply("Hits", |h| h.set_moment_state(dawsu_hitsounding::MomentId(0), 10, layers.iter().cloned()));
     let mut checks = crate::rc_audit::Checks::default();
     let deadline = Instant::now() + Duration::from_secs(15);
     let report = loop {

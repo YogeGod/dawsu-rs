@@ -19,7 +19,7 @@ fn fixture(name: &str) -> Fx {
     std::fs::write(scratch.path("soft-hitclap.wav"), b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40")
         .unwrap();
     let mut app = Application::headless();
-    app.project_root = Some(scratch.path("projects"));
+    app.doc_session.project_root = Some(scratch.path("projects"));
     open(&mut app, path.clone());
     app.reset_fresh_open_for_tests();
     let lanes = app.document().unwrap().composer.lanes.clone();
@@ -146,7 +146,7 @@ fn replace_sample_keeps_the_lane_selected() {
     let external = scratch.path("replacement.wav");
     std::fs::write(&external, wav).unwrap();
     let mut app = Application::headless();
-    app.project_root = Some(scratch.path("projects"));
+    app.doc_session.project_root = Some(scratch.path("projects"));
     open(&mut app, map);
     let old = dawsu_hitsounding::rules::read_sample_file_name("normal-hitnormal.wav").unwrap();
     let shown = app.document().unwrap().composer.lanes.clone();
@@ -185,7 +185,7 @@ fn assign_mapset_sample_undo_restores_lane_list() {
         std::fs::write(folder.join(f), wav).unwrap();
     }
     let mut app = Application::headless();
-    app.project_root = Some(scratch.path("projects"));
+    app.doc_session.project_root = Some(scratch.path("projects"));
     open(&mut app, map);
     app.reset_fresh_open_for_tests();
     let old = dawsu_hitsounding::rules::read_sample_file_name("normal-hitnormal15.wav").unwrap();

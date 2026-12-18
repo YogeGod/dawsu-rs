@@ -28,18 +28,18 @@ fn mapset(name: &str) -> (Scratch, Application, PathBuf) {
     let target = scratch.path("target.osu").canonicalize().unwrap();
     let mut app = Application::headless();
     let data = source.parent().unwrap().join("data");
-    app.data_root = data.clone();
-    app.project_root = Some(data.join("projects"));
+    app.shell.data_root = data.clone();
+    app.doc_session.project_root = Some(data.join("projects"));
     app.request_open(source);
     wait(&mut app);
-    assert!(app.error.is_none(), "{:?}", app.error);
-    app.document.as_mut().unwrap().composer.add(1000.0, soft_clap(), 100, 1.0);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+    app.doc_session.document.as_mut().unwrap().composer.add(1000.0, soft_clap(), 100, 1.0);
     (scratch, app, target)
 }
 
 fn wait(app: &mut Application) {
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.busy {
+    while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline, "job did not finish");
         std::thread::sleep(Duration::from_millis(5));
@@ -58,7 +58,7 @@ fn files(scratch: &Scratch) -> BTreeMap<String, Vec<u8>> {
 
 /// The review's one default copy: its file name. The review does not list it to be written.
 fn offered(app: &Application) -> String {
-    let review = app.output_review().unwrap_or_else(|| panic!("{:?}", app.error));
+    let review = app.output_review().unwrap_or_else(|| panic!("{:?}", app.shell.error));
     let (copies, write) = app.output_default_copies();
     assert_eq!(copies.len(), 1, "{copies:?}");
     assert!(write.is_empty(), "a new review starts at Leave it out");
@@ -83,7 +83,7 @@ fn write(app: &mut Application, scratch: &Scratch, name: &str, write: bool) -> B
     }
     app.apply_output_in(scratch.path("backups"));
     wait(app);
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     files(scratch)
 }
 
@@ -122,7 +122,7 @@ fn generate_writes_a_default_copy_only_when_chosen_and_its_receipt_lists_it_then
         app.set_export_settings(crate::ExportSettings { pair_samples: true, ..crate::ExportSettings::default() }).unwrap();
         app.generate_with_options(false, false);
         wait(app);
-        let plan = app.output_review().unwrap_or_else(|| panic!("{:?}", app.error));
+        let plan = app.output_review().unwrap_or_else(|| panic!("{:?}", app.shell.error));
         plan.generation.clone().expect("Generate records a receipt")
     };
     let (left_scratch, mut app, _) = mapset("review-generate-left-out");

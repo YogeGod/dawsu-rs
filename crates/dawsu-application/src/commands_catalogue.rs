@@ -13,37 +13,37 @@ pub(crate) fn bind_navigation_and_tools(registry: &mut CommandRegistry<Applicati
         &CommandDefinition::new("jumpToTime", "Jump to time").keys(&[K::new(Key::G, Mods::CTRL)]),
         areas::HS_TIMELINE,
         |app| {
-            app.edit_dialog = Some("jumpToTime");
+            app.editor_view.edit_dialog = Some("jumpToTime");
             Ok(())
         },
-        Some(|app| app.document.is_some()),
+        Some(|app| app.doc_session.document.is_some()),
     );
     registry.bind(
         &CommandDefinition::new("copyOsuTimestamp", "Copy osu! timestamp").keys(&[K::new(Key::C, Mods::CTRL.union(Mods::SHIFT))]),
         areas::HS_HIT_EDITING,
         |app| {
-            app.edit_dialog = Some("copyOsuTimestamp");
+            app.editor_view.edit_dialog = Some("copyOsuTimestamp");
             Ok(())
         },
-        Some(|app| app.document.is_some()),
+        Some(|app| app.doc_session.document.is_some()),
     );
     registry.bind(
         &CommandDefinition::new("makeHitsoundPack", "Make hitsound pack from kit…"),
         areas::HS_LANES,
         |app| {
-            app.edit_dialog = Some("makeHitsoundPack");
+            app.editor_view.edit_dialog = Some("makeHitsoundPack");
             Ok(())
         },
-        Some(|app| app.document.is_some()),
+        Some(|app| app.doc_session.document.is_some()),
     );
     registry.bind(
         &CommandDefinition::new("rebuildFromInstrument", "Rebuild drum map from instrument…"),
         areas::HS_LANES,
         |app| {
-            app.edit_dialog = Some("rebuildFromInstrument");
+            app.editor_view.edit_dialog = Some("rebuildFromInstrument");
             Ok(())
         },
-        Some(|app| app.document.is_some()),
+        Some(|app| app.doc_session.document.is_some()),
     );
 
     for tool in ToolKind::ALL {

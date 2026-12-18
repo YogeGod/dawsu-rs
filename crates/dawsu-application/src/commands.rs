@@ -14,7 +14,7 @@ impl Application {
 }
 
 fn can_edit(app: &Application) -> bool {
-    app.document().is_some() && !app.busy && !app.is_stroke_open()
+    app.document().is_some() && !app.jobs.busy && !app.is_stroke_open()
 }
 
 fn can_edit_selection(app: &Application) -> bool {
@@ -22,13 +22,13 @@ fn can_edit_selection(app: &Application) -> bool {
 }
 
 fn select_across_lanes(app: &mut Application, direction: isize) -> Result<(), String> {
-    if let Some((path, rows, span)) = app.key_lane_view.take()
-        && let Some(document) = app.document.as_mut()
+    if let Some((path, rows, span)) = app.editor_view.key_lane_view.take()
+        && let Some(document) = app.doc_session.document.as_mut()
         && document.path == path
         && span.is_finite()
         && span > 0.0
     {
-        if let Some(groups) = app.drum_row_groups.as_ref() {
+        if let Some(groups) = app.editor_view.drum_row_groups.as_ref() {
             crate::drum_editing::select_across_drum_groups(&mut document.composer, &rows, groups, direction, span / 2.0);
         } else {
             document.composer.select_across_lanes(&rows, direction, span / 2.0);
@@ -38,16 +38,20 @@ fn select_across_lanes(app: &mut Application, direction: isize) -> Result<(), St
 }
 
 fn move_selection_lanes(app: &mut Application, delta: i32) -> Result<(), String> {
-    let visible_rows =
-        app.key_lane_view.take().and_then(|(path, rows, _)| (app.document.as_ref().is_some_and(|d| d.path == path) && !rows.is_empty()).then_some(rows));
-    let d = app.document.as_mut().ok_or("Open a difficulty first")?;
-    if let Some(groups) = app.drum_row_groups.as_ref() {
+    let visible_rows = app
+        .editor_view
+        .key_lane_view
+        .take()
+        .and_then(|(path, rows, _)| (app.doc_session.document.as_ref().is_some_and(|d| d.path == path) && !rows.is_empty()).then_some(rows));
+    let d = app.doc_session.document.as_mut().ok_or("Open a difficulty first")?;
+    if let Some(groups) = app.editor_view.drum_row_groups.as_ref() {
         let items: Vec<_> = d.composer.selected.items().iter().cloned().collect();
         if items.is_empty() {
             return Ok(());
         }
         let ctx = crate::drum_editing::DrumGroupContext::new(groups, &d.composer.lanes, visible_rows.as_deref());
-        let mut target = crate::drum_editing::DrumRowTarget { composer: &mut d.composer, file: &d.file, ctx, move_stroke: &mut app.drum_move_stroke };
+        let mut target =
+            crate::drum_editing::DrumRowTarget { composer: &mut d.composer, file: &d.file, ctx, move_stroke: &mut app.editor_view.drum_move_stroke };
         dawsu_editor::tools::ToolTarget::begin(&mut target, "Move hits between lanes");
         dawsu_editor::tools::ToolTarget::move_by(&mut target, &items, 0.0, delta);
         dawsu_editor::tools::ToolTarget::commit(&mut target);
@@ -116,14 +120,14 @@ fn locators_to_selection(app: &mut Application) -> bool {
         // At or past the song's end there is nothing to loop; leave L and R alone.
         return false;
     }
-    app.locator_left = left;
-    app.locator_right = right;
+    app.editor_view.locator_left = left;
+    app.editor_view.locator_right = right;
     app.cycle_changed();
     true
 }
 
 fn align_selection(app: &mut Application, direction: i32) -> Result<(), String> {
-    let document = app.document.as_mut().ok_or("Open a difficulty first")?;
+    let document = app.doc_session.document.as_mut().ok_or("Open a difficulty first")?;
     let Some(start) = selection_start(document) else {
         return Ok(());
     };
@@ -148,10 +152,10 @@ fn align_selection(app: &mut Application, direction: i32) -> Result<(), String> 
 
 fn jump_to_endpoint(app: &mut Application, first: bool) -> Result<(), String> {
     let now = Instant::now();
-    let previous = app.last_endpoint_jump.replace((first, now));
+    let previous = app.playback.last_endpoint_jump.replace((first, now));
     let boundary = if first { 0.0 } else { app.duration_ms() };
     if previous.is_some_and(|(direction, at)| direction == first && now.duration_since(at) <= Duration::from_millis(400)) {
-        app.last_endpoint_jump = None;
+        app.playback.last_endpoint_jump = None;
         app.seek(boundary);
         return Ok(());
     }
@@ -170,7 +174,7 @@ fn jump_to_endpoint(app: &mut Application, first: bool) -> Result<(), String> {
 }
 
 fn request_edit(app: &mut Application, id: &'static str) -> Result<(), String> {
-    app.edit_dialog = Some(id);
+    app.editor_view.edit_dialog = Some(id);
     Ok(())
 }
 
@@ -182,16 +186,16 @@ pub fn catalogue() -> CommandCatalog<Application> {
                 &$definition,
                 areas::HS_HIT_EDITING,
                 |app: &mut Application| {
-                    let $d: &mut Document = app.document.as_mut().ok_or("Open a difficulty first")?;
+                    let $d: &mut Document = app.doc_session.document.as_mut().ok_or("Open a difficulty first")?;
                     $body;
                     Ok(())
                 },
-                Some(|app| app.document.is_some() && !app.busy),
+                Some(|app| app.doc_session.document.is_some() && !app.jobs.busy),
             );
         };
     }
-    registry.bind(&kernel::undo(), areas::HS_HIT_EDITING, Application::undo_with_layout, Some(|app| app.document.is_some() && !app.busy));
-    registry.bind(&kernel::redo(), areas::HS_HIT_EDITING, Application::redo_with_layout, Some(|app| app.document.is_some() && !app.busy));
+    registry.bind(&kernel::undo(), areas::HS_HIT_EDITING, Application::undo_with_layout, Some(|app| app.doc_session.document.is_some() && !app.jobs.busy));
+    registry.bind(&kernel::redo(), areas::HS_HIT_EDITING, Application::redo_with_layout, Some(|app| app.doc_session.document.is_some() && !app.jobs.busy));
     doc!(kernel::copy(), d, { d.composer.copy() });
     doc!(kernel::cut(), d, {
         d.composer.copy();
@@ -208,26 +212,26 @@ pub fn catalogue() -> CommandCatalog<Application> {
         areas::HS_HIT_EDITING,
         |app| {
             let at = app.position_ms();
-            if let Some(text) = app.document.as_mut().and_then(|d| crate::presentation::paste_status(d.composer.paste(at))) {
-                app.status = text;
+            if let Some(text) = app.doc_session.document.as_mut().and_then(|d| crate::presentation::paste_status(d.composer.paste(at))) {
+                app.shell.status = text;
             }
             Ok(())
         },
-        Some(|app| app.document.is_some() && !app.busy),
+        Some(|app| app.doc_session.document.is_some() && !app.jobs.busy),
     );
     doc!(kernel::duplicate(), d, { d.composer.duplicate() });
     registry.bind(
         &CommandDefinition::new("quantize", "Quantize selected hits").keys(&[K::plain(Key::Q)]),
         areas::HS_HIT_EDITING,
         |app| {
-            if let Some(doc) = app.document.as_mut()
-                && !doc.composer.quantize_with_strength(app.quantize_strength)
+            if let Some(doc) = app.doc_session.document.as_mut()
+                && !doc.composer.quantize_with_strength(app.editor_view.quantize_strength)
             {
-                app.status = "Select off-grid loose hits to quantize".into();
+                app.shell.status = "Select off-grid loose hits to quantize".into();
             }
             Ok(())
         },
-        Some(|app| app.document.is_some() && !app.busy && !app.is_stroke_open()),
+        Some(|app| app.doc_session.document.is_some() && !app.jobs.busy && !app.is_stroke_open()),
     );
     registry.bind(
         &CommandDefinition::new("quantizeDialog", "Quantize with a chosen strength"),
@@ -330,7 +334,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
         &CommandDefinition::new("navUp", "Move selected hits to the lane above").legacy(&["laneUp"]).keys(&[K::plain(Key::Up), K::new(Key::Up, align_mods)]),
         areas::HS_HIT_EDITING,
         |app| move_selection_lanes(app, -1),
-        Some(|app| app.document.is_some() && !app.busy),
+        Some(|app| app.doc_session.document.is_some() && !app.jobs.busy),
     );
     registry.bind(
         &CommandDefinition::new("navDown", "Move selected hits to the lane below")
@@ -338,7 +342,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
             .keys(&[K::plain(Key::Down), K::new(Key::Down, align_mods)]),
         areas::HS_HIT_EDITING,
         |app| move_selection_lanes(app, 1),
-        Some(|app| app.document.is_some() && !app.busy),
+        Some(|app| app.doc_session.document.is_some() && !app.jobs.busy),
     );
     doc!(CommandDefinition::new("selectPrevious", "Select the previous hit").keys(&[K::plain(Key::Left)]).osu(&[]), d, {
         d.composer.select_neighbour(-1, false)
@@ -366,13 +370,13 @@ pub fn catalogue() -> CommandCatalog<Application> {
         &CommandDefinition::new("addNumberedLayer", "Add a numbered sample layer"),
         areas::HS_LANES,
         Application::add_numbered_layer,
-        Some(|app| app.document.is_some() && !app.busy),
+        Some(|app| app.doc_session.document.is_some() && !app.jobs.busy),
     );
     registry.bind(
         &CommandDefinition::new("rowsOut", "Smaller lanes").keys(&[K::new(Key::Up, Mods::CTRL)]),
         areas::HS_LANES,
         |a| {
-            a.row_height = (a.row_height - 2.0).max(20.0);
+            a.editor_view.row_height = (a.editor_view.row_height - 2.0).max(20.0);
             Ok(())
         },
         None,
@@ -381,7 +385,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
         &CommandDefinition::new("rowsIn", "Larger lanes").keys(&[K::new(Key::Down, Mods::CTRL)]),
         areas::HS_LANES,
         |a| {
-            a.row_height = (a.row_height + 2.0).min(65.0);
+            a.editor_view.row_height = (a.editor_view.row_height + 2.0).min(65.0);
             Ok(())
         },
         None,
@@ -390,15 +394,15 @@ pub fn catalogue() -> CommandCatalog<Application> {
         &kernel::zoom_in(),
         areas::HS_TIMELINE,
         |a| {
-            let old_zoom = a.zoom;
+            let old_zoom = a.editor_view.zoom;
             // No map, no timeline: a step kept now would zoom the next map's first frame.
-            a.zoom_steps += i32::from(a.document().is_some());
-            a.zoom = (a.zoom * 1.3).min(3.0);
+            a.editor_view.zoom_steps += i32::from(a.document().is_some());
+            a.editor_view.zoom = (a.editor_view.zoom * 1.3).min(3.0);
             if let Some(d) = a.document() {
                 let view_start = d.composer.view_start;
                 let pos = a.position_ms();
                 if pos >= view_start {
-                    a.set_view_start((pos - (pos - view_start) * (old_zoom / a.zoom)).max(0.0));
+                    a.set_view_start((pos - (pos - view_start) * (old_zoom / a.editor_view.zoom)).max(0.0));
                 }
             }
             Ok(())
@@ -409,14 +413,14 @@ pub fn catalogue() -> CommandCatalog<Application> {
         &kernel::zoom_out(),
         areas::HS_TIMELINE,
         |a| {
-            let old_zoom = a.zoom;
-            a.zoom_steps -= i32::from(a.document().is_some());
-            a.zoom = (a.zoom / 1.3).max(crate::MIN_ZOOM);
+            let old_zoom = a.editor_view.zoom;
+            a.editor_view.zoom_steps -= i32::from(a.document().is_some());
+            a.editor_view.zoom = (a.editor_view.zoom / 1.3).max(crate::MIN_ZOOM);
             if let Some(d) = a.document() {
                 let view_start = d.composer.view_start;
                 let pos = a.position_ms();
                 if pos >= view_start {
-                    a.set_view_start((pos - (pos - view_start) * (old_zoom / a.zoom)).max(0.0));
+                    a.set_view_start((pos - (pos - view_start) * (old_zoom / a.editor_view.zoom)).max(0.0));
                 }
             }
             Ok(())
@@ -459,7 +463,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
         },
         None,
     );
-    let can_bookmark: Option<fn(&Application) -> bool> = Some(|app| app.document.is_some() && !app.busy);
+    let can_bookmark: Option<fn(&Application) -> bool> = Some(|app| app.doc_session.document.is_some() && !app.jobs.busy);
     registry.bind(&kernel::add_bookmark(), areas::HS_TIMELINE, |app| app.add_bookmark(None), can_bookmark);
     registry.bind(&kernel::remove_bookmark(), areas::HS_TIMELINE, |app| app.remove_bookmark(app.position_ms()), can_bookmark);
     registry.bind(
@@ -488,14 +492,14 @@ pub fn catalogue() -> CommandCatalog<Application> {
             app.set_snap(enabled, division);
             Ok(())
         },
-        Some(|app, _| app.document().is_some() && !app.busy),
+        Some(|app, _| app.document().is_some() && !app.jobs.busy),
     );
     doc!(kernel::snap_toggle(), d, { d.composer.snap_enabled = !d.composer.snap_enabled });
     registry.bind(
         &CommandDefinition::new("open", "Open difficulty or mapset").keys(&[K::new(Key::O, Mods::CTRL)]),
         areas::HS_MAP_FILES,
         |app| {
-            app.requests.push(PlatformRequest::OpenMap);
+            app.shell.requests.push(PlatformRequest::OpenMap);
             Ok(())
         },
         None,
@@ -504,19 +508,19 @@ pub fn catalogue() -> CommandCatalog<Application> {
         &CommandDefinition::new("importOsz", "Import an .osz archive"),
         areas::HS_MAP_FILES,
         |app| request_edit(app, "importOsz"),
-        Some(|app| !app.busy && !app.is_stroke_open()),
+        Some(|app| !app.jobs.busy && !app.is_stroke_open()),
     );
     registry.bind(
         &CommandDefinition::new("exportOsz", "Export .osz…"),
         areas::HS_MAP_FILES,
         |app| request_edit(app, "exportOsz"),
-        Some(|app| app.document.is_some() && !app.is_busy()),
+        Some(|app| app.doc_session.document.is_some() && !app.is_busy()),
     );
     registry.bind(
         &CommandDefinition::new("openHitsoundFolder", "Open the hitsound library folder"),
         areas::HS_MAP_FILES,
         |app| request_edit(app, "openHitsoundFolder"),
-        Some(|app| !app.busy),
+        Some(|app| !app.jobs.busy),
     );
     registry.bind(
         &CommandDefinition::new("reviewOutput", "Open export settings"),
@@ -546,11 +550,11 @@ pub fn catalogue() -> CommandCatalog<Application> {
         &CommandDefinition::new("revert", "Revert to the last saved difficulty"),
         areas::HS_MAP_FILES,
         |app| {
-            app.revert_requested = true;
+            app.doc_session.revert_requested = true;
             app.bump_view_revision();
             Ok(())
         },
-        Some(|app| app.document.is_some() && !app.busy && app.is_dirty()),
+        Some(|app| app.doc_session.document.is_some() && !app.jobs.busy && app.is_dirty()),
     );
     registry.bind(
         &CommandDefinition::new("save", "Save with a backup").keys(&[K::new(Key::S, Mods::CTRL)]),
@@ -559,7 +563,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
             app.save();
             Ok(())
         },
-        Some(|app| app.document.is_some() && !app.busy),
+        Some(|app| app.doc_session.document.is_some() && !app.jobs.busy),
     );
     registry.bind(
         &CommandDefinition::new("play", "Play or pause").keys(&[K::plain(Key::Space)]).osu(&[K::plain(Key::Space), K::plain(Key::X), K::plain(Key::C)]),
@@ -568,7 +572,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
             app.play_pause();
             Ok(())
         },
-        Some(|app| app.document.is_some()),
+        Some(|app| app.doc_session.document.is_some()),
     );
     registry.bind(
         &CommandDefinition::new("stop", "Stop playback, or go to start when stopped").keys(&[K::plain(Key::NumPad0)]),
@@ -582,7 +586,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
             }
             Ok(())
         },
-        Some(|app| app.document.is_some()),
+        Some(|app| app.doc_session.document.is_some()),
     );
     registry.bind(
         &CommandDefinition::new("start", "Go to start").keys(&[K::plain(Key::Home)]),
@@ -591,25 +595,25 @@ pub fn catalogue() -> CommandCatalog<Application> {
             app.seek(0.0);
             Ok(())
         },
-        Some(|app| app.document.is_some()),
+        Some(|app| app.doc_session.document.is_some()),
     );
     registry.bind(
         &CommandDefinition::new("first", "Jump to the first object or hit (twice: song start)").keys(&[K::plain(Key::Z)]),
         areas::HS_TIMELINE,
         |app| jump_to_endpoint(app, true),
-        Some(|app| app.document.is_some()),
+        Some(|app| app.doc_session.document.is_some()),
     );
     registry.bind(
         &CommandDefinition::new("last", "Jump to the last object or hit (twice: song end)").keys(&[K::plain(Key::V)]),
         areas::HS_TIMELINE,
         |app| jump_to_endpoint(app, false),
-        Some(|app| app.document.is_some()),
+        Some(|app| app.doc_session.document.is_some()),
     );
     registry.bind(
         &kernel::cycle(),
         areas::HS_PLAYBACK,
         |app| {
-            app.cycle = !app.cycle;
+            app.editor_view.cycle = !app.editor_view.cycle;
             app.cycle_changed();
             Ok(())
         },
@@ -619,7 +623,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
         &kernel::jump_left(),
         areas::HS_TIMELINE,
         |app| {
-            app.seek(app.locator_left);
+            app.seek(app.editor_view.locator_left);
             Ok(())
         },
         None,
@@ -628,7 +632,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
         &kernel::jump_right(),
         areas::HS_TIMELINE,
         |app| {
-            app.seek(app.locator_right);
+            app.seek(app.editor_view.locator_right);
             Ok(())
         },
         None,
@@ -637,7 +641,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
         &kernel::set_left(),
         areas::HS_TIMELINE,
         |app| {
-            app.locator_left = app.position_ms();
+            app.editor_view.locator_left = app.position_ms();
             app.cycle_changed();
             Ok(())
         },
@@ -647,7 +651,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
         &kernel::set_right(),
         areas::HS_TIMELINE,
         |app| {
-            app.locator_right = app.position_ms();
+            app.editor_view.locator_right = app.position_ms();
             app.cycle_changed();
             Ok(())
         },
@@ -660,33 +664,33 @@ pub fn catalogue() -> CommandCatalog<Application> {
             locators_to_selection(app);
             Ok(())
         },
-        Some(|app| app.document.is_some()),
+        Some(|app| app.doc_session.document.is_some()),
     );
     registry.bind(
         &kernel::play_locator_range(),
         areas::HS_PLAYBACK,
         |app| {
             if locators_to_selection(app) {
-                app.cycle = true;
+                app.editor_view.cycle = true;
                 app.cycle_changed();
                 let start_leader = app.controls_leader_playback() && !app.transport_playing();
                 if start_leader
-                    || (app.live_sync.is_transport_synced(&app.preferences)
-                        && app.preferences.live_sync_audio_routing == dawsu_live_sync::SyncAudioRouting::VisualOnly)
+                    || (app.plugins.live_sync.is_transport_synced(&app.shell.preferences)
+                        && app.shell.preferences.live_sync_audio_routing == dawsu_live_sync::SyncAudioRouting::VisualOnly)
                 {
-                    app.seek(app.locator_left);
+                    app.seek(app.editor_view.locator_left);
                 } else {
-                    app.play_from(app.locator_left);
+                    app.play_from(app.editor_view.locator_left);
                 }
                 if start_leader {
                     app.notify_outbound_play_toggle(true);
                 } else {
-                    app.notify_outbound_seek(app.locator_left);
+                    app.notify_outbound_seek(app.editor_view.locator_left);
                 }
             }
             Ok(())
         },
-        Some(|app| app.document.is_some()),
+        Some(|app| app.doc_session.document.is_some()),
     );
     registry.bind(
         &CommandDefinition::new("toggleStemMonitor", "Toggle Song / Stem monitor").keys(&[K::plain(Key::T)]),
@@ -695,7 +699,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
             app.toggle_monitor_stem();
             Ok(())
         },
-        Some(|app| app.document.is_some() && !app.busy),
+        Some(|app| app.doc_session.document.is_some() && !app.jobs.busy),
     );
     registry.bind(
         &CommandDefinition::new("captureRetrospectiveTaps", "Capture retrospective MIDI / taps").keys(&[K::new(Key::R, Mods::CTRL | Mods::SHIFT)]),
@@ -704,13 +708,13 @@ pub fn catalogue() -> CommandCatalog<Application> {
             let _ = app.capture_retrospective(None, None)?;
             Ok(())
         },
-        Some(|app| app.document.is_some() && !app.busy),
+        Some(|app| app.doc_session.document.is_some() && !app.jobs.busy),
     );
     registry.bind(
         &CommandDefinition::new("help", "Show shortcuts and mouse actions").keys(&[K::plain(Key::F1)]),
         areas::HELP,
         |app| {
-            app.help_requested = true;
+            app.shell.help_requested = true;
             Ok(())
         },
         None,
@@ -722,7 +726,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
             app.generate_hitsound_diff();
             Ok(())
         },
-        Some(|app| app.document.is_some() && !app.busy),
+        Some(|app| app.doc_session.document.is_some() && !app.jobs.busy),
     );
     crate::commands_catalogue::bind_navigation_and_tools(&mut registry);
     registry.bind(

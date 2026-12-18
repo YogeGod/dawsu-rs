@@ -22,33 +22,13 @@ const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
     ("apps/native/src/export.rs", 1329),
     ("apps/native/src/inspector.rs", 910),
     ("apps/native/src/lib.rs", 1553),
-    ("apps/native/src/mixer.rs", 871),
     ("apps/native/src/prefs.rs", 1086),
     ("apps/native/src/roll.rs", 1366),
     ("apps/native/src/start.rs", 1522),
     ("apps/native/src/timeline.rs", 2289),
-    ("crates/dawsu-application/src/app_drum_vst.rs", 886),
-    ("crates/dawsu-application/src/app_editing.rs", 880),
-    ("crates/dawsu-application/src/app_playback.rs", 672),
-    ("crates/dawsu-application/src/async_jobs.rs", 660),
-    ("crates/dawsu-application/src/commands.rs", 795),
-    ("crates/dawsu-application/src/document.rs", 884),
-    ("crates/dawsu-application/src/drum_editing.rs", 673),
-    ("crates/dawsu-application/src/drum_view.rs", 878),
-    ("crates/dawsu-application/src/export.rs", 1009),
-    ("crates/dawsu-application/src/keysound_session.rs", 1460),
-    ("crates/dawsu-application/src/lib.rs", 1147),
-    ("crates/dawsu-application/src/mixer_fx.rs", 1175),
-    ("crates/dawsu-application/src/mixes.rs", 949),
-    ("crates/dawsu-application/src/output.rs", 1023),
-    ("crates/dawsu-application/src/recovery.rs", 768),
-    ("crates/dawsu-application/src/vst3.rs", 1099),
-    ("crates/dawsu-audio-instruments/src/sfz.rs", 764),
     ("crates/dawsu-editor-composer/src/lib.rs", 1075),
-    ("crates/dawsu-editor/src/tools.rs", 706),
     ("crates/dawsu-foundation/src/midi.rs", 827),
     ("crates/dawsu-hitsounding/src/copy.rs", 965),
-    ("crates/dawsu-hitsounding/src/model.rs", 841),
     ("crates/dawsu-osu-format/src/file.rs", 990),
 ];
 
@@ -62,6 +42,7 @@ fn workspace_source_roots() -> Vec<(&'static str, PathBuf)> {
         "crates/dawsu-keysounding",
         "crates/dawsu-audio",
         "crates/dawsu-audio-instruments",
+        "crates/dawsu-vst3",
         "crates/dawsu-stems",
         "crates/dawsu-songs",
         "crates/dawsu-mv-client",
@@ -100,6 +81,7 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
         ("crates/dawsu-audio", &["dawsu-foundation"]),
         ("crates/dawsu-export", &["dawsu-foundation", "dawsu-osu-format", "dawsu-hitsounding", "dawsu-audio"]),
         ("crates/dawsu-audio-instruments", &["dawsu-foundation"]),
+        ("crates/dawsu-vst3", &["dawsu-foundation", "dawsu-hitsounding", "dawsu-audio", "dawsu-audio-instruments"]),
         ("crates/dawsu-stems", &["dawsu-foundation"]),
         ("crates/dawsu-mv-client", &[]),
         ("crates/dawsu-media-pool", &["dawsu-foundation", "dawsu-audio"]),
@@ -126,6 +108,7 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
                 "dawsu-audio",
                 "dawsu-export",
                 "dawsu-audio-instruments",
+                "dawsu-vst3",
                 "dawsu-stems",
                 "dawsu-songs",
                 "dawsu-mv-client",
@@ -193,7 +176,7 @@ fn no_oncelock_result_in_production_code() {
 
 #[test]
 fn application_struct_does_not_add_new_raw_pub_fields() {
-    let legacy_pub_fields = ["waveform", "keymap", "midi_recorder", "keysounds", "keysound_history", "bounce_cancel", "vst3", "mixer_fx"];
+    let legacy_pub_fields: [&str; 0] = [];
     let text = fs::read_to_string(workspace_root().join("crates/dawsu-application/src/lib.rs")).unwrap();
     let lines = non_test_lines(&text);
     let mut in_app_struct = false;
@@ -230,37 +213,56 @@ fn application_struct_does_not_add_new_raw_pub_fields() {
 }
 
 #[test]
-fn production_rs_files_respect_non_test_loc_cap_and_ratchet() {
-    let root = workspace_root();
-    let legacy_map: BTreeMap<&str, usize> = LEGACY_MAX_NON_TEST_LOC.iter().copied().collect();
-    let mut seen_legacy: BTreeMap<&str, usize> = BTreeMap::new();
-    let mut failures = Vec::new();
+fn application_struct_stays_grouped_into_at_most_15_top_level_fields() {
+    const MAX_TOP_LEVEL_FIELDS: usize = 15;
+    let text = fs::read_to_string(workspace_root().join("crates/dawsu-application/src/lib.rs")).unwrap();
+    let mut in_app_struct = false;
+    let mut found_struct = false;
+    let mut fields = Vec::new();
 
-    for (_crate_rel, src_dir) in workspace_source_roots() {
-        for path in collect_production_rs_files(&src_dir) {
-            let rel = path.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
-            let text = fs::read_to_string(&path).unwrap();
-            let loc = non_test_loc(&text);
-            if let Some(&baseline) = legacy_map.get(rel.as_str()) {
-                seen_legacy.insert(*legacy_map.keys().find(|k| **k == rel).unwrap(), loc);
-                let max_allowed = baseline + LEGACY_HOTFIX_MARGIN;
-                if loc > max_allowed {
-                    failures.push(format!(
-                        "{rel}: {loc} non-test LOC exceeds legacy ceiling {max_allowed} (baseline {baseline} + {LEGACY_HOTFIX_MARGIN} hotfix margin); split a submodule instead"
-                    ));
-                }
-            } else if loc > MAX_NON_TEST_LOC {
-                failures.push(format!("{rel}: {loc} non-test LOC exceeds hard cap {MAX_NON_TEST_LOC}; split into focused submodules"));
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if !in_app_struct {
+            if trimmed.starts_with("pub struct Application {") {
+                in_app_struct = true;
+                found_struct = true;
+            }
+            continue;
+        }
+        if trimmed == "}" {
+            break;
+        }
+        if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some((name, _ty)) = trimmed.split_once(':') {
+            let field = name.split_whitespace().last().unwrap_or("").trim();
+            if !field.is_empty() {
+                fields.push(field.to_string());
             }
         }
     }
 
-    for &legacy_path in legacy_map.keys() {
-        if !seen_legacy.contains_key(legacy_path) {
-            failures.push(format!("stale entry in LEGACY_MAX_NON_TEST_LOC (file removed or renamed): {legacy_path}"));
-        }
-    }
+    assert!(found_struct, "could not locate `pub struct Application` in lib.rs");
+    assert!(!fields.is_empty(), "parsed zero top-level fields inside `pub struct Application`");
+    assert!(
+        fields.len() <= MAX_TOP_LEVEL_FIELDS,
+        "pub struct Application has {} top-level fields (max {MAX_TOP_LEVEL_FIELDS}); add new fields to an owned sub-struct in app_state.rs instead: {fields:?}",
+        fields.len()
+    );
+}
 
+#[test]
+fn production_rs_files_respect_non_test_loc_cap_and_ratchet() {
+    let values: BTreeMap<String, usize> = workspace_source_roots()
+        .into_iter()
+        .flat_map(|(_, src_dir)| production_files(&src_dir))
+        .map(|path| {
+            let text = fs::read_to_string(&path).unwrap();
+            (rel_of(&path), non_test_loc(&text))
+        })
+        .collect();
+    let failures = ratchet_failures("non-test LOC (split into focused submodules)", &values, LEGACY_MAX_NON_TEST_LOC, MAX_NON_TEST_LOC, LEGACY_HOTFIX_MARGIN);
     assert!(failures.is_empty(), "non-test LOC cap ({MAX_NON_TEST_LOC}) / legacy ratchet violations:\n{}", failures.join("\n"));
 }
 
@@ -277,8 +279,7 @@ const MAX_TEST_FILE_LOC: usize = 1200;
 
 /// Standalone test files that were over 1,200 lines when this ratchet was added.
 /// Shrink baselines whenever a file is split; never add new files here.
-const LEGACY_MAX_TEST_FILE_LOC: &[(&str, usize)] =
-    &[("crates/dawsu-application/src/tests/project_workflow_a.rs", 2469), ("crates/dawsu-application/src/tests/project_workflow_b.rs", 2454)];
+const LEGACY_MAX_TEST_FILE_LOC: &[(&str, usize)] = &[];
 
 /// Production files that still call raw `fs::write(` (number of calls). Convert them to
 /// `dawsu_foundation::safe_write` and lower or remove the entry; never add new files here.
@@ -825,4 +826,62 @@ fn crates_declaring_architecture_tests_in_agents_md_have_them() {
             assert!(test_path.is_file(), "{} declares `tests/architecture.rs` without {}", agents_path.display(), test_path.display());
         }
     }
+}
+
+/// Checks that no workspace manifest enables `dawsu-vst3/mock-host` in production `[dependencies]`
+/// or through `default` features.
+fn mock_host_production_problems(manifest_rel: &str, text: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    let features = manifest_features(text);
+    if manifest_rel == "crates/dawsu-vst3/Cargo.toml" {
+        for entry in reachable_feature_entries(&features, "default") {
+            if entry == "mock-host" {
+                problems.push(format!("{manifest_rel}: `default` enables `mock-host`"));
+            }
+        }
+        return problems;
+    }
+    if let Some(spec) = production_dependency_spec(text, "dawsu-vst3")
+        && spec.contains("mock-host")
+    {
+        problems.push(format!("{manifest_rel}: production `[dependencies]` enables `dawsu-vst3/mock-host`: {spec}"));
+    }
+    for (feat, entries) in &features {
+        for entry in entries {
+            if entry == "dawsu-vst3/mock-host" || entry == "dawsu-vst3?/mock-host" {
+                problems.push(format!("{manifest_rel}: feature `{feat}` enables `{entry}` (must stay `[dev-dependencies]` only)"));
+            }
+        }
+    }
+    problems
+}
+
+#[test]
+fn vst3_mock_host_feature_stays_out_of_production_dependencies() {
+    let root = workspace_root();
+    let mut problems = Vec::new();
+    for (rel, _) in workspace_source_roots() {
+        let manifest_rel = format!("{rel}/Cargo.toml");
+        let text = fs::read_to_string(root.join(&manifest_rel)).unwrap();
+        problems.extend(mock_host_production_problems(&manifest_rel, &text));
+    }
+    assert!(problems.is_empty(), "dawsu-vst3/mock-host must stay dev-dependencies only:\n{}", problems.join("\n"));
+
+    // Planted negative samples must go red.
+    assert!(!mock_host_production_problems("crates/dawsu-vst3/Cargo.toml", "[features]\ndefault = [\"mock-host\"]\nmock-host = []\n").is_empty());
+    assert!(
+        !mock_host_production_problems(
+            "crates/dawsu-application/Cargo.toml",
+            "[dependencies]\ndawsu-vst3 = { path = \"../dawsu-vst3\", features = [\"mock-host\"] }\n",
+        )
+        .is_empty()
+    );
+    assert!(!mock_host_production_problems("crates/dawsu-application/Cargo.toml", "[features]\ndefault = [\"dawsu-vst3/mock-host\"]\n",).is_empty());
+    assert!(
+        mock_host_production_problems(
+            "crates/dawsu-application/Cargo.toml",
+            "[dependencies]\ndawsu-vst3 = { path = \"../dawsu-vst3\" }\n[dev-dependencies]\ndawsu-vst3 = { path = \"../dawsu-vst3\", features = [\"mock-host\"] }\n",
+        )
+        .is_empty()
+    );
 }

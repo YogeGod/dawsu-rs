@@ -443,7 +443,7 @@ mod tests {
         let loaded_path = app.document().expect("practice doc open").path.clone();
         let _cleanup = SessionCleanup(Some(loaded_path.clone()));
         assert!(is_practice_mapset_path(&loaded_path));
-        assert!(app.warnings.is_empty(), "warnings: {:?}", app.warnings);
+        assert!(app.shell.warnings.is_empty(), "warnings: {:?}", app.shell.warnings);
         assert!(app.preferences().recent.is_empty());
         assert!(!app.has_original_snapshot());
 
@@ -458,10 +458,10 @@ mod tests {
             assert!(Instant::now() < deadline, "song decode did not settle");
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(!app.waveform.is_empty(), "expected decoded song waveform");
+        assert!(!app.playback.waveform.is_empty(), "expected decoded song waveform");
 
         // Dirty-edit guard refuses re-opening while dirty and preserves edits.
-        app.document.as_mut().unwrap().composer.apply("Test edit", |hits| {
+        app.doc_session.document.as_mut().unwrap().composer.apply("Test edit", |hits| {
             hits.add_hit(
                 MomentId(0),
                 SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Finish), index: dawsu_foundation::CustomIndex::new(0) },

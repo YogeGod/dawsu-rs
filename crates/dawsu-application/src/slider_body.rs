@@ -155,10 +155,10 @@ impl Application {
         whistle: bool,
         volume: i32,
     ) -> Result<(), String> {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current edit before changing a slider body".into());
         }
-        let doc = self.document.as_ref().ok_or("Open a difficulty first")?;
+        let doc = self.doc_session.document.as_ref().ok_or("Open a difficulty first")?;
         if doc.selected_slider_body_index() != Some(index) {
             return Err("Select a hit point on the slider to change its body sounds".into());
         }
@@ -175,10 +175,10 @@ impl Application {
         whistle: bool,
         volume: i32,
     ) -> Result<(), String> {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current edit before changing a slider body".into());
         }
-        let doc = self.document.as_mut().ok_or("Open a difficulty first")?;
+        let doc = self.doc_session.document.as_mut().ok_or("Open a difficulty first")?;
         let body = doc.composer.hitsounds().bodies().get(index).ok_or("Slider body not found")?;
         // A changed volume is never under 5% (R15); a quieter one the map already has may stay.
         let floor = dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR;
@@ -192,7 +192,7 @@ impl Application {
         }
         let default_mode = doc.composer.default_hitsound_mode;
         let Some(lane_step) = self.begin_lane_step() else { return Err("Open a difficulty first".into()) };
-        let doc = self.document.as_mut().ok_or("Open a difficulty first")?;
+        let doc = self.doc_session.document.as_mut().ok_or("Open a difficulty first")?;
         doc.composer.apply(BODY_STEP, |hits| {
             if let Some(set) = changed_set {
                 hits.set_body_set(index, set);
@@ -209,7 +209,7 @@ impl Application {
         });
 
         let playable_lanes = {
-            let hits = self.document.as_ref().ok_or("Open a difficulty first")?.composer.history.document();
+            let hits = self.doc_session.document.as_ref().ok_or("Open a difficulty first")?.composer.history.document();
             let body = &hits.bodies()[index];
             body.playable_lanes().collect::<std::collections::BTreeSet<_>>()
         };
@@ -225,18 +225,18 @@ impl Application {
     /// Call before a history step that may add lanes to the lane list; pass the answer to
     /// `finish_lane_step` after the step and its lane registration.
     pub(crate) fn begin_lane_step(&mut self) -> Option<LaneStepStart> {
-        self.tick_overrides.sync_doc(self.opens);
-        let doc = self.document.as_ref()?;
+        self.editor_view.tick_overrides.sync_doc(self.doc_session.opens);
+        let doc = self.doc_session.document.as_ref()?;
         let old_evicted = doc.composer.history.evicted();
         let old_global = old_evicted.saturating_add(doc.composer.history.position() as u64);
-        self.tick_overrides.added_lanes.retain(|&step, _| step > old_evicted && step <= old_global);
+        self.editor_view.tick_overrides.added_lanes.retain(|&step, _| step > old_evicted && step <= old_global);
         Some(LaneStepStart { old_global, lanes_before: doc.composer.lanes.clone() })
     }
 
     /// The lanes history step `label` added belong to it: Undo removes them and Redo puts them back
     /// (`put_added_lanes`). Nothing is recorded when no history step was made.
     pub(crate) fn finish_lane_step(&mut self, label: &'static str, start: LaneStepStart) {
-        let Some(doc) = self.document.as_ref() else { return };
+        let Some(doc) = self.doc_session.document.as_ref() else { return };
         let history = &doc.composer.history;
         let new_evicted = history.evicted();
         let new_global = new_evicted.saturating_add(history.position() as u64);
@@ -244,9 +244,9 @@ impl Application {
             return;
         }
         let added: Vec<SampleIdentity> = doc.composer.lanes.iter().filter(|lane| !start.lanes_before.contains(lane)).cloned().collect();
-        self.tick_overrides.added_lanes.retain(|&step, _| step > new_evicted && step < new_global);
+        self.editor_view.tick_overrides.added_lanes.retain(|&step, _| step > new_evicted && step < new_global);
         if !added.is_empty() {
-            self.tick_overrides.added_lanes.insert(new_global, (label, added));
+            self.editor_view.tick_overrides.added_lanes.insert(new_global, (label, added));
         }
     }
 
@@ -254,7 +254,7 @@ impl Application {
     /// caching the sample clip if it has not been loaded yet.
     pub fn audition_slider_body(&mut self, index: usize, which: SliderBodyPreview) -> Result<(), String> {
         let (target, volume) = {
-            let doc = self.document.as_ref().ok_or("Open a difficulty first")?;
+            let doc = self.doc_session.document.as_ref().ok_or("Open a difficulty first")?;
             let body = doc.composer.hitsounds().bodies().get(index).ok_or("Slider body not found")?;
             match which {
                 SliderBodyPreview::Slide => (body.slide().clone(), body.volume()),
@@ -270,8 +270,8 @@ impl Application {
     fn audition_slider_lane(&mut self, target: &SampleIdentity, volume: i32) -> Result<(), String> {
         let source = self.ensure_slider_lane_clip(target, false)?;
         let gain = (volume as f32 / 100.0).clamp(0.05, 1.0);
-        if let (Some(audio), Some(doc)) = (&self.audio, &self.document)
-            && let Some(clip) = self.listen_clip(doc.composer.hitsounds(), &self.samples, &source)
+        if let (Some(audio), Some(doc)) = (&self.playback.audio, &self.doc_session.document)
+            && let Some(clip) = self.listen_clip(doc.composer.hitsounds(), &self.playback.samples, &source)
         {
             audio.audition(clip.clone(), gain);
         }
@@ -280,7 +280,7 @@ impl Application {
 
     pub(crate) fn ensure_slider_lane_clip(&mut self, id: &SampleIdentity, register_composer_lane: bool) -> Result<SampleIdentity, String> {
         let (folder, lane, pending_snapshot) = {
-            let doc = self.document.as_mut().ok_or("Open a difficulty first")?;
+            let doc = self.doc_session.document.as_mut().ok_or("Open a difficulty first")?;
             let hits = doc.composer.history.document();
             let lane = hits.lane(id).cloned().unwrap_or_else(|| Lane { identity: id.clone(), source: LaneSource::Skin });
             if register_composer_lane && hits.lane(id).is_some() && !doc.composer.lanes.contains(&lane.identity) {
@@ -290,20 +290,20 @@ impl Application {
             (folder, lane, doc.pending.clone())
         };
         let source = lane.plays_as();
-        if self.samples.contains_key(&source) {
+        if self.playback.samples.contains_key(&source) {
             return Ok(source);
         }
-        let defaults = &self.preferences.default_samples;
+        let defaults = &self.shell.preferences.default_samples;
         let defaults_list = crate::pending::sample_folder(defaults);
         match sample_path(&lane, &folder, &pending_snapshot, defaults, &defaults_list)
             .and_then(|path| dawsu_audio::decode(&path).map_err(|err| err.to_string()))
         {
             Ok(clip) => {
-                self.samples.insert(source.clone(), clip);
+                self.playback.samples.insert(source.clone(), clip);
             }
-            Err(error) if !self.warnings.contains(&error) => {
-                self.warnings.push(error);
-                self.view_revision = self.view_revision.wrapping_add(1);
+            Err(error) if !self.shell.warnings.contains(&error) => {
+                self.shell.warnings.push(error);
+                self.editor_view.view_revision = self.editor_view.view_revision.wrapping_add(1);
             }
             Err(_) => {}
         }
@@ -312,10 +312,10 @@ impl Application {
 
     /// Persists whether the collapsible `SliderSamples` drawer above `Song · objects` is expanded.
     pub fn set_slider_samples_drawer_open(&mut self, open: bool) {
-        if self.preferences.slider_samples_drawer_open == open {
+        if self.shell.preferences.slider_samples_drawer_open == open {
             return;
         }
-        self.preferences.slider_samples_drawer_open = open;
+        self.shell.preferences.slider_samples_drawer_open = open;
         self.save_preferences();
         self.bump_view_revision();
     }
@@ -382,7 +382,7 @@ impl Application {
             target_set
         };
         self.edit_slider_body_at(index, Some(next), None, info.whistle, info.volume)?;
-        if self.preferences.audition {
+        if self.shell.preferences.audition {
             let _ = self.audition_slider_body(index, SliderBodyPreview::Slide);
         }
         Ok(next)
@@ -396,7 +396,7 @@ impl Application {
         let effective_set = info.whistle_set.or(info.set);
         let (next_on, next_set) = if !info.whistle || effective_set != Some(target_set) { (true, Some(Some(target_set))) } else { (false, None) };
         self.edit_slider_body_at(index, None, next_set, next_on, info.volume)?;
-        if next_on && self.preferences.audition {
+        if next_on && self.shell.preferences.audition {
             let _ = self.audition_slider_body(index, SliderBodyPreview::Whistle);
         }
         Ok(next_on)
@@ -413,7 +413,7 @@ impl Application {
     /// Auditions a slider tick at `time_ms`, playing its active custom `<set>-slidertick<N>`
     /// override when set or falling back to the slider's native tick sample.
     pub fn audition_slider_tick_at(&mut self, body_index: usize, time_ms: f64) -> Result<(), String> {
-        let doc = self.document.as_ref().ok_or("Open a difficulty first")?;
+        let doc = self.doc_session.document.as_ref().ok_or("Open a difficulty first")?;
         let body = doc.composer.hitsounds().bodies().get(body_index).ok_or("Slider body not found")?;
         let (lane, volume) = if let Some(pair) = find_tick_pair(&doc.file, time_ms) {
             let TickSound { sample_set: set, custom_index, volume } = pair.sound;
@@ -435,7 +435,7 @@ impl Application {
         } else {
             self.edit_slider_body_at(body_index, Some(set), None, info.whistle, info.volume)?;
         }
-        if self.preferences.audition {
+        if self.shell.preferences.audition {
             let _ = self.audition_slider_body(body_index, SliderBodyPreview::Tick);
         }
         Ok(())
@@ -472,13 +472,13 @@ impl Application {
         set: SampleSet,
         source: &Path,
     ) -> Result<(SampleSet, u32, String), String> {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current edit before importing a slider tick sample".into());
         }
         if self.slider_body_info(body_index).is_none() {
             return Err("Slider body not found".into());
         }
-        let doc = self.document.as_ref().ok_or("Open a difficulty first")?;
+        let doc = self.doc_session.document.as_ref().ok_or("Open a difficulty first")?;
         let folder = doc.path.parent().ok_or("Missing mapset folder")?.canonicalize().map_err(|e| format!("Opening mapset folder: {e}"))?;
         let canonical = source.canonicalize().map_err(|e| format!("Opening {}: {e}", source.display()))?;
         let raw_ext = canonical
@@ -497,19 +497,19 @@ impl Application {
             && index.get() >= 2
         {
             let clip = dawsu_audio::decode(&canonical).map_err(|e| e.to_string())?;
-            let doc = self.document.as_mut().expect("checked above");
+            let doc = self.doc_session.document.as_mut().expect("checked above");
             if !doc.files.iter().any(|f| f.eq_ignore_ascii_case(&existing_name)) {
                 doc.files.push(existing_name.clone());
                 doc.files.sort();
                 doc.files.dedup();
             }
             doc.composer.history.update_external(|hits| hits.add_folder_samples(std::slice::from_ref(&existing_name)));
-            self.samples.insert(SampleIdentity::File(existing_name.clone()), clip);
+            self.playback.samples.insert(SampleIdentity::File(existing_name.clone()), clip);
             self.set_slider_tick_override(body_index, time_ms, Some((existing_set, index.get())))?;
-            if self.preferences.audition {
+            if self.shell.preferences.audition {
                 let _ = self.audition_slider_tick_at(body_index, time_ms);
             }
-            self.status = format!("Assigned {existing_name} to slider tick");
+            self.shell.status = format!("Assigned {existing_name} to slider tick");
             return Ok((existing_set, index.get(), existing_name));
         }
 
@@ -519,7 +519,7 @@ impl Application {
             SampleSet::Soft => "soft",
             SampleSet::Drum => "drum",
         };
-        let doc = self.document.as_ref().expect("checked above");
+        let doc = self.doc_session.document.as_ref().expect("checked above");
         let listing = crate::pending::listing(&folder, &doc.pending)?;
         let (reserved, references) = crate::layers::reservations(&folder, &listing)?;
         let taken_stems: BTreeSet<String> = listing
@@ -540,15 +540,15 @@ impl Application {
             .find(|idx| !reserved.contains(idx) && !taken_stems.contains(&format!("{slug}-slidertick{idx}")))
             .ok_or("No free custom slider tick index available in this mapset")?;
         let filename = format!("{slug}-slidertick{idx}.{ext}");
-        let doc = self.document.as_mut().expect("checked above");
+        let doc = self.doc_session.document.as_mut().expect("checked above");
         doc.pending.add(&filename, &bytes)?;
         doc.composer.history.update_external(|hits| hits.add_folder_samples(std::slice::from_ref(&filename)));
-        self.samples.insert(SampleIdentity::File(filename.clone()), clip);
+        self.playback.samples.insert(SampleIdentity::File(filename.clone()), clip);
         self.set_slider_tick_override(body_index, time_ms, Some((set, idx)))?;
-        if self.preferences.audition {
+        if self.shell.preferences.audition {
             let _ = self.audition_slider_tick_at(body_index, time_ms);
         }
-        self.status = format!("Assigned {filename} to slider tick");
+        self.shell.status = format!("Assigned {filename} to slider tick");
         Ok((set, idx, filename))
     }
 
@@ -566,15 +566,15 @@ impl Application {
         custom: Option<(SampleSet, u32)>,
         also_body_set: Option<SampleSet>,
     ) -> Result<(), String> {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current edit before changing a slider tick".into());
         }
         let info = self.slider_body_info(body_index).ok_or("Slider body not found")?;
-        self.tick_overrides.sync_doc(self.opens);
+        self.editor_view.tick_overrides.sync_doc(self.doc_session.opens);
 
         // Only a tick sound dawsu! wrote is replaced or cleared: a line that also changes SV or
         // kiai is the mapper's own and stays (`find_tick_pair`).
-        let before = self.document.as_ref().and_then(|doc| find_tick_pair(&doc.file, time_ms)).map(|pair| pair.sound);
+        let before = self.doc_session.document.as_ref().and_then(|doc| find_tick_pair(&doc.file, time_ms)).map(|pair| pair.sound);
         let after = custom.filter(|&(_, custom_index)| custom_index >= 2).map(|(sample_set, custom_index)| TickSound {
             sample_set,
             custom_index,
@@ -588,10 +588,10 @@ impl Application {
             return Ok(());
         }
 
-        let doc = self.document.as_mut().ok_or("Open a difficulty first")?;
+        let doc = self.doc_session.document.as_mut().ok_or("Open a difficulty first")?;
         let old_evicted = doc.composer.history.evicted();
         let old_global = old_evicted.saturating_add(doc.composer.history.position() as u64);
-        self.tick_overrides.entries.retain(|&step, _| step > old_evicted && step <= old_global);
+        self.editor_view.tick_overrides.entries.retain(|&step, _| step > old_evicted && step <= old_global);
         let _ = doc.composer.history.apply::<(), ()>(TICK_STEP, true, |hits| {
             if let Some(set) = also_body_set
                 && hits.bodies().get(body_index).and_then(|b| b.set()).is_some_and(|before| before != set)
@@ -602,8 +602,8 @@ impl Application {
         });
         let new_evicted = doc.composer.history.evicted();
         let new_global = new_evicted.saturating_add(doc.composer.history.position() as u64);
-        self.tick_overrides.entries.retain(|&step, _| step > new_evicted);
-        self.tick_overrides.entries.insert(new_global, vec![TickOverrideStep { time_ms, before, after }]);
+        self.editor_view.tick_overrides.entries.retain(|&step, _| step > new_evicted);
+        self.editor_view.tick_overrides.entries.insert(new_global, vec![TickOverrideStep { time_ms, before, after }]);
         put_tick_sound(&mut doc.file, time_ms, after);
         put_tick_sound(&mut doc.compile_base, time_ms, after);
 
@@ -619,7 +619,7 @@ impl Application {
     }
 
     fn step_label_is(&self, key: u64, label: &str) -> bool {
-        self.document.as_ref().is_some_and(|d| {
+        self.doc_session.document.as_ref().is_some_and(|d| {
             let history = &d.composer.history;
             let index = key.checked_sub(history.evicted()).and_then(|p| usize::try_from(p).ok()).and_then(|p| p.checked_sub(1));
             index.and_then(|i| history.steps().get(i).copied()) == Some(label)
@@ -634,12 +634,12 @@ impl Application {
     /// Removes (`show == false`) or puts back the lanes history step `key` added. A lane that
     /// still has hits is never removed, and an entry left from a replaced redo branch never applies.
     fn put_added_lanes(&mut self, key: u64, show: bool) {
-        self.tick_overrides.sync_doc(self.opens);
-        let Some((label, lanes)) = self.tick_overrides.added_lanes.get(&key).cloned() else { return };
+        self.editor_view.tick_overrides.sync_doc(self.doc_session.opens);
+        let Some((label, lanes)) = self.editor_view.tick_overrides.added_lanes.get(&key).cloned() else { return };
         if !self.step_label_is(key, label) {
             return;
         }
-        let Some(doc) = self.document.as_mut() else { return };
+        let Some(doc) = self.doc_session.document.as_mut() else { return };
         let hits = doc.composer.history.document();
         let mut changed = false;
         for lane in lanes {
@@ -660,10 +660,10 @@ impl Application {
     /// Re-applies the tick sound history step `key` names (`pick` chooses before or after) to the
     /// file and compile base as they are now.
     fn put_tick_step(&mut self, key: u64, pick: impl Fn(&TickOverrideStep) -> Option<TickSound>) {
-        self.tick_overrides.sync_doc(self.opens);
+        self.editor_view.tick_overrides.sync_doc(self.doc_session.opens);
         if self.is_tick_step(key)
-            && let Some(steps) = self.tick_overrides.entries.get(&key)
-            && let Some(doc) = self.document.as_mut()
+            && let Some(steps) = self.editor_view.tick_overrides.entries.get(&key)
+            && let Some(doc) = self.doc_session.document.as_mut()
         {
             for step in steps {
                 put_tick_sound(&mut doc.file, step.time_ms, pick(step));
@@ -676,7 +676,7 @@ impl Application {
     /// A History panel jump from `from` to `to`: each crossed tick-override step is undone or redone
     /// in order, keyed like Undo/Redo (`evicted + position`).
     pub(crate) fn apply_tick_overrides_for_history_jump(&mut self, from: usize, to: usize) {
-        let Some(evicted) = self.document.as_ref().map(|d| d.composer.history.evicted()) else { return };
+        let Some(evicted) = self.doc_session.document.as_ref().map(|d| d.composer.history.evicted()) else { return };
         if to < from {
             for step in ((to + 1)..=from).rev() {
                 self.apply_tick_override_undo(evicted.saturating_add(step as u64));
@@ -732,15 +732,15 @@ mod tests {
         );
         fs::write(&path, map).unwrap();
         let mut app = Application::headless();
-        app.preferences.default_samples = fixture.path("defaults");
+        app.shell.preferences.default_samples = fixture.path("defaults");
         app.request_open(path);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "slider fixture did not open");
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         app.command("selectAll");
         let whistle = app.document().unwrap().composer.hitsounds().bodies()[0].whistle();
         app.edit_slider_body(0, None, None, whistle, 2).unwrap();
@@ -829,15 +829,15 @@ mod tests {
             fs::write(fixture.path(name), wave).unwrap();
         }
         let mut app = Application::headless();
-        app.preferences.default_samples = fixture.path("defaults");
+        app.shell.preferences.default_samples = fixture.path("defaults");
         app.request_open(path);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "slider fixture did not open");
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         app.command("selectAll");
         app.edit_slider_body(0, Some(SampleSet::Drum), None, true, 80).unwrap();
 
@@ -883,15 +883,15 @@ mod tests {
         fs::write(fixture.path("soft-sliderwhistle.wav"), &wave).unwrap();
 
         let mut app = Application::headless();
-        app.preferences.default_samples = fixture.path("defaults");
+        app.shell.preferences.default_samples = fixture.path("defaults");
         app.request_open(path);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 
         assert_eq!(app.slider_body_for_object(0), Some(0));
         assert_eq!(app.slider_body_for_object(99), None);
@@ -928,15 +928,15 @@ mod tests {
         );
         fs::write(&path, map).unwrap();
         let mut app = Application::headless();
-        app.preferences.default_samples = fixture.path("defaults");
+        app.shell.preferences.default_samples = fixture.path("defaults");
         app.request_open(path);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 
         // Toggle slide lane: Soft -> Drum (cycling since already Soft), Undo restores Soft.
         assert_eq!(app.toggle_slider_slide_lane(0, SampleSet::Soft).unwrap(), SampleSet::Drum);
@@ -992,11 +992,11 @@ mod tests {
         );
         fs::write(&path, map).unwrap();
         let mut app = Application::headless();
-        app.preferences.default_samples = fixture.path("defaults");
+        app.shell.preferences.default_samples = fixture.path("defaults");
         app.request_open(path.clone());
         let wait = |app: &mut Application| {
             let deadline = Instant::now() + Duration::from_secs(10);
-            while app.busy {
+            while app.jobs.busy {
                 app.poll();
                 assert!(Instant::now() < deadline);
                 std::thread::sleep(Duration::from_millis(5));
@@ -1009,7 +1009,7 @@ mod tests {
                 app.answer_save_review(true);
                 wait(app);
             }
-            assert!(app.error.is_none() && !app.is_dirty(), "{:?}", app.error);
+            assert!(app.shell.error.is_none() && !app.is_dirty(), "{:?}", app.shell.error);
         };
         let custom_lines = |path: &std::path::Path| {
             let text = fs::read_to_string(path).unwrap();
@@ -1017,7 +1017,7 @@ mod tests {
             timing.lines().filter(|l| l.split(',').nth(4).and_then(|i| i.trim().parse::<i32>().ok()).is_some_and(|i| i >= 2)).count()
         };
         wait(&mut app);
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 
         let tick_ms = app.slider_body_info(0).unwrap().tick_times_ms[0];
         app.set_slider_tick_override(0, tick_ms, Some((SampleSet::Drum, 2))).unwrap();
@@ -1041,16 +1041,16 @@ mod tests {
         let path = fixture.path("TickUndo.osu");
         fs::write(&path, map).unwrap();
         let mut app = Application::headless();
-        app.preferences.default_samples = fixture.path("defaults");
+        app.shell.preferences.default_samples = fixture.path("defaults");
         app.request_open(path.clone());
         wait_idle(&mut app);
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         (fixture, path, app)
     }
 
     fn wait_idle(app: &mut Application) {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
@@ -1064,7 +1064,7 @@ mod tests {
             app.answer_save_review(true);
             wait_idle(app);
         }
-        assert!(app.error.is_none() && !app.is_dirty(), "{:?}", app.error);
+        assert!(app.shell.error.is_none() && !app.is_dirty(), "{:?}", app.shell.error);
     }
 
     fn osu_text(app: &Application) -> String {
@@ -1217,9 +1217,9 @@ mod tests {
         assert!(app.slider_drawer_snapshot().tick_overrides.is_empty(), "the lanes show no custom tick for the mapper's line");
 
         // Audition plays the slider's own (soft) tick, never the mapper's drum-slidertick2 line.
-        let loaded_before: Vec<SampleIdentity> = app.samples.keys().cloned().collect();
+        let loaded_before: Vec<SampleIdentity> = app.playback.samples.keys().cloned().collect();
         app.audition_slider_tick_at(0, tick_ms).unwrap();
-        let drum_tick_loaded = app.samples.keys().any(|id| {
+        let drum_tick_loaded = app.playback.samples.keys().any(|id| {
             !loaded_before.contains(id) && matches!(id, SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Slider(SliderSound::Tick), .. })
         });
         assert!(!drum_tick_loaded, "audition must not play the mapper's line as a custom tick");

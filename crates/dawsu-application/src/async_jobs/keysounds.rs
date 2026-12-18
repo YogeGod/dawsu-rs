@@ -2,23 +2,23 @@
 use super::*;
 impl Application {
     pub(crate) fn cancel_stale_keysound_write(&self) {
-        if let Some(owner) = &self.async_jobs.keysound_write
-            && (self.document_generation != owner.0 || self.document.as_ref().is_none_or(|d| d.path != owner.1))
+        if let Some(owner) = &self.jobs.async_jobs.keysound_write
+            && (self.doc_session.document_generation != owner.0 || self.doc_session.document.as_ref().is_none_or(|d| d.path != owner.1))
         {
-            self.bounce_cancel.cancel();
+            self.keysound.bounce_cancel.cancel();
         }
     }
 
     pub(crate) fn check_keysound_bounce(&mut self, preview_only: bool) -> Result<(), String> {
-        self.async_jobs.refuse_second_bounce()?;
+        self.jobs.async_jobs.refuse_second_bounce()?;
         if !preview_only {
             self.poll_sweep(false);
             if self.is_mapset_busy()
                 || self.has_disk_write_in_flight()
-                || self.jobs.is_some()
-                || self.export.has_active_work()
+                || self.jobs.jobs.is_some()
+                || self.save_export.export.has_active_work()
                 || self.is_stroke_open()
-                || self.sweep.is_some()
+                || self.jobs.sweep.is_some()
             {
                 return Err("Finish the current operation before generating keysounds.".into());
             }
@@ -33,13 +33,13 @@ impl Application {
         }
         let settings = export_settings_from_payload_pub(&payload);
         let apply_batch_norm = resolve_apply_batch_norm_pub(&payload);
-        let generation = self.document_generation;
+        let generation = self.doc_session.document_generation;
         let (open_path, file_name, folder, pending_taken, ledger, plan) = {
-            let document = self.document.as_ref().ok_or("Open a difficulty first.")?;
+            let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
             let open_path = document.path.clone();
             let file_name = document.path.file_name().and_then(|n| n.to_str()).unwrap_or("map.osu").to_string();
             let folder = document.path.parent().ok_or("Active beatmap has no parent folder.")?.to_path_buf();
-            let plan = plan_generate_keysounds(&self.keysounds.document, &document.file, &file_name, &settings);
+            let plan = plan_generate_keysounds(&self.keysound.keysounds.document, &document.file, &file_name, &settings);
             (open_path, file_name, folder, document.pending.taken_names(), document.pending.ledger(), plan)
         };
         let _ = file_name;
@@ -48,21 +48,21 @@ impl Application {
             return Err("Cannot overwrite the currently open difficulty with [Keysounds].".into());
         }
         let is_ogg = settings.sample_extension.eq_ignore_ascii_case("ogg");
-        let data = self.data_root.clone();
-        let backup_root = self.data_root.join("backups");
+        let data = self.shell.data_root.clone();
+        let backup_root = self.shell.data_root.join("backups");
         let render_job = prepare_sound_manifest_job_safe(self, &plan)?;
-        self.bounce_cancel.reset();
-        let cancel = self.bounce_cancel.clone();
+        self.keysound.bounce_cancel.reset();
+        let cancel = self.keysound.bounce_cancel.clone();
         let (send, recv) = mpsc::channel();
         // A weak permit also expires if the session is dropped without another poll.
         let permit = if preview_only {
             std::sync::Weak::new()
         } else {
-            self.busy = true;
-            Arc::downgrade(self.async_jobs.keysound_write.insert(Arc::new((generation, open_path.clone()))))
+            self.jobs.busy = true;
+            Arc::downgrade(self.jobs.async_jobs.keysound_write.insert(Arc::new((generation, open_path.clone()))))
         };
-        self.async_jobs.keysounds_bounce = Some(recv);
-        self.async_jobs.keysounds_bounce_result = None;
+        self.jobs.async_jobs.keysounds_bounce = Some(recv);
+        self.jobs.async_jobs.keysounds_bounce_result = None;
         self.bump_view_revision();
 
         std::thread::spawn(move || {
@@ -112,6 +112,6 @@ impl Application {
     }
 
     pub fn take_keysounds_bounce_result(&mut self) -> Option<Result<Value, String>> {
-        self.async_jobs.keysounds_bounce_result.take()
+        self.jobs.async_jobs.keysounds_bounce_result.take()
     }
 }

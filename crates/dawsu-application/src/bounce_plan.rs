@@ -3,11 +3,10 @@
 //! shared by Drums VST3 Bounce (D4) and Keysounding Bounce (K4).
 
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 pub use dawsu_export::encode_vorbis_ogg;
+pub use dawsu_vst3::BounceCancelToken;
 
 /// osu! ranked `.osz` size ceiling in bytes (10.0 MiB).
 pub const OSZ_RANKING_LIMIT_BYTES: u64 = 10 * 1024 * 1024;
@@ -17,28 +16,6 @@ pub const PER_NOTE_RENDER_TIMEOUT: Duration = Duration::from_secs(15);
 pub const SILENT_PEAK_THRESHOLD: f32 = 1e-6;
 /// Anti-click fade-out length in milliseconds applied when a choke group cuts a sample early.
 pub const CHOKE_FADE_OUT_MS: f64 = 10.0;
-
-/// Cancellation token shared between the UI cancel command and background bounce threads.
-#[derive(Clone, Default)]
-pub struct BounceCancelToken(Arc<AtomicBool>);
-
-impl BounceCancelToken {
-    pub fn new() -> Self {
-        Self(Arc::new(AtomicBool::new(false)))
-    }
-
-    pub fn cancel(&self) {
-        self.0.store(true, Ordering::Relaxed);
-    }
-
-    pub fn reset(&self) {
-        self.0.store(false, Ordering::Relaxed);
-    }
-
-    pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
-    }
-}
 
 /// Output audio format for bounced drum/keysound samples.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

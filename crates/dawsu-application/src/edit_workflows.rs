@@ -26,11 +26,11 @@ pub enum TimelineEdit {
 
 impl Application {
     pub fn requested_edit(&self) -> Option<&'static str> {
-        self.edit_dialog
+        self.editor_view.edit_dialog
     }
 
     pub fn take_requested_edit(&mut self) -> Option<&'static str> {
-        let taken = self.edit_dialog.take();
+        let taken = self.editor_view.edit_dialog.take();
         if taken.is_some() {
             self.bump_view_revision();
         }
@@ -38,29 +38,29 @@ impl Application {
     }
 
     pub fn quantize_strength(&self) -> f64 {
-        self.quantize_strength
+        self.editor_view.quantize_strength
     }
 
     pub fn cancel_timeline_edit(&mut self) {
-        if self.edit_dialog.take().is_some() {
+        if self.editor_view.edit_dialog.take().is_some() {
             self.bump_view_revision();
         }
     }
 
     pub fn apply_timeline_edit(&mut self, path: &Path, edit: TimelineEdit) {
         self.cancel_timeline_edit();
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return;
         }
-        let Some(document) = self.document.as_mut().filter(|doc| doc.path == path) else {
+        let Some(document) = self.doc_session.document.as_mut().filter(|doc| doc.path == path) else {
             return;
         };
         let composer = &mut document.composer;
         let mut refused = None;
         let changed = match edit {
             TimelineEdit::Quantize(strength) if strength.is_finite() => {
-                self.quantize_strength = strength.clamp(1.0, 100.0);
-                composer.quantize_with_strength(self.quantize_strength)
+                self.editor_view.quantize_strength = strength.clamp(1.0, 100.0);
+                composer.quantize_with_strength(self.editor_view.quantize_strength)
             }
             TimelineEdit::Quantize(_) => false,
             TimelineEdit::MoveSelectionStart(position) => composer.move_selection_start(position),
@@ -73,19 +73,19 @@ impl Application {
             TimelineEdit::Scale { scope, low, high, percent } => composer.scale_by_volume(scope, low, high, percent),
         };
         if let Some(why) = refused {
-            self.status = why.into();
+            self.shell.status = why.into();
         } else if !changed {
-            self.status = "No matching hits changed".into();
+            self.shell.status = "No matching hits changed".into();
         }
         self.bump_view_revision();
     }
 
     pub fn scale_selection_volume(&mut self, percent: f64) {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return;
         }
-        let scope = self.selection_volume_scope.clone();
-        let changed = self.document.as_mut().is_some_and(|d| match &scope {
+        let scope = self.editor_view.selection_volume_scope.clone();
+        let changed = self.doc_session.document.as_mut().is_some_and(|d| match &scope {
             crate::SelectionVolumeScope::SelectedHits => d.composer.scale_volume_for_selected_hits(percent),
             crate::SelectionVolumeScope::AllLanes => d.composer.scale_volume_for_lanes(percent, None),
             crate::SelectionVolumeScope::SelectedLanes(lanes) => d.composer.scale_volume_for_lanes(percent, Some(lanes)),

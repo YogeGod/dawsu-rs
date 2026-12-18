@@ -12,26 +12,26 @@ use std::sync::{Arc, mpsc};
 
 /// Returns whether any keysound track is currently soloed while Keysounds playback is active.
 pub(crate) fn has_keysound_solo(app: &Application) -> bool {
-    app.keysounds_playback && app.keysounds.document.tracks.iter().any(|t| t.solo)
+    app.keysound.keysounds_playback && app.keysound.keysounds.document.tracks.iter().any(|t| t.solo)
 }
 
 /// Returns whether transport playback should mute the song due to active solos.
 pub(crate) fn song_muted_by_solo(app: &Application) -> bool {
-    (!app.solo.is_empty() || app.hitsounds_solo || has_keysound_solo(app)) && !app.song_solo
+    (!app.playback.solo.is_empty() || app.playback.hitsounds_solo || has_keysound_solo(app)) && !app.playback.song_solo
 }
 
 /// Returns whether transport playback should zero the shared hitsound/keysound bus gain
 /// (only when Song is soloed with no hitsound, lane, or keysound solo active).
 pub(crate) fn hitsound_bus_muted_by_solo(app: &Application) -> bool {
-    app.song_solo && !app.hitsounds_solo && app.solo.is_empty() && !has_keysound_solo(app)
+    app.playback.song_solo && !app.playback.hitsounds_solo && app.playback.solo.is_empty() && !has_keysound_solo(app)
 }
 
 /// Returns `(include_hitsounds, include_keysounds)` for transport cue scheduling under active solos.
 pub(crate) fn transport_cue_visibility(app: &Application) -> (bool, bool) {
     let ks_solo = has_keysound_solo(app);
-    let any_hs_solo = app.hitsounds_solo || !app.solo.is_empty();
-    let include_hitsounds = any_hs_solo || (!app.song_solo && !ks_solo);
-    let include_keysounds = app.keysounds_playback && (ks_solo || (!app.song_solo && !any_hs_solo));
+    let any_hs_solo = app.playback.hitsounds_solo || !app.playback.solo.is_empty();
+    let include_hitsounds = any_hs_solo || (!app.playback.song_solo && !ks_solo);
+    let include_keysounds = app.keysound.keysounds_playback && (ks_solo || (!app.playback.song_solo && !any_hs_solo));
     (include_hitsounds, include_keysounds)
 }
 
@@ -51,14 +51,14 @@ pub(crate) fn is_track_audible(doc: &KeysoundDocument, track_id: u64) -> bool {
 /// keysound document mutation (especially Mute/Solo toggles, undo/redo, and track deletion).
 pub(crate) fn on_document_changed(app: &mut Application, stop_voices: bool) {
     if stop_voices {
-        app.async_jobs.keysounds_preview_rx = None;
+        app.jobs.async_jobs.keysounds_preview_rx = None;
         app.live_keysound_all_notes_off();
-        if let Some(audio) = app.audio.as_ref() {
+        if let Some(audio) = app.playback.audio.as_ref() {
             audio.stop_auditions();
         }
     }
     app.sync_keysound_vst_schedules();
-    if stop_voices || app.keysounds_playback {
+    if stop_voices || app.keysound.keysounds_playback {
         app.sync_audio();
     }
 }
@@ -299,15 +299,15 @@ impl CueClipCache {
 /// (`Application::poll_keysound_cue_clips` resyncs when it is done). Note velocity is applied
 /// once via `ScheduledSound::gain`, as one-shots (`end_ms: None`, never looped).
 pub(crate) fn scheduled_keysound_cues(app: &Application) -> Vec<ScheduledSound> {
-    if !app.keysounds_playback {
+    if !app.keysound.keysounds_playback {
         return Vec::new();
     }
-    let mut cache = app.keysound_cue_clips.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut cache = app.keysound.keysound_cue_clips.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     cache.start_build();
     let mut cues = Vec::new();
     let mut preloaded_sf: HashMap<PathBuf, Arc<SampleInstrument>> = HashMap::new();
-    for track in &app.keysounds.document.tracks {
-        if !is_track_audible(&app.keysounds.document, track.id) || app.keysound_vst.has_live_track(track.id) {
+    for track in &app.keysound.keysounds.document.tracks {
+        if !is_track_audible(&app.keysound.keysounds.document, track.id) || app.keysound.keysound_vst.has_live_track(track.id) {
             continue;
         }
         let source = track
@@ -317,7 +317,7 @@ pub(crate) fn scheduled_keysound_cues(app: &Application) -> Vec<ScheduledSound> 
             .filter(|p| SampleInstrument::is_soundfont_path(Path::new(p)) && Path::new(p).is_file())
             .map(|p| {
                 let path = PathBuf::from(p);
-                if let Some(inst) = app.keysound_history.soundfont_cache.get(&path) {
+                if let Some(inst) = app.keysound.keysound_history.soundfont_cache.get(&path) {
                     preloaded_sf.insert(path.clone(), Arc::clone(inst));
                 }
                 ClipSource::SoundFont { path, preset_index: track.instrument.program.unwrap_or(0) as usize }
@@ -350,7 +350,7 @@ pub(crate) fn settle_cue_clips(app: &Application) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
         {
-            let mut cache = app.keysound_cue_clips.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut cache = app.keysound.keysound_cue_clips.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             cache.drain();
             if !cache.busy() {
                 return;
@@ -365,19 +365,19 @@ impl Application {
     /// Enables or disables live Keysounds transport playback (synced with the native Keysounds
     /// mode toggle). Resyncs scheduled audio immediately and stops lingering preview voices on exit.
     pub fn set_keysounds_playback(&mut self, enabled: bool) {
-        if self.keysounds_playback == enabled {
+        if self.keysound.keysounds_playback == enabled {
             return;
         }
-        self.keysounds_playback = enabled;
+        self.keysound.keysounds_playback = enabled;
         if enabled {
             self.clear_overview_solo(None); // m11: Keysounds mode ends an overview solo
         } else {
-            self.async_jobs.keysounds_preview_rx = None;
-            if let Some(audio) = self.audio.as_ref() {
+            self.jobs.async_jobs.keysounds_preview_rx = None;
+            if let Some(audio) = self.playback.audio.as_ref() {
                 audio.stop_auditions();
             }
             // No cue build runs while playback is off, so its clips would only hold memory.
-            self.keysound_cue_clips.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+            self.keysound.keysound_cue_clips.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
         }
         self.sync_audio();
         self.bump_view_revision();
@@ -388,7 +388,7 @@ impl Application {
     /// Returns whether it resynced.
     pub(crate) fn poll_keysound_cue_clips(&mut self) -> bool {
         let done = {
-            let mut cache = self.keysound_cue_clips.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut cache = self.keysound.keysound_cue_clips.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if !cache.busy() && !cache.unsynced {
                 return false;
             }
@@ -399,7 +399,7 @@ impl Application {
             }
             done
         };
-        if done && self.keysounds_playback {
+        if done && self.keysound.keysounds_playback {
             self.sync_audio();
             return true;
         }
@@ -408,7 +408,7 @@ impl Application {
 
     /// The keysound track's 'Use sustain pedal' switch, or `None` when the track is gone.
     pub fn keysound_sustain_pedal(&self, track_id: u64) -> Option<bool> {
-        self.keysounds.document.tracks.iter().find(|t| t.id == track_id).map(|t| t.use_sustain_pedal)
+        self.keysound.keysounds.document.tracks.iter().find(|t| t.id == track_id).map(|t| t.use_sustain_pedal)
     }
 
     /// Turns a keysound track's 'Use sustain pedal' switch on or off in one undo step. Off: each
@@ -419,11 +419,11 @@ impl Application {
             Some(current) if current == on => return Ok(()),
             Some(_) => {}
         }
-        let before = self.keysounds.document.clone();
-        if let Some(track) = self.keysounds.document.tracks.iter_mut().find(|t| t.id == track_id) {
+        let before = self.keysound.keysounds.document.clone();
+        if let Some(track) = self.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == track_id) {
             track.use_sustain_pedal = on;
         }
-        self.keysound_history.record(before);
+        self.keysound.keysound_history.record(before);
         on_document_changed(self, false);
         self.bump_view_revision();
         Ok(())
@@ -435,7 +435,7 @@ impl Application {
 pub(crate) fn add_notes(app: &mut Application, track_id: Option<u64>, payload: &Value) -> Result<(), String> {
     let id = track_id.ok_or("Missing trackId")?;
     let items = payload.get("notes").and_then(|v| v.as_array()).ok_or("Missing notes")?;
-    let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+    let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
     for item in items {
         let start_ms = item.get("startMs").and_then(|v| v.as_f64()).filter(|v| v.is_finite()).unwrap_or(0.0).max(0.0);
         let end_ms = item.get("endMs").and_then(|v| v.as_f64()).filter(|v| v.is_finite()).unwrap_or(start_ms + 200.0).max(start_ms + 20.0);
@@ -454,7 +454,7 @@ pub(crate) fn add_notes(app: &mut Application, track_id: Option<u64>, payload: &
 pub(crate) fn move_notes(app: &mut Application, track_id: Option<u64>, payload: &Value) -> Result<(), String> {
     let id = track_id.ok_or("Missing trackId")?;
     let items = payload.get("moves").and_then(|v| v.as_array()).ok_or("Missing moves")?;
-    let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+    let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
     let mut parsed: Vec<(usize, Option<f64>, Option<u8>)> = Vec::with_capacity(items.len());
     for item in items {
         let index = item.get("noteIndex").and_then(|v| v.as_u64()).ok_or("Missing noteIndex")? as usize;
@@ -484,21 +484,21 @@ pub(crate) fn move_notes(app: &mut Application, track_id: Option<u64>, payload: 
 /// the built-in synth. Detaches the live VST3 slot before unloading the plugin process.
 pub(crate) fn clear_instrument(app: &mut Application, track_id: Option<u64>) -> Result<(), String> {
     let id = track_id.ok_or("Missing trackId")?;
-    if !app.keysounds.document.tracks.iter().any(|t| t.id == id) {
+    if !app.keysound.keysounds.document.tracks.iter().any(|t| t.id == id) {
         return Err("Keysound track not found".into());
     }
     app.detach_keysound_vst_track(id);
-    if let Some(prev_inst) = app.keysound_history.track_instances.remove(&id) {
-        let _ = app.vst3.unload_plugin(&prev_inst);
+    if let Some(prev_inst) = app.keysound.keysound_history.track_instances.remove(&id) {
+        let _ = app.plugins.vst3.unload_plugin(&prev_inst);
     }
-    if let Some(track) = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id) {
+    if let Some(track) = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id) {
         track.instrument.name = "Built-in synth".to_string();
         track.instrument.soundfont_path = None;
         track.instrument.program = None;
         track.instrument.vst3_plugin_uid = None;
         track.instrument.vst3_state_b64 = None;
     }
-    app.status = "Track switched to built-in synth.".to_string();
+    app.shell.status = "Track switched to built-in synth.".to_string();
     Ok(())
 }
 
@@ -533,10 +533,10 @@ mod tests {
 
         // Mute Track 1 -> cancels pending preview & drops Track 1 from scheduled cues.
         let (tx, rx) = std::sync::mpsc::channel();
-        app.async_jobs.keysounds_preview_rx = Some(rx);
+        app.jobs.async_jobs.keysounds_preview_rx = Some(rx);
         let _ = tx.send((Some(t1), crate::keysound_session::synth_note_clip(60, 100, 120.0), 0.8));
         app.keysounds_action(&json!({ "kind": "toggle_mute", "trackId": t1 })).unwrap();
-        assert!(app.async_jobs.keysounds_preview_rx.is_none(), "toggle_mute must drop stale preview channel");
+        assert!(app.jobs.async_jobs.keysounds_preview_rx.is_none(), "toggle_mute must drop stale preview channel");
         let cues_muted = scheduled_keysound_cues(&app);
         assert_eq!(cues_muted.len(), 1);
         assert!((cues_muted[0].at_ms - 1000.0).abs() < 1e-6);
@@ -607,12 +607,12 @@ mod tests {
             ]
         }))
         .unwrap();
-        let moved: Vec<(f64, f64, u8)> = app.keysounds.document.tracks[0].notes.iter().map(|n| (n.start_ms, n.duration_ms(), n.pitch)).collect();
+        let moved: Vec<(f64, f64, u8)> = app.keysound.keysounds.document.tracks[0].notes.iter().map(|n| (n.start_ms, n.duration_ms(), n.pitch)).collect();
         assert_eq!(moved, vec![(1500.0, 200.0, 62), (1500.0, 350.0, 66), (1500.0, 500.0, 69)]);
 
         // One undo step restores all 3 notes simultaneously.
         app.keysounds_action(&json!({ "kind": "undo" })).unwrap();
-        let restored: Vec<(f64, f64, u8)> = app.keysounds.document.tracks[0].notes.iter().map(|n| (n.start_ms, n.duration_ms(), n.pitch)).collect();
+        let restored: Vec<(f64, f64, u8)> = app.keysound.keysounds.document.tracks[0].notes.iter().map(|n| (n.start_ms, n.duration_ms(), n.pitch)).collect();
         assert_eq!(restored, vec![(1000.0, 200.0, 60), (1000.0, 350.0, 64), (1000.0, 500.0, 67)]);
     }
 
@@ -638,7 +638,7 @@ mod tests {
             "kind": "add_note", "trackId": tid, "startMs": 9500.0, "endMs": 9600.0, "pitch": 64, "velocity": 100
         }))
         .unwrap();
-        let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == tid).unwrap();
+        let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == tid).unwrap();
         track.sustain_spans = vec![
             dawsu_keysounding::SustainSpan { start_ms: 150.0, end_ms: 800.0 },
             dawsu_keysounding::SustainSpan { start_ms: 900.0, end_ms: 5500.0 },
@@ -684,7 +684,7 @@ mod tests {
             }))
             .unwrap();
         }
-        let synthesized = |app: &Application| app.keysound_cue_clips.lock().unwrap().synthesized;
+        let synthesized = |app: &Application| app.keysound.keysound_cue_clips.lock().unwrap().synthesized;
         let before = synthesized(&app);
         settle_cue_clips(&app);
         let first = scheduled_keysound_cues(&app);
@@ -694,19 +694,19 @@ mod tests {
         assert!(Arc::ptr_eq(&first[0].clip, &second[0].clip));
 
         // A tiny cap: clips the latest build no longer uses are dropped; the used ones stay.
-        app.keysound_cue_clips.lock().unwrap().cap_bytes = 1;
-        let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == tid).unwrap();
+        app.keysound.keysound_cue_clips.lock().unwrap().cap_bytes = 1;
+        let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == tid).unwrap();
         track.notes.retain(|n| n.pitch == 62);
         let only = scheduled_keysound_cues(&app);
         {
-            let cache = app.keysound_cue_clips.lock().unwrap();
+            let cache = app.keysound.keysound_cue_clips.lock().unwrap();
             assert_eq!(cache.clips.len(), 1, "the unused pitch-60 clip is dropped");
             assert_eq!(cache.bytes, only[0].clip.samples.len() * std::mem::size_of::<f32>());
         }
 
         // Playback off frees every clip: no build will use them until it is on again.
         app.set_keysounds_playback(false);
-        let cache = app.keysound_cue_clips.lock().unwrap();
+        let cache = app.keysound.keysound_cue_clips.lock().unwrap();
         assert!(cache.clips.is_empty() && cache.bytes == 0);
     }
 
@@ -732,20 +732,20 @@ mod tests {
         };
 
         // Every clip missing: the build leaves the notes out and synthesizes nothing itself.
-        let before = app.keysound_cue_clips.lock().unwrap().synthesized;
+        let before = app.keysound.keysound_cue_clips.lock().unwrap().synthesized;
         assert!(scheduled_keysound_cues(&app).is_empty(), "no cue waits for a clip");
         {
-            let cache = app.keysound_cue_clips.lock().unwrap();
+            let cache = app.keysound.keysound_cue_clips.lock().unwrap();
             assert!(cache.clips.is_empty(), "nothing was synthesized on the calling thread");
             assert_eq!(cache.pending.len(), 2, "both clips went to the worker");
             assert!(cache.busy());
         }
         // Poll takes the clips in and resyncs once; the next build has every cue.
         wait_for_resync(&mut app);
-        assert_eq!(app.keysound_cue_clips.lock().unwrap().synthesized - before, 2);
+        assert_eq!(app.keysound.keysound_cue_clips.lock().unwrap().synthesized - before, 2);
         assert!(!app.poll_keysound_cue_clips(), "one resync per finished batch");
         assert_eq!(scheduled_keysound_cues(&app).len(), 2);
-        assert_eq!(app.keysound_cue_clips.lock().unwrap().synthesized - before, 2, "kept clips are not made again");
+        assert_eq!(app.keysound.keysound_cue_clips.lock().unwrap().synthesized - before, 2, "kept clips are not made again");
 
         // Playback off while a worker runs: its late clips never fill the freed cache.
         app.keysounds_action(&json!({
@@ -755,11 +755,11 @@ mod tests {
         let _ = scheduled_keysound_cues(&app);
         // A second build while the worker may still run asks for no clip twice.
         let _ = scheduled_keysound_cues(&app);
-        assert!(app.keysound_cue_clips.lock().unwrap().batches.len() <= 1);
+        assert!(app.keysound.keysound_cue_clips.lock().unwrap().batches.len() <= 1);
         app.set_keysounds_playback(false);
         std::thread::sleep(std::time::Duration::from_millis(50));
         assert!(!app.poll_keysound_cue_clips());
-        let cache = app.keysound_cue_clips.lock().unwrap();
+        let cache = app.keysound.keysound_cue_clips.lock().unwrap();
         assert!(cache.clips.is_empty() && cache.bytes == 0 && cache.pending.is_empty() && !cache.busy());
     }
 
@@ -771,7 +771,7 @@ mod tests {
         let mut app = Application::headless_with_projects(scratch.path("data"));
         let r = app.keysounds_action(&json!({ "kind": "add_track", "name": "Piano" })).unwrap();
         let tid = r["activeTrackId"].as_u64().unwrap();
-        let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == tid).unwrap();
+        let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == tid).unwrap();
         track.sustain_spans = vec![dawsu_keysounding::SustainSpan { start_ms: 150.0, end_ms: 800.0 }];
         let view = app.keysounds_action(&json!({ "kind": "view" })).unwrap();
         assert_eq!(view["activeTrackId"].as_u64(), Some(tid));
@@ -791,7 +791,7 @@ mod tests {
             "kind": "add_note", "trackId": tid, "startMs": 100.0, "endMs": 200.0, "pitch": 60, "velocity": 100
         }))
         .unwrap();
-        let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == tid).unwrap();
+        let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == tid).unwrap();
         track.sustain_spans = vec![dawsu_keysounding::SustainSpan { start_ms: 150.0, end_ms: 800.0 }];
         let cue_len = |app: &Application| {
             settle_cue_clips(app);
@@ -802,18 +802,18 @@ mod tests {
         assert_eq!(app.keysound_sustain_pedal(tid), Some(true));
         assert_eq!(cue_len(&app), held);
 
-        let revision = app.view_revision;
-        app.keysound_history.mark_saved(scratch.path("saved.dawsuks"), Vec::new());
+        let revision = app.editor_view.view_revision;
+        app.keysound.keysound_history.mark_saved(scratch.path("saved.dawsuks"), Vec::new());
         let saved = app.keysounds_action(&json!({ "kind": "view" })).unwrap();
         assert_eq!(saved["dirty"], json!(false));
         app.set_keysound_sustain_pedal(tid, false).unwrap();
         assert_eq!(app.keysound_sustain_pedal(tid), Some(false));
-        assert!(app.view_revision > revision, "the switch is a UI-visible change");
+        assert!(app.editor_view.view_revision > revision, "the switch is a UI-visible change");
         let view = app.keysounds_action(&json!({ "kind": "view" })).unwrap();
         assert_eq!(view["canUndo"], json!(true), "Edit > Undo turns on");
         assert_eq!(view["dirty"], json!(true), "the unsaved dot turns on");
         assert_eq!(cue_len(&app), own, "with the pedal off the note stops at its own end");
-        let notes = &app.keysounds.document.tracks[0].notes;
+        let notes = &app.keysound.keysounds.document.tracks[0].notes;
         assert_eq!((notes[0].start_ms, notes[0].end_ms), (100.0, 200.0), "sound only: no note moves");
 
         app.keysounds_action(&json!({ "kind": "undo" })).unwrap();
@@ -852,7 +852,7 @@ mod tests {
         let lanes: Vec<_> = app.document().unwrap().composer.hitsounds().lanes().iter().map(|l| (l.identity.clone(), l.plays_as())).collect();
         assert!(lanes.len() >= 2, "expected hitnormal + clap lanes");
         for (_, played) in &lanes {
-            app.samples.insert(played.clone(), hs_clip.clone());
+            app.playback.samples.insert(played.clone(), hs_clip.clone());
         }
         let clap_lane = lanes
             .iter()
@@ -862,9 +862,9 @@ mod tests {
             .expect("clap lane")
             .0
             .clone();
-        app.song = Some(Arc::new(AudioClip { samples: vec![0.25; 48_000 * 3], channels: 1, sample_rate: 48_000 }));
-        app.preferences.song_gain = 1.0;
-        app.preferences.hitsound_gain = 1.0;
+        app.playback.song = Some(Arc::new(AudioClip { samples: vec![0.25; 48_000 * 3], channels: 1, sample_rate: 48_000 }));
+        app.shell.preferences.song_gain = 1.0;
+        app.shell.preferences.hitsound_gain = 1.0;
 
         let count_at = |app: &Application, target_ms: f64| {
             app.scheduled_sounds(app.document().unwrap()).into_iter().filter(|c| (c.at_ms - target_ms).abs() < 1e-6).count()
@@ -882,11 +882,11 @@ mod tests {
             buf.into_iter().fold(0.0f32, |m, s| m.max(s.abs()))
         };
         let arm_sync_sentinel = |app: &mut Application| {
-            app.cached_listen_version = u64::MAX;
+            app.playback.cached_listen_version = u64::MAX;
         };
         let assert_synced = |app: &Application, context: &str| {
             let expected = app.document().unwrap().composer.listen_version;
-            assert_eq!(app.cached_listen_version, expected, "expected sync_audio() on {context}");
+            assert_eq!(app.playback.cached_listen_version, expected, "expected sync_audio() on {context}");
         };
 
         // Baseline: song gain > 0, hitsound gain > 0, and hitsound cues at 2000 ms are scheduled.
@@ -896,10 +896,10 @@ mod tests {
 
         // Enable Keysounds playback and add two tracks with notes at 500 ms and 1200 ms.
         arm_sync_sentinel(&mut app);
-        let rev_before = app.view_revision;
+        let rev_before = app.editor_view.view_revision;
         app.set_keysounds_playback(true);
         assert_synced(&app, "set_keysounds_playback(true)");
-        assert!(app.view_revision > rev_before);
+        assert!(app.editor_view.view_revision > rev_before);
 
         let r1 = app.keysounds_action(&json!({ "kind": "add_track", "name": "Lead" })).unwrap();
         let t1 = r1["activeTrackId"].as_u64().unwrap();
@@ -1037,7 +1037,7 @@ mod tests {
         let tid = r["activeTrackId"].as_u64().unwrap();
 
         {
-            let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == tid).unwrap();
+            let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == tid).unwrap();
             track.instrument.name = "Vital (vst3-1)".to_string();
             track.instrument.soundfont_path = Some("C:/VST3/Vital.vst3".to_string());
             track.instrument.program = Some(3);
@@ -1046,7 +1046,7 @@ mod tests {
         }
 
         let cleared = app.keysounds_action(&json!({ "kind": "clear_instrument", "trackId": tid })).unwrap();
-        let track = &app.keysounds.document.tracks[0];
+        let track = &app.keysound.keysounds.document.tracks[0];
         assert_eq!(track.instrument.name, "Built-in synth");
         assert!(track.instrument.soundfont_path.is_none());
         assert!(track.instrument.program.is_none());
@@ -1057,7 +1057,7 @@ mod tests {
 
         // One undo step restores the previous instrument metadata.
         app.keysounds_action(&json!({ "kind": "undo" })).unwrap();
-        let restored = &app.keysounds.document.tracks[0];
+        let restored = &app.keysound.keysounds.document.tracks[0];
         assert_eq!(restored.instrument.name, "Vital (vst3-1)");
         assert_eq!(restored.instrument.soundfont_path.as_deref(), Some("C:/VST3/Vital.vst3"));
         assert_eq!(restored.instrument.vst3_plugin_uid.as_deref(), Some("uid-vital"));

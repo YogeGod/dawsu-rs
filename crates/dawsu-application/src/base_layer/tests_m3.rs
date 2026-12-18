@@ -19,20 +19,20 @@ fn sample_osu(version: &str, objects: &[&str]) -> String {
 fn app_with_temp_data(scratch: &Scratch) -> crate::Application {
     let mut app = crate::Application::headless();
     let data_root = scratch.path("appdata");
-    app.project_root = Some(data_root.join("projects"));
-    app.data_root = data_root;
+    app.doc_session.project_root = Some(data_root.join("projects"));
+    app.shell.data_root = data_root;
     app
 }
 
 fn open_map(app: &mut crate::Application, path: &Path) {
     app.request_open(path.to_path_buf());
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.busy {
+    while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 }
 
 #[test]
@@ -94,9 +94,9 @@ fn go_to_history_does_not_poison_overrides_and_prunes_restored_matches() {
 
     // Two forward manual edits record 2 overrides.
     let whistle = resolve_sample("Skin|normal-hitwhistle").unwrap();
-    app.document.as_mut().unwrap().composer.add(1000.0, whistle.clone(), 90, 5.0);
+    app.doc_session.document.as_mut().unwrap().composer.add(1000.0, whistle.clone(), 90, 5.0);
     app.refresh_recovery_edit();
-    app.document.as_mut().unwrap().composer.add(2000.0, whistle, 90, 5.0);
+    app.doc_session.document.as_mut().unwrap().composer.add(2000.0, whistle, 90, 5.0);
     app.refresh_recovery_edit();
     assert_eq!(app.shared_base_status().current_diff_overrides, 2);
 
@@ -130,21 +130,21 @@ fn forward_edit_back_to_effective_base_and_partial_undo_prune_overrides() {
 
     // Forward edit at 1000ms adds whistle -> records override at 1000.
     let whistle = resolve_sample("Skin|normal-hitwhistle").unwrap();
-    app.document.as_mut().unwrap().composer.add(1000.0, whistle.clone(), 90, 5.0);
+    app.doc_session.document.as_mut().unwrap().composer.add(1000.0, whistle.clone(), 90, 5.0);
     app.refresh_recovery_edit();
     assert_eq!(app.shared_base_status().current_diff_overrides, 1);
 
     // Manually remove whistle via forward edit -> 1000ms now matches effective Base again -> override removed!
-    app.document.as_mut().unwrap().composer.apply("Remove whistle", |hits| {
+    app.doc_session.document.as_mut().unwrap().composer.apply("Remove whistle", |hits| {
         hits.remove_hit(dawsu_hitsounding::MomentId(0), &whistle);
     });
     app.refresh_recovery_edit();
     assert_eq!(app.shared_base_status().current_diff_overrides, 0, "manual forward edit matching effective Base must prune override");
 
     // Re-test partial undo: edit 1000ms (keep), then edit 2000ms, then undo 2000ms -> 1000 kept, 2000 pruned.
-    app.document.as_mut().unwrap().composer.add(1000.0, whistle.clone(), 90, 5.0);
+    app.doc_session.document.as_mut().unwrap().composer.add(1000.0, whistle.clone(), 90, 5.0);
     app.refresh_recovery_edit();
-    app.document.as_mut().unwrap().composer.add(2000.0, whistle, 90, 5.0);
+    app.doc_session.document.as_mut().unwrap().composer.add(2000.0, whistle, 90, 5.0);
     app.refresh_recovery_edit();
     assert_eq!(app.shared_base_status().current_diff_overrides, 2);
 
@@ -186,7 +186,7 @@ fn resolve_sample_normalization_and_leniency_prevent_phantom_overrides() {
     // Apply with overwrite=true clears 1000, or manually edit 1003ms to match Base's 1000ms hits:
     let clap = resolve_sample("Skin|normal-hitclap").unwrap();
     let normal = resolve_sample("Skin|normal-hitnormal").unwrap();
-    app.document.as_mut().unwrap().composer.apply("Match Base", |hits| {
+    app.doc_session.document.as_mut().unwrap().composer.apply("Match Base", |hits| {
         let id = dawsu_hitsounding::MomentId(0);
         hits.set_hit_volume(id, &normal, 80);
         hits.add_hit_with_volume(id, clap, 80);

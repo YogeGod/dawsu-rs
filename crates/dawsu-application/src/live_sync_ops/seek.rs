@@ -56,40 +56,42 @@ impl SeekLanding {
 
 impl Application {
     pub(crate) fn poll_visual_follow(&mut self, now_ns: i64, offset_ms: f64) {
-        self.live_sync.last_drift_ms = 0.0;
+        self.plugins.live_sync.last_drift_ms = 0.0;
         if self.is_playing() {
             self.pause_for_live_sync(self.position_ms());
         }
         // While scrubbing or waiting for the latest seek, the last leader tick is obsolete.
-        if self.live_sync.pending_outbound_uri.is_some() || self.live_sync.clock_lock.is_suppressed(now_ns) {
+        if self.plugins.live_sync.pending_outbound_uri.is_some() || self.plugins.live_sync.clock_lock.is_suppressed(now_ns) {
             return;
         }
-        if let Some(pause_ms) = self.live_sync.clock_lock.check_stale_pause(now_ns) {
+        if let Some(pause_ms) = self.plugins.live_sync.clock_lock.check_stale_pause(now_ns) {
             self.set_playback_position((pause_ms + offset_ms).max(0.0));
-            self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
-        } else if self.live_sync.clock_lock.transport() == TransportState::Playing
-            && let Some(leader_ms) = self.live_sync.clock_lock.leader_song_ms(now_ns)
+            self.plugins.live_sync.last_observed_seek_rev = self.playback.playhead_seek_revision;
+        } else if self.plugins.live_sync.clock_lock.transport() == TransportState::Playing
+            && let Some(leader_ms) = self.plugins.live_sync.clock_lock.leader_song_ms(now_ns)
         {
             self.set_playback_position((leader_ms + offset_ms).max(0.0));
-            self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
+            self.plugins.live_sync.last_observed_seek_rev = self.playback.playhead_seek_revision;
         }
     }
 
     // Keep visual feedback and successive wheel steps on the requested position.
     // The audio clock and drift detector continue to use actual playback time.
     pub(crate) fn sync_preview_ms(&self) -> Option<f64> {
-        if !self.live_sync.is_transport_synced(&self.preferences) || self.preferences.live_sync_direction != dawsu_live_sync::SyncDirection::Bidirectional {
+        if !self.plugins.live_sync.is_transport_synced(&self.shell.preferences)
+            || self.shell.preferences.live_sync_direction != dawsu_live_sync::SyncDirection::Bidirectional
+        {
             return None;
         }
-        if let Some(pending) = &self.live_sync.pending_outbound_uri {
+        if let Some(pending) = &self.plugins.live_sync.pending_outbound_uri {
             return pending.combos.is_empty().then_some(pending.ms);
         }
-        self.live_sync.seek_landing.as_ref()?.pending_target(dawsu_audio::monotonic_now_ns())
+        self.plugins.live_sync.seek_landing.as_ref()?.pending_target(dawsu_audio::monotonic_now_ns())
     }
 
     pub(crate) fn seek_from_grid(&mut self, ms: f64) {
-        if !self.live_sync.is_transport_synced(&self.preferences)
-            || self.preferences.live_sync_direction != dawsu_live_sync::SyncDirection::Bidirectional
+        if !self.plugins.live_sync.is_transport_synced(&self.shell.preferences)
+            || self.shell.preferences.live_sync_direction != dawsu_live_sync::SyncDirection::Bidirectional
             || self.is_stroke_open()
         {
             self.seek(ms);
@@ -97,21 +99,21 @@ impl Application {
         }
         let target = ms.clamp(0., self.duration_ms());
         let now = dawsu_audio::monotonic_now_ns();
-        let in_flight = self.live_sync.seek_landing.as_ref().and_then(|s| s.pending_target(now));
-        if self.is_playing() && self.preferences.live_sync_audio_routing != dawsu_live_sync::SyncAudioRouting::AllInDawsu {
+        let in_flight = self.plugins.live_sync.seek_landing.as_ref().and_then(|s| s.pending_target(now));
+        if self.is_playing() && self.shell.preferences.live_sync_audio_routing != dawsu_live_sync::SyncAudioRouting::AllInDawsu {
             self.pause_for_live_sync(target);
         } else {
             self.set_playback_position(target);
-            self.playhead_seek_revision = self.playhead_seek_revision.wrapping_add(1);
+            self.playback.playhead_seek_revision = self.playback.playhead_seek_revision.wrapping_add(1);
         }
-        self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
+        self.plugins.live_sync.last_observed_seek_rev = self.playback.playhead_seek_revision;
         // A reversal can return to the exact URI already on its way. Cancel only
         // a superseded plain wheel target, never a selection or queued Play.
         if in_flight.is_some_and(|sent| (sent - target).abs() < 0.5)
-            && self.live_sync.pending_play_toggle.is_none()
-            && self.live_sync.pending_outbound_uri.as_ref().is_none_or(|p| p.combos.is_empty())
+            && self.plugins.live_sync.pending_play_toggle.is_none()
+            && self.plugins.live_sync.pending_outbound_uri.as_ref().is_none_or(|p| p.combos.is_empty())
         {
-            self.live_sync.pending_outbound_uri = None;
+            self.plugins.live_sync.pending_outbound_uri = None;
             return;
         }
         self.notify_outbound_seek(target);
@@ -119,52 +121,52 @@ impl Application {
 
     // Direct reports paused positions every 250 ms. tosu may deduplicate them.
     pub(crate) fn discard_if_silent(&mut self, now_ns: i64) -> bool {
-        if self.live_sync.active_source != dawsu_live_sync::TelemetrySource::Direct
-            || self.live_sync.last_transport_sample_ns.is_none_or(|t| now_ns.saturating_sub(t) < 1_000_000_000)
+        if self.plugins.live_sync.active_source != dawsu_live_sync::TelemetrySource::Direct
+            || self.plugins.live_sync.last_transport_sample_ns.is_none_or(|t| now_ns.saturating_sub(t) < 1_000_000_000)
         {
             return false;
         }
-        self.live_sync.clock_lock.clear_play_expectation();
-        self.live_sync.pending_outbound_uri = None;
-        self.live_sync.pending_play_toggle = None;
-        self.live_sync.seek_landing = None;
-        self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
+        self.plugins.live_sync.clock_lock.clear_play_expectation();
+        self.plugins.live_sync.pending_outbound_uri = None;
+        self.plugins.live_sync.pending_play_toggle = None;
+        self.plugins.live_sync.seek_landing = None;
+        self.plugins.live_sync.last_observed_seek_rev = self.playback.playhead_seek_revision;
         true
     }
 
     // A drag cancels the old resume, but cannot recall a URI already sent.
     pub(crate) fn cancel_seek_resume(&mut self, now_ns: i64) {
-        if let Some(sent) = &mut self.live_sync.seek_landing {
+        if let Some(sent) = &mut self.plugins.live_sync.seek_landing {
             if sent.awaiting_reply(now_ns) {
                 sent.state = State::Paused { confirmed: false };
             } else {
-                self.live_sync.seek_landing = None;
+                self.plugins.live_sync.seek_landing = None;
             }
         }
-        if self.live_sync.pending_play_toggle == Some(true) {
-            self.live_sync.pending_play_toggle = None;
+        if self.plugins.live_sync.pending_play_toggle == Some(true) {
+            self.plugins.live_sync.pending_play_toggle = None;
         }
     }
 
     pub(super) fn cancel_stationary_resume(&mut self) -> bool {
-        if self.live_sync.seek_landing.as_ref().is_some_and(|s| matches!(s.state, State::Stationary { .. })) {
-            self.live_sync.clock_lock.clear_play_expectation();
-            self.live_sync.seek_landing = None;
+        if self.plugins.live_sync.seek_landing.as_ref().is_some_and(|s| matches!(s.state, State::Stationary { .. })) {
+            self.plugins.live_sync.clock_lock.clear_play_expectation();
+            self.plugins.live_sync.seek_landing = None;
             return true;
         }
         false
     }
 
     pub(crate) fn playing_seek(&self) -> bool {
-        self.live_sync.seek_landing.as_ref().is_some_and(SeekLanding::started_while_playing)
+        self.plugins.live_sync.seek_landing.as_ref().is_some_and(SeekLanding::started_while_playing)
     }
 
     pub(crate) fn holding_seek_position(&self) -> bool {
-        self.live_sync.seek_landing.as_ref().is_some_and(|s| matches!(s.state, State::Landed { .. } | State::Stationary { .. }))
+        self.plugins.live_sync.seek_landing.as_ref().is_some_and(|s| matches!(s.state, State::Landed { .. } | State::Stationary { .. }))
     }
 
     pub(super) fn observe_seek(&mut self, now_ns: i64, ms: f64, offset: f64) {
-        let Some(sent) = &mut self.live_sync.seek_landing else { return };
+        let Some(sent) = &mut self.plugins.live_sync.seek_landing else { return };
         if now_ns < sent.sent_ns || !ms.is_finite() {
             return;
         }
@@ -172,38 +174,38 @@ impl Application {
         let exact = (ms - sent.target_ms).abs() <= 2.;
         // A superseded landing only releases the next request. It must
         // never toggle playback or pull the cursor back to the old target.
-        if self.live_sync.pending_outbound_uri.is_some() {
+        if self.plugins.live_sync.pending_outbound_uri.is_some() {
             if expired {
-                self.live_sync.seek_landing = None;
+                self.plugins.live_sync.seek_landing = None;
             } else if exact || (sent.started_while_playing() && (0.0..=40.).contains(&(ms - sent.target_ms))) {
                 if sent.started_while_playing() {
                     sent.state = State::Landed { at_ns: now_ns, position: ms };
                 } else {
-                    self.live_sync.seek_landing = None;
+                    self.plugins.live_sync.seek_landing = None;
                 }
             }
             return;
         }
         if let State::Paused { confirmed } = &mut sent.state {
             *confirmed = exact && !expired;
-            if expired && self.live_sync.pending_play_toggle == Some(true) {
+            if expired && self.plugins.live_sync.pending_play_toggle == Some(true) {
                 self.seek_play_timeout();
             } else if expired && !exact {
-                self.live_sync.seek_landing = None;
-                self.live_sync.last_error = Some("osu!stable did not confirm the jump. Following its reported position.".into());
-                self.live_sync.bump_coarse_revision();
+                self.plugins.live_sync.seek_landing = None;
+                self.plugins.live_sync.last_error = Some("osu!stable did not confirm the jump. Following its reported position.".into());
+                self.plugins.live_sync.bump_coarse_revision();
                 self.bump_view_revision();
             } else if expired
-                || (self.live_sync.pending_play_toggle.is_none()
-                    && (exact || !self.live_sync.clock_lock.is_suppressed(now_ns) && (ms - sent.target_ms).abs() <= 80.))
+                || (self.plugins.live_sync.pending_play_toggle.is_none()
+                    && (exact || !self.plugins.live_sync.clock_lock.is_suppressed(now_ns) && (ms - sent.target_ms).abs() <= 80.))
             {
-                self.live_sync.seek_landing = None;
+                self.plugins.live_sync.seek_landing = None;
             }
             return;
         }
-        let clock = &self.live_sync.clock_lock;
+        let clock = &self.plugins.live_sync.clock_lock;
         if expired {
-            self.live_sync.seek_landing = None;
+            self.plugins.live_sync.seek_landing = None;
             return;
         }
         if clock.is_suppressed(now_ns) {
@@ -229,7 +231,7 @@ impl Application {
             State::Stationary { position, .. } if ms == position => {}
             // Any movement rules out a seek-induced stop, even if a real
             // pause follows later in this same batch of telemetry.
-            _ => self.live_sync.seek_landing = None,
+            _ => self.plugins.live_sync.seek_landing = None,
         }
     }
 
@@ -238,29 +240,29 @@ impl Application {
         if self.discard_if_silent(now_ns) {
             return;
         }
-        if self.live_sync.pending_outbound_uri.is_some()
-            && let Some(sent) = &self.live_sync.seek_landing
+        if self.plugins.live_sync.pending_outbound_uri.is_some()
+            && let Some(sent) = &self.plugins.live_sync.seek_landing
         {
             if sent.expired(now_ns) {
-                self.live_sync.seek_landing = None;
+                self.plugins.live_sync.seek_landing = None;
             }
             return;
         }
-        if let Some(sent) = &mut self.live_sync.seek_landing
+        if let Some(sent) = &mut self.plugins.live_sync.seek_landing
             && sent.started_while_playing()
         {
             if sent.expired(now_ns) {
-                self.live_sync.seek_landing = None;
-            } else if matches!(sent.state, State::Stationary { .. }) && self.live_sync.outbound_job.is_none() {
+                self.plugins.live_sync.seek_landing = None;
+            } else if matches!(sent.state, State::Stationary { .. }) && self.plugins.live_sync.outbound_job.is_none() {
                 // A parked cycle still predicts Playing until its short grace
                 // period ends. The actual stationary reply supersedes that guess.
-                self.live_sync.clock_lock.clear_play_expectation();
-                if self.live_sync.pending_play_toggle.take() == Some(false) {
-                    self.live_sync.seek_landing = None;
+                self.plugins.live_sync.clock_lock.clear_play_expectation();
+                if self.plugins.live_sync.pending_play_toggle.take() == Some(false) {
+                    self.plugins.live_sync.seek_landing = None;
                     return;
                 }
                 #[cfg(feature = "sync-diagnostics")]
-                self.live_sync.trace.record("auto_resume_confirmed".into());
+                self.plugins.live_sync.trace.record("auto_resume_confirmed".into());
                 sent.state = State::Paused { confirmed: true };
                 self.notify_outbound_play_toggle(true);
                 return;
@@ -268,8 +270,8 @@ impl Application {
                 return;
             }
         }
-        if self.live_sync.outbound_job.is_none()
-            && let Some(playing) = self.live_sync.pending_play_toggle.take()
+        if self.plugins.live_sync.outbound_job.is_none()
+            && let Some(playing) = self.plugins.live_sync.pending_play_toggle.take()
         {
             self.notify_outbound_play_toggle(playing);
         }

@@ -69,7 +69,7 @@ fn event_color_override_survives_track_change_transforms_undo_and_reopen() {
 
     // Select the hit at 2000 ms on normal-hitclap.
     let moment_idx = {
-        let doc = app.document.as_mut().unwrap();
+        let doc = app.doc_session.document.as_mut().unwrap();
         let idx =
             doc.composer.hitsounds().moments().iter().position(|m| (m.time().ms() - 2000.0).abs() < 1.0 && m.has_hit(&clap)).expect("clap hit at 2000 ms");
         doc.composer.selected.replace([HitKey { moment: idx, lane: clap.clone() }]);
@@ -121,7 +121,7 @@ fn event_color_override_survives_track_change_transforms_undo_and_reopen() {
         app.document().unwrap().composer.hitsounds().moments().iter().find(|m| (m.time().ms() - 3000.0).abs() < 1.0).and_then(|m| m.hit_color(&clap));
     assert_eq!(pasted_color, Some("#38c2b4"), "paste must preserve event color override");
 
-    assert!(app.document.as_mut().unwrap().composer.set_selection_sample_set(SampleSet::Soft));
+    assert!(app.doc_session.document.as_mut().unwrap().composer.set_selection_sample_set(SampleSet::Soft));
     let soft_clap = skin(SampleSet::Soft, Hitsound::Clap);
     let moved_color =
         app.document().unwrap().composer.hitsounds().moments().iter().find(|m| (m.time().ms() - 3000.0).abs() < 1.0).and_then(|m| m.hit_color(&soft_clap));
@@ -204,7 +204,7 @@ fn keysound_track_and_note_colors_validate_undo_and_round_trip_dawsuks() {
 
     // Save .dawsuks and reopen -> both colors persist.
     app.keysounds_action(&serde_json::json!({ "kind": "save_dawsuks" })).unwrap();
-    let mut reopened = Application::headless_with_projects(app.data_root.clone());
+    let mut reopened = Application::headless_with_projects(app.shell.data_root.clone());
     open(&mut reopened, map);
     let view = reopened.keysounds_action(&serde_json::json!({ "kind": "view" })).unwrap();
     assert_eq!(view["tracks"][0]["color"], "#5ac8fa");
@@ -232,7 +232,7 @@ fn alternate_lane_hits_preserves_event_color_override() {
     let whistle = skin(SampleSet::Normal, Hitsound::Whistle);
 
     {
-        let doc = app.document.as_mut().unwrap();
+        let doc = app.doc_session.document.as_mut().unwrap();
         let m0 = dawsu_hitsounding::MomentId(0);
         let m2 = dawsu_hitsounding::MomentId(2);
         doc.composer.apply("Color two clap hits", |hits| {

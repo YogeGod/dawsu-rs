@@ -39,7 +39,11 @@ mod local_default_samples {
     fn starting_from_a_data_folder_takes_default_sounds_from_its_preferences_only() {
         let scratch = Scratch::new("data-root-defaults");
         let app = Application::with_data_root(scratch.path("data"));
-        assert!(app.preferences.default_samples.as_os_str().is_empty(), "no folder outside the data folder: {}", app.preferences.default_samples.display());
+        assert!(
+            app.shell.preferences.default_samples.as_os_str().is_empty(),
+            "no folder outside the data folder: {}",
+            app.shell.preferences.default_samples.display()
+        );
     }
 }
 
@@ -115,17 +119,17 @@ mod drum_stem_monitor {
 
     fn wait_open(app: &mut Application) {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "open job timed out");
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     }
 
     fn wait_audio(app: &mut Application) {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.song_loading || app.drum_stem_loading {
+        while app.jobs.song_loading || app.playback.drum_stem_loading {
             app.poll();
             assert!(Instant::now() < deadline, "audio decode job timed out");
             std::thread::sleep(Duration::from_millis(5));
@@ -134,8 +138,8 @@ mod drum_stem_monitor {
 
     fn headless_with_projects(data_root: PathBuf) -> Application {
         let mut app = Application::headless();
-        app.project_root = Some(data_root.join("projects"));
-        app.data_root = data_root;
+        app.doc_session.project_root = Some(data_root.join("projects"));
+        app.shell.data_root = data_root;
         app
     }
 
@@ -167,7 +171,7 @@ mod drum_stem_monitor {
 
         let rev_before = app.waveform_revision();
         app.load_drum_stem(stem_path.clone());
-        assert!(app.drum_stem_loading);
+        assert!(app.playback.drum_stem_loading);
         wait_audio(&mut app);
 
         assert!(app.has_drum_stem());

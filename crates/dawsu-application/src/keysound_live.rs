@@ -433,19 +433,19 @@ impl KeysoundLiveHandle {
 
 impl Application {
     fn live_asset_sender(&mut self) -> mpsc::Sender<LoadedLiveAsset> {
-        if let Some(tx) = &self.keysound_live.asset_tx {
+        if let Some(tx) = &self.keysound.keysound_live.asset_tx {
             return tx.clone();
         }
         let (tx, rx) = mpsc::channel();
-        self.keysound_live.asset_tx = Some(tx.clone());
-        self.keysound_live.asset_rx = Some(rx);
+        self.keysound.keysound_live.asset_tx = Some(tx.clone());
+        self.keysound.keysound_live.asset_rx = Some(rx);
         tx
     }
 
     /// Drains completed off-thread SoundFont/SFZ live-preview decodes into caches on `Application::poll`.
     pub(crate) fn poll_keysound_live_assets(&mut self) {
         let mut drained = Vec::new();
-        if let Some(rx) = &self.keysound_live.asset_rx {
+        if let Some(rx) = &self.keysound.keysound_live.asset_rx {
             while let Ok(item) = rx.try_recv() {
                 drained.push(item);
             }
@@ -453,20 +453,20 @@ impl Application {
         for item in drained {
             match item {
                 LoadedLiveAsset::Instrument { path, inst, sf2_clips, sfz_clips } => {
-                    self.keysound_live.loading_instruments.lock().unwrap_or_else(|e| e.into_inner()).remove(&path);
+                    self.keysound.keysound_live.loading_instruments.lock().unwrap_or_else(|e| e.into_inner()).remove(&path);
                     if let Some(loaded) = inst {
-                        self.keysound_history.soundfont_cache.insert(path.clone(), loaded);
-                        self.keysound_live.failed_instruments.lock().unwrap_or_else(|e| e.into_inner()).remove(&path);
+                        self.keysound.keysound_history.soundfont_cache.insert(path.clone(), loaded);
+                        self.keysound.keysound_live.failed_instruments.lock().unwrap_or_else(|e| e.into_inner()).remove(&path);
                     } else {
-                        self.keysound_live.failed_instruments.lock().unwrap_or_else(|e| e.into_inner()).insert(path.clone());
+                        self.keysound.keysound_live.failed_instruments.lock().unwrap_or_else(|e| e.into_inner()).insert(path.clone());
                     }
                     if let Some(clips) = sf2_clips {
-                        self.keysound_live.loading_sf2_clips.lock().unwrap_or_else(|e| e.into_inner()).remove(&path);
-                        self.keysound_live.sf2_clips_cache.lock().unwrap_or_else(|e| e.into_inner()).insert(path, clips);
+                        self.keysound.keysound_live.loading_sf2_clips.lock().unwrap_or_else(|e| e.into_inner()).remove(&path);
+                        self.keysound.keysound_live.sf2_clips_cache.lock().unwrap_or_else(|e| e.into_inner()).insert(path, clips);
                     }
                     if !sfz_clips.is_empty() {
-                        let mut loading = self.keysound_live.loading_sfz_clips.lock().unwrap_or_else(|e| e.into_inner());
-                        let mut cache = self.keysound_live.sfz_clip_cache.lock().unwrap_or_else(|e| e.into_inner());
+                        let mut loading = self.keysound.keysound_live.loading_sfz_clips.lock().unwrap_or_else(|e| e.into_inner());
+                        let mut cache = self.keysound.keysound_live.sfz_clip_cache.lock().unwrap_or_else(|e| e.into_inner());
                         for (sample_path, clip) in sfz_clips {
                             loading.remove(&sample_path);
                             cache.insert(sample_path, clip);
@@ -474,12 +474,12 @@ impl Application {
                     }
                 }
                 LoadedLiveAsset::Sf2Clips { path, clips } => {
-                    self.keysound_live.loading_sf2_clips.lock().unwrap_or_else(|e| e.into_inner()).remove(&path);
-                    self.keysound_live.sf2_clips_cache.lock().unwrap_or_else(|e| e.into_inner()).insert(path, clips);
+                    self.keysound.keysound_live.loading_sf2_clips.lock().unwrap_or_else(|e| e.into_inner()).remove(&path);
+                    self.keysound.keysound_live.sf2_clips_cache.lock().unwrap_or_else(|e| e.into_inner()).insert(path, clips);
                 }
                 LoadedLiveAsset::SfzClip { path, clip } => {
-                    self.keysound_live.loading_sfz_clips.lock().unwrap_or_else(|e| e.into_inner()).remove(&path);
-                    self.keysound_live.sfz_clip_cache.lock().unwrap_or_else(|e| e.into_inner()).insert(path, clip);
+                    self.keysound.keysound_live.loading_sfz_clips.lock().unwrap_or_else(|e| e.into_inner()).remove(&path);
+                    self.keysound.keysound_live.sfz_clip_cache.lock().unwrap_or_else(|e| e.into_inner()).insert(path, clip);
                 }
             }
         }
@@ -489,11 +489,11 @@ impl Application {
     pub(crate) fn warm_keysound_live_clips(&mut self, path: &Path, inst: &Arc<SampleInstrument>) {
         match inst.as_ref() {
             SampleInstrument::Sf2(_) => {
-                let already = self.keysound_live.sf2_clips_cache.lock().unwrap_or_else(|e| e.into_inner()).contains_key(path);
+                let already = self.keysound.keysound_live.sf2_clips_cache.lock().unwrap_or_else(|e| e.into_inner()).contains_key(path);
                 if already {
                     return;
                 }
-                let mut loading = self.keysound_live.loading_sf2_clips.lock().unwrap_or_else(|e| e.into_inner());
+                let mut loading = self.keysound.keysound_live.loading_sf2_clips.lock().unwrap_or_else(|e| e.into_inner());
                 if !loading.insert(path.to_path_buf()) {
                     return;
                 }
@@ -510,8 +510,8 @@ impl Application {
             }
             SampleInstrument::Sfz(sfz) => {
                 let unique_paths: Vec<PathBuf> = {
-                    let cache = self.keysound_live.sfz_clip_cache.lock().unwrap_or_else(|e| e.into_inner());
-                    let mut loading = self.keysound_live.loading_sfz_clips.lock().unwrap_or_else(|e| e.into_inner());
+                    let cache = self.keysound.keysound_live.sfz_clip_cache.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut loading = self.keysound.keysound_live.loading_sfz_clips.lock().unwrap_or_else(|e| e.into_inner());
                     let mut out = Vec::new();
                     for region in &sfz.regions {
                         if !cache.contains_key(&region.sample_path) && loading.insert(region.sample_path.clone()) {
@@ -535,12 +535,12 @@ impl Application {
     }
 
     fn request_warmup_instrument(&mut self, path: &Path) {
-        if self.keysound_history.soundfont_cache.contains_key(path)
-            || self.keysound_live.failed_instruments.lock().unwrap_or_else(|e| e.into_inner()).contains(path)
+        if self.keysound.keysound_history.soundfont_cache.contains_key(path)
+            || self.keysound.keysound_live.failed_instruments.lock().unwrap_or_else(|e| e.into_inner()).contains(path)
         {
             return;
         }
-        let mut loading = self.keysound_live.loading_instruments.lock().unwrap_or_else(|e| e.into_inner());
+        let mut loading = self.keysound.keysound_live.loading_instruments.lock().unwrap_or_else(|e| e.into_inner());
         if !loading.insert(path.to_path_buf()) {
             return;
         }
@@ -571,10 +571,10 @@ impl Application {
     }
 
     fn request_warmup_sfz_clip(&mut self, path: &Path) {
-        if self.keysound_live.sfz_clip_cache.lock().unwrap_or_else(|e| e.into_inner()).contains_key(path) {
+        if self.keysound.keysound_live.sfz_clip_cache.lock().unwrap_or_else(|e| e.into_inner()).contains_key(path) {
             return;
         }
-        let mut loading = self.keysound_live.loading_sfz_clips.lock().unwrap_or_else(|e| e.into_inner());
+        let mut loading = self.keysound.keysound_live.loading_sfz_clips.lock().unwrap_or_else(|e| e.into_inner());
         if !loading.insert(path.to_path_buf()) {
             return;
         }
@@ -589,22 +589,22 @@ impl Application {
 
     /// Installs the combined Sampler/Synth + VST3 Keysounds live audio source onto `self.audio`.
     pub(crate) fn ensure_keysounds_live_source_attached(&mut self) {
-        let Some(audio) = &self.audio else {
+        let Some(audio) = &self.playback.audio else {
             #[cfg(test)]
-            self.keysound_live.ensure_headless_source();
+            self.keysound.keysound_live.ensure_headless_source();
             return;
         };
-        if self.keysound_vst.attached && self.keysound_live.attached {
+        if self.keysound.keysound_vst.attached && self.keysound.keysound_live.attached {
             return;
         }
-        let pending = self.keysound_vst.take_headless_slots();
-        let vst_rack = self.keysound_vst.build_rack_source(pending);
-        let sampler_synth = self.keysound_live.build_source();
+        let pending = self.keysound.keysound_vst.take_headless_slots();
+        let vst_rack = self.keysound.keysound_vst.build_rack_source(pending);
+        let sampler_synth = self.keysound.keysound_live.build_source();
         audio.set_keysounds_live_source(Some(Box::new(CompositeKeysoundLiveSource { sampler_synth, vst_rack })));
     }
 
     fn cached_sfz_clip(&mut self, path: &Path) -> Option<Arc<SamplerClip>> {
-        if let Some(entry) = self.keysound_live.sfz_clip_cache.lock().unwrap_or_else(|e| e.into_inner()).get(path) {
+        if let Some(entry) = self.keysound.keysound_live.sfz_clip_cache.lock().unwrap_or_else(|e| e.into_inner()).get(path) {
             return entry.as_ref().map(Arc::clone);
         }
         self.request_warmup_sfz_clip(path);
@@ -612,7 +612,7 @@ impl Application {
     }
 
     fn cached_sf2_clips(&mut self, path: &Path, inst: &Arc<SampleInstrument>) -> Option<Vec<Option<Arc<SamplerClip>>>> {
-        if let Some(hit) = self.keysound_live.sf2_clips_cache.lock().unwrap_or_else(|e| e.into_inner()).get(path) {
+        if let Some(hit) = self.keysound.keysound_live.sf2_clips_cache.lock().unwrap_or_else(|e| e.into_inner()).get(path) {
             return Some(hit.clone());
         }
         self.warm_keysound_live_clips(path, inst);
@@ -623,8 +623,8 @@ impl Application {
     /// Never performs synchronous file I/O or audio decoding on the 60 Hz UI thread: uncached
     /// SoundFont/SFZ assets warm in a background worker while falling back to the built-in synth.
     pub(crate) fn live_keysound_note_on(&mut self, track_id: Option<u64>, pitch: u8, velocity: u8) {
-        let Some(tid) = track_id.or(self.keysound_history.active_track_id) else { return };
-        if !crate::keysound_ops::is_track_audible(&self.keysounds.document, tid) {
+        let Some(tid) = track_id.or(self.keysound.keysound_history.active_track_id) else { return };
+        if !crate::keysound_ops::is_track_audible(&self.keysound.keysounds.document, tid) {
             return;
         }
         let pitch = pitch.min(127);
@@ -636,16 +636,16 @@ impl Application {
             return;
         }
 
-        let sf_meta = self.keysounds.document.tracks.iter().find(|t| t.id == tid).and_then(|t| {
+        let sf_meta = self.keysound.keysounds.document.tracks.iter().find(|t| t.id == tid).and_then(|t| {
             let p = t.instrument.soundfont_path.as_deref()?;
             let path = PathBuf::from(p);
             SampleInstrument::is_soundfont_path(&path).then_some((path, t.instrument.program.unwrap_or(0) as usize))
         });
 
         if let Some((sf_path, preset_index)) = sf_meta {
-            let Some(inst) = self.keysound_history.soundfont_cache.get(&sf_path).cloned() else {
+            let Some(inst) = self.keysound.keysound_history.soundfont_cache.get(&sf_path).cloned() else {
                 self.request_warmup_instrument(&sf_path);
-                self.keysound_live.push_cmd(LiveNoteCmd::SynthNoteOn { track_id: tid, pitch, velocity, clear_prior: true });
+                self.keysound.keysound_live.push_cmd(LiveNoteCmd::SynthNoteOn { track_id: tid, pitch, velocity, clear_prior: true });
                 return;
             };
             match inst.as_ref() {
@@ -657,7 +657,7 @@ impl Application {
                         let mut pushed = false;
                         for z in zones {
                             if let Some(Some(clip)) = clips.get(z.sample_index) {
-                                self.keysound_live.push_cmd(LiveNoteCmd::SamplerNoteOn {
+                                self.keysound.keysound_live.push_cmd(LiveNoteCmd::SamplerNoteOn {
                                     track_id: tid,
                                     pitch,
                                     clip: Arc::clone(clip),
@@ -689,7 +689,7 @@ impl Application {
                                 let db_gain = 10.0_f32.powf(r.volume_db / 20.0);
                                 let gain = (vel_gain * db_gain).clamp(0.0, 4.0);
                                 let loop_range = r.loop_continuous.then(|| r.loop_start.zip(r.loop_end)).flatten().filter(|(s, e)| e > s);
-                                self.keysound_live.push_cmd(LiveNoteCmd::SamplerNoteOn {
+                                self.keysound.keysound_live.push_cmd(LiveNoteCmd::SamplerNoteOn {
                                     track_id: tid,
                                     pitch,
                                     clip,
@@ -713,21 +713,21 @@ impl Application {
         }
 
         // Built-in sustained polyphonic synth fallback (cross-platform, zero VST3/SFZ needed).
-        self.keysound_live.push_cmd(LiveNoteCmd::SynthNoteOn { track_id: tid, pitch, velocity, clear_prior: true });
+        self.keysound.keysound_live.push_cmd(LiveNoteCmd::SynthNoteOn { track_id: tid, pitch, velocity, clear_prior: true });
     }
 
     /// Releases a sustained live note on `track_id` (sending NoteOff or release envelope).
     pub(crate) fn live_keysound_note_off(&mut self, track_id: Option<u64>, pitch: u8) {
-        let Some(tid) = track_id.or(self.keysound_history.active_track_id) else { return };
+        let Some(tid) = track_id.or(self.keysound.keysound_history.active_track_id) else { return };
         let pitch = pitch.min(127);
         self.live_keysound_vst_note_off(tid, pitch);
-        self.keysound_live.push_cmd(LiveNoteCmd::NoteOff { track_id: tid, pitch });
+        self.keysound.keysound_live.push_cmd(LiveNoteCmd::NoteOff { track_id: tid, pitch });
     }
 
     /// Immediately releases every sustained live Keysounds note across VST3 and built-in/SF engines.
     pub(crate) fn live_keysound_all_notes_off(&mut self) {
         self.live_keysound_vst_all_notes_off();
-        self.keysound_live.push_cmd(LiveNoteCmd::AllNotesOff);
+        self.keysound.keysound_live.push_cmd(LiveNoteCmd::AllNotesOff);
     }
 
     pub(crate) fn handle_live_action(&mut self, kind: &str, payload: &Value) -> Result<(), String> {
@@ -770,7 +770,7 @@ mod tests {
         let mut held_after_5s = 0;
         let mut tail_peak = 0.0_f32;
         while total_blocks < 470 {
-            let (l, _r, held) = app.keysound_live.render_headless_block(512);
+            let (l, _r, held) = app.keysound.keysound_live.render_headless_block(512);
             if total_blocks == 469 {
                 tail_peak = l.iter().fold(0.0_f32, |m, &s| m.max(s.abs()));
                 held_after_5s = held;
@@ -785,7 +785,7 @@ mod tests {
         let mut end_peak = 0.0_f32;
         let mut held_after_off = 99;
         for b in 0..20 {
-            let (l, _r, held) = app.keysound_live.render_headless_block(512);
+            let (l, _r, held) = app.keysound.keysound_live.render_headless_block(512);
             if b == 19 {
                 end_peak = l.iter().fold(0.0_f32, |m, &s| m.max(s.abs()));
                 held_after_off = held;
@@ -814,18 +814,21 @@ mod tests {
         let mut app = Application::headless_with_projects(scratch.path("data"));
         let res = app.keysounds_action(&json!({ "kind": "add_track", "name": "SFZ" })).unwrap();
         let tid = res["activeTrackId"].as_u64().unwrap();
-        app.keysounds.document.tracks.iter_mut().find(|t| t.id == tid).unwrap().instrument.soundfont_path = Some(sfz_path.to_string_lossy().into_owned());
+        app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == tid).unwrap().instrument.soundfont_path =
+            Some(sfz_path.to_string_lossy().into_owned());
 
         // First note-on must NOT parse or decode synchronously on UI thread; falls back to synth immediately.
         app.live_keysound_note_on(Some(tid), 60, 100);
-        assert!(!app.keysound_history.soundfont_cache.contains_key(&sfz_path), "UI thread must never sync-load uncached SoundFont/SFZ");
-        let (_l, _r, held) = app.keysound_live.render_headless_block(256);
+        assert!(!app.keysound.keysound_history.soundfont_cache.contains_key(&sfz_path), "UI thread must never sync-load uncached SoundFont/SFZ");
+        let (_l, _r, held) = app.keysound.keysound_live.render_headless_block(256);
         assert_eq!(held, 1, "synth fallback must hold immediately while SFZ warms off-thread");
         app.live_keysound_note_off(Some(tid), 60);
 
         // Background worker populates both soundfont_cache and sfz_clip_cache during poll().
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !app.keysound_history.soundfont_cache.contains_key(&sfz_path) || !app.keysound_live.sfz_clip_cache.lock().unwrap().contains_key(&wav_path) {
+        while !app.keysound.keysound_history.soundfont_cache.contains_key(&sfz_path)
+            || !app.keysound.keysound_live.sfz_clip_cache.lock().unwrap().contains_key(&wav_path)
+        {
             app.poll_keysound_live_assets();
             assert!(std::time::Instant::now() < deadline, "async warmup did not populate SFZ caches");
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -833,7 +836,7 @@ mod tests {
 
         // Subsequent note-on triggers the cached SFZ sample voice cleanly.
         app.live_keysound_note_on(Some(tid), 60, 100);
-        let (l, _r, held2) = app.keysound_live.render_headless_block(512);
+        let (l, _r, held2) = app.keysound.keysound_live.render_headless_block(512);
         assert_eq!(held2, 1);
         assert!(l.iter().fold(0.0_f32, |m, &s| m.max(s.abs())) > 0.01);
     }

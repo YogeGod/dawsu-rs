@@ -146,34 +146,34 @@ fn prune_matching_overrides(layer: &mut SharedBaseLayer, key: &str, hitsounds: &
 
 impl Application {
     pub(crate) fn invalidate_shared_base(&mut self) {
-        self.base_layer.track = None;
-        self.base_layer.cache.invalidate();
-        self.async_jobs.shared_base_scan.clear();
+        self.doc_session.base_layer.track = None;
+        self.doc_session.base_layer.cache.invalidate();
+        self.jobs.async_jobs.shared_base_scan.clear();
     }
 
     pub(crate) fn sync_shared_base_track(&mut self) {
-        if self.document.is_none() {
+        if self.doc_session.document.is_none() {
             self.invalidate_shared_base();
             return;
         }
         if self.refresh_base_layer_cache_from_disk().is_err() {
-            self.base_layer.track = None;
+            self.doc_session.base_layer.track = None;
             return;
         }
         self.sync_shared_base_track_from_cache();
     }
 
     pub(super) fn sync_shared_base_track_from_cache(&mut self) {
-        let Some(document) = self.document.as_ref() else {
-            self.base_layer.track = None;
+        let Some(document) = self.doc_session.document.as_ref() else {
+            self.doc_session.base_layer.track = None;
             return;
         };
-        let enabled = matches!(self.base_layer.cache.cached_layer.as_ref(), Some(layer) if layer.enabled);
+        let enabled = matches!(self.doc_session.base_layer.cache.cached_layer.as_ref(), Some(layer) if layer.enabled);
         if !enabled {
-            self.base_layer.track = None;
+            self.doc_session.base_layer.track = None;
             return;
         }
-        self.base_layer.track = Some(BaseLayerTrack {
+        self.doc_session.base_layer.track = Some(BaseLayerTrack {
             path: document.path.clone(),
             version: document.composer.history.version(),
             snapshot: snapshot_moments(document.composer.hitsounds()),
@@ -184,27 +184,28 @@ impl Application {
     /// recording new overrides, and prunes any overrides on the current difficulty whose
     /// restored hits now match the effective Shared Base output.
     pub(crate) fn resync_shared_base_track_snapshot(&mut self) {
-        let Some(document) = self.document.as_ref() else {
+        let Some(document) = self.doc_session.document.as_ref() else {
             self.invalidate_shared_base();
             return;
         };
-        let enabled = matches!(self.base_layer.cache.cached_layer.as_ref(), Some(layer) if layer.enabled);
+        let enabled = matches!(self.doc_session.base_layer.cache.cached_layer.as_ref(), Some(layer) if layer.enabled);
         if !enabled {
-            self.base_layer.track = None;
+            self.doc_session.base_layer.track = None;
             return;
         }
         let doc_path = document.path.clone();
         let version = document.composer.history.version();
         let key = diff_key(document);
         let current_snapshot = snapshot_moments(document.composer.hitsounds());
-        let has_overrides = self.base_layer.cache.cached_layer.as_ref().and_then(|l| l.overrides_by_diff.get(&key)).is_some_and(|set| !set.is_empty());
+        let has_overrides =
+            self.doc_session.base_layer.cache.cached_layer.as_ref().and_then(|l| l.overrides_by_diff.get(&key)).is_some_and(|set| !set.is_empty());
 
         if has_overrides
             && let Ok((mapset_root, path, Some(mut layer))) = self.load_base_for_write()
             && layer.enabled
         {
             let pruned = {
-                let Some(doc) = self.document.as_ref() else {
+                let Some(doc) = self.doc_session.document.as_ref() else {
                     return;
                 };
                 prune_matching_overrides(&mut layer, &key, doc.composer.hitsounds())
@@ -215,16 +216,16 @@ impl Application {
             }
         }
 
-        self.base_layer.track = Some(BaseLayerTrack { path: doc_path, version, snapshot: current_snapshot });
+        self.doc_session.base_layer.track = Some(BaseLayerTrack { path: doc_path, version, snapshot: current_snapshot });
     }
 
     pub(crate) fn record_shared_base_overrides_if_needed(&mut self) {
-        let Some(document) = self.document.as_ref() else {
+        let Some(document) = self.doc_session.document.as_ref() else {
             self.invalidate_shared_base();
             return;
         };
         let version = document.composer.history.version();
-        if let Some(track) = self.base_layer.track.as_ref()
+        if let Some(track) = self.doc_session.base_layer.track.as_ref()
             && track.path == document.path
             && track.version == version
         {
@@ -236,22 +237,22 @@ impl Application {
         // Without an enabled Base there is nothing to record: check that before the full-map
         // snapshot, which this runs from every poll while no Base is tracked (perf/hit-placement).
         let Ok((mapset_root, path, Some(mut layer))) = self.load_base_for_write() else {
-            self.base_layer.track = None;
+            self.doc_session.base_layer.track = None;
             return;
         };
         if !layer.enabled {
-            self.base_layer.track = None;
+            self.doc_session.base_layer.track = None;
             return;
         }
-        let Some(document) = self.document.as_ref() else { return };
+        let Some(document) = self.doc_session.document.as_ref() else { return };
         let current_snapshot = snapshot_moments(document.composer.hitsounds());
-        let changed = match self.base_layer.track.as_ref() {
+        let changed = match self.doc_session.base_layer.track.as_ref() {
             Some(track) if track.path == doc_path => diff_changed_times(&track.snapshot, &current_snapshot),
             _ => Vec::new(),
         };
         if !changed.is_empty() {
             let dirty = {
-                let Some(doc) = self.document.as_ref() else {
+                let Some(doc) = self.doc_session.document.as_ref() else {
                     return;
                 };
                 let hitsounds = doc.composer.hitsounds();
@@ -284,6 +285,6 @@ impl Application {
                 self.bump_view_revision();
             }
         }
-        self.base_layer.track = Some(BaseLayerTrack { path: doc_path, version, snapshot: current_snapshot });
+        self.doc_session.base_layer.track = Some(BaseLayerTrack { path: doc_path, version, snapshot: current_snapshot });
     }
 }

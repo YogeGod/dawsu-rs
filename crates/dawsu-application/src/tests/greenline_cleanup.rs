@@ -6,7 +6,7 @@ mod greenline_cleanup_tests {
     fn wait_busy(app: &mut Application) {
         for _ in 0..2000 {
             app.poll();
-            if !app.busy {
+            if !app.jobs.busy {
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -76,7 +76,7 @@ mod greenline_cleanup_tests {
         std::fs::write(&path, original).unwrap();
 
         let mut app = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
-        assert!(!app.preferences.clean_redundant_greenlines);
+        assert!(!app.shell.preferences.clean_redundant_greenlines);
         app.open_now(OpenSource::Map(path.clone()));
         wait_busy(&mut app);
 
@@ -84,17 +84,17 @@ mod greenline_cleanup_tests {
         app.save();
         wait_busy(&mut app);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
-        assert_eq!(app.status, "Saved with backup");
+        assert_eq!(app.shell.status, "Saved with backup");
         assert_eq!(app.beatmap_save_revision(), 0);
 
         // Enable preference and Save -> removes the redundant 500ms greenline.
-        app.preferences.clean_redundant_greenlines = true;
+        app.shell.preferences.clean_redundant_greenlines = true;
         app.save();
         wait_busy(&mut app);
         let after = std::fs::read_to_string(&path).unwrap();
         assert!(!after.contains("500,-100,4,1,0,100,0,0\n"));
         assert!(after.contains("1000,-100,4,1,0,75,0,0\n"));
-        assert_eq!(app.status, "Saved with backup. Removed 1 redundant greenline.");
+        assert_eq!(app.shell.status, "Saved with backup. Removed 1 redundant greenline.");
         assert_eq!(app.beatmap_save_revision(), 1);
     }
 
@@ -183,7 +183,7 @@ mod greenline_cleanup_tests {
         assert!(report.hits_imported >= 3);
         assert!(report.lanes_added >= 2);
         assert!(report.created_moments >= 1);
-        assert!(app.status.contains("Mania hitsound diff"));
+        assert!(app.shell.status.contains("Mania hitsound diff"));
 
         let hs = app.document().unwrap().composer.hitsounds();
         let kick = SampleIdentity::File("kick.wav".into());
@@ -209,7 +209,7 @@ mod greenline_cleanup_tests {
         assert_eq!(m2000.hit_volume(&snare), 70);
 
         // Single undo() reverts everything cleanly.
-        app.document.as_mut().unwrap().composer.undo();
+        app.doc_session.document.as_mut().unwrap().composer.undo();
         assert_eq!(app.document().unwrap().composer.hitsounds().moments(), before_moments.as_slice());
         assert_eq!(app.document().unwrap().composer.hitsounds().lanes(), before_lanes.as_slice());
     }

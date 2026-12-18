@@ -765,12 +765,12 @@ mod tests {
         let mut app = Application::create(Preferences::default(), false, None, None, false, data_root.clone());
         app.request_open(map.clone());
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy || !app.has_original_snapshot() {
+        while app.jobs.busy || !app.has_original_snapshot() {
             app.poll();
             assert!(Instant::now() < deadline, "timed out waiting for open & snapshot");
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 
         let mix_bytes = b"RIFF\x24\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\0\0\0\0";
         let mix_sha = sha256_hex(mix_bytes);
@@ -784,24 +784,24 @@ mod tests {
         std::fs::write(&map, &edited).unwrap();
 
         app.begin_preview_revert().unwrap();
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
         app.begin_revert_mapset(&[]).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "timed out waiting for revert reopen & sweep");
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         assert_eq!(std::fs::read(folder.join(&mix_name)).unwrap(), mix_bytes);
         assert_eq!(ledger.entries().unwrap().len(), 1);
         std::fs::remove_file(folder.join(&mix_name)).unwrap();
         app.begin_undo_mapset_revert().unwrap();
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));

@@ -18,7 +18,7 @@ fn moving_multiple_hits_between_lanes_respects_visual_order_in_samples_and_drums
     let lane1 = lanes[1].clone();
     let lane2 = lanes[2].clone();
     {
-        let doc = app.document.as_mut().unwrap();
+        let doc = app.doc_session.document.as_mut().unwrap();
         doc.composer.add(1000.0, lane3.clone(), 80, 5.0);
         doc.composer.add(1500.0, lane3.clone(), 80, 5.0);
         doc.composer.selected.replace([HitKey { moment: 0, lane: lane3.clone() }, HitKey { moment: 1, lane: lane3.clone() }]);
@@ -27,12 +27,12 @@ fn moving_multiple_hits_between_lanes_respects_visual_order_in_samples_and_drums
 
     // 1. Samples view mouse drag down from lane 3 to empty visual neighbor lane 1 (raw delta -2, visual delta +1).
     app.pointer_in_view(PointerPhase::Down, PointerInput::at(1000.0, 3), None, Some(&vis));
-    let before = app.view_revision;
+    let before = app.editor_view.view_revision;
     app.pointer_in_view(PointerPhase::Move, PointerInput::at(1000.0, 1), None, Some(&vis));
-    assert_ne!(before, app.view_revision);
-    let revision = app.view_revision;
+    assert_ne!(before, app.editor_view.view_revision);
+    let revision = app.editor_view.view_revision;
     app.pointer_in_view(PointerPhase::Move, PointerInput::at(1000.0, 1), None, Some(&vis));
-    assert_eq!(app.view_revision, revision);
+    assert_eq!(app.editor_view.view_revision, revision);
     app.pointer_in_view(PointerPhase::Up, PointerInput::at(1000.0, 1), None, Some(&vis));
     {
         let doc = app.document().unwrap();

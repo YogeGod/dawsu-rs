@@ -70,7 +70,7 @@ impl Set {
 
     /// Plans a Write and waits for the review (or the refusal).
     fn plan(&mut self) {
-        self.app.error = None;
+        self.app.shell.error = None;
         self.app.write_volume_curves();
         wait(&mut self.app);
     }
@@ -84,10 +84,10 @@ impl Set {
     /// Plans, checks the review, applies, and waits until the open difficulty shows the disk.
     fn write(&mut self) {
         self.plan();
-        assert!(self.app.error.is_none(), "{:?}", self.app.error);
-        assert!(self.app.output_review.is_some());
+        assert!(self.app.shell.error.is_none(), "{:?}", self.app.shell.error);
+        assert!(self.app.save_export.output_review.is_some());
         self.apply();
-        assert!(self.app.error.is_none(), "{:?}", self.app.error);
+        assert!(self.app.shell.error.is_none(), "{:?}", self.app.shell.error);
         self.settle();
     }
 
@@ -95,14 +95,14 @@ impl Set {
     fn settle(&mut self) {
         let open = self.paths[0].clone();
         poll_until(&mut self.app, "the open difficulty to reload", |a| {
-            !a.busy && a.document.as_ref().is_some_and(|d| d.file.original_bytes() == std::fs::read(&open).unwrap().as_slice())
+            !a.jobs.busy && a.doc_session.document.as_ref().is_some_and(|d| d.file.original_bytes() == std::fs::read(&open).unwrap().as_slice())
         });
     }
 
     fn nothing_to_write(&mut self) {
         self.plan();
-        assert_eq!(self.app.error.as_deref(), Some(format!("{NOTHING_TO_WRITE}.").as_str()));
-        assert!(self.app.output_review.is_none());
+        assert_eq!(self.app.shell.error.as_deref(), Some(format!("{NOTHING_TO_WRITE}.").as_str()));
+        assert!(self.app.save_export.output_review.is_none());
     }
 }
 
@@ -141,8 +141,8 @@ fn open_set(scratch: Scratch, folder: PathBuf, paths: Vec<PathBuf>, clean: bool)
     let prefs = Preferences { clean_redundant_greenlines: clean, ..Preferences::default() };
     let mut app = Application::create(prefs, false, None, None, false, scratch.path("data"));
     app.open_now(OpenSource::Map(paths[0].clone()));
-    poll_until(&mut app, "the open", |a| !a.busy);
-    assert!(app.error.is_none(), "{:?}", app.error);
+    poll_until(&mut app, "the open", |a| !a.jobs.busy);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     let rows = paths.len();
     poll_until(&mut app, "the curves to load", |a| {
         a.request_mapset_overview(true, None);
@@ -166,10 +166,10 @@ fn write_volume_curves_plans_off_the_ui_thread() {
         s.app.write_volume_curves();
         // The call returns at once: the plan is built on the review worker and only a poll
         // delivers it.
-        assert!(s.app.busy, "planning runs on a worker");
-        assert!(s.app.output_review.is_none(), "no review before the worker finishes");
+        assert!(s.app.jobs.busy, "planning runs on a worker");
+        assert!(s.app.save_export.output_review.is_none(), "no review before the worker finishes");
         wait(&mut s.app);
-        assert!(s.app.output_review.is_some(), "{:?}", s.app.error);
+        assert!(s.app.save_export.output_review.is_some(), "{:?}", s.app.shell.error);
     }
 }
 
@@ -181,14 +181,14 @@ fn write_volume_curves_shows_review_and_writes_nothing_before_apply() {
         s.curve(0, &[(1000, 50), (3000, 50)]);
         s.curve(1, &[(1000, 70), (3000, 70)]);
         s.plan();
-        let plan = s.app.output_review.as_ref().expect("a review");
+        let plan = s.app.save_export.output_review.as_ref().expect("a review");
         assert_eq!(plan.label, "Write volume curves");
         assert_eq!(plan.files.len(), 2);
         assert!(plan.details.iter().any(|d| d == ONE_WAY), "{:?}", plan.details);
         assert_eq!(s.bytes(), before, "nothing is written before the review is applied");
         assert_eq!(s.backup_count(), 0);
         s.apply();
-        assert!(s.app.error.is_none(), "{:?}", s.app.error);
+        assert!(s.app.shell.error.is_none(), "{:?}", s.app.shell.error);
         let after = s.bytes();
         assert_ne!(after[0], before[0]);
         assert_ne!(after[1], before[1]);
@@ -285,14 +285,14 @@ fn dirty_open_diff_is_refused() {
         let mut s = set("volume-write-dirty", &["A", "B"], clean, false);
         let before = s.bytes();
         s.curve(1, &[(1000, 50), (3000, 50)]);
-        s.app.document.as_mut().unwrap().composer.apply("Draw a clap", |hits| {
+        s.app.doc_session.document.as_mut().unwrap().composer.apply("Draw a clap", |hits| {
             hits.add_hit(dawsu_hitsounding::MomentId(0), skin(SampleSet::Soft, Hitsound::Clap));
         });
         assert!(s.app.is_dirty());
         s.app.write_volume_curves();
-        assert!(!s.app.busy, "refused before planning");
-        assert_eq!(s.app.error.as_deref(), Some(format!("{SAVE_FIRST}.").as_str()));
-        assert!(s.app.output_review.is_none());
+        assert!(!s.app.jobs.busy, "refused before planning");
+        assert_eq!(s.app.shell.error.as_deref(), Some(format!("{SAVE_FIRST}.").as_str()));
+        assert!(s.app.save_export.output_review.is_none());
         assert_eq!(s.bytes(), before);
     }
 }
@@ -306,9 +306,9 @@ fn failed_self_check_writes_nothing() {
         s.curve(1, &[(1000, 50), (3000, 50)]);
         s.app.write_volume_curves_with(|_, _, _| Err(RasterError::SelfCheck { time_ms: Some(1000.0), detail: "test failure".into() }));
         wait(&mut s.app);
-        let error = s.app.error.clone().unwrap_or_default();
+        let error = s.app.shell.error.clone().unwrap_or_default();
         assert!(error.contains("self-check failed") && error.contains("Nothing was written"), "{error}");
-        assert!(s.app.output_review.is_none(), "no plan after a failed self-check");
+        assert!(s.app.save_export.output_review.is_none(), "no plan after a failed self-check");
         assert_eq!(s.bytes(), before);
         assert_eq!(s.backup_count(), 0);
     }
@@ -338,14 +338,14 @@ fn volume_write_runs_pre_write_verification() {
         s.curve(1, &[(1000, 50), (3000, 50)]);
         s.plan();
         // Tamper with the reviewed plan: drop a hit object from the second file.
-        let mut plan = s.app.output_review.take().expect("a review");
+        let mut plan = s.app.save_export.output_review.take().expect("a review");
         let text = String::from_utf8(plan.files[1].file.to_bytes()).unwrap();
         let cut = text.replace("256,192,4000,1,0,0:0:0:0:\n", "");
         assert_ne!(cut, text);
         plan.files[1].replace_file(dawsu_osu_format::OsuFile::read(cut.into_bytes()).file);
-        s.app.output_review = Some(plan);
+        s.app.save_export.output_review = Some(plan);
         s.apply();
-        let error = s.app.error.clone().unwrap_or_default();
+        let error = s.app.shell.error.clone().unwrap_or_default();
         assert!(error.contains("Save verification stopped before writing"), "{error}");
         assert_eq!(s.bytes(), before, "no file is written when one fails verification");
         assert_eq!(s.backup_count(), 0);
@@ -359,12 +359,12 @@ fn file_changed_on_disk_after_planning_is_refused() {
         s.curve(0, &[(1000, 50), (3000, 50)]);
         s.curve(1, &[(1000, 50), (3000, 50)]);
         s.plan();
-        assert!(s.app.output_review.is_some());
+        assert!(s.app.save_export.output_review.is_some());
         let changed = map("B", true);
         std::fs::write(&s.paths[1], &changed).unwrap();
         let before = s.bytes();
         s.apply();
-        let error = s.app.error.clone().unwrap_or_default();
+        let error = s.app.shell.error.clone().unwrap_or_default();
         assert!(error.contains("changed since this review"), "{error}");
         assert_eq!(s.bytes(), before);
         assert_eq!(std::fs::read(&s.paths[1]).unwrap(), changed.as_bytes());
@@ -378,7 +378,7 @@ fn redundant_lines_are_counted_with_cleanup_off_and_removed_with_cleanup_on() {
     let mut s = set("volume-write-redundant-off", &["A"], false, true);
     s.curve(0, &[(1000, 50), (3000, 50)]);
     s.plan();
-    let plan = s.app.output_review.as_ref().expect("a review");
+    let plan = s.app.save_export.output_review.as_ref().expect("a review");
     let n = cleanup(&plan.files[0].file.to_bytes());
     assert!(n > 0);
     let expected = format!("{n} green lines no longer change any volume; turn on Clean redundant green lines to remove them on write.");
@@ -390,7 +390,7 @@ fn redundant_lines_are_counted_with_cleanup_off_and_removed_with_cleanup_on() {
     let mut s = set("volume-write-redundant-on", &["A"], true, true);
     s.curve(0, &[(1000, 50), (3000, 50)]);
     s.plan();
-    let plan = s.app.output_review.as_ref().expect("a review");
+    let plan = s.app.save_export.output_review.as_ref().expect("a review");
     assert!(plan.details.iter().any(|d| d.starts_with("Removed ") && d.contains("redundant")), "{:?}", plan.details);
     assert!(!plan.details.iter().any(|d| d.contains("no longer change any volume")));
     s.apply();
@@ -422,7 +422,7 @@ fn review_lists_lines_added_and_edited_per_difficulty() {
         s.curve(1, &[(1000, 30), (2000, 80), (4000, 60)]);
         let curves = s.app.volume_curves().curves().clone();
         s.plan();
-        let plan = s.app.output_review.as_ref().expect("a review");
+        let plan = s.app.save_export.output_review.as_ref().expect("a review");
         let disk = crate::pending::listing(&s.folder, &crate::pending::Pending::default()).unwrap();
         for (i, path) in s.paths.iter().enumerate() {
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
@@ -464,8 +464,8 @@ fn plan_cluster(name: &str, timing: &[&str], circles: &[&str], points: &[(i64, u
         assert!(s.app.volume_curve_edit(&path, CurveEdit::Add { time_ms, volume, curve: CurveKind::Step }));
     }
     s.plan();
-    assert!(s.app.error.is_none(), "{:?}", s.app.error);
-    s.app.output_review.as_ref().expect("a review").details.clone()
+    assert!(s.app.shell.error.is_none(), "{:?}", s.app.shell.error);
+    s.app.save_export.output_review.as_ref().expect("a review").details.clone()
 }
 
 /// A too-close cluster plays its first sound's target: the review names the sound by its time
@@ -533,14 +533,14 @@ fn write_volume_curves_plans_ten_copied_difficulties() {
     s.app.write_volume_curves();
     for _ in 0..60_000 {
         s.app.poll();
-        if !s.app.busy {
+        if !s.app.jobs.busy {
             break;
         }
         std::thread::sleep(Duration::from_millis(1));
     }
     let elapsed = start.elapsed();
     eprintln!("planning a Write over 10 copied difficulties took {elapsed:?}");
-    assert!(s.app.output_review.as_ref().is_some_and(|p| p.files.len() == 10), "{:?}", s.app.error);
+    assert!(s.app.save_export.output_review.as_ref().is_some_and(|p| p.files.len() == 10), "{:?}", s.app.shell.error);
 }
 
 #[test]
@@ -634,7 +634,7 @@ fn failure_in_the_middle_of_a_write_restores_the_files_already_written() {
         s.curve(0, &[(1000, 50), (3000, 50)]);
         s.curve(1, &[(1000, 70), (3000, 70)]);
         s.plan();
-        let plan = s.app.output_review.take().expect("a review");
+        let plan = s.app.save_export.output_review.take().expect("a review");
         assert_eq!(plan.files.len(), 2);
         let (paths, originals) = (s.paths.clone(), before.clone());
         let one_written = || paths.iter().zip(&originals).any(|(p, b)| std::fs::read(p).unwrap() != *b);
@@ -654,7 +654,7 @@ fn failure_in_the_middle_of_a_write_names_a_file_it_could_not_restore() {
         s.curve(0, &[(1000, 50), (3000, 50)]);
         s.curve(1, &[(1000, 70), (3000, 70)]);
         s.plan();
-        let plan = s.app.output_review.take().expect("a review");
+        let plan = s.app.save_export.output_review.take().expect("a review");
         let first = plan.files[0].path.clone();
         let first_index = s.paths.iter().position(|p| p.file_name() == first.file_name()).unwrap();
         let first_before = before[first_index].clone();
@@ -708,14 +708,14 @@ fn nothing_to_write_keeps_the_not_written_lines() {
         let mut s = set("volume-write-unsupported", &["A", "B"], clean, false);
         let before = s.bytes();
         s.curve(1, &[(1000, 50), (3000, 50)]);
-        s.app.error = None;
+        s.app.shell.error = None;
         s.app.write_volume_curves_with(|_, _, _| Err(RasterError::UnsupportedMode { mode: 1 }));
         wait(&mut s.app);
-        let error = s.app.error.clone().unwrap_or_default();
+        let error = s.app.shell.error.clone().unwrap_or_default();
         let line = format!("{}: not written; volume curves are not supported for game mode 1.", diff_name("B"));
         assert!(error.starts_with(&format!("{NOTHING_TO_WRITE}.")), "{error}");
         assert!(error.contains(&line), "{error}");
-        assert!(s.app.output_review.is_none());
+        assert!(s.app.save_export.output_review.is_none());
         assert_eq!(s.bytes(), before);
     }
 }
@@ -732,7 +732,7 @@ fn write_without_a_backup_changes_no_file() {
         // difficulty is written.
         std::fs::write(s.backups(), b"not a folder").unwrap();
         s.apply();
-        let error = s.app.error.clone().unwrap_or_default();
+        let error = s.app.shell.error.clone().unwrap_or_default();
         assert!(error.contains("creating the backup folder failed"), "a Write without a backup fails: {error}");
         assert_eq!(s.bytes(), before, "no difficulty changes before its backup exists");
     }

@@ -38,21 +38,21 @@ pub fn label(gain: f32) -> String {
 impl Application {
     /// The Song row's vertical waveform zoom (1x by default).
     pub fn wave_gain(&self) -> f32 {
-        self.wave_gain
+        self.editor_view.wave_gain
     }
 
     /// Sets the vertical waveform zoom, clamped to 0.25x-8x. It is saved with the map's session.
     pub fn set_wave_gain(&mut self, gain: f32) {
         let gain = clamp(gain);
-        if (gain - self.wave_gain).abs() > f32::EPSILON {
-            self.wave_gain = gain;
+        if (gain - self.editor_view.wave_gain).abs() > f32::EPSILON {
+            self.editor_view.wave_gain = gain;
             self.bump_view_revision();
         }
     }
 
     /// Steps the vertical waveform zoom by `notches` (Ctrl+Alt+wheel, or the - and + buttons).
     pub fn step_wave_gain(&mut self, notches: i32) {
-        self.set_wave_gain(stepped(self.wave_gain, notches));
+        self.set_wave_gain(stepped(self.editor_view.wave_gain, notches));
     }
 }
 

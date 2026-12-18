@@ -16,7 +16,7 @@ fn folder_order_is_one_undo_step_and_is_saved() {
     std::fs::write(&path, MAP).unwrap();
     std::fs::write(&other, MAP).unwrap();
     let mut app = Application::headless();
-    app.project_root = Some(scratch.path("projects"));
+    app.doc_session.project_root = Some(scratch.path("projects"));
     open(&mut app, path.clone());
     app.reorder_folders(vec!["drum".into(), "soft".into(), "normal".into()]).unwrap();
     assert_eq!(folders(&app), vec!["drum", "soft", "normal"]);
@@ -36,7 +36,7 @@ fn folder_reorder_follows_a_history_jump() {
     let path = scratch.path("map.osu");
     std::fs::write(&path, MAP).unwrap();
     let mut app = Application::headless();
-    app.project_root = Some(scratch.path("projects"));
+    app.doc_session.project_root = Some(scratch.path("projects"));
     open(&mut app, path);
     // A fresh map has no saved layout; the normalised default order is Normal, Soft, Drum.
     let before = vec!["normal".to_string(), "soft".into(), "drum".into()];

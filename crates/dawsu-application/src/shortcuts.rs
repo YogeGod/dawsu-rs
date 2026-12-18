@@ -299,32 +299,33 @@ impl ImportSummary {
 
 impl Application {
     pub fn shortcuts(&self) -> Vec<(&str, &str, Vec<String>)> {
-        self.catalogue
+        self.shell
+            .catalogue
             .definitions()
             .iter()
             .map(|definition| {
-                let keys = self.keymap.keys_of(&definition.id).iter().map(ToString::to_string).collect();
+                let keys = self.shell.keymap.keys_of(&definition.id).iter().map(ToString::to_string).collect();
                 (definition.id.as_str(), definition.description.as_str(), keys)
             })
             .collect()
     }
 
     pub fn change_shortcut(&mut self, id: &str, key: Option<KeyCombination>) -> Result<(), String> {
-        let id = self.catalogue.definitions().iter().find(|definition| definition.answers_to(id)).ok_or("This command is unavailable.")?.id.clone();
+        let id = self.shell.catalogue.definitions().iter().find(|definition| definition.answers_to(id)).ok_or("This command is unavailable.")?.id.clone();
         let mut keys = Vec::new();
         let mut status = format!("Cleared the shortcuts for {id}.");
         if let Some(key) = key {
-            keys.extend_from_slice(self.keymap.keys_of(&id));
+            keys.extend_from_slice(self.shell.keymap.keys_of(&id));
             if keys.contains(&key) {
                 return Ok(());
             }
-            status = match self.keymap.command_for(key) {
+            status = match self.shell.keymap.command_for(key) {
                 Some(previous) => format!("Moved {key} from {previous} to {id}."),
                 None => format!("Assigned {key} to {id}."),
             };
             keys.push(key);
         }
-        let mut map = self.keymap.clone();
+        let mut map = self.shell.keymap.clone();
         map.change(&id, &keys);
         self.install_shortcuts(map, status);
         Ok(())
@@ -332,8 +333,8 @@ impl Application {
 
     /// Resets all shortcuts in the active preset back to their default bindings.
     pub fn reset_shortcuts(&mut self) {
-        let definitions = self.catalogue.definitions();
-        let name = &self.preferences.key_preset;
+        let definitions = self.shell.catalogue.definitions();
+        let name = &self.shell.preferences.key_preset;
         let map = KeyMap::from_preset(definitions, preset(name));
         let status = format!("Reset shortcuts for the {name} preset.");
         self.install_shortcuts(map, status);
@@ -346,8 +347,8 @@ impl Application {
             return Err(format!("This editor reads .dawsukeys version 1. The file is version {}.", file.version));
         }
 
-        let definitions = self.catalogue.definitions();
-        let mut map = KeyMap::from_preset(definitions, preset(&self.preferences.key_preset));
+        let definitions = self.shell.catalogue.definitions();
+        let mut map = KeyMap::from_preset(definitions, preset(&self.shell.preferences.key_preset));
         let mut summary = ImportSummary::default();
         let mut commands = HashSet::new();
         let mut used = HashSet::new();
@@ -387,19 +388,20 @@ impl Application {
             keys: BTreeMap<&'a str, Vec<String>>,
         }
         let keys = self
+            .shell
             .catalogue
             .definitions()
             .iter()
-            .map(|definition| (definition.id.as_str(), self.keymap.keys_of(&definition.id).iter().copied().map(stored).collect()))
+            .map(|definition| (definition.id.as_str(), self.shell.keymap.keys_of(&definition.id).iter().copied().map(stored).collect()))
             .collect();
-        let output = Export { version: 1, preset: if self.preferences.key_preset == "osu!" { "Osu" } else { "Cubase" }, keys };
+        let output = Export { version: 1, preset: if self.shell.preferences.key_preset == "osu!" { "Osu" } else { "Cubase" }, keys };
         let bytes = serde_json::to_vec_pretty(&output).map_err(|error| error.to_string())?;
         let exporting = |error: dawsu_foundation::Error| format!("Exporting shortcuts: {error}");
         // The save dialog already asked before replacing a file; keep the old one as a
         // backup in the same folder and count as map saves.
-        self.status = match std::fs::read(path) {
+        self.shell.status = match std::fs::read(path) {
             Ok(old) => {
-                let backups = BackupPolicy::new(self.data_root.join("backups"), 20);
+                let backups = BackupPolicy::new(self.shell.data_root.join("backups"), 20);
                 if safe_write::replace(path, &old, &bytes, &backups).map_err(exporting)? == WriteOutcome::ChangedOnDisk {
                     return Err("The shortcut file changed while exporting. Nothing was written.".into());
                 }
@@ -416,17 +418,17 @@ impl Application {
     }
 
     fn install_shortcuts(&mut self, map: KeyMap, status: String) {
-        let definitions = self.catalogue.definitions();
-        let name = &self.preferences.key_preset;
+        let definitions = self.shell.catalogue.definitions();
+        let name = &self.shell.preferences.key_preset;
         let base = KeyMap::from_preset(definitions, preset(name));
         let overrides = changes(definitions, &base, &map);
         if overrides.is_empty() {
-            self.preferences.key_overrides.remove(name);
+            self.shell.preferences.key_overrides.remove(name);
         } else {
-            self.preferences.key_overrides.insert(name.clone(), overrides);
+            self.shell.preferences.key_overrides.insert(name.clone(), overrides);
         }
-        self.keymap = map;
-        self.status = status;
+        self.shell.keymap = map;
+        self.shell.status = status;
         self.save_preferences();
         self.bump_view_revision();
     }
@@ -450,20 +452,20 @@ mod tests {
         let mut app = Application::headless();
         app.import_shortcuts(&input).unwrap();
         let chord = KeyCombination::new(Key::D1, Mods::CTRL | Mods::SHIFT);
-        assert_eq!(app.keymap.command_for(chord), Some("undo"));
-        assert_eq!(app.keymap.command_for(KeyCombination::new(Key::Comma, Mods::ALT)), Some("nudgeLeft"));
-        assert_eq!(app.keymap.command_for(KeyCombination::new(Key::Y, Mods::CTRL)), Some("redo"));
-        assert!(app.keymap.keys_of("play").is_empty());
-        assert!(app.status.contains("1 unknown command, 1 duplicate key, 2 unreadable keys"));
+        assert_eq!(app.shell.keymap.command_for(chord), Some("undo"));
+        assert_eq!(app.shell.keymap.command_for(KeyCombination::new(Key::Comma, Mods::ALT)), Some("nudgeLeft"));
+        assert_eq!(app.shell.keymap.command_for(KeyCombination::new(Key::Y, Mods::CTRL)), Some("redo"));
+        assert!(app.shell.keymap.keys_of("play").is_empty());
+        assert!(app.shell.status.contains("1 unknown command, 1 duplicate key, 2 unreadable keys"));
         assert_eq!(std::fs::read(&input).unwrap(), bytes);
         app.change_shortcut("play", Some(chord)).unwrap();
-        assert_eq!(app.keymap.command_for(chord), Some("play"));
-        assert_eq!(app.keymap.keys_of("undo"), &[KeyCombination::plain(Key::F5)]);
+        assert_eq!(app.shell.keymap.command_for(chord), Some("play"));
+        assert_eq!(app.shell.keymap.keys_of("undo"), &[KeyCombination::plain(Key::F5)]);
 
         app.choose_key_preset("osu!");
-        assert_ne!(app.keymap.command_for(chord), Some("play"));
+        assert_ne!(app.shell.keymap.command_for(chord), Some("play"));
         app.choose_key_preset("DAW");
-        assert_eq!(app.keymap.command_for(chord), Some("play"));
+        assert_eq!(app.shell.keymap.command_for(chord), Some("play"));
 
         app.export_shortcuts(&output).unwrap();
         let exported = std::fs::read(&output).unwrap();
@@ -473,7 +475,7 @@ mod tests {
         assert_eq!(value["keys"]["play"][0], "Control,Shift+D1");
         // Exporting over the file (after the save dialog's Replace) replaces it and keeps
         // the old file as a backup, the way map saves do.
-        app.data_root = fixture.path("data");
+        app.shell.data_root = fixture.path("data");
         app.change_shortcut("play", Some(KeyCombination::plain(Key::F8))).unwrap();
         app.export_shortcuts(&output).unwrap();
         let replaced: Value = serde_json::from_slice(&std::fs::read(&output).unwrap()).unwrap();

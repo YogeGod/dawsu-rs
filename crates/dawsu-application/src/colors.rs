@@ -143,7 +143,7 @@ pub(crate) fn restore_colors_on_open(doc: &mut Document, session: Option<&Sessio
 
 impl Application {
     pub(crate) fn snapshot_colors_for_history(&self) -> Option<ColorHistorySnapshot> {
-        let hits = self.document.as_ref()?.composer.hitsounds();
+        let hits = self.doc_session.document.as_ref()?.composer.hitsounds();
         Some(ColorHistorySnapshot {
             lane_colors: hits.lane_colors().map(|(k, v)| (k.clone(), v.to_owned())).collect(),
             hit_colors: collect_project_hit_colors(hits),
@@ -155,7 +155,7 @@ impl Application {
             return;
         };
         let changed = {
-            let Some(doc) = self.document.as_mut() else {
+            let Some(doc) = self.doc_session.document.as_mut() else {
                 return;
             };
             let hits = doc.composer.hitsounds();
@@ -177,7 +177,7 @@ impl Application {
     /// `project::lane_key`) as one undoable view step (`affects_save = false`) and persists to
     /// `SessionSettings` immediately via `safe_write`.
     pub fn set_lanes_color(&mut self, colour_keys: &[String], color: Option<&str>) -> Result<bool, String> {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current edit before changing track colors.".into());
         }
         let normalized = match color {
@@ -189,7 +189,7 @@ impl Application {
             return Ok(false);
         }
         let changed = {
-            let doc = self.document.as_mut().ok_or("Open a difficulty first.")?;
+            let doc = self.doc_session.document.as_mut().ok_or("Open a difficulty first.")?;
             let changed = doc.composer.set_lanes_color(&identities, normalized.as_deref());
             if changed {
                 sync_document_lane_colours(doc);
@@ -206,7 +206,7 @@ impl Application {
     /// Sets or clears an explicit color override on all currently selected Hitsounds/Drums events
     /// as one undoable view step (`affects_save = false`) and persists to `SessionSettings`.
     pub fn set_selected_event_color(&mut self, color: Option<&str>) -> Result<bool, String> {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current edit before changing event colors.".into());
         }
         let normalized = match color {
@@ -214,7 +214,7 @@ impl Application {
             None => None,
         };
         let changed = {
-            let doc = self.document.as_mut().ok_or("Open a difficulty first.")?;
+            let doc = self.doc_session.document.as_mut().ok_or("Open a difficulty first.")?;
             doc.composer.set_selected_hit_colors(normalized.as_deref())
         };
         if changed {
@@ -228,7 +228,7 @@ impl Application {
     /// `None` when nothing is selected, `Some(Some(rgb))` when all selected hits share the same
     /// explicit override, or `Some(None)` when default/mixed.
     pub fn selected_event_color(&self) -> Option<Option<[u8; 3]>> {
-        let doc = self.document.as_ref()?;
+        let doc = self.doc_session.document.as_ref()?;
         let items = doc.composer.selected.items();
         if items.is_empty() {
             return None;

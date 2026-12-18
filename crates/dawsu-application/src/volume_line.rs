@@ -200,10 +200,10 @@ fn rdp_mark(slice: &[(i64, u32)], tol: f64, keep: &mut [bool]) {
 impl Application {
     /// Toggles the bottom volume controller panel between Per-note bars (`false`) and Line (`true`).
     pub fn set_volume_lane_line_mode(&mut self, line: bool) {
-        if self.preferences.volume_lane_line_mode == line {
+        if self.shell.preferences.volume_lane_line_mode == line {
             return;
         }
-        self.preferences.volume_lane_line_mode = line;
+        self.shell.preferences.volume_lane_line_mode = line;
         self.save_preferences();
     }
 
@@ -211,12 +211,12 @@ impl Application {
     /// Returns the recorded envelope when the open document, undo cursor, and moment volumes match,
     /// else derives a clean envelope directly from the open difficulty's current moment volumes.
     pub fn editor_volume_line(&self) -> VolumeEnvelope {
-        let Some(doc) = self.document.as_ref() else {
+        let Some(doc) = self.doc_session.document.as_ref() else {
             return VolumeEnvelope::default();
         };
         let cursor = doc.composer.history.evicted() + doc.composer.history.position() as u64;
         let fp = volume_fingerprint(doc.composer.hitsounds());
-        if let Some(env) = self.editor_volume_line.get(self.document_generation, cursor, fp) {
+        if let Some(env) = self.editor_view.editor_volume_line.get(self.doc_session.document_generation, cursor, fp) {
             return env.clone();
         }
         derive_volume_line(doc.composer.hitsounds())
@@ -232,7 +232,7 @@ impl Application {
             return (clamped.round() as i64).max(0);
         }
         let grid_ms = self.snap_playhead_ms(clamped, false);
-        let Some(doc) = self.document.as_ref() else {
+        let Some(doc) = self.doc_session.document.as_ref() else {
             return (grid_ms.round() as i64).max(0);
         };
         let moments = doc.composer.hitsounds().moments();
@@ -265,12 +265,12 @@ impl Application {
     /// assigning uniform moment volumes (clearing per-hit overrides so default hitsounds never trigger
     /// `VolumesDiffer` WAV mixes) and keeping slider body volumes aligned with their heads.
     pub fn apply_editor_volume_line(&mut self, envelope: VolumeEnvelope, label: &str) -> bool {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return false;
         }
         let normalized = VolumeEnvelope::new(envelope.points);
         let before_env = self.editor_volume_line();
-        let Some(doc) = self.document.as_mut() else {
+        let Some(doc) = self.doc_session.document.as_mut() else {
             return false;
         };
         let before_cursor = doc.composer.history.evicted() + doc.composer.history.position() as u64;
@@ -325,16 +325,20 @@ impl Application {
             self.sync_audio();
             self.refresh_recovery_edit();
         }
-        self.editor_volume_line.record_step(self.document_generation, (before_cursor, before_env, before_fp), (after_cursor, normalized, after_fp));
+        self.editor_view.editor_volume_line.record_step(
+            self.doc_session.document_generation,
+            (before_cursor, before_env, before_fp),
+            (after_cursor, normalized, after_fp),
+        );
         self.bump_view_revision();
         true
     }
 
     pub(crate) fn sync_document_volume_line(&mut self) {
-        let Some(doc) = self.document.as_mut() else { return };
+        let Some(doc) = self.doc_session.document.as_mut() else { return };
         let cursor = doc.composer.history.evicted() + doc.composer.history.position() as u64;
         let fp = volume_fingerprint(doc.composer.hitsounds());
-        doc.volume_line_envelope = self.editor_volume_line.get_for_save(self.document_generation, cursor, fp).cloned();
+        doc.volume_line_envelope = self.editor_view.editor_volume_line.get_for_save(self.doc_session.document_generation, cursor, fp).cloned();
     }
 }
 
@@ -360,12 +364,12 @@ mod tests {
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.request_open(map.clone());
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(2));
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         (app, map)
     }
 
@@ -393,7 +397,7 @@ mod tests {
             open_map(&scratch, "0,500,4,1,1,80,1,0\r\n", "256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:\r\n256,192,3000,1,0,0:0:0:0:\r\n");
         // Add default claps and create a per-hit volume split on moment 0 (80 vs 40).
         {
-            let doc = app.document.as_mut().unwrap();
+            let doc = app.doc_session.document.as_mut().unwrap();
             let clap = std(SampleSet::Soft, Hitsound::Clap, 0);
             doc.composer.apply("Add split clap", |hits| {
                 hits.add_hit_with_volume(MomentId(0), clap.clone(), 40);
@@ -479,7 +483,7 @@ mod tests {
         let scratch = Scratch::new("volume-line-default-kept");
         let (mut app, _) = open_map(&scratch, "0,500,4,1,1,80,1,0\r\n", "256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:\r\n");
         let kept = std(SampleSet::Normal, Hitsound::Normal, 2);
-        let composer = &mut app.document.as_mut().unwrap().composer;
+        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
         composer.default_hitsound_mode = true;
         composer.apply("fixture", |hits| hits.add_hit_with_volume(MomentId(0), kept.clone(), 30));
         let env = VolumeEnvelope::new(vec![VolumePoint { time_ms: 0, volume: 50, curve: CurveKind::Step }]);
@@ -511,12 +515,12 @@ mod tests {
         assert!(app.apply_editor_volume_line(flattened.clone(), "Delete volume node"));
         app.save();
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(2));
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         assert_eq!(app.editor_volume_line().points, flattened.points, "deleted volume nodes must not reappear after Save");
     }
 
@@ -566,7 +570,7 @@ mod tests {
 
         // Undo step 2, then make an unrelated per-note edit -> must not resurrect stale drop node.
         app.command("undo");
-        app.document.as_mut().unwrap().composer.apply("Per-note edit", |hits| {
+        app.doc_session.document.as_mut().unwrap().composer.apply("Per-note edit", |hits| {
             hits.set_volume(MomentId(1), 60);
         });
         let derived = app.editor_volume_line();
@@ -583,12 +587,12 @@ mod tests {
         let save_and_wait = |app: &mut Application| {
             app.save();
             let deadline = Instant::now() + Duration::from_secs(10);
-            while app.busy {
+            while app.jobs.busy {
                 app.poll();
                 assert!(Instant::now() < deadline);
                 std::thread::sleep(Duration::from_millis(2));
             }
-            assert!(app.error.is_none(), "{:?}", app.error);
+            assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         };
 
         // 1. Line mode Step point at 2000ms (40%) -> green line at 2000ms, circles inherit green line.
@@ -604,7 +608,7 @@ mod tests {
         assert!(saved.contains("256,192,3000,1,0,1:0:0:0:") || saved.contains("256,192,3000,1,0,0:0:0:0:"), "circle at 3000ms inherits green line:\n{saved}");
 
         // 2. Per-note edit on circle at 3000ms (85%) -> per-object volume in [HitObjects], green line stays 40%.
-        app.document.as_mut().unwrap().composer.apply("Per-note volume", |hits| {
+        app.doc_session.document.as_mut().unwrap().composer.apply("Per-note volume", |hits| {
             hits.set_volume(MomentId(2), 85);
         });
         save_and_wait(&mut app);

@@ -1,0 +1,372 @@
+//! Generate, new-difficulty, and combined Export planning.
+
+use super::execute::copy_after;
+use super::{PlannedFile, Source, VerifyExpectation, WritePlan};
+use crate::{OutputProblem, generate_receipt, mixes};
+use dawsu_hitsounding::generate::{GenerateOutcome, NewDiff};
+use dawsu_osu_format::OsuFile;
+use std::path::Path;
+
+pub(super) fn display_file_name(path: &Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| dawsu_foundation::display_path(path))
+}
+
+fn folder(source: &Source) -> Result<Vec<(String, Option<String>)>, String> {
+    let root = source.path.parent().ok_or("Missing mapset folder")?;
+    let mut result = Vec::new();
+    for entry in std::fs::read_dir(root).map_err(|e| e.to_string())? {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")) {
+            let file = OsuFile::read(std::fs::read(&path).map_err(|e| e.to_string())?).file;
+            result.push((display_file_name(&path), file.value("Metadata", "Version")));
+        }
+    }
+    Ok(result)
+}
+
+pub fn generate(source: &Source, cancel: &dyn Fn() -> bool) -> Result<WritePlan, String> {
+    generate_report(source, Path::new(""), None, None, false, cancel, &mut Vec::new(), &mut |_, _| {})
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn generate_report(
+    source: &Source,
+    defaults: &Path,
+    settings: Option<&crate::ExportSettings>,
+    projects: Option<&Path>,
+    include_slider_audio: bool,
+    cancel: &dyn Fn() -> bool,
+    diagnostics: &mut Vec<OutputProblem>,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<WritePlan, String> {
+    generate_report_with_options_and_format(
+        source,
+        defaults,
+        settings,
+        projects,
+        include_slider_audio,
+        false,
+        mixes::MixFormat::Wav16,
+        cancel,
+        diagnostics,
+        progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn generate_report_with_options(
+    source: &Source,
+    defaults: &Path,
+    settings: Option<&crate::ExportSettings>,
+    projects: Option<&Path>,
+    include_slider_audio: bool,
+    auto_fix_staged_mixes: bool,
+    cancel: &dyn Fn() -> bool,
+    diagnostics: &mut Vec<OutputProblem>,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<WritePlan, String> {
+    generate_report_with_options_and_format(
+        source,
+        defaults,
+        settings,
+        projects,
+        include_slider_audio,
+        auto_fix_staged_mixes,
+        mixes::MixFormat::Wav16,
+        cancel,
+        diagnostics,
+        progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn generate_report_with_options_and_format(
+    source: &Source,
+    defaults: &Path,
+    settings: Option<&crate::ExportSettings>,
+    projects: Option<&Path>,
+    include_slider_audio: bool,
+    auto_fix_staged_mixes: bool,
+    format: mixes::MixFormat,
+    cancel: &dyn Fn() -> bool,
+    diagnostics: &mut Vec<OutputProblem>,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<WritePlan, String> {
+    generate_report_for_version(
+        source,
+        dawsu_hitsounding::generate::HITSOUNDS_VERSION,
+        defaults,
+        settings,
+        projects,
+        include_slider_audio,
+        auto_fix_staged_mixes,
+        format,
+        cancel,
+        diagnostics,
+        progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn generate_report_for_version(
+    source: &Source,
+    version: &str,
+    defaults: &Path,
+    settings: Option<&crate::ExportSettings>,
+    projects: Option<&Path>,
+    include_slider_audio: bool,
+    auto_fix_staged_mixes: bool,
+    format: mixes::MixFormat,
+    cancel: &dyn Fn() -> bool,
+    diagnostics: &mut Vec<OutputProblem>,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<WritePlan, String> {
+    let name = source.path.file_name().ok_or("Missing source filename")?.to_string_lossy();
+    let root = source.path.parent().ok_or("Missing mapset folder")?;
+    let file_name = dawsu_hitsounding::generate::file_name_for(&source.file, &name, version);
+    let generation = projects.map(|projects| generate_receipt::path(projects, &source.path));
+    let previous = if version.eq_ignore_ascii_case(dawsu_hitsounding::generate::HITSOUNDS_VERSION) {
+        generate_receipt::previous(generation.as_deref(), &root.join(&file_name))?
+    } else {
+        None
+    };
+    let mut siblings = folder(source)?;
+    if previous.is_some() {
+        siblings.retain(|(sibling, _)| sibling != &file_name);
+    }
+    match dawsu_hitsounding::generate::generate_with_version(&source.hits, &source.file, &name, version, &siblings, cancel, progress) {
+        GenerateOutcome::Planned { file, file_name, problems, expected_hitsounds } => {
+            let target = root.join(file_name);
+            let old_bytes = previous.as_ref().map_or(&[][..], |output| output.bytes.as_slice());
+            let old_mixes = previous.as_ref().map_or(&[][..], |output| output.mixes.as_slice());
+            let can_mix = problems.iter().all(|problem| mixes::can_render(problem, dawsu_hitsounding::Placement::OnObjects));
+            let staged = if problems.is_empty() {
+                Ok((file, mixes::MixFiles::default()))
+            } else if can_mix {
+                crate::mixes::stage_in_file_with_options(
+                    &source.hits,
+                    file,
+                    &problems,
+                    root,
+                    defaults,
+                    old_bytes,
+                    dawsu_hitsounding::Placement::OnObjects,
+                    &[],
+                    settings,
+                    old_mixes,
+                    2,
+                    format,
+                    &source.pending,
+                    auto_fix_staged_mixes,
+                    crate::export_manifest::SingleSampleFormat::MatchMixFormat,
+                    &source.export_index_schema,
+                    None,
+                    cancel,
+                )
+            } else {
+                Err(format!("Generate needs fixes at {} places. No files were written.", problems.len()))
+            };
+            let (mut file, mut mixes) = staged.inspect_err(|error| {
+                diagnostics.extend(problems.iter().map(|problem| {
+                    let diagnostic = OutputProblem::new(problem, &target, &source.path);
+                    if can_mix { diagnostic.with_message(error) } else { diagnostic }
+                }));
+            })?;
+            let mut slider_expected = None;
+            if include_slider_audio {
+                let (slider_mixes, slider_hits) = crate::slider_export::stage(
+                    &crate::slider_export::StageInput { source, root, defaults, previous: old_bytes, already_staged: &mixes.staged, format },
+                    &mut file,
+                    cancel,
+                )?;
+                mixes.staged.extend(slider_mixes);
+                slider_expected = slider_hits;
+            }
+            let verify_expectation = match if include_slider_audio {
+                slider_expected.or(mixes.verified_hits).or_else(|| expected_hitsounds.map(|h| *h))
+            } else {
+                mixes.verified_hits.or_else(|| expected_hitsounds.map(|h| *h))
+            } {
+                Some(hits) => VerifyExpectation::Hitsounds(hits),
+                None => VerifyExpectation::NewEmptyDiff,
+            };
+            let details = if previous.is_some() {
+                "The earlier generated difficulty will be replaced after creating a backup."
+            } else {
+                "A new hitsound difficulty is created. The editing difficulty is unchanged."
+            };
+            let mut plan = WritePlan {
+                label: "Generate hitsound difficulty".into(),
+                generated: Some((target.clone(), mixes.staged.len())),
+                files: vec![PlannedFile::new(target.clone(), file, previous.map(|output| output.bytes), verify_expectation, true, Some(&source.file), None)],
+                pending: Vec::new(),
+                ledger: None,
+                mixes: mixes.staged,
+                combinations: mixes.combinations,
+                generation,
+                include_slider_audio,
+                details: vec![details.into()],
+                targets: Vec::new(),
+                moments: Vec::new(),
+                hs_mode_targets: vec![target.clone()],
+                sample_warnings: Vec::new(),
+                export_index_schema: (!mixes.index_schema.is_empty()).then_some(mixes.index_schema), // Empty: no index work, keep the mapset's.
+                tick_writes: Default::default(),
+                verification: Default::default(),
+                pending_snapshot: None,
+                source: source.path.clone(),
+                version: source.version,
+            };
+            plan.add_pending(source)?;
+            plan.check_staged_mixes();
+            Ok(plan)
+        }
+        other => Err(crate::refusals::generate(&other)),
+    }
+}
+
+pub fn new_diff(source: &Source, name: &str) -> Result<WritePlan, String> {
+    match dawsu_hitsounding::generate::new_hitsound_diff(&source.file, &display_file_name(&source.path), name, &folder(source)?) {
+        NewDiff::Planned { mut file, file_name } => {
+            // It opens in HS mode, which writes on objects only: its lines must name the skin samples.
+            dawsu_hitsounding::generate::skin_index_timing(&mut file);
+            let target_path = source.path.parent().ok_or_else(|| "Missing mapset folder".to_string())?.join(file_name);
+            Ok(WritePlan {
+                label: "New hitsound difficulty".into(),
+                mixes: Vec::new(),
+                pending: Vec::new(),
+                ledger: None,
+                combinations: Vec::new(),
+                targets: Vec::new(),
+                moments: Vec::new(),
+                generation: None,
+                generated: None,
+                include_slider_audio: false,
+                files: vec![PlannedFile::new(target_path.clone(), file, None, VerifyExpectation::NewEmptyDiff, false, Some(&source.file), None)],
+                details: vec!["All gameplay objects are removed in the new difficulty; the source stays unchanged.".into()],
+                hs_mode_targets: vec![target_path],
+                sample_warnings: Vec::new(),
+                export_index_schema: Default::default(),
+                tick_writes: Default::default(),
+                verification: Default::default(),
+                pending_snapshot: None,
+                source: source.path.clone(),
+                version: source.version,
+            })
+        }
+        other => Err(crate::refusals::new_difficulty(&other)),
+    }
+}
+
+/// The Export window's one write: the base hitsound difficulty (Generate) when chosen, then Copy
+/// into the included difficulties. Copy is planned after Generate's mixes, and everything is
+/// written or rolled back together.
+pub(crate) struct ExportConfig<'a> {
+    pub defaults: &'a Path,
+    pub settings: Option<&'a crate::ExportSettings>,
+    pub projects: Option<&'a Path>,
+    pub options: &'a crate::ExportOptions,
+}
+
+pub(crate) fn export_report(
+    source: &Source,
+    config: &ExportConfig<'_>,
+    cancel: &dyn Fn() -> bool,
+    diagnostics: &mut Vec<OutputProblem>,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<WritePlan, String> {
+    let ExportConfig { defaults, settings, projects, options } = *config;
+    if !options.base {
+        return copy_after(
+            source,
+            defaults,
+            &options.targets,
+            &options.copy,
+            Vec::new(),
+            options.auto_fix_staged_mixes,
+            options.mix_format,
+            options.single_format,
+            options.addition_only_normal,
+            cancel,
+            diagnostics,
+            progress,
+        );
+    }
+    let mut generate_total = 0;
+    let mut base = generate_report_with_options_and_format(
+        source,
+        defaults,
+        settings,
+        projects,
+        options.slider_audio,
+        options.auto_fix_staged_mixes,
+        options.mix_format,
+        cancel,
+        diagnostics,
+        &mut |done, total| {
+            generate_total = total;
+            progress(done, total);
+        },
+    )?;
+    if options.targets.is_empty() {
+        return Ok(base);
+    }
+    let generated = base.generated.clone().ok_or("Generate must write one difficulty.")?;
+    let base_name = generated.0.file_name().map(|name| name.to_string_lossy().to_lowercase());
+    if options.targets.iter().any(|target| target.file_name().map(|name| name.to_string_lossy().to_lowercase()) == base_name) {
+        return Err("The base hitsound difficulty cannot also be a Copy target.".into());
+    }
+    let mut plan = copy_after(
+        source,
+        defaults,
+        &options.targets,
+        &options.copy,
+        std::mem::take(&mut base.mixes),
+        options.auto_fix_staged_mixes,
+        options.mix_format,
+        options.single_format,
+        options.addition_only_normal,
+        cancel,
+        diagnostics,
+        &mut |done, total| progress(generate_total + done, generate_total + total),
+    )?;
+    let mut files = base.files;
+    files.append(&mut plan.files);
+    let mut details = base.details;
+    details.append(&mut plan.details);
+    let mut merged_schema = base.export_index_schema;
+    merged_schema.get_or_insert_default().extend(plan.export_index_schema.unwrap_or_default());
+    let mut export = WritePlan {
+        label: "Export hitsounds".into(),
+        files,
+        mixes: plan.mixes,
+        // Recomputed below over every difficulty the export writes.
+        pending: Vec::new(),
+        ledger: None,
+        combinations: base.combinations,
+        generation: base.generation,
+        generated: Some(generated),
+        include_slider_audio: base.include_slider_audio,
+        details,
+        targets: plan.targets,
+        moments: plan.moments,
+        hs_mode_targets: base.hs_mode_targets,
+        sample_warnings: Vec::new(),
+        export_index_schema: merged_schema,
+        tick_writes: Default::default(),
+        verification: Default::default(),
+        pending_snapshot: None,
+        source: plan.source,
+        version: plan.version,
+    };
+    export.add_pending(source)?;
+    export.check_staged_mixes();
+    Ok(export)
+}
+
+/// The name a mapper knows a difficulty by: its `Version`, else its file name.
+pub(super) fn difficulty_label(file: &OsuFile, path: &Path) -> String {
+    file.value("Metadata", "Version")
+        .filter(|version| !version.trim().is_empty())
+        .unwrap_or_else(|| path.file_stem().map_or_else(|| path.display().to_string(), |stem| stem.to_string_lossy().into_owned()))
+}

@@ -142,9 +142,9 @@ impl Checks {
                 doc.compile_base.clone(),
                 doc.written.clone(),
                 doc.owned_hs_circles.clone(),
-                app.preferences.default_samples.clone(),
-                app.project.clone(),
-                app.preferences.clean_redundant_greenlines,
+                app.shell.preferences.default_samples.clone(),
+                app.doc_session.project.clone(),
+                app.shell.preferences.clean_redundant_greenlines,
             )
         });
         let (tx, rx) = mpsc::channel();
@@ -235,7 +235,7 @@ mod tests {
         let path = scratch.path("map.osu");
         std::fs::write(&path, "osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,1,80,1,0\n[HitObjects]\n256,192,1000,1,0,1:0:1:0:\n").unwrap();
         let mut app = Application::headless();
-        app.document = Some(crate::Document::read(&path).unwrap());
+        app.doc_session.document = Some(crate::Document::read(&path).unwrap());
         let (tx, rx) = mpsc::channel();
         drop(tx);
         let mut checks = Checks {
@@ -261,8 +261,8 @@ mod tests {
         assert!(checks.checking());
         drop(tx);
         let previous = Arc::downgrade(&checks.owner);
-        app.document_generation += 1;
-        app.document = None;
+        app.doc_session.document_generation += 1;
+        app.doc_session.document = None;
         checks.poll(&app);
         assert!(previous.upgrade().is_none());
     }

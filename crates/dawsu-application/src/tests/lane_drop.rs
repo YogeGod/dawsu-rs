@@ -12,7 +12,7 @@ fn fixture(name: &str) -> (Scratch, Application, PathBuf) {
     let path = folder.join("map.osu");
     std::fs::write(&path, MAP).unwrap();
     let mut app = Application::headless();
-    app.project_root = Some(scratch.path("projects"));
+    app.doc_session.project_root = Some(scratch.path("projects"));
     open(&mut app, path);
     let map = app.document().unwrap().path.clone();
     (scratch, app, map)

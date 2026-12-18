@@ -18,33 +18,33 @@ fn wave_display(audio: &AudioClip) -> (Vec<WaveBin>, Option<Arc<WaveLevels>>) {
 
 impl Application {
     pub fn is_playing(&self) -> bool {
-        self.simulated_playing.unwrap_or_else(|| self.audio.as_ref().is_some_and(AudioEngine::is_playing))
+        self.playback.simulated_playing.unwrap_or_else(|| self.playback.audio.as_ref().is_some_and(AudioEngine::is_playing))
     }
     pub fn position_ms(&self) -> f64 {
-        self.audio.as_ref().map_or(self.playback_start, AudioEngine::position_ms)
+        self.playback.audio.as_ref().map_or(self.playback.playback_start, AudioEngine::position_ms)
     }
     pub fn visual_position_ms(&self) -> f64 {
-        self.sync_preview_ms().unwrap_or_else(|| self.audio.as_ref().map_or(self.playback_start, AudioEngine::visual_position_ms))
+        self.sync_preview_ms().unwrap_or_else(|| self.playback.audio.as_ref().map_or(self.playback.playback_start, AudioEngine::visual_position_ms))
     }
     pub fn output_latency_ms(&self) -> f64 {
-        self.audio.as_ref().map_or(0.0, AudioEngine::output_latency_ms)
+        self.playback.audio.as_ref().map_or(0.0, AudioEngine::output_latency_ms)
     }
     /// Stationary playback-start anchor used by Return-to-Playback on stop.
     pub fn return_position_ms(&self) -> f64 {
-        if self.is_playing() { self.return_position } else { self.position_ms() }
+        if self.is_playing() { self.playback.return_position } else { self.position_ms() }
     }
     pub fn duration_ms(&self) -> f64 {
-        self.song.as_ref().map(|s| s.duration_ms()).unwrap_or_else(|| self.document.as_ref().map(|d| d.duration_ms()).unwrap_or(10000.0))
+        self.playback.song.as_ref().map(|s| s.duration_ms()).unwrap_or_else(|| self.doc_session.document.as_ref().map(|d| d.duration_ms()).unwrap_or(10000.0))
     }
     pub fn device_name(&self) -> &str {
-        self.audio.as_ref().map(|a| a.device_name.as_str()).unwrap_or("Audio unavailable")
+        self.playback.audio.as_ref().map(|a| a.device_name.as_str()).unwrap_or("Audio unavailable")
     }
     pub fn devices(&self) -> Vec<String> {
         AudioEngine::devices()
     }
     pub fn output_devices(&self, backend: OutputBackend) -> Result<Vec<OutputDevice>, String> {
         if backend == OutputBackend::Asio
-            && let Some(audio) = self.audio.as_ref().filter(|audio| audio.backend() == backend)
+            && let Some(audio) = self.playback.audio.as_ref().filter(|audio| audio.backend() == backend)
         {
             // CPAL ASIO enumerates by loading drivers. Keep the live driver intact.
             return Ok(audio.device_id().map(|id| OutputDevice { id: id.to_owned(), name: audio.device_name.clone() }).into_iter().collect());
@@ -53,19 +53,19 @@ impl Application {
     }
 
     pub fn active_output_backend(&self) -> Option<OutputBackend> {
-        self.audio.as_ref().map(AudioEngine::backend)
+        self.playback.audio.as_ref().map(AudioEngine::backend)
     }
 
     pub fn effective_output_buffer_ms(&self) -> Option<u32> {
-        self.audio.as_ref().and_then(AudioEngine::effective_buffer_ms)
+        self.playback.audio.as_ref().and_then(AudioEngine::effective_buffer_ms)
     }
 
     pub fn clock_snapshot(&self) -> Option<dawsu_audio::ClockSnapshot> {
-        self.audio.as_ref().and_then(AudioEngine::clock_snapshot)
+        self.playback.audio.as_ref().and_then(AudioEngine::clock_snapshot)
     }
 
     pub fn set_output_settings(&mut self, backend: OutputBackend, device_id: Option<String>, buffer_ms: Option<u32>) -> Result<(), String> {
-        let mut preferences = self.preferences.clone();
+        let mut preferences = self.shell.preferences.clone();
         preferences.audio_backend = backend;
         preferences.audio_device_id = device_id;
         preferences.audio_buffer_ms = buffer_ms;
@@ -76,14 +76,14 @@ impl Application {
     }
 
     pub(crate) fn configure_audio_output(&mut self, mut preferences: Preferences) -> Result<(), String> {
-        if self.busy || self.is_playing() {
+        if self.jobs.busy || self.is_playing() {
             return Err("Stop playback and finish the current job before changing audio output.".into());
         }
         if preferences.audio_backend == OutputBackend::Asio && preferences.audio_device_id.as_deref().map(str::trim).is_none_or(str::is_empty) {
             return Err("Choose an ASIO driver first.".into());
         }
         if preferences.audio_backend == OutputBackend::Asio && self.active_output_backend() == Some(OutputBackend::Asio) {
-            if preferences.audio_device_id == self.preferences.audio_device_id && preferences.audio_buffer_ms == self.preferences.audio_buffer_ms {
+            if preferences.audio_device_id == self.shell.preferences.audio_device_id && preferences.audio_buffer_ms == self.shell.preferences.audio_buffer_ms {
                 return Ok(());
             }
             return Err("Select WASAPI before changing the ASIO device or buffer.".into());
@@ -93,14 +93,14 @@ impl Application {
         if preferences.audio_backend == OutputBackend::System && preferences.audio_device_id.is_some() {
             preferences.device = Some(audio.device_name.clone());
         }
-        self.audio = None;
-        self.audio = Some(audio);
-        if let Some(engine) = &self.audio {
-            engine.set_spectrum_tap_enabled(self.spectrum_enabled);
+        self.playback.audio = None;
+        self.playback.audio = Some(audio);
+        if let Some(engine) = &self.playback.audio {
+            engine.set_spectrum_tap_enabled(self.playback.spectrum_enabled);
         }
         self.reattach_keysound_vst_rack_for_new_audio();
-        self.preferences = preferences;
-        self.error = None;
+        self.shell.preferences = preferences;
+        self.shell.error = None;
         self.sync_audio();
         self.push_mixer_fx_graph();
         self.set_playback_position(cursor);
@@ -112,15 +112,15 @@ impl Application {
     }
 
     pub(crate) fn spawn_song_decode(&mut self, song_path: PathBuf) {
-        self.song_cancel.store(true, Ordering::Relaxed);
+        self.jobs.song_cancel.store(true, Ordering::Relaxed);
         let cancel = Arc::new(AtomicBool::new(false));
-        self.song_cancel = cancel.clone();
+        self.jobs.song_cancel = cancel.clone();
         let (send, receive) = mpsc::channel();
-        self.song_job = Some(receive);
-        self.song_loading = true;
-        let generation = self.song_generation;
+        self.jobs.song_job = Some(receive);
+        self.jobs.song_loading = true;
+        let generation = self.jobs.song_generation;
         #[cfg(test)]
-        let hold = self.song_decode_hold.clone();
+        let hold = self.jobs.song_decode_hold.clone();
         std::thread::spawn(move || {
             #[cfg(test)]
             if let Some(hold) = hold {
@@ -153,168 +153,169 @@ impl Application {
         let JobResult::SongReady { generation, song, waveform, levels, warning } = result else {
             return;
         };
-        if generation != self.song_generation || self.document.is_none() {
+        if generation != self.jobs.song_generation || self.doc_session.document.is_none() {
             return;
         }
-        self.song = song;
-        self.waveform = waveform;
-        self.song_wave_levels = levels;
-        self.song_loading = false;
-        self.waveform_revision += 1;
+        self.playback.song = song;
+        self.playback.waveform = waveform;
+        self.playback.song_wave_levels = levels;
+        self.jobs.song_loading = false;
+        self.playback.waveform_revision += 1;
         if let Some(w) = warning {
-            self.warnings.push(w);
+            self.shell.warnings.push(w);
         }
-        if let Some((loaded, (saved_left, saved_right, saved_cycle))) = self.pending_locators.take()
-            && loaded == (self.locator_left, self.locator_right)
+        if let Some((loaded, (saved_left, saved_right, saved_cycle))) = self.editor_view.pending_locators.take()
+            && loaded == (self.editor_view.locator_left, self.editor_view.locator_right)
         {
             let duration = self.duration_ms();
-            self.locator_left = saved_left.clamp(0.0, duration);
-            self.locator_right = saved_right.unwrap_or(duration).clamp(0.0, duration);
+            self.editor_view.locator_left = saved_left.clamp(0.0, duration);
+            self.editor_view.locator_right = saved_right.unwrap_or(duration).clamp(0.0, duration);
             // R before L is a skip range, so only equal locators turn the cycle off.
-            self.cycle = saved_cycle && self.locator_left != self.locator_right;
+            self.editor_view.cycle = saved_cycle && self.editor_view.locator_left != self.editor_view.locator_right;
             self.cycle_changed();
         }
         self.sync_audio();
-        if std::mem::take(&mut self.pending_play_on_song) {
-            let start = self.playback_start;
+        if std::mem::take(&mut self.jobs.pending_play_on_song) {
+            let start = self.playback.playback_start;
             self.set_playback_position(start);
-            self.return_position = self.playback_start;
-            if let Some(sim) = &mut self.simulated_playing {
+            self.playback.return_position = self.playback.playback_start;
+            if let Some(sim) = &mut self.playback.simulated_playing {
                 *sim = true;
             }
-            if let Some(a) = &self.audio {
+            if let Some(a) = &self.playback.audio {
                 a.play(true);
             }
             #[cfg(test)]
             {
-                self.started_play_count += 1;
+                self.playback.started_play_count += 1;
             }
-            if self.status == "Loading song…" {
-                self.status = "Difficulty loaded".into();
+            if self.shell.status == "Loading song…" {
+                self.shell.status = "Difficulty loaded".into();
             }
-        } else if self.status == "Loading song…" {
-            self.status = "Difficulty loaded".into();
+        } else if self.shell.status == "Loading song…" {
+            self.shell.status = "Difficulty loaded".into();
         }
         self.bump_view_revision();
     }
 
     pub fn active_song_clip(&self) -> Option<Arc<AudioClip>> {
-        if self.monitor_stem && self.drum_stem.is_some() { self.drum_stem.clone() } else { self.song.clone() }
+        if self.playback.monitor_stem && self.playback.drum_stem.is_some() { self.playback.drum_stem.clone() } else { self.playback.song.clone() }
     }
 
     pub fn active_waveform(&self) -> &[WaveBin] {
-        if self.monitor_stem
-            && let Some(wf) = self.drum_stem_waveform.as_deref()
+        if self.playback.monitor_stem
+            && let Some(wf) = self.playback.drum_stem_waveform.as_deref()
         {
             return wf;
         }
-        &self.waveform
+        &self.playback.waveform
     }
 
     /// The min/max/RMS columns of `active_waveform` (the song, or the drum stem while it plays),
     /// or none while they are not built.
     pub fn active_wave_levels(&self) -> Option<&WaveLevels> {
-        if self.monitor_stem && self.drum_stem_waveform.is_some() {
-            return self.drum_stem_wave_levels.as_deref();
+        if self.playback.monitor_stem && self.playback.drum_stem_waveform.is_some() {
+            return self.playback.drum_stem_wave_levels.as_deref();
         }
-        self.song_wave_levels.as_deref().filter(|_| !self.waveform.is_empty())
+        self.playback.song_wave_levels.as_deref().filter(|_| !self.playback.waveform.is_empty())
     }
 
     pub fn has_drum_stem(&self) -> bool {
-        self.drum_stem.is_some()
+        self.playback.drum_stem.is_some()
     }
 
     pub fn is_monitoring_stem(&self) -> bool {
-        self.monitor_stem && self.drum_stem.is_some()
+        self.playback.monitor_stem && self.playback.drum_stem.is_some()
     }
 
     pub fn drum_stem_path(&self) -> Option<&Path> {
-        self.drum_stem_path.as_deref()
+        self.playback.drum_stem_path.as_deref()
     }
 
     pub fn drum_stem_name(&self) -> Option<String> {
-        if self.drum_stem.is_none() && !self.drum_stem_loading {
+        if self.playback.drum_stem.is_none() && !self.playback.drum_stem_loading {
             return None;
         }
-        self.drum_stem_path.as_deref().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned())
+        self.playback.drum_stem_path.as_deref().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned())
     }
 
     pub fn load_drum_stem(&mut self, path: PathBuf) {
-        if self.document.is_none() {
+        if self.doc_session.document.is_none() {
             return;
         }
-        let was_monitoring = self.monitor_stem;
-        self.drum_stem_path = Some(path.clone());
-        self.drum_stem = None;
-        self.drum_stem_waveform = None;
-        self.drum_stem_wave_levels = None;
-        self.monitor_stem = false;
+        let was_monitoring = self.playback.monitor_stem;
+        self.playback.drum_stem_path = Some(path.clone());
+        self.playback.drum_stem = None;
+        self.playback.drum_stem_waveform = None;
+        self.playback.drum_stem_wave_levels = None;
+        self.playback.monitor_stem = false;
         if was_monitoring {
-            self.waveform_revision += 1;
+            self.playback.waveform_revision += 1;
             self.sync_audio();
         }
-        self.status = "Loading drum stem…".into();
+        self.shell.status = "Loading drum stem…".into();
         self.spawn_drum_stem_decode(path, true);
         let _ = self.save_session();
         self.bump_view_revision();
     }
 
     pub fn clear_drum_stem(&mut self) {
-        self.drum_stem_cancel.store(true, Ordering::Relaxed);
-        self.drum_stem_job = None;
-        self.drum_stem_loading = false;
-        self.drum_stem_auto_monitor = false;
-        self.drum_stem_generation += 1;
-        let had_stem = self.drum_stem_path.is_some() || self.drum_stem.is_some();
-        let was_monitoring = self.monitor_stem;
-        self.drum_stem_path = None;
-        self.drum_stem = None;
-        self.drum_stem_waveform = None;
-        self.drum_stem_wave_levels = None;
-        self.monitor_stem = false;
+        self.playback.drum_stem_cancel.store(true, Ordering::Relaxed);
+        self.playback.drum_stem_job = None;
+        self.playback.drum_stem_loading = false;
+        self.playback.drum_stem_auto_monitor = false;
+        self.playback.drum_stem_generation += 1;
+        let had_stem = self.playback.drum_stem_path.is_some() || self.playback.drum_stem.is_some();
+        let was_monitoring = self.playback.monitor_stem;
+        self.playback.drum_stem_path = None;
+        self.playback.drum_stem = None;
+        self.playback.drum_stem_waveform = None;
+        self.playback.drum_stem_wave_levels = None;
+        self.playback.monitor_stem = false;
         if was_monitoring {
-            self.waveform_revision += 1;
+            self.playback.waveform_revision += 1;
             self.sync_audio();
         }
         if had_stem {
-            self.status = "Drum stem cleared".into();
+            self.shell.status = "Drum stem cleared".into();
             let _ = self.save_session();
         }
         self.bump_view_revision();
     }
 
     pub fn toggle_monitor_stem(&mut self) -> bool {
-        if self.document.is_none() {
+        if self.doc_session.document.is_none() {
             return false;
         }
-        if self.drum_stem.is_none() {
-            self.status = if self.drum_stem_loading { "Loading drum stem…".into() } else { "No drum stem attached — click + Stem to load one".into() };
+        if self.playback.drum_stem.is_none() {
+            self.shell.status =
+                if self.playback.drum_stem_loading { "Loading drum stem…".into() } else { "No drum stem attached — click + Stem to load one".into() };
             self.bump_view_revision();
             return false;
         }
-        self.monitor_stem = !self.monitor_stem;
-        self.waveform_revision += 1;
+        self.playback.monitor_stem = !self.playback.monitor_stem;
+        self.playback.waveform_revision += 1;
         self.sync_audio();
-        self.status = if self.monitor_stem {
+        self.shell.status = if self.playback.monitor_stem {
             let name = self.drum_stem_name().unwrap_or_else(|| "stem".into());
             format!("Monitoring drum stem ({name})")
         } else {
             "Monitoring song".into()
         };
         self.bump_view_revision();
-        self.monitor_stem
+        self.playback.monitor_stem
     }
 
     pub(crate) fn spawn_drum_stem_decode(&mut self, path: PathBuf, auto_monitor: bool) {
-        self.drum_stem_cancel.store(true, Ordering::Relaxed);
+        self.playback.drum_stem_cancel.store(true, Ordering::Relaxed);
         let cancel = Arc::new(AtomicBool::new(false));
-        self.drum_stem_cancel = cancel.clone();
+        self.playback.drum_stem_cancel = cancel.clone();
         let (send, receive) = mpsc::channel();
-        self.drum_stem_job = Some(receive);
-        self.drum_stem_loading = true;
-        self.drum_stem_auto_monitor = auto_monitor;
-        self.drum_stem_generation += 1;
-        let generation = self.drum_stem_generation;
+        self.playback.drum_stem_job = Some(receive);
+        self.playback.drum_stem_loading = true;
+        self.playback.drum_stem_auto_monitor = auto_monitor;
+        self.playback.drum_stem_generation += 1;
+        let generation = self.playback.drum_stem_generation;
         std::thread::spawn(move || {
             if cancel.load(Ordering::Relaxed) {
                 let _ = send.send(JobResult::DrumStemReady { generation, path, clip: None, waveform: Vec::new(), levels: None, warning: None });
@@ -338,39 +339,37 @@ impl Application {
     }
 
     pub(crate) fn apply_drum_stem_job_result(&mut self, result: JobResult) {
-        let JobResult::DrumStemReady { generation, path, clip, waveform, levels, warning } = result else {
-            return;
-        };
-        if generation != self.drum_stem_generation || self.document.is_none() {
+        let JobResult::DrumStemReady { generation, path, clip, waveform, levels, warning } = result else { return };
+        if generation != self.playback.drum_stem_generation || self.doc_session.document.is_none() {
             return;
         }
-        self.drum_stem_loading = false;
-        let auto_monitor = std::mem::take(&mut self.drum_stem_auto_monitor);
+        self.playback.drum_stem_loading = false;
+        let auto_monitor = std::mem::take(&mut self.playback.drum_stem_auto_monitor);
         if let Some(clip) = clip {
-            self.drum_stem_path = Some(path);
-            self.drum_stem = Some(clip);
-            self.drum_stem_waveform = Some(Arc::new(waveform));
-            self.drum_stem_wave_levels = levels;
+            self.playback.drum_stem_path = Some(path);
+            self.playback.drum_stem = Some(clip);
+            self.playback.drum_stem_waveform = Some(Arc::new(waveform));
+            self.playback.drum_stem_wave_levels = levels;
             if auto_monitor {
-                self.monitor_stem = true;
-                self.waveform_revision += 1;
+                self.playback.monitor_stem = true;
+                self.playback.waveform_revision += 1;
                 self.sync_audio();
                 // Set once the WAV has decoded, so nothing reports "ready" before it is.
-                self.status = "Drum stem ready. Press T to flip between Song and Drums.".into();
-            } else if self.status == "Loading drum stem…" {
-                self.status = "Drum stem ready (press T to toggle)".into();
+                self.shell.status = "Drum stem ready. Press T to flip between Song and Drums.".into();
+            } else if self.shell.status == "Loading drum stem…" {
+                self.shell.status = "Drum stem ready (press T to toggle)".into();
             }
         } else {
-            self.drum_stem_path = None;
-            self.drum_stem = None;
-            self.drum_stem_waveform = None;
-            self.drum_stem_wave_levels = None;
-            self.monitor_stem = false;
+            self.playback.drum_stem_path = None;
+            self.playback.drum_stem = None;
+            self.playback.drum_stem_waveform = None;
+            self.playback.drum_stem_wave_levels = None;
+            self.playback.monitor_stem = false;
             if let Some(w) = warning {
-                self.warnings.push(w);
+                self.shell.warnings.push(w);
             }
-            if self.status == "Loading drum stem…" {
-                self.status = "Drum stem unavailable".into();
+            if self.shell.status == "Loading drum stem…" {
+                self.shell.status = "Drum stem unavailable".into();
             }
         }
         self.bump_view_revision();
@@ -380,15 +379,15 @@ impl Application {
         self.play_pause_from(None);
     }
     pub fn play_pause_from(&mut self, start: Option<f64>) {
-        if self.document.is_none() {
+        if self.doc_session.document.is_none() {
             return;
         }
         if self.transport_playing() {
             self.stop_transport();
             return;
         }
-        if self.live_sync.is_transport_synced(&self.preferences)
-            && (self.preferences.live_sync_audio_routing == dawsu_live_sync::SyncAudioRouting::VisualOnly
+        if self.plugins.live_sync.is_transport_synced(&self.shell.preferences)
+            && (self.shell.preferences.live_sync_audio_routing == dawsu_live_sync::SyncAudioRouting::VisualOnly
                 || self.controls_leader_playback() && (start.is_some() || self.waiting_for_leader_position()))
         {
             if let Some(ms) = start {
@@ -402,92 +401,93 @@ impl Application {
     }
 
     fn start_local_playback(&mut self, start: Option<f64>) {
-        if self.song_loading && self.pending_play_on_song && start.is_none() {
-            self.pending_play_on_song = false;
-            self.status = "Loading song…".into();
+        if self.jobs.song_loading && self.jobs.pending_play_on_song && start.is_none() {
+            self.jobs.pending_play_on_song = false;
+            self.shell.status = "Loading song…".into();
             self.bump_view_revision();
             return;
         }
         if let Some(start) = start {
             self.seek(start);
         } else {
-            self.playback_start = self.position_ms();
+            self.playback.playback_start = self.position_ms();
         }
-        self.return_position = self.playback_start;
-        if self.song_loading {
-            self.pending_play_on_song = true;
-            self.status = "Loading song…".into();
+        self.playback.return_position = self.playback.playback_start;
+        if self.jobs.song_loading {
+            self.jobs.pending_play_on_song = true;
+            self.shell.status = "Loading song…".into();
             self.bump_view_revision();
             return;
         }
-        if let Some(sim) = &mut self.simulated_playing {
+        if let Some(sim) = &mut self.playback.simulated_playing {
             *sim = true;
         }
-        if let Some(a) = &self.audio {
+        if let Some(a) = &self.playback.audio {
             a.play(true);
         }
         #[cfg(test)]
         {
-            self.started_play_count += 1;
+            self.playback.started_play_count += 1;
         }
     }
     /// Plays from `start` whether or not it is already playing (play_pause_from toggles).
     pub fn play_from(&mut self, start: f64) {
-        if self.document.is_some() {
+        if self.doc_session.document.is_some() {
             self.start_local_playback(Some(start));
         }
     }
 
     pub fn stop(&mut self) {
-        self.pending_play_on_song = false;
+        self.jobs.pending_play_on_song = false;
         let mut returned = false;
-        if let Some(sim) = &mut self.simulated_playing {
+        if let Some(sim) = &mut self.playback.simulated_playing {
             *sim = false;
-            if self.preferences.return_on_stop {
-                self.playback_start = self.return_position;
+            if self.shell.preferences.return_on_stop {
+                self.playback.playback_start = self.playback.return_position;
                 returned = true;
             }
         }
-        if let Some(a) = &self.audio {
+        if let Some(a) = &self.playback.audio {
             a.play(false);
-            if self.preferences.return_on_stop {
-                self.playback_start = self.return_position;
-                a.seek(self.return_position);
+            if self.shell.preferences.return_on_stop {
+                self.playback.playback_start = self.playback.return_position;
+                a.seek(self.playback.return_position);
                 returned = true;
             }
         }
         if returned {
-            self.playhead_seek_revision = self.playhead_seek_revision.wrapping_add(1);
+            self.playback.playhead_seek_revision = self.playback.playhead_seek_revision.wrapping_add(1);
         }
     }
     pub fn seek(&mut self, ms: f64) {
         self.set_playback_position(ms);
-        self.playhead_seek_revision = self.playhead_seek_revision.wrapping_add(1);
-        if self.live_sync.is_transport_synced(&self.preferences) {
+        self.playback.playhead_seek_revision = self.playback.playhead_seek_revision.wrapping_add(1);
+        if self.plugins.live_sync.is_transport_synced(&self.shell.preferences) {
             self.capture_pending_user_seek(dawsu_audio::monotonic_now_ns());
         }
     }
     pub(crate) fn playback_song_gain(&self) -> f32 {
-        if crate::keysound_ops::song_muted_by_solo(self) || self.live_sync_mutes_song() { 0.0 } else { self.preferences.effective_song_gain() }
+        if crate::keysound_ops::song_muted_by_solo(self) || self.live_sync_mutes_song() { 0.0 } else { self.shell.preferences.effective_song_gain() }
     }
 
     pub fn playback_hitsound_gain(&self) -> f32 {
-        if crate::keysound_ops::hitsound_bus_muted_by_solo(self) || self.live_sync_mutes_hitsounds() { 0.0 } else { self.preferences.effective_hitsound_gain() }
+        let muted = crate::keysound_ops::hitsound_bus_muted_by_solo(self) || self.live_sync_mutes_hitsounds();
+        if muted { 0.0 } else { self.shell.preferences.effective_hitsound_gain() }
     }
 
     pub fn gains_changed(&mut self) {
-        self.preferences.master_gain = self.preferences.master_gain.clamp(0.2, 1.0);
-        self.preferences.hitsound_gain = self.preferences.hitsound_gain.clamp(0.0, 2.0);
-        if let Some(a) = &self.audio {
-            a.gains(self.playback_song_gain(), self.preferences.master_gain);
+        self.shell.preferences.master_gain = self.shell.preferences.master_gain.clamp(0.2, 1.0);
+        self.shell.preferences.hitsound_gain = self.shell.preferences.hitsound_gain.clamp(0.0, 2.0);
+        if let Some(a) = &self.playback.audio {
+            a.gains(self.playback_song_gain(), self.shell.preferences.master_gain);
             a.hitsound_gain(self.playback_hitsound_gain());
         }
         self.bump_view_revision();
     }
     pub fn cycle_changed(&mut self) {
         self.sync_live_sync_audio_cycle();
-        if let Some(a) = &self.audio {
-            a.offset(self.song_offset);
+        if let Some(a) = &self.playback.audio {
+            a.offset(self.editor_view.song_offset);
         }
         self.bump_view_revision();
     }
@@ -496,31 +496,31 @@ impl Application {
     }
     pub(crate) fn clip_for_lane(&self, lane: &SampleIdentity) -> Option<&Arc<AudioClip>> {
         let model = self.document()?.composer.hitsounds().lane(lane)?;
-        self.samples.get(&model.plays_as())
+        self.playback.samples.get(&model.plays_as())
     }
     pub fn audition(&self, lane: &SampleIdentity) {
         self.audition_lane(lane, 1.0);
     }
     pub(crate) fn audition_lane(&self, lane: &SampleIdentity, gain: f32) {
-        if let Some(vst) = &self.drum_vst
+        if let Some(vst) = &self.plugins.drum_vst
             && let Some(note) = vst.routed_note_for(lane)
         {
-            let audible = !self.muted.contains(lane) && (self.solo.is_empty() || self.solo.contains(lane));
+            let audible = !self.playback.muted.contains(lane) && (self.playback.solo.is_empty() || self.playback.solo.contains(lane));
             if audible {
                 vst.preview(note, drum_vst::gain_to_midi_velocity(gain * self.lane_gain(lane)));
             }
             return;
         }
-        if let (Some(a), Some(clip)) = (&self.audio, self.listen_clip_for_lane(lane)) {
+        if let (Some(a), Some(clip)) = (&self.playback.audio, self.listen_clip_for_lane(lane)) {
             a.audition(clip.clone(), gain * self.lane_gain(lane));
         }
     }
     pub fn audition_sample_file(&mut self, source: &Path) -> Result<(), String> {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current operation before previewing a sample.".into());
         }
         let clip = self.sample_file_clip(source)?;
-        if let Some(audio) = &self.audio {
+        if let Some(audio) = &self.playback.audio {
             audio.audition(clip, 1.0);
         }
         Ok(())
@@ -533,32 +533,32 @@ impl Application {
     /// A sample file's audio, decoded again only when the file changed on disk since the last call.
     pub(crate) fn sample_file_clip(&mut self, source: &Path) -> Result<Arc<AudioClip>, String> {
         let stamp = sample_watch::file_stamp(source).ok_or_else(|| format!("Reading {}", source.display()))?;
-        if let Some((path, kept, clip)) = &self.sample_file
+        if let Some((path, kept, clip)) = &self.playback.sample_file
             && path == source
             && *kept == stamp
         {
             return Ok(clip.clone());
         }
         let clip = dawsu_audio::decode(source)?;
-        self.sample_file = Some((source.to_path_buf(), stamp, clip.clone()));
+        self.playback.sample_file = Some((source.to_path_buf(), stamp, clip.clone()));
         Ok(clip)
     }
     pub fn is_muted(&self, lane: &SampleIdentity) -> bool {
-        self.muted.contains(lane)
+        self.playback.muted.contains(lane)
     }
     pub fn is_solo(&self, lane: &SampleIdentity) -> bool {
-        self.solo.contains(lane)
+        self.playback.solo.contains(lane)
     }
     pub fn mute(&mut self, lane: SampleIdentity) {
-        toggle(&mut self.muted, lane);
+        toggle(&mut self.playback.muted, lane);
         self.sync_audio();
         self.bump_view_revision();
     }
     pub fn set_lane_muted(&mut self, lane: &SampleIdentity, muted: bool) {
-        match (muted, self.muted.iter().position(|id| id == lane)) {
-            (true, None) => self.muted.push(lane.clone()),
+        match (muted, self.playback.muted.iter().position(|id| id == lane)) {
+            (true, None) => self.playback.muted.push(lane.clone()),
             (false, Some(pos)) => {
-                self.muted.remove(pos);
+                self.playback.muted.remove(pos);
             }
             _ => return,
         }
@@ -566,60 +566,60 @@ impl Application {
         self.bump_view_revision();
     }
     pub fn solo(&mut self, lane: SampleIdentity) {
-        toggle(&mut self.solo, lane);
+        toggle(&mut self.playback.solo, lane);
         self.sync_audio();
         self.bump_view_revision();
     }
     pub fn song_solo(&self) -> bool {
-        self.song_solo
+        self.playback.song_solo
     }
 
     pub fn set_song_solo(&mut self, on: bool) {
-        if self.document.is_some() && self.song_solo != on {
-            self.song_solo = on;
+        if self.doc_session.document.is_some() && self.playback.song_solo != on {
+            self.playback.song_solo = on;
             self.sync_audio();
             self.bump_view_revision();
         }
     }
 
     pub fn hitsounds_solo(&self) -> bool {
-        self.hitsounds_solo
+        self.playback.hitsounds_solo
     }
 
     pub fn audio_peaks(&self) -> (f32, f32, f32) {
-        self.audio.as_ref().map_or((0.0, 0.0, 0.0), |a| a.peaks())
+        self.playback.audio.as_ref().map_or((0.0, 0.0, 0.0), |a| a.peaks())
     }
 
     pub fn audio_telemetry(&self) -> Option<AudioTelemetryHandle> {
-        self.audio.as_ref().map(AudioEngine::telemetry_handle)
+        self.playback.audio.as_ref().map(AudioEngine::telemetry_handle)
     }
 
     pub fn spectrum_tap(&self) -> Option<Arc<dawsu_audio::SpectrumTap>> {
-        self.audio.as_ref().map(AudioEngine::spectrum_tap)
+        self.playback.audio.as_ref().map(AudioEngine::spectrum_tap)
     }
 
     pub fn spectrum_enabled(&self) -> bool {
-        self.spectrum_enabled
+        self.playback.spectrum_enabled
     }
 
     pub fn set_spectrum_tap_enabled(&mut self, enabled: bool) {
-        self.spectrum_enabled = enabled;
-        if let Some(engine) = &self.audio {
+        self.playback.spectrum_enabled = enabled;
+        if let Some(engine) = &self.playback.audio {
             engine.set_spectrum_tap_enabled(enabled);
         }
         self.bump_view_revision();
     }
 
     pub fn set_hitsounds_solo(&mut self, on: bool) {
-        if self.document.is_some() && self.hitsounds_solo != on {
-            self.hitsounds_solo = on;
+        if self.doc_session.document.is_some() && self.playback.hitsounds_solo != on {
+            self.playback.hitsounds_solo = on;
             self.sync_audio();
             self.bump_view_revision();
         }
     }
 
     pub fn lane_gain(&self, lane: &SampleIdentity) -> f32 {
-        self.lane_gains.get(lane).copied().unwrap_or(1.0)
+        self.playback.lane_gains.get(lane).copied().unwrap_or(1.0)
     }
 
     pub fn set_lane_gain(&mut self, lane: SampleIdentity, gain: f32) {
@@ -628,40 +628,40 @@ impl Application {
         }
         let clamped = gain.clamp(0.0, 2.0);
         if (clamped - 1.0).abs() < 1e-4 {
-            self.lane_gains.remove(&lane);
+            self.playback.lane_gains.remove(&lane);
         } else {
-            self.lane_gains.insert(lane, clamped);
+            self.playback.lane_gains.insert(lane, clamped);
         }
         self.sync_audio();
         self.bump_view_revision();
     }
 
     pub fn set_speed(&mut self, speed: f64) {
-        if self.busy || self.document.is_none() {
+        if self.jobs.busy || self.doc_session.document.is_none() {
             return;
         }
         if !speed.is_finite() || !(0.25..=1.5).contains(&speed) {
-            self.error = Some("Playback speed must be between 25% and 150%".into());
+            self.shell.error = Some("Playback speed must be between 25% and 150%".into());
             self.bump_view_revision();
             return;
         }
         let speed = if (speed - 1.0).abs() < 0.001 { 1.0 } else { speed };
-        self.playback_speed = speed;
+        self.playback.playback_speed = speed;
         self.sync_audio();
-        self.status = format!("Playback speed: {:.0}%", speed * 100.0);
+        self.shell.status = format!("Playback speed: {:.0}%", speed * 100.0);
         self.bump_view_revision();
     }
 
     pub fn set_keep_pitch(&mut self, enabled: bool) {
-        if self.preferences.keep_pitch == enabled {
+        if self.shell.preferences.keep_pitch == enabled {
             return;
         }
-        self.preferences.keep_pitch = enabled;
-        if let Some(a) = &self.audio {
+        self.shell.preferences.keep_pitch = enabled;
+        if let Some(a) = &self.playback.audio {
             a.keep_pitch(enabled);
         }
         self.save_preferences();
-        self.status = if enabled { "Keep pitch during speed changes: On".into() } else { "Keep pitch during speed changes: Off".into() };
+        self.shell.status = if enabled { "Keep pitch during speed changes: On".into() } else { "Keep pitch during speed changes: Off".into() };
         self.bump_view_revision();
     }
 
@@ -674,18 +674,18 @@ impl Application {
         cue_schedule::build_cues(self, composer.hitsounds(), &composer.listen_muted, |id| self.playback_clip(composer.hitsounds(), id))
     }
     pub(crate) fn sync_audio(&mut self) {
-        if let Some(d) = &self.document {
-            self.cached_version = d.composer.history.version();
-            self.cached_listen_version = d.composer.listen_version;
+        if let Some(d) = &self.doc_session.document {
+            self.playback.cached_version = d.composer.history.version();
+            self.playback.cached_listen_version = d.composer.listen_version;
             let (cues, midi_cues) = self.playback_cues(d);
-            if let Some(vst) = &self.drum_vst {
+            if let Some(vst) = &self.plugins.drum_vst {
                 vst.set_schedule(midi_cues);
             }
             self.sync_keysound_vst_schedules();
-            if let Some(a) = &self.audio {
-                a.keep_pitch(self.preferences.keep_pitch);
-                a.load_at_speed(self.active_song_clip(), cues, self.playback_speed);
-                a.gains(self.playback_song_gain(), self.preferences.master_gain);
+            if let Some(a) = &self.playback.audio {
+                a.keep_pitch(self.shell.preferences.keep_pitch);
+                a.load_at_speed(self.active_song_clip(), cues, self.playback.playback_speed);
+                a.gains(self.playback_song_gain(), self.shell.preferences.master_gain);
                 a.hitsound_gain(self.playback_hitsound_gain());
             }
         }
@@ -734,11 +734,11 @@ mod tests {
 
     /// Clears the live schedule, runs `sync_audio` and reads back what it scheduled.
     fn resync_and_read_back(app: &mut Application) -> Vec<drum_vst::DrumMidiCue> {
-        let vst = app.drum_vst.as_ref().unwrap();
+        let vst = app.plugins.drum_vst.as_ref().unwrap();
         vst.set_schedule(Vec::new());
         assert!(vst.scheduled_cues().is_empty());
         app.sync_audio();
-        app.drum_vst.as_ref().unwrap().scheduled_cues()
+        app.plugins.drum_vst.as_ref().unwrap().scheduled_cues()
     }
 
     #[test]
@@ -753,12 +753,12 @@ mod tests {
 
         let mut app = Application::headless();
         app.request_open(open.clone());
-        poll_until(&mut app, "the open job", |a| !a.busy);
-        assert!(app.error.is_none(), "{:?}", app.error);
+        poll_until(&mut app, "the open job", |a| !a.jobs.busy);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         let (mut handle, _source) =
             drum_vst::DrumVstLiveHandle::new("vst-test".into(), "Test Drum Kit".into(), "test-kit.vst3".into(), None, true, Box::new(SilentDrumProcessor));
         handle.set_routed_notes(HashMap::from([(lane(Hitsound::Normal), 36), (lane(Hitsound::Clap), 38)]));
-        app.drum_vst = Some(handle);
+        app.plugins.drum_vst = Some(handle);
         let at = |cues: &[drum_vst::DrumMidiCue]| cues.iter().map(|c| (c.at_ms, c.note)).collect::<Vec<_>>();
 
         // The open difficulty is the playback target.
@@ -771,7 +771,7 @@ mod tests {
         poll_until(&mut app, "the overview rows", |a| !a.mapset_overview_in_flight() && a.mapset_overview().rows.len() == 2);
         let hard_row = app.mapset_overview().rows.iter().find(|r| r.version == "Hard").unwrap().path.clone();
         app.set_overview_solo(Some(hard_row.clone())).unwrap();
-        poll_until(&mut app, "the listen job", |a| !a.async_jobs.mapset_overview.playback.job_running());
+        poll_until(&mut app, "the listen job", |a| !a.jobs.async_jobs.mapset_overview.playback.job_running());
         assert_eq!(app.playback_target(), PlaybackTarget::Soloed(hard_row));
         let scheduled = resync_and_read_back(&mut app);
         assert_eq!(scheduled, sorted(app.playback_cues(app.document().unwrap()).1));

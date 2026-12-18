@@ -6,14 +6,14 @@ use dawsu_hitsounding::volume_envelope::VolumeEnvelope;
 
 impl Application {
     pub fn shared_base_enabled(&self) -> bool {
-        self.base_layer.track.is_some()
+        self.doc_session.base_layer.track.is_some()
     }
 
     pub fn shared_base_status(&self) -> SharedBaseStatus {
-        let Some(document) = self.document.as_ref() else {
+        let Some(document) = self.doc_session.document.as_ref() else {
             return SharedBaseStatus::default();
         };
-        build_status(document, self.base_layer.cache.cached_layer.as_ref())
+        build_status(document, self.doc_session.base_layer.cache.cached_layer.as_ref())
     }
 
     pub fn shared_base_set_enabled(&mut self, enabled: bool) -> Result<SharedBaseStatus, String> {
@@ -27,7 +27,7 @@ impl Application {
         self.sync_shared_base_track_from_cache();
         self.recompute_scan_cache();
         self.bump_view_revision();
-        let document = self.document.as_ref().ok_or("Open a difficulty first.")?;
+        let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
         Ok(build_status(document, Some(&layer)))
     }
 
@@ -36,7 +36,7 @@ impl Application {
             return Err("Wait for the current job to finish first.".into());
         }
         let (moments, label, key) = {
-            let document = self.document.as_ref().ok_or("Open a difficulty first.")?;
+            let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
             (capture_moments(document.composer.hitsounds()), diff_label(document), diff_key(document))
         };
         let (mapset_root, path, existing) = self.load_base_for_write()?;
@@ -49,9 +49,9 @@ impl Application {
         self.save_base_and_update_cache(mapset_root, path, layer.clone())?;
         self.sync_shared_base_track_from_cache();
         self.recompute_scan_cache();
-        let document = self.document.as_ref().ok_or("Open a difficulty first.")?;
+        let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
         let status = build_status(document, Some(&layer));
-        self.status =
+        self.shell.status =
             format!("Captured {} Shared Base {} from {}.", status.base_moment_count, if status.base_moment_count == 1 { "moment" } else { "moments" }, label,);
         self.bump_view_revision();
         Ok(status)
@@ -62,7 +62,7 @@ impl Application {
             return Err("Wait for the current job to finish first.".into());
         }
         let key = {
-            let document = self.document.as_ref().ok_or("Open a difficulty first.")?;
+            let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
             diff_key(document)
         };
         let (mapset_root, path, Some(mut layer)) = self.load_base_for_write()? else {
@@ -74,7 +74,7 @@ impl Application {
         }
         self.sync_shared_base_track_from_cache();
         self.recompute_scan_cache();
-        let document = self.document.as_ref().ok_or("Open a difficulty first.")?;
+        let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
         Ok(build_status(document, Some(&layer)))
     }
 
@@ -84,9 +84,9 @@ impl Application {
         }
         let (mapset_root, path) = self.shared_base_location()?;
         self.delete_base_and_update_cache(mapset_root, path)?;
-        self.base_layer.track = None;
+        self.doc_session.base_layer.track = None;
         self.recompute_scan_cache();
-        self.status = "Cleared Shared Base for this mapset.".into();
+        self.shell.status = "Cleared Shared Base for this mapset.".into();
         self.bump_view_revision();
         Ok(SharedBaseStatus::default())
     }
@@ -94,10 +94,10 @@ impl Application {
     /// Returns the non-destructive per-difficulty Shared Base rules for the open difficulty (or
     /// `diff_file` if specified).
     pub fn shared_base_rules(&self, diff_file: Option<&str>) -> Vec<BaseRule> {
-        let Some(document) = self.document.as_ref() else {
+        let Some(document) = self.doc_session.document.as_ref() else {
             return Vec::new();
         };
-        let Some(layer) = self.base_layer.cache.cached_layer.as_ref() else {
+        let Some(layer) = self.doc_session.base_layer.cache.cached_layer.as_ref() else {
             return Vec::new();
         };
         let key = diff_file.map(str::to_ascii_lowercase).unwrap_or_else(|| diff_key(document).to_ascii_lowercase());
@@ -112,7 +112,7 @@ impl Application {
         }
         check_rule(&rule)?;
         let key = {
-            let document = self.document.as_ref().ok_or("Open a difficulty first.")?;
+            let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
             diff_file.map(str::to_ascii_lowercase).unwrap_or_else(|| diff_key(document).to_ascii_lowercase())
         };
         let (mapset_root, path, existing) = self.load_base_for_write()?;
@@ -125,7 +125,7 @@ impl Application {
         let result = rules.clone();
         self.save_base_and_update_cache(mapset_root, path, layer)?;
         self.recompute_scan_cache();
-        self.status = format!("Added per-difficulty lane rule ({} total).", result.len());
+        self.shell.status = format!("Added per-difficulty lane rule ({} total).", result.len());
         self.bump_view_revision();
         Ok(result)
     }
@@ -136,7 +136,7 @@ impl Application {
             return Err("Wait for the current job to finish first.".into());
         }
         let key = {
-            let document = self.document.as_ref().ok_or("Open a difficulty first.")?;
+            let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
             diff_file.map(str::to_ascii_lowercase).unwrap_or_else(|| diff_key(document).to_ascii_lowercase())
         };
         let (mapset_root, path, Some(mut layer)) = self.load_base_for_write()? else {
@@ -162,10 +162,10 @@ impl Application {
 
     /// Reads the shared or per-difficulty green-line-only master volume envelope.
     pub fn shared_base_volume_envelope(&self, diff_file: Option<&str>) -> VolumeEnvelope {
-        if self.document.is_none() {
+        if self.doc_session.document.is_none() {
             return VolumeEnvelope::default();
         }
-        let Some(layer) = self.base_layer.cache.cached_layer.as_ref() else {
+        let Some(layer) = self.doc_session.base_layer.cache.cached_layer.as_ref() else {
             return VolumeEnvelope::default();
         };
         if let Some(diff) = diff_file {
@@ -210,11 +210,11 @@ impl Application {
     /// Projects the Shared Base (or open difficulty's hits when no base exists yet) live across
     /// every `.osu` difficulty in the mapset from memory (`BaseLayerCache` + `SiblingObjectCache`).
     pub fn shared_base_diff_projections(&self, leniency_ms: f64) -> Vec<DiffProjectionTab> {
-        let Some(document) = self.document.as_ref() else {
+        let Some(document) = self.doc_session.document.as_ref() else {
             return Vec::new();
         };
         let default_layer = SharedBaseLayer::default();
-        let layer = self.base_layer.cache.cached_layer.as_ref().unwrap_or(&default_layer);
-        compute_diff_projections(document, layer, &self.async_jobs.shared_base_scan.sibling_cache, leniency_ms)
+        let layer = self.doc_session.base_layer.cache.cached_layer.as_ref().unwrap_or(&default_layer);
+        compute_diff_projections(document, layer, &self.jobs.async_jobs.shared_base_scan.sibling_cache, leniency_ms)
     }
 }

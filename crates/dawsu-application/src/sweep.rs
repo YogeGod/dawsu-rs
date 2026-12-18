@@ -504,7 +504,7 @@ pub fn run_plan_sweep(snapshot: SweepDryRunSnapshot) -> Result<Vec<UnusedSampleC
 impl Application {
     /// Captures a lightweight snapshot so `run_plan_sweep` can scan files off the editor thread.
     pub fn plan_sweep_snapshot(&self) -> Option<SweepDryRunSnapshot> {
-        let document = self.document.as_ref()?;
+        let document = self.doc_session.document.as_ref()?;
         let ledger = document.pending.ledger()?;
         let root = document.path.parent()?.to_path_buf();
         let hit_files = pending::hit_files(document.composer.hitsounds());
@@ -512,8 +512,8 @@ impl Application {
         Some(SweepDryRunSnapshot {
             root,
             open_path: document.path.clone(),
-            data_root: self.data_root.clone(),
-            project_root: self.project_root.clone(),
+            data_root: self.shell.data_root.clone(),
+            project_root: self.doc_session.project_root.clone(),
             ledger,
             hit_files,
             undo_files,
@@ -527,7 +527,7 @@ impl Application {
     pub(crate) fn start_sweep(&mut self, closing: bool) {
         // Export's clean-up after a write runs first, on the sweep's worker; on its own one
         // when no sweep starts.
-        let export_cleanup = self.export.take_cleanup_work();
+        let export_cleanup = self.save_export.export.take_cleanup_work();
         let Some(request) = self.sweep_request(closing) else {
             if let Some(work) = export_cleanup {
                 self.spawn_export_cleanup(work);
@@ -541,16 +541,16 @@ impl Application {
             }
             let _ = send.send(run(request));
         });
-        self.sweep = Some(receive);
-        self.busy = true;
+        self.jobs.sweep = Some(receive);
+        self.jobs.busy = true;
         self.bump_view_revision();
     }
 
     fn sweep_request(&self, closing: bool) -> Option<Request> {
-        if self.sweep.is_some() {
+        if self.jobs.sweep.is_some() {
             return None;
         }
-        let document = self.document.as_ref()?;
+        let document = self.doc_session.document.as_ref()?;
         document.pending.ledger()?;
         let root = document.path.parent().map(Path::to_path_buf)?;
         let presence = document.presence.clone().filter(|presence| !presence.others_live())?;
@@ -560,16 +560,16 @@ impl Application {
         Some(Request {
             closing,
             root,
-            data_root: self.data_root.clone(),
-            project_root: self.project_root.clone(),
+            data_root: self.shell.data_root.clone(),
+            project_root: self.doc_session.project_root.clone(),
             open: document.path.clone(),
 
             pending: document.pending.clone(),
             hit_files: if closing { BTreeSet::new() } else { hit_files },
             undo_files,
-            can_list: self.project.is_some(),
+            can_list: self.doc_session.project.is_some(),
             presence,
-            opens: self.opens,
+            opens: self.doc_session.opens,
         })
     }
 
@@ -577,16 +577,16 @@ impl Application {
     /// still running then goes on in the background. Returns, when a job finished, the pending
     /// names a record still lists (closing only).
     pub(crate) fn poll_sweep(&mut self, wait: bool) -> Option<Option<BTreeSet<String>>> {
-        let receive = self.sweep.as_ref()?;
+        let receive = self.jobs.sweep.as_ref()?;
         // A job close or open already gave up waiting for is not waited for again.
-        let outcome = if wait && !self.sweep_detached {
-            match receive.recv_timeout(self.sweep_wait) {
+        let outcome = if wait && !self.jobs.sweep_detached {
+            match receive.recv_timeout(self.jobs.sweep_wait) {
                 Ok(outcome) => Some(outcome),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                     // Its document is about to go: the job no longer keeps `busy` set.
-                    self.sweep_detached = true;
-                    self.busy = false;
-                    self.status = with_note(&self.status, STILL_RUNNING);
+                    self.jobs.sweep_detached = true;
+                    self.jobs.busy = false;
+                    self.shell.status = with_note(&self.shell.status, STILL_RUNNING);
                     self.bump_view_revision();
                     return None;
                 }
@@ -603,8 +603,8 @@ impl Application {
             && result.finalized.is_none()
             && !result.closing
         {
-            let served = self.document.as_ref().filter(|d| result.opens == self.opens && d.path.parent() == Some(&result.root));
-            let project = served.and(self.project.as_ref());
+            let served = self.doc_session.document.as_ref().filter(|d| result.opens == self.doc_session.opens && d.path.parent() == Some(&result.root));
+            let project = served.and(self.doc_session.project.as_ref());
             let missing = served
                 .zip(project)
                 .map(|(doc, project)| {
@@ -613,7 +613,7 @@ impl Application {
                 })
                 .unwrap_or_default();
             if !result.to_pending.is_empty() || !missing.is_empty() {
-                let data = self.data_root.clone();
+                let data = self.shell.data_root.clone();
                 let mut outcome = outcome.unwrap();
                 let project = project.cloned();
                 let (send, recv) = std::sync::mpsc::channel();
@@ -621,22 +621,22 @@ impl Application {
                     finalize::finish(&data, &mut outcome, project, missing);
                     let _ = send.send(outcome);
                 });
-                self.sweep = Some(recv);
+                self.jobs.sweep = Some(recv);
                 return if wait { self.poll_sweep(true) } else { None };
             }
         }
-        self.sweep = None;
+        self.jobs.sweep = None;
         // A job close or open stopped waiting for no longer keeps `busy` set; another job may.
-        let detached = std::mem::take(&mut self.sweep_detached);
+        let detached = std::mem::take(&mut self.jobs.sweep_detached);
         if detached {
-            self.status = self.status.replace(STILL_RUNNING.trim_start(), "").trim_end().to_string();
+            self.shell.status = self.shell.status.replace(STILL_RUNNING.trim_start(), "").trim_end().to_string();
         } else {
-            self.busy = false;
+            self.jobs.busy = false;
         }
         self.bump_view_revision();
         let Some(outcome) = outcome else {
             // The next locked sweep recovers interrupted moves.
-            self.error = Some(
+            self.shell.error = Some(
                 "The unused sample cleanup stopped unexpectedly. A file it removed is kept in removed-samples; one it was moving stays in the mapset.".into(),
             );
             self.bump_view_revision();
@@ -650,16 +650,16 @@ impl Application {
         let finalize::Finished { files, project, error } = finalized.unwrap_or_default();
         let same_mapset = |document: &super::Document| document.path.parent() == Some(root.as_path());
         // A failed open keeps the document the job served; a new open or a close does not.
-        let served = opens == self.opens;
-        let Some(document) = self.document.as_mut().filter(|document| served && same_mapset(document)) else {
+        let served = opens == self.doc_session.opens;
+        let Some(document) = self.doc_session.document.as_mut().filter(|document| served && same_mapset(document)) else {
             // The mapset, open again meanwhile, no longer has the files that went to removed-samples.
-            if let Some(document) = self.document.as_mut().filter(|document| same_mapset(document)) {
+            if let Some(document) = self.doc_session.document.as_mut().filter(|document| same_mapset(document)) {
                 for file in &removed {
                     document.files.retain(|name| !name.eq_ignore_ascii_case(&file.name));
                 }
             }
             if let Some(problem) = &problem {
-                self.status = with_note(&self.status, problem);
+                self.shell.status = with_note(&self.shell.status, problem);
             }
             return keep;
         };
@@ -673,15 +673,15 @@ impl Application {
             document.pending.adopt(file);
         }
         if let Some(project) = project {
-            self.project = Some(project);
+            self.doc_session.project = Some(project);
         }
         if let Some(error) = error {
-            self.error = Some(error);
+            self.shell.error = Some(error);
         }
         if let Some(problem) = &problem {
-            self.status = format!("{}. {problem}", self.status.trim_end_matches('.'));
+            self.shell.status = format!("{}. {problem}", self.shell.status.trim_end_matches('.'));
         } else if let Some(removed) = removed_status(left + removed.len()) {
-            self.status = format!("{}. {removed}", self.status.trim_end_matches('.'));
+            self.shell.status = format!("{}. {removed}", self.shell.status.trim_end_matches('.'));
         }
         self.bump_view_revision();
         keep
@@ -719,8 +719,8 @@ mod tests {
     #[test]
     fn a_cleanup_whose_map_closed_still_says_why_nothing_was_removed() {
         let mut app = Application::headless();
-        app.sweep_detached = true;
-        app.status = format!("Closed.{STILL_RUNNING}");
+        app.jobs.sweep_detached = true;
+        app.shell.status = format!("Closed.{STILL_RUNNING}");
         let (send, receive) = std::sync::mpsc::channel();
         send.send(Outcome {
             closing: true,
@@ -734,10 +734,10 @@ mod tests {
             opens: 0,
         })
         .unwrap();
-        app.sweep = Some(receive);
+        app.jobs.sweep = Some(receive);
         app.poll_sweep(false);
-        assert!(app.status.contains("x.json could not be read"), "{}", app.status);
-        assert!(!app.status.contains("still finishing"), "{}", app.status);
+        assert!(app.shell.status.contains("x.json could not be read"), "{}", app.shell.status);
+        assert!(!app.shell.status.contains("still finishing"), "{}", app.shell.status);
     }
 
     /// A storyboard in a subfolder is stamped too, from the file itself: an edit there stops

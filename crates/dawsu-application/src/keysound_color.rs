@@ -21,7 +21,7 @@ fn parse_optional_hex(payload: &Value) -> Result<Option<String>, String> {
 pub(crate) fn set_track_color(app: &mut Application, track_id: Option<u64>, payload: &Value) -> Result<(), String> {
     let id = track_id.ok_or("Missing trackId")?;
     let color = parse_optional_hex(payload)?;
-    let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+    let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
     track.color = color;
     Ok(())
 }
@@ -31,7 +31,7 @@ pub(crate) fn set_note_colors(app: &mut Application, track_id: Option<u64>, payl
     let color = parse_optional_hex(payload)?;
     let indices: Vec<usize> =
         payload.get("noteIndices").and_then(Value::as_array).ok_or("Missing noteIndices")?.iter().filter_map(|v| v.as_u64().map(|i| i as usize)).collect();
-    let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+    let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
     for idx in indices {
         if let Some(note) = track.notes.get_mut(idx) {
             note.color = color.clone();
@@ -42,7 +42,7 @@ pub(crate) fn set_note_colors(app: &mut Application, track_id: Option<u64>, payl
 
 pub(crate) fn toggle_track_flag(app: &mut Application, track_id: Option<u64>, solo: bool) -> Result<(), String> {
     let id = track_id.ok_or("Missing trackId")?;
-    let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+    let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
     if solo {
         track.solo = !track.solo;
     } else {

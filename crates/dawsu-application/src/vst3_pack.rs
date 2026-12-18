@@ -341,7 +341,7 @@ impl Application {
     /// Hitsounds mode too).
     pub fn vst3_pack_rows(&self, drums: &crate::drum_view::DrumView) -> Option<(String, Vec<PackRow>)> {
         let (map, _) = drums.rows_even_when_off(self)?;
-        Some((map.name.clone(), pack_rows(map, &self.preferences.drum_sound_defaults)))
+        Some((map.name.clone(), pack_rows(map, &self.shell.preferences.drum_sound_defaults)))
     }
 
     /// Renders the pack on the sample preset worker through the loaded Drum VST3; the outcome is
@@ -356,15 +356,17 @@ impl Application {
         if inside_mapset(self, &req.folder) {
             return Err("Pick a folder outside the open mapset: making a pack never changes the mapset.".into());
         }
-        let instance_id = self.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or("Load a Drum VST3 instrument first.")?;
-        let (plugin_path, plugin_uid) = self.vst3.instance_info(&instance_id).ok_or_else(|| format!("VST3 plug-in instance '{instance_id}' is not loaded."))?;
-        let state_b64 = self.vst3.get_plugin_state(&instance_id).ok().filter(|s| !s.is_empty());
-        let host_exe = self.vst3.host_executable().map_err(|e| e.to_string())?;
-        let shm_name = self.vst3.next_shm_name();
+        let instance_id = self.plugins.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or("Load a Drum VST3 instrument first.")?;
+        let (plugin_path, plugin_uid) =
+            self.plugins.vst3.instance_info(&instance_id).ok_or_else(|| format!("VST3 plug-in instance '{instance_id}' is not loaded."))?;
+        let state_b64 = self.plugins.vst3.get_plugin_state(&instance_id).ok().filter(|s| !s.is_empty());
+        let host_exe = self.plugins.vst3.host_executable().map_err(|e| e.to_string())?;
+        let shm_name = self.plugins.vst3.next_shm_name();
+        let warnings = self.plugins.vst3.warnings().clone();
         let tmp_dir = std::env::temp_dir().join(format!("dawsu-pack-vst3-{}-{}", std::process::id(), shm_name));
         self.request_preset_write(move |data_root| {
             run_pack(data_root, &req, |batches, rate| {
-                crate::vst3::render_midi_batches_standalone(host_exe, shm_name, tmp_dir, plugin_path, plugin_uid, state_b64, batches, rate, None)
+                crate::vst3::render_midi_batches_standalone(host_exe, shm_name, tmp_dir, plugin_path, plugin_uid, state_b64, batches, rate, None, &warnings)
                     .map_err(|e| e.to_string())
             })
         })
@@ -376,14 +378,16 @@ impl Application {
         if file.layers.is_empty() {
             return Err("Pick an osu! sound with a MIDI note first.".into());
         }
-        let instance_id = self.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or("Load a Drum VST3 instrument first.")?;
-        let (plugin_path, plugin_uid) = self.vst3.instance_info(&instance_id).ok_or_else(|| format!("VST3 plug-in instance '{instance_id}' is not loaded."))?;
-        let state_b64 = self.vst3.get_plugin_state(&instance_id).ok().filter(|s| !s.is_empty());
-        let host_exe = self.vst3.host_executable().map_err(|e| e.to_string())?;
-        let shm_name = self.vst3.next_shm_name();
+        let instance_id = self.plugins.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or("Load a Drum VST3 instrument first.")?;
+        let (plugin_path, plugin_uid) =
+            self.plugins.vst3.instance_info(&instance_id).ok_or_else(|| format!("VST3 plug-in instance '{instance_id}' is not loaded."))?;
+        let state_b64 = self.plugins.vst3.get_plugin_state(&instance_id).ok().filter(|s| !s.is_empty());
+        let host_exe = self.plugins.vst3.host_executable().map_err(|e| e.to_string())?;
+        let shm_name = self.plugins.vst3.next_shm_name();
+        let warnings = self.plugins.vst3.warnings().clone();
         let tmp_dir = std::env::temp_dir().join(format!("dawsu-pack-preview-{}-{}", std::process::id(), shm_name));
 
-        let slot = &mut self.async_jobs.vst3_pack_preview;
+        let slot = &mut self.jobs.async_jobs.vst3_pack_preview;
         if let Some(prev) = slot.cancel.take() {
             prev.cancel();
         }
@@ -411,6 +415,7 @@ impl Application {
                     batches,
                     rate,
                     Some(&worker_cancel),
+                    &warnings,
                 )
                 .map_err(|e| e.to_string())
             });
@@ -420,7 +425,7 @@ impl Application {
     }
 
     pub(crate) fn poll_vst3_pack_preview_job(&mut self) {
-        let Some(rx) = self.async_jobs.vst3_pack_preview.rx.as_ref() else {
+        let Some(rx) = self.jobs.async_jobs.vst3_pack_preview.rx.as_ref() else {
             return;
         };
         let done = match rx.try_recv() {
@@ -428,7 +433,7 @@ impl Application {
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => Err("VST3 pack preview worker stopped unexpectedly.".to_owned()),
         };
-        let slot = &mut self.async_jobs.vst3_pack_preview;
+        let slot = &mut self.jobs.async_jobs.vst3_pack_preview;
         slot.rx = None;
         slot.cancel = None;
         let in_flight = slot.in_flight_file.take().unwrap_or_default();
@@ -448,22 +453,22 @@ impl Application {
     /// Takes the latest finished VST3 pack preview outcome, polling the worker channel first.
     pub fn poll_vst3_pack_preview(&mut self) -> Option<PackPreviewOutcome> {
         self.poll_vst3_pack_preview_job();
-        self.async_jobs.vst3_pack_preview.ready.take()
+        self.jobs.async_jobs.vst3_pack_preview.ready.take()
     }
 
     /// Whether an offline VST3 pack preview render is currently running in the background.
     pub fn vst3_pack_preview_running(&self) -> bool {
-        self.async_jobs.vst3_pack_preview.is_active()
+        self.jobs.async_jobs.vst3_pack_preview.is_active()
     }
 
     /// The output file currently being rendered for preview, if any.
     pub fn vst3_pack_preview_file(&self) -> Option<&str> {
-        self.async_jobs.vst3_pack_preview.in_flight_file()
+        self.jobs.async_jobs.vst3_pack_preview.in_flight_file()
     }
 
     /// Cancels any in-flight VST3 pack preview and drops any unread result.
     pub fn cancel_vst3_pack_preview(&mut self) {
-        let slot = &mut self.async_jobs.vst3_pack_preview;
+        let slot = &mut self.jobs.async_jobs.vst3_pack_preview;
         if let Some(cancel) = slot.cancel.take() {
             cancel.cancel();
         }
@@ -480,7 +485,7 @@ impl Application {
         if len == 0 {
             return false;
         }
-        let Some(audio) = &self.audio else {
+        let Some(audio) = &self.playback.audio else {
             return false;
         };
         let samples: Vec<f32> = pcm_stereo[..len].iter().map(|&s| if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 }).collect();
@@ -645,12 +650,12 @@ Mode:0
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.request_open(osu);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(std::time::Instant::now() < deadline, "open job timed out");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         for folder in [mapset.clone(), mapset.join("pack")] {
             let error = app.start_vst3_pack(request(folder)).unwrap_err();
             assert!(error.contains("outside the open mapset"), "{error}");

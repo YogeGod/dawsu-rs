@@ -322,14 +322,14 @@ fn check_child(input: &StepInput, path: &Path, cancelled: &dyn Fn() -> bool) -> 
 impl Application {
     /// The master pick for the overview's rows.
     pub fn mapset_master(&self) -> MasterPick {
-        let st = &self.async_jobs.mapset_overview;
+        let st = &self.jobs.async_jobs.mapset_overview;
         pick_master(&st.overview.rows, st.integrity.user_pick.as_deref())
     }
 
     /// Picks the master (`None`: back to the automatic pick). Session only; the next poll checks
     /// again when the pick is the open document.
     pub fn set_mapset_master(&mut self, path: Option<PathBuf>) {
-        self.async_jobs.mapset_overview.integrity.user_pick = path;
+        self.jobs.async_jobs.mapset_overview.integrity.user_pick = path;
         self.bump_view_revision();
     }
 
@@ -340,14 +340,14 @@ impl Application {
         if path == master {
             return RowIntegrity::Master;
         }
-        let open = self.document.as_ref();
+        let open = self.doc_session.document.as_ref();
         if open.is_some_and(|d| d.path == path && d.composer.dirty()) {
             return RowIntegrity::NotChecked(SAVE_FIRST.into());
         }
         if open.is_none_or(|d| d.path != master) {
             return RowIntegrity::NotChecked(OPEN_MASTER.into());
         }
-        self.async_jobs.mapset_overview.integrity.results.get(path).map_or(RowIntegrity::Pending, |(integrity, _)| integrity.clone())
+        self.jobs.async_jobs.mapset_overview.integrity.results.get(path).map_or(RowIntegrity::Pending, |(integrity, _)| integrity.clone())
     }
 
     /// The difficulties "Import master hitsounds…" ticks, in row order: the flagged children
@@ -356,7 +356,7 @@ impl Application {
     /// left out. Empty while the master is closed: nothing is compared then (Q3 b).
     pub fn mapset_import_targets(&self) -> Vec<PathBuf> {
         let flagged = |r: &IntegrityReport| r.discrepancies() > 0 && r.import_would_change();
-        let rows = &self.async_jobs.mapset_overview.overview.rows;
+        let rows = &self.jobs.async_jobs.mapset_overview.overview.rows;
         rows.iter().filter(|r| self.mapset_row_integrity(&r.path).report().is_some_and(flagged)).map(|r| r.path.clone()).collect()
     }
 
@@ -364,7 +364,7 @@ impl Application {
     /// States worked out on read (Master, Pending, NoMaster, the open-master and save reasons)
     /// do not move it.
     pub fn mapset_row_integrity_rev(&self, path: &Path) -> u64 {
-        self.async_jobs.mapset_overview.integrity.results.get(path).map_or(0, |(_, rev)| *rev)
+        self.jobs.async_jobs.mapset_overview.integrity.results.get(path).map_or(0, |(_, rev)| *rev)
     }
 
     /// The stored results were made against another state of the open master than the live one
@@ -372,26 +372,26 @@ impl Application {
     /// on read (no `view_revision` bump of its own); it hashes the master's listing, so call it once
     /// per frame.
     pub fn mapset_integrity_stale(&self) -> bool {
-        let state = &self.async_jobs.mapset_overview.integrity;
+        let state = &self.jobs.async_jobs.mapset_overview.integrity;
         !state.results.is_empty() && state.results_key != self.open_master_key()
     }
 
     /// How long the last integrity step took.
     pub fn mapset_integrity_timing(&self) -> Option<IntegrityTiming> {
-        self.async_jobs.mapset_overview.integrity.timing
+        self.jobs.async_jobs.mapset_overview.integrity.timing
     }
 
     /// `sample_watch` found new files in the open mapset: refresh (M5).
     pub(crate) fn mapset_overview_files_added(&mut self) {
-        self.async_jobs.mapset_overview.rerun_requested = true;
+        self.jobs.async_jobs.mapset_overview.rerun_requested = true;
     }
 
     /// The open master's key now (live history version and listing).
     fn open_master_key(&self) -> Option<MasterKey> {
-        let d = self.document.as_ref()?;
+        let d = self.doc_session.document.as_ref()?;
         (self.mapset_master().path() == Some(d.path.as_path())).then(|| MasterKey {
             path: d.path.clone(),
-            document_generation: self.document_generation,
+            document_generation: self.doc_session.document_generation,
             history_version: d.composer.history.version(),
             listing_hash: listing_hash(&master_listing(d)),
         })
@@ -401,13 +401,13 @@ impl Application {
     /// master (after the open-row debounce) cancels the running job and asks for a rerun.
     pub(super) fn overview_integrity_poll(&mut self) {
         let pick = self.mapset_master().path().map(Path::to_path_buf);
-        let st = &self.async_jobs.mapset_overview;
-        let open_master = match (&self.document, &pick, st.open_key) {
+        let st = &self.jobs.async_jobs.mapset_overview;
+        let open_master = match (&self.doc_session.document, &pick, st.open_key) {
             (Some(d), Some(master), Some((generation, version))) if &d.path == master => Some((generation, version, listing_hash(&master_listing(d)))),
             _ => None,
         };
         let trigger = (pick, open_master);
-        let st = &mut self.async_jobs.mapset_overview;
+        let st = &mut self.jobs.async_jobs.mapset_overview;
         if trigger == st.integrity.seen {
             return;
         }
@@ -417,7 +417,7 @@ impl Application {
             st.integrity.results_key = None;
             self.bump_view_revision();
         }
-        let st = &mut self.async_jobs.mapset_overview;
+        let st = &mut self.jobs.async_jobs.mapset_overview;
         // Checks against the old open master are dropped on arrival anyway: stop them. The rerun
         // re-reads the rows a cancelled job may not have sent (unchanged stamps make it cheap).
         if old.1.is_some() || st.integrity.seen.1.is_some() {
@@ -428,8 +428,8 @@ impl Application {
 
     /// The integrity input of a new job: only while the pick is the open document.
     pub(super) fn overview_integrity_input(&self) -> Option<StepInput> {
-        let d = self.document.as_ref()?;
-        let st = &self.async_jobs.mapset_overview;
+        let d = self.doc_session.document.as_ref()?;
+        let st = &self.jobs.async_jobs.mapset_overview;
         if self.mapset_master().path() != Some(d.path.as_path()) {
             return None;
         }
@@ -437,7 +437,7 @@ impl Application {
         Some(StepInput {
             key: MasterKey {
                 path: d.path.clone(),
-                document_generation: self.document_generation,
+                document_generation: self.doc_session.document_generation,
                 history_version: source.version,
                 listing_hash: listing_hash(&source.folder_files),
             },
@@ -457,14 +457,14 @@ impl Application {
 
     /// A job's results: kept only for this folder and while the open master's key still matches.
     pub(super) fn apply_overview_integrity(&mut self, out: StepOutput) {
-        if out.generation != self.async_jobs.mapset_overview.overview.overview_generation {
+        if out.generation != self.jobs.async_jobs.mapset_overview.overview.overview_generation {
             return;
         }
         if out.stale_read {
-            self.async_jobs.mapset_overview.rerun_requested = true;
+            self.jobs.async_jobs.mapset_overview.rerun_requested = true;
         }
         let live = self.open_master_key();
-        let state = &mut self.async_jobs.mapset_overview.integrity;
+        let state = &mut self.jobs.async_jobs.mapset_overview.integrity;
         state.cache = out.cache;
         if live.as_ref() != Some(&out.key) {
             return;
@@ -493,20 +493,20 @@ impl Application {
     /// Test seam: no job runs and no refresh is pending.
     #[cfg(test)]
     pub(crate) fn overview_settled(&self) -> bool {
-        let st = &self.async_jobs.mapset_overview;
-        st.job.is_none() && !st.rerun_requested && st.seen_open == self.document.as_ref().map(|d| d.path.clone())
+        let st = &self.jobs.async_jobs.mapset_overview;
+        st.job.is_none() && !st.rerun_requested && st.seen_open == self.doc_session.document.as_ref().map(|d| d.path.clone())
     }
 
     /// Test seam: how many results are stored.
     #[cfg(test)]
     pub(crate) fn overview_integrity_results(&self) -> usize {
-        self.async_jobs.mapset_overview.integrity.results.len()
+        self.jobs.async_jobs.mapset_overview.integrity.results.len()
     }
 
     /// Test seam: drops every result, the cache and the timing.
     #[cfg(test)]
     pub(crate) fn forget_overview_integrity(&mut self) {
-        let state = &mut self.async_jobs.mapset_overview.integrity;
+        let state = &mut self.jobs.async_jobs.mapset_overview.integrity;
         state.results.clear();
         state.cache.clear();
         state.timing = None;
@@ -515,6 +515,6 @@ impl Application {
     /// Test seam: asks for a refresh.
     #[cfg(test)]
     pub(crate) fn overview_rerun(&mut self) {
-        self.async_jobs.mapset_overview.rerun_requested = true;
+        self.jobs.async_jobs.mapset_overview.rerun_requested = true;
     }
 }

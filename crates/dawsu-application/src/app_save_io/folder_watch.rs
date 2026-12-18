@@ -6,21 +6,21 @@ use std::sync::Arc;
 
 impl Application {
     pub(crate) fn poll_sample_folder(&mut self) {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return;
         }
-        let Some(document) = &self.document else {
+        let Some(document) = &self.doc_session.document else {
             return;
         };
-        let mut additions = self.sample_watch.poll(document);
+        let mut additions = self.doc_session.sample_watch.poll(document);
         additions.retain(|(name, _)| document.files.binary_search(name).is_err());
         // A file another program wrote under a pending name leaves the lane on its kept copy.
         // Save uses the file when it holds the same bytes and otherwise refuses and names it.
         let (clashes, additions): (Vec<_>, Vec<_>) = additions.into_iter().partition(|(name, _)| document.pending.get(name).is_some());
         let root = document.path.parent().map(Path::to_path_buf);
         let clashes: Vec<String> = clashes.into_iter().map(|(name, _)| name).collect();
-        self.sample_watch.remember_reported(clashes.iter().cloned());
-        let document = self.document.as_ref().expect("open document");
+        self.doc_session.sample_watch.remember_reported(clashes.iter().cloned());
+        let document = self.doc_session.document.as_ref().expect("open document");
         let differing: Vec<String> = clashes
             .into_iter()
             .filter(|name| {
@@ -30,7 +30,7 @@ impl Application {
             })
             .collect();
         if !differing.is_empty() {
-            self.status = format!(
+            self.shell.status = format!(
                 "Another program wrote {} in the mapset. dawsu!'s new sample of that name keeps playing; rename or remove the other file before saving.",
                 differing.join(", ")
             );
@@ -43,27 +43,27 @@ impl Application {
     }
 
     pub(crate) fn poll_osu_watch(&mut self) {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return;
         }
-        let Some(document) = &self.document else {
+        let Some(document) = &self.doc_session.document else {
             return;
         };
         if !cfg!(test) {
-            self.osu_watch.set_live_sync_fast(self.preferences.live_sync_enabled);
+            self.doc_session.osu_watch.set_live_sync_fast(self.shell.preferences.live_sync_enabled);
         }
-        if !self.osu_watch.poll(&document.path, document.file.original_bytes()) {
+        if !self.doc_session.osu_watch.poll(&document.path, document.file.original_bytes()) {
             return;
         }
-        if self.preferences.live_sync_enabled {
+        if self.shell.preferences.live_sync_enabled {
             self.spawn_live_sync_disk_parse();
             return;
         }
         if !document.composer.dirty() {
             self.start_reload_from_disk("Reloaded changes from disk", false);
         } else {
-            self.external_osu_changed = true;
-            self.status = "Map changed on disk. Reload or keep your edits.".into();
+            self.doc_session.external_osu_changed = true;
+            self.shell.status = "Map changed on disk. Reload or keep your edits.".into();
             self.bump_view_revision();
         }
     }
@@ -71,7 +71,7 @@ impl Application {
     /// After a write kept its files: the pending files it wrote are mapset files now, and the
     /// snapshot record lists the sound set files among them and among those the project keeps.
     pub(crate) fn pending_published(&mut self, names: &[String], kept: &[String]) {
-        let Some(d) = self.document.as_mut() else { return };
+        let Some(d) = self.doc_session.document.as_mut() else { return };
         for name in names {
             d.pending.release(name);
         }
@@ -79,7 +79,7 @@ impl Application {
         d.files.sort();
         d.files.dedup();
         if let Err(error) = self.record_written_sets(&[names, kept].concat()) {
-            self.error = Some(format!("The files were written. The sound set record could not be updated: {error}"));
+            self.shell.error = Some(format!("The files were written. The sound set record could not be updated: {error}"));
             self.bump_view_revision();
         }
     }
@@ -94,12 +94,12 @@ impl Application {
         if additions.is_empty() {
             return;
         }
-        let Some(document) = &mut self.document else {
+        let Some(document) = &mut self.doc_session.document else {
             return;
         };
         let mut names = Vec::with_capacity(additions.len());
         for (name, clip) in additions {
-            self.samples.insert(SampleIdentity::File(name.clone()), clip);
+            self.playback.samples.insert(SampleIdentity::File(name.clone()), clip);
             names.push(name);
         }
         if on_disk {
@@ -130,7 +130,7 @@ mod export_watch_tests {
 
     fn wait_main(app: &mut Application) {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "main job did not finish");
             std::thread::sleep(Duration::from_millis(5));
@@ -172,13 +172,13 @@ mod export_watch_tests {
         let target = scratch.path("target.osu").canonicalize().unwrap();
         let mut app = Application::headless();
         let data = source.parent().unwrap().join("data");
-        app.data_root = data.clone();
-        app.project_root = Some(data.join("projects"));
+        app.shell.data_root = data.clone();
+        app.doc_session.project_root = Some(data.join("projects"));
         app.request_open(source);
         wait_main(&mut app);
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         let clap = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(1) };
-        app.document.as_mut().unwrap().composer.add(1000.0, clap, 100, 1.0);
+        app.doc_session.document.as_mut().unwrap().composer.add(1000.0, clap, 100, 1.0);
 
         let id = preview(&mut app, &target);
         let mixes: Vec<String> =
@@ -191,30 +191,31 @@ mod export_watch_tests {
         let is_mix = |id: &SampleIdentity| matches!(id, SampleIdentity::File(name) if mixes.iter().any(|mix| mix.eq_ignore_ascii_case(name)));
         let written = dawsu_osu_format::OsuFile::read(std::fs::read(&target).unwrap()).file;
         let dawsu_hitsounding::Decompiled::Done(hits) =
-            dawsu_hitsounding::decompile(&written, &app.document.as_ref().unwrap().files, &|| false, &mut |_, _| {})
+            dawsu_hitsounding::decompile(&written, &app.doc_session.document.as_ref().unwrap().files, &|| false, &mut |_, _| {})
         else {
             panic!("the written target decompiles");
         };
         let silent = std::sync::Arc::new(dawsu_audio::AudioClip { samples: vec![0.0], channels: 1, sample_rate: 48_000 });
         let (expected, _) = crate::app_playback::cue_schedule::build_export_preview_cues(&app, &hits, |id| is_mix(id).then(|| silent.clone()));
-        let (played, _) = crate::app_playback::cue_schedule::build_export_preview_cues(&app, &hits, |id| app.samples.get(id).filter(|_| is_mix(id)).cloned());
+        let (played, _) =
+            crate::app_playback::cue_schedule::build_export_preview_cues(&app, &hits, |id| app.playback.samples.get(id).filter(|_| is_mix(id)).cloned());
         assert!(!expected.is_empty(), "the written target plays a new mix");
         assert_eq!(played.len(), expected.len(), "every new mix cue has its clip right after the write");
         let id = preview(&mut app, &target);
-        let version = app.document.as_ref().unwrap().composer.history.version();
-        let lanes = app.document.as_ref().unwrap().composer.lanes.len();
+        let version = app.doc_session.document.as_ref().unwrap().composer.history.version();
+        let lanes = app.doc_session.document.as_ref().unwrap().composer.lanes.len();
         // Over two scan intervals of the folder watch.
         let until = Instant::now() + Duration::from_millis(2500);
         while Instant::now() < until {
             app.poll();
             std::thread::sleep(Duration::from_millis(5));
         }
-        let document = app.document.as_ref().unwrap();
+        let document = app.doc_session.document.as_ref().unwrap();
         assert_eq!(document.composer.history.version(), version, "the watch took in Export's own mixes as an edit");
         assert_eq!(document.composer.lanes.len(), lanes, "the watch took in Export's own mixes as lanes");
         for mix in &mixes {
             assert!(document.files.binary_search(mix).is_ok(), "{mix} is a mapset file: {:?}", document.files);
-            assert!(app.samples.contains_key(&SampleIdentity::File(mix.clone())), "{mix} has its clip");
+            assert!(app.playback.samples.contains_key(&SampleIdentity::File(mix.clone())), "{mix} has its clip");
         }
         app.run_export_in(id, scratch.path("backups")).unwrap();
         wait_main(&mut app);

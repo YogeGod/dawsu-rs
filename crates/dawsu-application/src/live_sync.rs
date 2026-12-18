@@ -304,191 +304,191 @@ impl LiveSyncHandle {
 impl Application {
     /// Coarse Live Sync view snapshot for `apps/native`.
     pub fn live_sync_view(&self) -> LiveSyncView {
-        let (mismatch_path, mismatch_name) = match &self.live_sync.status {
+        let (mismatch_path, mismatch_name) = match &self.plugins.live_sync.status {
             LiveSyncStatus::MapMismatch { active_osu_path, display_name } => {
                 ((!active_osu_path.as_os_str().is_empty()).then(|| active_osu_path.clone()), Some(display_name.clone()))
             }
             _ => (None, None),
         };
         LiveSyncView {
-            enabled: self.preferences.live_sync_enabled,
-            status: self.live_sync.status.clone(),
-            direction: self.preferences.live_sync_direction,
-            audio_routing: self.preferences.live_sync_audio_routing,
-            offset_ms: self.preferences.live_sync_offset_ms,
-            control_osu_play: self.preferences.live_sync_control_osu_play,
-            auto_push_edits: self.preferences.live_sync_auto_push_edits,
-            auto_switch_diff: self.preferences.live_sync_auto_switch_diff,
-            connected_v2: self.live_sync.connected_v2,
-            connected_precise: self.live_sync.connected_precise,
-            active_source: self.live_sync.active_source,
-            direct_reader_available: cfg!(windows) && !self.is_isolated_live_sync_root() && !self.live_sync.direct_signatures_missing,
+            enabled: self.shell.preferences.live_sync_enabled,
+            status: self.plugins.live_sync.status.clone(),
+            direction: self.shell.preferences.live_sync_direction,
+            audio_routing: self.shell.preferences.live_sync_audio_routing,
+            offset_ms: self.shell.preferences.live_sync_offset_ms,
+            control_osu_play: self.shell.preferences.live_sync_control_osu_play,
+            auto_push_edits: self.shell.preferences.live_sync_auto_push_edits,
+            auto_switch_diff: self.shell.preferences.live_sync_auto_switch_diff,
+            connected_v2: self.plugins.live_sync.connected_v2,
+            connected_precise: self.plugins.live_sync.connected_precise,
+            active_source: self.plugins.live_sync.active_source,
+            direct_reader_available: cfg!(windows) && !self.is_isolated_live_sync_root() && !self.plugins.live_sync.direct_signatures_missing,
             delivery_status: self.delivery_status(),
             pending_conflict_count: self.dispute_count(),
-            conflict_times_ms: self.live_sync.pending_conflicts.iter().map(|c| c.time_ms).collect(),
-            last_orphaned_count: self.live_sync.last_orphaned_count,
+            conflict_times_ms: self.plugins.live_sync.pending_conflicts.iter().map(|c| c.time_ms).collect(),
+            last_orphaned_count: self.plugins.live_sync.last_orphaned_count,
             mismatch_path,
             mismatch_name,
-            last_error: self.live_sync.last_error.clone(),
-            port: if self.live_sync.active_port != 0 {
-                self.live_sync.active_port
-            } else if self.preferences.live_sync_port != 0 {
-                self.preferences.live_sync_port
+            last_error: self.plugins.live_sync.last_error.clone(),
+            port: if self.plugins.live_sync.active_port != 0 {
+                self.plugins.live_sync.active_port
+            } else if self.shell.preferences.live_sync_port != 0 {
+                self.shell.preferences.live_sync_port
             } else {
                 dawsu_live_sync::DEFAULT_TOSU_PORT
             },
-            tosu_path: self.preferences.live_sync_tosu_path.clone(),
-            tosu_not_found: self.live_sync.tosu_not_found,
+            tosu_path: self.shell.preferences.live_sync_tosu_path.clone(),
+            tosu_not_found: self.plugins.live_sync.tosu_not_found,
         }
     }
 
     /// Latest follower drift in milliseconds (direct getter — never bumps `view_revision`).
     pub fn live_sync_drift_ms(&self) -> f64 {
-        self.live_sync.last_drift_ms
+        self.plugins.live_sync.last_drift_ms
     }
 
     /// True while Live Sync's `osu!stable` leader is actively playing (used to keep `VisualOnly`
     /// playhead tracking at 60 Hz even when `dawsu!` audio is paused).
     pub fn live_sync_is_playing(&self) -> bool {
-        self.live_sync.is_transport_synced(&self.preferences) && self.live_sync.clock_lock.transport() == TransportState::Playing
+        self.plugins.live_sync.is_transport_synced(&self.shell.preferences) && self.plugins.live_sync.clock_lock.transport() == TransportState::Playing
     }
 
     /// Observed leader inter-packet interval while playing, in milliseconds (if measured).
     pub fn live_sync_tick_ms(&self) -> Option<f64> {
-        self.live_sync.clock_lock.observed_tick_ms()
+        self.plugins.live_sync.clock_lock.observed_tick_ms()
     }
 
     /// Registers an immediate UI wake callback (e.g. `egui::Context::request_repaint`) invoked by
     /// the Live Sync telemetry worker threads on every incoming frame.
     pub fn set_live_sync_wake(&mut self, wake: WakeCallback) {
-        self.live_sync.wake = Some(wake);
-        if self.preferences.live_sync_enabled && self.live_sync.source.is_some() {
-            let port = if self.live_sync.active_port != 0 { self.live_sync.active_port } else { dawsu_live_sync::DEFAULT_TOSU_PORT };
+        self.plugins.live_sync.wake = Some(wake);
+        if self.shell.preferences.live_sync_enabled && self.plugins.live_sync.source.is_some() {
+            let port = if self.plugins.live_sync.active_port != 0 { self.plugins.live_sync.active_port } else { dawsu_live_sync::DEFAULT_TOSU_PORT };
             let enable_direct = !self.is_isolated_live_sync_root();
-            if let Some(old) = self.live_sync.source.take() {
+            if let Some(old) = self.plugins.live_sync.source.take() {
                 old.shutdown_async();
             }
-            self.live_sync.source = Some(LiveSyncSource::start(port, self.live_sync.wake.clone(), enable_direct));
+            self.plugins.live_sync.source = Some(LiveSyncSource::start(port, self.plugins.live_sync.wake.clone(), enable_direct));
         }
     }
 
     pub fn set_live_sync_enabled(&mut self, enabled: bool) {
-        if self.preferences.live_sync_enabled == enabled && self.live_sync.source.is_some() == enabled {
+        if self.shell.preferences.live_sync_enabled == enabled && self.plugins.live_sync.source.is_some() == enabled {
             return;
         }
         #[cfg(feature = "sync-diagnostics")]
-        self.live_sync.trace.record(format!("sync_enabled={enabled}"));
+        self.plugins.live_sync.trace.record(format!("sync_enabled={enabled}"));
         if !enabled {
             self.set_live_reload_on_return(false);
         }
-        self.preferences.live_sync_enabled = enabled;
-        self.live_sync.last_error = None;
+        self.shell.preferences.live_sync_enabled = enabled;
+        self.plugins.live_sync.last_error = None;
         if enabled {
-            let port = if self.preferences.live_sync_port == 0 { dawsu_live_sync::DEFAULT_TOSU_PORT } else { self.preferences.live_sync_port };
+            let port = if self.shell.preferences.live_sync_port == 0 { dawsu_live_sync::DEFAULT_TOSU_PORT } else { self.shell.preferences.live_sync_port };
             let enable_direct = !self.is_isolated_live_sync_root();
-            self.live_sync.active_port = port;
-            self.live_sync.source = Some(LiveSyncSource::start(port, self.live_sync.wake.clone(), enable_direct));
-            self.live_sync.connected_v2 = false;
-            self.live_sync.connected_precise = false;
-            self.live_sync.active_source = if enable_direct && cfg!(windows) { TelemetrySource::Direct } else { TelemetrySource::Tosu };
-            self.live_sync.direct_signatures_missing = false;
-            self.live_sync.last_precise_tick_ns = None;
-            self.live_sync.tosu_not_found = false;
-            self.live_sync.tosu_launch_attempted = false;
-            self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
-            self.live_sync.clear_pending_session();
-            self.live_sync.last_observed_edit_version = self.document.as_ref().map(|d| d.composer.history.version());
-            self.live_sync.auto_push_due = None;
-            self.live_sync.auto_push_last_failed_version = None;
-            self.live_sync.latest_snapshot = None;
-            self.live_sync.clock_lock.reset();
-            self.live_sync.last_drift_ms = 0.0;
-            self.live_sync.status = LiveSyncStatus::WaitingForTosu;
+            self.plugins.live_sync.active_port = port;
+            self.plugins.live_sync.source = Some(LiveSyncSource::start(port, self.plugins.live_sync.wake.clone(), enable_direct));
+            self.plugins.live_sync.connected_v2 = false;
+            self.plugins.live_sync.connected_precise = false;
+            self.plugins.live_sync.active_source = if enable_direct && cfg!(windows) { TelemetrySource::Direct } else { TelemetrySource::Tosu };
+            self.plugins.live_sync.direct_signatures_missing = false;
+            self.plugins.live_sync.last_precise_tick_ns = None;
+            self.plugins.live_sync.tosu_not_found = false;
+            self.plugins.live_sync.tosu_launch_attempted = false;
+            self.plugins.live_sync.last_observed_seek_rev = self.playback.playhead_seek_revision;
+            self.plugins.live_sync.clear_pending_session();
+            self.plugins.live_sync.last_observed_edit_version = self.doc_session.document.as_ref().map(|d| d.composer.history.version());
+            self.plugins.live_sync.auto_push_due = None;
+            self.plugins.live_sync.auto_push_last_failed_version = None;
+            self.plugins.live_sync.latest_snapshot = None;
+            self.plugins.live_sync.clock_lock.reset();
+            self.plugins.live_sync.last_drift_ms = 0.0;
+            self.plugins.live_sync.status = LiveSyncStatus::WaitingForTosu;
             if !cfg!(windows) {
                 self.spawn_tosu_auto_launch();
             }
         } else {
-            if let Some(source) = self.live_sync.source.take() {
+            if let Some(source) = self.plugins.live_sync.source.take() {
                 source.shutdown_async();
             }
-            self.live_sync.tosu_launch_job = None;
-            self.live_sync.tosu_launch_attempted = false;
-            self.live_sync.tosu_not_found = false;
-            self.live_sync.direct_signatures_missing = false;
-            self.live_sync.stop_spawned_tosu_async();
-            self.live_sync.connected_v2 = false;
-            self.live_sync.connected_precise = false;
-            self.live_sync.last_precise_tick_ns = None;
-            self.live_sync.clear_pending_session();
-            self.live_sync.auto_push_due = None;
-            self.live_sync.auto_push_last_failed_version = None;
-            self.live_sync.latest_snapshot = None;
-            self.live_sync.clock_lock.reset();
-            self.live_sync.last_drift_ms = 0.0;
-            self.live_sync.last_auto_switch_path = None;
-            self.live_sync.parse_job = None;
-            self.live_sync.status = LiveSyncStatus::Off;
+            self.plugins.live_sync.tosu_launch_job = None;
+            self.plugins.live_sync.tosu_launch_attempted = false;
+            self.plugins.live_sync.tosu_not_found = false;
+            self.plugins.live_sync.direct_signatures_missing = false;
+            self.plugins.live_sync.stop_spawned_tosu_async();
+            self.plugins.live_sync.connected_v2 = false;
+            self.plugins.live_sync.connected_precise = false;
+            self.plugins.live_sync.last_precise_tick_ns = None;
+            self.plugins.live_sync.clear_pending_session();
+            self.plugins.live_sync.auto_push_due = None;
+            self.plugins.live_sync.auto_push_last_failed_version = None;
+            self.plugins.live_sync.latest_snapshot = None;
+            self.plugins.live_sync.clock_lock.reset();
+            self.plugins.live_sync.last_drift_ms = 0.0;
+            self.plugins.live_sync.last_auto_switch_path = None;
+            self.plugins.live_sync.parse_job = None;
+            self.plugins.live_sync.status = LiveSyncStatus::Off;
             self.reset_live_sync_rate_ratio();
             self.refresh_live_sync_audio_gains(true);
             self.sync_live_sync_audio_cycle();
         }
-        self.live_sync.bump_coarse_revision();
+        self.plugins.live_sync.bump_coarse_revision();
         self.save_preferences();
     }
 
     /// Non-destructive song-bus mute flag used by [`Application::playback_song_gain`].
     pub(crate) fn live_sync_mutes_song(&self) -> bool {
-        self.live_sync.is_transport_synced(&self.preferences)
-            && matches!(self.preferences.live_sync_audio_routing, SyncAudioRouting::SongInOsu | SyncAudioRouting::VisualOnly)
-            && (self.is_playing() || self.live_sync.clock_lock.transport() == TransportState::Playing)
+        self.plugins.live_sync.is_transport_synced(&self.shell.preferences)
+            && matches!(self.shell.preferences.live_sync_audio_routing, SyncAudioRouting::SongInOsu | SyncAudioRouting::VisualOnly)
+            && (self.is_playing() || self.plugins.live_sync.clock_lock.transport() == TransportState::Playing)
     }
 
     /// Non-destructive hitsound-bus mute flag while synced in `VisualOnly` mode.
     pub(crate) fn live_sync_mutes_hitsounds(&self) -> bool {
-        self.live_sync.is_transport_synced(&self.preferences)
-            && self.preferences.live_sync_audio_routing == SyncAudioRouting::VisualOnly
-            && (self.is_playing() || self.live_sync.clock_lock.transport() == TransportState::Playing)
+        self.plugins.live_sync.is_transport_synced(&self.shell.preferences)
+            && self.shell.preferences.live_sync_audio_routing == SyncAudioRouting::VisualOnly
+            && (self.is_playing() || self.plugins.live_sync.clock_lock.transport() == TransportState::Playing)
     }
 
     /// Stops playback at exact `target_ms`, resets any micro-rate trim, and bypasses
     /// `preferences.return_on_stop` so the playhead stays locked to `osu!stable`.
     pub(crate) fn pause_for_live_sync(&mut self, target_ms: f64) {
-        self.pending_play_on_song = false;
+        self.jobs.pending_play_on_song = false;
         let clamped = if target_ms.is_finite() { target_ms.clamp(0.0, self.duration_ms()) } else { 0.0 };
-        self.playback_start = clamped;
-        if let Some(sim) = &mut self.simulated_playing {
+        self.playback.playback_start = clamped;
+        if let Some(sim) = &mut self.playback.simulated_playing {
             *sim = false;
         }
-        self.live_sync.last_applied_rate_ratio = 1.0;
-        if let Some(a) = &self.audio {
+        self.plugins.live_sync.last_applied_rate_ratio = 1.0;
+        if let Some(a) = &self.playback.audio {
             a.set_sync_rate_ratio(1.0);
             a.play(false);
             a.seek(clamped);
-            a.gains(self.playback_song_gain(), self.preferences.master_gain);
+            a.gains(self.playback_song_gain(), self.shell.preferences.master_gain);
             a.hitsound_gain(self.playback_hitsound_gain());
         }
-        self.live_sync.was_song_muted_by_sync = self.live_sync_mutes_song();
-        self.playhead_seek_revision = self.playhead_seek_revision.wrapping_add(1);
-        self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
+        self.plugins.live_sync.was_song_muted_by_sync = self.live_sync_mutes_song();
+        self.playback.playhead_seek_revision = self.playback.playhead_seek_revision.wrapping_add(1);
+        self.plugins.live_sync.last_observed_seek_rev = self.playback.playhead_seek_revision;
     }
 
     /// Starts playback (or moves the playhead silently in `VisualOnly` mode) at `target_ms` and `rate`.
     pub(crate) fn start_for_live_sync(&mut self, target_ms: f64, rate: f64) {
-        if self.document.is_none() {
+        if self.doc_session.document.is_none() {
             return;
         }
         let clamped_ms = if target_ms.is_finite() { target_ms.clamp(0.0, self.duration_ms()) } else { 0.0 };
         let clamped_rate = if rate.is_finite() { rate.clamp(0.25, 1.5) } else { 1.0 };
-        if (self.playback_speed - clamped_rate).abs() > 0.005 {
-            self.playback_speed = if (clamped_rate - 1.0).abs() < 0.001 { 1.0 } else { clamped_rate };
+        if (self.playback.playback_speed - clamped_rate).abs() > 0.005 {
+            self.playback.playback_speed = if (clamped_rate - 1.0).abs() < 0.001 { 1.0 } else { clamped_rate };
             self.sync_audio();
         }
-        if self.preferences.live_sync_audio_routing == SyncAudioRouting::VisualOnly {
+        if self.shell.preferences.live_sync_audio_routing == SyncAudioRouting::VisualOnly {
             if self.is_playing() {
                 self.pause_for_live_sync(clamped_ms);
             } else {
                 self.set_playback_position(clamped_ms);
-                self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
+                self.plugins.live_sync.last_observed_seek_rev = self.playback.playhead_seek_revision;
             }
             return;
         }
@@ -496,26 +496,26 @@ impl Application {
             return;
         }
         self.set_playback_position(clamped_ms);
-        self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
-        self.return_position = clamped_ms;
-        if self.song_loading {
-            self.pending_play_on_song = true;
+        self.plugins.live_sync.last_observed_seek_rev = self.playback.playhead_seek_revision;
+        self.playback.return_position = clamped_ms;
+        if self.jobs.song_loading {
+            self.jobs.pending_play_on_song = true;
             return;
         }
-        if let Some(sim) = &mut self.simulated_playing {
+        if let Some(sim) = &mut self.playback.simulated_playing {
             *sim = true;
         }
-        self.live_sync.last_applied_rate_ratio = 1.0;
-        if let Some(a) = &self.audio {
+        self.plugins.live_sync.last_applied_rate_ratio = 1.0;
+        if let Some(a) = &self.playback.audio {
             a.set_sync_rate_ratio(1.0);
-            a.gains(self.playback_song_gain(), self.preferences.master_gain);
+            a.gains(self.playback_song_gain(), self.shell.preferences.master_gain);
             a.hitsound_gain(self.playback_hitsound_gain());
             a.play(true);
         }
-        self.live_sync.was_song_muted_by_sync = self.live_sync_mutes_song();
+        self.plugins.live_sync.was_song_muted_by_sync = self.live_sync_mutes_song();
         #[cfg(test)]
         {
-            self.started_play_count += 1;
+            self.playback.started_play_count += 1;
         }
     }
 
@@ -527,30 +527,30 @@ impl Application {
         self.poll_live_sync_tosu_launch();
         self.poll_live_sync_disk_merge();
 
-        if !self.preferences.live_sync_enabled {
-            self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
-            self.live_sync.pending_outbound_uri = None;
+        if !self.shell.preferences.live_sync_enabled {
+            self.plugins.live_sync.last_observed_seek_rev = self.playback.playhead_seek_revision;
+            self.plugins.live_sync.pending_outbound_uri = None;
             return;
         }
-        if self.live_sync.simulated_source {
+        if self.plugins.live_sync.simulated_source {
             return self.apply_live_sync_events(Vec::new());
         }
-        let allow_auto_tosu = !cfg!(windows) || self.live_sync.direct_signatures_missing;
-        if allow_auto_tosu && !self.live_sync.connected_v2 && !self.live_sync.tosu_launch_attempted {
+        let allow_auto_tosu = !cfg!(windows) || self.plugins.live_sync.direct_signatures_missing;
+        if allow_auto_tosu && !self.plugins.live_sync.connected_v2 && !self.plugins.live_sync.tosu_launch_attempted {
             self.spawn_tosu_auto_launch();
         }
-        let desired_port = if self.preferences.live_sync_port == 0 { dawsu_live_sync::DEFAULT_TOSU_PORT } else { self.preferences.live_sync_port };
-        if self.live_sync.source.is_none() || self.live_sync.active_port != desired_port {
+        let desired_port = if self.shell.preferences.live_sync_port == 0 { dawsu_live_sync::DEFAULT_TOSU_PORT } else { self.shell.preferences.live_sync_port };
+        if self.plugins.live_sync.source.is_none() || self.plugins.live_sync.active_port != desired_port {
             let enable_direct = !self.is_isolated_live_sync_root();
-            if let Some(old) = self.live_sync.source.take() {
+            if let Some(old) = self.plugins.live_sync.source.take() {
                 old.shutdown_async();
             }
-            self.live_sync.active_port = desired_port;
-            self.live_sync.source = Some(LiveSyncSource::start(desired_port, self.live_sync.wake.clone(), enable_direct));
+            self.plugins.live_sync.active_port = desired_port;
+            self.plugins.live_sync.source = Some(LiveSyncSource::start(desired_port, self.plugins.live_sync.wake.clone(), enable_direct));
         }
 
         let mut events = Vec::new();
-        if let Some(source) = self.live_sync.source.as_mut() {
+        if let Some(source) = self.plugins.live_sync.source.as_mut() {
             while let Some(ev) = source.try_recv() {
                 events.push(ev);
             }
@@ -565,116 +565,117 @@ impl Application {
         let mut live_divisor_update: Option<u32> = None;
         for ev in events {
             #[cfg(feature = "sync-diagnostics")]
-            self.live_sync.trace.observe(&ev);
+            self.plugins.live_sync.trace.observe(&ev);
             match ev {
                 LiveSyncEvent::Connected { endpoint, source } => {
-                    if self.live_sync.active_source != source {
-                        self.live_sync.active_source = source;
-                        self.live_sync.last_transport_sample_ns = None;
-                        self.live_sync.clock_lock.reset();
-                        self.live_sync.last_precise_tick_ns = None;
+                    if self.plugins.live_sync.active_source != source {
+                        self.plugins.live_sync.active_source = source;
+                        self.plugins.live_sync.last_transport_sample_ns = None;
+                        self.plugins.live_sync.clock_lock.reset();
+                        self.plugins.live_sync.last_precise_tick_ns = None;
                         samples.clear();
-                        self.live_sync.bump_coarse_revision();
+                        self.plugins.live_sync.bump_coarse_revision();
                     }
-                    if source == TelemetrySource::Direct && self.live_sync.direct_signatures_missing {
-                        self.live_sync.direct_signatures_missing = false;
-                        self.live_sync.bump_coarse_revision();
+                    if source == TelemetrySource::Direct && self.plugins.live_sync.direct_signatures_missing {
+                        self.plugins.live_sync.direct_signatures_missing = false;
+                        self.plugins.live_sync.bump_coarse_revision();
                     }
                     match endpoint {
-                        Endpoint::V2 => self.live_sync.connected_v2 = true,
-                        Endpoint::Precise => self.live_sync.connected_precise = true,
+                        Endpoint::V2 => self.plugins.live_sync.connected_v2 = true,
+                        Endpoint::Precise => self.plugins.live_sync.connected_precise = true,
                     }
                     status_dirty = true;
                 }
                 LiveSyncEvent::Disconnected { endpoint, source } => {
-                    if source == self.live_sync.active_source {
+                    if source == self.plugins.live_sync.active_source {
                         if source == TelemetrySource::Direct {
-                            self.live_sync.connected_v2 = false;
-                            self.live_sync.connected_precise = false;
-                            self.live_sync.last_precise_tick_ns = None;
-                            self.live_sync.latest_snapshot = None;
-                            self.live_sync.last_snapshot_beat_divisor = None;
-                            self.live_sync.pending_live_hitsound_deltas.clear();
-                            self.live_sync.pending_live_selection = None;
-                            self.live_sync.reload_suppress_until_ns = None;
+                            self.plugins.live_sync.connected_v2 = false;
+                            self.plugins.live_sync.connected_precise = false;
+                            self.plugins.live_sync.last_precise_tick_ns = None;
+                            self.plugins.live_sync.latest_snapshot = None;
+                            self.plugins.live_sync.last_snapshot_beat_divisor = None;
+                            self.plugins.live_sync.pending_live_hitsound_deltas.clear();
+                            self.plugins.live_sync.pending_live_selection = None;
+                            self.plugins.live_sync.reload_suppress_until_ns = None;
                         } else {
                             match endpoint {
                                 Endpoint::V2 => {
-                                    self.live_sync.connected_v2 = false;
-                                    self.live_sync.latest_snapshot = None;
+                                    self.plugins.live_sync.connected_v2 = false;
+                                    self.plugins.live_sync.latest_snapshot = None;
                                 }
-                                Endpoint::Precise => self.live_sync.connected_precise = false,
+                                Endpoint::Precise => self.plugins.live_sync.connected_precise = false,
                             }
                         }
                         status_dirty = true;
                     }
                 }
                 LiveSyncEvent::V2Snapshot { snapshot, received_at, source } => {
-                    if self.live_sync.active_source != source {
-                        self.live_sync.active_source = source;
-                        self.live_sync.last_transport_sample_ns = None;
-                        self.live_sync.clock_lock.reset();
-                        self.live_sync.last_precise_tick_ns = None;
+                    if self.plugins.live_sync.active_source != source {
+                        self.plugins.live_sync.active_source = source;
+                        self.plugins.live_sync.last_transport_sample_ns = None;
+                        self.plugins.live_sync.clock_lock.reset();
+                        self.plugins.live_sync.last_precise_tick_ns = None;
                         samples.clear();
-                        self.live_sync.bump_coarse_revision();
+                        self.plugins.live_sync.bump_coarse_revision();
                     }
-                    if source == TelemetrySource::Direct && self.live_sync.direct_signatures_missing {
-                        self.live_sync.direct_signatures_missing = false;
-                        self.live_sync.bump_coarse_revision();
+                    if source == TelemetrySource::Direct && self.plugins.live_sync.direct_signatures_missing {
+                        self.plugins.live_sync.direct_signatures_missing = false;
+                        self.plugins.live_sync.bump_coarse_revision();
                     }
-                    self.live_sync.connected_v2 = true;
+                    self.plugins.live_sync.connected_v2 = true;
                     let snapshot = *snapshot;
                     let arrival_ns = dawsu_audio::dll::monotonic_rel_ns(received_at);
-                    let precise_fresh = self.live_sync.last_precise_tick_ns.is_some_and(|t| arrival_ns.saturating_sub(t) < 250_000_000);
+                    let precise_fresh = self.plugins.live_sync.last_precise_tick_ns.is_some_and(|t| arrival_ns.saturating_sub(t) < 250_000_000);
                     if !precise_fresh && let Some(live_ms) = snapshot.live_time_ms {
                         samples.push((arrival_ns, live_ms));
                     }
                     if let Some(div) = snapshot.live_beat_divisor
-                        && self.live_sync.last_snapshot_beat_divisor != Some(div)
+                        && self.plugins.live_sync.last_snapshot_beat_divisor != Some(div)
                     {
-                        self.live_sync.last_snapshot_beat_divisor = Some(div);
+                        self.plugins.live_sync.last_snapshot_beat_divisor = Some(div);
                         live_divisor_update = Some(div);
                     }
-                    let beatmap_changed = self.live_sync.latest_snapshot.as_ref().and_then(|s| s.beatmap_file.as_deref()) != snapshot.beatmap_file.as_deref();
+                    let beatmap_changed =
+                        self.plugins.live_sync.latest_snapshot.as_ref().and_then(|s| s.beatmap_file.as_deref()) != snapshot.beatmap_file.as_deref();
                     if beatmap_changed {
                         #[cfg(feature = "sync-diagnostics")]
-                        self.live_sync.trace.record("leader_map_changed".into());
-                        self.live_sync.pending_live_hitsound_deltas.clear();
-                        self.live_sync.pending_live_selection = None;
+                        self.plugins.live_sync.trace.record("leader_map_changed".into());
+                        self.plugins.live_sync.pending_live_hitsound_deltas.clear();
+                        self.plugins.live_sync.pending_live_selection = None;
                     }
-                    self.live_sync.latest_snapshot = Some(snapshot);
-                    self.live_sync.tosu_not_found = false;
+                    self.plugins.live_sync.latest_snapshot = Some(snapshot);
+                    self.plugins.live_sync.tosu_not_found = false;
                     status_dirty = true;
                 }
                 LiveSyncEvent::PreciseTick { current_time_ms, received_at, source } => {
-                    if self.live_sync.active_source != source {
-                        self.live_sync.active_source = source;
-                        self.live_sync.last_transport_sample_ns = None;
-                        self.live_sync.clock_lock.reset();
+                    if self.plugins.live_sync.active_source != source {
+                        self.plugins.live_sync.active_source = source;
+                        self.plugins.live_sync.last_transport_sample_ns = None;
+                        self.plugins.live_sync.clock_lock.reset();
                         samples.clear();
-                        self.live_sync.bump_coarse_revision();
+                        self.plugins.live_sync.bump_coarse_revision();
                     }
-                    self.live_sync.connected_precise = true;
+                    self.plugins.live_sync.connected_precise = true;
                     let arrival_ns = dawsu_audio::dll::monotonic_rel_ns(received_at);
-                    self.live_sync.last_precise_tick_ns = Some(arrival_ns);
+                    self.plugins.live_sync.last_precise_tick_ns = Some(arrival_ns);
                     samples.push((arrival_ns, current_time_ms));
                 }
                 LiveSyncEvent::LiveEditorDiff { diff, source, .. } => {
-                    let active_bm = self.live_sync.latest_snapshot.as_ref().and_then(|s| s.beatmap_file.as_deref());
+                    let active_bm = self.plugins.live_sync.latest_snapshot.as_ref().and_then(|s| s.beatmap_file.as_deref());
                     let bm_matches =
                         active_bm.is_some_and(|bm| if cfg!(windows) { bm.eq_ignore_ascii_case(&diff.beatmap_file) } else { bm == diff.beatmap_file });
-                    if source == self.live_sync.active_source && bm_matches {
+                    if source == self.plugins.live_sync.active_source && bm_matches {
                         let diff = *diff;
-                        self.live_sync.pending_live_hitsound_deltas.extend(diff.hitsound_deltas);
+                        self.plugins.live_sync.pending_live_hitsound_deltas.extend(diff.hitsound_deltas);
                         if let Some(sel) = diff.selection_changed {
-                            self.live_sync.pending_live_selection = Some(sel);
+                            self.plugins.live_sync.pending_live_selection = Some(sel);
                         }
                     }
                 }
                 LiveSyncEvent::DirectSignaturesMissing => {
-                    if !self.live_sync.direct_signatures_missing {
-                        self.live_sync.direct_signatures_missing = true;
-                        self.live_sync.bump_coarse_revision();
+                    if !self.plugins.live_sync.direct_signatures_missing {
+                        self.plugins.live_sync.direct_signatures_missing = true;
+                        self.plugins.live_sync.bump_coarse_revision();
                         self.bump_view_revision();
                         self.spawn_tosu_auto_launch();
                     }
@@ -683,9 +684,9 @@ impl Application {
         }
 
         if status_dirty {
-            let changed = self.live_sync.recompute_status(&self.preferences, self.document.as_ref());
+            let changed = self.plugins.live_sync.recompute_status(&self.shell.preferences, self.doc_session.document.as_ref());
             if changed {
-                if self.live_sync.status != LiveSyncStatus::Synced {
+                if self.plugins.live_sync.status != LiveSyncStatus::Synced {
                     self.reset_live_sync_rate_ratio();
                 }
                 self.sync_live_sync_audio_cycle();
@@ -695,30 +696,30 @@ impl Application {
         }
 
         if let Some(div) = live_divisor_update
-            && self.live_sync.status == LiveSyncStatus::Synced
+            && self.plugins.live_sync.status == LiveSyncStatus::Synced
         {
             self.apply_live_beat_divisor(div);
         }
         let now_ns = dawsu_audio::monotonic_now_ns();
         self.flush_live_sync_editor_diffs(now_ns);
 
-        if self.live_sync.is_transport_synced(&self.preferences) {
+        if self.plugins.live_sync.is_transport_synced(&self.shell.preferences) {
             self.capture_pending_user_seek(now_ns);
             samples.sort_by_key(|(ns, _)| *ns);
-            let offset_ms = f64::from(self.preferences.live_sync_offset_ms);
+            let offset_ms = f64::from(self.shell.preferences.live_sync_offset_ms);
             for (arrival_ns, live_ms) in samples {
                 self.ingest_live_sync_sample(arrival_ns, live_ms, offset_ms);
             }
 
             let now_ns = dawsu_audio::monotonic_now_ns();
             if self.holding_seek_position() {
-                self.live_sync.last_drift_ms = 0.;
-            } else if self.preferences.live_sync_audio_routing == SyncAudioRouting::VisualOnly {
+                self.plugins.live_sync.last_drift_ms = 0.;
+            } else if self.shell.preferences.live_sync_audio_routing == SyncAudioRouting::VisualOnly {
                 self.poll_visual_follow(now_ns, offset_ms);
             } else {
-                let audible_ms = self.audio.as_ref().and_then(|a| a.audible_song_ms(now_ns)).unwrap_or_else(|| self.position_ms());
-                let action = self.live_sync.clock_lock.evaluate_drift(now_ns, audible_ms, offset_ms, self.is_playing());
-                self.live_sync.last_drift_ms = self.live_sync.clock_lock.last_drift_ms();
+                let audible_ms = self.playback.audio.as_ref().and_then(|a| a.audible_song_ms(now_ns)).unwrap_or_else(|| self.position_ms());
+                let action = self.plugins.live_sync.clock_lock.evaluate_drift(now_ns, audible_ms, offset_ms, self.is_playing());
+                self.plugins.live_sync.last_drift_ms = self.plugins.live_sync.clock_lock.last_drift_ms();
                 // `evaluate_drift` already applied `offset_ms` to `target_ms`; pass 0.0 here so it is never doubled.
                 self.apply_live_sync_action(action, 0.0);
             }
@@ -726,7 +727,7 @@ impl Application {
             self.poll_pending_play(now_ns);
             self.poll_live_sync_cycle(now_ns);
             self.flush_pending_outbound_uri(now_ns);
-        } else if (self.live_sync.last_applied_rate_ratio - 1.0).abs() > 1e-4 {
+        } else if (self.plugins.live_sync.last_applied_rate_ratio - 1.0).abs() > 1e-4 {
             self.reset_live_sync_rate_ratio();
         }
 
@@ -739,53 +740,55 @@ impl Application {
             SyncAction::None => {}
             SyncAction::StartPlayback { target_ms, rate } => {
                 // A batch of landing ticks may arrive before the queued pause is dispatched.
-                if self.live_sync.pending_play_toggle != Some(false) && self.live_sync.pending_outbound_uri.is_none() {
+                if self.plugins.live_sync.pending_play_toggle != Some(false) && self.plugins.live_sync.pending_outbound_uri.is_none() {
                     self.start_for_live_sync((target_ms + offset_ms).max(0.0), rate);
                 }
             }
             SyncAction::PausePlayback { target_ms } => {
-                if self.live_sync.pending_play_toggle != Some(true) {
+                if self.plugins.live_sync.pending_play_toggle != Some(true) {
                     self.pause_for_live_sync((target_ms + offset_ms).max(0.0));
                 }
             }
             SyncAction::SetRate(rate) => {
                 let clamped = rate.clamp(0.25, 1.5);
-                if (self.playback_speed - clamped).abs() > 0.005 {
-                    self.playback_speed = if (clamped - 1.0).abs() < 0.001 { 1.0 } else { clamped };
+                if (self.playback.playback_speed - clamped).abs() > 0.005 {
+                    self.playback.playback_speed = if (clamped - 1.0).abs() < 0.001 { 1.0 } else { clamped };
                     self.sync_audio();
                     self.bump_view_revision();
                 }
             }
             SyncAction::SetRateRatio(ratio) => {
-                if self.preferences.live_sync_audio_routing != SyncAudioRouting::VisualOnly && (ratio - self.live_sync.last_applied_rate_ratio).abs() > 1e-4 {
-                    self.live_sync.last_applied_rate_ratio = ratio;
-                    if let Some(a) = &self.audio {
+                if self.shell.preferences.live_sync_audio_routing != SyncAudioRouting::VisualOnly
+                    && (ratio - self.plugins.live_sync.last_applied_rate_ratio).abs() > 1e-4
+                {
+                    self.plugins.live_sync.last_applied_rate_ratio = ratio;
+                    if let Some(a) = &self.playback.audio {
                         a.set_sync_rate_ratio(ratio);
                     }
                 }
             }
             SyncAction::HardSeek { target_ms } => {
-                if self.live_sync.pending_outbound_uri.is_none() {
+                if self.plugins.live_sync.pending_outbound_uri.is_none() {
                     self.set_playback_position((target_ms + offset_ms).max(0.0));
-                    self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
+                    self.plugins.live_sync.last_observed_seek_rev = self.playback.playhead_seek_revision;
                 }
             }
         }
     }
 
     pub(crate) fn reset_live_sync_rate_ratio(&mut self) {
-        self.live_sync.last_applied_rate_ratio = 1.0;
-        if let Some(a) = &self.audio {
+        self.plugins.live_sync.last_applied_rate_ratio = 1.0;
+        if let Some(a) = &self.playback.audio {
             a.set_sync_rate_ratio(1.0);
         }
     }
 
     pub(crate) fn refresh_live_sync_audio_gains(&mut self, force: bool) {
         let muted = self.live_sync_mutes_song();
-        if force || muted != self.live_sync.was_song_muted_by_sync {
-            self.live_sync.was_song_muted_by_sync = muted;
-            if let Some(a) = &self.audio {
-                a.gains(self.playback_song_gain(), self.preferences.master_gain);
+        if force || muted != self.plugins.live_sync.was_song_muted_by_sync {
+            self.plugins.live_sync.was_song_muted_by_sync = muted;
+            if let Some(a) = &self.playback.audio {
+                a.gains(self.playback_song_gain(), self.shell.preferences.master_gain);
                 a.hitsound_gain(self.playback_hitsound_gain());
             }
         }
@@ -799,8 +802,8 @@ mod tests {
     #[test]
     fn visual_follow_holds_the_local_drag_through_stale_ticks_and_resumes_on_landing() {
         let mut app = Application::headless();
-        app.preferences.live_sync_direction = SyncDirection::Bidirectional;
-        app.preferences.live_sync_audio_routing = SyncAudioRouting::VisualOnly;
+        app.shell.preferences.live_sync_direction = SyncDirection::Bidirectional;
+        app.shell.preferences.live_sync_audio_routing = SyncAudioRouting::VisualOnly;
         app.set_live_sync_synced_for_tests(true, true);
         let now = dawsu_audio::monotonic_now_ns();
         app.seek_timeline(2_500.);
@@ -808,7 +811,7 @@ mod tests {
         app.poll_visual_follow(now + 16_000_000, 0.);
         assert_eq!(app.position_ms(), 2_500., "a stale tick must not overwrite the drag");
         let release = now + 20_000_000;
-        app.live_sync.clock_lock.await_outbound_seek(release, 2_500., 500_000_000, false);
+        app.plugins.live_sync.clock_lock.await_outbound_seek(release, 2_500., 500_000_000, false);
         app.ingest_live_sync_sample(release + 8_000_000, 1_068., 0.);
         app.poll_visual_follow(release + 16_000_000, 0.);
         assert_eq!(app.position_ms(), 2_500., "keep the target until the seek lands");

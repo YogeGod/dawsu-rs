@@ -1,0 +1,187 @@
+//! Pure export option and session-choice DTOs shared between Layer 4 `dawsu-export` and
+//! Layer 6 `dawsu-application`.
+
+use crate::MixFormat;
+use dawsu_hitsounding::copy::{CopyOptions, FallbackSound, SliderEndMuteOptions};
+use dawsu_hitsounding::index_packing::AdditionOnlyNormal;
+use dawsu_hitsounding::tick_render::TickPolicy;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+fn default_true() -> bool {
+    true
+}
+
+/// Where Export writes output files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportWriteMode {
+    /// Write straight into the mapset's `.osu` difficulties with automatic backups (default).
+    #[default]
+    Direct,
+    /// Write an isolated folder containing the song, generated samples, and hitsound-only `.osu`
+    /// difficulties without touching the real mapset folder at all.
+    HitsoundOnly,
+}
+
+/// How unchanged single custom samples are written compared to newly mixed samples.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SingleSampleFormat {
+    /// Keep unchanged single `.wav`/`.ogg` source files byte-identical (pass-through).
+    #[default]
+    Source,
+    /// Re-encode single samples using the chosen `MixFormat` (16-bit WAV, 32-bit float, or Ogg).
+    MatchMixFormat,
+}
+
+/// What the Export window asks to write: "Into the mapset" (Direct Copy/Generate) or an isolated
+/// standalone Hitsound-only folder outside the mapset.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExportOptions {
+    pub targets: Vec<PathBuf>,
+    pub copy: CopyOptions,
+    /// Also write the base hitsound difficulty, as Generate does.
+    pub base: bool,
+    /// Generate's slider slide, whistle and tick audio, for the base difficulty.
+    pub slider_audio: bool,
+    /// Opt-in: auto-fix osu! RC health issues (late impact, <25 ms, <1024 B, bloated silence)
+    /// on newly rendered/staged mixes. Default `false` preserves exact raw PCM output.
+    pub auto_fix_staged_mixes: bool,
+    /// Audio format for generated/copied hitsound mix files.
+    pub mix_format: MixFormat,
+    /// Direct mapset write (with backups) or isolated standalone hitsound-only folder.
+    pub write_mode: ExportWriteMode,
+    /// Optional explicit directory for `ExportWriteMode::HitsoundOnly`.
+    pub hitsound_only_dir: Option<PathBuf>,
+    /// Keep unchanged single custom samples byte-identical (`Source`) or re-encode to `mix_format`.
+    pub single_format: SingleSampleFormat,
+    /// What hitnormal accompanies addition-only moments (whistle/finish/clap without a normal).
+    pub addition_only_normal: AdditionOnlyNormal,
+    /// Whether unmatched slider ticks are ignored or rendered as short green-line `slidertick` samples.
+    pub tick_policy: TickPolicy,
+    /// Allow repeat exports to allocate new custom indices when new mixes appear.
+    pub allow_schema_growth: bool,
+    /// Automatically archive stale dawsu!-created sample mixes on repeat direct exports.
+    pub auto_cleanup_stale: bool,
+    /// Opt-in: allow cleanup to also archive existing mapper-owned unused samples (with backup first).
+    pub take_over_samples: bool,
+    /// Apply the mapset's or difficulty's green-line-only master volume envelope during export.
+    pub apply_volume_envelope: bool,
+}
+
+impl Default for ExportOptions {
+    fn default() -> Self {
+        Self {
+            targets: Vec::new(),
+            copy: CopyOptions::default(),
+            base: false,
+            slider_audio: false,
+            auto_fix_staged_mixes: false,
+            mix_format: MixFormat::default(),
+            write_mode: ExportWriteMode::Direct,
+            hitsound_only_dir: None,
+            single_format: SingleSampleFormat::Source,
+            addition_only_normal: AdditionOnlyNormal::Difficulty,
+            tick_policy: TickPolicy::Ignore,
+            allow_schema_growth: true,
+            auto_cleanup_stale: true,
+            take_over_samples: false,
+            apply_volume_envelope: true,
+        }
+    }
+}
+
+/// What the Export window last chose for a map, kept with the session. Older builds ignore it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ExportChoices {
+    /// File names of the difficulties left out; every other one is written into.
+    pub left_out: Vec<String>,
+    /// Match within, in ms.
+    pub match_within: f64,
+    pub copy_volumes: bool,
+    /// Also write the base hitsound difficulty. Choices saved before it existed read as off.
+    #[serde(default)]
+    pub base: bool,
+    #[serde(default)]
+    pub slider_audio: bool,
+    /// Use "later moment wins" instead of the default Merge/Union for nearby source hits.
+    #[serde(default)]
+    pub later_wins: bool,
+    /// Audio format for generated/copied hitsound mix files. Choices saved before it existed read as 16-bit WAV.
+    #[serde(default)]
+    pub mix_format: MixFormat,
+    /// Automatic slider-end (and optional spinner-end) muting choices.
+    #[serde(default)]
+    pub slider_end_mute: SliderEndMuteOptions,
+    /// Optional fallback sound for unmatched target gameplay object edges.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_sound: Option<FallbackSound>,
+    /// Auto-fix ranking criteria issues on staged sample mixes (trim leading silence, pad <25 ms).
+    #[serde(default)]
+    pub auto_fix_staged_mixes: bool,
+    /// Direct mapset write or standalone hitsound-only folder export.
+    #[serde(default)]
+    pub write_mode: ExportWriteMode,
+    /// Pass-through unchanged single custom samples (`Source`) or match `mix_format`.
+    #[serde(default)]
+    pub single_format: SingleSampleFormat,
+    /// Hitnormal policy for addition-only moments.
+    #[serde(default)]
+    pub addition_only_normal: AdditionOnlyNormal,
+    /// Native green-line slider tick rendering policy.
+    #[serde(default)]
+    pub tick_policy: TickPolicy,
+    /// Allow new custom index allocation on repeat exports.
+    #[serde(default = "default_true")]
+    pub allow_schema_growth: bool,
+    /// Automatically archive stale dawsu!-owned sample mixes on repeat direct exports.
+    #[serde(default = "default_true")]
+    pub auto_cleanup_stale: bool,
+    /// Opt-in: include unused pre-existing samples in cleanup (backed up first).
+    #[serde(default)]
+    pub take_over_samples: bool,
+    /// Apply the green-line-only master volume curve on export.
+    #[serde(default = "default_true")]
+    pub apply_volume_envelope: bool,
+}
+
+impl Default for ExportChoices {
+    fn default() -> Self {
+        Self {
+            left_out: Vec::new(),
+            match_within: 5.0,
+            copy_volumes: true,
+            base: false,
+            slider_audio: false,
+            later_wins: false,
+            mix_format: MixFormat::Wav16,
+            slider_end_mute: SliderEndMuteOptions::default(),
+            fallback_sound: None,
+            auto_fix_staged_mixes: false,
+            write_mode: ExportWriteMode::Direct,
+            single_format: SingleSampleFormat::Source,
+            addition_only_normal: AdditionOnlyNormal::Difficulty,
+            tick_policy: TickPolicy::Ignore,
+            allow_schema_growth: true,
+            auto_cleanup_stale: true,
+            take_over_samples: false,
+            apply_volume_envelope: true,
+        }
+    }
+}
+
+/// Which window a preview belongs to, so main never shows it as its own review.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewOrigin {
+    Export,
+}
+
+/// Why a finished preview no longer matches the editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stale {
+    /// Another difficulty, an older edit, a reload or another hitsounding mode.
+    Map,
+    /// The merge settings the base difficulty was previewed with changed.
+    MergeSettings,
+}

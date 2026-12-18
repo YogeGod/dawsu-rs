@@ -10,13 +10,13 @@ pub(super) type WriteResult = Result<HitsoundOnlyExportResult, (Box<ExportPrevie
 impl Application {
     pub(super) fn start_hitsound_only_write(&mut self, preview: ExportPreview) -> u64 {
         let cancel = Arc::new(AtomicBool::new(false));
-        self.cancel = Arc::clone(&cancel);
-        let data_root = self.data_root.clone();
+        self.jobs.cancel = Arc::clone(&cancel);
+        let data_root = self.shell.data_root.clone();
         let (send, receive) = mpsc::channel();
-        self.export.hitsound_write = Some(receive);
-        self.busy = true;
-        self.status = "Writing Hitsound-only export…".into();
-        let id = self.export.begin_write();
+        self.save_export.export.hitsound_write = Some(receive);
+        self.jobs.busy = true;
+        self.shell.status = "Writing Hitsound-only export…".into();
+        let id = self.save_export.export.begin_write();
         self.bump_view_revision();
 
         std::thread::spawn(move || {
@@ -27,7 +27,7 @@ impl Application {
     }
 
     pub(super) fn poll_hitsound_only_write(&mut self) {
-        let Some(receive) = &self.export.hitsound_write else {
+        let Some(receive) = &self.save_export.export.hitsound_write else {
             return;
         };
         let (result, retry) = match receive.try_recv() {
@@ -36,27 +36,28 @@ impl Application {
             Err(mpsc::TryRecvError::Disconnected) => (Err("The Hitsound-only export worker stopped unexpectedly. Preview again.".into()), None),
             Err(mpsc::TryRecvError::Empty) => return,
         };
-        self.export.hitsound_write = None;
-        self.busy = false;
+        self.save_export.export.hitsound_write = None;
+        self.jobs.busy = false;
         match result {
             Ok(files) => {
                 let count = files.osu_files.len();
-                self.export.take_write(&Ok(count));
-                self.status = format!("Exported {count} hitsound-only file(s) to {} (mapset untouched).", dawsu_foundation::display_path(&files.output_dir),);
-                self.export.last_hitsound_only_dir = Some(files.output_dir);
+                self.save_export.export.take_write(&Ok(count));
+                self.shell.status =
+                    format!("Exported {count} hitsound-only file(s) to {} (mapset untouched).", dawsu_foundation::display_path(&files.output_dir),);
+                self.save_export.export.last_hitsound_only_dir = Some(files.output_dir);
             }
             Err(error) => {
-                if self.export.writing
+                if self.save_export.export.writing
                     && let Some(preview) = retry
-                    && self.export.last_id == preview.id
+                    && self.save_export.export.last_id == preview.id
                     && self.preview_is_current(&preview)
                 {
-                    self.export.preview = Some(*preview);
+                    self.save_export.export.preview = Some(*preview);
                 }
-                if !self.export.take_write(&Err(error.clone())) {
-                    self.error = Some(error);
+                if !self.save_export.export.take_write(&Err(error.clone())) {
+                    self.shell.error = Some(error);
                 }
-                self.status = "Hitsound-only export did not complete".into();
+                self.shell.status = "Hitsound-only export did not complete".into();
             }
         }
         self.bump_view_revision();

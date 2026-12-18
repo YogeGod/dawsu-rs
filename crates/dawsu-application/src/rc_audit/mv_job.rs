@@ -62,7 +62,7 @@ mod tests {
         let path = scratch.path("practice.osu");
         std::fs::write(&path, "osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,1,80,1,0\n[HitObjects]\n256,192,1000,1,0,1:0:1:0:\n").unwrap();
         let mut app = Application::headless();
-        app.document = Some(crate::Document::read(&path).unwrap());
+        app.doc_session.document = Some(crate::Document::read(&path).unwrap());
         let mut checks = Checks {
             generation: Some(app.document_generation()),
             report: Some(Arc::new(crate::rc_audit::Report { practice: true, ..Default::default() })),
@@ -80,7 +80,7 @@ mod tests {
         let mut checks = Checks { generation: Some(app.document_generation()), mv: Some(rx), started: Some(revision(&app)), ..Default::default() };
         assert!(checks.running());
         assert!(!app.is_busy());
-        app.document_generation += 1;
+        app.doc_session.document_generation += 1;
         assert!(checks.stale(&app));
         assert!(checks.poll(&app).is_none());
         assert!(tx.send(Outcome::Offline).is_err());

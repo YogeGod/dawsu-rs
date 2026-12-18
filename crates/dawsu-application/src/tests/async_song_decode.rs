@@ -17,17 +17,17 @@ fn test_wav(frames: u32) -> Vec<u8> {
 
 fn wait_open(app: &mut Application) {
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.busy {
+    while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline, "open job timed out");
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 }
 
 fn wait_song(app: &mut Application) {
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.song_loading {
+    while app.jobs.song_loading {
         app.poll();
         assert!(Instant::now() < deadline, "song decode job timed out");
         std::thread::sleep(Duration::from_millis(5));
@@ -48,15 +48,15 @@ fn document_is_open_and_editable_before_song_ready_and_pending_play_starts_on_ar
 
     let hold = Arc::new(AtomicBool::new(true));
     let mut app = Application::headless();
-    app.song_decode_hold = Some(hold.clone());
+    app.jobs.song_decode_hold = Some(hold.clone());
     app.request_open(map);
     wait_open(&mut app);
 
     assert!(app.document().is_some());
-    assert!(!app.busy);
-    assert!(app.song_loading);
-    assert!(app.song.is_none());
-    assert!(app.waveform.is_empty());
+    assert!(!app.jobs.busy);
+    assert!(app.jobs.song_loading);
+    assert!(app.playback.song.is_none());
+    assert!(app.playback.waveform.is_empty());
     assert_eq!(app.duration_ms(), 3000.0);
 
     // Edits work immediately while the song is still decoding.
@@ -68,23 +68,23 @@ fn document_is_open_and_editable_before_song_ready_and_pending_play_starts_on_ar
 
     // Pressing Play while song_loading queues playback rather than starting out of sync.
     app.play_pause_from(Some(250.0));
-    assert!(app.pending_play_on_song);
-    assert_eq!(app.started_play_count, 0);
-    assert_eq!(app.status, "Loading song…");
+    assert!(app.jobs.pending_play_on_song);
+    assert_eq!(app.playback.started_play_count, 0);
+    assert_eq!(app.shell.status, "Loading song…");
     assert_eq!(app.position_ms(), 250.0);
 
     let rev_before = app.waveform_revision();
     hold.store(false, Ordering::Relaxed);
     wait_song(&mut app);
 
-    assert!(!app.song_loading);
-    assert!(app.song.is_some());
-    assert!(!app.waveform.is_empty());
+    assert!(!app.jobs.song_loading);
+    assert!(app.playback.song.is_some());
+    assert!(!app.playback.waveform.is_empty());
     assert!(app.waveform_revision() > rev_before);
-    assert!(!app.pending_play_on_song);
-    assert_eq!(app.started_play_count, 1);
+    assert!(!app.jobs.pending_play_on_song);
+    assert_eq!(app.playback.started_play_count, 1);
     assert!((app.duration_ms() - 4000.0).abs() < 1.0);
-    assert!((app.locator_right - 4000.0).abs() < 1.0);
+    assert!((app.editor_view.locator_right - 4000.0).abs() < 1.0);
     assert!(app.is_dirty());
 }
 
@@ -108,11 +108,11 @@ fn opening_a_second_map_cancels_first_decode_and_drops_late_song_ready() {
 
     let hold = Arc::new(AtomicBool::new(true));
     let mut app = Application::headless();
-    app.song_decode_hold = Some(hold.clone());
+    app.jobs.song_decode_hold = Some(hold.clone());
     app.request_open(first);
     wait_open(&mut app);
     let gen1 = app.document_generation();
-    let first_cancel = app.song_cancel.clone();
+    let first_cancel = app.jobs.song_cancel.clone();
     assert!(!first_cancel.load(Ordering::Relaxed));
 
     // Release hold as we switch to the second difficulty.
@@ -124,13 +124,13 @@ fn opening_a_second_map_cancels_first_decode_and_drops_late_song_ready() {
 
     let gen2 = app.document_generation();
     assert_ne!(gen1, gen2);
-    let second_wf_len = app.waveform.len();
+    let second_wf_len = app.playback.waveform.len();
     let second_rev = app.waveform_revision();
     assert!(app.active_wave_levels().is_some_and(|l| (l.duration_ms - 2000.0).abs() < 1.0), "the worker built the min/max/RMS levels");
     assert!((app.duration_ms() - 2000.0).abs() < 1.0);
 
     // Inject a stale SongReady from the first generation and ensure it is dropped cleanly.
-    app.pending_play_on_song = false;
+    app.jobs.pending_play_on_song = false;
     let stale_clip = Arc::new(AudioClip { samples: vec![0.5; 48_000 * 5], channels: 1, sample_rate: 48_000 });
     app.apply_song_job_result(JobResult::SongReady {
         generation: gen1,
@@ -139,11 +139,11 @@ fn opening_a_second_map_cancels_first_decode_and_drops_late_song_ready() {
         levels: None,
         warning: Some("stale warning".into()),
     });
-    assert_eq!(app.waveform.len(), second_wf_len);
+    assert_eq!(app.playback.waveform.len(), second_wf_len);
     assert!(app.active_wave_levels().is_some(), "a stale result keeps the levels");
     assert_eq!(app.waveform_revision(), second_rev);
-    assert!(!Arc::ptr_eq(app.song.as_ref().unwrap(), &stale_clip));
-    assert!(app.warnings.is_empty());
+    assert!(!Arc::ptr_eq(app.playback.song.as_ref().unwrap(), &stale_clip));
+    assert!(app.shell.warnings.is_empty());
 }
 
 #[test]
@@ -159,20 +159,20 @@ fn play_from_while_song_loading_waits_and_stop_clears_pending_play() {
 
     let hold = Arc::new(AtomicBool::new(true));
     let mut app = Application::headless();
-    app.song_decode_hold = Some(hold.clone());
+    app.jobs.song_decode_hold = Some(hold.clone());
     app.request_open(map);
     wait_open(&mut app);
 
     app.play_from(400.0);
-    assert!(app.pending_play_on_song);
-    assert_eq!(app.status, "Loading song…");
+    assert!(app.jobs.pending_play_on_song);
+    assert_eq!(app.shell.status, "Loading song…");
     app.stop();
-    assert!(!app.pending_play_on_song);
+    assert!(!app.jobs.pending_play_on_song);
 
     hold.store(false, Ordering::Relaxed);
     wait_song(&mut app);
-    assert_eq!(app.started_play_count, 0);
-    assert_eq!(app.status, "Difficulty loaded");
+    assert_eq!(app.playback.started_play_count, 0);
+    assert_eq!(app.shell.status, "Difficulty loaded");
 }
 
 #[test]
@@ -189,10 +189,10 @@ fn failed_drum_vst_load_and_restore_preserve_saved_session_and_preset() {
     proj.save(project::SessionSettings { drum_vst: Some(saved_vst.clone()), ..proj.settings.clone() }).unwrap();
 
     let mut app = Application::headless();
-    app.project_root = Some(root.clone());
+    app.doc_session.project_root = Some(root.clone());
     app.request_open(map.clone());
     wait_open(&mut app);
-    assert!(app.drum_vst.is_none());
+    assert!(app.plugins.drum_vst.is_none());
     assert_eq!(project::Project::load(&root, None, &canonical).unwrap().settings.drum_vst, Some(saved_vst.clone()));
 
     // A failing replacement load must not wipe the saved Drum VST3 choice or preset.
@@ -210,12 +210,12 @@ fn failed_drum_vst_load_and_restore_preserve_saved_session_and_preset() {
 
 fn stored(app: &Application) -> project::SessionSettings {
     let path = &app.document().unwrap().path;
-    project::Project::load(app.project_root.as_ref().unwrap(), None, path).unwrap().settings
+    project::Project::load(app.doc_session.project_root.as_ref().unwrap(), None, path).unwrap().settings
 }
 
 fn wait_drum_vst(app: &mut Application) {
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.drum_vst_loading {
+    while app.plugins.drum_vst_loading {
         app.poll();
         assert!(Instant::now() < deadline, "drum VST3 restore job timed out");
         std::thread::sleep(Duration::from_millis(5));
@@ -244,18 +244,18 @@ fn opening_map_with_saved_drum_vst_is_nonblocking_and_preserves_session_on_error
 
     let hold = Arc::new(AtomicBool::new(true));
     let mut app = Application::headless();
-    app.project_root = Some(projects.clone());
-    app.vst3 = vst3::Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(scratch.path("missing-dawsu-vst3-host.exe"));
-    app.drum_vst_restore_hold = Some(hold.clone());
+    app.doc_session.project_root = Some(projects.clone());
+    app.plugins.vst3 = vst3::Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(scratch.path("missing-dawsu-vst3-host.exe"));
+    app.plugins.drum_vst_restore_hold = Some(hold.clone());
     app.request_open(map.clone());
     wait_open(&mut app);
 
     // Map opens immediately and is editable while the sidecar restore is still running.
     assert!(app.document().is_some());
-    assert!(!app.busy);
-    assert!(app.drum_vst_loading);
-    assert!(app.drum_vst.is_none());
-    assert!(app.status.contains("Loading drum kit…"), "unexpected status while loading drum kit: {}", app.status);
+    assert!(!app.jobs.busy);
+    assert!(app.plugins.drum_vst_loading);
+    assert!(app.plugins.drum_vst.is_none());
+    assert!(app.shell.status.contains("Loading drum kit…"), "unexpected status while loading drum kit: {}", app.shell.status);
 
     let hit_lane = app.document().unwrap().composer.hitsounds().moments()[0].hits().next().unwrap().clone();
     app.select_hit(HitKey { moment: 0, lane: hit_lane }, false);
@@ -269,19 +269,19 @@ fn opening_map_with_saved_drum_vst_is_nonblocking_and_preserves_session_on_error
     // Let the background restore finish (fails cleanly because sidecar isn't built in unit test).
     hold.store(false, Ordering::Relaxed);
     wait_drum_vst(&mut app);
-    assert!(!app.drum_vst_loading);
-    assert!(app.status.contains("Drum VST3 unavailable:"), "unexpected status after unavailable VST3: {}", app.status);
+    assert!(!app.plugins.drum_vst_loading);
+    assert!(app.shell.status.contains("Drum VST3 unavailable:"), "unexpected status after unavailable VST3: {}", app.shell.status);
     app.save_session().unwrap();
     assert_eq!(stored(&app).drum_vst.as_ref(), Some(&saved_vst));
 
     // Missing plugin path reports unavailable immediately without spawning a background thread.
     std::fs::remove_file(&plugin_path).unwrap();
     let mut reopened = Application::headless();
-    reopened.project_root = Some(projects);
+    reopened.doc_session.project_root = Some(projects);
     reopened.request_open(map);
     wait_open(&mut reopened);
-    assert!(!reopened.drum_vst_loading);
-    assert!(reopened.status.contains("Drum VST3 unavailable:"), "unexpected status for missing plugin file: {}", reopened.status);
+    assert!(!reopened.plugins.drum_vst_loading);
+    assert!(reopened.shell.status.contains("Drum VST3 unavailable:"), "unexpected status for missing plugin file: {}", reopened.shell.status);
     reopened.save_session().unwrap();
     assert_eq!(stored(&reopened).drum_vst.as_ref(), Some(&saved_vst));
 }
@@ -310,15 +310,15 @@ fn opening_second_map_cancels_first_drum_vst_restore_and_drops_stale_ready() {
 
     let hold = Arc::new(AtomicBool::new(true));
     let mut app = Application::headless();
-    app.project_root = Some(projects);
-    app.vst3 = vst3::Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(scratch.path("missing-dawsu-vst3-host.exe"));
-    app.drum_vst_restore_hold = Some(hold.clone());
+    app.doc_session.project_root = Some(projects);
+    app.plugins.vst3 = vst3::Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(scratch.path("missing-dawsu-vst3-host.exe"));
+    app.plugins.drum_vst_restore_hold = Some(hold.clone());
 
     app.request_open(first);
     wait_open(&mut app);
     let gen1 = app.document_generation();
-    let first_cancel = app.drum_vst_cancel.clone();
-    assert!(app.drum_vst_loading);
+    let first_cancel = app.plugins.drum_vst_cancel.clone();
+    assert!(app.plugins.drum_vst_loading);
     assert!(!first_cancel.load(Ordering::Relaxed));
 
     // Switch to the second map (which has no saved VST3).
@@ -330,9 +330,9 @@ fn opening_second_map_cancels_first_drum_vst_restore_and_drops_stale_ready() {
 
     let gen2 = app.document_generation();
     assert_ne!(gen1, gen2);
-    assert!(!app.drum_vst_loading);
-    assert!(app.drum_vst.is_none());
-    let status_before = app.status.clone();
+    assert!(!app.plugins.drum_vst_loading);
+    assert!(app.plugins.drum_vst.is_none());
+    let status_before = app.shell.status.clone();
 
     // Inject a stale DrumVstReady for gen1 and verify it is ignored cleanly.
     app.apply_drum_vst_job_result(JobResult::DrumVstReady {
@@ -341,10 +341,10 @@ fn opening_second_map_cancels_first_drum_vst_restore_and_drops_stale_ready() {
         note_names: Vec::new(),
         result: Err("stale vst error".into()),
     });
-    assert_eq!(app.status, status_before);
-    assert!(!app.drum_vst_loading);
-    assert!(app.drum_vst.is_none());
-    assert!(app.drum_vst_saved.is_none());
+    assert_eq!(app.shell.status, status_before);
+    assert!(!app.plugins.drum_vst_loading);
+    assert!(app.plugins.drum_vst.is_none());
+    assert!(app.plugins.drum_vst_saved.is_none());
 }
 
 const ONE_HIT_MAP: &[u8] =
@@ -352,7 +352,7 @@ const ONE_HIT_MAP: &[u8] =
 const NO_SONG_MAP: &[u8] = b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,1,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
 
 fn open_map(app: &mut Application, path: &std::path::Path, hold: Option<Arc<AtomicBool>>) {
-    app.song_decode_hold = hold;
+    app.jobs.song_decode_hold = hold;
     app.request_open(path.to_path_buf());
     wait_open(app);
 }
@@ -364,13 +364,13 @@ fn reversed_cycle_survives_reload() {
     std::fs::write(&map, NO_SONG_MAP).unwrap();
     std::fs::write(&other, NO_SONG_MAP).unwrap();
     let mut app = Application::headless();
-    app.project_root = Some(scratch.path("projects"));
+    app.doc_session.project_root = Some(scratch.path("projects"));
     open_map(&mut app, &map, None);
     // R before L: a skip range over 500..2500, cycle on.
     app.set_locators(2500.0, 500.0, true);
     open_map(&mut app, &other, None);
     open_map(&mut app, &map, None);
-    assert_eq!((app.locator_left, app.locator_right, app.cycle), (2500.0, 500.0, true));
+    assert_eq!((app.editor_view.locator_left, app.editor_view.locator_right, app.editor_view.cycle), (2500.0, 500.0, true));
 }
 
 #[test]
@@ -382,7 +382,7 @@ fn reversed_cycle_survives_async_reload() {
     // 4 s of audio; the document alone is 3000 ms long (last hit at 1000 ms + 2000 ms).
     std::fs::write(scratch.path("song.wav"), test_wav(48_000 * 4)).unwrap();
     let mut app = Application::headless();
-    app.project_root = Some(scratch.path("projects"));
+    app.doc_session.project_root = Some(scratch.path("projects"));
     open_map(&mut app, &map, None);
     wait_song(&mut app);
     // Skip the outro: L sits past the document's provisional 3000 ms length.
@@ -391,14 +391,14 @@ fn reversed_cycle_survives_async_reload() {
 
     let hold = Arc::new(AtomicBool::new(true));
     open_map(&mut app, &map, Some(hold.clone()));
-    assert!(app.song_loading);
+    assert!(app.jobs.song_loading);
     hold.store(false, Ordering::Relaxed);
     wait_song(&mut app);
-    assert_eq!((app.locator_left, app.locator_right, app.cycle), (3800.0, 500.0, true));
+    assert_eq!((app.editor_view.locator_left, app.editor_view.locator_right, app.editor_view.cycle), (3800.0, 500.0, true));
 
     // The restored values are what the next session save writes back.
     open_map(&mut app, &other, None);
     open_map(&mut app, &map, None);
     wait_song(&mut app);
-    assert_eq!((app.locator_left, app.locator_right, app.cycle), (3800.0, 500.0, true));
+    assert_eq!((app.editor_view.locator_left, app.editor_view.locator_right, app.editor_view.cycle), (3800.0, 500.0, true));
 }

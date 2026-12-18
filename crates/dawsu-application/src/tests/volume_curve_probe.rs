@@ -39,7 +39,7 @@ fn export_once(app: &mut Application, options: &crate::ExportOptions, backups: &
     let id = preview.id;
     app.run_export_in(id, backups.to_path_buf()).unwrap();
     wait(app);
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     assert_eq!(app.export_status().write_error, None);
 }
 
@@ -73,8 +73,8 @@ fn legacy_envelope_export_twice_compounds() {
     let mut app = Application::headless();
     // Shared Base, backups and receipts stay in the fixture, never in the real data folder.
     let data = scratch.path("data");
-    app.data_root = data.clone();
-    app.project_root = Some(data.join("projects"));
+    app.shell.data_root = data.clone();
+    app.doc_session.project_root = Some(data.join("projects"));
     open(&mut app, source.clone());
     let envelope = VolumeEnvelope::new(vec![VolumePoint { time_ms: 0, volume: 50, curve: CurveKind::Step }]);
     app.shared_base_set_volume_envelope(None, envelope).unwrap();

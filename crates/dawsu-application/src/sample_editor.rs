@@ -225,10 +225,10 @@ impl Application {
     /// Opens the floating Sample Editor for the timeline lane at `lane_row`.
     /// Always loads the true beatmap/skin clip via `clip_for_lane` (never playback-only skin overrides).
     pub fn open_sample_editor_for_lane(&mut self, lane_row: usize) -> Result<(), String> {
-        let doc = self.document.as_ref().ok_or("Open a difficulty first.")?;
+        let doc = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
         let lane = doc.composer.lanes.get(lane_row).ok_or("That lane does not exist.")?.clone();
         let map_path = doc.path.clone();
-        let doc_generation = self.document_generation;
+        let doc_generation = self.doc_session.document_generation;
         let clip = self.clip_for_lane(&lane).cloned().ok_or_else(|| format!("No playable audio clip loaded for {}.", lane_display_label(&lane)))?;
         let can_replace = !matches!(lane, SampleIdentity::Standard { sound: Sound::Slider(_), .. });
         let label = lane_display_label(&lane);
@@ -256,26 +256,26 @@ impl Application {
 
         self.sample_editor_stop();
         self.unload_sample_editor_vst3();
-        self.sample_editor.clear();
-        self.sample_editor.open = true;
-        self.sample_editor.vst.sidecar_available = self.vst3.is_sidecar_available();
-        self.sample_editor.target = Some(target);
-        self.sample_editor.source_waveform = build_waveform_summary(&clip, 0.0, 1.0, WAVEFORM_COLUMNS);
-        self.sample_editor.source_clip = Some(clip);
-        self.sample_editor.bump();
+        self.editor_view.sample_editor.clear();
+        self.editor_view.sample_editor.open = true;
+        self.editor_view.sample_editor.vst.sidecar_available = self.plugins.vst3.is_sidecar_available();
+        self.editor_view.sample_editor.target = Some(target);
+        self.editor_view.sample_editor.source_waveform = build_waveform_summary(&clip, 0.0, 1.0, WAVEFORM_COLUMNS);
+        self.editor_view.sample_editor.source_clip = Some(clip);
+        self.editor_view.sample_editor.bump();
         self.schedule_sample_editor_render();
         Ok(())
     }
 
     /// Closes the Sample Editor, cancelling pending renders and stopping only Sample Editor audition playback.
     pub fn close_sample_editor(&mut self) {
-        let had_lane = matches!(self.sample_editor.target, Some(SampleEditTarget::Lane { .. }));
+        let had_lane = matches!(self.editor_view.sample_editor.target, Some(SampleEditTarget::Lane { .. }));
         self.sample_editor_stop();
         self.unload_sample_editor_vst3();
-        if self.sample_editor.open || self.sample_editor.render_rx.is_some() {
-            self.sample_editor.clear();
+        if self.editor_view.sample_editor.open || self.editor_view.sample_editor.render_rx.is_some() {
+            self.editor_view.sample_editor.clear();
         }
-        if had_lane && !self.async_jobs.mapset_overview.playback.export_preview {
+        if had_lane && !self.jobs.async_jobs.mapset_overview.playback.export_preview {
             self.sync_audio();
         }
     }
@@ -283,38 +283,39 @@ impl Application {
     /// Live playback-only clip override while the Sample Editor is open for a lane in the active
     /// difficulty and A/B Original is off. Never consulted by Save, Export, Bounce, or RC checks.
     pub(crate) fn sample_editor_live_lane_clip(&self, hits: &dawsu_hitsounding::Hitsounds, played: &SampleIdentity) -> Option<&Arc<AudioClip>> {
-        if !self.sample_editor.open || self.sample_editor.ab_original {
+        if !self.editor_view.sample_editor.open || self.editor_view.sample_editor.ab_original {
             return None;
         }
-        let Some(SampleEditTarget::Lane { doc_generation, lane, .. }) = &self.sample_editor.target else {
+        let Some(SampleEditTarget::Lane { doc_generation, lane, .. }) = &self.editor_view.sample_editor.target else {
             return None;
         };
-        if *doc_generation != self.document_generation {
+        if *doc_generation != self.doc_session.document_generation {
             return None;
         }
         let target_played = hits.lane(lane)?.plays_as();
         if &target_played != played {
             return None;
         }
-        self.sample_editor.edited_clip.as_ref()
+        self.editor_view.sample_editor.edited_clip.as_ref()
     }
 
     pub fn sample_editor_is_open(&self) -> bool {
-        self.sample_editor.open
+        self.editor_view.sample_editor.open
     }
 
     pub fn sample_editor_revision(&self) -> u64 {
-        self.sample_editor.revision
+        self.editor_view.sample_editor.revision
     }
 
     pub fn sample_editor_snapshot(&self) -> Option<SampleEditorSnapshot> {
-        if !self.sample_editor.open {
+        if !self.editor_view.sample_editor.open {
             return None;
         }
-        let target = self.sample_editor.target.as_ref()?;
-        let source_duration_ms = self.sample_editor.source_clip.as_ref().map_or(0.0, |c| c.duration_ms());
+        let target = self.editor_view.sample_editor.target.as_ref()?;
+        let source_duration_ms = self.editor_view.sample_editor.source_clip.as_ref().map_or(0.0, |c| c.duration_ms());
         let (is_playing, playhead_frac) = self.sample_editor_playback_state();
         let available_lanes = self
+            .doc_session
             .document
             .as_ref()
             .map(|doc| {
@@ -329,37 +330,39 @@ impl Application {
             .unwrap_or_default();
         Some(SampleEditorSnapshot {
             open: true,
-            revision: self.sample_editor.revision,
+            revision: self.editor_view.sample_editor.revision,
             target_label: target.label().to_string(),
-            can_replace_lane: target.can_replace_lane() && self.document.is_some(),
-            can_bounce_new_lane: self.document.is_some(),
-            recipe: self.sample_editor.recipe.clone(),
-            is_dirty: !self.sample_editor.recipe.is_default() || self.sample_editor.layer_b_clip.is_some() || !self.sample_editor.vst.slots.is_empty(),
-            can_undo: !self.sample_editor.undo.is_empty(),
-            can_redo: !self.sample_editor.redo.is_empty(),
-            ab_original: self.sample_editor.ab_original,
-            looping: self.sample_editor.looping,
+            can_replace_lane: target.can_replace_lane() && self.doc_session.document.is_some(),
+            can_bounce_new_lane: self.doc_session.document.is_some(),
+            recipe: self.editor_view.sample_editor.recipe.clone(),
+            is_dirty: !self.editor_view.sample_editor.recipe.is_default()
+                || self.editor_view.sample_editor.layer_b_clip.is_some()
+                || !self.editor_view.sample_editor.vst.slots.is_empty(),
+            can_undo: !self.editor_view.sample_editor.undo.is_empty(),
+            can_redo: !self.editor_view.sample_editor.redo.is_empty(),
+            ab_original: self.editor_view.sample_editor.ab_original,
+            looping: self.editor_view.sample_editor.looping,
             is_playing,
             playhead_frac,
-            rendering: self.sample_editor.render_rx.is_some(),
-            error: self.sample_editor.error.clone(),
-            source_waveform: self.sample_editor.source_waveform.clone(),
-            edited_waveform: self.sample_editor.edited_waveform.clone(),
-            layer_b_label: self.sample_editor.layer_b_label.clone(),
-            layer_b_waveform: self.sample_editor.layer_b_waveform.clone(),
+            rendering: self.editor_view.sample_editor.render_rx.is_some(),
+            error: self.editor_view.sample_editor.error.clone(),
+            source_waveform: self.editor_view.sample_editor.source_waveform.clone(),
+            edited_waveform: self.editor_view.sample_editor.edited_waveform.clone(),
+            layer_b_label: self.editor_view.sample_editor.layer_b_label.clone(),
+            layer_b_waveform: self.editor_view.sample_editor.layer_b_waveform.clone(),
             available_lanes,
-            metrics: self.sample_editor.metrics,
-            health: self.sample_editor.health.clone(),
+            metrics: self.editor_view.sample_editor.metrics,
+            health: self.editor_view.sample_editor.health.clone(),
             source_duration_ms,
-            view_start_frac: self.sample_editor.view_start_frac,
-            view_end_frac: self.sample_editor.view_end_frac,
+            view_start_frac: self.editor_view.sample_editor.view_start_frac,
+            view_end_frac: self.editor_view.sample_editor.view_end_frac,
             leading_silence_trims_nothing: self.leading_silence_trims_nothing(),
             vst3_slots: self.sample_editor_vst3_slot_views(),
             available_effects: self.sample_editor_available_effects(),
-            vst3_sidecar_available: self.sample_editor.vst.sidecar_available,
-            vst3_loading: self.sample_editor.vst.is_loading(),
-            bouncing: self.sample_editor.vst.is_bouncing(),
-            pending_silent_bounce: self.sample_editor.vst.pending_silent_bounce.clone(),
+            vst3_sidecar_available: self.editor_view.sample_editor.vst.sidecar_available,
+            vst3_loading: self.editor_view.sample_editor.vst.is_loading(),
+            bouncing: self.editor_view.sample_editor.vst.is_bouncing(),
+            pending_silent_bounce: self.editor_view.sample_editor.vst.pending_silent_bounce.clone(),
         })
     }
 
@@ -367,7 +370,7 @@ impl Application {
     /// start. Only a finished, error-free, non-silent render counts. With zero-crossing snap and a
     /// manual start above 0 the snap moves the start too, so the answer is unclear: `false`.
     fn leading_silence_trims_nothing(&self) -> bool {
-        let editor = &self.sample_editor;
+        let editor = &self.editor_view.sample_editor;
         let recipe = &editor.recipe;
         let Some(metrics) = editor.metrics else { return false };
         if !recipe.remove_leading_silence || editor.render_rx.is_some() || editor.error.is_some() || metrics.is_silent {
@@ -382,109 +385,109 @@ impl Application {
 
     /// Updates the Sample Editor recipe without bumping `Application::view_revision`.
     pub fn sample_editor_set_recipe(&mut self, recipe: SampleEditRecipe, record_undo: bool) {
-        if !self.sample_editor.open {
+        if !self.editor_view.sample_editor.open {
             return;
         }
         let next = recipe.sanitized();
-        if next == self.sample_editor.recipe {
+        if next == self.editor_view.sample_editor.recipe {
             return;
         }
         if record_undo {
-            let prev = self.sample_editor.recipe.clone();
-            self.sample_editor.push_undo(prev);
+            let prev = self.editor_view.sample_editor.recipe.clone();
+            self.editor_view.sample_editor.push_undo(prev);
         }
-        self.sample_editor.recipe = next;
-        self.sample_editor.error = None;
-        self.sample_editor.bump();
+        self.editor_view.sample_editor.recipe = next;
+        self.editor_view.sample_editor.error = None;
+        self.editor_view.sample_editor.bump();
         self.schedule_sample_editor_render();
     }
 
     /// Records a single undo checkpoint explicitly (e.g. when a slider drag starts).
     pub fn sample_editor_push_undo_checkpoint(&mut self, previous: SampleEditRecipe) {
-        if self.sample_editor.open {
-            self.sample_editor.push_undo(previous.sanitized());
-            self.sample_editor.bump();
+        if self.editor_view.sample_editor.open {
+            self.editor_view.sample_editor.push_undo(previous.sanitized());
+            self.editor_view.sample_editor.bump();
         }
     }
 
     pub fn sample_editor_undo(&mut self) {
-        if !self.sample_editor.open {
+        if !self.editor_view.sample_editor.open {
             return;
         }
-        let Some(prev) = self.sample_editor.undo.pop_back() else { return };
-        let current = std::mem::replace(&mut self.sample_editor.recipe, prev);
-        self.sample_editor.redo.push(current);
-        self.sample_editor.error = None;
-        self.sample_editor.bump();
+        let Some(prev) = self.editor_view.sample_editor.undo.pop_back() else { return };
+        let current = std::mem::replace(&mut self.editor_view.sample_editor.recipe, prev);
+        self.editor_view.sample_editor.redo.push(current);
+        self.editor_view.sample_editor.error = None;
+        self.editor_view.sample_editor.bump();
         self.schedule_sample_editor_render();
     }
 
     pub fn sample_editor_redo(&mut self) {
-        if !self.sample_editor.open {
+        if !self.editor_view.sample_editor.open {
             return;
         }
-        let Some(next) = self.sample_editor.redo.pop() else { return };
-        let current = std::mem::replace(&mut self.sample_editor.recipe, next);
-        if self.sample_editor.undo.len() >= MAX_UNDO_STEPS {
-            self.sample_editor.undo.pop_front();
+        let Some(next) = self.editor_view.sample_editor.redo.pop() else { return };
+        let current = std::mem::replace(&mut self.editor_view.sample_editor.recipe, next);
+        if self.editor_view.sample_editor.undo.len() >= MAX_UNDO_STEPS {
+            self.editor_view.sample_editor.undo.pop_front();
         }
-        self.sample_editor.undo.push_back(current);
-        self.sample_editor.error = None;
-        self.sample_editor.bump();
+        self.editor_view.sample_editor.undo.push_back(current);
+        self.editor_view.sample_editor.error = None;
+        self.editor_view.sample_editor.bump();
         self.schedule_sample_editor_render();
     }
 
     pub fn sample_editor_reset(&mut self) {
-        if !self.sample_editor.open {
+        if !self.editor_view.sample_editor.open {
             return;
         }
-        let had_vst = !self.sample_editor.vst.slots.is_empty()
-            || self.sample_editor.vst.is_loading()
-            || self.sample_editor.vst.is_bouncing()
-            || self.sample_editor.vst.pending_silent_bounce.is_some();
-        let had_layer_b = self.sample_editor.layer_b_clip.is_some();
-        let had_recipe = !self.sample_editor.recipe.is_default();
+        let had_vst = !self.editor_view.sample_editor.vst.slots.is_empty()
+            || self.editor_view.sample_editor.vst.is_loading()
+            || self.editor_view.sample_editor.vst.is_bouncing()
+            || self.editor_view.sample_editor.vst.pending_silent_bounce.is_some();
+        let had_layer_b = self.editor_view.sample_editor.layer_b_clip.is_some();
+        let had_recipe = !self.editor_view.sample_editor.recipe.is_default();
         self.unload_sample_editor_vst3();
-        self.sample_editor.layer_b_clip = None;
-        self.sample_editor.layer_b_label = None;
-        self.sample_editor.layer_b_aligned = None;
-        self.sample_editor.layer_b_waveform = WaveformSummary::default();
+        self.editor_view.sample_editor.layer_b_clip = None;
+        self.editor_view.sample_editor.layer_b_label = None;
+        self.editor_view.sample_editor.layer_b_aligned = None;
+        self.editor_view.sample_editor.layer_b_waveform = WaveformSummary::default();
         if had_recipe {
-            let prev = self.sample_editor.recipe.clone();
-            self.sample_editor.push_undo(prev);
-            self.sample_editor.recipe = SampleEditRecipe::default();
+            let prev = self.editor_view.sample_editor.recipe.clone();
+            self.editor_view.sample_editor.push_undo(prev);
+            self.editor_view.sample_editor.recipe = SampleEditRecipe::default();
         }
         if had_vst || had_layer_b || had_recipe {
-            self.sample_editor.error = None;
-            self.sample_editor.bump();
+            self.editor_view.sample_editor.error = None;
+            self.editor_view.sample_editor.bump();
             self.schedule_sample_editor_render();
         }
     }
 
     pub fn sample_editor_set_ab_original(&mut self, original: bool) {
-        if !self.sample_editor.open || self.sample_editor.ab_original == original {
+        if !self.editor_view.sample_editor.open || self.editor_view.sample_editor.ab_original == original {
             return;
         }
         let (was_playing, frac) = self.sample_editor_playback_state();
-        self.sample_editor.ab_original = original;
-        self.sample_editor.bump();
+        self.editor_view.sample_editor.ab_original = original;
+        self.editor_view.sample_editor.bump();
         if was_playing {
             self.play_sample_editor_clip_now(frac.unwrap_or(0.0));
         }
-        if matches!(self.sample_editor.target, Some(SampleEditTarget::Lane { doc_generation, .. }) if doc_generation == self.document_generation)
-            && !self.async_jobs.mapset_overview.playback.export_preview
+        if matches!(self.editor_view.sample_editor.target, Some(SampleEditTarget::Lane { doc_generation, .. }) if doc_generation == self.doc_session.document_generation)
+            && !self.jobs.async_jobs.mapset_overview.playback.export_preview
         {
             self.sync_audio();
         }
     }
 
     pub fn sample_editor_set_looping(&mut self, looping: bool) {
-        if !self.sample_editor.open || self.sample_editor.looping == looping {
+        if !self.editor_view.sample_editor.open || self.editor_view.sample_editor.looping == looping {
             return;
         }
         let (was_playing, frac) = self.sample_editor_playback_state();
-        self.sample_editor.looping = looping;
-        self.sample_editor.bump();
+        self.editor_view.sample_editor.looping = looping;
+        self.editor_view.sample_editor.bump();
         if was_playing {
             self.play_sample_editor_clip_now(frac.unwrap_or(0.0));
         }
@@ -492,7 +495,7 @@ impl Application {
 
     /// Loads a second sample (Layer B) from disk into the open Sample Editor without touching `view_revision`.
     pub fn sample_editor_load_layer_b_file(&mut self, path: &Path) -> Result<(), String> {
-        if !self.sample_editor.open {
+        if !self.editor_view.sample_editor.open {
             return Err("Open a sample in the Sample Editor first.".into());
         }
         let clip = dawsu_audio::decode(path)?;
@@ -502,10 +505,10 @@ impl Application {
 
     /// Loads a second sample (Layer B) from an existing difficulty lane via `clip_for_lane`.
     pub fn sample_editor_load_layer_b_lane(&mut self, lane_row: usize) -> Result<(), String> {
-        if !self.sample_editor.open {
+        if !self.editor_view.sample_editor.open {
             return Err("Open a sample in the Sample Editor first.".into());
         }
-        let doc = self.document.as_ref().ok_or("Open a difficulty first.")?;
+        let doc = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
         let lane = doc.composer.lanes.get(lane_row).ok_or("That lane does not exist.")?.clone();
         let clip = self.clip_for_lane(&lane).cloned().ok_or_else(|| format!("No playable audio clip loaded for {}.", lane_display_label(&lane)))?;
         self.set_layer_b_clip(clip, lane_display_label(&lane))
@@ -520,54 +523,54 @@ impl Application {
         if duration_secs > MAX_DURATION_SECS + 1e-6 {
             return Err(format!("Layer B sample is {duration_secs:.1}s long (maximum supported length is {MAX_DURATION_SECS:.0}s)."));
         }
-        self.sample_editor.layer_b_clip = Some(clip);
-        self.sample_editor.layer_b_label = Some(label);
-        self.sample_editor.error = None;
-        self.sample_editor.bump();
+        self.editor_view.sample_editor.layer_b_clip = Some(clip);
+        self.editor_view.sample_editor.layer_b_label = Some(label);
+        self.editor_view.sample_editor.error = None;
+        self.editor_view.sample_editor.bump();
         self.schedule_sample_editor_render();
         Ok(())
     }
 
     /// Removes Layer B from the Sample Editor and re-renders Layer A alone.
     pub fn sample_editor_clear_layer_b(&mut self) {
-        if !self.sample_editor.open || self.sample_editor.layer_b_clip.is_none() {
+        if !self.editor_view.sample_editor.open || self.editor_view.sample_editor.layer_b_clip.is_none() {
             return;
         }
-        self.sample_editor.layer_b_clip = None;
-        self.sample_editor.layer_b_label = None;
-        self.sample_editor.layer_b_aligned = None;
-        self.sample_editor.layer_b_waveform = WaveformSummary::default();
-        self.sample_editor.recipe.layer_b = LayerBRecipe::default();
-        self.sample_editor.bump();
+        self.editor_view.sample_editor.layer_b_clip = None;
+        self.editor_view.sample_editor.layer_b_label = None;
+        self.editor_view.sample_editor.layer_b_aligned = None;
+        self.editor_view.sample_editor.layer_b_waveform = WaveformSummary::default();
+        self.editor_view.sample_editor.recipe.layer_b = LayerBRecipe::default();
+        self.editor_view.sample_editor.bump();
         self.schedule_sample_editor_render();
     }
 
     pub fn sample_editor_set_zoom(&mut self, start_frac: f32, end_frac: f32) {
-        if !self.sample_editor.open {
+        if !self.editor_view.sample_editor.open {
             return;
         }
         let s = start_frac.clamp(0.0, 0.99);
         let e = end_frac.clamp((s + 0.01).min(1.0), 1.0);
-        self.sample_editor.view_start_frac = s;
-        self.sample_editor.view_end_frac = e;
-        if let Some(src) = &self.sample_editor.source_clip {
-            self.sample_editor.source_waveform = build_waveform_summary(src, s, e, WAVEFORM_COLUMNS);
+        self.editor_view.sample_editor.view_start_frac = s;
+        self.editor_view.sample_editor.view_end_frac = e;
+        if let Some(src) = &self.editor_view.sample_editor.source_clip {
+            self.editor_view.sample_editor.source_waveform = build_waveform_summary(src, s, e, WAVEFORM_COLUMNS);
         }
-        if let Some(ed) = &self.sample_editor.edited_clip {
-            self.sample_editor.edited_waveform = build_waveform_summary(ed, s, e, WAVEFORM_COLUMNS);
+        if let Some(ed) = &self.editor_view.sample_editor.edited_clip {
+            self.editor_view.sample_editor.edited_waveform = build_waveform_summary(ed, s, e, WAVEFORM_COLUMNS);
         }
-        if let Some(lb) = &self.sample_editor.layer_b_aligned {
-            self.sample_editor.layer_b_waveform = build_waveform_summary(lb, s, e, WAVEFORM_COLUMNS);
+        if let Some(lb) = &self.editor_view.sample_editor.layer_b_aligned {
+            self.editor_view.sample_editor.layer_b_waveform = build_waveform_summary(lb, s, e, WAVEFORM_COLUMNS);
         }
-        self.sample_editor.bump();
+        self.editor_view.sample_editor.bump();
     }
 
     pub fn sample_editor_play_from(&mut self, norm_pos: f32) {
-        if !self.sample_editor.open {
+        if !self.editor_view.sample_editor.open {
             return;
         }
-        if !self.sample_editor.ab_original && self.sample_editor_has_open_vst3_editor() {
-            self.sample_editor.play_when_ready = Some(norm_pos.clamp(0.0, 1.0));
+        if !self.editor_view.sample_editor.ab_original && self.sample_editor_has_open_vst3_editor() {
+            self.editor_view.sample_editor.play_when_ready = Some(norm_pos.clamp(0.0, 1.0));
             self.schedule_sample_editor_render();
             return;
         }
@@ -575,15 +578,15 @@ impl Application {
     }
 
     fn play_sample_editor_clip_now(&mut self, norm_pos: f32) {
-        if !self.sample_editor.open {
+        if !self.editor_view.sample_editor.open {
             return;
         }
-        let clip = if self.sample_editor.ab_original {
-            self.sample_editor.source_clip.clone()
-        } else if let Some(ed) = self.sample_editor.edited_clip.clone() {
+        let clip = if self.editor_view.sample_editor.ab_original {
+            self.editor_view.sample_editor.source_clip.clone()
+        } else if let Some(ed) = self.editor_view.sample_editor.edited_clip.clone() {
             Some(ed)
         } else {
-            self.sample_editor.play_when_ready = Some(norm_pos.clamp(0.0, 1.0));
+            self.editor_view.sample_editor.play_when_ready = Some(norm_pos.clamp(0.0, 1.0));
             return;
         };
         let Some(clip) = clip else { return };
@@ -593,29 +596,29 @@ impl Application {
         }
         let start_frac = norm_pos.clamp(0.0, 1.0);
         let start_frame = f64::from(start_frac) * (frames.saturating_sub(1)) as f64;
-        let looping = self.sample_editor.looping;
+        let looping = self.editor_view.sample_editor.looping;
         self.stop_media_preview();
-        self.listen_owner = ListenOwner::SampleEditor;
-        if let Some(audio) = &self.audio {
-            self.sample_editor.headless_playback = None;
+        self.playback.listen_owner = ListenOwner::SampleEditor;
+        if let Some(audio) = &self.playback.audio {
+            self.editor_view.sample_editor.headless_playback = None;
             audio.listen_from(Some(clip), start_frame, looping);
         } else {
             let dur_ms = clip.duration_ms().max(1.0);
             let start_ms = f64::from(start_frac) * dur_ms;
-            self.sample_editor.headless_playback = Some((Instant::now(), start_ms, dur_ms, looping));
+            self.editor_view.sample_editor.headless_playback = Some((Instant::now(), start_ms, dur_ms, looping));
         }
-        self.sample_editor.bump();
+        self.editor_view.sample_editor.bump();
     }
 
     pub fn sample_editor_stop(&mut self) {
-        self.sample_editor.play_when_ready = None;
-        self.sample_editor.headless_playback = None;
-        if self.listen_owner == ListenOwner::SampleEditor {
-            self.listen_owner = ListenOwner::None;
-            if let Some(audio) = &self.audio {
+        self.editor_view.sample_editor.play_when_ready = None;
+        self.editor_view.sample_editor.headless_playback = None;
+        if self.playback.listen_owner == ListenOwner::SampleEditor {
+            self.playback.listen_owner = ListenOwner::None;
+            if let Some(audio) = &self.playback.audio {
                 audio.listen(None);
             }
-            self.sample_editor.bump();
+            self.editor_view.sample_editor.bump();
         }
     }
 
@@ -628,10 +631,10 @@ impl Application {
     }
 
     fn sample_editor_playback_state(&self) -> (bool, Option<f32>) {
-        if self.listen_owner != ListenOwner::SampleEditor {
+        if self.playback.listen_owner != ListenOwner::SampleEditor {
             return (false, None);
         }
-        if let Some(audio) = &self.audio {
+        if let Some(audio) = &self.playback.audio {
             if let Some((pos_ms, dur_ms)) = audio.listen_progress()
                 && dur_ms > 0.0
             {
@@ -639,7 +642,7 @@ impl Application {
             }
             return (false, None);
         }
-        if let Some((started, start_ms, dur_ms, looping)) = self.sample_editor.headless_playback {
+        if let Some((started, start_ms, dur_ms, looping)) = self.editor_view.sample_editor.headless_playback {
             let elapsed = started.elapsed().as_secs_f64() * 1000.0;
             let pos = start_ms + elapsed;
             if looping && dur_ms > 0.0 {
@@ -653,27 +656,27 @@ impl Application {
     }
 
     pub(crate) fn schedule_sample_editor_render(&mut self) {
-        let Some(source) = self.sample_editor.source_clip.clone() else { return };
-        if self.sample_editor.vst.is_bouncing() {
-            self.sample_editor.pending_rerender = true;
+        let Some(source) = self.editor_view.sample_editor.source_clip.clone() else { return };
+        if self.editor_view.sample_editor.vst.is_bouncing() {
+            self.editor_view.sample_editor.pending_rerender = true;
             return;
         }
-        if self.sample_editor.render_rx.is_some() {
-            self.sample_editor.pending_rerender = true;
-            self.sample_editor.vst.render_cancel.store(true, Ordering::Release);
+        if self.editor_view.sample_editor.render_rx.is_some() {
+            self.editor_view.sample_editor.pending_rerender = true;
+            self.editor_view.sample_editor.vst.render_cancel.store(true, Ordering::Release);
             return;
         }
-        self.sample_editor.pending_rerender = false;
-        self.sample_editor.vst.signal_cancel();
-        let cancel = Arc::clone(&self.sample_editor.vst.render_cancel);
-        self.sample_editor.generation = self.sample_editor.generation.wrapping_add(1);
-        let generation = self.sample_editor.generation;
-        let recipe = self.sample_editor.recipe.clone();
-        let layer_b = self.sample_editor.layer_b_clip.clone();
-        let vst_slots = self.sample_editor.vst.active_job_slots();
-        let label = self.sample_editor.target.as_ref().map_or_else(|| "sample.wav".into(), |t| t.label().to_string());
-        let view_start = self.sample_editor.view_start_frac;
-        let view_end = self.sample_editor.view_end_frac;
+        self.editor_view.sample_editor.pending_rerender = false;
+        self.editor_view.sample_editor.vst.signal_cancel();
+        let cancel = Arc::clone(&self.editor_view.sample_editor.vst.render_cancel);
+        self.editor_view.sample_editor.generation = self.editor_view.sample_editor.generation.wrapping_add(1);
+        let generation = self.editor_view.sample_editor.generation;
+        let recipe = self.editor_view.sample_editor.recipe.clone();
+        let layer_b = self.editor_view.sample_editor.layer_b_clip.clone();
+        let vst_slots = self.editor_view.sample_editor.vst.active_job_slots();
+        let label = self.editor_view.sample_editor.target.as_ref().map_or_else(|| "sample.wav".into(), |t| t.label().to_string());
+        let view_start = self.editor_view.sample_editor.view_start_frac;
+        let view_end = self.editor_view.sample_editor.view_end_frac;
         let (tx, rx) = mpsc::channel();
         let spawned = std::thread::Builder::new().name("dawsu-sample-editor".into()).spawn(move || {
             let outcome = match render_pre_fx(&source, layer_b.as_deref(), &recipe) {
@@ -706,21 +709,21 @@ impl Application {
             let _ = tx.send(outcome);
         });
         match spawned {
-            Ok(_) => self.sample_editor.render_rx = Some(rx),
+            Ok(_) => self.editor_view.sample_editor.render_rx = Some(rx),
             Err(err) => {
-                self.sample_editor.error = Some(format!("Sample Editor render worker unavailable: {err}"));
-                self.sample_editor.bump();
+                self.editor_view.sample_editor.error = Some(format!("Sample Editor render worker unavailable: {err}"));
+                self.editor_view.sample_editor.bump();
             }
         }
     }
 
     pub(crate) fn poll_sample_editor(&mut self) {
         self.poll_sample_editor_vst3();
-        if self.listen_owner == ListenOwner::SampleEditor && !self.sample_editor_playback_state().0 {
-            self.listen_owner = ListenOwner::None;
-            self.sample_editor.headless_playback = None;
+        if self.playback.listen_owner == ListenOwner::SampleEditor && !self.sample_editor_playback_state().0 {
+            self.playback.listen_owner = ListenOwner::None;
+            self.editor_view.sample_editor.headless_playback = None;
         }
-        let received = match self.sample_editor.render_rx.as_ref() {
+        let received = match self.editor_view.sample_editor.render_rx.as_ref() {
             Some(rx) => match rx.try_recv() {
                 Ok(outcome) => Some(Ok(outcome)),
                 Err(mpsc::TryRecvError::Empty) => None,
@@ -729,66 +732,63 @@ impl Application {
             None => None,
         };
         let Some(received) = received else { return };
-        self.sample_editor.render_rx = None;
+        let se = &mut self.editor_view.sample_editor;
+        se.render_rx = None;
         let mut rendered_ready = false;
         match received {
-            Ok(outcome) if outcome.generation == self.sample_editor.generation => {
-                self.sample_editor.vst.apply_slot_reports(&outcome.slot_reports);
+            Ok(outcome) if outcome.generation == se.generation => {
+                se.vst.apply_slot_reports(&outcome.slot_reports);
                 match outcome.result {
                     RenderResult::Ready(ok) => {
-                        let zoom_changed =
-                            (ok.view_start - self.sample_editor.view_start_frac).abs() > 1e-5 || (ok.view_end - self.sample_editor.view_end_frac).abs() > 1e-5;
-                        let waveform = if zoom_changed {
-                            build_waveform_summary(&ok.clip, self.sample_editor.view_start_frac, self.sample_editor.view_end_frac, WAVEFORM_COLUMNS)
-                        } else {
-                            ok.waveform
-                        };
+                        let zoom_changed = (ok.view_start - se.view_start_frac).abs() > 1e-5 || (ok.view_end - se.view_end_frac).abs() > 1e-5;
+                        let waveform =
+                            if zoom_changed { build_waveform_summary(&ok.clip, se.view_start_frac, se.view_end_frac, WAVEFORM_COLUMNS) } else { ok.waveform };
                         let layer_b_waveform = if zoom_changed {
                             ok.layer_b_aligned
                                 .as_ref()
-                                .map(|b| build_waveform_summary(b, self.sample_editor.view_start_frac, self.sample_editor.view_end_frac, WAVEFORM_COLUMNS))
+                                .map(|b| build_waveform_summary(b, se.view_start_frac, se.view_end_frac, WAVEFORM_COLUMNS))
                                 .unwrap_or_default()
                         } else {
                             ok.layer_b_waveform
                         };
-                        self.sample_editor.edited_clip = Some(ok.clip);
-                        self.sample_editor.metrics = Some(ok.metrics);
-                        self.sample_editor.edited_waveform = waveform;
-                        self.sample_editor.layer_b_aligned = ok.layer_b_aligned;
-                        self.sample_editor.layer_b_waveform = layer_b_waveform;
-                        self.sample_editor.health = Some(ok.health);
-                        self.sample_editor.error = None;
+                        se.edited_clip = Some(ok.clip);
+                        se.metrics = Some(ok.metrics);
+                        se.edited_waveform = waveform;
+                        se.layer_b_aligned = ok.layer_b_aligned;
+                        se.layer_b_waveform = layer_b_waveform;
+                        se.health = Some(ok.health);
+                        se.error = None;
                         rendered_ready = true;
                     }
                     RenderResult::Cancelled => {}
                     RenderResult::Err(err) => {
-                        self.sample_editor.error = Some(err);
+                        se.error = Some(err);
                     }
                 }
-                self.sample_editor.bump();
+                se.bump();
             }
             Ok(_) => {}
             Err(()) => {
-                self.sample_editor.error = Some("Sample render stopped unexpectedly.".into());
-                self.sample_editor.bump();
+                se.error = Some("Sample render stopped unexpectedly.".into());
+                se.bump();
             }
         }
-        if rendered_ready && !self.sample_editor.ab_original {
-            if matches!(self.sample_editor.target, Some(SampleEditTarget::Lane { doc_generation, .. }) if doc_generation == self.document_generation)
-                && !self.async_jobs.mapset_overview.playback.export_preview
+        if rendered_ready && !self.editor_view.sample_editor.ab_original {
+            if matches!(self.editor_view.sample_editor.target, Some(SampleEditTarget::Lane { doc_generation, .. }) if doc_generation == self.doc_session.document_generation)
+                && !self.jobs.async_jobs.mapset_overview.playback.export_preview
             {
                 self.sync_audio();
             }
-            if self.sample_editor.looping
-                && self.sample_editor.play_when_ready.is_none()
+            if self.editor_view.sample_editor.looping
+                && self.editor_view.sample_editor.play_when_ready.is_none()
                 && let (true, frac) = self.sample_editor_playback_state()
             {
                 self.play_sample_editor_clip_now(frac.unwrap_or(0.0));
             }
         }
-        if self.sample_editor.pending_rerender {
+        if self.editor_view.sample_editor.pending_rerender {
             self.schedule_sample_editor_render();
-        } else if let Some(start_frac) = self.sample_editor.play_when_ready.take() {
+        } else if let Some(start_frac) = self.editor_view.sample_editor.play_when_ready.take() {
             self.play_sample_editor_clip_now(start_frac);
         }
     }
@@ -879,17 +879,17 @@ mod tests {
         let row = app.document().unwrap().composer.lanes.iter().position(|l| l == &clap).expect("clap lane");
         let before_clip_len = app.clip_for_lane(&clap).unwrap().samples.len();
 
-        let rev_before = app.view_revision;
+        let rev_before = app.editor_view.view_revision;
         app.open_sample_editor_for_lane(row).unwrap();
         let snap1 = wait_for_render(&mut app);
         assert!(snap1.can_replace_lane);
-        assert_eq!(app.view_revision, rev_before, "opening sample editor must not bump Application::view_revision");
+        assert_eq!(app.editor_view.view_revision, rev_before, "opening sample editor must not bump Application::view_revision");
 
         let rev1 = app.sample_editor_revision();
         app.sample_editor_set_recipe(SampleEditRecipe { gain_db: 6.0, trim_start_ms: 10.0, ..Default::default() }, true);
         let snap2 = wait_for_render(&mut app);
         assert!(app.sample_editor_revision() > rev1);
-        assert_eq!(app.view_revision, rev_before, "recipe edits must not bump Application::view_revision");
+        assert_eq!(app.editor_view.view_revision, rev_before, "recipe edits must not bump Application::view_revision");
         assert!(snap2.metrics.unwrap().frames < before_clip_len);
 
         // Bounce & Replace lane updates lane + audio; single Ctrl+Z Undo restores original lane.
@@ -940,7 +940,7 @@ mod tests {
 
         app.close_document();
         assert!(!app.sample_editor_is_open());
-        assert_eq!(app.listen_owner, ListenOwner::None);
+        assert_eq!(app.playback.listen_owner, ListenOwner::None);
     }
 
     #[test]
@@ -948,7 +948,7 @@ mod tests {
         let (scratch, mut app, _osu) = open_test_map("se-d2-d3-app");
         let clap = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(1) };
         let row = app.document().unwrap().composer.lanes.iter().position(|l| l == &clap).expect("clap lane");
-        let rev_before = app.view_revision;
+        let rev_before = app.editor_view.view_revision;
         app.open_sample_editor_for_lane(row).unwrap();
         let _ = wait_for_render(&mut app);
 
@@ -969,7 +969,7 @@ mod tests {
         );
         let snap_d2 = wait_for_render(&mut app);
         assert!(snap_d2.metrics.unwrap().comp_peak_gr_db > 1.0);
-        assert_eq!(app.view_revision, rev_before);
+        assert_eq!(app.editor_view.view_revision, rev_before);
 
         // Phase D3: load Layer B from disk, apply offset, verify waveform + bounce + clear.
         let layer_b_path = scratch.path("layer_b.wav");
@@ -978,7 +978,7 @@ mod tests {
         let snap_lb = wait_for_render(&mut app);
         assert_eq!(snap_lb.layer_b_label.as_deref(), Some("layer_b.wav"));
         assert!(!snap_lb.layer_b_waveform.columns.is_empty());
-        assert_eq!(app.view_revision, rev_before);
+        assert_eq!(app.editor_view.view_revision, rev_before);
 
         let mut layered_recipe = snap_lb.recipe.clone();
         layered_recipe.layer_b.offset_ms = 25.0;
@@ -1131,13 +1131,13 @@ mod tests {
         // 1. Start looped audition and change time_stretch -> looping playback hot-swaps to the new duration.
         app.sample_editor_set_looping(true);
         app.sample_editor_play_from(0.0);
-        let initial_dur = app.sample_editor.headless_playback.expect("headless loop active").2;
-        assert!(app.sample_editor.headless_playback.unwrap().3, "loop flag active");
+        let initial_dur = app.editor_view.sample_editor.headless_playback.expect("headless loop active").2;
+        assert!(app.editor_view.sample_editor.headless_playback.unwrap().3, "loop flag active");
 
         app.sample_editor_set_recipe(SampleEditRecipe { time_stretch: 2.0, ..Default::default() }, true);
         wait_for_render(&mut app);
 
-        let updated = app.sample_editor.headless_playback.expect("loop playback stays active after FX render");
+        let updated = app.editor_view.sample_editor.headless_playback.expect("loop playback stays active after FX render");
         assert!(updated.3, "loop remains active");
         assert!(updated.2 > initial_dur * 1.8, "looping playback hot-swapped to 2x stretched clip: {initial_dur} -> {}", updated.2);
 
