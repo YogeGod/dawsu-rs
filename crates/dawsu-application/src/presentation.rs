@@ -635,18 +635,18 @@ mod modding_timestamp_tests {
         let mut app = Application::headless();
         app.request_open(path);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(app.document().is_some(), "{:?}", app.error);
+        assert!(app.document().is_some(), "{:?}", app.shell.error);
         (scratch, app)
     }
 
     /// Selects one hit on each moment at these times.
     fn select_at(app: &mut Application, times: &[f64]) {
-        let document = app.document.as_mut().unwrap();
+        let document = app.doc_session.document.as_mut().unwrap();
         let keys: Vec<HitKey> = document
             .composer
             .hitsounds()
@@ -709,12 +709,12 @@ mod hidden_hits_tests {
         let mut app = Application::headless_persistent(scratch.path("data"));
         app.request_open(path);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(app.document().is_some(), "{:?}", app.error);
+        assert!(app.document().is_some(), "{:?}", app.shell.error);
         app
     }
 
@@ -763,10 +763,10 @@ mod hidden_hits_tests {
         let path = scratch.path("map.osu");
         std::fs::write(&path, MAP).unwrap();
         let mut app = Application::headless_persistent(scratch.path("data"));
-        app.preferences.default_samples = defaults;
+        app.shell.preferences.default_samples = defaults;
         app.request_open(path);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
@@ -774,7 +774,7 @@ mod hidden_hits_tests {
         let (normal2, whistle2) = (index2(Hitsound::Normal), index2(Hitsound::Whistle));
         assert!(app.lane_clip(&normal2).is_some(), "fixture: the index-2 hitnormal plays the skin hitnormal");
         {
-            let c = &mut app.document.as_mut().unwrap().composer;
+            let c = &mut app.doc_session.document.as_mut().unwrap().composer;
             let moment = c.hitsounds().moments().iter().position(|m| m.has_hit(&normal2)).expect("the index-2 hit");
             c.selected.replace([HitKey { moment, lane: normal2.clone() }]);
         }
@@ -790,14 +790,14 @@ mod hidden_hits_tests {
         app.set_default_hitsound_mode(true);
         let normal2 = index2(Hitsound::Normal);
         {
-            let c = &mut app.document.as_mut().unwrap().composer;
+            let c = &mut app.doc_session.document.as_mut().unwrap().composer;
             let moment = c.hitsounds().moments().iter().position(|m| m.has_hit(&normal2)).expect("the index-2 hit");
             c.selected.replace([HitKey { moment, lane: normal2.clone() }]);
         }
         app.command("copy");
         app.seek(3000.0);
         app.command("paste");
-        assert_eq!(app.status, "Pasted 1 hit");
+        assert_eq!(app.shell.status, "Pasted 1 hit");
         let c = &app.document().unwrap().composer;
         let selected: Vec<HitKey> = c.selected.items().iter().cloned().collect();
         assert_eq!(selected.len(), 1, "the pasted hit is selected");
@@ -812,7 +812,7 @@ mod hidden_hits_tests {
         let normal2 = index2(Hitsound::Normal);
         let whistle2 = index2(Hitsound::Whistle);
         {
-            let c = &mut app.document.as_mut().unwrap().composer;
+            let c = &mut app.doc_session.document.as_mut().unwrap().composer;
             let moment = c.hitsounds().moments().iter().position(|m| m.has_hit(&normal2)).expect("the index-2 hit");
             c.selected.replace([HitKey { moment, lane: normal2.clone() }]);
         }
@@ -846,7 +846,7 @@ mod hidden_hits_tests {
         let normal2 = index2(Hitsound::Normal);
         {
             // Index-2 hitnormals at 1000 and 1500 ms, both selected.
-            let c = &mut app.document.as_mut().unwrap().composer;
+            let c = &mut app.doc_session.document.as_mut().unwrap().composer;
             c.add(1500.0, normal2.clone(), 70, 5.0);
             let keys: Vec<HitKey> = c
                 .hitsounds()
@@ -862,7 +862,7 @@ mod hidden_hits_tests {
         app.command("copy");
         app.seek(1500.0);
         app.command("paste");
-        assert_eq!(app.status, "Pasted 1 hit · 1 already there (kept)");
+        assert_eq!(app.shell.status, "Pasted 1 hit · 1 already there (kept)");
         let selected = app.document().unwrap().composer.selected.items().clone();
         let moments = app.document().unwrap().composer.hitsounds().moments();
         assert_eq!(selected.len(), 1, "only the placed hit is selected");
@@ -899,12 +899,12 @@ mod hidden_hits_tests {
         let mut app = Application::headless_persistent(scratch.path("data"));
         app.request_open(path);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(app.document().is_some(), "{:?}", app.error);
+        assert!(app.document().is_some(), "{:?}", app.shell.error);
 
         let doc_path = app.document().unwrap().path.clone();
         app.show_default_skin_lanes(&doc_path).unwrap();

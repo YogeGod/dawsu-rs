@@ -388,15 +388,15 @@ impl Application {
     /// Previews one Export target difficulty's planned hitsounds over the song without writing files.
     pub fn listen_export_target(&mut self, target_path: &std::path::Path) -> Result<(), String> {
         let (sounds, midi_cues) = self.export_target_cues(target_path)?;
-        if let Some(vst) = &self.drum_vst {
+        if let Some(vst) = &self.plugins.drum_vst {
             vst.set_schedule(midi_cues);
         }
-        if let Some(a) = &self.audio {
-            a.load_at_speed(self.active_song_clip(), sounds, self.playback_speed);
-            a.gains(self.playback_song_gain(), self.preferences.master_gain);
+        if let Some(a) = &self.playback.audio {
+            a.load_at_speed(self.active_song_clip(), sounds, self.playback.playback_speed);
+            a.gains(self.playback_song_gain(), self.shell.preferences.master_gain);
             a.hitsound_gain(self.playback_hitsound_gain());
         }
-        self.async_jobs.mapset_overview.playback.export_preview = true;
+        self.jobs.async_jobs.mapset_overview.playback.export_preview = true;
         self.play_from(self.position_ms());
         Ok(())
     }
@@ -407,19 +407,19 @@ impl Application {
         let targets = self.export_targets();
         let canonical_target =
             targets.into_iter().find(|p| p == target_path).ok_or_else(|| "Choose a target difficulty in this mapset to preview.".to_string())?;
-        let osu = if let Some(planned) = self.export.preview.as_ref().and_then(|p| p.plan.files.iter().find(|f| f.path == canonical_target)) {
+        let osu = if let Some(planned) = self.save_export.export.preview.as_ref().and_then(|p| p.plan.files.iter().find(|f| f.path == canonical_target)) {
             planned.file.clone()
         } else {
             let bytes = std::fs::read(&canonical_target).map_err(|e| e.to_string())?;
             dawsu_osu_format::OsuFile::read(bytes).file
         };
-        let folder_files = self.document.as_ref().map(|d| d.files.clone()).unwrap_or_default();
+        let folder_files = self.doc_session.document.as_ref().map(|d| d.files.clone()).unwrap_or_default();
         let hits = match dawsu_hitsounding::decompile(&osu, &folder_files, &|| false, &mut |_, _| {}) {
             dawsu_hitsounding::Decompiled::Done(h) => h,
             other => return Err(crate::refusals::open(&other)),
         };
         let mut staged_clips: std::collections::HashMap<String, Arc<dawsu_audio::AudioClip>> = std::collections::HashMap::new();
-        if let Some(preview) = self.export.preview.as_ref() {
+        if let Some(preview) = self.save_export.export.preview.as_ref() {
             for mix in preview.plan.mixes.iter().chain(preview.plan.pending.iter()) {
                 if let Some(name) = mix.path.file_name().and_then(|n| n.to_str()) {
                     staged_clips.insert(name.to_ascii_lowercase(), Arc::new(mix.clip()));
@@ -431,7 +431,7 @@ impl Application {
                 dawsu_foundation::SampleIdentity::File(name) => staged_clips.get(&name.to_ascii_lowercase()).cloned(),
                 _ => None,
             };
-            staged.or_else(|| self.samples.get(id).cloned())
+            staged.or_else(|| self.playback.samples.get(id).cloned())
         }))
     }
 
@@ -440,14 +440,14 @@ impl Application {
         if self.is_playing() {
             self.stop();
         }
-        self.async_jobs.mapset_overview.playback.export_preview = false;
+        self.jobs.async_jobs.mapset_overview.playback.export_preview = false;
         self.sync_audio();
     }
 
     /// Queues a preview and answers at once with its id. A newer request drops the
     /// finished preview and any running one, so Export is never run on old options.
     pub fn request_export_preview(&mut self, options: ExportOptions) -> Result<u64, String> {
-        let source = self.document.as_ref().ok_or("Open a difficulty first.")?.path.clone();
+        let source = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?.path.clone();
         let targets = self.export_targets();
         // Never the source or the difficulty Generate made, whatever the window sends.
         if options.targets.iter().any(|path| !targets.contains(path)) {
@@ -458,7 +458,7 @@ impl Application {
             .filter(|path| !options.targets.contains(path))
             .filter_map(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
             .collect();
-        if let Some(document) = self.document.as_mut() {
+        if let Some(document) = self.doc_session.document.as_mut() {
             document.export_choices = Some(ExportChoices {
                 left_out,
                 match_within: options.copy.leniency,
@@ -480,27 +480,27 @@ impl Application {
                 apply_volume_envelope: options.apply_volume_envelope,
             });
         }
-        self.export.stop();
-        self.export.preview = None;
-        self.export.problems.clear();
-        self.export.error = None;
-        self.export.last_id += 1;
-        let id = self.export.last_id;
+        self.save_export.export.stop();
+        self.save_export.export.preview = None;
+        self.save_export.export.problems.clear();
+        self.save_export.export.error = None;
+        self.save_export.export.last_id += 1;
+        let id = self.save_export.export.last_id;
         // Nothing chosen to write: the choice is kept, and there is nothing to preview.
         if !options.targets.is_empty() || options.base {
-            self.export.waiting = Some((id, source, options));
+            self.save_export.export.waiting = Some((id, source, options));
             self.start_export_preview();
         }
         Ok(id)
     }
 
     pub fn cancel_export_preview(&mut self) {
-        self.export.clear();
+        self.save_export.export.clear();
     }
 
     /// The folder the last hitsound-only Export wrote, if one has run this session.
     pub fn last_hitsound_only_export(&self) -> Option<&Path> {
-        self.export.last_hitsound_only_dir.as_deref()
+        self.save_export.export.last_hitsound_only_dir.as_deref()
     }
 
     fn preview_is_current(&self, preview: &ExportPreview) -> bool {
@@ -508,13 +508,13 @@ impl Application {
     }
 
     fn staleness(&self, preview: &ExportPreview) -> Option<Stale> {
-        let document = self.document.as_ref().filter(|d| {
+        let document = self.doc_session.document.as_ref().filter(|d| {
             preview.origin == PreviewOrigin::Export
-                && preview.generation == self.document_generation
+                && preview.generation == self.doc_session.document_generation
                 && d.path == preview.plan.source
                 && d.composer.history.version() == preview.plan.version
                 && d.hs_mode == preview.hs_mode
-                && self.preferences.clean_redundant_greenlines == preview.clean_redundant_greenlines
+                && self.shell.preferences.clean_redundant_greenlines == preview.clean_redundant_greenlines
         });
         match document {
             None => Some(Stale::Map),
@@ -525,7 +525,7 @@ impl Application {
     }
 
     pub fn export_status(&self) -> ExportStatus<'_> {
-        let slot = &self.export;
+        let slot = &self.save_export.export;
         ExportStatus {
             requested: (slot.last_id > 0).then_some(slot.last_id),
             preview: slot.preview.as_ref(),
@@ -548,15 +548,15 @@ impl Application {
     /// The difficulties Export can write into: the mapset's others, without the source
     /// and without the difficulty Generate made from this source.
     pub fn export_targets(&self) -> Vec<PathBuf> {
-        let Some(d) = self.document.as_ref() else {
+        let Some(d) = self.doc_session.document.as_ref() else {
             return Vec::new();
         };
-        let generated = self.project_root.as_deref().and_then(|projects| crate::generate_receipt::output_path(projects, &d.path));
+        let generated = self.doc_session.project_root.as_deref().and_then(|projects| crate::generate_receipt::output_path(projects, &d.path));
         d.difficulties.iter().filter(|path| **path != d.path && Some(path.as_path()) != generated.as_deref()).cloned().collect()
     }
 
     pub fn backups_folder(&self) -> PathBuf {
-        self.data_root.join("backups")
+        self.shell.data_root.join("backups")
     }
 
     /// Writes the preview with this id. Refused unless it is the latest preview and
@@ -573,12 +573,13 @@ impl Application {
         if self.is_stroke_open() {
             return Err("Finish or cancel the current drag before exporting.".into());
         }
-        let matches = self.export.preview.as_ref().is_some_and(|preview| preview.id == preview_id && self.preview_is_current(preview));
+        let matches = self.save_export.export.preview.as_ref().is_some_and(|preview| preview.id == preview_id && self.preview_is_current(preview));
         if !matches {
             return Err("The map or the options changed since this preview. Preview again.".into());
         }
-        if !self.export.preview.as_ref().is_some_and(|p| p.plan.verification.passed) {
+        if !self.save_export.export.preview.as_ref().is_some_and(|p| p.plan.verification.passed) {
             let reason = self
+                .save_export
                 .export
                 .preview
                 .as_ref()
@@ -598,16 +599,16 @@ impl Application {
                 .unwrap_or_else(|| "Read-back verification failed.".into());
             return Err(format!("Read-back check failed before writing: {reason}"));
         }
-        let mut preview = self.export.preview.take().expect("checked above");
+        let mut preview = self.save_export.export.preview.take().expect("checked above");
         let copies = crate::default_copies::put_back(&mut preview.plan, &preview.held_copies, &preview.write_copies);
-        self.export.copies.written = (!preview.default_copies.is_empty()).then_some(copies);
+        self.save_export.export.copies.written = (!preview.default_copies.is_empty()).then_some(copies);
         if preview.options.write_mode == ExportWriteMode::HitsoundOnly {
             return Ok(self.start_hitsound_only_write(preview));
         }
 
         // Direct write: defer ownership manifest commit & stale cleanup until the write succeeds.
         let mapset_root = preview.plan.source.parent().ok_or("Missing mapset folder")?.to_owned();
-        let stamp = self.export.stamp.take().ok_or("Preview Export again.")?;
+        let stamp = self.save_export.export.stamp.take().ok_or("Preview Export again.")?;
         let retained_names = self.document_keeps();
         let tick_writes = std::mem::take(&mut preview.plan.tick_writes);
         let payload = PendingManifestCommit {
@@ -622,51 +623,55 @@ impl Application {
             keep: self.keep_context(),
         };
         self.write_reviewed(preview.plan, backups, Some((payload, stamp)));
-        Ok(self.export.begin_write())
+        Ok(self.save_export.export.begin_write())
     }
 
     /// Collects a finished preview and starts waiting options once main is free.
     pub(crate) fn poll_export(&mut self) {
         self.poll_hitsound_only_write();
         // A clean-up no sweep worker took (`start_sweep`) gets its own worker.
-        if let Some(work) = self.export.take_cleanup_work() {
+        if let Some(work) = self.save_export.export.take_cleanup_work() {
             self.spawn_export_cleanup(work);
         }
         // A main job that finished first freed `busy`; the clean-up still holds it.
-        if self.export.cleanup_holds_busy && self.export.cleaning_up() {
-            self.busy = true;
+        if self.save_export.export.cleanup_holds_busy && self.save_export.export.cleaning_up() {
+            self.jobs.busy = true;
         }
-        let mut changed = self.export.poll_cleanup();
+        let mut changed = self.save_export.export.poll_cleanup();
         // The window closed before the report came (`clear`): the status line shows it.
         if changed
-            && self.export.written.is_none()
-            && self.export.write_error.is_none()
-            && let Some(report) = self.export.cleanup.take()
+            && self.save_export.export.written.is_none()
+            && self.save_export.export.write_error.is_none()
+            && let Some(report) = self.save_export.export.cleanup.take()
         {
             if let Some(summary) = report.summary() {
-                self.status = summary;
+                self.shell.status = summary;
             }
             if let Some(error) = report.error {
-                self.error = Some(format!("Export's clean-up stopped: {error}"));
+                self.shell.error = Some(format!("Export's clean-up stopped: {error}"));
             }
         }
         // An open, close or sweep that started meanwhile holds `busy` for itself.
-        if changed && std::mem::take(&mut self.export.cleanup_holds_busy) && self.jobs.is_none() && (self.sweep.is_none() || self.sweep_detached) {
-            self.busy = false;
+        if changed
+            && std::mem::take(&mut self.save_export.export.cleanup_holds_busy)
+            && self.jobs.jobs.is_none()
+            && (self.jobs.sweep.is_none() || self.jobs.sweep_detached)
+        {
+            self.jobs.busy = false;
         }
-        if let Some(running) = &self.export.running {
+        if let Some(running) = &self.save_export.export.running {
             match running.receive.try_recv() {
                 Ok((result, problems)) => {
                     let (id, generation, hs_mode, clean_redundant_greenlines) =
                         (running.id, running.generation, running.hs_mode, running.clean_redundant_greenlines);
                     let settings = running.settings.clone();
                     let options = running.options.clone();
-                    self.export.running = None;
-                    self.export.problems = problems;
+                    self.save_export.export.running = None;
+                    self.save_export.export.problems = problems;
                     match result {
                         Ok((plan, default_copies, held_copies, stale_cleanup, stale_archive_bytes, stamp)) => {
-                            self.export.stamp = Some(stamp);
-                            self.export.preview = Some(ExportPreview {
+                            self.save_export.export.stamp = Some(stamp);
+                            self.save_export.export.preview = Some(ExportPreview {
                                 id,
                                 origin: PreviewOrigin::Export,
                                 plan,
@@ -675,21 +680,21 @@ impl Application {
                                 hs_mode,
                                 settings,
                                 clean_redundant_greenlines,
-                                write_copies: crate::default_copies::carried_over(&self.export.copies.write, &default_copies),
+                                write_copies: crate::default_copies::carried_over(&self.save_export.export.copies.write, &default_copies),
                                 default_copies,
                                 held_copies,
                                 stale_cleanup,
                                 stale_archive_bytes,
                             });
                         }
-                        Err(error) => self.export.error = Some(error),
+                        Err(error) => self.save_export.export.error = Some(error),
                     }
                     changed = true;
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    self.export.running = None;
-                    self.export.error = Some("The preview stopped unexpectedly. Preview again.".into());
+                    self.save_export.export.running = None;
+                    self.save_export.export.error = Some("The preview stopped unexpectedly. Preview again.".into());
                     changed = true;
                 }
             }
@@ -704,15 +709,15 @@ impl Application {
     /// its report (or finds the worker gone).
     pub(crate) fn spawn_export_cleanup(&mut self, work: impl FnOnce() + Send + 'static) {
         std::thread::spawn(work);
-        self.export.cleanup_holds_busy = true;
-        self.busy = true;
+        self.save_export.export.cleanup_holds_busy = true;
+        self.jobs.busy = true;
         self.bump_view_revision();
     }
 
     /// The sample names the open difficulty still needs: its pending files, its hits' files and
     /// every undo state's. The clean-up never moves these.
     fn document_keeps(&self) -> BTreeSet<String> {
-        let Some(d) = self.document.as_ref() else {
+        let Some(d) = self.doc_session.document.as_ref() else {
             return BTreeSet::new();
         };
         let mut keeps = d.pending.taken_names();
@@ -725,48 +730,53 @@ impl Application {
     /// difficulty and this session's hold on the mapset.
     fn keep_context(&self) -> export_manifest::KeepContext {
         export_manifest::KeepContext {
-            project_root: self.project_root.clone(),
-            open: self.document.as_ref().map(|d| d.path.clone()).unwrap_or_default(),
-            presence: self.document.as_ref().and_then(|d| d.presence.clone()),
+            project_root: self.doc_session.project_root.clone(),
+            open: self.doc_session.document.as_ref().map(|d| d.path.clone()).unwrap_or_default(),
+            presence: self.doc_session.document.as_ref().and_then(|d| d.presence.clone()),
         }
     }
 
     fn start_export_preview(&mut self) {
-        self.export.ending.retain(|handle| !handle.is_finished());
+        self.save_export.export.ending.retain(|handle| !handle.is_finished());
         // The clean-up still changes the folder and the manifest the preview reads.
-        if self.export.running.is_some() || !self.export.ending.is_empty() || self.busy || self.is_stroke_open() || self.export.cleaning_up() {
+        if self.save_export.export.running.is_some()
+            || !self.save_export.export.ending.is_empty()
+            || self.jobs.busy
+            || self.is_stroke_open()
+            || self.save_export.export.cleaning_up()
+        {
             return;
         }
-        let Some(document) = self.document.as_ref() else {
+        let Some(document) = self.doc_session.document.as_ref() else {
             return;
         };
-        let Some((id, asked_for, options)) = self.export.waiting.take() else {
+        let Some((id, asked_for, options)) = self.save_export.export.waiting.take() else {
             return;
         };
         if asked_for != document.path {
-            self.export.error = Some("Another difficulty was opened. Preview again.".into());
+            self.save_export.export.error = Some("Another difficulty was opened. Preview again.".into());
             self.bump_view_revision();
             return;
         }
         let source = output::Source::from_document(document);
-        let defaults = self.preferences.default_samples.clone();
-        let clean_redundant_greenlines = self.preferences.clean_redundant_greenlines;
+        let defaults = self.shell.preferences.default_samples.clone();
+        let clean_redundant_greenlines = self.shell.preferences.clean_redundant_greenlines;
         // As Generate in main: the map's merge settings, and the receipts in the project folder.
         let settings = document.export_settings.clone();
-        let projects = self.project_root.clone();
+        let projects = self.doc_session.project_root.clone();
         let thread_settings = settings.clone();
         let envelopes = self.export_envelopes(&options);
         let prev_schema_len = document.export_index_schema.len();
-        let data = self.data_root.clone();
+        let data = self.shell.data_root.clone();
         // The Direct write's clean-up, listed in the review: the open difficulty's names now,
         // the folder check in the worker.
         let cleanup_keeps = (options.auto_cleanup_stale && options.write_mode == ExportWriteMode::Direct)
-            .then(|| (self.document_keeps(), self.data_root.clone(), self.keep_context()));
+            .then(|| (self.document_keeps(), self.shell.data_root.clone(), self.keep_context()));
         let thread_options = options.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(Mutex::new(None));
         let (send, receive) = mpsc::channel();
-        let generation = self.document_generation;
+        let generation = self.doc_session.document_generation;
         let hs_mode = document.hs_mode;
         let (thread_cancel, thread_progress) = (cancel.clone(), progress.clone());
         let handle = std::thread::spawn(move || {
@@ -930,7 +940,8 @@ impl Application {
             })();
             let _ = send.send((result, problems));
         });
-        self.export.running = Some(Running { id, options, generation, hs_mode, settings, clean_redundant_greenlines, handle, cancel, receive, progress });
+        self.save_export.export.running =
+            Some(Running { id, options, generation, hs_mode, settings, clean_redundant_greenlines, handle, cancel, receive, progress });
         self.bump_view_revision();
     }
 }
@@ -968,11 +979,11 @@ mod tests {
         let mut app = Application::headless();
         // Backups and receipts stay in the fixture, never in the real data folder.
         let data = source.parent().unwrap().join("data");
-        app.data_root = data.clone();
-        app.project_root = Some(data.join("projects"));
+        app.shell.data_root = data.clone();
+        app.doc_session.project_root = Some(data.join("projects"));
         app.request_open(source.to_path_buf());
         wait_main(&mut app);
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         app
     }
 
@@ -982,7 +993,7 @@ mod tests {
     fn wait_main(app: &mut Application) {
         let deadline = Instant::now() + Duration::from_secs(10);
         // A Direct write's clean-up reports after the write, from its worker.
-        while app.busy || app.export.cleaning_up() {
+        while app.jobs.busy || app.save_export.export.cleaning_up() {
             app.poll();
             assert!(Instant::now() < deadline, "main job did not finish");
             std::thread::sleep(Duration::from_millis(5));
@@ -1008,7 +1019,7 @@ mod tests {
     fn settle_folder_watch(app: &mut Application) {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            let document = app.document.as_ref().unwrap();
+            let document = app.doc_session.document.as_ref().unwrap();
             let root = document.path.parent().unwrap();
             let unseen = std::fs::read_dir(root).unwrap().flatten().filter(|entry| entry.file_type().is_ok_and(|t| t.is_file())).any(|entry| {
                 let name = entry.file_name().to_string_lossy().to_string();
@@ -1030,7 +1041,7 @@ mod tests {
             app.answer_save_review(true);
             wait_main(app);
         }
-        assert!(app.error.is_none() && !app.is_dirty(), "{:?}", app.error);
+        assert!(app.shell.error.is_none() && !app.is_dirty(), "{:?}", app.shell.error);
     }
 
     fn reopen(app: &mut Application, path: &std::path::Path) {
@@ -1040,14 +1051,14 @@ mod tests {
     }
 
     fn edit(app: &mut Application) {
-        app.document.as_mut().unwrap().composer.add(1500.0, SampleIdentity::File("far.wav".into()), 60, 1.0);
+        app.doc_session.document.as_mut().unwrap().composer.add(1500.0, SampleIdentity::File("far.wav".into()), 60, 1.0);
     }
 
     /// Edits until the history version is back at `version`, as after the same number of steps.
     fn edit_to(app: &mut Application, version: u64) {
         let mut time = 1700.0;
         loop {
-            let composer = &mut app.document.as_mut().unwrap().composer;
+            let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
             let now = composer.history.version();
             if now >= version {
                 break;
@@ -1092,7 +1103,7 @@ mod tests {
         let mut app = opened(source);
         let defaults = source.parent().unwrap().join("defaults");
         std::fs::create_dir_all(&defaults).unwrap();
-        app.preferences.default_samples = defaults;
+        app.shell.preferences.default_samples = defaults;
         let id = app.request_export_preview(options.clone()).unwrap();
         wait_preview(&mut app);
         app.copy_hitsounds(options.targets.clone(), options.copy.clone());
@@ -1102,9 +1113,9 @@ mod tests {
         let preview = status.preview.expect("a finished preview");
         assert_eq!((preview.id, preview.origin), (id, PreviewOrigin::Export));
         assert!(!status.stale);
-        let copy = app.output_review.as_ref().unwrap_or_else(|| panic!("{:?}", app.error));
+        let copy = app.save_export.output_review.as_ref().unwrap_or_else(|| panic!("{:?}", app.shell.error));
         assert_eq!(plan_parts(&preview.plan), plan_parts(copy));
-        assert_eq!(problem_parts(status.problems), problem_parts(&app.output_problems));
+        assert_eq!(problem_parts(status.problems), problem_parts(&app.save_export.output_problems));
         assert!(!preview.plan.details.is_empty());
         assert_ne!(Some(preview.plan.files[0].file.to_bytes()), preview.plan.files[0].expected, "the preview changes the target");
         app
@@ -1144,10 +1155,10 @@ mod tests {
         assert!(!preview.plan.mixes.is_empty());
         let (id, waves) = (preview.id, preview.plan.mix_paths().map(PathBuf::from).collect::<Vec<_>>());
         assert!(waves.iter().all(|wave| !wave.exists()));
-        app.output_review = None;
+        app.save_export.output_review = None;
         app.run_export(id).unwrap();
         wait_main(&mut app);
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         assert!(waves.iter().all(|wave| wave.exists()), "the export publishes its mixes");
     }
 
@@ -1155,35 +1166,35 @@ mod tests {
     fn export_preview_never_uses_main_job_error_or_review() {
         let set = mapset("export-apart");
         let mut app = opened(&set.source);
-        app.status = "untouched".into();
+        app.shell.status = "untouched".into();
         app.request_export_preview(options(std::slice::from_ref(&set.target))).unwrap();
-        assert!(!app.busy);
-        assert!(app.jobs.is_none());
+        assert!(!app.jobs.busy);
+        assert!(app.jobs.jobs.is_none());
         wait_preview(&mut app);
         assert!(app.export_status().preview.is_some());
-        assert!(app.output_review.is_none());
-        assert_eq!(app.status, "untouched");
+        assert!(app.save_export.output_review.is_none());
+        assert_eq!(app.shell.status, "untouched");
 
         app.request_export_preview(options(&[])).unwrap();
         wait_preview(&mut app);
         let status = app.export_status();
         assert_eq!(status.error, None, "every difficulty left out is a choice, not an error");
         assert!(status.preview.is_none());
-        assert!(app.error.is_none());
-        assert!(app.output_problems.is_empty());
+        assert!(app.shell.error.is_none());
+        assert!(app.save_export.output_problems.is_empty());
     }
 
     #[test]
     fn export_preview_waits_for_main_job_and_close_cancels_it() {
         let set = mapset("export-wait");
         let mut app = opened(&set.source);
-        app.busy = true;
+        app.jobs.busy = true;
         app.request_export_preview(options(std::slice::from_ref(&set.target))).unwrap();
         app.poll_export();
         let status = app.export_status();
         assert!(status.waiting && !status.running);
         assert_eq!(status.error, None);
-        app.busy = false;
+        app.jobs.busy = false;
         app.poll_export();
         assert!(app.export_status().running || app.export_status().preview.is_some());
         app.cancel_export_preview();
@@ -1216,7 +1227,7 @@ mod tests {
         wait_preview(&mut app);
         assert!(app.run_export_in(first, backups.clone()).is_err());
 
-        app.document.as_mut().unwrap().composer.add(1500.0, SampleIdentity::File("far.wav".into()), 60, 1.0);
+        app.doc_session.document.as_mut().unwrap().composer.add(1500.0, SampleIdentity::File("far.wav".into()), 60, 1.0);
         assert!(app.export_status().stale);
         assert!(app.run_export_in(second, backups.clone()).is_err());
         assert_eq!(std::fs::read_to_string(&set.target).unwrap(), set.target_bytes);
@@ -1224,10 +1235,10 @@ mod tests {
         let third = app.request_export_preview(options(std::slice::from_ref(&set.target))).unwrap();
         wait_preview(&mut app);
         app.run_export_in(third, backups.clone()).unwrap();
-        assert!(app.output_review.is_none());
+        assert!(app.save_export.output_review.is_none());
         assert!(app.export_status().preview.is_none());
         wait_main(&mut app);
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         let written = std::fs::read_to_string(&set.target).unwrap();
         assert!(written.contains("Sample,1200,0,\"far.wav\",60"), "{written}");
         assert!(app.run_export_in(third, backups).is_err());
@@ -1237,16 +1248,16 @@ mod tests {
     fn waiting_options_are_dropped_when_another_difficulty_opens() {
         let set = mapset("export-switch");
         let mut app = opened(&set.source);
-        app.busy = true;
+        app.jobs.busy = true;
         app.request_export_preview(options(std::slice::from_ref(&set.target))).unwrap();
-        app.busy = false;
+        app.jobs.busy = false;
         app.request_open(set.target.clone());
         wait_main(&mut app);
         wait_preview(&mut app);
         let status = app.export_status();
         assert!(status.preview.is_none() && !status.waiting && !status.running);
         assert_eq!(status.error, None);
-        assert!(app.error.is_none());
+        assert!(app.shell.error.is_none());
     }
 
     #[test]
@@ -1276,13 +1287,13 @@ mod tests {
         wait_preview(&mut app);
         app.copy_hitsounds(vec![set.target.clone()], options(&[]).copy);
         wait_main(&mut app);
-        assert!(app.output_review.is_some());
+        assert!(app.save_export.output_review.is_some());
         save(&mut app);
         reopen(&mut app, &set.target);
         reopen(&mut app, &set.source);
         edit_to(&mut app, version);
         assert!(app.run_export_in(id, backups.clone()).is_err());
-        assert!(app.output_review.is_none(), "main's old review does not survive a reload");
+        assert!(app.save_export.output_review.is_none(), "main's old review does not survive a reload");
         app.apply_output_in(backups.clone());
         wait_main(&mut app);
         assert_eq!(std::fs::read_to_string(&set.target).unwrap(), set.target_bytes);
@@ -1290,7 +1301,7 @@ mod tests {
         let id = app.request_export_preview(options(std::slice::from_ref(&set.target))).unwrap();
         wait_preview(&mut app);
         let version = app.document().unwrap().composer.history.version();
-        app.revert_requested = true;
+        app.doc_session.revert_requested = true;
         app.confirm_revert();
         wait_main(&mut app);
         edit_to(&mut app, version);
@@ -1332,7 +1343,7 @@ mod tests {
         choices.auto_cleanup_stale = false;
         let id = app.request_export_preview(choices).unwrap();
         wait_preview(&mut app);
-        std::fs::write(app.data_root.join("fail-manifest-commit"), b"blocked").unwrap();
+        std::fs::write(app.shell.data_root.join("fail-manifest-commit"), b"blocked").unwrap();
         app.run_export(id).unwrap();
         wait_main(&mut app);
         assert_eq!(app.export_status().write_error, Some("Injected manifest persistence failure"));
@@ -1343,7 +1354,7 @@ mod tests {
     fn corrupt_manifest_refuses_preview_and_preserves_its_bytes() {
         let set = mapset("export-invalid-manifest");
         let mut app = opened(&set.source);
-        let path = export_manifest::manifest_path(&app.data_root, set.source.parent().unwrap());
+        let path = export_manifest::manifest_path(&app.shell.data_root, set.source.parent().unwrap());
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, b"{").unwrap();
         app.request_export_preview(options(std::slice::from_ref(&set.target))).unwrap();
@@ -1366,7 +1377,7 @@ mod tests {
         assert!(!status.writing);
         assert!(status.write_error.is_some_and(|error| error.contains("changed since this review")), "{:?}", status.write_error);
         assert_eq!(status.written, None);
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 
         // A new preview keeps the write result until the next write.
         app.request_export_preview(options(std::slice::from_ref(&set.target))).unwrap();
@@ -1377,7 +1388,7 @@ mod tests {
         assert_eq!(app.export_status().write_error, None);
         wait_main(&mut app);
         assert_eq!(app.export_status().written, Some(1));
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     }
 
     #[test]
@@ -1391,7 +1402,7 @@ mod tests {
         app.cancel_export_preview();
         wait_main(&mut app);
         assert!(app.export_status().write_error.is_none());
-        assert!(app.error.as_deref().is_some_and(|error| error.contains("changed since this review")), "{:?}", app.error);
+        assert!(app.shell.error.as_deref().is_some_and(|error| error.contains("changed since this review")), "{:?}", app.shell.error);
     }
 
     #[test]
@@ -1453,7 +1464,7 @@ mod tests {
         let id = app.request_export_preview(options(std::slice::from_ref(&set.target))).unwrap();
         wait_preview(&mut app);
         assert!(!app.export_status().stale);
-        app.document.as_mut().unwrap().hs_mode ^= true;
+        app.doc_session.document.as_mut().unwrap().hs_mode ^= true;
         assert!(app.export_status().stale);
         assert!(app.run_export_in(id, set.scratch.path("backups")).is_err());
     }
@@ -1501,30 +1512,30 @@ mod tests {
         let std_lane = |sound| SampleIdentity::Standard { set: SampleSet::Normal, sound, index: CustomIndex::new(0) };
         let (whistle, normal) = (std_lane(Sound::Hit(Hitsound::Whistle)), std_lane(Sound::Hit(Hitsound::Normal)));
         for id in [&whistle, &normal] {
-            app.samples.insert(id.clone(), Arc::new(dawsu_audio::AudioClip { samples: vec![0.5], channels: 1, sample_rate: 48_000 }));
+            app.playback.samples.insert(id.clone(), Arc::new(dawsu_audio::AudioClip { samples: vec![0.5], channels: 1, sample_rate: 48_000 }));
         }
         let (mut handle, _source) = DrumVstLiveHandle::new("vst".into(), "Kit".into(), "kit.vst3".into(), None, true, Box::new(SilentDrums));
         handle.set_routed_notes(std::collections::HashMap::from([(whistle.clone(), 42)]));
-        app.drum_vst = Some(handle);
+        app.plugins.drum_vst = Some(handle);
         app.sync_audio();
-        let vst_times = |app: &Application| -> Vec<f64> { app.drum_vst.as_ref().unwrap().scheduled_cues().iter().map(|c| c.at_ms).collect() };
+        let vst_times = |app: &Application| -> Vec<f64> { app.plugins.drum_vst.as_ref().unwrap().scheduled_cues().iter().map(|c| c.at_ms).collect() };
         assert_eq!(vst_times(&app), [1000.0], "the open difficulty's whistle goes to the drum VST");
 
         app.listen_export_target(&set.target).unwrap();
         let expected = [DrumMidiCue { at_ms: 4000.0, note: 42, velocity: 127 }];
-        assert_eq!(app.drum_vst.as_ref().unwrap().scheduled_cues(), expected, "the preview plays the target's VST hits");
+        assert_eq!(app.plugins.drum_vst.as_ref().unwrap().scheduled_cues(), expected, "the preview plays the target's VST hits");
         let (sounds, midi) = app.export_target_cues(&set.target).unwrap();
         assert_eq!(midi, expected);
         assert_eq!(sounds.iter().map(|s| s.at_ms).collect::<Vec<_>>(), [4000.0, 4500.0], "the routed whistle is MIDI, not audio");
-        let whistle_clip = app.samples.get(&whistle).unwrap();
+        let whistle_clip = app.playback.samples.get(&whistle).unwrap();
         assert!(!sounds.iter().any(|s| Arc::ptr_eq(&s.clip, whistle_clip)));
         // The preview sounds like the written file: an editor lane mute and gain do not apply.
-        app.muted.push(normal.clone());
+        app.playback.muted.push(normal.clone());
         app.set_lane_gain(whistle.clone(), 0.5);
         let (sounds, midi) = app.export_target_cues(&set.target).unwrap();
         assert_eq!(sounds.iter().map(|s| (s.at_ms, s.gain)).collect::<Vec<_>>(), [(4000.0, 1.0), (4500.0, 1.0)]);
         assert_eq!(midi, expected);
-        app.muted.clear();
+        app.playback.muted.clear();
 
         app.stop_export_listen();
         assert_eq!(vst_times(&app), [1000.0], "Stop gives the drum VST the open difficulty back");
@@ -1539,10 +1550,10 @@ mod tests {
         let mut app = opened(&set.source);
         app.generate();
         wait_main(&mut app);
-        let generated = app.output_review.as_ref().unwrap_or_else(|| panic!("{:?}", app.error)).files[0].path.clone();
+        let generated = app.save_export.output_review.as_ref().unwrap_or_else(|| panic!("{:?}", app.shell.error)).files[0].path.clone();
         app.apply_output_in(set.scratch.path("backups"));
         wait_main(&mut app);
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         assert!(app.document().unwrap().difficulties.contains(&generated));
         assert_eq!(app.export_targets(), std::slice::from_ref(&set.target));
     }
@@ -1578,10 +1589,19 @@ mod tests {
     fn generate_then_copy(source: &std::path::Path, target: PathBuf, copy: &CopyOptions, slider_audio: bool) {
         let app = opened(source);
         let snapshot = output::Source::from_document(app.document().unwrap());
-        let defaults = app.preferences.default_samples.clone();
-        let backups = app.data_root.join("backups");
-        let generate =
-            output::generate_report(&snapshot, &defaults, None, app.project_root.as_deref(), slider_audio, &|| false, &mut Vec::new(), &mut |_, _| {}).unwrap();
+        let defaults = app.shell.preferences.default_samples.clone();
+        let backups = app.shell.data_root.join("backups");
+        let generate = output::generate_report(
+            &snapshot,
+            &defaults,
+            None,
+            app.doc_session.project_root.as_deref(),
+            slider_audio,
+            &|| false,
+            &mut Vec::new(),
+            &mut |_, _| {},
+        )
+        .unwrap();
         generate.apply(&backups, &|| false).unwrap();
         crate::generate_receipt::record(&generate).unwrap();
         let copy = output::copy_report(&snapshot, &defaults, &[target], copy, &|| false, &mut Vec::new(), &mut |_, _| {}).unwrap();
@@ -1619,10 +1639,10 @@ mod tests {
         let status = app.export_status();
         assert_eq!(status.error, None);
         let id = status.preview.expect("a finished preview").id;
-        let backups = app.data_root.join("backups");
+        let backups = app.shell.data_root.join("backups");
         app.run_export_in(id, backups).unwrap();
         wait_main(app);
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         assert_eq!(app.export_status().write_error, None);
     }
 
@@ -1638,9 +1658,9 @@ mod tests {
         assert_eq!(status.error, None);
         let preview = status.preview.expect("a base-only preview");
         assert_eq!(preview.id, id);
-        let generate = app.output_review.as_ref().unwrap_or_else(|| panic!("{:?}", app.error));
+        let generate = app.save_export.output_review.as_ref().unwrap_or_else(|| panic!("{:?}", app.shell.error));
         assert_eq!(plan_parts(&preview.plan), plan_parts(generate));
-        assert_eq!(problem_parts(status.problems), problem_parts(&app.output_problems));
+        assert_eq!(problem_parts(status.problems), problem_parts(&app.save_export.output_problems));
         assert!(preview.plan.includes_slider_audio());
         assert!(!preview.plan.mixes.is_empty(), "the fixture needs a sample mix");
         assert_eq!(preview.plan.generated_file(), Some(preview.plan.files[0].path.as_path()));
@@ -1677,7 +1697,7 @@ mod tests {
         assert!(!base_names.is_empty() && !copy_names.is_empty());
         run_preview(&mut app, with_base(std::slice::from_ref(&target), false));
 
-        let projects = app.project_root.clone().unwrap();
+        let projects = app.doc_session.project_root.clone().unwrap();
         let receipt: serde_json::Value = serde_json::from_slice(&std::fs::read(crate::generate_receipt::path(&projects, &source)).unwrap()).unwrap();
         assert_eq!(receipt["file_name"], generated.file_name().unwrap().to_string_lossy().as_ref());
         assert_eq!(receipt["mixes"], serde_json::json!(base_names), "Copy's mixes are not Generate's");
@@ -1704,7 +1724,7 @@ mod tests {
             &output::ExportConfig {
                 defaults: std::path::Path::new(""),
                 settings: None,
-                projects: app.project_root.as_deref(),
+                projects: app.doc_session.project_root.as_deref(),
                 options: &with_base(std::slice::from_ref(&target), false),
             },
             &|| false,
@@ -1721,7 +1741,7 @@ mod tests {
         assert!(!generated.exists());
         assert!(waves.iter().all(|wave| !wave.exists()));
         assert_eq!(std::fs::read(&target).unwrap(), target_bytes);
-        assert!(!crate::generate_receipt::path(app.project_root.as_deref().unwrap(), &source).exists());
+        assert!(!crate::generate_receipt::path(app.doc_session.project_root.as_deref().unwrap(), &source).exists());
     }
 
     #[test]
@@ -1729,14 +1749,14 @@ mod tests {
         let (_scratch, source, target, _) = mixed_mapset("export-base-twice");
         let mut app = opened(&source);
         run_preview(&mut app, with_base(&[target], false));
-        let generated = crate::generate_receipt::output_path(app.project_root.as_deref().unwrap(), &source).unwrap();
+        let generated = crate::generate_receipt::output_path(app.doc_session.project_root.as_deref().unwrap(), &source).unwrap();
         let generated = generated.canonicalize().unwrap();
         let error = output::export_report(
             &output::Source::from_document(app.document().unwrap()),
             &output::ExportConfig {
                 defaults: std::path::Path::new(""),
                 settings: None,
-                projects: app.project_root.as_deref(),
+                projects: app.doc_session.project_root.as_deref(),
                 options: &with_base(&[generated], false),
             },
             &|| false,
@@ -1759,7 +1779,7 @@ mod tests {
         app.set_export_settings(settings.clone()).unwrap();
         assert!(app.export_status().stale);
         assert_eq!(app.export_status().stale_reason, Some(Stale::MergeSettings));
-        let backups = app.data_root.join("backups");
+        let backups = app.shell.data_root.join("backups");
         assert!(app.run_export_in(id, backups).is_err());
 
         // Copy does not use merge settings yet, so a Copy-only preview stays current.
@@ -1951,7 +1971,7 @@ mod tests {
         let written = wav_files(&root);
         assert_eq!(written.len(), before.len() + base_names.len() + copy_names.len(), "one file per staged mix");
 
-        let projects = app.project_root.clone().unwrap();
+        let projects = app.doc_session.project_root.clone().unwrap();
         let receipt: serde_json::Value = serde_json::from_slice(&std::fs::read(crate::generate_receipt::path(&projects, &source)).unwrap()).unwrap();
         assert_eq!(receipt["mixes"], serde_json::json!(base_names), "only the base difficulty's mixes");
 
@@ -1997,7 +2017,7 @@ mod tests {
         let (_scratch, source, _, _) = mixed_mapset("export-base-edited");
         let mut app = opened(&source);
         run_preview(&mut app, with_base(&[], false));
-        let generated = crate::generate_receipt::output_path(app.project_root.as_deref().unwrap(), &source).unwrap();
+        let generated = crate::generate_receipt::output_path(app.doc_session.project_root.as_deref().unwrap(), &source).unwrap();
         let edited = std::fs::read_to_string(&generated).unwrap().replace("Version:Hitsounds", "Version:Hitsounds\nTags:edited");
         std::fs::write(&generated, &edited).unwrap();
         assert_eq!(base_refusal(&mut app), "The output changed since Generate. The existing difficulty was kept.");
@@ -2079,7 +2099,7 @@ mod tests {
         assert_eq!(app.document().unwrap().export_choices().unwrap().mix_format, crate::MixFormat::OggVorbis);
         app.run_export(id).unwrap();
         wait_main(&mut app);
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         assert!(ogg_paths[0].exists());
         assert_eq!(&std::fs::read(&ogg_paths[0]).unwrap()[0..4], b"OggS");
         assert!(dawsu_audio::decode(&ogg_paths[0]).is_ok());
@@ -2102,7 +2122,7 @@ mod tests {
         assert_eq!(float_paths[0].extension().and_then(|e| e.to_str()), Some("wav"));
         app.run_export(id).unwrap();
         wait_main(&mut app);
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         let bytes = std::fs::read(&float_paths[0]).unwrap();
         assert_eq!(u16::from_le_bytes([bytes[20], bytes[21]]), 3, "IEEE float format tag");
         assert_eq!(u16::from_le_bytes([bytes[34], bytes[35]]), 32, "32 bits per sample");
@@ -2133,7 +2153,7 @@ mod tests {
         let [node] = &first[..] else { panic!("one slider-node mix: {first:?}") };
         app.run_export(id).unwrap();
         wait_main(&mut app);
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         settle_folder_watch(&mut app);
         let index: u32 = node.trim_start_matches("normal-hitnormal").trim_end_matches(".wav").parse().unwrap();
         let mastered = dawsu_audio::decode(&scratch.path(node)).unwrap().samples.to_vec();
@@ -2142,7 +2162,7 @@ mod tests {
         let old = dawsu_export::mixdown::encode_wav16(&mastered[..2]).unwrap();
         assert!(old.len() < 1024);
         std::fs::write(scratch.path(node), &old).unwrap();
-        app.document.as_mut().unwrap().export_index_schema = [(dawsu_foundation::digest::sha256_hex(&old), index)].into();
+        app.doc_session.document.as_mut().unwrap().export_index_schema = [(dawsu_foundation::digest::sha256_hex(&old), index)].into();
         let written = std::fs::read(&target).unwrap();
 
         let locked = ExportOptions { allow_schema_growth: false, ..export };
@@ -2153,7 +2173,7 @@ mod tests {
         assert!(app.export_status().preview.unwrap().plan.mixes.iter().all(|mix| mix.is_reused()), "the earlier file is kept");
         app.run_export(id).unwrap();
         wait_main(&mut app);
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         assert_eq!(std::fs::read(scratch.path(node)).unwrap(), old, "byte for byte");
         assert_eq!(std::fs::read(&target).unwrap(), written);
     }
@@ -2185,10 +2205,10 @@ mod tests {
         assert!(names.len() == 2 && names.iter().any(|name| name.ends_with(".ogg")), "{names:?}");
         app.run_export(id).unwrap();
         wait_main(&mut app);
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         assert_eq!(std::fs::read(scratch.path(blank)).unwrap(), dawsu_hitsounding::index_packing::STANDARD_SILENT_WAV);
         // The blank loads for a listen like any new file; no "could not be read" warning.
-        assert!(!app.warnings.iter().any(|w| w.contains("could not be read")), "{:?}", app.warnings);
+        assert!(!app.shell.warnings.iter().any(|w| w.contains("could not be read")), "{:?}", app.shell.warnings);
         settle_folder_watch(&mut app);
 
         app.request_export_preview(ogg).unwrap();
@@ -2408,7 +2428,7 @@ mod tests {
 
         app.run_export(id).unwrap();
         wait_main(&mut app);
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 
         // Repeat export restores previous tick green lines cleanly without duplicating them.
         let id2 = app.request_export_preview(opts).unwrap();
@@ -2440,7 +2460,7 @@ mod tests {
             ]),
             ..Default::default()
         };
-        export_manifest::save_manifest(&app.data_root, &root, &manifest).unwrap();
+        export_manifest::save_manifest(&app.shell.data_root, &root, &manifest).unwrap();
 
         // 1. If Target is modified externally before write completes, Export fails and MUST NOT delete owned samples.
         let id = app.request_export_preview(ExportOptions { targets: vec![map.target.clone()], ..ExportOptions::default() }).unwrap();
@@ -2488,7 +2508,7 @@ mod tests {
         let mut app = Application::headless_with_projects(data.path("data"));
         app.request_open(map.source.clone());
         wait_main(&mut app);
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         let options = ExportOptions { targets: vec![map.target.clone()], take_over_samples: true, ..ExportOptions::default() };
         let id = app.request_export_preview(options).unwrap();
         wait_preview(&mut app);
@@ -2502,7 +2522,8 @@ mod tests {
         assert_eq!(cleanup.moved_to_removed, vec!["soft-hitclap9.wav"], "cleanup={cleanup:?}");
         assert!(!unused.is_file());
         assert!(
-            app.data_root
+            app.shell
+                .data_root
                 .join("backups")
                 .join("takeover-samples")
                 .join(crate::project::path_digest(&map.target.parent().unwrap().canonicalize().unwrap()))
@@ -2538,7 +2559,7 @@ mod tests {
         .unwrap();
         let id = app.request_export_preview(ExportOptions { targets: vec![target_canon], apply_volume_envelope: true, ..ExportOptions::default() }).unwrap();
         wait_preview(&mut app);
-        let preview = app.export.preview.as_ref().expect("preview should finish");
+        let preview = app.save_export.export.preview.as_ref().expect("preview should finish");
         assert!(preview.plan.verification.passed, "expected envelope preview to verify cleanly, got: {:?}", preview.plan.verification.files);
         let diff = preview.plan.files[0].diff_summary();
         assert!(diff.added > 0);
@@ -2579,7 +2600,7 @@ mod tests {
             })
             .unwrap();
         wait_preview(&mut app);
-        let preview = app.export.preview.as_ref().expect("preview should exist");
+        let preview = app.save_export.export.preview.as_ref().expect("preview should exist");
         assert!(preview.plan.verification.passed, "tick render + cleanup should pass read-back verification: {:?}", preview.plan.verification.files);
         app.run_export(id).unwrap();
         wait_main(&mut app);
@@ -2603,7 +2624,7 @@ mod tests {
         let id = app.request_export_preview(ExportOptions { targets: vec![target_canon], ..ExportOptions::default() }).unwrap();
         wait_preview(&mut app);
         {
-            let preview = app.export.preview.as_mut().expect("preview should finish");
+            let preview = app.save_export.export.preview.as_mut().expect("preview should finish");
             assert!(preview.plan.verification.passed, "legacy baseline warning must not fail verification: {:?}", preview.plan.verification.files);
             // Simulate a failed verification check to test hard pre-write gate & modal preservation.
             preview.plan.verification.passed = false;
@@ -2616,7 +2637,7 @@ mod tests {
         }
         let err = app.run_export_in(id, scratch.path("backups")).expect_err("export must block write when verification fails");
         assert!(err.contains("Read-back check failed"), "unexpected error: {err}");
-        assert!(app.export.preview.is_some(), "failed export must preserve preview so modal keeps diagnostics");
+        assert!(app.save_export.export.preview.is_some(), "failed export must preserve preview so modal keeps diagnostics");
     }
 
     #[test]
@@ -2644,7 +2665,7 @@ mod tests {
             })
             .unwrap();
         wait_preview(&mut app);
-        let preview = app.export.preview.as_ref().expect("preview should finish");
+        let preview = app.save_export.export.preview.as_ref().expect("preview should finish");
         assert!(preview.plan.verification.passed, "HitsoundOnly with existing mapset sample must verify cleanly: {:?}", preview.plan.verification.files);
         let samples_check = preview.plan.verification.files[0].checks.iter().find(|c| c.id == "samples").unwrap();
         assert!(samples_check.detail.contains("hitsound-only"));
@@ -2663,7 +2684,7 @@ mod tests {
             })
             .unwrap();
         wait_preview(&mut app);
-        if let Some(preview) = app.export.preview.as_mut() {
+        if let Some(preview) = app.save_export.export.preview.as_mut() {
             preview.plan.verification.passed = false;
             preview.plan.verification.failed_files = 1;
             if let Some(first) = preview.plan.verification.files.first_mut() {
@@ -2675,7 +2696,7 @@ mod tests {
         let err = app.run_export_in(blocked_id, scratch.path("backups")).expect_err("HitsoundOnly must also block writes when verification fails");
         assert!(err.contains("Read-back check failed"), "unexpected error: {err}");
         assert!(!blocked_dir.exists(), "blocked HitsoundOnly export must not create the output folder");
-        assert!(app.export.preview.is_some(), "blocked HitsoundOnly export must preserve preview diagnostics");
+        assert!(app.save_export.export.preview.is_some(), "blocked HitsoundOnly export must preserve preview diagnostics");
 
         // Post-preview tampering of HitsoundOnly PlannedFile (valid header, wrong hitsound)
         // must be caught by run_export_in even if cached plan.verification.passed is true.
@@ -2689,7 +2710,7 @@ mod tests {
             })
             .unwrap();
         wait_preview(&mut app);
-        if let Some(preview) = app.export.preview.as_mut() {
+        if let Some(preview) = app.save_export.export.preview.as_mut() {
             let tampered_osu = b"osu file format v14\n\n[General]\nMode:0\nAudioFilename:a.mp3\n\n[Metadata]\nVersion:Target\n\n[Events]\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
             preview.plan.files[0].replace_file(dawsu_osu_format::OsuFile::read(tampered_osu.to_vec()).file);
         }
@@ -2698,7 +2719,7 @@ mod tests {
         let err = app.export_status().write_error.expect("HitsoundOnly must block post-preview hitsound tampering");
         assert!(err.contains("Save verification stopped"), "unexpected error: {err}");
         assert!(!tampered_dir.exists(), "tampered HitsoundOnly must not write directory");
-        assert!(app.export.preview.is_some(), "tampered HitsoundOnly must preserve preview");
+        assert!(app.save_export.export.preview.is_some(), "tampered HitsoundOnly must preserve preview");
     }
 
     #[test]
@@ -2864,11 +2885,11 @@ mod tests {
     }
 
     fn own(app: &Application, root: &std::path::Path, files: &[(&str, &[u8])]) {
-        let mut manifest = export_manifest::load_manifest(&app.data_root, root);
+        let mut manifest = export_manifest::load_manifest(&app.shell.data_root, root);
         for (name, bytes) in files {
             manifest.owned_samples.insert((*name).into(), dawsu_foundation::digest::sha256_hex(bytes));
         }
-        export_manifest::save_manifest(&app.data_root, root, &manifest).unwrap();
+        export_manifest::save_manifest(&app.shell.data_root, root, &manifest).unwrap();
     }
 
     /// The write's clean-up does not run on the editor thread: the commit only hands it to a
@@ -2881,7 +2902,7 @@ mod tests {
         let mut app = opened(&map.source);
         let root = map.source.parent().unwrap().to_path_buf();
         own(&app, &root, &[("dawsu-mix-old.wav", b"RIFFold")]);
-        app.export.pending_manifest = Some(PendingManifestCommit {
+        app.save_export.export.pending_manifest = Some(PendingManifestCommit {
             mapset_root: root.clone(),
             backups: map.scratch.path("backups"),
             staged_manifest_entries: Vec::new(),
@@ -2892,13 +2913,13 @@ mod tests {
             take_over_samples: false,
             keep: app.keep_context(),
         });
-        app.export.written = Some(0); // the Export window shows the write
-        app.export.finish_manifest_worker(&app.data_root.clone());
-        assert!(stale.is_file() && app.export.cleanup.is_none(), "the commit moves nothing itself");
-        assert!(app.export.has_active_work());
+        app.save_export.export.written = Some(0); // the Export window shows the write
+        app.save_export.export.finish_manifest_worker(&app.shell.data_root.clone());
+        assert!(stale.is_file() && app.save_export.export.cleanup.is_none(), "the commit moves nothing itself");
+        assert!(app.save_export.export.has_active_work());
         wait_main(&mut app);
         assert_eq!(app.export_status().cleanup.unwrap().moved_to_removed, vec!["dawsu-mix-old.wav"]);
-        assert!(!stale.is_file() && !app.export.has_active_work());
+        assert!(!stale.is_file() && !app.save_export.export.has_active_work());
     }
 
     /// The clean-up's report frees `busy` only when no open, close or sweep took it meanwhile.
@@ -2907,26 +2928,26 @@ mod tests {
         let map = mapset("export-cleanup-busy");
         let mut app = opened(&map.source);
         let report = || export_manifest::StaleCleanupReport { moved_to_removed: vec!["dawsu-mix-old.wav".into()], ..Default::default() };
-        app.export.written = Some(0); // the Export window shows the write
+        app.save_export.export.written = Some(0); // the Export window shows the write
         // An open started while the clean-up ran: its job keeps `busy`.
         let (send, receive) = mpsc::channel();
-        app.export.cleanup_job = Some(receive);
-        app.export.cleanup_holds_busy = true;
-        app.busy = true;
+        app.save_export.export.cleanup_job = Some(receive);
+        app.save_export.export.cleanup_holds_busy = true;
+        app.jobs.busy = true;
         let (_job_send, job) = mpsc::channel();
-        app.jobs = Some(job);
+        app.jobs.jobs = Some(job);
         send.send(report()).unwrap();
         app.poll_export();
-        assert!(app.export.cleanup.is_some() && !app.export.cleanup_holds_busy);
-        assert!(app.busy, "the open's job still holds busy");
+        assert!(app.save_export.export.cleanup.is_some() && !app.save_export.export.cleanup_holds_busy);
+        assert!(app.jobs.busy, "the open's job still holds busy");
         // With no other job the report frees it.
-        app.jobs = None;
+        app.jobs.jobs = None;
         let (send, receive) = mpsc::channel();
-        app.export.cleanup_job = Some(receive);
-        app.export.cleanup_holds_busy = true;
+        app.save_export.export.cleanup_job = Some(receive);
+        app.save_export.export.cleanup_holds_busy = true;
         send.send(report()).unwrap();
         app.poll_export();
-        assert!(!app.busy);
+        assert!(!app.jobs.busy);
     }
 
     /// A main job that finishes first and frees `busy` does not free it for the clean-up: the
@@ -2936,14 +2957,14 @@ mod tests {
         let map = mapset("export-cleanup-busy-after-job");
         let mut app = opened(&map.source);
         let (send, receive) = mpsc::channel();
-        app.export.cleanup_job = Some(receive);
-        app.export.cleanup_holds_busy = true;
-        app.busy = false; // the main job's arm freed it
+        app.save_export.export.cleanup_job = Some(receive);
+        app.save_export.export.cleanup_holds_busy = true;
+        app.jobs.busy = false; // the main job's arm freed it
         app.poll_export();
-        assert!(app.busy && app.export_status().cleaning_up, "the clean-up still holds busy");
+        assert!(app.jobs.busy && app.export_status().cleaning_up, "the clean-up still holds busy");
         send.send(export_manifest::StaleCleanupReport::default()).unwrap();
         app.poll_export();
-        assert!(!app.busy && !app.export_status().cleaning_up);
+        assert!(!app.jobs.busy && !app.export_status().cleaning_up);
     }
 
     /// A report that arrives after the Export window closed shows in the status line, and a
@@ -2953,10 +2974,10 @@ mod tests {
         let map = mapset("export-cleanup-late-report");
         let mut app = opened(&map.source);
         let (send, receive) = mpsc::channel();
-        app.export.cleanup_job = Some(receive);
-        app.export.cleanup_holds_busy = true;
-        app.busy = true;
-        app.export.clear(); // the window closed during the clean-up
+        app.save_export.export.cleanup_job = Some(receive);
+        app.save_export.export.cleanup_holds_busy = true;
+        app.jobs.busy = true;
+        app.save_export.export.clear(); // the window closed during the clean-up
         send.send(export_manifest::StaleCleanupReport {
             moved_to_removed: vec!["dawsu-mix-old.wav".into()],
             error: Some(export_manifest::MAP_CHANGED.into()),
@@ -2964,8 +2985,8 @@ mod tests {
         })
         .unwrap();
         app.poll_export();
-        assert!(app.status.contains("dawsu-mix-old.wav"), "{}", app.status);
-        assert!(app.error.as_deref().is_some_and(|e| e.contains(export_manifest::MAP_CHANGED)), "{:?}", app.error);
+        assert!(app.shell.status.contains("dawsu-mix-old.wav"), "{}", app.shell.status);
+        assert!(app.shell.error.as_deref().is_some_and(|e| e.contains(export_manifest::MAP_CHANGED)), "{:?}", app.shell.error);
     }
 
     /// The write's ownership entries are on disk at the commit, before the clean-up runs: a
@@ -3050,7 +3071,7 @@ mod tests {
         let root = map.source.parent().unwrap().to_path_buf();
         own(&app, &root, &[("dawsu-mix-old.wav", b"RIFFold")]);
         let options = || ExportOptions { targets: vec![map.target.clone()], take_over_samples: true, ..ExportOptions::default() };
-        let other = crate::pending::Presence::enter(&app.data_root, &root).unwrap();
+        let other = crate::pending::Presence::enter(&app.shell.data_root, &root).unwrap();
         app.request_export_preview(options()).unwrap();
         wait_preview(&mut app);
         let planned = app.export_status().preview.unwrap().stale_cleanup.clone();
@@ -3074,7 +3095,7 @@ mod tests {
         std::fs::write(&sibling, MAP.replace("DIFF", "Sibling").replace("EVENTS", "")).unwrap();
         let mut app = opened(&map.source);
         let root = map.source.parent().unwrap().to_path_buf();
-        let mut project = crate::project::Project::load(app.project_root.as_ref().unwrap(), None, &sibling.canonicalize().unwrap()).unwrap();
+        let mut project = crate::project::Project::load(app.doc_session.project_root.as_ref().unwrap(), None, &sibling.canonicalize().unwrap()).unwrap();
         let mut settings = project.settings.clone();
         settings.hidden_lanes = Some(BTreeSet::from(["dawsu-mix-sibling".to_string()]));
         project.save(settings).unwrap();
@@ -3117,7 +3138,7 @@ mod tests {
             let target = scratch.path("Target.osu").canonicalize().unwrap();
             let mut app = opened(&source);
             let clap = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(1) };
-            app.document.as_mut().unwrap().composer.add(1000.0, clap, 100, 1.0);
+            app.doc_session.document.as_mut().unwrap().composer.add(1000.0, clap, 100, 1.0);
             let options = ExportOptions {
                 targets: vec![target.clone()],
                 copy: CopyOptions { leniency: 5.0, ..CopyOptions::default() },
@@ -3133,7 +3154,7 @@ mod tests {
             wait_main(&mut app);
             assert!(scratch.path(&name).is_file(), "{name} written");
             let root = source.parent().unwrap();
-            assert!(export_manifest::load_manifest(&app.data_root, root).owned_samples.contains_key(&name.to_ascii_lowercase()));
+            assert!(export_manifest::load_manifest(&app.shell.data_root, root).owned_samples.contains_key(&name.to_ascii_lowercase()));
             settle_folder_watch(&mut app);
             // Maybe the mapper changes the copy. The next preview holds one back; it is left out.
             if edited {
@@ -3211,7 +3232,7 @@ mod tests {
             // Two hitnormals make a mix that mastering pads; the default soft clap is a copy.
             for (set, sound, index) in [(SampleSet::Soft, Hitsound::Normal, 4), (SampleSet::Soft, Hitsound::Clap, 1)] {
                 let identity = SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(index) };
-                app.document.as_mut().unwrap().composer.add(1000.0, identity, 100, 1.0);
+                app.doc_session.document.as_mut().unwrap().composer.add(1000.0, identity, 100, 1.0);
             }
             let options =
                 ExportOptions { targets: vec![target.clone()], copy: CopyOptions { leniency: 5.0, ..CopyOptions::default() }, ..ExportOptions::default() };
@@ -3256,16 +3277,16 @@ mod tests {
         let map = mapset("export-failed-write-kept-mix");
         let mut app = opened(&map.source);
         std::fs::write(map.scratch.path("dawsu-mix-kept.wav"), b"RIFF").unwrap();
-        app.export.publishing = vec!["dawsu-mix-kept.wav".into(), "dawsu-mix-removed.wav".into()];
+        app.save_export.export.publishing = vec!["dawsu-mix-kept.wav".into(), "dawsu-mix-removed.wav".into()];
         let (send, receive) = mpsc::channel();
-        app.jobs = Some(receive);
-        app.busy = true;
+        app.jobs.jobs = Some(receive);
+        app.jobs.busy = true;
         send.send(crate::JobResult::Output(Err("Write failed".into()))).unwrap();
         wait_main(&mut app);
-        let files = &app.document.as_ref().unwrap().files;
+        let files = &app.doc_session.document.as_ref().unwrap().files;
         assert!(files.binary_search(&"dawsu-mix-kept.wav".to_string()).is_ok(), "{files:?}");
         assert!(files.binary_search(&"dawsu-mix-removed.wav".to_string()).is_err(), "{files:?}");
-        assert!(app.export.publishing.is_empty());
+        assert!(app.save_export.export.publishing.is_empty());
     }
 
     /// A mix-aware write replaces the mapset's index schema: a new schema drops stale keys, an
@@ -3278,13 +3299,13 @@ mod tests {
         let schema = |pairs: &[(&str, u32)]| pairs.iter().map(|(k, v)| (k.to_string(), *v)).collect::<BTreeMap<_, _>>();
         let finish = |app: &mut Application, written: Option<BTreeMap<String, u32>>| {
             let (send, receive) = mpsc::channel();
-            app.jobs = Some(receive);
-            app.busy = true;
+            app.jobs.jobs = Some(receive);
+            app.jobs.busy = true;
             send.send(crate::JobResult::Output(Ok((0, None, Vec::new(), written, None)))).unwrap();
             wait_main(app);
-            app.document.as_ref().unwrap().export_index_schema.clone()
+            app.doc_session.document.as_ref().unwrap().export_index_schema.clone()
         };
-        app.document.as_mut().unwrap().export_index_schema = schema(&[("stale", 3), ("kept", 4)]);
+        app.doc_session.document.as_mut().unwrap().export_index_schema = schema(&[("stale", 3), ("kept", 4)]);
         assert_eq!(finish(&mut app, Some(schema(&[("kept", 4), ("new", 5)]))), schema(&[("kept", 4), ("new", 5)]));
         assert_eq!(finish(&mut app, None), schema(&[("kept", 4), ("new", 5)]));
         assert_eq!(finish(&mut app, Some(BTreeMap::new())), BTreeMap::new());

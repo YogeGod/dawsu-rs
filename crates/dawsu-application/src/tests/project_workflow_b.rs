@@ -32,17 +32,17 @@ Title:",
     }
     let mut app = Application::headless();
     if let Some(data_root) = data_root {
-        app.data_root = data_root;
+        app.shell.data_root = data_root;
     }
     if project {
-        app.project_root = Some(scratch.path("projects"));
+        app.doc_session.project_root = Some(scratch.path("projects"));
     }
-    app.preferences.default_samples = defaults;
+    app.shell.preferences.default_samples = defaults;
     open(&mut app, map.clone());
-    app.active_lane = app.document().unwrap().composer.lanes.iter().position(|lane| lane == &hitnormal(0)).unwrap();
+    app.editor_view.active_lane = app.document().unwrap().composer.lanes.iter().position(|lane| lane == &hitnormal(0)).unwrap();
     app.command("addNumberedLayer");
     app.command("addNumberedLayer");
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     let pending = &app.document().unwrap().pending;
     assert!(pending.get("normal-hitnormal2.wav").is_some() && pending.get("normal-hitnormal3.wav").is_some());
     (app, map, folder)
@@ -55,7 +55,7 @@ fn mapset(folder: &Path) -> Vec<String> {
 
 /// Layer 2 alone plays on the circle; layer 3 stays unused.
 fn use_layer_2(app: &mut Application) {
-    app.document.as_mut().unwrap().composer.apply("Use layer 2", |hits| {
+    app.doc_session.document.as_mut().unwrap().composer.apply("Use layer 2", |hits| {
         let circle = dawsu_hitsounding::MomentId(0);
         for lane in hits.moment(circle).hits().cloned().collect::<Vec<_>>() {
             hits.remove_hit(circle, &lane);
@@ -92,7 +92,7 @@ fn a_mix_source_layer_stays_out_of_the_mapset_and_comes_back_on_reopen() {
     let scratch = Scratch::new("pending-mix-source");
     let (mut app, map, folder) = two_layers(&scratch, true);
     // The skin hitnormal and layer 2 at another volume: Save merges them into one hitnormal file.
-    app.document.as_mut().unwrap().composer.apply("Mix", |hits| {
+    app.doc_session.document.as_mut().unwrap().composer.apply("Mix", |hits| {
         let normal = dawsu_hitsounding::MomentId(0);
         hits.add_hit(normal, hitnormal(2));
         hits.set_hit_volume(normal, &hitnormal(2), 40);
@@ -105,12 +105,12 @@ fn a_mix_source_layer_stays_out_of_the_mapset_and_comes_back_on_reopen() {
     let kept = stored(&app).pending_samples.expect("the project lists the mix source");
     assert_eq!(kept.iter().map(|file| file.name.as_str()).collect::<Vec<_>>(), ["normal-hitnormal2.wav"]);
     let mut reopened = Application::headless();
-    reopened.data_root = app.data_root.clone();
-    reopened.project_root = app.project_root.clone();
-    reopened.preferences.default_samples = app.preferences.default_samples.clone();
+    reopened.shell.data_root = app.shell.data_root.clone();
+    reopened.doc_session.project_root = app.doc_session.project_root.clone();
+    reopened.shell.preferences.default_samples = app.shell.preferences.default_samples.clone();
     open(&mut reopened, map);
     // The skin folder holds only the two sounds the map plays.
-    let warnings: Vec<_> = reopened.warnings.iter().filter(|w| !w.starts_with("Sample unavailable")).collect();
+    let warnings: Vec<_> = reopened.shell.warnings.iter().filter(|w| !w.starts_with("Sample unavailable")).collect();
     assert!(warnings.is_empty(), "{warnings:?}");
     assert!(reopened.document().unwrap().composer.hitsounds().moments()[0].has_hit(&hitnormal(2)));
     assert_eq!(reopened.clip_for_lane(&hitnormal(2)).unwrap().samples, [0.5]);
@@ -121,7 +121,7 @@ fn a_loose_hit_on_a_layer_keeps_the_layer_pending_in_the_project() {
     let scratch = Scratch::new("pending-loose");
     let (mut app, map, folder) = two_layers(&scratch, true);
     // A hit with no object: the project keeps it, the `.osu` never plays it.
-    app.document.as_mut().unwrap().composer.add(5000.0, hitnormal(2), 100, 0.0);
+    app.doc_session.document.as_mut().unwrap().composer.add(5000.0, hitnormal(2), 100, 0.0);
     let before = mapset(&folder);
     save_through_summary(&mut app, scratch.path("backups"));
     assert_eq!(mapset(&folder).len(), before.len());
@@ -140,12 +140,12 @@ fn a_left_out_moment_keeps_its_layer_pending_and_reopen_brings_it_back() {
     let defaults = scratch.path("skin");
     std::fs::create_dir_all(&defaults).unwrap();
     std::fs::write(defaults.join("normal-hitnormal.wav"), TONE).unwrap();
-    app.preferences.default_samples = defaults;
-    app.active_lane = app.document().unwrap().composer.lanes.iter().position(|lane| lane == &hitnormal(0)).unwrap();
+    app.shell.preferences.default_samples = defaults;
+    app.editor_view.active_lane = app.document().unwrap().composer.lanes.iter().position(|lane| lane == &hitnormal(0)).unwrap();
     app.command("addNumberedLayer");
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     // The layer goes on the slider tail, which Save leaves out (F052).
-    app.document.as_mut().unwrap().composer.apply("Layer on the tail", |hits| {
+    app.doc_session.document.as_mut().unwrap().composer.apply("Layer on the tail", |hits| {
         let tail = tail_id(hits);
         hits.add_hit(tail, hitnormal(2));
     });
@@ -171,7 +171,7 @@ fn a_file_another_program_put_under_a_pending_name_refuses_save_and_names_it() {
     let before = (mapset(&folder), std::fs::read(&map).unwrap());
     app.save_with_backups(scratch.path("backups"));
     wait(&mut app);
-    let error = app.error.clone().expect("Save refuses");
+    let error = app.shell.error.clone().expect("Save refuses");
     assert!(error.contains("normal-hitnormal2.wav"), "{error}");
     assert_eq!((mapset(&folder), std::fs::read(&map).unwrap()), before);
     assert_eq!(std::fs::read(folder.join("normal-hitnormal2.wav")).unwrap(), b"another program's file");
@@ -184,11 +184,11 @@ fn generate_and_copy_write_the_pending_files_their_output_plays() {
     use_layer_2(&mut app);
     app.generate();
     wait(&mut app);
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     assert!(!folder.join("normal-hitnormal2.wav").exists(), "nothing is written before the review is applied");
     app.apply_output_in(scratch.path("backups"));
     wait(&mut app);
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     assert_eq!(std::fs::read(folder.join("normal-hitnormal2.wav")).unwrap(), TONE);
     assert!(!folder.join("normal-hitnormal3.wav").exists(), "the unused layer stays pending");
     assert!(app.document().unwrap().pending.get("normal-hitnormal2.wav").is_none());
@@ -197,16 +197,16 @@ fn generate_and_copy_write_the_pending_files_their_output_plays() {
     // Copy onto a sibling difficulty with layer 3 on its circle.
     let sibling = folder.join("other.osu");
     std::fs::write(&sibling, include_bytes!("../../tests/project-fixture.osu")).unwrap();
-    app.document.as_mut().unwrap().composer.apply("Use layer 3", |hits| {
+    app.doc_session.document.as_mut().unwrap().composer.apply("Use layer 3", |hits| {
         hits.add_hit(dawsu_hitsounding::MomentId(0), hitnormal(3));
         hits.remove_hit(dawsu_hitsounding::MomentId(0), &hitnormal(2));
     });
     app.copy_hitsounds(vec![sibling.canonicalize().unwrap()], Default::default());
     wait(&mut app);
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     app.apply_output_in(scratch.path("backups"));
     wait(&mut app);
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     assert_eq!(std::fs::read(folder.join("normal-hitnormal3.wav")).unwrap(), TONE);
     let _ = map;
 }
@@ -218,11 +218,11 @@ fn a_restored_recovery_copy_plays_its_pending_layer_and_saves_it() {
     use_layer_2(&mut app);
     app.poll();
     let offer = app.write_recovery_copy().unwrap().unwrap();
-    let mut restored = Application::create(Preferences::default(), false, None, None, false, app.data_root.clone());
-    restored.project_root = app.project_root.clone();
+    let mut restored = Application::create(Preferences::default(), false, None, None, false, app.shell.data_root.clone());
+    restored.doc_session.project_root = app.doc_session.project_root.clone();
     restored.restore_recovery(&offer.id).unwrap();
     wait(&mut restored);
-    assert!(restored.error.is_none(), "{:?}", restored.error);
+    assert!(restored.shell.error.is_none(), "{:?}", restored.shell.error);
     assert!(restored.document().unwrap().composer.hitsounds().moments()[0].has_hit(&hitnormal(2)));
     assert_eq!(restored.clip_for_lane(&hitnormal(2)).unwrap().samples, [0.5]);
     save_through_summary(&mut restored, scratch.path("backups"));
@@ -236,13 +236,13 @@ fn save_refuses_a_name_dawsu_claimed_whose_sound_is_missing() {
     use_layer_2(&mut app);
     // The editor lost the pending file but its claim is still there: both sides play the
     // skin's sound, which is not what the mapper drew.
-    let document = app.document.as_mut().unwrap();
+    let document = app.doc_session.document.as_mut().unwrap();
     let root = document.path.parent().unwrap().to_path_buf();
-    document.pending = pending::Pending::for_mapset(&app.data_root, &root);
+    document.pending = pending::Pending::for_mapset(&app.shell.data_root, &root);
     let before = (mapset(&folder), std::fs::read(&map).unwrap());
     app.save_with_backups(scratch.path("backups"));
     wait(&mut app);
-    let error = app.error.clone().expect("Save refuses");
+    let error = app.shell.error.clone().expect("Save refuses");
     assert!(error.contains("normal-hitnormal2"), "{error}");
     assert_eq!((mapset(&folder), std::fs::read(&map).unwrap()), before);
 }
@@ -256,24 +256,24 @@ fn another_windows_claim_on_a_name_this_difficulty_looks_up_refuses_save() {
     // Custom index 1: the circle looks up normal-hitnormal.wav in the mapset first.
     std::fs::write(&map, include_str!("../../tests/project-fixture.osu").replace("0,500,4,1,0,100,1,0", "0,500,4,1,1,100,1,0")).unwrap();
     let mut app = Application::headless();
-    app.project_root = Some(scratch.path("projects"));
+    app.doc_session.project_root = Some(scratch.path("projects"));
     open(&mut app, map.clone());
     // Another window made a new sample under that name; it isn't in the mapset yet.
-    let mut other = pending::Pending::for_mapset(&app.data_root, &folder.canonicalize().unwrap());
+    let mut other = pending::Pending::for_mapset(&app.shell.data_root, &folder.canonicalize().unwrap());
     other.add("normal-hitnormal.wav", TONE).unwrap();
     // Once that window saves it, this difficulty would play it: Save refuses and names it.
-    app.document.as_mut().unwrap().composer.apply("Edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 80));
+    app.doc_session.document.as_mut().unwrap().composer.apply("Edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 80));
     let before = std::fs::read(&map).unwrap();
     app.save_with_backups(scratch.path("backups"));
     wait(&mut app);
-    let error = app.error.clone().expect("refused");
+    let error = app.shell.error.clone().expect("refused");
     assert!(error.contains("normal-hitnormal.wav"), "{error}");
     assert_eq!(std::fs::read(&map).unwrap(), before);
     other.release("normal-hitnormal.wav");
 }
 
 fn claims(app: &Application, folder: &Path) -> Vec<String> {
-    let dir = app.data_root.join("pending-names").join(pending::mapset_key(&folder.canonicalize().unwrap()));
+    let dir = app.shell.data_root.join("pending-names").join(pending::mapset_key(&folder.canonicalize().unwrap()));
     let mut names: Vec<String> = std::fs::read_dir(dir)
         .map(|entries| entries.flatten().filter(|entry| entry.path().is_file()).map(|entry| entry.file_name().to_string_lossy().into_owned()).collect())
         .unwrap_or_default();
@@ -286,17 +286,17 @@ fn closing_forgets_the_pending_files_nothing_needs_and_frees_their_numbers() {
     let scratch = Scratch::new("pending-close");
     let (mut app, map, folder) = two_layers(&scratch, true);
     // Layer 2 plays a loose hit the project keeps; layer 3 is never used.
-    app.document.as_mut().unwrap().composer.add(5000.0, hitnormal(2), 100, 0.0);
+    app.doc_session.document.as_mut().unwrap().composer.add(5000.0, hitnormal(2), 100, 0.0);
     save_through_summary(&mut app, scratch.path("backups"));
     assert_eq!(claims(&app, &folder), ["normal-hitnormal2.wav", "normal-hitnormal3.wav"]);
     app.close_document();
     assert_eq!(claims(&app, &folder), ["normal-hitnormal2.wav"]);
     // Reopening keeps layer 2 and gives the next new layer the freed number 3.
     let mut reopened = reopen(&app, &map);
-    reopened.preferences.default_samples = app.preferences.default_samples.clone();
-    reopened.active_lane = reopened.document().unwrap().composer.lanes.iter().position(|lane| lane == &hitnormal(0)).unwrap();
+    reopened.shell.preferences.default_samples = app.shell.preferences.default_samples.clone();
+    reopened.editor_view.active_lane = reopened.document().unwrap().composer.lanes.iter().position(|lane| lane == &hitnormal(0)).unwrap();
     reopened.command("addNumberedLayer");
-    assert!(reopened.error.is_none(), "{:?}", reopened.error);
+    assert!(reopened.shell.error.is_none(), "{:?}", reopened.shell.error);
     assert!(reopened.document().unwrap().pending.get("normal-hitnormal3.wav").is_some());
 }
 
@@ -304,7 +304,7 @@ fn closing_forgets_the_pending_files_nothing_needs_and_frees_their_numbers() {
 fn closing_without_waiting_also_frees_the_numbers_nothing_needs() {
     let scratch = Scratch::new("pending-close-nonblocking");
     let (mut app, map, folder) = two_layers(&scratch, true);
-    app.document.as_mut().unwrap().composer.add(5000.0, hitnormal(2), 100, 0.0);
+    app.doc_session.document.as_mut().unwrap().composer.add(5000.0, hitnormal(2), 100, 0.0);
     save_through_summary(&mut app, scratch.path("backups"));
     assert_eq!(claims(&app, &folder), ["normal-hitnormal2.wav", "normal-hitnormal3.wav"]);
     app.close_document_nonblocking();
@@ -318,10 +318,10 @@ fn closing_without_waiting_also_frees_the_numbers_nothing_needs() {
     assert_eq!(claims(&app, &folder), ["normal-hitnormal2.wav"], "after the detached cleanup");
     // Reopening keeps layer 2 and gives the next new layer the freed number 3.
     let mut reopened = reopen(&app, &map);
-    reopened.preferences.default_samples = app.preferences.default_samples.clone();
-    reopened.active_lane = reopened.document().unwrap().composer.lanes.iter().position(|lane| lane == &hitnormal(0)).unwrap();
+    reopened.shell.preferences.default_samples = app.shell.preferences.default_samples.clone();
+    reopened.editor_view.active_lane = reopened.document().unwrap().composer.lanes.iter().position(|lane| lane == &hitnormal(0)).unwrap();
     reopened.command("addNumberedLayer");
-    assert!(reopened.error.is_none(), "{:?}", reopened.error);
+    assert!(reopened.shell.error.is_none(), "{:?}", reopened.shell.error);
     assert!(reopened.document().unwrap().pending.get("normal-hitnormal3.wav").is_some());
 }
 
@@ -332,18 +332,18 @@ fn opening_releases_claims_a_closed_or_crashed_session_left_behind() {
     let claimed = claims(&app, &folder);
     assert_eq!(claimed.len(), 2);
     // The session ends without a close (a crash): its claims stay until the next open.
-    let data_root = app.data_root.clone();
-    let project_root = app.project_root.clone();
+    let data_root = app.shell.data_root.clone();
+    let project_root = app.doc_session.project_root.clone();
     drop(app);
     let mut other = Application::create(Preferences::default(), false, None, None, false, data_root.clone());
-    other.project_root = project_root.clone();
+    other.doc_session.project_root = project_root.clone();
     let live = pending::Presence::enter(&data_root, &folder.canonicalize().unwrap()).unwrap();
     open(&mut other, map.clone());
     assert_eq!(claims(&other, &folder), claimed, "another live session may still use them");
     drop(live);
     other.close_document();
     let mut next = Application::create(Preferences::default(), false, None, None, false, data_root);
-    next.project_root = project_root;
+    next.doc_session.project_root = project_root;
     open(&mut next, map);
     assert!(claims(&next, &folder).is_empty(), "{:?}", claims(&next, &folder));
 }
@@ -353,10 +353,10 @@ fn the_project_lists_kept_pending_files_before_the_osu_is_written() {
     let scratch = Scratch::new("pending-staged-record");
     let (mut app, _, _) = two_layers(&scratch, true);
     use_layer_2(&mut app);
-    app.document.as_mut().unwrap().composer.add(5000.0, hitnormal(3), 100, 0.0);
+    app.doc_session.document.as_mut().unwrap().composer.add(5000.0, hitnormal(3), 100, 0.0);
     app.save_session().unwrap();
     let document = app.document().unwrap();
-    let mut project = app.project.clone().unwrap();
+    let mut project = app.doc_session.project.clone().unwrap();
     let plan = prepare_save(
         PrepareSaveInput {
             file: document.compile_base.clone(),
@@ -382,7 +382,7 @@ fn the_project_lists_kept_pending_files_before_the_osu_is_written() {
     // The `.osu` write fails, as a crash right after the project write would leave it.
     std::fs::write(scratch.path("backups"), b"not a folder").unwrap();
     assert!(plan.apply(Some(&mut project), &|| false).is_err());
-    let stored = project::Project::load(app.project_root.as_ref().unwrap(), None, &document.path).unwrap().settings;
+    let stored = project::Project::load(app.doc_session.project_root.as_ref().unwrap(), None, &document.path).unwrap().settings;
     let kept = stored.pending_samples.expect("listed before the .osu write");
     assert!(kept.iter().any(|file| file.name == "normal-hitnormal3.wav"));
 }
@@ -402,15 +402,15 @@ fn a_file_another_program_writes_under_a_pending_name_keeps_the_layers_sound() {
     let document = app.document().unwrap();
     assert!(!document.files.iter().any(|name| name == "normal-hitnormal3.wav"), "still a pending file");
     assert_eq!(app.clip_for_lane(&hitnormal(3)).unwrap().samples, [0.5], "the layer keeps its own sound");
-    assert!(app.status.contains("normal-hitnormal3.wav"), "{}", app.status);
+    assert!(app.shell.status.contains("normal-hitnormal3.wav"), "{}", app.shell.status);
     // Reported once: the watcher stops reading and decoding the file every second.
-    app.status.clear();
+    app.shell.status.clear();
     let deadline = Instant::now() + Duration::from_millis(2500);
     while Instant::now() < deadline {
         app.poll();
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert!(!app.status.contains("normal-hitnormal3.wav"), "{}", app.status);
+    assert!(!app.shell.status.contains("normal-hitnormal3.wav"), "{}", app.shell.status);
 }
 
 fn ledger(app: &Application) -> Vec<String> {
@@ -425,7 +425,7 @@ fn the_ledger_lists_each_sample_file_a_save_creates_and_drops_a_taken_back_one()
     std::fs::write(scratch.path("backups"), b"not a folder").unwrap();
     app.save_with_backups(scratch.path("backups"));
     wait(&mut app);
-    assert!(app.error.take().is_some());
+    assert!(app.shell.error.take().is_some());
     assert!(ledger(&app).is_empty(), "a taken-back file is not listed");
     std::fs::remove_file(scratch.path("backups")).unwrap();
     save_through_summary(&mut app, scratch.path("backups"));
@@ -466,7 +466,7 @@ fn vst_drum_render_stages_avoids_existing_mapset_file_switches_lanes_in_one_undo
     let kick_lane = SampleIdentity::File("kick".into());
     let normal_lane = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: dawsu_foundation::CustomIndex::new(0) };
     {
-        let doc = app.document.as_mut().unwrap();
+        let doc = app.doc_session.document.as_mut().unwrap();
         doc.composer.apply("Use kick lane", |hits| {
             for m in [dawsu_hitsounding::MomentId(0), dawsu_hitsounding::MomentId(1)] {
                 hits.remove_hit(m, &normal_lane);
@@ -479,9 +479,9 @@ fn vst_drum_render_stages_avoids_existing_mapset_file_switches_lanes_in_one_undo
     let (mut handle, _) =
         drum_vst::DrumVstLiveHandle::new("vst3-1".into(), "TestDrums".into(), "TestDrums.vst3".into(), None, true, Box::new(NullBlockProcessor));
     handle.set_routed_notes(HashMap::from([(kick_lane.clone(), 36)]));
-    app.drum_vst = Some(handle);
+    app.plugins.drum_vst = Some(handle);
 
-    let expected_staging_dir = app.data_root.join("renders").join(pending::mapset_key(&mapset_dir.canonicalize().unwrap()));
+    let expected_staging_dir = app.shell.data_root.join("renders").join(pending::mapset_key(&mapset_dir.canonicalize().unwrap()));
     let mut observed_staging_dir = None;
 
     let (plan, outputs) = app
@@ -526,7 +526,7 @@ fn vst_drum_render_stages_avoids_existing_mapset_file_switches_lanes_in_one_undo
     }
 
     // Single Undo restores all routed hits back onto the original lane.
-    assert!(app.document.as_mut().unwrap().composer.history.undo());
+    assert!(app.doc_session.document.as_mut().unwrap().composer.history.undo());
     {
         let doc = app.document().unwrap();
         let m0 = doc.composer.hitsounds().moment(dawsu_hitsounding::MomentId(0));
@@ -536,7 +536,7 @@ fn vst_drum_render_stages_avoids_existing_mapset_file_switches_lanes_in_one_undo
     }
 
     // Redo + Save writes vst-kick-v73-2.wav into the mapset and tracks it on the ledger.
-    assert!(app.document.as_mut().unwrap().composer.history.redo());
+    assert!(app.doc_session.document.as_mut().unwrap().composer.history.redo());
     save_through_summary(&mut app, scratch.path("backups"));
     assert_eq!(std::fs::read(&existing_path).unwrap(), existing_bytes);
     assert!(mapset_dir.join(&free_name).is_file());
@@ -544,7 +544,7 @@ fn vst_drum_render_stages_avoids_existing_mapset_file_switches_lanes_in_one_undo
 }
 
 fn back_to_skin(app: &mut Application) {
-    app.document.as_mut().unwrap().composer.apply("Back to the skin", |hits| {
+    app.doc_session.document.as_mut().unwrap().composer.apply("Back to the skin", |hits| {
         let circle = dawsu_hitsounding::MomentId(0);
         hits.remove_hit(circle, &hitnormal(2));
         hits.add_hit(circle, hitnormal(0));
@@ -554,7 +554,7 @@ fn back_to_skin(app: &mut Application) {
 /// Layer 2 joins the skin's hitnormal at another volume: the `.osu` plays a mix, and the
 /// layer's file, which a hit still plays, leaves the mapset at the next Save.
 fn mix_with_skin(app: &mut Application) {
-    app.document.as_mut().unwrap().composer.apply("Mix", |hits| {
+    app.doc_session.document.as_mut().unwrap().composer.apply("Mix", |hits| {
         hits.add_hit(dawsu_hitsounding::MomentId(0), hitnormal(0));
         hits.set_hit_volume(dawsu_hitsounding::MomentId(0), &hitnormal(2), 40);
     });
@@ -605,7 +605,7 @@ fn a_file_only_a_lane_names_goes_to_removed_samples_not_pending() {
     let sha256 = dawsu_foundation::digest::sha256_hex(&bytes);
     app.document().unwrap().pending.ledger().unwrap().add(&[pending::PendingSample { name: "normal-hitclap7.wav".into(), sha256: sha256.clone() }]).unwrap();
     // Closed while another session holds the mapset, so nothing is cleaned up yet.
-    let other = pending::Presence::enter(&app.data_root, &folder.canonicalize().unwrap()).unwrap();
+    let other = pending::Presence::enter(&app.shell.data_root, &folder.canonicalize().unwrap()).unwrap();
     app.close_document();
     drop(other);
     open(&mut app, map);
@@ -621,10 +621,10 @@ fn a_file_only_a_lane_names_goes_to_removed_samples_not_pending() {
     );
     save_through_summary(&mut app, scratch.path("backups"));
     assert!(!folder.join("normal-hitclap7.wav").exists());
-    assert_eq!(std::fs::read(app.data_root.join("removed-samples").join(format!("{sha256}.wav"))).unwrap(), bytes);
+    assert_eq!(std::fs::read(app.shell.data_root.join("removed-samples").join(format!("{sha256}.wav"))).unwrap(), bytes);
     assert!(app.document().unwrap().pending.get("normal-hitclap7.wav").is_none(), "not a pending file");
     assert!(!app.document().unwrap().pending.claimed_names().contains("normal-hitclap7.wav"), "no claim");
-    assert!(!app.data_root.join("pending-samples").join(format!("{sha256}.wav")).exists());
+    assert!(!app.shell.data_root.join("pending-samples").join(format!("{sha256}.wav")).exists());
 }
 
 #[test]
@@ -633,8 +633,8 @@ fn a_file_a_hit_plays_comes_back_when_the_cleanup_stops_before_the_project_lists
     let (mut app, map, folder) = two_layers_in(&scratch, true, Some(scratch.path("data")));
     use_layer_2(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
-    let other = pending::Presence::enter(&app.data_root, &folder.canonicalize().unwrap()).unwrap();
-    app.document.as_mut().unwrap().composer.apply("Mix", |hits| {
+    let other = pending::Presence::enter(&app.shell.data_root, &folder.canonicalize().unwrap()).unwrap();
+    app.doc_session.document.as_mut().unwrap().composer.apply("Mix", |hits| {
         hits.add_hit(dawsu_hitsounding::MomentId(0), hitnormal(0));
         hits.set_hit_volume(dawsu_hitsounding::MomentId(0), &hitnormal(2), 40);
     });
@@ -643,14 +643,14 @@ fn a_file_a_hit_plays_comes_back_when_the_cleanup_stops_before_the_project_lists
     assert!(folder.join("normal-hitnormal2.wav").exists(), "kept while the other session was open");
     // The job runs, and dawsu! stops before the editor thread applies what it did.
     app.start_sweep(false);
-    let _ = app.sweep.take().unwrap().recv().unwrap();
+    let _ = app.jobs.sweep.take().unwrap().recv().unwrap();
     assert!(!folder.join("normal-hitnormal2.wav").exists(), "moved aside, waiting for the project");
-    let (data_root, project_root) = (app.data_root.clone(), app.project_root.clone());
+    let (data_root, project_root) = (app.shell.data_root.clone(), app.doc_session.project_root.clone());
     drop(app);
     let mut second = Application::headless();
-    second.data_root = data_root;
-    second.project_root = project_root;
-    second.preferences.default_samples = scratch.path("skin");
+    second.shell.data_root = data_root;
+    second.doc_session.project_root = project_root;
+    second.shell.preferences.default_samples = scratch.path("skin");
     open(&mut second, map);
     assert_eq!(std::fs::read(folder.join("normal-hitnormal2.wav")).unwrap(), TONE, "back under its name");
     assert!(ledger(&second).iter().any(|name| name == "normal-hitnormal2.wav"), "still dawsu!'s");
@@ -659,7 +659,7 @@ fn a_file_a_hit_plays_comes_back_when_the_cleanup_stops_before_the_project_lists
         Some(&dawsu_hitsounding::LaneSource::File("normal-hitnormal2.wav".into())),
         "its lane plays the file, not the skin"
     );
-    second.document.as_mut().unwrap().composer.apply("Mix", |hits| {
+    second.doc_session.document.as_mut().unwrap().composer.apply("Mix", |hits| {
         hits.add_hit(dawsu_hitsounding::MomentId(0), hitnormal(2));
         hits.set_hit_volume(dawsu_hitsounding::MomentId(0), &hitnormal(2), 40);
     });
@@ -682,7 +682,7 @@ fn a_file_only_undo_plays_stays_in_the_mapset_and_goes_to_removed_samples_at_clo
     assert_eq!(std::fs::read(folder.join("normal-hitnormal2.wav")).unwrap(), TONE, "Undo can still play it");
     let copy = format!("{}.wav", dawsu_foundation::digest::sha256_hex(TONE));
     assert!(app.document().unwrap().pending.get("normal-hitnormal2.wav").is_none(), "it never left for the data folder");
-    let (data_root, project_root) = (app.data_root.clone(), app.project_root.clone());
+    let (data_root, project_root) = (app.shell.data_root.clone(), app.doc_session.project_root.clone());
     app.save_session().unwrap();
     app.close_document();
     assert!(!folder.join("normal-hitnormal2.wav").exists());
@@ -710,11 +710,11 @@ fn a_damaged_copy_in_removed_samples_is_replaced_before_the_file_leaves() {
     let (mut app, _, folder) = two_layers_in(&scratch, true, Some(scratch.path("data")));
     use_layer_2(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
-    let other = pending::Presence::enter(&app.data_root, &folder.canonicalize().unwrap()).unwrap();
+    let other = pending::Presence::enter(&app.shell.data_root, &folder.canonicalize().unwrap()).unwrap();
     back_to_skin(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
     drop(other);
-    let kept = app.data_root.join("removed-samples").join(format!("{}.wav", dawsu_foundation::digest::sha256_hex(TONE)));
+    let kept = app.shell.data_root.join("removed-samples").join(format!("{}.wav", dawsu_foundation::digest::sha256_hex(TONE)));
     std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
     std::fs::write(&kept, b"damaged").unwrap();
     app.close_document();
@@ -736,12 +736,12 @@ fn a_file_with_no_hits_left_goes_to_removed_samples_at_close() {
     use_layer_2(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
     // Another session keeps the file in the mapset through this Save.
-    let other = pending::Presence::enter(&app.data_root, &folder.canonicalize().unwrap()).unwrap();
+    let other = pending::Presence::enter(&app.shell.data_root, &folder.canonicalize().unwrap()).unwrap();
     back_to_skin(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
     assert!(folder.join("normal-hitnormal2.wav").exists());
     drop(other);
-    let data_root = app.data_root.clone();
+    let data_root = app.shell.data_root.clone();
     app.close_document();
     let kept = data_root.join("removed-samples").join(format!("{}.wav", dawsu_foundation::digest::sha256_hex(TONE)));
     assert_eq!(std::fs::read(kept).unwrap(), TONE);
@@ -758,7 +758,7 @@ fn a_difficulty_that_cant_be_read_stops_the_cleanup_and_says_so() {
     back_to_skin(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
     assert!(folder.join("normal-hitnormal2.wav").exists());
-    assert!(app.status.contains("No unused sample files were removed") && app.status.contains("broken.osu"), "{}", app.status);
+    assert!(app.shell.status.contains("No unused sample files were removed") && app.shell.status.contains("broken.osu"), "{}", app.shell.status);
 }
 
 #[test]
@@ -767,7 +767,7 @@ fn the_project_lists_a_kept_mix_source_even_when_nothing_moved() {
     let (mut app, _, folder) = two_layers(&scratch, true);
     use_layer_2(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
-    app.document.as_mut().unwrap().composer.apply("Mix", |hits| {
+    app.doc_session.document.as_mut().unwrap().composer.apply("Mix", |hits| {
         hits.add_hit(dawsu_hitsounding::MomentId(0), hitnormal(0));
         hits.set_hit_volume(dawsu_hitsounding::MomentId(0), &hitnormal(2), 40);
     });
@@ -778,12 +778,12 @@ fn the_project_lists_a_kept_mix_source_even_when_nothing_moved() {
     let listed = |app: &Application| stored(app).pending_samples.unwrap_or_default().into_iter().map(|file| file.name).collect::<Vec<_>>();
     assert_eq!(listed(&app), ["normal-hitnormal2.wav"]);
     // The list is lost; the next Save with nothing to move lists it again.
-    let mut project = app.project.clone().unwrap();
+    let mut project = app.doc_session.project.clone().unwrap();
     let mut settings = project.settings.clone();
     settings.pending_samples = None;
     project.save(settings).unwrap();
-    app.project = Some(project);
-    app.document.as_mut().unwrap().composer.apply("Edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 90));
+    app.doc_session.project = Some(project);
+    app.doc_session.document.as_mut().unwrap().composer.apply("Edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 90));
     save_through_summary(&mut app, scratch.path("backups"));
     assert_eq!(listed(&app), ["normal-hitnormal2.wav"]);
 }
@@ -844,14 +844,14 @@ fn a_session_that_cannot_be_recorded_does_not_open() {
     let map = folder.join("test.osu");
     std::fs::write(&map, include_str!("../../tests/project-fixture.osu")).unwrap();
     let mut app = Application::headless();
-    app.data_root = scratch.path("data");
-    std::fs::create_dir_all(&app.data_root).unwrap();
+    app.shell.data_root = scratch.path("data");
+    std::fs::create_dir_all(&app.shell.data_root).unwrap();
     // A file where the sessions folder belongs.
-    std::fs::write(app.data_root.join("sessions"), b"").unwrap();
+    std::fs::write(app.shell.data_root.join("sessions"), b"").unwrap();
     app.open_now(OpenSource::Map(map));
     wait(&mut app);
     assert!(app.document().is_none());
-    assert!(app.error.as_deref().is_some_and(|error| error.contains("session")), "{:?}", app.error);
+    assert!(app.shell.error.as_deref().is_some_and(|error| error.contains("session")), "{:?}", app.shell.error);
 }
 
 #[test]
@@ -910,17 +910,17 @@ fn removed_samples_keep_thirty_days_and_a_size_limit_oldest_first() {
 fn a_reused_copy_in_removed_samples_counts_from_its_latest_removal() {
     let scratch = Scratch::new("removed-reuse-date");
     let (mut app, _, folder) = two_layers_in(&scratch, true, Some(scratch.path("data")));
-    let kept = app.data_root.join("removed-samples").join(format!("{}.wav", dawsu_foundation::digest::sha256_hex(TONE)));
+    let kept = app.shell.data_root.join("removed-samples").join(format!("{}.wav", dawsu_foundation::digest::sha256_hex(TONE)));
     std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
     std::fs::write(&kept, TONE).unwrap();
     std::fs::File::options().write(true).open(&kept).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(31 * 24 * 3600)).unwrap();
     use_layer_2(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
-    let other = pending::Presence::enter(&app.data_root, &folder.canonicalize().unwrap()).unwrap();
+    let other = pending::Presence::enter(&app.shell.data_root, &folder.canonicalize().unwrap()).unwrap();
     back_to_skin(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
     drop(other);
-    let data_root = app.data_root.clone();
+    let data_root = app.shell.data_root.clone();
     app.close_document();
     wait(&mut app);
     assert!(!folder.join("normal-hitnormal2.wav").exists());
@@ -947,12 +947,12 @@ fn a_ledger_that_cant_be_read_stops_the_cleanup_and_says_so() {
     let (mut app, _, folder) = two_layers_in(&scratch, true, Some(scratch.path("data")));
     use_layer_2(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
-    let path = app.data_root.join("created-samples").join(format!("{}.json", pending::mapset_key(&folder.canonicalize().unwrap())));
+    let path = app.shell.data_root.join("created-samples").join(format!("{}.json", pending::mapset_key(&folder.canonicalize().unwrap())));
     std::fs::remove_file(&path).unwrap();
     std::fs::create_dir(&path).unwrap();
     app.close_document();
     wait(&mut app);
-    assert!(folder.join("normal-hitnormal2.wav").exists() || app.status.contains("ledger"), "{}", app.status);
+    assert!(folder.join("normal-hitnormal2.wav").exists() || app.shell.status.contains("ledger"), "{}", app.shell.status);
     let ledger = pending::Pending::for_mapset(&scratch.path("data"), &folder.canonicalize().unwrap()).ledger().unwrap();
     assert!(ledger.entries().is_err());
     assert!(ledger.add(&[pending::PendingSample { name: "x.wav".into(), sha256: "0".repeat(64) }]).is_err());
@@ -965,7 +965,7 @@ fn a_second_corrupt_ledger_is_kept_aside_beside_the_first() {
     // aside copy an earlier run left there would be counted too.
     let (app, _, _) = two_layers_in(&scratch, true, Some(scratch.path("data")));
     let ledger = app.document().unwrap().pending.ledger().unwrap();
-    let path = app.data_root.join("created-samples").join(format!("{}.json", pending::mapset_key(app.document().unwrap().path.parent().unwrap())));
+    let path = app.shell.data_root.join("created-samples").join(format!("{}.json", pending::mapset_key(app.document().unwrap().path.parent().unwrap())));
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     for text in [&b"{ first"[..], b"{ second"] {
         std::fs::write(&path, text).unwrap();
@@ -1023,26 +1023,26 @@ Sample,0,0,\"{story}\",100
     .unwrap();
     // A stopped session's recovery copy lists it as one of its pending files.
     let mut crashed = Application::headless();
-    crashed.data_root = app.data_root.clone();
-    crashed.project_root = Some(scratch.path("projects"));
+    crashed.shell.data_root = app.shell.data_root.clone();
+    crashed.doc_session.project_root = Some(scratch.path("projects"));
     open(&mut crashed, folder.join("other.osu"));
-    crashed.document.as_mut().unwrap().pending.add(&copied, &copied_bytes).unwrap();
-    crashed.document.as_mut().unwrap().composer.apply("Edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 80));
+    crashed.doc_session.document.as_mut().unwrap().pending.add(&copied, &copied_bytes).unwrap();
+    crashed.doc_session.document.as_mut().unwrap().composer.apply("Edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 80));
     crashed.poll();
     crashed.write_recovery_copy().unwrap().unwrap();
     drop(crashed);
 
     // While another session has the mapset open, nothing leaves.
-    let live = pending::Presence::enter(&app.data_root, &folder.canonicalize().unwrap()).unwrap();
+    let live = pending::Presence::enter(&app.shell.data_root, &folder.canonicalize().unwrap()).unwrap();
     use_layer_2(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
     assert!(folder.join(&unused).exists(), "another session is open");
     drop(live);
 
-    app.document.as_mut().unwrap().composer.apply("Louder", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 90));
+    app.doc_session.document.as_mut().unwrap().composer.apply("Louder", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 90));
     save_through_summary(&mut app, scratch.path("backups"));
     assert!(!folder.join(&unused).exists(), "the unused old mix left the mapset");
-    let kept = app.data_root.join("removed-samples").join(format!("{}.wav", dawsu_foundation::digest::sha256_hex(&unused_bytes)));
+    let kept = app.shell.data_root.join("removed-samples").join(format!("{}.wav", dawsu_foundation::digest::sha256_hex(&unused_bytes)));
     assert_eq!(std::fs::read(kept).unwrap(), unused_bytes, "kept in removed-samples");
     for (name, why) in [
         (&other, "another difficulty plays it"),
@@ -1063,12 +1063,12 @@ fn a_file_a_crashed_sessions_recovery_copy_plays_stays_in_the_mapset() {
     let (mut crashed, map, folder) = two_layers(&scratch, true);
     use_layer_2(&mut crashed);
     save_through_summary(&mut crashed, scratch.path("backups"));
-    crashed.document.as_mut().unwrap().composer.apply("Edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 80));
+    crashed.doc_session.document.as_mut().unwrap().composer.apply("Edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 80));
     crashed.poll();
     crashed.write_recovery_copy().unwrap().unwrap();
     drop(crashed);
     let mut second = Application::headless();
-    second.project_root = Some(scratch.path("projects"));
+    second.doc_session.project_root = Some(scratch.path("projects"));
     open(&mut second, map);
     back_to_skin(&mut second);
     save_through_summary(&mut second, scratch.path("backups"));
@@ -1081,12 +1081,12 @@ fn a_recovery_copy_that_cant_be_read_stops_the_cleanup_and_is_named() {
     let (mut app, _, folder) = two_layers_in(&scratch, true, Some(scratch.path("data")));
     use_layer_2(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
-    std::fs::create_dir_all(app.data_root.join("recovery")).unwrap();
-    std::fs::write(app.data_root.join("recovery").join("broken-copy.json"), b"not json").unwrap();
+    std::fs::create_dir_all(app.shell.data_root.join("recovery")).unwrap();
+    std::fs::write(app.shell.data_root.join("recovery").join("broken-copy.json"), b"not json").unwrap();
     back_to_skin(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
     assert_eq!(std::fs::read(folder.join("normal-hitnormal2.wav")).unwrap(), TONE, "the copy could play it");
-    assert!(app.status.contains("No unused sample files were removed") && app.status.contains("broken-copy.json"), "{}", app.status);
+    assert!(app.shell.status.contains("No unused sample files were removed") && app.shell.status.contains("broken-copy.json"), "{}", app.shell.status);
 }
 
 /// A file dawsu! wrote that nothing plays, on the ledger: the next cleanup takes it out.
@@ -1112,7 +1112,7 @@ fn a_cleanup_stops_when_a_difficulty_changes_while_it_runs() {
             std::fs::write(&other, text + "\n").unwrap();
         }
     }
-    app.document.as_mut().unwrap().composer.apply("Edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 80));
+    app.doc_session.document.as_mut().unwrap().composer.apply("Edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 80));
     let _turn = sweep::HOOK_TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     *sweep::BEFORE_MOVE.lock().unwrap() = Some(edit_other);
     save_through_summary(&mut app, scratch.path("backups"));
@@ -1129,7 +1129,7 @@ fn a_file_only_a_recovery_copys_lane_names_leaves_the_mapset() {
     let (mut crashed, map, folder) = two_layers_in(&scratch, true, Some(scratch.path("data")));
     let (bytes, sha256) = unused_file(&crashed, &folder);
     // Reopened while another session holds the mapset, so the file gets a lane and stays.
-    let other = pending::Presence::enter(&crashed.data_root, &folder.canonicalize().unwrap()).unwrap();
+    let other = pending::Presence::enter(&crashed.shell.data_root, &folder.canonicalize().unwrap()).unwrap();
     crashed.close_document();
     open(&mut crashed, map.clone());
     drop(other);
@@ -1144,19 +1144,19 @@ fn a_file_only_a_recovery_copys_lane_names_leaves_the_mapset() {
             .any(|lane| matches!(&lane.source, dawsu_hitsounding::LaneSource::File(name) if name == "normal-hitclap7.wav")),
         "it has a lane"
     );
-    crashed.document.as_mut().unwrap().composer.apply("Edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 80));
+    crashed.doc_session.document.as_mut().unwrap().composer.apply("Edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 80));
     crashed.poll();
     crashed.write_recovery_copy().unwrap().unwrap();
-    let (data_root, project_root) = (crashed.data_root.clone(), crashed.project_root.clone());
+    let (data_root, project_root) = (crashed.shell.data_root.clone(), crashed.doc_session.project_root.clone());
     drop(crashed);
     let mut second = Application::headless();
-    second.data_root = data_root;
-    second.project_root = project_root;
-    second.preferences.default_samples = scratch.path("skin");
+    second.shell.data_root = data_root;
+    second.doc_session.project_root = project_root;
+    second.shell.preferences.default_samples = scratch.path("skin");
     open(&mut second, map);
-    second.document.as_mut().unwrap().composer.apply("Edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 70));
+    second.doc_session.document.as_mut().unwrap().composer.apply("Edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 70));
     // The copy is still there when the cleanup runs, and its lane names the file.
-    let copies: Vec<String> = std::fs::read_dir(second.data_root.join("recovery"))
+    let copies: Vec<String> = std::fs::read_dir(second.shell.data_root.join("recovery"))
         .unwrap()
         .flatten()
         .filter(|entry| entry.path().is_file())
@@ -1165,7 +1165,7 @@ fn a_file_only_a_recovery_copys_lane_names_leaves_the_mapset() {
     assert!(copies.iter().any(|copy| copy.contains("normal-hitclap7.wav")), "the copy names the file");
     save_through_summary(&mut second, scratch.path("backups"));
     assert!(!folder.join("normal-hitclap7.wav").exists(), "a lane with no hit keeps nothing, in a copy too");
-    assert_eq!(std::fs::read(second.data_root.join("removed-samples").join(format!("{sha256}.wav"))).unwrap(), bytes);
+    assert_eq!(std::fs::read(second.shell.data_root.join("removed-samples").join(format!("{sha256}.wav"))).unwrap(), bytes);
 }
 
 #[test]
@@ -1174,21 +1174,21 @@ fn a_recovery_copy_that_cant_be_read_frees_no_claim() {
     let (app, map, folder) = two_layers_in(&scratch, true, Some(scratch.path("data")));
     let claimed = claims(&app, &folder);
     assert_eq!(claimed.len(), 2);
-    let (data_root, project_root) = (app.data_root.clone(), app.project_root.clone());
+    let (data_root, project_root) = (app.shell.data_root.clone(), app.doc_session.project_root.clone());
     std::fs::create_dir_all(data_root.join("recovery")).unwrap();
     std::fs::write(data_root.join("recovery").join("broken-copy.json"), b"not json").unwrap();
     // A crash: the claims stay, and the next open can't tell whether the copy needs them.
     drop(app);
     let mut next = Application::create(Preferences::default(), false, None, None, false, data_root.clone());
-    next.project_root = project_root.clone();
+    next.doc_session.project_root = project_root.clone();
     open(&mut next, map.clone());
     assert_eq!(claims(&next, &folder), claimed, "at open");
     // Its own unused layer 3 keeps its claim at close too.
     next.close_document();
     let closing = Scratch::new("claims-unreadable-copy-close");
     let (mut third, _, folder) = two_layers_in(&closing, true, Some(closing.path("data")));
-    std::fs::create_dir_all(third.data_root.join("recovery")).unwrap();
-    std::fs::write(third.data_root.join("recovery").join("broken-copy.json"), b"not json").unwrap();
+    std::fs::create_dir_all(third.shell.data_root.join("recovery")).unwrap();
+    std::fs::write(third.shell.data_root.join("recovery").join("broken-copy.json"), b"not json").unwrap();
     third.close_document();
     assert_eq!(claims(&third, &folder), ["normal-hitnormal2.wav", "normal-hitnormal3.wav"], "at close");
 }
@@ -1203,14 +1203,14 @@ fn close_waits_at_most_the_limit_and_the_cleanup_keeps_the_mapset_marked_open() 
             std::thread::sleep(Duration::from_millis(1500));
         }
     }
-    app.sweep_wait = Duration::from_millis(100);
+    app.jobs.sweep_wait = Duration::from_millis(100);
     let _turn = sweep::HOOK_TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     *sweep::BEFORE_MOVE.lock().unwrap() = Some(slow);
     let started = Instant::now();
     app.close_document();
     assert!(started.elapsed() < Duration::from_millis(1000), "{:?}", started.elapsed());
-    assert!(app.status.contains("Unused sample cleanup is still finishing in the background"), "{}", app.status);
-    let other = pending::Presence::enter(&app.data_root, &folder.canonicalize().unwrap()).unwrap();
+    assert!(app.shell.status.contains("Unused sample cleanup is still finishing in the background"), "{}", app.shell.status);
+    let other = pending::Presence::enter(&app.shell.data_root, &folder.canonicalize().unwrap()).unwrap();
     assert!(other.others_live(), "the cleanup keeps the mapset marked open");
     drop(other);
     let again = Instant::now();
@@ -1219,8 +1219,8 @@ fn close_waits_at_most_the_limit_and_the_cleanup_keeps_the_mapset_marked_open() 
     finish_sweep(&mut app);
     *sweep::BEFORE_MOVE.lock().unwrap() = None;
     assert!(!folder.join("normal-hitclap7.wav").exists(), "it still finishes");
-    assert!(!app.status.contains("still finishing"), "{}", app.status);
-    let probe = pending::Presence::enter(&app.data_root, &folder.canonicalize().unwrap()).unwrap();
+    assert!(!app.shell.status.contains("still finishing"), "{}", app.shell.status);
+    let probe = pending::Presence::enter(&app.shell.data_root, &folder.canonicalize().unwrap()).unwrap();
     assert!(!probe.others_live(), "and the mapset is free again");
 }
 
@@ -1238,26 +1238,26 @@ fn a_file_waiting_to_leave_stays_when_open_stops_waiting_for_the_cleanup() {
     // A mix plays layer 2 now, so this Save's cleanup moves it out; the map opens right after.
     mix_with_skin(&mut app);
     app.request_open(map);
-    app.sweep_wait = Duration::from_millis(100);
+    app.jobs.sweep_wait = Duration::from_millis(100);
     let _turn = sweep::HOOK_TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     *sweep::BEFORE_MOVE.lock().unwrap() = Some(slow);
-    let opens = app.opens;
+    let opens = app.doc_session.opens;
     save_through_summary(&mut app, scratch.path("backups"));
-    assert_eq!(app.opens, opens + 1, "opened while the cleanup still ran");
-    assert!(app.sweep.is_some(), "the job is still running");
-    assert!(app.status.contains("Unused sample cleanup is still finishing in the background"), "{}", app.status);
+    assert_eq!(app.doc_session.opens, opens + 1, "opened while the cleanup still ran");
+    assert!(app.jobs.sweep.is_some(), "the job is still running");
+    assert!(app.shell.status.contains("Unused sample cleanup is still finishing in the background"), "{}", app.shell.status);
     finish_sweep(&mut app);
     *sweep::BEFORE_MOVE.lock().unwrap() = None;
     assert_eq!(std::fs::read(folder.join("normal-hitnormal2.wav")).unwrap(), TONE, "back under its name");
     assert!(!mapset(&folder).iter().any(|name| name.ends_with(".dawsu-moving")));
     assert!(ledger(&app).iter().any(|name| name == "normal-hitnormal2.wav"), "still dawsu!'s; the next Save tries again");
-    assert!(!app.status.contains("still finishing"), "{}", app.status);
+    assert!(!app.shell.status.contains("still finishing"), "{}", app.shell.status);
 }
 
 /// Polls until the cleanup job is done.
 fn finish_sweep(app: &mut Application) {
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.sweep.is_some() {
+    while app.jobs.sweep.is_some() {
         app.poll();
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
@@ -1277,12 +1277,12 @@ fn when_the_next_map_fails_to_open_the_cleanup_finishes_for_the_map_still_open()
     }
     mix_with_skin(&mut app);
     app.request_open(scratch.path("missing").join("gone.osu"));
-    app.sweep_wait = Duration::from_millis(100);
+    app.jobs.sweep_wait = Duration::from_millis(100);
     let _turn = sweep::HOOK_TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     *sweep::BEFORE_MOVE.lock().unwrap() = Some(slow);
     app.save_with_backups(scratch.path("backups"));
     wait(&mut app);
-    assert!(app.error.take().is_some(), "the open failed");
+    assert!(app.shell.error.take().is_some(), "the open failed");
     finish_sweep(&mut app);
     *sweep::BEFORE_MOVE.lock().unwrap() = None;
     assert!(!folder.join("normal-hitnormal2.wav").exists(), "the same map is still open, so the file leaves as planned");
@@ -1302,7 +1302,7 @@ fn a_cleanup_stops_when_another_session_opens_the_mapset_while_it_runs() {
     let scratch = Scratch::new("sweep-other-opens");
     let (mut app, _, folder) = two_layers_in(&scratch, true, Some(scratch.path("data")));
     unused_file(&app, &folder);
-    app.document.as_mut().unwrap().composer.apply("Edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 80));
+    app.doc_session.document.as_mut().unwrap().composer.apply("Edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 80));
     let _turn = sweep::HOOK_TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     *sweep::BEFORE_MOVE.lock().unwrap() = Some(open_elsewhere);
     save_through_summary(&mut app, scratch.path("backups"));
@@ -1318,7 +1318,7 @@ fn a_cleanup_stops_when_another_session_opens_the_mapset_while_it_runs() {
 fn an_old_mix_nothing_plays_goes_to_dawsus_removed_samples_folder() {
     let scratch = Scratch::new("sweep-trash");
     let (mut app, _, folder) = two_layers(&scratch, true);
-    app.document.as_mut().unwrap().composer.apply("Mix", |hits| {
+    app.doc_session.document.as_mut().unwrap().composer.apply("Mix", |hits| {
         hits.add_hit(dawsu_hitsounding::MomentId(0), hitnormal(2));
         hits.set_hit_volume(dawsu_hitsounding::MomentId(0), &hitnormal(2), 40);
     });
@@ -1327,11 +1327,11 @@ fn an_old_mix_nothing_plays_goes_to_dawsus_removed_samples_folder() {
     let first: Vec<_> = mapset(&folder).into_iter().filter(|name| !before.contains(name)).collect();
     assert!(!first.is_empty());
     let bytes: Vec<_> = first.iter().map(|name| std::fs::read(folder.join(name)).unwrap()).collect();
-    app.document.as_mut().unwrap().composer.apply("Louder", |hits| hits.set_hit_volume(dawsu_hitsounding::MomentId(0), &hitnormal(2), 70));
+    app.doc_session.document.as_mut().unwrap().composer.apply("Louder", |hits| hits.set_hit_volume(dawsu_hitsounding::MomentId(0), &hitnormal(2), 70));
     save_through_summary(&mut app, scratch.path("backups"));
     for (name, bytes) in first.iter().zip(&bytes) {
         assert!(!folder.join(name).exists(), "{name} left the mapset");
-        let kept = app.data_root.join("removed-samples").join(format!("{}.wav", dawsu_foundation::digest::sha256_hex(bytes)));
+        let kept = app.shell.data_root.join("removed-samples").join(format!("{}.wav", dawsu_foundation::digest::sha256_hex(bytes)));
         assert_eq!(&std::fs::read(kept).unwrap(), bytes, "{name} is kept in removed-samples");
     }
 }
@@ -1342,7 +1342,7 @@ fn nothing_is_cleaned_up_while_another_session_has_the_mapset_open() {
     let (mut app, _, folder) = two_layers(&scratch, true);
     use_layer_2(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
-    let other = pending::Presence::enter(&app.data_root, &folder.canonicalize().unwrap()).unwrap();
+    let other = pending::Presence::enter(&app.shell.data_root, &folder.canonicalize().unwrap()).unwrap();
     back_to_skin(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
     assert!(folder.join("normal-hitnormal2.wav").exists());
@@ -1373,10 +1373,10 @@ fn a_save_with_nothing_to_save_and_a_save_of_an_earlier_revision_both_clean_up()
     mix_with_skin(&mut app);
     app.save_with_backups(scratch.path("backups"));
     // A newer edit arrives while the Save runs.
-    app.document.as_mut().unwrap().composer.apply("Newer", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 90));
+    app.doc_session.document.as_mut().unwrap().composer.apply("Newer", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 90));
     wait(&mut app);
-    assert!(app.error.is_none(), "{:?}", app.error);
-    assert!(app.status.starts_with("Saved the earlier revision"), "{}", app.status);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+    assert!(app.shell.status.starts_with("Saved the earlier revision"), "{}", app.shell.status);
     assert!(!folder.join("normal-hitnormal2.wav").exists());
     assert_eq!(app.clip_for_lane(&hitnormal(2)).unwrap().samples, [0.5], "still playable from the data folder");
 }
@@ -1387,7 +1387,7 @@ fn a_corrupt_ledger_is_kept_aside_and_a_new_one_started() {
     // Its own data folder: the shared headless one is per process id, which Windows reuses, so an
     // aside copy an earlier run left there would be counted too.
     let (mut app, _, _) = two_layers_in(&scratch, true, Some(scratch.path("data")));
-    let path = app.data_root.join("created-samples").join(format!("{}.json", pending::mapset_key(app.document().unwrap().path.parent().unwrap())));
+    let path = app.shell.data_root.join("created-samples").join(format!("{}.json", pending::mapset_key(app.document().unwrap().path.parent().unwrap())));
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, b"{ not json").unwrap();
     use_layer_2(&mut app);
@@ -1410,14 +1410,14 @@ fn a_corrupt_ledger_is_kept_aside_and_a_new_one_started() {
 fn without_a_project_save_refuses_to_leave_a_new_sample_out() {
     let scratch = Scratch::new("pending-kept-no-project");
     let (mut app, map, folder) = two_layers(&scratch, false);
-    app.document.as_mut().unwrap().composer.apply("Mix", |hits| {
+    app.doc_session.document.as_mut().unwrap().composer.apply("Mix", |hits| {
         hits.add_hit(dawsu_hitsounding::MomentId(0), hitnormal(2));
         hits.set_hit_volume(dawsu_hitsounding::MomentId(0), &hitnormal(2), 40);
     });
     let before = (mapset(&folder), std::fs::read(&map).unwrap());
     app.save_with_backups(scratch.path("backups"));
     wait(&mut app);
-    let error = app.error.clone().expect("refused");
+    let error = app.shell.error.clone().expect("refused");
     assert!(error.contains("normal-hitnormal2.wav"), "{error}");
     assert_eq!((mapset(&folder), std::fs::read(&map).unwrap()), before);
 }
@@ -1431,7 +1431,7 @@ fn a_pending_index_another_difficulty_now_uses_refuses_save() {
     let before = std::fs::read(&map).unwrap();
     app.save_with_backups(scratch.path("backups"));
     wait(&mut app);
-    let error = app.error.clone().expect("refused");
+    let error = app.shell.error.clone().expect("refused");
     assert!(error.contains("2") && error.contains("other.osu"), "{error}");
     assert_eq!(std::fs::read(&map).unwrap(), before);
     assert!(!folder.join("normal-hitnormal2.wav").exists());
@@ -1495,14 +1495,14 @@ fn a_sample_file_dawsu_made_that_nothing_plays_leaves_the_mapset_and_others_stay
     assert!(folder.join("normal-hitnormal2.wav").exists());
     // The layer's hit goes, but an undo state still plays its file: it stays in the mapset
     // until close (Yoge, 2026-11-21).
-    app.document.as_mut().unwrap().composer.apply("Back to the skin", |hits| {
+    app.doc_session.document.as_mut().unwrap().composer.apply("Back to the skin", |hits| {
         let circle = dawsu_hitsounding::MomentId(0);
         hits.remove_hit(circle, &hitnormal(2));
         hits.add_hit(circle, hitnormal(0));
     });
     save_through_summary(&mut app, scratch.path("backups"));
     assert_eq!(std::fs::read(folder.join("normal-hitnormal2.wav")).unwrap(), TONE, "an undo state plays it");
-    assert!(!app.status.contains("Removed"), "{}", app.status);
+    assert!(!app.shell.status.contains("Removed"), "{}", app.shell.status);
     assert!(app.document().unwrap().pending.get("normal-hitnormal2.wav").is_none(), "it never went to pending-samples");
     // Undo brings the hit back, playing from the mapset, and Save keeps it.
     app.command("undo");
@@ -1515,7 +1515,7 @@ fn a_sample_file_dawsu_made_that_nothing_plays_leaves_the_mapset_and_others_stay
     // Close is strict: the undo history goes, so the file goes to removed-samples.
     app.close_document();
     assert!(!folder.join("normal-hitnormal2.wav").exists());
-    let kept = app.data_root.join("removed-samples").join(format!("{}.wav", dawsu_foundation::digest::sha256_hex(TONE)));
+    let kept = app.shell.data_root.join("removed-samples").join(format!("{}.wav", dawsu_foundation::digest::sha256_hex(TONE)));
     assert_eq!(std::fs::read(kept).unwrap(), TONE, "kept in removed-samples");
     for (name, bytes) in &canaries {
         assert_eq!(&std::fs::read(folder.join(name)).unwrap(), bytes, "{name}");
@@ -1532,11 +1532,11 @@ fn a_failed_output_write_removes_the_pending_files_it_wrote() {
     wait(&mut app);
     std::fs::write(scratch.path("backups"), b"not a folder").unwrap();
     // The generated difficulty's name is taken just before the write, so it fails.
-    let target = app.output_review.as_ref().unwrap().files[0].path.clone();
+    let target = app.save_export.output_review.as_ref().unwrap().files[0].path.clone();
     std::fs::write(&target, b"taken").unwrap();
     app.apply_output_in(scratch.path("backups"));
     wait(&mut app);
-    assert!(app.error.is_some());
+    assert!(app.shell.error.is_some());
     assert!(!folder.join("normal-hitnormal2.wav").exists());
     assert!(app.document().unwrap().pending.get("normal-hitnormal2.wav").is_some());
 }
@@ -1551,7 +1551,7 @@ fn a_failed_osu_write_removes_the_pending_files_it_wrote() {
     std::fs::write(scratch.path("backups"), b"not a folder").unwrap();
     app.save_with_backups(scratch.path("backups"));
     wait(&mut app);
-    assert!(app.error.is_some());
+    assert!(app.shell.error.is_some());
     assert_eq!((mapset(&folder), std::fs::read(&map).unwrap()), before);
     assert!(app.document().unwrap().pending.get("normal-hitnormal2.wav").is_some());
 }
@@ -1592,7 +1592,7 @@ fn sample_added_to_open_map_is_playable_without_losing_edits_or_redo() {
 
     let clap = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: dawsu_foundation::CustomIndex::new(0) };
     {
-        let composer = &mut app.document.as_mut().unwrap().composer;
+        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
         composer.add(1500.0, clap.clone(), 80, 0.0);
         composer.add(2000.0, clap, 80, 0.0);
         composer.undo();
@@ -1614,7 +1614,7 @@ fn sample_added_to_open_map_is_playable_without_losing_edits_or_redo() {
     assert!(document.composer.history.can_redo());
     assert_eq!(document.composer.history.steps(), ["Draw hit", "Draw hit"]);
 
-    let composer = &mut app.document.as_mut().unwrap().composer;
+    let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
     composer.redo();
     assert!(composer.hitsounds().lane(&lane).is_some());
     assert!(composer.hitsounds().moments().iter().any(|m| m.time().ms() == 2000.0));
@@ -1646,12 +1646,12 @@ fn repeating_an_endpoint_shortcut_seeks_to_the_song_boundary() {
     assert!(!app.is_dirty());
 
     let lane = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: dawsu_foundation::CustomIndex::new(0) };
-    let composer = &mut app.document.as_mut().unwrap().composer;
+    let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
     composer.add(800.0, lane.clone(), 40, 0.0);
     composer.add(2200.0, lane, 60, 0.0);
     press(&mut app, Key::Z);
     assert_eq!(app.position_ms(), 800.0);
-    app.last_endpoint_jump = Some((true, Instant::now() - Duration::from_millis(401)));
+    app.playback.last_endpoint_jump = Some((true, Instant::now() - Duration::from_millis(401)));
     press(&mut app, Key::Z);
     assert_eq!(app.position_ms(), 800.0);
     press(&mut app, Key::V);
@@ -1677,7 +1677,7 @@ fn grid_alignment_shortcuts_shift_the_whole_selection_in_one_undo_step() {
         app.choose_key_preset("DAW");
         open(&mut app, map.clone());
         let lane = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: dawsu_foundation::CustomIndex::new(0) };
-        let composer = &mut app.document.as_mut().unwrap().composer;
+        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
         composer.snap_mode = mode;
         composer.spacing = SnapSpacing::new(1, 4).unwrap();
         composer.add(1300.0, lane.clone(), 70, 0.0);
@@ -1745,11 +1745,11 @@ fn transport_plays_numbered_map_additions_alongside_default_hitnormal() {
     }
     let loaded = load(&map, &defaults, &std::env::temp_dir().join("dawsu-headless"), &AtomicBool::new(false), None, None, None).unwrap();
     let mut app = Application::headless();
-    app.document = Some(loaded.document);
-    app.samples = loaded.samples;
+    app.doc_session.document = Some(loaded.document);
+    app.playback.samples = loaded.samples;
     let mix = |app: &Application| {
         let mut mixer = dawsu_audio::Mixer::new(48_000);
-        mixer.song = app.song.clone();
+        mixer.song = app.playback.song.clone();
         mixer.song_gain = app.playback_song_gain();
         mixer.cues = app.scheduled_sounds(app.document().unwrap());
         mixer.seek(1000.0);
@@ -1762,20 +1762,20 @@ fn transport_plays_numbered_map_additions_alongside_default_hitnormal() {
     let clap = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: dawsu_foundation::CustomIndex::new(2) };
     let clip = app.clip_for_lane(&clap).unwrap();
     assert_eq!(clip.samples[0], 0.5);
-    app.document.as_mut().unwrap().composer.listen_muted.push(HitKey { moment: 0, lane: clap.clone() });
+    app.doc_session.document.as_mut().unwrap().composer.listen_muted.push(HitKey { moment: 0, lane: clap.clone() });
     assert_eq!(mix(&app), (3, 0.375));
 
-    app.document.as_mut().unwrap().composer.listen_muted.clear();
-    app.song = Some(Arc::new(AudioClip { samples: vec![0.25; 48_002], channels: 1, sample_rate: 48_000 }));
-    app.preferences.song_gain = 1.0;
+    app.doc_session.document.as_mut().unwrap().composer.listen_muted.clear();
+    app.playback.song = Some(Arc::new(AudioClip { samples: vec![0.25; 48_002], channels: 1, sample_rate: 48_000 }));
+    app.shell.preferences.song_gain = 1.0;
     assert_eq!(mix(&app), (4, 0.875));
     app.set_song_solo(true);
     assert_eq!(mix(&app), (0, 0.25));
     app.solo(clap.clone());
     assert_eq!(mix(&app), (1, 0.5));
-    app.preferences.song_muted = true;
+    app.shell.preferences.song_muted = true;
     assert_eq!(mix(&app), (1, 0.25), "explicit song mute takes priority");
-    app.preferences.song_muted = false;
+    app.shell.preferences.song_muted = false;
     app.set_song_solo(false);
     assert_eq!(mix(&app), (1, 0.25), "lane solo suppresses the unsoloed song");
     app.solo(clap);
@@ -1792,7 +1792,7 @@ fn time_signatures_change_editor_bars_without_resnapping_or_writing_map_bytes() 
     let original = b"osu file format v14\r\n\r\n[General]\r\nMode:0\r\n\r\n[TimingPoints]\r\n0,500,4,1,1,100,1,0\r\n4000,250,4,1,1,100,1,0\r\n\r\n[HitObjects]\r\n256,192,2000,1,0,0:0:0:0:\r\n";
     std::fs::write(&map, original).unwrap();
     let mut app = Application::headless();
-    app.project_root = Some(sessions.clone());
+    app.doc_session.project_root = Some(sessions.clone());
     open(&mut app, map.clone());
     app.set_time_signatures(vec![EditorTimeSignature { bar: 2, numerator: 7, denominator: 8 }]).unwrap();
     let document = app.document().unwrap();
@@ -1805,7 +1805,7 @@ fn time_signatures_change_editor_bars_without_resnapping_or_writing_map_bytes() 
     assert!(!app.is_dirty());
     app.save_session().unwrap();
     let mut reopened = Application::headless();
-    reopened.project_root = Some(sessions);
+    reopened.doc_session.project_root = Some(sessions);
     open(&mut reopened, map.clone());
     assert_eq!(reopened.document().unwrap().editor_bar_at(point), (bar, meter));
     assert_eq!(std::fs::read(&map).unwrap(), original);
@@ -1821,7 +1821,7 @@ fn hs_mode_is_restored_per_difficulty_without_writing_map_bytes() {
         std::fs::write(path, original).unwrap();
     }
     let mut app = Application::headless();
-    app.project_root = Some(fixture.path("sessions"));
+    app.doc_session.project_root = Some(fixture.path("sessions"));
     open(&mut app, a.clone());
     app.set_hs_mode(true);
     assert!(!app.is_dirty());
@@ -1832,7 +1832,7 @@ fn hs_mode_is_restored_per_difficulty_without_writing_map_bytes() {
     app.set_hs_mode(false);
     app.save_session().unwrap();
     let mut reopened = Application::headless();
-    reopened.project_root = app.project_root.clone();
+    reopened.doc_session.project_root = app.doc_session.project_root.clone();
     open(&mut reopened, a.clone());
     assert!(!reopened.document().unwrap().hs_mode);
     for path in [a, b] {
@@ -1849,29 +1849,29 @@ fn new_hitsound_difficulty_opens_with_hs_mode_enabled_by_default() {
     let sessions = fixture.path("sessions");
 
     let mut app = Application::headless();
-    app.project_root = Some(sessions.clone());
+    app.doc_session.project_root = Some(sessions.clone());
     open(&mut app, source_path);
     assert!(!app.document().unwrap().hs_mode);
 
     app.new_diff("Hitsounds".into());
     let wait = |app: &mut Application| {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     };
     wait(&mut app);
-    let plan = app.output_review.as_ref().expect("new_diff prepares write plan");
+    let plan = app.save_export.output_review.as_ref().expect("new_diff prepares write plan");
     let created = plan.files[0].path.clone();
     app.apply_output();
     wait(&mut app);
     assert!(created.exists());
 
     let mut reopened = Application::headless();
-    reopened.project_root = Some(sessions);
+    reopened.doc_session.project_root = Some(sessions);
     open(&mut reopened, created);
     assert!(reopened.document().unwrap().hs_mode, "new hitsound difficulty should open with hitsounding mode enabled by default");
 }
@@ -1890,18 +1890,18 @@ fn reopened_hs_ownership_removes_only_created_circles_and_survives_undo() {
 
     let launch = || {
         let mut app = Application::headless();
-        app.project_root = Some(scratch.path("projects"));
+        app.doc_session.project_root = Some(scratch.path("projects"));
         open(&mut app, map.clone());
         app
     };
     let wait = |app: &mut Application| {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     };
     let save = |app: &mut Application| {
         app.save_with_backups(scratch.path("backups"));
@@ -1910,13 +1910,13 @@ fn reopened_hs_ownership_removes_only_created_circles_and_survives_undo() {
     let mut app = launch();
     app.set_hs_mode(true);
     // It rounds to the original, also centered circle's file time.
-    app.document.as_mut().unwrap().composer.add(1000.25, lane.clone(), 67, 0.0);
+    app.doc_session.document.as_mut().unwrap().composer.add(1000.25, lane.clone(), 67, 0.0);
     save(&mut app);
     let saved = std::fs::read(&map).unwrap();
     assert_eq!(app.document().unwrap().file.hit_objects().len(), 2);
 
     let erase = |app: &mut Application| {
-        let composer = &mut app.document.as_mut().unwrap().composer;
+        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
         let id = composer.hitsounds().moments().iter().position(|m| m.has_hit(&lane)).unwrap();
         composer.apply("Erase owned hit", |hits| hits.remove_hit(dawsu_hitsounding::MomentId(id), &lane));
     };
@@ -1941,21 +1941,21 @@ fn reopened_hs_ownership_removes_only_created_circles_and_survives_undo() {
     erase(&mut stale);
     stale.save_with_backups(scratch.path("backups"));
     let deadline = Instant::now() + Duration::from_secs(10);
-    while stale.busy {
+    while stale.jobs.busy {
         stale.poll();
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
     // The circle is not provably HS mode's, and the compiler cannot encode an empty gameplay
     // circle: Save leaves it out with its old hit, lists it, and writes the rest.
-    assert!(stale.error.is_none(), "{:?}", stale.error);
+    assert!(stale.shell.error.is_none(), "{:?}", stale.shell.error);
     assert!(stale.save_problem_review());
     let problems = stale.output_problems();
     assert_eq!(problems.len(), 1);
     assert!(!problems[0].message.contains("sample mix"), "{}", problems[0].message);
     stale.answer_save_review(true);
     wait(&mut stale);
-    assert!(stale.error.is_none(), "{:?}", stale.error);
+    assert!(stale.shell.error.is_none(), "{:?}", stale.shell.error);
     assert!(!stale.is_dirty());
     assert_eq!(std::fs::read(&map).unwrap(), external);
     assert_eq!(stale.document().unwrap().file.hit_objects().len(), 2);
@@ -1977,9 +1977,9 @@ fn hs_save_mix_reopens_without_duplicate_project_hits() {
         std::fs::write(folder.join(name), wav).unwrap();
     }
     let mut app = Application::headless();
-    app.project_root = Some(scratch.path("projects"));
+    app.doc_session.project_root = Some(scratch.path("projects"));
     open(&mut app, map.clone());
-    let composer = &mut app.document.as_mut().unwrap().composer;
+    let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
     // Distinct unanchored moments round to one file time, with two different gains.
     composer.add(10_000.0, SampleIdentity::File("normal-hitnormal2.wav".into()), 80, 0.0);
     composer.add(10_000.25, SampleIdentity::File("soft-hitclap3.wav".into()), 40, 0.0);
@@ -1987,12 +1987,12 @@ fn hs_save_mix_reopens_without_duplicate_project_hits() {
     let save = |app: &mut Application| {
         app.save_with_backups(scratch.path("backups"));
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     };
     save(&mut app);
     assert_eq!(std::fs::read(&map).unwrap(), original);
@@ -2002,7 +2002,7 @@ fn hs_save_mix_reopens_without_duplicate_project_hits() {
     let saved = std::fs::read(&map).unwrap();
     assert!(saved.starts_with(original));
     let restart = |app: &mut Application| {
-        app.project_root = Some(scratch.path("projects"));
+        app.doc_session.project_root = Some(scratch.path("projects"));
         open(app, map.clone());
     };
     let mut reopened = Application::headless();
@@ -2074,12 +2074,12 @@ fn legacy_clap_survives_edit_save_reopen_and_deletion() {
     let load_map = || load(&path, dir.dir(), &root, &AtomicBool::new(false), Some(&root), Some(&legacy), None).unwrap();
     let mut app = Application::headless();
     let loaded = load_map();
-    app.project = loaded.project;
-    app.document = Some(loaded.document);
+    app.doc_session.project = loaded.project;
+    app.doc_session.document = Some(loaded.document);
     let hit = project_hits(app.document().unwrap()).pop().unwrap();
     assert_eq!((hit.lane.as_str(), hit.time, hit.volume), ("Skin|soft-hitclap", 250.0, Some(63)));
     assert!(!app.is_dirty());
-    let c = &mut app.document.as_mut().unwrap().composer;
+    let c = &mut app.doc_session.document.as_mut().unwrap().composer;
     let last = c.hitsounds().moments().len() - 1;
     let lane = c.hitsounds().moments()[last].hits().next().unwrap().clone();
     c.selected.replace([HitKey { moment: last, lane }]);
@@ -2087,16 +2087,16 @@ fn legacy_clap_survives_edit_save_reopen_and_deletion() {
     app.save();
     let wait = |app: &mut Application| {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
             std::thread::yield_now();
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     };
     wait(&mut app);
     assert_eq!(project_hits(&load_map().document)[0].volume, Some(77));
-    app.document.as_mut().unwrap().composer.remove_selected();
+    app.doc_session.document.as_mut().unwrap().composer.remove_selected();
     app.save();
     wait(&mut app);
     assert!(project_hits(&load_map().document).is_empty());
@@ -2114,27 +2114,27 @@ fn session_conflict_keeps_the_outgoing_map_until_explicit_revert() {
         std::fs::write(path, include_bytes!("../../tests/project-fixture.osu")).unwrap();
     }
     let mut app = Application::headless();
-    app.project_root = Some(root.clone());
+    app.doc_session.project_root = Some(root.clone());
     open(&mut app, map.clone());
-    app.song_offset = 5.0;
+    app.editor_view.song_offset = 5.0;
     app.save_session().unwrap();
     let mut external = project::Project::load(&root, None, &map.canonicalize().unwrap()).unwrap();
     external.save(project::SessionSettings { song_offset: 15.0, ..external.settings.clone() }).unwrap();
-    app.song_offset = 10.0;
+    app.editor_view.song_offset = 10.0;
     app.request_open(other);
-    assert!(!app.busy);
+    assert!(!app.jobs.busy);
     assert_eq!(app.document().unwrap().path, map.canonicalize().unwrap());
-    assert_eq!(app.song_offset, 10.0);
-    assert!(app.error.take().unwrap().contains("changed on disk"));
-    app.revert_requested = true;
+    assert_eq!(app.editor_view.song_offset, 10.0);
+    assert!(app.shell.error.take().unwrap().contains("changed on disk"));
+    app.doc_session.revert_requested = true;
     app.confirm_revert();
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.busy {
+    while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);
         std::thread::yield_now();
     }
-    assert_eq!(app.song_offset, 15.0);
+    assert_eq!(app.editor_view.song_offset, 15.0);
 }
 
 #[test]
@@ -2147,9 +2147,9 @@ fn difficulty_switch_protects_inspector_edits() {
     }
     let mut app = Application::headless();
     open(&mut app, a);
-    app.document.as_mut().unwrap().composer.select_all();
+    app.doc_session.document.as_mut().unwrap().composer.select_all();
     app.request_open(b);
-    assert!(app.busy);
+    assert!(app.jobs.busy);
     app.selection_volume(7, false);
     assert!(!app.is_dirty(), "the inspector edited an outgoing document");
 }
@@ -2162,20 +2162,20 @@ fn reverting_reloads_disk_and_requires_an_explicit_confirm() {
     std::fs::write(&path, data).unwrap();
     let mut app = Application::headless();
     open(&mut app, path.clone());
-    app.document.as_mut().unwrap().composer.select_all();
+    app.doc_session.document.as_mut().unwrap().composer.select_all();
     app.command("volumeDown");
     assert!(app.is_dirty());
     app.command("revert");
-    assert!(app.revert_requested);
+    assert!(app.doc_session.revert_requested);
     assert!(app.is_dirty());
     app.confirm_revert();
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.busy {
+    while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     assert!(!app.is_dirty());
     assert_eq!(std::fs::read(&path).unwrap(), data);
 }
@@ -2189,20 +2189,20 @@ fn reopening_a_difficulty_restores_its_session_without_changing_the_map() {
     std::fs::write(&map, data).unwrap();
     std::fs::write(&other, data).unwrap();
     let mut app = Application::headless();
-    app.project_root = Some(fixture.path("application-data"));
+    app.doc_session.project_root = Some(fixture.path("application-data"));
     open(&mut app, map.clone());
-    app.song_offset = -42.5;
-    app.locator_left = 100.0;
-    app.locator_right = 900.0;
-    app.cycle = true;
-    app.zoom = 0.35;
+    app.editor_view.song_offset = -42.5;
+    app.editor_view.locator_left = 100.0;
+    app.editor_view.locator_right = 900.0;
+    app.editor_view.cycle = true;
+    app.editor_view.zoom = 0.35;
     app.set_view_start(125.0);
     open(&mut app, other);
-    assert_eq!(app.song_offset, DEFAULT_SONG_OFFSET_MS);
+    assert_eq!(app.editor_view.song_offset, DEFAULT_SONG_OFFSET_MS);
     open(&mut app, map.clone());
-    assert_eq!(app.song_offset, -42.5);
-    assert_eq!((app.locator_left, app.locator_right, app.cycle), (100.0, 900.0, true));
-    assert_eq!(app.zoom, 0.35);
+    assert_eq!(app.editor_view.song_offset, -42.5);
+    assert_eq!((app.editor_view.locator_left, app.editor_view.locator_right, app.editor_view.cycle), (100.0, 900.0, true));
+    assert_eq!(app.editor_view.zoom, 0.35);
     assert_eq!(app.document().unwrap().composer.view_start, 125.0);
     assert_eq!(std::fs::read(&map).unwrap(), data);
 }
@@ -2213,7 +2213,7 @@ fn protect_hitnormals_is_saved_like_the_other_preferences() {
     let data = fixture.path("data");
     let mut app = Application::create(Preferences::default(), false, None, None, true, data.clone());
     app.set_normal_protection(true);
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     let (saved, _) = preferences::load(&data.join("preferences.json"), None);
     assert!(saved.protect_hitnormals);
 }
@@ -2231,10 +2231,10 @@ fn a_snap_spacing_osu_cannot_use_is_reported_and_changes_nothing() {
     };
     let before = spacing(&app);
     app.set_snap_options(!before.0, 2, 3, dawsu_editor::tempo::SnapMode::Grid);
-    assert_eq!(app.error.take().as_deref(), Some("Snap 2/3 is not available. Use a fraction of a beat, like 1/4, or whole beats, like 2/1."));
+    assert_eq!(app.shell.error.take().as_deref(), Some("Snap 2/3 is not available. Use a fraction of a beat, like 1/4, or whole beats, like 2/1."));
     assert_eq!(spacing(&app), before);
     app.set_snap_options(true, 1, 3, dawsu_editor::tempo::SnapMode::Grid);
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     assert_eq!(spacing(&app), (true, 1, 3));
 }
 
@@ -2248,15 +2248,15 @@ fn locators_follow_the_selected_hits_or_the_range() {
         b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,8,0:0:0:0:\n256,192,2500,1,8,0:0:0:0:\n";
     std::fs::write(&path, map).unwrap();
     let mut app = Application::headless();
-    app.project_root = Some(fixture.path("sessions"));
+    app.doc_session.project_root = Some(fixture.path("sessions"));
     open(&mut app, path.clone());
-    app.locator_left = 100.0;
-    app.locator_right = 200.0;
-    let locators = |app: &Application| (app.locator_left, app.locator_right, app.cycle);
+    app.editor_view.locator_left = 100.0;
+    app.editor_view.locator_right = 200.0;
+    let locators = |app: &Application| (app.editor_view.locator_left, app.editor_view.locator_right, app.editor_view.cycle);
 
     // Nothing selected and no range: the locators stay where they are.
     app.command("locatorsToSelection");
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     assert_eq!(locators(&app), (100.0, 200.0, false));
 
     let clap = |moment: usize| {
@@ -2279,7 +2279,7 @@ fn locators_follow_the_selected_hits_or_the_range() {
     assert_eq!(locators(&app), (1000.0, next, false));
 
     // A range left from the Range tool does not beat the hits selected since.
-    app.document.as_mut().unwrap().composer.range =
+    app.doc_session.document.as_mut().unwrap().composer.range =
         Some(dawsu_editor::tools::TimeRange { from: SongTime::from_ms(1750.0), to: SongTime::from_ms(1250.0), from_row: 0, to_row: 1 });
     app.command("locatorsToSelection");
     assert_eq!(locators(&app), (1000.0, next, false));
@@ -2290,11 +2290,11 @@ fn locators_follow_the_selected_hits_or_the_range() {
     app.command("toolSelect");
 
     // Alt+P: the same, with Cycle on and playback from L.
-    app.document.as_mut().unwrap().composer.range = None;
+    app.doc_session.document.as_mut().unwrap().composer.range = None;
     app.command("playLocatorRange");
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     assert_eq!(locators(&app), (1000.0, next, true));
-    assert_eq!(app.playback_start, 1000.0);
+    assert_eq!(app.playback.playback_start, 1000.0);
     assert_eq!(std::fs::read(&path).unwrap(), map, "the map file is untouched");
 }
 
@@ -2307,25 +2307,25 @@ fn fit_zoom_of_a_30_minute_song_survives_zoom_out_and_reopening() {
     std::fs::write(&map, data).unwrap();
     std::fs::write(&other, data).unwrap();
     let mut app = Application::headless();
-    app.project_root = Some(fixture.path("application-data"));
+    app.doc_session.project_root = Some(fixture.path("application-data"));
     // With no map (the palette on the start screen) zoom steps are not kept for the next map's timeline.
     app.command("zoomIn");
     assert_eq!(app.take_zoom_steps(), 0, "no map, no zoom step");
     open(&mut app, map.clone());
     // Fit shows a 30-minute song in a 1000 px timeline.
     let fit = 1000.0 / (30.0 * 60_000.0);
-    app.zoom = fit;
+    app.editor_view.zoom = fit;
     app.command("zoomOut");
-    assert!(app.zoom <= fit, "Zoom out zoomed in to {}", app.zoom);
+    assert!(app.editor_view.zoom <= fit, "Zoom out zoomed in to {}", app.editor_view.zoom);
     assert_eq!(app.take_zoom_steps(), -1, "Zoom out asks the timeline for one step out");
     app.command("zoomIn");
     app.command("zoomIn");
     assert_eq!(app.take_zoom_steps(), 2);
     assert_eq!(app.take_zoom_steps(), 0, "taken steps are gone");
-    app.zoom = fit;
+    app.editor_view.zoom = fit;
     open(&mut app, other);
     open(&mut app, map);
-    assert_eq!(app.zoom, fit);
+    assert_eq!(app.editor_view.zoom, fit);
 }
 
 #[test]
@@ -2343,11 +2343,11 @@ fn opening_map_with_missing_drum_vst_keeps_unavailable_note_in_status() {
     project.save(settings).unwrap();
 
     let mut app = Application::headless();
-    app.project_root = Some(sessions);
+    app.doc_session.project_root = Some(sessions);
     open(&mut app, map);
 
-    assert!(app.status.contains("Drum VST3 unavailable"), "expected Drum VST3 unavailable note in status, got: {:?}", app.status);
-    assert!(app.status.starts_with("Difficulty loaded"), "expected base status before note, got: {:?}", app.status);
+    assert!(app.shell.status.contains("Drum VST3 unavailable"), "expected Drum VST3 unavailable note in status, got: {:?}", app.shell.status);
+    assert!(app.shell.status.starts_with("Difficulty loaded"), "expected base status before note, got: {:?}", app.shell.status);
 }
 
 #[test]
@@ -2358,7 +2358,7 @@ fn gameplay_overlay_sorts_out_of_order_hs_no_object_moments_by_time() {
     let mut app = Application::headless();
     open(&mut app, map);
     app.set_hs_mode(true);
-    app.document.as_mut().unwrap().composer.add(500.0, skin(SampleSet::Normal, Hitsound::Clap), 80, 0.0);
+    app.doc_session.document.as_mut().unwrap().composer.add(500.0, skin(SampleSet::Normal, Hitsound::Clap), 80, 0.0);
     let overlay = presentation::gameplay_overlay(app.document().unwrap());
     let times: Vec<f64> = overlay.points.iter().map(|p| p.1).collect();
     assert_eq!(times, vec![500.0, 5000.0]);
@@ -2380,7 +2380,7 @@ fn plan_audition_burst_deduplicates_resolved_samples_caps_and_normalizes_gain() 
     assert!((plan[0].1 - 1.0).abs() < 1e-5);
 
     // 2. Two skin lanes resolving to the same `plays_as()` collapse to 1 voice at gain 1.0.
-    let doc = app.document.as_mut().unwrap();
+    let doc = app.doc_session.document.as_mut().unwrap();
     let normal0 = skin(SampleSet::Normal, Hitsound::Normal);
     let normal2 = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: dawsu_foundation::CustomIndex::new(2) };
     doc.composer.add(1000.0, normal2.clone(), 80, 5.0);

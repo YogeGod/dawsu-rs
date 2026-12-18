@@ -59,7 +59,7 @@ impl Application {
     /// mapset uses, the open document's lanes and every snapshot the record holds.
     fn used_indexes(&self, root: &Path, files: &[String], record: &RecordFile) -> Result<std::collections::BTreeSet<u32>, String> {
         let (mut used, _) = layers::reservations(root, files)?;
-        let document = self.document.as_ref().expect("open document");
+        let document = self.doc_session.document.as_ref().expect("open document");
         used.extend(document.pending.taken_indexes());
         let model = document.composer.hitsounds();
         used.extend(document.composer.lanes.iter().chain(model.lanes().iter().map(|l| &l.identity)).filter_map(|lane| match lane {
@@ -72,8 +72,8 @@ impl Application {
 
     /// The one hitnormal on `moment` that no placement added (D6b), read from mapset or defaults.
     fn moment_hitnormal(&self, root: &Path, moment: Option<MomentId>) -> (Option<HitnormalAsset>, Option<String>) {
-        let document = self.document.as_ref().expect("open document");
-        let defaults = &self.preferences.default_samples;
+        let document = self.doc_session.document.as_ref().expect("open document");
+        let defaults = &self.shell.preferences.default_samples;
         let defaults_list = crate::pending::sample_folder(defaults);
         find_unplaced_hitnormal(document.composer.hitsounds(), moment, |model| super::sample_path(model, root, &document.pending, defaults, &defaults_list))
     }
@@ -83,14 +83,14 @@ impl Application {
     /// snapped playhead as one undo step, linked to the set. Every check runs before the first
     /// write, so a refusal leaves no file behind.
     pub fn place_sound_set_file(&mut self, map: &Path, file: &Path) -> Result<(), String> {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current operation before placing a sound set.".into());
         }
-        let document = self.document.as_ref().ok_or("Open a difficulty first.")?;
+        let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
         if document.path != map {
             return Err("The difficulty changed while choosing a sound set.".into());
         }
-        let library = self.preferences.hitsound_library.clone().ok_or("Choose a hitsound library folder first: sound sets are kept there.")?;
+        let library = self.shell.preferences.hitsound_library.clone().ok_or("Choose a hitsound library folder first: sound sets are kept there.")?;
         let (bytes, set) = read_set_file(file)?;
         // M10: a set whose id more than one library file holds can't be placed, picked from the
         // list or browsed to.
@@ -103,10 +103,10 @@ impl Application {
             return Err(duplicate_refusal(copies, &set.name));
         }
         let at = self.position_ms();
-        let composer = &self.document.as_ref().expect("open document").composer;
+        let composer = &self.doc_session.document.as_ref().expect("open document").composer;
         let time = composer.snap(SongTime::from_ms(at)).ms();
         if composer.is_set_placed_at(time, &set.id, 5.0) {
-            self.status = format!("\"{}\" is already placed here.", set.name);
+            self.shell.status = format!("\"{}\" is already placed here.", set.name);
             return Ok(());
         }
         // Written once, just before the first mapset write; taken back if that write fails.
@@ -114,7 +114,7 @@ impl Application {
         let mut library_created = None;
         let set_digest = sha256_hex(&bytes);
         let root = document.path.parent().ok_or("Missing mapset folder")?.to_path_buf();
-        let record = RecordFile::open(&self.data_root, &root)?;
+        let record = RecordFile::open(&self.shell.data_root, &root)?;
         let audio = audio_checksum(&set);
         let mut previous = self.previous_snapshot(&record, &set, &audio);
         // D6b: a set with only additions takes the moment's own hitnormal along to its index.
@@ -124,7 +124,7 @@ impl Application {
         let mut attempt = 0;
         let (planned, clips) = loop {
             attempt += 1;
-            let pending = self.document.as_ref().expect("open document").pending.clone();
+            let pending = self.doc_session.document.as_ref().expect("open document").pending.clone();
             let files = crate::pending::listing(&root, &pending)?;
             let used = self.used_indexes(&root, &files, &record)?;
             let existing = |name: &str| existing_bytes(&root, &pending, name);
@@ -156,14 +156,14 @@ impl Application {
         };
         // Reused files may have no decoded audio yet.
         self.register_snapshot_samples(&root, clips, planned.snapshot.set.members.iter().map(|m| &m.lane.name).chain(planned.extra_name.as_ref()))?;
-        let composer = &mut self.document.as_mut().expect("open document").composer;
+        let composer = &mut self.doc_session.document.as_mut().expect("open document").composer;
         composer
             .place_sound_set(time, &set.id, &set_digest, 100, &planned.hits, to_set_hitnormal(planned.hitnormal), 5.0)
             .ok_or("The set was placed here while its files were copied.")?;
         composer.audition_requests.extend(planned.hits.iter().map(|(_, lane, _)| lane.clone()));
-        self.status = format!("Placed \"{}\".", set.name);
+        self.shell.status = format!("Placed \"{}\".", set.name);
         if let Some(note) = note {
-            self.status = format!("{} {note}", self.status);
+            self.shell.status = format!("{} {note}", self.shell.status);
         }
         self.sync_audio();
         self.bump_view_revision();
@@ -174,13 +174,14 @@ impl Application {
     /// be read. Reads no set file on this thread (see `library_listing`). An error names a library
     /// folder that is gone; a library with no "Sound sets" folder yet is an empty list.
     pub fn sound_set_library(&self) -> Result<SoundSetLibrary, String> {
-        let Some(library) = &self.preferences.hitsound_library else {
+        let Some(library) = &self.shell.preferences.hitsound_library else {
             return Ok(SoundSetLibrary { configured: false, sets: Vec::new(), unreadable: Vec::new(), reading: false });
         };
         if !library.is_dir() {
             return Err(format!("Hitsound library folder not found: {}", library.display()));
         }
         let used: std::collections::HashSet<&str> = self
+            .doc_session
             .document
             .as_ref()
             .map(|d| {
@@ -195,10 +196,10 @@ impl Application {
     /// Places the library set with this id, as `place_sound_set_file` does. A set whose id more
     /// than one library file holds is refused (M10).
     pub fn place_library_sound_set(&mut self, map: &Path, id: &str) -> Result<(), String> {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current operation before placing a sound set.".into());
         }
-        let library = self.preferences.hitsound_library.clone().ok_or("Choose a hitsound library folder first: sound sets are kept there.")?;
+        let library = self.shell.preferences.hitsound_library.clone().ok_or("Choose a hitsound library folder first: sound sets are kept there.")?;
         let path = resolve_library_set_path(&library, id)?;
         self.place_sound_set_file(map, &path)
     }
@@ -216,15 +217,19 @@ impl Application {
 
     pub(crate) fn prepare_save_sound_set_from_selection(&self, map: &Path, name: &str) -> Result<PreparedSaveSoundSet, SaveSetError> {
         let refused = |why: String| SaveSetError::Refused(why);
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return Err(refused("Finish the current operation before saving a sound set.".into()));
         }
-        let document = self.document.as_ref().ok_or_else(|| refused("Open a difficulty first.".into()))?;
+        let document = self.doc_session.document.as_ref().ok_or_else(|| refused("Open a difficulty first.".into()))?;
         if document.path != map {
             return Err(refused("The difficulty changed while naming the sound set.".into()));
         }
-        let library =
-            self.preferences.hitsound_library.clone().ok_or_else(|| refused("Choose a hitsound library folder first: sound sets are kept there.".into()))?;
+        let library = self
+            .shell
+            .preferences
+            .hitsound_library
+            .clone()
+            .ok_or_else(|| refused("Choose a hitsound library folder first: sound sets are kept there.".into()))?;
         if !library.is_dir() {
             return Err(refused(format!("Hitsound library folder not found: {}", library.display())));
         }
@@ -232,15 +237,15 @@ impl Application {
         let selected: Vec<(MomentId, SampleIdentity)> = document.composer.selected.items().iter().map(|key| (MomentId(key.moment), key.lane.clone())).collect();
         let validation = validate_save_selection(hits, &selected, name)?;
         let root = document.path.parent().ok_or_else(|| refused("The difficulty's folder was not found.".into()))?;
-        let defaults = &self.preferences.default_samples;
+        let defaults = &self.shell.preferences.default_samples;
         let defaults_list = crate::pending::sample_folder(defaults);
         prepare_save_sound_set_items(library, validation, hits, |model| super::sample_path(model, root, &document.pending, defaults, &defaults_list))
     }
 
     pub(crate) fn apply_save_sound_set_success(&mut self, name: &str, silent: usize) {
-        self.status = format!("Saved sound set \"{name}\".");
+        self.shell.status = format!("Saved sound set \"{name}\".");
         if silent > 0 {
-            self.status += &format!(" Left out {silent} silent {}.", if silent == 1 { "sound" } else { "sounds" });
+            self.shell.status += &format!(" Left out {silent} silent {}.", if silent == 1 { "sound" } else { "sounds" });
         }
         self.bump_view_revision();
     }
@@ -251,21 +256,21 @@ impl Application {
     /// than the version the mapper kept them on (M9). Nothing is written. While the library
     /// index is still being read, the check waits for `poll`.
     pub(crate) fn ask_about_set_versions(&mut self) {
-        self.sound_set_prompts.clear();
-        self.sound_set_check_pending = false;
-        let Some(document) = self.document.as_ref() else { return };
+        self.save_export.sound_set_prompts.clear();
+        self.save_export.sound_set_check_pending = false;
+        let Some(document) = self.doc_session.document.as_ref() else { return };
         let hits = document.composer.hitsounds();
-        let accepted = self.project.as_ref().map(|p| &p.accepted_versions);
-        let data_root = &self.data_root;
+        let accepted = self.doc_session.project.as_ref().map(|p| &p.accepted_versions);
+        let data_root = &self.shell.data_root;
         let doc_path = &document.path;
-        match compute_update_prompts(self.preferences.hitsound_library.as_deref(), hits, accepted, || {
+        match compute_update_prompts(self.shell.preferences.hitsound_library.as_deref(), hits, accepted, || {
             doc_path.parent().and_then(|root| RecordFile::open(data_root, root).ok()).map(|r| r.record.entries).unwrap_or_default()
         }) {
-            PromptCheck::StillReading => self.sound_set_check_pending = true,
+            PromptCheck::StillReading => self.save_export.sound_set_check_pending = true,
             PromptCheck::Ready(prompts) => {
                 if !prompts.is_empty() {
-                    self.sound_set_prompts = prompts;
-                    self.view_revision = self.view_revision.wrapping_add(1);
+                    self.save_export.sound_set_prompts = prompts;
+                    self.editor_view.view_revision = self.editor_view.view_revision.wrapping_add(1);
                 }
             }
         }
@@ -273,54 +278,54 @@ impl Application {
 
     /// Runs the open-time check once the library index has read every set file.
     pub(crate) fn check_set_versions_when_read(&mut self) {
-        if self.sound_set_check_pending && !self.busy && self.document.is_some() {
+        if self.save_export.sound_set_check_pending && !self.jobs.busy && self.doc_session.document.is_some() {
             self.ask_about_set_versions();
         }
     }
 
     /// The open-time questions still waiting for an answer.
     pub fn sound_set_prompts(&self) -> &[SetUpdatePrompt] {
-        &self.sound_set_prompts
+        &self.save_export.sound_set_prompts
     }
 
     /// Which open the questions belong to: a question closed without an answer comes back only
     /// when this changes.
     pub fn sound_set_prompt_open(&self) -> u64 {
-        self.opens
+        self.doc_session.opens
     }
 
     /// Answers the open-time question about `set_id`: Update plays the library's version on
     /// every placement as one undo step; Keep notes the version in the project, with no edit to
     /// the document, so only a newer one asks again, and writes no mapset file.
     pub fn answer_sound_set_prompt(&mut self, set_id: &str, update: bool) -> Result<(), String> {
-        let Some(index) = self.sound_set_prompts.iter().position(|p| p.set_id == set_id) else { return Ok(()) };
-        if self.busy || self.is_stroke_open() {
+        let Some(index) = self.save_export.sound_set_prompts.iter().position(|p| p.set_id == set_id) else { return Ok(()) };
+        if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current operation before updating a sound set.".into());
         }
         if update {
             self.update_sound_set(set_id)?;
-            self.sound_set_prompts.retain(|p| p.set_id != set_id);
+            self.save_export.sound_set_prompts.retain(|p| p.set_id != set_id);
             self.bump_view_revision();
             return Ok(());
         }
-        let prompt = self.sound_set_prompts.remove(index);
-        if let (Some(mut settings), Some(_)) = (self.session_settings(None, None, None, None), self.project.as_ref()) {
+        let prompt = self.save_export.sound_set_prompts.remove(index);
+        if let (Some(mut settings), Some(_)) = (self.session_settings(None, None, None, None), self.doc_session.project.as_ref()) {
             if let Some(links) = settings.sound_sets.as_mut() {
                 links.accept_version(&prompt.set_id, &prompt.digest);
             }
-            let project = self.project.as_mut().expect("a project");
+            let project = self.doc_session.project.as_mut().expect("a project");
             accept_placement_records(&mut project.kept_links, &prompt.set_id, &prompt.digest);
             project.accepted_versions.insert(prompt.set_id.clone(), prompt.digest.clone());
             project.save(settings).map_err(|e| format!("Saving session settings: {e}"))?;
         }
-        self.status = format!("Kept this version of \"{}\".", prompt.name);
+        self.shell.status = format!("Kept this version of \"{}\".", prompt.name);
         self.bump_view_revision();
         Ok(())
     }
 
     /// The moved hitnormals (D6b) of every live placement of `set_id`, read from the mapset.
     fn moved_hitnormals(&self, set_id: &str) -> Result<Vec<MovedHitnormal>, String> {
-        let document = self.document.as_ref().ok_or("Open a difficulty first.")?;
+        let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
         let root = document.path.parent().ok_or("Missing mapset folder")?;
         collect_moved_hitnormals(document.composer.hitsounds(), set_id, |name| readable_path(root, &document.pending, name))
     }
@@ -337,14 +342,14 @@ impl Application {
         write: bool,
         moved: &[MovedHitnormal],
     ) -> Result<Option<(SoundSet, std::collections::BTreeMap<SampleIdentity, SampleIdentity>, bool)>, String> {
-        let root = self.document.as_ref().ok_or("Open a difficulty first.")?.path.parent().ok_or("Missing mapset folder")?.to_path_buf();
-        let record = RecordFile::open(&self.data_root, &root)?;
+        let root = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?.path.parent().ok_or("Missing mapset folder")?.to_path_buf();
+        let record = RecordFile::open(&self.shell.data_root, &root)?;
         let audio = audio_checksum(set);
         let mut previous = self.previous_snapshot(&record, set, &audio);
         let mut attempt = 0;
         let (planned, clips) = loop {
             attempt += 1;
-            let pending = self.document.as_ref().expect("open document").pending.clone();
+            let pending = self.doc_session.document.as_ref().expect("open document").pending.clone();
             let files = crate::pending::listing(&root, &pending)?;
             let used = self.used_indexes(&root, &files, &record)?;
             let existing = |name: &str| existing_bytes(&root, &pending, name);
@@ -374,14 +379,14 @@ impl Application {
     /// The last snapshot of this version of the set: one this document keeps pending, else the
     /// record's last finished one.
     fn previous_snapshot(&self, record: &RecordFile, set: &SoundSet, audio: &str) -> Option<SoundSet> {
-        let document = self.document.as_ref()?;
+        let document = self.doc_session.document.as_ref()?;
         previous_in(document.pending_sets.iter(), set, audio).or_else(|| record.previous(set, audio))
     }
 
     /// Keeps a snapshot's new files as pending files, all or none, and remembers the snapshot
     /// until a Save writes its files. Returns the files with their decoded audio.
     fn keep_snapshot(&mut self, entry: SnapshotEntry, files: &[(String, Vec<u8>)]) -> Result<Vec<(String, Arc<AudioClip>)>, String> {
-        let document = self.document.as_mut().expect("open document");
+        let document = self.doc_session.document.as_mut().expect("open document");
         let mut clips = Vec::new();
         let mut failure = None;
         for (name, bytes) in files {
@@ -421,10 +426,10 @@ impl Application {
         kept: Vec<(String, Arc<AudioClip>)>,
         names: impl Iterator<Item = &'a String>,
     ) -> Result<(), String> {
-        let pending = self.document.as_ref().expect("open document").pending.clone();
+        let pending = self.doc_session.document.as_ref().expect("open document").pending.clone();
         let (mut in_pending, mut on_disk): (Vec<_>, Vec<_>) = kept.into_iter().partition(|(name, _)| pending.get(name).is_some());
         for name in names {
-            if !in_pending.iter().chain(&on_disk).any(|(n, _)| n == name) && !self.samples.contains_key(&SampleIdentity::File(name.clone())) {
+            if !in_pending.iter().chain(&on_disk).any(|(n, _)| n == name) && !self.playback.samples.contains_key(&SampleIdentity::File(name.clone())) {
                 let path = readable_path(root, &pending, name)?;
                 let clip = dawsu_audio::decode(&path).map_err(|e| format!("{name}: {e}"))?;
                 if pending.get(name).is_some() { in_pending.push((name.clone(), clip)) } else { on_disk.push((name.clone(), clip)) }
@@ -440,13 +445,13 @@ impl Application {
     /// A set only partly written is copied again at a new index the next time it is placed in
     /// another session (M7).
     pub(crate) fn record_written_sets(&mut self, written: &[String]) -> Result<(), String> {
-        let Some(document) = self.document.as_mut() else { return Ok(()) };
+        let Some(document) = self.doc_session.document.as_mut() else { return Ok(()) };
         if written.is_empty() || document.pending_sets.is_empty() {
             return Ok(());
         }
         let written: std::collections::BTreeSet<String> = written.iter().map(|n| n.to_ascii_lowercase()).collect();
         let root = document.path.parent().ok_or("Missing mapset folder")?.to_path_buf();
-        let mut record = RecordFile::open(&self.data_root, &root)?;
+        let mut record = RecordFile::open(&self.shell.data_root, &root)?;
         let mut changed = false;
         for entry in &document.pending_sets {
             changed |= record.record.add_written(entry, &written);
@@ -463,9 +468,9 @@ impl Application {
     /// With `only` (a placement and its new gain), only that placement changes, unless the set's
     /// files had to be copied again: then every placement moves to them (M7).
     fn rerender_set(&mut self, set_id: &str, label: impl FnOnce(&str) -> String, only: Option<(u64, i32)>) -> Result<(SoundSet, String), String> {
-        let (set, digest) = read_library_version(self.preferences.hitsound_library.as_deref(), set_id)?;
+        let (set, digest) = read_library_version(self.shell.preferences.hitsound_library.as_deref(), set_id)?;
         let placements: Vec<_> = {
-            let hits = self.document.as_ref().ok_or("Open a difficulty first.")?.composer.hitsounds();
+            let hits = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?.composer.hitsounds();
             hits.placements().iter().filter(|p| p.set_id == set_id && hits.is_placement_live(p)).cloned().collect()
         };
         if placements.is_empty() {
@@ -475,7 +480,7 @@ impl Application {
         let moved = if set_has_hitnormal { Vec::new() } else { self.moved_hitnormals(set_id)? };
         let (snapshot, lanes, wrote) = self.snapshot_set(&set, true, &moved)?.expect("a written snapshot");
         let updates = plan_rerender_updates(&placements, &snapshot, &digest, &lanes, only, wrote)?;
-        let composer = &mut self.document.as_mut().expect("open document").composer;
+        let composer = &mut self.doc_session.document.as_mut().expect("open document").composer;
         let kept = composer.update_placements(&label(&set.name), &updates);
         self.sync_audio();
         Ok((set, format_kept_hitnormals_note(&kept)))
@@ -484,45 +489,45 @@ impl Application {
     /// Updates every placement of `set_id` in the open difficulty to the library's version as
     /// one undo step, "Update sound set <name>" (M5: the hits play the mapset copies).
     pub fn update_sound_set(&mut self, set_id: &str) -> Result<(), String> {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current operation before updating a sound set.".into());
         }
-        let count = self.document.as_ref().map_or(0, |d| {
+        let count = self.doc_session.document.as_ref().map_or(0, |d| {
             let hits = d.composer.hitsounds();
             hits.placements().iter().filter(|p| p.set_id == set_id && hits.is_placement_live(p)).count()
         });
         let (set, note) = self.rerender_set(set_id, |name| format!("Update sound set {name}"), None)?;
-        self.status = format!("Updated {count} {} of \"{}\".{note}", if count == 1 { "placement" } else { "placements" }, set.name);
+        self.shell.status = format!("Updated {count} {} of \"{}\".{note}", if count == 1 { "placement" } else { "placements" }, set.name);
         self.bump_view_revision();
         Ok(())
     }
 
     fn placement(&self, id: u64) -> Result<dawsu_hitsounding::sound_sets::SoundSetPlacement, String> {
-        let hits = self.document.as_ref().ok_or("Open a difficulty first.")?.composer.hitsounds();
+        let hits = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?.composer.hitsounds();
         hits.placements().iter().find(|p| p.id == id && hits.is_placement_live(p)).cloned().ok_or_else(|| "That sound set placement is gone.".into())
     }
 
     /// The Sound set placement dialog's view of one placement, from the library index.
     pub fn sound_set_placement(&self, id: u64) -> Result<PlacementView, String> {
         let p = self.placement(id)?;
-        let (edited, sounds) = self.document.as_ref().expect("open document").composer.placement_edits(id).unwrap_or_default();
-        Ok(build_placement_view(self.preferences.hitsound_library.as_deref(), &p, edited, sounds))
+        let (edited, sounds) = self.doc_session.document.as_ref().expect("open document").composer.placement_edits(id).unwrap_or_default();
+        Ok(build_placement_view(self.shell.preferences.hitsound_library.as_deref(), &p, edited, sounds))
     }
 
     /// Set volume %: plays the placement's set at `gain` as one undo step. Sounds edited by hand
     /// keep their hits. Needs the set's version in the library.
     pub fn set_sound_set_placement_gain(&mut self, id: u64, gain: i32) -> Result<(), String> {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current operation before changing a sound set.".into());
         }
         validate_placement_gain(gain)?;
         let p = self.placement(id)?;
-        let (set, digest) = read_library_version(self.preferences.hitsound_library.as_deref(), &p.set_id)?;
+        let (set, digest) = read_library_version(self.shell.preferences.hitsound_library.as_deref(), &p.set_id)?;
         if digest != p.set_digest {
             return Err(format!("The library has another version of \"{}\". Update the set first.", set.name));
         }
         let (set, note) = self.rerender_set(&p.set_id, |_| "Set sound set volume".into(), Some((id, gain)))?;
-        self.status = format!("{} set to {gain}%.{note}", set.name);
+        self.shell.status = format!("{} set to {gain}%.{note}", set.name);
         self.bump_view_revision();
         Ok(())
     }
@@ -530,11 +535,11 @@ impl Application {
     /// Reset edits: puts the sounds edited by hand back as placed, one undo step. With the set's
     /// version in the library and its files in the mapset, they follow its values.
     pub fn reset_sound_set_placement(&mut self, id: u64) -> Result<(), String> {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current operation before changing a sound set.".into());
         }
         let p = self.placement(id)?;
-        let current = match read_library_version(self.preferences.hitsound_library.as_deref(), &p.set_id) {
+        let current = match read_library_version(self.shell.preferences.hitsound_library.as_deref(), &p.set_id) {
             Ok((set, digest)) if digest == p.set_digest => {
                 let moved = if set.members.iter().any(|m| m.slot.ends_with("-hitnormal")) { Vec::new() } else { self.moved_hitnormals(&p.set_id)? };
                 match self.snapshot_set(&set, false, &moved)? {
@@ -544,9 +549,9 @@ impl Application {
             }
             _ => None,
         };
-        let composer = &mut self.document.as_mut().expect("open document").composer;
+        let composer = &mut self.doc_session.document.as_mut().expect("open document").composer;
         composer.reset_placement(id, current.as_ref().map(|(d, h)| (d.as_str(), h.as_slice())));
-        self.status = "Sound set edits reset.".into();
+        self.shell.status = "Sound set edits reset.".into();
         self.sync_audio();
         self.bump_view_revision();
         Ok(())
@@ -554,12 +559,12 @@ impl Application {
 
     /// Unlink: removes the placement's link as one undo step; its hits stay.
     pub fn unlink_sound_set_placement(&mut self, id: u64) -> Result<(), String> {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current operation before changing a sound set.".into());
         }
         self.placement(id)?;
-        self.document.as_mut().expect("open document").composer.unlink_placement(id);
-        self.status = "Sound set unlinked. Its hits stay.".into();
+        self.doc_session.document.as_mut().expect("open document").composer.unlink_placement(id);
+        self.shell.status = "Sound set unlinked. Its hits stay.".into();
         self.bump_view_revision();
         Ok(())
     }
@@ -634,11 +639,11 @@ pub(crate) mod tests {
 
     pub(crate) fn app(f: &Fixture) -> Application {
         let mut app = Application::with_data_root(f.scratch.path("data"));
-        app.error = None;
+        app.shell.error = None;
         // No audio device: the playhead is then exactly where a test puts it.
-        app.audio = None;
-        app.project_root = Some(f.scratch.path("projects"));
-        app.preferences.hitsound_library = Some(f.scratch.path("library"));
+        app.playback.audio = None;
+        app.doc_session.project_root = Some(f.scratch.path("projects"));
+        app.shell.preferences.hitsound_library = Some(f.scratch.path("library"));
         // The skin's own sounds, for a hit whose sound isn't in the mapset folder.
         let skin = f.scratch.path("skin-sounds");
         if !skin.is_dir() {
@@ -649,7 +654,7 @@ pub(crate) mod tests {
                 }
             }
         }
-        app.preferences.default_samples = skin;
+        app.shell.preferences.default_samples = skin;
         app
     }
 
@@ -659,9 +664,9 @@ pub(crate) mod tests {
 
     pub(crate) fn wait(app: &mut Application) {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
-            assert!(Instant::now() < deadline, "{}", app.status);
+            assert!(Instant::now() < deadline, "{}", app.shell.status);
             std::thread::sleep(Duration::from_millis(5));
         }
     }
@@ -670,10 +675,10 @@ pub(crate) mod tests {
     pub(crate) fn open(app: &mut Application, map: &Path) -> PathBuf {
         app.request_open(map.to_path_buf());
         wait(app);
-        assert!(app.document().is_some(), "{:?}", app.error);
+        assert!(app.document().is_some(), "{:?}", app.shell.error);
         // Sound-set placement tests seek to arbitrary beat-grid times (e.g. 1500 ms, 2000 ms)
         // on a 1-circle fixture; use Grid snap explicitly rather than Path 3's Objects default.
-        if let Some(doc) = app.document.as_mut() {
+        if let Some(doc) = app.doc_session.document.as_mut() {
             doc.composer.snap_mode = dawsu_editor::tempo::SnapMode::Grid;
         }
         app.document().unwrap().path.clone()
@@ -760,7 +765,7 @@ pub(crate) mod tests {
         std::fs::create_dir(&defaults).unwrap();
         std::fs::write(defaults.join("soft-hitclap.wav"), wav(300)).unwrap();
         let mut app = app(&f);
-        app.preferences.default_samples = defaults;
+        app.shell.preferences.default_samples = defaults;
         let map = open(&mut app, &f.map);
         let before = mapset_files(&f);
         let family = SampleIdentity::Standard {
@@ -768,9 +773,9 @@ pub(crate) mod tests {
             sound: dawsu_foundation::Sound::Hit(dawsu_foundation::Hitsound::Clap),
             index: dawsu_foundation::CustomIndex::new(0),
         };
-        app.active_lane = app.document().unwrap().composer.lanes.iter().position(|lane| lane == &family).unwrap();
+        app.editor_view.active_lane = app.document().unwrap().composer.lanes.iter().position(|lane| lane == &family).unwrap();
         app.command("addNumberedLayer");
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         app.seek(1000.0);
         app.place_sound_set_file(&map, &f.set).unwrap();
         let pending: Vec<_> = app.document().unwrap().pending.files().map(|file| file.name.clone()).collect();
@@ -787,7 +792,7 @@ pub(crate) mod tests {
     /// the map is open, a file an undo or redo state plays counts as played; at close none does.
     fn no_unplayed_dawsu_file(f: &Fixture, app: &Application, step: &str) {
         let root = f.map.with_file_name("").canonicalize().unwrap();
-        let ledger = crate::pending::Pending::for_mapset(&app.data_root, &root).ledger().unwrap();
+        let ledger = crate::pending::Pending::for_mapset(&app.shell.data_root, &root).ledger().unwrap();
         let disk = mapset_files(f);
         let map = OsuFileForTest::read(std::fs::read(&f.map).unwrap()).file;
         let mut played: Vec<String> = crate::pending::played_names(&map, &disk).into_iter().map(|n| n.to_ascii_lowercase()).collect();
@@ -822,7 +827,7 @@ pub(crate) mod tests {
         let external = f.scratch.path("replacement.wav");
         std::fs::write(&external, wav(1234)).unwrap();
         let mut app = app(&f);
-        app.preferences.default_samples = defaults;
+        app.shell.preferences.default_samples = defaults;
         let map = open(&mut app, &f.map);
         let soft_clap = SampleIdentity::Standard {
             set: dawsu_foundation::SampleSet::Soft,
@@ -830,7 +835,7 @@ pub(crate) mod tests {
             index: dawsu_foundation::CustomIndex::new(0),
         };
         // Add a layer and place a set.
-        app.active_lane = app.document().unwrap().composer.lanes.iter().position(|lane| lane == &soft_clap).unwrap();
+        app.editor_view.active_lane = app.document().unwrap().composer.lanes.iter().position(|lane| lane == &soft_clap).unwrap();
         app.command("addNumberedLayer");
         let layer = lane_of("soft-hitclap2.wav");
         app.seek(1000.0);
@@ -854,23 +859,23 @@ pub(crate) mod tests {
             .find(|lane| crate::lane_name(lane).starts_with("drum-hitclap"))
             .unwrap()
             .clone();
-        app.active_lane = app.document().unwrap().composer.lanes.iter().position(|lane| lane == &clap).unwrap();
+        app.editor_view.active_lane = app.document().unwrap().composer.lanes.iter().position(|lane| lane == &clap).unwrap();
         app.replace_lane_sample(&map, &clap, &external).unwrap();
         save(&mut app, &f);
         no_unplayed_dawsu_file(&f, &app, "replace");
         // The layer joins at another volume: a mixed Save.
-        app.document.as_mut().unwrap().composer.apply("Layer", |h| {
+        app.doc_session.document.as_mut().unwrap().composer.apply("Layer", |h| {
             h.add_hit(dawsu_hitsounding::MomentId(0), layer.clone());
             h.set_hit_volume(dawsu_hitsounding::MomentId(0), &layer, 30);
         });
         save(&mut app, &f);
         no_unplayed_dawsu_file(&f, &app, "mixed");
         // Change the mix.
-        app.document.as_mut().unwrap().composer.apply("Louder", |h| h.set_hit_volume(dawsu_hitsounding::MomentId(0), &layer, 45));
+        app.doc_session.document.as_mut().unwrap().composer.apply("Louder", |h| h.set_hit_volume(dawsu_hitsounding::MomentId(0), &layer, 45));
         save(&mut app, &f);
         no_unplayed_dawsu_file(&f, &app, "change the mix");
         // Delete the hits.
-        app.document.as_mut().unwrap().composer.apply("Delete", |h| {
+        app.doc_session.document.as_mut().unwrap().composer.apply("Delete", |h| {
             for lane in h.moment(dawsu_hitsounding::MomentId(0)).hits().cloned().collect::<Vec<_>>() {
                 h.remove_hit(dawsu_hitsounding::MomentId(0), &lane);
             }
@@ -891,7 +896,7 @@ pub(crate) mod tests {
         app.seek(1000.0);
         app.place_sound_set_file(&map, &f.set).unwrap();
         app.command("undo");
-        app.document.as_mut().unwrap().composer.add(
+        app.doc_session.document.as_mut().unwrap().composer.add(
             1000.0,
             SampleIdentity::Standard {
                 set: dawsu_foundation::SampleSet::Soft,
@@ -949,9 +954,9 @@ pub(crate) mod tests {
         let f = fixture("place-set-library");
         let mut app = app(&f);
         let map = open(&mut app, &f.map);
-        app.preferences.hitsound_library = None;
+        app.shell.preferences.hitsound_library = None;
         assert!(app.place_sound_set_file(&map, &f.set).unwrap_err().contains("hitsound library"));
-        app.preferences.hitsound_library = Some(f.scratch.path("library"));
+        app.shell.preferences.hitsound_library = Some(f.scratch.path("library"));
         let folder = f.scratch.path("library").join(LIBRARY_FOLDER);
         std::fs::create_dir_all(&folder).unwrap();
         let other = set_text("Kick and clap", &[("drum-hitnormal.wav", 1)]);
@@ -971,7 +976,7 @@ pub(crate) mod tests {
             app.answer_save_review(true);
             wait(app);
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     }
 
     fn reopen(f: &Fixture) -> Application {
@@ -1005,7 +1010,7 @@ pub(crate) mod tests {
         app.place_sound_set_file(&map, &f.set).unwrap();
         save(&mut app, &f);
         // M1: a session write and a second Save keep the link written by the first.
-        app.zoom = 0.5;
+        app.editor_view.zoom = 0.5;
         app.save_session().unwrap();
         save(&mut app, &f);
         let (osu, project) = (std::fs::read(&f.map).unwrap(), project_bytes(&f));
@@ -1013,7 +1018,7 @@ pub(crate) mod tests {
         assert_eq!((std::fs::read(&f.map).unwrap(), project_bytes(&f)), (osu, project), "saving again changes neither file");
         let reopened = reopen(&f);
         assert_eq!(links(&reopened), [(0, SET_ID.to_string())]);
-        assert!(reopened.warnings.is_empty(), "{:?}", reopened.warnings);
+        assert!(reopened.shell.warnings.is_empty(), "{:?}", reopened.shell.warnings);
         assert!(!reopened.is_dirty(), "restoring the link is no edit");
         let p = &reopened.document().unwrap().composer.hitsounds().placements()[0];
         assert_eq!(
@@ -1041,9 +1046,9 @@ pub(crate) mod tests {
             }
             let reopened = reopen(&f);
             let hits = reopened.document().unwrap().composer.hitsounds();
-            assert_eq!(hits.placements().len(), 1, "hs {hs}: {:?}", reopened.warnings);
+            assert_eq!(hits.placements().len(), 1, "hs {hs}: {:?}", reopened.shell.warnings);
             assert_eq!(hits.moment(hits.placements()[0].moment).time().ms(), 1500.0);
-            assert!(reopened.warnings.is_empty(), "{:?}", reopened.warnings);
+            assert!(reopened.shell.warnings.is_empty(), "{:?}", reopened.shell.warnings);
         }
     }
 
@@ -1057,7 +1062,7 @@ pub(crate) mod tests {
         save(&mut app, &f);
         let osu = std::fs::read(&f.map).unwrap();
         let id = app.document().unwrap().composer.hitsounds().placements()[0].id;
-        app.document.as_mut().unwrap().composer.unlink_placement(id);
+        app.doc_session.document.as_mut().unwrap().composer.unlink_placement(id);
         save(&mut app, &f);
         assert_eq!(std::fs::read(&f.map).unwrap(), osu);
         assert!(links(&reopen(&f)).is_empty());
@@ -1076,7 +1081,7 @@ pub(crate) mod tests {
         std::fs::write(&f.map, &edited).unwrap();
         let reopened = reopen(&f);
         assert!(links(&reopened).is_empty());
-        assert!(reopened.warnings.iter().any(|w| w.contains("sound set links were not restored")), "{:?}", reopened.warnings);
+        assert!(reopened.shell.warnings.iter().any(|w| w.contains("sound set links were not restored")), "{:?}", reopened.shell.warnings);
         let hits = reopened.document().unwrap().composer.hitsounds();
         // The set's hitnormal replaced the circle's (D6), so the set saved natively.
         assert_eq!(
@@ -1084,7 +1089,7 @@ pub(crate) mod tests {
             ["drum-hitnormal2", "drum-hitclap2"],
             "the written hits stay"
         );
-        assert!(!reopened.project.as_ref().unwrap().settings.sound_sets.as_ref().unwrap().is_empty(), "the record is kept");
+        assert!(!reopened.doc_session.project.as_ref().unwrap().settings.sound_sets.as_ref().unwrap().is_empty(), "the record is kept");
     }
 
     #[test]
@@ -1102,10 +1107,10 @@ pub(crate) mod tests {
         let map = open(&mut app, &f.map);
         app.seek(1000.0);
         app.place_sound_set_file(&map, &f.set).unwrap();
-        app.project = None;
+        app.doc_session.project = None;
         app.save_with_backups(f.scratch.path("backups"));
         wait(&mut app);
-        assert!(app.error.as_deref().is_some_and(|e| e.contains("editor project")), "{:?}", app.error);
+        assert!(app.shell.error.as_deref().is_some_and(|e| e.contains("editor project")), "{:?}", app.shell.error);
         assert_eq!(std::fs::read(&f.map).unwrap(), MAP);
     }
 
@@ -1117,7 +1122,7 @@ pub(crate) mod tests {
         app.seek(1000.0);
         app.place_sound_set_file(&map, &f.set).unwrap();
         let pending = app.document().unwrap().pending.clone();
-        let composer = &mut app.document.as_mut().unwrap().composer;
+        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
         let moment = composer.hitsounds().placements()[0].moment;
         composer.apply("One volume", |h| h.set_volume(moment, 60));
         let hits = composer.hitsounds();
@@ -1149,10 +1154,10 @@ pub(crate) mod tests {
         app.poll();
         let offer = app.write_recovery_copy().unwrap().unwrap();
         let mut restored = Application::create(crate::Preferences::default(), false, None, None, false, f.scratch.path("data"));
-        restored.project_root = app.project_root.clone();
+        restored.doc_session.project_root = app.doc_session.project_root.clone();
         restored.restore_recovery(&offer.id).unwrap();
         wait(&mut restored);
-        assert!(restored.error.is_none(), "{:?}", restored.error);
+        assert!(restored.shell.error.is_none(), "{:?}", restored.shell.error);
         let times = |app: &Application| {
             let hits = app.document().unwrap().composer.hitsounds();
             hits.placements().iter().map(|p| hits.moment(p.moment).time().ms()).collect::<Vec<_>>()
@@ -1169,12 +1174,12 @@ pub(crate) mod tests {
         let map = open(&mut app, &f.map);
         app.seek(1000.0);
         app.place_sound_set_file(&map, &f.set).unwrap();
-        app.document.as_mut().unwrap().composer.remove_selected();
+        app.doc_session.document.as_mut().unwrap().composer.remove_selected();
         assert_eq!(app.document().unwrap().composer.hitsounds().placements().len(), 1, "the link outlives its hits until Save");
         save(&mut app, &f);
         let reopened = reopen(&f);
         assert!(links(&reopened).is_empty());
-        assert!(reopened.warnings.is_empty(), "{:?}", reopened.warnings);
+        assert!(reopened.shell.warnings.is_empty(), "{:?}", reopened.shell.warnings);
     }
 
     #[test]
@@ -1184,14 +1189,14 @@ pub(crate) mod tests {
         let map = open(&mut app, &f.map);
         app.seek(1000.0);
         app.place_sound_set_file(&map, &f.set).unwrap();
-        let composer = &mut app.document.as_mut().unwrap().composer;
+        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
         let clap = composer.hitsounds().placements()[0].applied[1].lane.clone();
         composer.selected.replace([dawsu_editor_composer::HitKey { moment: 0, lane: clap }]);
         composer.remove_selected();
         save(&mut app, &f);
         let reopened = reopen(&f);
         assert_eq!(links(&reopened), [(0, SET_ID.to_string())]);
-        assert!(reopened.warnings.is_empty(), "{:?}", reopened.warnings);
+        assert!(reopened.shell.warnings.is_empty(), "{:?}", reopened.shell.warnings);
     }
 
     #[test]
@@ -1210,10 +1215,10 @@ pub(crate) mod tests {
         let live = |app: &Application| live_placements(app.document().unwrap().composer.hitsounds());
         // One of its lanes left: the link still applies.
         remove(&mut app, &added[0]);
-        assert_eq!(app.status, "Removed Normal 2 and 1 hit. Undo restores them.");
+        assert_eq!(app.shell.status, "Removed Normal 2 and 1 hit. Undo restores them.");
         assert_eq!(live(&app), 1);
         remove(&mut app, &added[1]);
-        assert_eq!(app.status, "Removed Clap 2 and 1 hit. 1 sound set link no longer applies. Undo restores them.");
+        assert_eq!(app.shell.status, "Removed Clap 2 and 1 hit. 1 sound set link no longer applies. Undo restores them.");
         assert_eq!(live(&app), 0);
         app.command("undo");
         assert_eq!(live(&app), 1);
@@ -1325,7 +1330,7 @@ pub(crate) mod tests {
         // A changed copy would make a new snapshot; placing on the same moment is refused first.
         std::fs::write(f.map.with_file_name("drum-hitnormal2.wav"), wav(1)).unwrap();
         app.place_sound_set_file(&map, &f.set).unwrap();
-        assert!(app.status.contains("already placed"), "{}", app.status);
+        assert!(app.shell.status.contains("already placed"), "{}", app.shell.status);
         assert_eq!(mapset_files(&f), ["a.osu", "drum-hitclap2.wav", "drum-hitnormal2.wav"]);
         // A refusal before any write also leaves the library alone.
         let g = fixture("place-refused-library");
@@ -1342,14 +1347,14 @@ pub(crate) mod tests {
         let f = fixture("d6b-skin-missing");
         std::fs::write(&f.set, set_text("Clap", &[("drum-hitclap.wav", 4000)])).unwrap();
         let mut app = app(&f);
-        app.preferences.default_samples = f.scratch.path("no-defaults");
+        app.shell.preferences.default_samples = f.scratch.path("no-defaults");
         let map = open(&mut app, &f.map);
         app.seek(1000.0);
         app.place_sound_set_file(&map, &f.set).unwrap();
         // As with a chosen default sounds folder, the moment's hitnormal is kept as its own file.
         assert_eq!(editor_files(&app, &f), ["a.osu", "drum-hitclap2.wav", "normal-hitnormal2.wav"]);
         assert_eq!(bytes_of(&app, &f, "normal-hitnormal2.wav"), shipped("normal-hitnormal.wav"));
-        assert!(!app.status.contains("saves as a mix"), "{}", app.status);
+        assert!(!app.shell.status.contains("saves as a mix"), "{}", app.shell.status);
         assert_eq!(app.document().unwrap().composer.hitsounds().placements().len(), 1);
     }
 
@@ -1378,10 +1383,10 @@ pub(crate) mod tests {
         std::fs::write(defaults.join("soft-hitwhistle.wav"), wav(300)).unwrap();
         std::fs::create_dir(f.scratch.path("library")).unwrap();
         let mut app = app(&f);
-        app.preferences.default_samples = defaults;
+        app.shell.preferences.default_samples = defaults;
         let map = open(&mut app, &f.map);
         let whistle = skin_lane("soft-hitwhistle");
-        let composer = &mut app.document.as_mut().unwrap().composer;
+        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
         composer.apply("Whistle", |h| h.add_hit_with_volume(dawsu_hitsounding::MomentId(0), whistle.clone(), 80));
         let keys: Vec<_> = composer
             .hitsounds()
@@ -1446,7 +1451,7 @@ pub(crate) mod tests {
         assert_eq!(document.composer.history.version(), version);
         assert!(document.composer.hitsounds().placements().is_empty());
         assert_eq!(app.is_dirty(), dirty);
-        assert!(app.status.contains("Kick: clap/whistle"), "{}", app.status);
+        assert!(app.shell.status.contains("Kick: clap/whistle"), "{}", app.shell.status);
         // Two sets saved from the same hits get their own ids.
         app.save_sound_set_from_selection(&map, "Again").unwrap();
         let again = saved(&f, "Again");
@@ -1477,24 +1482,24 @@ pub(crate) mod tests {
             Err(SaveSetError::Refused(why)) => why,
             other => panic!("{other:?}"),
         };
-        app.preferences.hitsound_library = None;
+        app.shell.preferences.hitsound_library = None;
         assert!(refused(&mut app).contains("hitsound library"));
-        app.preferences.hitsound_library = Some(f.scratch.path("gone"));
+        app.shell.preferences.hitsound_library = Some(f.scratch.path("gone"));
         assert_eq!(refused(&mut app), format!("Hitsound library folder not found: {}", f.scratch.path("gone").display()));
-        app.preferences.hitsound_library = Some(f.scratch.path("library"));
-        app.busy = true;
+        app.shell.preferences.hitsound_library = Some(f.scratch.path("library"));
+        app.jobs.busy = true;
         assert!(refused(&mut app).contains("Finish"));
-        app.busy = false;
-        let composer = &mut app.document.as_mut().unwrap().composer;
+        app.jobs.busy = false;
+        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
         let mut keys: Vec<_> = composer.selected.items().iter().cloned().collect();
         composer.apply("Clap at 1500", |h| h.add_hit(dawsu_hitsounding::MomentId(1), skin_lane("soft-hitclap")));
         keys.push(dawsu_editor_composer::HitKey { moment: 1, lane: skin_lane("soft-hitclap") });
         composer.selected.replace(keys);
         assert!(refused(&mut app).contains("one time"));
-        app.document.as_mut().unwrap().composer.selected.replace([]);
+        app.doc_session.document.as_mut().unwrap().composer.selected.replace([]);
         assert!(refused(&mut app).contains("Select"));
         // A skin sound the default samples don't have: osu!'s own sound, shipped with dawsu!.
-        app.document.as_mut().unwrap().composer.selected.replace([dawsu_editor_composer::HitKey { moment: 1, lane: skin_lane("soft-hitclap") }]);
+        app.doc_session.document.as_mut().unwrap().composer.selected.replace([dawsu_editor_composer::HitKey { moment: 1, lane: skin_lane("soft-hitclap") }]);
         app.save_sound_set_from_selection(&map, "Shipped clap").unwrap();
         let set = saved(&f, "Shipped clap");
         assert_eq!(
@@ -1505,9 +1510,9 @@ pub(crate) mod tests {
         // file when they have it, else the shipped one.
         std::fs::remove_file(f.map.with_file_name("drum-hitclap2.wav")).unwrap();
         let mut app = super::tests::app(&f);
-        app.preferences.default_samples = f.scratch.path("defaults");
+        app.shell.preferences.default_samples = f.scratch.path("defaults");
         let map = open(&mut app, &f.map);
-        let composer = &mut app.document.as_mut().unwrap().composer;
+        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
         let clap = composer.hitsounds().moment(dawsu_hitsounding::MomentId(0)).hits().find(|l| crate::lane_name(l) == "drum-hitclap2").unwrap().clone();
         composer.selected.replace([dawsu_editor_composer::HitKey { moment: 0, lane: clap }]);
         app.save_sound_set_from_selection(&map, "Shipped").unwrap();
@@ -1554,9 +1559,9 @@ Mode:0
         std::fs::write(defaults.join("normal-hitnormal.wav"), wav(700)).unwrap();
         std::fs::create_dir(f.scratch.path("library")).unwrap();
         let mut app = app(&f);
-        app.preferences.default_samples = defaults;
+        app.shell.preferences.default_samples = defaults;
         let map = open(&mut app, &f.map);
-        let composer = &mut app.document.as_mut().unwrap().composer;
+        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
         let lane = composer.hitsounds().moment(dawsu_hitsounding::MomentId(0)).hits().next().unwrap().clone();
         assert!(matches!(lane, SampleIdentity::Standard { index, .. } if index.get() == 1), "{lane:?}");
         composer.selected.replace([dawsu_editor_composer::HitKey { moment: 0, lane }]);
@@ -1583,9 +1588,9 @@ Mode:0
         let f = fixture("library-list");
         let mut app = app(&f);
         let map = open(&mut app, &f.map);
-        app.preferences.hitsound_library = None;
+        app.shell.preferences.hitsound_library = None;
         assert!(!app.sound_set_library().unwrap().configured);
-        app.preferences.hitsound_library = Some(f.scratch.path("library"));
+        app.shell.preferences.hitsound_library = Some(f.scratch.path("library"));
         assert!(app.sound_set_library().unwrap_err().starts_with("Hitsound library folder not found: "), "the library folder is gone");
         std::fs::create_dir(f.scratch.path("library")).unwrap();
         assert_eq!(listed(&app).sets, [], "no Sound sets folder yet is an empty list");
@@ -1673,7 +1678,7 @@ Mode:0
         let mut app = super::tests::app(&f);
         let map = open(&mut app, &f.map);
         assert_eq!(app.document().unwrap().composer.hitsounds().moment(dawsu_hitsounding::MomentId(1)).time().ms(), 1000.0);
-        let composer = &mut app.document.as_mut().unwrap().composer;
+        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
         let keys: Vec<_> = [0, 1]
             .into_iter()
             .flat_map(|m| {
@@ -1691,7 +1696,7 @@ Mode:0
         let file = library_files(&f).into_iter().find(|n| n.starts_with("Twice-")).unwrap();
         let set = read_dawsuset(&std::fs::read_to_string(f.scratch.path("library").join(LIBRARY_FOLDER).join(file)).unwrap()).unwrap();
         assert_eq!(set.members.len(), 2, "each sound once");
-        let composer = &mut app.document.as_mut().unwrap().composer;
+        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
         let clap = composer.hitsounds().moment(dawsu_hitsounding::MomentId(1)).hits().find(|l| crate::lane_name(l) == "drum-hitclap2").unwrap().clone();
         composer.apply("Quieter", |h| h.set_hit_volume(dawsu_hitsounding::MomentId(1), &clap, 20));
         match app.save_sound_set_from_selection(&map, "Twice again") {
@@ -1748,12 +1753,12 @@ Mode:0
         std::fs::write(&clap, wav(1)).unwrap();
         let mut changed = reopen(&f);
         assert!(links(&changed).is_empty());
-        assert!(changed.warnings.iter().any(|w| w.contains("Link not restored")), "{:?}", changed.warnings);
+        assert!(changed.shell.warnings.iter().any(|w| w.contains("Link not restored")), "{:?}", changed.shell.warnings);
         // The next Save keeps the link it could not restore (M3).
         save(&mut changed, &f);
-        let record = serde_json::to_value(changed.project.as_ref().unwrap().settings.sound_sets.as_ref().unwrap()).unwrap();
+        let record = serde_json::to_value(changed.doc_session.project.as_ref().unwrap().settings.sound_sets.as_ref().unwrap()).unwrap();
         assert_eq!(record["current"]["placements"].as_array().map(Vec::len), Some(1), "{record}");
-        assert!(reopen(&f).warnings.iter().any(|w| w.contains("Link not restored")), "still named on the next open");
+        assert!(reopen(&f).shell.warnings.iter().any(|w| w.contains("Link not restored")), "still named on the next open");
     }
 
     #[test]
@@ -1770,7 +1775,7 @@ Mode:0
         settle(&mut reopened);
         let id = reopened.document().unwrap().composer.hitsounds().placements()[0].id;
         reopened.set_sound_set_placement_gain(id, 50).unwrap();
-        assert!(reopened.error.is_none(), "{:?}", reopened.error);
+        assert!(reopened.shell.error.is_none(), "{:?}", reopened.shell.error);
         let names: Vec<_> = sounds_at(&reopened, 0).into_iter().map(|(name, _)| name).collect();
         assert_eq!(names, ["drum-hitnormal2", "drum-hitclap2"], "the kept copies are reused, not copied again");
         assert_eq!(reopened.document().unwrap().pending.files().count(), 2);
@@ -1787,7 +1792,7 @@ Mode:0
         app.place_sound_set_file(&map, &f.set).unwrap();
         save(&mut app, &f);
         let bytes = std::fs::read(&f.map).unwrap();
-        let settings = &app.project.as_ref().unwrap().settings;
+        let settings = &app.doc_session.project.as_ref().unwrap().settings;
         assert!(!settings.gain_recovery.as_ref().is_some_and(|r| r.has_authored_for(&bytes)), "nothing to recover");
         assert!(settings.sound_sets.as_ref().is_some_and(|l| !l.is_empty()));
     }
@@ -1799,10 +1804,10 @@ Mode:0
         let map = open(&mut app, &f.map);
         app.seek(1500.0);
         app.place_sound_set_file(&map, &f.set).unwrap();
-        app.project = None;
+        app.doc_session.project = None;
         app.save_with_backups(f.scratch.path("backups"));
         wait(&mut app);
-        assert!(app.error.as_deref().is_some_and(|e| e.contains("Sound set links need a writable editor project")), "{:?}", app.error);
+        assert!(app.shell.error.as_deref().is_some_and(|e| e.contains("Sound set links need a writable editor project")), "{:?}", app.shell.error);
         assert_eq!(std::fs::read(&f.map).unwrap(), MAP);
     }
 
@@ -1832,7 +1837,7 @@ Mode:0
         app.seek(time);
         app.place_sound_set_file(&map, &f.set).unwrap();
         assert_eq!(app.document().unwrap().composer.hitsounds().placements()[0].moment.0, tail);
-        app.document.as_mut().unwrap().composer.apply("Soft clap", |h| {
+        app.doc_session.document.as_mut().unwrap().composer.apply("Soft clap", |h| {
             h.add_hit(
                 dawsu_hitsounding::MomentId(tail),
                 dawsu_hitsounding::rules::read_sample_file_name("soft-hitclap.wav")
@@ -1855,27 +1860,27 @@ Mode:0
         let tail = app.document().unwrap().composer.hitsounds().placements()[0].moment.0;
         let reopened = reopen(&f);
         assert_eq!(sounds_at(&reopened, tail), drawn);
-        assert_eq!(links(&reopened), [(tail, SET_ID.to_string())], "{:?}", reopened.warnings);
+        assert_eq!(links(&reopened), [(tail, SET_ID.to_string())], "{:?}", reopened.shell.warnings);
     }
 
     #[test]
     fn a_recovery_copy_after_a_save_that_left_the_placement_out_restores_the_drawn_link() {
         let (f, mut app, drawn) = left_out_placement("links-left-out-recovery");
         let tail = app.document().unwrap().composer.hitsounds().placements()[0].moment.0;
-        app.document.as_mut().unwrap().composer.apply("Later edit", |h| h.set_volume(dawsu_hitsounding::MomentId(0), 33));
+        app.doc_session.document.as_mut().unwrap().composer.apply("Later edit", |h| h.set_volume(dawsu_hitsounding::MomentId(0), 33));
         app.poll();
         let offer = app.write_recovery_copy().unwrap().unwrap();
         let copy: serde_json::Value =
             serde_json::from_slice(&std::fs::read(crate::recovery::pending_path(&f.scratch.path("data"), &offer.id).unwrap()).unwrap()).unwrap();
         assert!(copy["checkpoint"]["last_save"]["drawn"]["placements"].as_array().is_some_and(|p| p.len() == 1), "the drawn hits carry the link");
         let mut restored = Application::with_data_root(f.scratch.path("data"));
-        restored.error = None;
-        restored.audio = None;
-        restored.project_root = app.project_root.clone();
-        restored.preferences.default_samples = app.preferences.default_samples.clone();
+        restored.shell.error = None;
+        restored.playback.audio = None;
+        restored.doc_session.project_root = app.doc_session.project_root.clone();
+        restored.shell.preferences.default_samples = app.shell.preferences.default_samples.clone();
         restored.restore_recovery(&offer.id).unwrap();
         wait(&mut restored);
-        assert!(restored.error.is_none(), "{:?}", restored.error);
+        assert!(restored.shell.error.is_none(), "{:?}", restored.shell.error);
         restored.command("undo");
         // A recovery copy keeps no volumes of single hits, so only the sounds are compared.
         let names = |sounds: Vec<(String, i32)>| sounds.into_iter().map(|s| s.0).collect::<Vec<_>>();
@@ -1907,7 +1912,7 @@ Mode:0
         save(&mut app, &f);
         assert_eq!(mapset_files(&f).len(), before.len() + 2, "a hitnormal and one clap file: {:?}", mapset_files(&f));
         let reopened = reopen(&f);
-        assert_eq!(sounds_at(&reopened, 0), placed, "{:?}", reopened.warnings);
+        assert_eq!(sounds_at(&reopened, 0), placed, "{:?}", reopened.shell.warnings);
         assert_eq!(links(&reopened), [(0, SET_ID.to_string())]);
     }
 
@@ -1933,7 +1938,7 @@ Mode:0
         std::fs::write(&f.map, edited).unwrap();
         let mut changed = reopen(&f);
         assert!(links(&changed).is_empty());
-        changed.document.as_mut().unwrap().composer.apply("Edit", |h| h.set_volume(dawsu_hitsounding::MomentId(0), 59));
+        changed.doc_session.document.as_mut().unwrap().composer.apply("Edit", |h| h.set_volume(dawsu_hitsounding::MomentId(0), 59));
         save(&mut changed, &f);
         let again = reopen(&f);
         assert!(
@@ -1972,7 +1977,7 @@ Mode:0
     /// Waits for the open-time check, which waits for the library index's background read.
     fn settle(app: &mut Application) {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.sound_set_check_pending {
+        while app.save_export.sound_set_check_pending {
             app.poll();
             assert!(Instant::now() < deadline, "the library is still being read");
             std::thread::sleep(Duration::from_millis(5));
@@ -2026,7 +2031,7 @@ Mode:0
         assert_eq!(prompt(&mut again), None, "the kept version doesn't ask again");
         // A Save that rewrites the difficulty keeps the choice too.
         let osu = std::fs::read(&f.map).unwrap();
-        again.document.as_mut().unwrap().composer.apply("Edit", |h| h.set_volume(dawsu_hitsounding::MomentId(0), 59));
+        again.doc_session.document.as_mut().unwrap().composer.apply("Edit", |h| h.set_volume(dawsu_hitsounding::MomentId(0), 59));
         save(&mut again, &f);
         assert_ne!(std::fs::read(&f.map).unwrap(), osu);
         assert_eq!(prompt(&mut reopen(&f)), None);
@@ -2099,7 +2104,7 @@ Mode:0
         app.set_sound_set_placement_gain(id, 50).unwrap();
         assert_eq!(sounds_at(&app, 0).iter().map(|s| s.1).collect::<Vec<_>>(), [30, 30]);
         let clap = app.document().unwrap().composer.hitsounds().placements()[0].applied[1].lane.clone();
-        app.document.as_mut().unwrap().composer.apply("Volume", |h| h.set_hit_volume(dawsu_hitsounding::MomentId(0), &clap, 90));
+        app.doc_session.document.as_mut().unwrap().composer.apply("Volume", |h| h.set_hit_volume(dawsu_hitsounding::MomentId(0), &clap, 90));
         let view = app.sound_set_placement(id).unwrap();
         assert_eq!((view.edited, view.sounds, view.gain), (1, 2, 50));
         let at = app.document().unwrap().composer.history.position();
@@ -2149,7 +2154,7 @@ Mode:0
         app.poll();
         let offer = app.write_recovery_copy().unwrap().unwrap();
         let mut restored = Application::create(crate::Preferences::default(), false, None, None, false, f.scratch.path("data"));
-        restored.project_root = app.project_root.clone();
+        restored.doc_session.project_root = app.doc_session.project_root.clone();
         restored.restore_recovery(&offer.id).unwrap();
         wait(&mut restored);
         assert_eq!(restored.document().unwrap().composer.hitsounds().placements()[0].applied, p.applied);
@@ -2180,7 +2185,7 @@ Mode:0
         assert_eq!(app.document().unwrap().composer.history.version(), version);
         app.set_sound_set_placement_gain(id, 5).unwrap();
         assert_eq!(sounds_at(&app, 0).iter().map(|s| s.1).collect::<Vec<_>>(), [5, 5], "60% of 5 is 3, played at 5");
-        assert_eq!(app.status, "Kick and clap set to 5%.");
+        assert_eq!(app.shell.status, "Kick and clap set to 5%.");
     }
 
     #[test]
@@ -2211,7 +2216,7 @@ Mode:0
         let f = placed_then_changed("update-edited", None);
         let mut app = reopen(&f);
         let clap = lane_of("drum-hitclap2.wav");
-        app.document.as_mut().unwrap().composer.apply("Volume", |h| h.set_hit_volume(dawsu_hitsounding::MomentId(0), &clap, 20));
+        app.doc_session.document.as_mut().unwrap().composer.apply("Volume", |h| h.set_hit_volume(dawsu_hitsounding::MomentId(0), &clap, 20));
         save(&mut app, &f);
         std::fs::write(library_set(&f), louder()).unwrap();
         let mut volumes = reopen(&f);
@@ -2253,9 +2258,9 @@ Mode:0
         let mut app = reopen(&f);
         settle(&mut app);
         let id = app.document().unwrap().composer.hitsounds().placements()[0].id;
-        app.preferences.hitsound_library = None;
+        app.shell.preferences.hitsound_library = None;
         assert_eq!(app.sound_set_placement(id).unwrap().frozen.as_deref(), Some("Choose the hitsound library folder."));
-        app.preferences.hitsound_library = Some(f.scratch.path("library"));
+        app.shell.preferences.hitsound_library = Some(f.scratch.path("library"));
         std::fs::write(f.scratch.path("library").join(LIBRARY_FOLDER).join("broken.dawsuset"), "{}").unwrap();
         std::fs::remove_file(library_set(&f)).unwrap();
         listed(&app);
@@ -2276,14 +2281,14 @@ Mode:0
         app.seek(1000.0);
         app.place_sound_set_file(&map, &f.set).unwrap();
         let moved = lane_of("soft-hitnormal2.wav");
-        app.document.as_mut().unwrap().composer.apply("Volume", |h| h.set_hit_volume(dawsu_hitsounding::MomentId(0), &moved, 40));
+        app.doc_session.document.as_mut().unwrap().composer.apply("Volume", |h| h.set_hit_volume(dawsu_hitsounding::MomentId(0), &moved, 40));
         std::fs::write(clap_library_file(&f), set_text_at("Clap", &[("drum-hitnormal.wav", 8000), ("drum-hitclap.wav", 4000)], 70)).unwrap();
         listed(&app);
         app.update_sound_set(SET_ID).unwrap();
         let sounds = sounds_at(&app, 0);
         assert!(sounds.contains(&("soft-hitnormal2".to_string(), 40)), "{sounds:?}");
         assert!(!sounds.iter().any(|s| s.0.starts_with("drum-hitnormal")), "{sounds:?}");
-        assert!(app.status.contains("Kept your own hitnormal at 00:01.000."), "{}", app.status);
+        assert!(app.shell.status.contains("Kept your own hitnormal at 00:01.000."), "{}", app.shell.status);
     }
 
     #[test]
@@ -2326,11 +2331,11 @@ Mode:0
     fn saving_a_selection_leaves_silent_sounds_out() {
         let (f, mut app, map) = selection_fixture("save-set-silent");
         let whistle = skin_lane("soft-hitwhistle");
-        app.document.as_mut().unwrap().composer.apply("Silence", |h| h.set_hit_volume(dawsu_hitsounding::MomentId(0), &whistle, 0));
+        app.doc_session.document.as_mut().unwrap().composer.apply("Silence", |h| h.set_hit_volume(dawsu_hitsounding::MomentId(0), &whistle, 0));
         app.save_sound_set_from_selection(&map, "Quiet").unwrap();
         assert_eq!(saved(&f, "Quiet").members.len(), 2);
-        assert!(app.status.ends_with("Left out 1 silent sound."), "{}", app.status);
-        let composer = &mut app.document.as_mut().unwrap().composer;
+        assert!(app.shell.status.ends_with("Left out 1 silent sound."), "{}", app.shell.status);
+        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
         composer.apply("Silence all", |h| h.set_volume(dawsu_hitsounding::MomentId(0), 0));
         assert!(matches!(app.save_sound_set_from_selection(&map, "Nothing"), Err(SaveSetError::Refused(why)) if why.contains("silent")));
     }
@@ -2386,7 +2391,7 @@ Mode:0
         let placements = app.document().unwrap().composer.hitsounds().placements().to_vec();
         let kept = placements[1].clone();
         let hits: Vec<_> = kept.applied.iter().map(|a| (a.member_id.clone(), a.lane.clone(), a.volume)).collect();
-        app.document.as_mut().unwrap().composer.apply("Older", |h| {
+        app.doc_session.document.as_mut().unwrap().composer.apply("Older", |h| {
             h.update_placement(kept.id, "an older version", kept.gain, &hits);
         });
         std::fs::write(f.map.with_file_name("drum-hitclap2.wav"), wav(1)).unwrap();

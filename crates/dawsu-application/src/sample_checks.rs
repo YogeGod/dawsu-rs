@@ -592,7 +592,7 @@ mod tests {
         fs::write(&late_path, &late_wav).unwrap();
 
         let mut app = crate::Application::headless();
-        app.document = Some(crate::Document::read(&map).unwrap());
+        app.doc_session.document = Some(crate::Document::read(&map).unwrap());
         let reports = app.audit_mapset_samples().unwrap();
         assert_eq!(reports.len(), 1, "{reports:?}");
         assert_eq!(reports[0].name, "soft-hitclap2.wav");

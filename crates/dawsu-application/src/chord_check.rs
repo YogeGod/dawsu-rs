@@ -44,7 +44,7 @@ pub fn chord_check_rows(doc: &KeysoundDocument, osu: &OsuFile) -> Vec<ChordCheck
 impl Application {
     /// The chord check of the Keysounds document against the open map (empty with no map).
     pub fn keysound_chord_checks(&self) -> Vec<ChordCheckRow> {
-        self.document.as_ref().map(|d| chord_check_rows(&self.keysounds.document, &d.file)).unwrap_or_default()
+        self.doc_session.document.as_ref().map(|d| chord_check_rows(&self.keysound.keysounds.document, &d.file)).unwrap_or_default()
     }
 }
 

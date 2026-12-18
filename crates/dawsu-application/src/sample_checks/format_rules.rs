@@ -266,7 +266,7 @@ mod tests {
         fs::write(scratch.path("soft-hitclap.mp3"), encode_pcm16_wav(&hit_pcm(44_100), 44_100, 1).unwrap()).unwrap();
 
         let mut app = crate::Application::headless();
-        app.document = Some(crate::Document::read(&normal).unwrap());
+        app.doc_session.document = Some(crate::Document::read(&normal).unwrap());
         let reports = app.audit_mapset_samples().unwrap();
         let names: Vec<&str> = reports.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["soft-hitclap.mp3"], "{reports:?}");
@@ -289,7 +289,7 @@ mod tests {
         fs::write(scratch.path("drum-hitwhistle.wav"), encode_pcm16_wav(&hit_pcm(96_000), 96_000, 1).unwrap()).unwrap();
 
         let mut app = crate::Application::headless();
-        app.document = Some(crate::Document::read(&map).unwrap());
+        app.doc_session.document = Some(crate::Document::read(&map).unwrap());
         let mut reports = app.audit_mapset_samples().unwrap();
         reports.sort_by(|a, b| a.name.cmp(&b.name));
         let names: Vec<&str> = reports.iter().map(|r| r.name.as_str()).collect();

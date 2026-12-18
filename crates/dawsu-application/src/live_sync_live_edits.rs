@@ -393,32 +393,33 @@ impl Application {
     /// Flushes any queued Stage 2B live unsaved hitsound deltas and `osu! -> dawsu!` object
     /// selection transitions once idle and not mid-drag.
     pub(crate) fn flush_live_sync_editor_diffs(&mut self, now_ns: i64) {
-        if self.live_sync.status != LiveSyncStatus::Synced {
-            self.live_sync.pending_live_hitsound_deltas.clear();
-            self.live_sync.pending_live_selection = None;
+        if self.plugins.live_sync.status != LiveSyncStatus::Synced {
+            self.plugins.live_sync.pending_live_hitsound_deltas.clear();
+            self.plugins.live_sync.pending_live_selection = None;
             return;
         }
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return;
         }
 
-        if self.live_sync.outbound_job.is_some() && self.live_sync.outbound_job_is_reload {
+        if self.plugins.live_sync.outbound_job.is_some() && self.plugins.live_sync.outbound_job_is_reload {
             return;
         }
         // A request can be cancelled in stable. Reconcile every incoming edit.
-        if !self.live_sync.pending_live_hitsound_deltas.is_empty() {
-            let deltas = std::mem::take(&mut self.live_sync.pending_live_hitsound_deltas);
+        if !self.plugins.live_sync.pending_live_hitsound_deltas.is_empty() {
+            let deltas = std::mem::take(&mut self.plugins.live_sync.pending_live_hitsound_deltas);
             self.apply_live_osu_hitsound_deltas(&deltas);
         }
 
-        if let Some(sel) = self.live_sync.pending_live_selection.take() {
-            if self.preferences.live_sync_direction == SyncDirection::EditsOnly {
+        if let Some(sel) = self.plugins.live_sync.pending_live_selection.take() {
+            if self.shell.preferences.live_sync_direction == SyncDirection::EditsOnly {
                 return;
             }
             // Suppress inbound selection mirrors while an outbound `dawsu! -> osu!` URI is in flight
             // or inside its echo-suppression window so local clicks never flicker back.
-            let outbound_busy =
-                self.live_sync.outbound_job.is_some() || self.live_sync.pending_outbound_uri.is_some() || self.live_sync.clock_lock.is_suppressed(now_ns);
+            let outbound_busy = self.plugins.live_sync.outbound_job.is_some()
+                || self.plugins.live_sync.pending_outbound_uri.is_some()
+                || self.plugins.live_sync.clock_lock.is_suppressed(now_ns);
             if !outbound_busy {
                 self.apply_live_osu_selection(&sel);
             }
@@ -432,16 +433,16 @@ impl Application {
             return false;
         }
         let (mut body_edits, mut moment_edits) = {
-            let Some(doc) = self.document.as_ref() else {
+            let Some(doc) = self.doc_session.document.as_ref() else {
                 return false;
             };
             plan_live_deltas(&doc.file, doc.composer.hitsounds(), deltas)
         };
         let before = self.dispute_count();
-        let doc = self.document.as_mut().unwrap();
+        let doc = self.doc_session.document.as_mut().unwrap();
         let hits = doc.composer.hitsounds();
-        let pending_local = self.live_sync.auto_push_due.is_some()
-            || (doc.composer.history.is_dirty() && self.live_sync.last_observed_edit_version != Some(doc.composer.history.version()));
+        let pending_local = self.plugins.live_sync.auto_push_due.is_some()
+            || (doc.composer.history.is_dirty() && self.plugins.live_sync.last_observed_edit_version != Some(doc.composer.history.version()));
         // Materialize the alternative only for contested bodies. Use the same setters
         // as a real edit so inherited whistle samples are resolved identically.
         let mut alternative = None;
@@ -479,10 +480,10 @@ impl Application {
                 incoming.hits.remove(lane);
             }
             incoming.hits.extend(edit.additions.iter().cloned());
-            if let Some(old) = self.live_sync.pending_conflicts.iter_mut().find(|c| c.moment_id == id) {
+            if let Some(old) = self.plugins.live_sync.pending_conflicts.iter_mut().find(|c| c.moment_id == id) {
                 old.incoming_hits = incoming;
             } else {
-                self.live_sync.pending_conflicts.push(dawsu_live_sync::SyncConflict {
+                self.plugins.live_sync.pending_conflicts.push(dawsu_live_sync::SyncConflict {
                     moment_id: id,
                     time_ms: moment.time().ms(),
                     place_kind: dawsu_hitsounding::reanchor::place_kind(moment.place()),
@@ -494,7 +495,7 @@ impl Application {
             false
         });
         if observed || before != self.dispute_count() {
-            self.live_sync.bump_coarse_revision();
+            self.plugins.live_sync.bump_coarse_revision();
             self.bump_view_revision();
         }
         if body_edits.is_empty() && moment_edits.is_empty() {
@@ -504,7 +505,7 @@ impl Application {
         const LABEL: &str = "Live edit from osu!";
         let lane_step = self.begin_lane_step();
         let (new_version, newly_touched_lanes) = {
-            let Some(doc) = self.document.as_mut() else {
+            let Some(doc) = self.doc_session.document.as_mut() else {
                 return false;
             };
             let mut touched: BTreeSet<SampleIdentity> = BTreeSet::new();
@@ -549,11 +550,12 @@ impl Application {
         let mut decoded_uncached = 0usize;
         for lane in newly_touched_lanes {
             let already_cached = self
+                .doc_session
                 .document
                 .as_ref()
                 .and_then(|d| d.composer.hitsounds().lane(&lane))
                 .map(|l| l.plays_as())
-                .is_some_and(|src| self.samples.contains_key(&src));
+                .is_some_and(|src| self.playback.samples.contains_key(&src));
             if already_cached {
                 continue;
             }
@@ -568,13 +570,15 @@ impl Application {
         }
 
         // Never echo an edit that originated in `osu!stable` back through auto-push (`Ctrl+L`).
-        self.live_sync.last_observed_edit_version = Some(new_version);
-        self.live_sync.auto_push_due =
-            if pending_local && self.preferences.live_sync_auto_push_edits && self.preferences.live_sync_direction == SyncDirection::Bidirectional {
-                Some((new_version, self.live_sync.auto_push_due.map_or_else(std::time::Instant::now, |(_, since)| since)))
-            } else {
-                None
-            };
+        self.plugins.live_sync.last_observed_edit_version = Some(new_version);
+        self.plugins.live_sync.auto_push_due = if pending_local
+            && self.shell.preferences.live_sync_auto_push_edits
+            && self.shell.preferences.live_sync_direction == SyncDirection::Bidirectional
+        {
+            Some((new_version, self.plugins.live_sync.auto_push_due.map_or_else(std::time::Instant::now, |(_, since)| since)))
+        } else {
+            None
+        };
         self.sync_audio();
         self.refresh_recovery_edit();
         self.bump_view_revision();
@@ -584,7 +588,7 @@ impl Application {
     /// Mirrors `osu!stable`'s live selected object(s) to `dawsu!`'s Song Object selection silently
     /// (zero outbound URI echo and zero playhead jump).
     pub(crate) fn apply_live_osu_selection(&mut self, sel: &LiveSelectionSnapshot) -> bool {
-        let Some(indices) = self.document.as_ref().map(|d| map_live_selection_indices(&d.file, sel)) else {
+        let Some(indices) = self.doc_session.document.as_ref().map(|d| map_live_selection_indices(&d.file, sel)) else {
             return false;
         };
         self.replace_song_object_selection_silent(indices)
@@ -651,7 +655,7 @@ SliderTickRate: 1
 
     fn wait_idle(app: &mut Application) {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "timed out waiting for app job");
             std::thread::sleep(Duration::from_millis(2));
@@ -670,7 +674,8 @@ SliderTickRate: 1
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.request_open(map.clone());
         wait_idle(&mut app);
-        app.document
+        app.doc_session
+            .document
             .as_mut()
             .unwrap()
             .composer
@@ -705,7 +710,8 @@ SliderTickRate: 1
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.request_open(map);
         wait_idle(&mut app);
-        app.document
+        app.doc_session
+            .document
             .as_mut()
             .unwrap()
             .composer
@@ -744,10 +750,10 @@ SliderTickRate: 1
         wait_idle(&mut app);
         assert!(app.error().is_none(), "{:?}", app.error());
 
-        app.preferences.live_sync_enabled = true;
-        app.preferences.live_sync_direction = SyncDirection::Bidirectional;
-        app.preferences.live_sync_auto_push_edits = true;
-        app.live_sync.set_test_synced(false);
+        app.shell.preferences.live_sync_enabled = true;
+        app.shell.preferences.live_sync_direction = SyncDirection::Bidirectional;
+        app.shell.preferences.live_sync_auto_push_edits = true;
+        app.plugins.live_sync.set_test_synced(false);
         app.poll_live_sync_auto_push();
 
         // 1. Circle at 1000 ms adds Clap (2 -> 10); Slider at 2000 ms sets body Normal+Drum whistle,
@@ -802,7 +808,7 @@ SliderTickRate: 1
 
         // Auto-push MUST NOT arm for an edit that originated in osu!stable.
         app.poll_live_sync_auto_push();
-        assert!(app.live_sync.auto_push_due.is_none(), "live edit from osu! must never echo back via auto-push");
+        assert!(app.plugins.live_sync.auto_push_due.is_none(), "live edit from osu! must never echo back via auto-push");
 
         // Re-applying identical deltas is a clean no-op.
         assert!(!app.apply_live_osu_hitsound_deltas(&deltas));
@@ -980,12 +986,12 @@ SliderTickRate: 1
             let mut app = Application::headless_with_projects(scratch.path("data"));
             app.request_open(map);
             wait_idle(&mut app);
-            app.preferences.live_sync_enabled = true;
-            app.live_sync.set_test_synced(false);
+            app.shell.preferences.live_sync_enabled = true;
+            app.plugins.live_sync.set_test_synced(false);
             let (tx, rx) = std::sync::mpsc::channel();
-            app.live_sync.outbound_job = Some(rx);
-            app.live_sync.outbound_job_is_reload = true;
-            app.live_sync.pending_live_hitsound_deltas.push(LiveObjectHitsoundDelta {
+            app.plugins.live_sync.outbound_job = Some(rx);
+            app.plugins.live_sync.outbound_job_is_reload = true;
+            app.plugins.live_sync.pending_live_hitsound_deltas.push(LiveObjectHitsoundDelta {
                 start_time_ms: 1000,
                 end_time_ms: 1000,
                 kind: LiveObjectKind::Circle,
@@ -995,15 +1001,15 @@ SliderTickRate: 1
                 edge_sounds: Vec::new(),
             });
             app.flush_live_sync_editor_diffs(0);
-            assert_eq!(app.live_sync.pending_live_hitsound_deltas.len(), 1);
+            assert_eq!(app.plugins.live_sync.pending_live_hitsound_deltas.len(), 1);
             assert!(!app.is_dirty());
             tx.send(if success { Ok(()) } else { Err("focus blocked".into()) }).unwrap();
             app.poll_live_sync_outbound();
             app.flush_live_sync_editor_diffs(dawsu_audio::monotonic_now_ns());
-            assert_eq!(app.live_sync.reload_suppress_until_ns.is_some(), success);
-            assert!(app.live_sync.pending_live_hitsound_deltas.is_empty());
+            assert_eq!(app.plugins.live_sync.reload_suppress_until_ns.is_some(), success);
+            assert!(app.plugins.live_sync.pending_live_hitsound_deltas.is_empty());
             assert!(app.is_dirty(), "sending Ctrl+L is not proof of reload");
-            assert!(app.live_sync.auto_push_due.is_none());
+            assert!(app.plugins.live_sync.auto_push_due.is_none());
         }
     }
 
@@ -1017,24 +1023,24 @@ SliderTickRate: 1
         app.request_open(map.clone());
         wait_idle(&mut app);
 
-        let rev_before = app.playhead_seek_revision;
+        let rev_before = app.playback.playhead_seek_revision;
         let sel = LiveSelectionSnapshot { selected: vec![(1000, LiveObjectKind::Circle), (2000, LiveObjectKind::Slider)] };
         assert!(app.apply_live_osu_selection(&sel));
         assert_eq!(app.selected_song_objects(), &BTreeSet::from([0, 1]));
-        assert_eq!(app.playhead_seek_revision, rev_before);
-        assert!(app.live_sync.pending_outbound_uri.is_none());
+        assert_eq!(app.playback.playhead_seek_revision, rev_before);
+        assert!(app.plugins.live_sync.pending_outbound_uri.is_none());
 
         // EditsOnly must ignore inbound osu! selection changes.
-        app.preferences.live_sync_enabled = true;
-        app.preferences.live_sync_direction = SyncDirection::EditsOnly;
-        app.live_sync.set_test_synced(false);
-        app.live_sync.pending_live_selection = Some(LiveSelectionSnapshot::default());
+        app.shell.preferences.live_sync_enabled = true;
+        app.shell.preferences.live_sync_direction = SyncDirection::EditsOnly;
+        app.plugins.live_sync.set_test_synced(false);
+        app.plugins.live_sync.pending_live_selection = Some(LiveSelectionSnapshot::default());
         app.flush_live_sync_editor_diffs(1_000_000);
         assert_eq!(app.selected_song_objects(), &BTreeSet::from([0, 1]), "EditsOnly must not clobber local selection");
 
         // A request cannot erase an independent edit during transport settling.
-        app.live_sync.reload_suppress_until_ns = Some(5_000_000);
-        app.live_sync.pending_live_hitsound_deltas.push(LiveObjectHitsoundDelta {
+        app.plugins.live_sync.reload_suppress_until_ns = Some(5_000_000);
+        app.plugins.live_sync.pending_live_hitsound_deltas.push(LiveObjectHitsoundDelta {
             start_time_ms: 1000,
             end_time_ms: 1000,
             kind: LiveObjectKind::Circle,
@@ -1044,14 +1050,14 @@ SliderTickRate: 1
             edge_sounds: Vec::new(),
         });
         app.flush_live_sync_editor_diffs(2_000_000);
-        assert!(app.live_sync.pending_live_hitsound_deltas.is_empty());
+        assert!(app.plugins.live_sync.pending_live_hitsound_deltas.is_empty());
         let circle = app.document().unwrap().composer.hitsounds().find_moment_by_time_and_kind(1000.0, PlaceKind::Circle, 1.5).unwrap();
         assert!(app.document().unwrap().composer.hitsounds().moment(circle).has_hit(&hit(SampleSet::Soft, Hitsound::Clap)));
 
         // Transitioning MapMismatch -> Synced clears any queued cross-map deltas.
-        app.live_sync.reload_suppress_until_ns = None;
-        app.live_sync.status = LiveSyncStatus::MapMismatch { active_osu_path: map.clone(), display_name: "Other".into() };
-        app.live_sync.pending_live_hitsound_deltas.push(LiveObjectHitsoundDelta {
+        app.plugins.live_sync.reload_suppress_until_ns = None;
+        app.plugins.live_sync.status = LiveSyncStatus::MapMismatch { active_osu_path: map.clone(), display_name: "Other".into() };
+        app.plugins.live_sync.pending_live_hitsound_deltas.push(LiveObjectHitsoundDelta {
             start_time_ms: 1000,
             end_time_ms: 1000,
             kind: LiveObjectKind::Circle,
@@ -1060,12 +1066,12 @@ SliderTickRate: 1
             addition_set: 0,
             edge_sounds: Vec::new(),
         });
-        app.live_sync.connected_v2 = true;
-        app.live_sync.latest_snapshot =
+        app.plugins.live_sync.connected_v2 = true;
+        app.plugins.live_sync.latest_snapshot =
             Some(TosuSnapshot { client: TosuClientKind::Stable, in_editor: true, resolved_path: Some(map), ..TosuSnapshot::default() });
-        assert!(app.live_sync.recompute_status(&app.preferences, app.document.as_ref()));
-        assert_eq!(app.live_sync.status, LiveSyncStatus::Synced);
-        assert!(app.live_sync.pending_live_hitsound_deltas.is_empty(), "entering Synced must purge stale cross-map deltas");
+        assert!(app.plugins.live_sync.recompute_status(&app.shell.preferences, app.doc_session.document.as_ref()));
+        assert_eq!(app.plugins.live_sync.status, LiveSyncStatus::Synced);
+        assert!(app.plugins.live_sync.pending_live_hitsound_deltas.is_empty(), "entering Synced must purge stale cross-map deltas");
     }
 
     #[test]
@@ -1084,18 +1090,18 @@ SliderTickRate: 1
         app.set_snap_options(true, 1, 4, SnapMode::Objects);
 
         // Engage Bidirectional Sync with auto-push ON.
-        app.preferences.live_sync_enabled = true;
-        app.preferences.live_sync_direction = SyncDirection::Bidirectional;
-        app.preferences.live_sync_auto_push_edits = true;
-        app.live_sync.set_test_synced(false);
+        app.shell.preferences.live_sync_enabled = true;
+        app.shell.preferences.live_sync_direction = SyncDirection::Bidirectional;
+        app.shell.preferences.live_sync_auto_push_edits = true;
+        app.plugins.live_sync.set_test_synced(false);
         app.sync_live_sync_audio_cycle();
         app.poll_live_sync_auto_push();
         assert_eq!(app.effective_audio_cycle(), None, "dawsu-audio cycle must defer to lockstep cycle while synced");
         assert!(app.live_sync_osu_scroll_active());
 
         // 1. In osu!stable: select circle 0 and press R (Clap=8 -> 10) without saving.
-        app.live_sync.pending_live_selection = Some(LiveSelectionSnapshot { selected: vec![(1000, LiveObjectKind::Circle)] });
-        app.live_sync.pending_live_hitsound_deltas.push(LiveObjectHitsoundDelta {
+        app.plugins.live_sync.pending_live_selection = Some(LiveSelectionSnapshot { selected: vec![(1000, LiveObjectKind::Circle)] });
+        app.plugins.live_sync.pending_live_hitsound_deltas.push(LiveObjectHitsoundDelta {
             start_time_ms: 1000,
             end_time_ms: 1000,
             kind: LiveObjectKind::Circle,
@@ -1106,21 +1112,21 @@ SliderTickRate: 1
         });
         app.flush_live_sync_editor_diffs(10_000_000);
         assert_eq!(app.selected_song_objects(), &BTreeSet::from([0]));
-        assert!(app.live_sync.pending_outbound_uri.is_none());
+        assert!(app.plugins.live_sync.pending_outbound_uri.is_none());
         app.poll_live_sync_auto_push();
-        assert!(app.live_sync.auto_push_due.is_none(), "osu!-originated edit must not echo back to osu!");
+        assert!(app.plugins.live_sync.auto_push_due.is_none(), "osu!-originated edit must not echo back to osu!");
 
         // 2. Switch to dawsu!: select slider (index 1) and add Finish on its head (2000 ms).
         app.select_song_object(1, false);
         assert_eq!(app.selected_song_objects(), &BTreeSet::from([1]));
         let finish = hit(SampleSet::Soft, Hitsound::Finish);
-        app.document.as_mut().unwrap().composer.add(2000.0, finish.clone(), 80, 1.0);
+        app.doc_session.document.as_mut().unwrap().composer.add(2000.0, finish.clone(), 80, 1.0);
         app.poll_live_sync_auto_push();
-        assert!(app.live_sync.auto_push_due.is_some(), "dawsu!-originated edit must arm auto-push");
+        assert!(app.plugins.live_sync.auto_push_due.is_some(), "dawsu!-originated edit must arm auto-push");
 
         // 3. A stale delta must not strip the pending local Finish during a reload.
-        app.live_sync.reload_suppress_until_ns = Some(200_000_000);
-        app.live_sync.pending_live_hitsound_deltas.push(LiveObjectHitsoundDelta {
+        app.plugins.live_sync.reload_suppress_until_ns = Some(200_000_000);
+        app.plugins.live_sync.pending_live_hitsound_deltas.push(LiveObjectHitsoundDelta {
             start_time_ms: 2000,
             end_time_ms: 2357,
             kind: LiveObjectKind::Slider,
@@ -1144,19 +1150,19 @@ SliderTickRate: 1
         }
 
         // 5. Switch to Song Select -> MapMismatch (with stale diff queued) -> back to Synced; stale diffs never leak.
-        app.live_sync.latest_snapshot = Some(TosuSnapshot { client: TosuClientKind::Stable, in_editor: false, ..TosuSnapshot::default() });
-        assert!(app.live_sync.recompute_status(&app.preferences, app.document.as_ref()));
-        assert_eq!(app.live_sync.status, LiveSyncStatus::NotInEditor);
+        app.plugins.live_sync.latest_snapshot = Some(TosuSnapshot { client: TosuClientKind::Stable, in_editor: false, ..TosuSnapshot::default() });
+        assert!(app.plugins.live_sync.recompute_status(&app.shell.preferences, app.doc_session.document.as_ref()));
+        assert_eq!(app.plugins.live_sync.status, LiveSyncStatus::NotInEditor);
 
-        app.live_sync.latest_snapshot = Some(TosuSnapshot {
+        app.plugins.live_sync.latest_snapshot = Some(TosuSnapshot {
             client: TosuClientKind::Stable,
             in_editor: true,
             resolved_path: Some(scratch.path("OtherDiff.osu")),
             ..TosuSnapshot::default()
         });
-        assert!(app.live_sync.recompute_status(&app.preferences, app.document.as_ref()));
-        assert!(matches!(app.live_sync.status, LiveSyncStatus::MapMismatch { .. }));
-        app.live_sync.pending_live_hitsound_deltas.push(LiveObjectHitsoundDelta {
+        assert!(app.plugins.live_sync.recompute_status(&app.shell.preferences, app.doc_session.document.as_ref()));
+        assert!(matches!(app.plugins.live_sync.status, LiveSyncStatus::MapMismatch { .. }));
+        app.plugins.live_sync.pending_live_hitsound_deltas.push(LiveObjectHitsoundDelta {
             start_time_ms: 1000,
             end_time_ms: 1000,
             kind: LiveObjectKind::Circle,
@@ -1166,11 +1172,11 @@ SliderTickRate: 1
             edge_sounds: Vec::new(),
         });
 
-        app.live_sync.latest_snapshot =
+        app.plugins.live_sync.latest_snapshot =
             Some(TosuSnapshot { client: TosuClientKind::Stable, in_editor: true, resolved_path: Some(map.clone()), ..TosuSnapshot::default() });
-        assert!(app.live_sync.recompute_status(&app.preferences, app.document.as_ref()));
-        assert_eq!(app.live_sync.status, LiveSyncStatus::Synced);
-        assert!(app.live_sync.pending_live_hitsound_deltas.is_empty(), "MapMismatch -> Synced must purge stale diffs");
+        assert!(app.plugins.live_sync.recompute_status(&app.shell.preferences, app.doc_session.document.as_ref()));
+        assert_eq!(app.plugins.live_sync.status, LiveSyncStatus::Synced);
+        assert!(app.plugins.live_sync.pending_live_hitsound_deltas.is_empty(), "MapMismatch -> Synced must purge stale diffs");
 
         // 6. Save on disk matching both edits (circle Clap + slider head Finish) -> 3-way merge converges clean!
         std::thread::sleep(Duration::from_millis(35));

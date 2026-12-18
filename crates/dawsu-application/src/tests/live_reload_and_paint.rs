@@ -20,7 +20,7 @@ mod live_osu_reload_tests {
     fn wait_busy(app: &mut Application) {
         for _ in 0..2000 {
             app.poll();
-            if !app.busy {
+            if !app.jobs.busy {
                 return;
             }
             std::thread::sleep(Duration::from_millis(5));
@@ -46,11 +46,11 @@ mod live_osu_reload_tests {
         assert!(!app.is_dirty());
 
         // Set custom view and playhead state before external edit.
-        app.zoom = 0.42;
-        app.row_height = 44.0;
+        app.editor_view.zoom = 0.42;
+        app.editor_view.row_height = 44.0;
         app.set_view_start(250.0);
         app.seek(600.0);
-        app.osu_watch.set_timings(Duration::ZERO, Duration::from_millis(15));
+        app.doc_session.osu_watch.set_timings(Duration::ZERO, Duration::from_millis(15));
 
         // Simulate osu! saving a new hitobject at 2000 ms.
         let updated = format!("{BASE_MAP}300,200,2000,1,0,0:0:0:0:\n");
@@ -58,21 +58,21 @@ mod live_osu_reload_tests {
 
         // First poll starts debounce; should not reload immediately.
         app.poll();
-        assert!(!app.busy, "watcher should debounce before reloading");
-        assert!(!app.external_osu_changed);
+        assert!(!app.jobs.busy, "watcher should debounce before reloading");
+        assert!(!app.doc_session.external_osu_changed);
 
         // Wait past debounce window, then poll -> triggers clean auto-reload.
         std::thread::sleep(Duration::from_millis(25));
         app.poll();
-        assert!(app.busy, "clean document should automatically start reloading");
+        assert!(app.jobs.busy, "clean document should automatically start reloading");
         wait_busy(&mut app);
 
-        assert!(!app.external_osu_changed);
-        assert_eq!(app.status, "Reloaded changes from disk");
+        assert!(!app.doc_session.external_osu_changed);
+        assert_eq!(app.shell.status, "Reloaded changes from disk");
         let doc = app.document().unwrap();
         assert_eq!(doc.composer.hitsounds().moments().len(), 2);
-        assert!((app.zoom - 0.42).abs() < 1e-6);
-        assert!((app.row_height - 44.0).abs() < 1e-4);
+        assert!((app.editor_view.zoom - 0.42).abs() < 1e-6);
+        assert!((app.editor_view.row_height - 44.0).abs() < 1e-4);
         assert!((doc.composer.view_start - 250.0).abs() < 1e-6);
         assert!((app.position_ms() - 600.0).abs() < 1e-6);
     }
@@ -89,7 +89,8 @@ mod live_osu_reload_tests {
 
         // Make an unsaved hitsound edit (add Clap at moment 0).
         let clap = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: dawsu_foundation::CustomIndex::new(0) };
-        app.document
+        app.doc_session
+            .document
             .as_mut()
             .unwrap()
             .composer
@@ -101,41 +102,41 @@ mod live_osu_reload_tests {
             .unwrap();
         assert!(app.is_dirty());
 
-        app.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
+        app.doc_session.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
 
         // External edit #1: add hitobject at 2000 ms.
         let updated1 = format!("{BASE_MAP}300,200,2000,1,0,0:0:0:0:\n");
         std::fs::write(&path, &updated1).unwrap();
         app.poll();
 
-        assert!(!app.busy, "dirty document must NOT auto-reload");
-        assert!(app.external_osu_changed);
+        assert!(!app.jobs.busy, "dirty document must NOT auto-reload");
+        assert!(app.doc_session.external_osu_changed);
         assert!(app.is_dirty(), "unsaved edits must remain intact");
         assert_eq!(app.document().unwrap().composer.hitsounds().moments().len(), 1, "external file must not overwrite dirty document");
         assert!(app.document().unwrap().composer.hitsounds().moments()[0].has_hit(&clap), "mapper's unsaved Clap hit must still be present");
 
         // Choose "Keep my edits": clears notice and does not re-trigger for the same bytes.
         app.dismiss_external_osu_change();
-        assert!(!app.external_osu_changed);
+        assert!(!app.doc_session.external_osu_changed);
         assert!(app.is_dirty());
         app.poll();
-        assert!(!app.external_osu_changed, "dismissed external edit must not re-alert on subsequent polls");
+        assert!(!app.doc_session.external_osu_changed, "dismissed external edit must not re-alert on subsequent polls");
 
         // External edit #2: add hitobject at 3000 ms -> alerts again.
         let updated2 = format!("{updated1}320,210,3000,1,0,0:0:0:0:\n");
         std::fs::write(&path, &updated2).unwrap();
         app.poll();
-        assert!(app.external_osu_changed);
-        assert!(!app.busy);
+        assert!(app.doc_session.external_osu_changed);
+        assert!(!app.jobs.busy);
 
         // Choose "Reload from disk": reloads cleanly and clears dirty state.
         app.reload_from_disk();
-        assert!(app.busy);
+        assert!(app.jobs.busy);
         wait_busy(&mut app);
 
-        assert!(!app.external_osu_changed);
+        assert!(!app.doc_session.external_osu_changed);
         assert!(!app.is_dirty());
-        assert_eq!(app.status, "Reloaded changes from disk");
+        assert_eq!(app.shell.status, "Reloaded changes from disk");
         assert_eq!(app.document().unwrap().composer.hitsounds().moments().len(), 3);
     }
 
@@ -148,7 +149,8 @@ mod live_osu_reload_tests {
         wait_busy(&mut app);
 
         let clap = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: dawsu_foundation::CustomIndex::new(0) };
-        app.document
+        app.doc_session
+            .document
             .as_mut()
             .unwrap()
             .composer
@@ -168,11 +170,11 @@ mod live_osu_reload_tests {
         let scratch = Scratch::new("save-reopened");
         let mut app = edited_map(&scratch);
         app.save();
-        app.document_generation += 1;
+        app.doc_session.document_generation += 1;
         wait_busy(&mut app);
         assert!(app.is_dirty());
         assert_eq!(app.beatmap_save_revision(), 0);
-        assert!(app.sweep.is_none());
+        assert!(app.jobs.sweep.is_none());
     }
 
     #[test]
@@ -181,11 +183,11 @@ mod live_osu_reload_tests {
             let scratch = Scratch::new(&format!("save-{case}"));
             let mut app = edited_map(&scratch);
             if case == "settings" {
-                app.project = Some(project::Project::load(&scratch.path("projects"), None, &app.document().unwrap().path).unwrap());
+                app.doc_session.project = Some(project::Project::load(&scratch.path("projects"), None, &app.document().unwrap().path).unwrap());
             }
             app.save();
             // Intercept the real worker response before polling to exercise post-write failures.
-            let mut response = app.jobs.take().unwrap().recv_timeout(Duration::from_secs(10)).unwrap();
+            let mut response = app.jobs.jobs.take().unwrap().recv_timeout(Duration::from_secs(10)).unwrap();
             let JobResult::Save { job, result } = &mut response else { panic!("expected save") };
             let report = result.as_mut().unwrap();
             assert!(report.wrote_beatmap);
@@ -196,7 +198,7 @@ mod live_osu_reload_tests {
                 job.keysound = Some((scratch.path("keys.dawsuks"), u64::MAX));
             }
             if matches!(case, "archive" | "both" | "combined") {
-                app.restored_recovery = Some("missing".into());
+                app.recovery.restored_recovery = Some("missing".into());
             }
             match case {
                 "settings" => {
@@ -207,24 +209,24 @@ mod live_osu_reload_tests {
                 }
                 "failure" => *result = Err("write failed".into()),
                 "stale" => {
-                    app.document.as_mut().unwrap().composer.apply("Newer edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 55));
+                    app.doc_session.document.as_mut().unwrap().composer.apply("Newer edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 55));
                 }
                 "wrong_path" => job.path = scratch.path("other.osu"),
-                "opening" => app.pending_open = Some(scratch.path("next.osu")),
+                "opening" => app.shell.pending_open = Some(scratch.path("next.osu")),
                 _ => {}
             }
             let (send, recv) = std::sync::mpsc::channel();
             send.send(response).unwrap();
-            app.jobs = Some(recv);
+            app.jobs.jobs = Some(recv);
             let before = app.view_state_token();
             app.poll();
             assert_ne!(before, app.view_state_token(), "{case}");
             let early = matches!(case, "gain" | "settings" | "combined" | "failure" | "wrong_path");
             assert_eq!(app.is_dirty(), early || case == "stale", "dirty {case}");
             // Opening the next map drains the sweep synchronously.
-            assert_eq!(app.sweep.is_some(), !early && case != "opening", "sweep {case}");
+            assert_eq!(app.jobs.sweep.is_some(), !early && case != "opening", "sweep {case}");
             if case == "stale" {
-                assert_eq!(app.status, "Saved the earlier revision. Newer edits are still open.");
+                assert_eq!(app.shell.status, "Saved the earlier revision. Newer edits are still open.");
             }
             if matches!(case, "stale" | "wrong_path" | "failure") {
                 assert_eq!(app.beatmap_save_revision(), 0, "{case}");
@@ -235,7 +237,7 @@ mod live_osu_reload_tests {
                     assert_eq!(app.beatmap_save_outcome(), Some(&BeatmapSaveOutcome::Clean("Saved with backup".into())));
                 } else {
                     let Some(BeatmapSaveOutcome::Warning(message)) = app.beatmap_save_outcome() else { panic!("{case}") };
-                    assert_eq!(Some(message), app.error.as_ref());
+                    assert_eq!(Some(message), app.shell.error.as_ref());
                     assert!(message.contains("Difficulty saved."));
                     assert_eq!(message.contains("Keysound project was not saved"), matches!(case, "keysound" | "both" | "combined"));
                     assert_eq!(message.contains("Could not archive"), matches!(case, "archive" | "both" | "combined"));
@@ -254,20 +256,20 @@ mod live_osu_reload_tests {
     fn saving_from_dawsu_does_not_trigger_external_osu_change() {
         let scratch = Scratch::new("live-osu-reload-own-save");
         let mut app = edited_map(&scratch);
-        app.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
+        app.doc_session.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
         app.save();
         wait_busy(&mut app);
 
         assert!(!app.is_dirty());
-        assert!(!app.external_osu_changed);
-        assert_eq!(app.status, "Saved with backup");
+        assert!(!app.doc_session.external_osu_changed);
+        assert_eq!(app.shell.status, "Saved with backup");
 
         // Poll repeatedly after our own save: must NOT trigger reload or external_osu_changed.
         for _ in 0..5 {
             app.poll();
-            assert!(!app.busy);
-            assert!(!app.external_osu_changed);
-            assert_eq!(app.status, "Saved with backup");
+            assert!(!app.jobs.busy);
+            assert!(!app.doc_session.external_osu_changed);
+            assert_eq!(app.shell.status, "Saved with backup");
         }
     }
 
@@ -294,7 +296,7 @@ mod live_osu_reload_tests {
         let mut app = make_app(&scratch);
         app.open_now(OpenSource::Map(path.clone()));
         wait_busy(&mut app);
-        app.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
+        app.doc_session.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
 
         let normal = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: dawsu_foundation::CustomIndex::new(0) };
         let custom_clap = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: dawsu_foundation::CustomIndex::new(2) };
@@ -314,7 +316,7 @@ mod live_osu_reload_tests {
 
         assert_eq!(app.selected_lanes(), vec![normal.clone()], "surviving lane stays selected");
         assert_eq!(
-            app.selection_volume_scope,
+            app.editor_view.selection_volume_scope,
             crate::SelectionVolumeScope::SelectedLanes(std::collections::BTreeSet::from([normal.clone()])),
             "vanished lane must be pruned from SelectedLanes scope"
         );
@@ -336,12 +338,12 @@ mod live_osu_reload_tests {
         wait_busy(&mut app);
 
         assert!(app.selected_lanes().is_empty(), "vanished lane must be cleared");
-        assert_eq!(app.selection_volume_scope, crate::SelectionVolumeScope::SelectedHits, "empty SelectedLanes scope must reset to SelectedHits");
+        assert_eq!(app.editor_view.selection_volume_scope, crate::SelectionVolumeScope::SelectedHits, "empty SelectedLanes scope must reset to SelectedHits");
 
         // Case 3: Hit-selection-only SelectedLanes (no header lanes selected) -> reload resets to SelectedHits.
         app.set_selection_volume_scope(crate::SelectionVolumeScope::SelectedLanes(std::collections::BTreeSet::from([normal.clone()]))).unwrap();
         assert!(app.selected_lanes().is_empty());
-        assert!(matches!(app.selection_volume_scope, crate::SelectionVolumeScope::SelectedLanes(_)));
+        assert!(matches!(app.editor_view.selection_volume_scope, crate::SelectionVolumeScope::SelectedLanes(_)));
 
         std::thread::sleep(Duration::from_millis(35));
         std::fs::write(&path, with_custom).unwrap();
@@ -350,7 +352,7 @@ mod live_osu_reload_tests {
 
         assert!(app.selected_lanes().is_empty());
         assert_eq!(
-            app.selection_volume_scope,
+            app.editor_view.selection_volume_scope,
             crate::SelectionVolumeScope::SelectedHits,
             "hit-selection-only SelectedLanes must reset to SelectedHits on reload"
         );
@@ -376,17 +378,17 @@ mod draw_paint_stroke_tests {
         let mut app = Application::headless();
         app.request_open(path);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(std::time::Instant::now() < deadline, "open job timed out");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 
         let clap = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: dawsu_foundation::CustomIndex::new(0) };
         // Ensure clap lane exists and pre-place one clap at 1250 ms at volume 90.
         let clap_row = {
-            let c = &mut app.document.as_mut().unwrap().composer;
+            let c = &mut app.doc_session.document.as_mut().unwrap().composer;
             c.add(1250.0, clap.clone(), 90, 5.0);
             if !c.lanes.contains(&clap) {
                 c.lanes.push(clap.clone());
@@ -420,7 +422,7 @@ mod draw_paint_stroke_tests {
         );
 
         // Single undo removes all 4 painted hits and leaves only the pre-existing 1250 ms hit.
-        app.document.as_mut().unwrap().composer.undo();
+        app.doc_session.document.as_mut().unwrap().composer.undo();
         let after_undo: Vec<(f64, i32)> =
             app.document().unwrap().composer.hitsounds().moments().iter().filter(|m| m.has_hit(&clap)).map(|m| (m.time().ms(), m.hit_volume(&clap))).collect();
         assert_eq!(after_undo, vec![(1250.0, 90)]);
@@ -436,7 +438,7 @@ mod draw_paint_stroke_tests {
         assert_eq!(obj_hits, vec![(1000.0, 72), (1250.0, 90), (1500.0, 72)]);
 
         // Undo objects stroke, then verify reverse drag and 512-step cap.
-        app.document.as_mut().unwrap().composer.undo();
+        app.doc_session.document.as_mut().unwrap().composer.undo();
         app.set_snap_options(true, 1, 4, dawsu_editor::tempo::SnapMode::GridRelative);
         app.set_insert_volume(55);
         // Dragging backwards across 100,000 ms (800 steps) must be capped at 512 steps.

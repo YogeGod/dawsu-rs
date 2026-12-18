@@ -847,16 +847,16 @@ fn default_plugin_name(plugin_path: &str, explicit_name: Option<String>) -> Stri
 
 impl Application {
     pub fn mixer_fx_snapshot(&self) -> MixerFxSnapshot {
-        self.mixer_fx.snapshot(&self.vst3, self.live_sample_rate())
+        self.plugins.mixer_fx.snapshot(&self.plugins.vst3, self.live_sample_rate())
     }
 
     pub(crate) fn mixer_fx_revision(&self) -> u64 {
-        self.mixer_fx.revision()
+        self.plugins.mixer_fx.revision()
     }
 
     pub(crate) fn push_mixer_fx_graph(&self) {
-        if let Some(a) = &self.audio {
-            match self.mixer_fx.build_fx_graph(a.sample_rate()) {
+        if let Some(a) = &self.playback.audio {
+            match self.plugins.mixer_fx.build_fx_graph(a.sample_rate()) {
                 Some(graph) => a.set_fx_graph(Some(graph)),
                 None => a.clear_fx_graph(),
             }
@@ -864,24 +864,24 @@ impl Application {
     }
 
     pub(crate) fn unload_all_mixer_fx(&mut self) {
-        if let Some(a) = &self.audio {
+        if let Some(a) = &self.playback.audio {
             a.clear_fx_graph();
         }
-        self.mixer_fx.unload_all(&mut self.vst3);
+        self.plugins.mixer_fx.unload_all(&mut self.plugins.vst3);
     }
 
     pub(crate) fn restore_mixer_fx_from_session(&mut self, saved: Option<MixerFxSession>) {
-        if let Some(a) = &self.audio {
+        if let Some(a) = &self.playback.audio {
             a.clear_fx_graph();
         }
-        self.mixer_fx.unload_all(&mut self.vst3);
+        self.plugins.mixer_fx.unload_all(&mut self.plugins.vst3);
         let Some(mut session) = saved else {
             self.push_mixer_fx_graph();
             self.bump_view_revision();
             return;
         };
         session.normalize();
-        let mut max_seq = self.mixer_fx.next_slot_seq;
+        let mut max_seq = self.plugins.mixer_fx.next_slot_seq;
         for slots in session.strips.values() {
             for slot in slots {
                 if let Some(n) = slot.slot_id.strip_prefix("fx-").and_then(|s| s.parse::<u64>().ok()) {
@@ -889,25 +889,25 @@ impl Application {
                 }
             }
         }
-        self.mixer_fx.next_slot_seq = max_seq;
-        self.mixer_fx.session = session;
+        self.plugins.mixer_fx.next_slot_seq = max_seq;
+        self.plugins.mixer_fx.session = session;
         let sr = self.live_sample_rate();
-        let stale = self.mixer_fx.reconcile_live(&mut self.vst3, sr, true);
-        self.mixer_fx.revision = self.mixer_fx.revision.wrapping_add(1);
+        let stale = self.plugins.mixer_fx.reconcile_live(&mut self.plugins.vst3, sr, true);
+        self.plugins.mixer_fx.revision = self.plugins.mixer_fx.revision.wrapping_add(1);
         self.push_mixer_fx_graph();
-        self.mixer_fx.unload_slots_live(&stale, &mut self.vst3);
+        self.plugins.mixer_fx.unload_slots_live(&stale, &mut self.plugins.vst3);
         self.bump_view_revision();
     }
 
     pub(crate) fn bump_revision_and_push_graph(&mut self) {
-        self.mixer_fx.rebuild_lane_strip_ids();
-        self.mixer_fx.revision = self.mixer_fx.revision.wrapping_add(1);
+        self.plugins.mixer_fx.rebuild_lane_strip_ids();
+        self.plugins.mixer_fx.revision = self.plugins.mixer_fx.revision.wrapping_add(1);
         self.push_mixer_fx_graph();
         self.bump_view_revision();
     }
 
     pub(crate) fn finish_mixer_fx_mutation(&mut self, rebuild_graph: bool, resync_cues: bool) -> MixerFxSnapshot {
-        self.mixer_fx.revision = self.mixer_fx.revision.wrapping_add(1);
+        self.plugins.mixer_fx.revision = self.plugins.mixer_fx.revision.wrapping_add(1);
         if rebuild_graph {
             self.push_mixer_fx_graph();
         }
@@ -920,10 +920,10 @@ impl Application {
     }
 
     pub(crate) fn ensure_fx_doc_ready(&self) -> Result<(), String> {
-        if self.busy {
+        if self.jobs.busy {
             return Err("Wait for the current job before editing mixer effects.".into());
         }
-        if self.document.is_none() {
+        if self.doc_session.document.is_none() {
             return Err("Open a difficulty first.".into());
         }
         Ok(())
@@ -936,36 +936,36 @@ impl Application {
         spawn_result: SpawnedEffectResult,
     ) -> Result<MixerFxSnapshot, String> {
         self.ensure_fx_doc_ready()?;
-        let count = self.mixer_fx.session.strips.get(&strip_key).map_or(0, Vec::len);
+        let count = self.plugins.mixer_fx.session.strips.get(&strip_key).map_or(0, Vec::len);
         if count >= MAX_INSERTS_PER_STRIP {
             if let Ok((mut session, _)) = spawn_result {
                 let _ = session.quit();
             }
             return Err(format!("A mixer strip supports at most {MAX_INSERTS_PER_STRIP} insert effects."));
         }
-        let initial_state = self.mixer_fx.attach_spawned_slot(&config, &mut self.vst3, spawn_result).inspect_err(|_| {
-            self.mixer_fx.live.remove(&config.slot_id);
+        let initial_state = self.plugins.mixer_fx.attach_spawned_slot(&config, &mut self.plugins.vst3, spawn_result).inspect_err(|_| {
+            self.plugins.mixer_fx.live.remove(&config.slot_id);
         })?;
         config.state_a_b64 = initial_state;
-        let before = self.mixer_fx.session.clone();
-        self.mixer_fx.push_undo(before);
-        self.mixer_fx.session.strips.entry(strip_key).or_default().push(config);
-        self.mixer_fx.rebuild_lane_strip_ids();
+        let before = self.plugins.mixer_fx.session.clone();
+        self.plugins.mixer_fx.push_undo(before);
+        self.plugins.mixer_fx.session.strips.entry(strip_key).or_default().push(config);
+        self.plugins.mixer_fx.rebuild_lane_strip_ids();
         Ok(self.finish_mixer_fx_mutation(true, true))
     }
 
     pub(crate) fn begin_mixer_fx_restore_session(&mut self, saved: Option<MixerFxSession>) -> Vec<FxSlotConfig> {
-        if let Some(a) = &self.audio {
+        if let Some(a) = &self.playback.audio {
             a.clear_fx_graph();
         }
-        self.mixer_fx.unload_all(&mut self.vst3);
+        self.plugins.mixer_fx.unload_all(&mut self.plugins.vst3);
         let Some(mut session) = saved else {
             self.push_mixer_fx_graph();
             self.bump_view_revision();
             return Vec::new();
         };
         session.normalize();
-        let mut max_seq = self.mixer_fx.next_slot_seq;
+        let mut max_seq = self.plugins.mixer_fx.next_slot_seq;
         let mut desired_slots = Vec::new();
         for slots in session.strips.values() {
             for slot in slots {
@@ -975,10 +975,10 @@ impl Application {
                 desired_slots.push(slot.clone());
             }
         }
-        self.mixer_fx.next_slot_seq = max_seq;
-        self.mixer_fx.session = session;
-        self.mixer_fx.rebuild_lane_strip_ids();
-        self.mixer_fx.revision = self.mixer_fx.revision.wrapping_add(1);
+        self.plugins.mixer_fx.next_slot_seq = max_seq;
+        self.plugins.mixer_fx.session = session;
+        self.plugins.mixer_fx.rebuild_lane_strip_ids();
+        self.plugins.mixer_fx.revision = self.plugins.mixer_fx.revision.wrapping_add(1);
         self.push_mixer_fx_graph();
         self.bump_view_revision();
         desired_slots
@@ -987,14 +987,14 @@ impl Application {
     pub(crate) fn finish_spawned_restore_slots(&mut self, outcomes: Vec<SpawnedSlotOutcome>) {
         let mut any_attached = false;
         for (slot, result) in outcomes {
-            let still_present = self.mixer_fx.session.strips.values().any(|slots| slots.iter().any(|s| s.slot_id == slot.slot_id));
+            let still_present = self.plugins.mixer_fx.session.strips.values().any(|slots| slots.iter().any(|s| s.slot_id == slot.slot_id));
             if !still_present {
                 if let Ok((mut session, _)) = result {
                     let _ = session.quit();
                 }
                 continue;
             }
-            let _ = self.mixer_fx.attach_spawned_slot(&slot, &mut self.vst3, result);
+            let _ = self.plugins.mixer_fx.attach_spawned_slot(&slot, &mut self.plugins.vst3, result);
             any_attached = true;
         }
         if any_attached {
@@ -1011,23 +1011,23 @@ impl Application {
     ) -> Result<MixerFxSnapshot, String> {
         let (strip_key, config) = self.prepare_mixer_fx_add_insert(strip, plugin_path, plugin_uid, name)?;
         let sr = self.live_sample_rate();
-        self.mixer_fx.spawn_slot_live(&config, &mut self.vst3, sr);
-        let unavailable_err = self.mixer_fx.live.get(&config.slot_id).and_then(|live| match &live.backend {
+        self.plugins.mixer_fx.spawn_slot_live(&config, &mut self.plugins.vst3, sr);
+        let unavailable_err = self.plugins.mixer_fx.live.get(&config.slot_id).and_then(|live| match &live.backend {
             LiveBackend::Unavailable { reason } => Some(reason.clone()),
             _ => None,
         });
         if let Some(reason) = unavailable_err {
-            self.mixer_fx.live.remove(&config.slot_id);
+            self.plugins.mixer_fx.live.remove(&config.slot_id);
             return Err(reason);
         }
-        let initial_state = self.mixer_fx.capture_live_state(&config.slot_id, &mut self.vst3);
+        let initial_state = self.plugins.mixer_fx.capture_live_state(&config.slot_id, &mut self.plugins.vst3);
         let mut stored = config;
         stored.state_a_b64 = initial_state;
 
-        let before = self.mixer_fx.session.clone();
-        self.mixer_fx.push_undo(before);
-        self.mixer_fx.session.strips.entry(strip_key).or_default().push(stored);
-        self.mixer_fx.rebuild_lane_strip_ids();
+        let before = self.plugins.mixer_fx.session.clone();
+        self.plugins.mixer_fx.push_undo(before);
+        self.plugins.mixer_fx.session.strips.entry(strip_key).or_default().push(stored);
+        self.plugins.mixer_fx.rebuild_lane_strip_ids();
         Ok(self.finish_mixer_fx_mutation(true, true))
     }
 
@@ -1040,13 +1040,13 @@ impl Application {
     ) -> Result<(String, FxSlotConfig), String> {
         self.ensure_fx_doc_ready()?;
         let strip_key = normalize_strip_key(strip).ok_or_else(|| format!("Unknown mixer strip '{strip}'."))?;
-        let count = self.mixer_fx.session.strips.get(&strip_key).map_or(0, Vec::len);
+        let count = self.plugins.mixer_fx.session.strips.get(&strip_key).map_or(0, Vec::len);
         if count >= MAX_INSERTS_PER_STRIP {
             return Err(format!("A mixer strip supports at most {MAX_INSERTS_PER_STRIP} insert effects."));
         }
 
         // Strict per-instance sidecar isolation: verify load succeeds before pushing onto undo/session.
-        let slot_id = self.mixer_fx.next_slot_id();
+        let slot_id = self.plugins.mixer_fx.next_slot_id();
         let display_name = default_plugin_name(&plugin_path, name);
         let config = FxSlotConfig {
             slot_id,
@@ -1067,23 +1067,24 @@ impl Application {
         self.ensure_fx_doc_ready()?;
         let strip_key = normalize_strip_key(strip).ok_or_else(|| format!("Unknown mixer strip '{strip}'."))?;
         let pos = self
+            .plugins
             .mixer_fx
             .session
             .strips
             .get(&strip_key)
             .and_then(|slots| slots.iter().position(|s| s.slot_id == slot_id))
             .ok_or_else(|| format!("FX slot {slot_id} not found on strip {strip_key}"))?;
-        let before = self.mixer_fx.session.clone();
-        self.mixer_fx.push_undo(before);
-        if let Some(slots) = self.mixer_fx.session.strips.get_mut(&strip_key) {
+        let before = self.plugins.mixer_fx.session.clone();
+        self.plugins.mixer_fx.push_undo(before);
+        if let Some(slots) = self.plugins.mixer_fx.session.strips.get_mut(&strip_key) {
             slots.remove(pos);
             if slots.is_empty() {
-                self.mixer_fx.session.strips.remove(&strip_key);
+                self.plugins.mixer_fx.session.strips.remove(&strip_key);
             }
         }
-        self.mixer_fx.rebuild_lane_strip_ids();
+        self.plugins.mixer_fx.rebuild_lane_strip_ids();
         self.push_mixer_fx_graph();
-        self.mixer_fx.unload_slot_live(slot_id, &mut self.vst3);
+        self.plugins.mixer_fx.unload_slot_live(slot_id, &mut self.plugins.vst3);
         Ok(self.finish_mixer_fx_mutation(false, true))
     }
 
@@ -1091,7 +1092,7 @@ impl Application {
         self.ensure_fx_doc_ready()?;
         let strip_key = normalize_strip_key(strip).ok_or_else(|| format!("Unknown mixer strip '{strip}'."))?;
         let (from_idx, dest) = {
-            let slots = self.mixer_fx.session.strips.get(&strip_key).ok_or_else(|| format!("FX slot {slot_id} not found on strip {strip_key}"))?;
+            let slots = self.plugins.mixer_fx.session.strips.get(&strip_key).ok_or_else(|| format!("FX slot {slot_id} not found on strip {strip_key}"))?;
             let from_idx = slots.iter().position(|s| s.slot_id == slot_id).ok_or_else(|| format!("FX slot {slot_id} not found on strip {strip_key}"))?;
             let dest = to_index.min(slots.len().saturating_sub(1));
             (from_idx, dest)
@@ -1099,9 +1100,9 @@ impl Application {
         if dest == from_idx {
             return Ok(self.mixer_fx_snapshot());
         }
-        let before = self.mixer_fx.session.clone();
-        self.mixer_fx.push_undo(before);
-        if let Some(slots) = self.mixer_fx.session.strips.get_mut(&strip_key) {
+        let before = self.plugins.mixer_fx.session.clone();
+        self.plugins.mixer_fx.push_undo(before);
+        if let Some(slots) = self.plugins.mixer_fx.session.strips.get_mut(&strip_key) {
             let item = slots.remove(from_idx);
             slots.insert(dest, item);
         }
@@ -1111,17 +1112,17 @@ impl Application {
     pub fn mixer_fx_set_bypass(&mut self, strip: &str, slot_id: &str, bypassed: bool) -> Result<MixerFxSnapshot, String> {
         self.ensure_fx_doc_ready()?;
         let strip_key = normalize_strip_key(strip).ok_or_else(|| format!("Unknown mixer strip '{strip}'."))?;
-        let before = self.mixer_fx.session.clone();
+        let before = self.plugins.mixer_fx.session.clone();
         let updated = {
-            let slot = find_slot_mut(&mut self.mixer_fx.session, &strip_key, slot_id)?;
+            let slot = find_slot_mut(&mut self.plugins.mixer_fx.session, &strip_key, slot_id)?;
             if slot.bypassed == bypassed {
                 return Ok(self.mixer_fx_snapshot());
             }
             slot.bypassed = bypassed;
             slot.clone()
         };
-        self.mixer_fx.push_undo(before);
-        self.mixer_fx.sync_live_slot_params(&updated, &mut self.vst3, false);
+        self.plugins.mixer_fx.push_undo(before);
+        self.plugins.mixer_fx.sync_live_slot_params(&updated, &mut self.plugins.vst3, false);
         Ok(self.finish_mixer_fx_mutation(false, false))
     }
 
@@ -1133,27 +1134,27 @@ impl Application {
         } else {
             return Err("Wet/dry mix must be finite.".into());
         };
-        let before = self.mixer_fx.session.clone();
+        let before = self.plugins.mixer_fx.session.clone();
         let updated = {
-            let slot = find_slot_mut(&mut self.mixer_fx.session, &strip_key, slot_id)?;
+            let slot = find_slot_mut(&mut self.plugins.mixer_fx.session, &strip_key, slot_id)?;
             if (slot.wet_dry - clamped).abs() < 1e-5 {
                 return Ok(self.mixer_fx_snapshot());
             }
             slot.wet_dry = clamped;
             slot.clone()
         };
-        self.mixer_fx.push_undo(before);
-        self.mixer_fx.sync_live_slot_params(&updated, &mut self.vst3, false);
+        self.plugins.mixer_fx.push_undo(before);
+        self.plugins.mixer_fx.sync_live_slot_params(&updated, &mut self.plugins.vst3, false);
         Ok(self.finish_mixer_fx_mutation(false, false))
     }
 
     pub fn mixer_fx_switch_ab(&mut self, strip: &str, slot_id: &str) -> Result<MixerFxSnapshot, String> {
         self.ensure_fx_doc_ready()?;
         let strip_key = normalize_strip_key(strip).ok_or_else(|| format!("Unknown mixer strip '{strip}'."))?;
-        let before = self.mixer_fx.session.clone();
-        let live_state = self.mixer_fx.capture_live_state(slot_id, &mut self.vst3);
+        let before = self.plugins.mixer_fx.session.clone();
+        let live_state = self.plugins.mixer_fx.capture_live_state(slot_id, &mut self.plugins.vst3);
         let updated = {
-            let slot = find_slot_mut(&mut self.mixer_fx.session, &strip_key, slot_id)?;
+            let slot = find_slot_mut(&mut self.plugins.mixer_fx.session, &strip_key, slot_id)?;
             match slot.active_bank {
                 AbBank::A => {
                     if let Some(state) = live_state {
@@ -1176,17 +1177,17 @@ impl Application {
             }
             slot.clone()
         };
-        self.mixer_fx.push_undo(before);
-        self.mixer_fx.sync_live_slot_params(&updated, &mut self.vst3, true);
+        self.plugins.mixer_fx.push_undo(before);
+        self.plugins.mixer_fx.sync_live_slot_params(&updated, &mut self.plugins.vst3, true);
         Ok(self.finish_mixer_fx_mutation(false, false))
     }
 
     pub fn mixer_fx_copy_ab(&mut self, strip: &str, slot_id: &str) -> Result<MixerFxSnapshot, String> {
         self.ensure_fx_doc_ready()?;
         let strip_key = normalize_strip_key(strip).ok_or_else(|| format!("Unknown mixer strip '{strip}'."))?;
-        let before = self.mixer_fx.session.clone();
-        let live_state = self.mixer_fx.capture_live_state(slot_id, &mut self.vst3);
-        let slot = find_slot_mut(&mut self.mixer_fx.session, &strip_key, slot_id)?;
+        let before = self.plugins.mixer_fx.session.clone();
+        let live_state = self.plugins.mixer_fx.capture_live_state(slot_id, &mut self.plugins.vst3);
+        let slot = find_slot_mut(&mut self.plugins.mixer_fx.session, &strip_key, slot_id)?;
         match slot.active_bank {
             AbBank::A => {
                 if let Some(state) = live_state {
@@ -1201,24 +1202,32 @@ impl Application {
                 slot.state_a_b64 = slot.state_b_b64.clone();
             }
         }
-        self.mixer_fx.push_undo(before);
+        self.plugins.mixer_fx.push_undo(before);
         Ok(self.finish_mixer_fx_mutation(false, false))
     }
 
     pub fn mixer_fx_open_editor(&mut self, strip: &str, slot_id: &str) -> Result<MixerFxSnapshot, String> {
         self.ensure_fx_doc_ready()?;
         let strip_key = normalize_strip_key(strip).ok_or_else(|| format!("Unknown mixer strip '{strip}'."))?;
-        let _ = find_slot_mut(&mut self.mixer_fx.session, &strip_key, slot_id)?;
+        let _ = find_slot_mut(&mut self.plugins.mixer_fx.session, &strip_key, slot_id)?;
 
         // Single-Window Swap + Pin: close every other unpinned slot's native editor.
-        let unpinned_others: Vec<String> =
-            self.mixer_fx.session.strips.values().flatten().filter(|slot| slot.slot_id != slot_id && !slot.pinned).map(|slot| slot.slot_id.clone()).collect();
+        let unpinned_others: Vec<String> = self
+            .plugins
+            .mixer_fx
+            .session
+            .strips
+            .values()
+            .flatten()
+            .filter(|slot| slot.slot_id != slot_id && !slot.pinned)
+            .map(|slot| slot.slot_id.clone())
+            .collect();
         for other_id in unpinned_others {
-            let _ = self.mixer_fx.close_slot_editor(&other_id, &mut self.vst3);
+            let _ = self.plugins.mixer_fx.close_slot_editor(&other_id, &mut self.plugins.vst3);
         }
 
-        self.mixer_fx.open_slot_editor(slot_id, &mut self.vst3)?;
-        self.mixer_fx.revision = self.mixer_fx.revision.wrapping_add(1);
+        self.plugins.mixer_fx.open_slot_editor(slot_id, &mut self.plugins.vst3)?;
+        self.plugins.mixer_fx.revision = self.plugins.mixer_fx.revision.wrapping_add(1);
         self.bump_view_revision();
         Ok(self.mixer_fx_snapshot())
     }
@@ -1226,19 +1235,19 @@ impl Application {
     pub fn mixer_fx_close_editor(&mut self, strip: &str, slot_id: &str) -> Result<MixerFxSnapshot, String> {
         self.ensure_fx_doc_ready()?;
         let strip_key = normalize_strip_key(strip).ok_or_else(|| format!("Unknown mixer strip '{strip}'."))?;
-        let _ = find_slot_mut(&mut self.mixer_fx.session, &strip_key, slot_id)?;
-        let captured = self.mixer_fx.capture_live_state(slot_id, &mut self.vst3);
+        let _ = find_slot_mut(&mut self.plugins.mixer_fx.session, &strip_key, slot_id)?;
+        let captured = self.plugins.mixer_fx.capture_live_state(slot_id, &mut self.plugins.vst3);
         if let Some(state) = captured
-            && let Ok(slot) = find_slot_mut(&mut self.mixer_fx.session, &strip_key, slot_id)
+            && let Ok(slot) = find_slot_mut(&mut self.plugins.mixer_fx.session, &strip_key, slot_id)
         {
             match slot.active_bank {
                 AbBank::A => slot.state_a_b64 = Some(state),
                 AbBank::B => slot.state_b_b64 = Some(state),
             }
         }
-        self.mixer_fx.close_slot_editor(slot_id, &mut self.vst3)?;
+        self.plugins.mixer_fx.close_slot_editor(slot_id, &mut self.plugins.vst3)?;
         let _ = self.write_session(None, None, None, None);
-        self.mixer_fx.revision = self.mixer_fx.revision.wrapping_add(1);
+        self.plugins.mixer_fx.revision = self.plugins.mixer_fx.revision.wrapping_add(1);
         self.bump_view_revision();
         Ok(self.mixer_fx_snapshot())
     }
@@ -1246,50 +1255,50 @@ impl Application {
     pub fn mixer_fx_set_pinned(&mut self, strip: &str, slot_id: &str, pinned: bool) -> Result<MixerFxSnapshot, String> {
         self.ensure_fx_doc_ready()?;
         let strip_key = normalize_strip_key(strip).ok_or_else(|| format!("Unknown mixer strip '{strip}'."))?;
-        let before = self.mixer_fx.session.clone();
-        let slot = find_slot_mut(&mut self.mixer_fx.session, &strip_key, slot_id)?;
+        let before = self.plugins.mixer_fx.session.clone();
+        let slot = find_slot_mut(&mut self.plugins.mixer_fx.session, &strip_key, slot_id)?;
         if slot.pinned == pinned {
             return Ok(self.mixer_fx_snapshot());
         }
         slot.pinned = pinned;
-        self.mixer_fx.push_undo(before);
+        self.plugins.mixer_fx.push_undo(before);
         Ok(self.finish_mixer_fx_mutation(false, false))
     }
 
     pub fn mixer_fx_undo(&mut self) -> Result<MixerFxSnapshot, String> {
         self.ensure_fx_doc_ready()?;
-        let Some(prev) = self.mixer_fx.undo_stack.pop_back() else {
+        let Some(prev) = self.plugins.mixer_fx.undo_stack.pop_back() else {
             return Ok(self.mixer_fx_snapshot());
         };
-        let current = std::mem::replace(&mut self.mixer_fx.session, prev);
-        self.mixer_fx.redo_stack.push(current);
+        let current = std::mem::replace(&mut self.plugins.mixer_fx.session, prev);
+        self.plugins.mixer_fx.redo_stack.push(current);
         let sr = self.live_sample_rate();
-        let stale = self.mixer_fx.reconcile_live(&mut self.vst3, sr, true);
+        let stale = self.plugins.mixer_fx.reconcile_live(&mut self.plugins.vst3, sr, true);
         self.push_mixer_fx_graph();
-        self.mixer_fx.unload_slots_live(&stale, &mut self.vst3);
+        self.plugins.mixer_fx.unload_slots_live(&stale, &mut self.plugins.vst3);
         Ok(self.finish_mixer_fx_mutation(false, true))
     }
 
     pub fn mixer_fx_redo(&mut self) -> Result<MixerFxSnapshot, String> {
         self.ensure_fx_doc_ready()?;
-        let Some(next) = self.mixer_fx.redo_stack.pop() else {
+        let Some(next) = self.plugins.mixer_fx.redo_stack.pop() else {
             return Ok(self.mixer_fx_snapshot());
         };
-        let current = std::mem::replace(&mut self.mixer_fx.session, next);
-        if self.mixer_fx.undo_stack.len() >= MAX_MIXER_FX_UNDO {
-            self.mixer_fx.undo_stack.pop_front();
+        let current = std::mem::replace(&mut self.plugins.mixer_fx.session, next);
+        if self.plugins.mixer_fx.undo_stack.len() >= MAX_MIXER_FX_UNDO {
+            self.plugins.mixer_fx.undo_stack.pop_front();
         }
-        self.mixer_fx.undo_stack.push_back(current);
+        self.plugins.mixer_fx.undo_stack.push_back(current);
         let sr = self.live_sample_rate();
-        let stale = self.mixer_fx.reconcile_live(&mut self.vst3, sr, true);
+        let stale = self.plugins.mixer_fx.reconcile_live(&mut self.plugins.vst3, sr, true);
         self.push_mixer_fx_graph();
-        self.mixer_fx.unload_slots_live(&stale, &mut self.vst3);
+        self.plugins.mixer_fx.unload_slots_live(&stale, &mut self.plugins.vst3);
         Ok(self.finish_mixer_fx_mutation(false, true))
     }
 
     #[cfg(test)]
     pub(crate) fn install_mock_fx_host(&mut self, host: Box<dyn TestEffectHost>) {
-        self.mixer_fx.test_host = Some(host);
+        self.plugins.mixer_fx.test_host = Some(host);
     }
 
     #[allow(dead_code)]

@@ -386,12 +386,12 @@ fn keep_aside(path: &Path) -> Option<String> {
 impl Application {
     /// The volume curves of the open mapset folder.
     pub fn volume_curves(&self) -> &VolumeCurvesState {
-        &self.async_jobs.mapset_overview.volume_curves
+        &self.jobs.async_jobs.mapset_overview.volume_curves
     }
 
     /// The curves are loading or being written (native keeps polling).
     pub(super) fn volume_curves_in_flight(&self) -> bool {
-        self.async_jobs.mapset_overview.volume_curves.in_flight()
+        self.jobs.async_jobs.mapset_overview.volume_curves.in_flight()
     }
 
     /// Applies one gesture to the curve of `diff` (a row path or `.osu` file name), and with
@@ -400,7 +400,7 @@ impl Application {
     /// when the edit changes nothing.
     pub fn volume_curve_edit(&mut self, diff: &Path, edit: CurveEdit) -> bool {
         let Some(key) = curve_key(diff) else { return false };
-        let st = &mut self.async_jobs.mapset_overview;
+        let st = &mut self.jobs.async_jobs.mapset_overview;
         let rows: Vec<String> =
             st.overview.rows.iter().filter(|r| matches!(r.mode, 0 | 2) && r.status == RowStatus::Ready).filter_map(|r| curve_key(&r.path)).collect();
         let vc = &mut st.volume_curves;
@@ -429,7 +429,7 @@ impl Application {
 
     /// Steps back one gesture (on every row it changed).
     pub fn volume_curve_undo(&mut self) -> bool {
-        let vc = &mut self.async_jobs.mapset_overview.volume_curves;
+        let vc = &mut self.jobs.async_jobs.mapset_overview.volume_curves;
         if !vc.can_undo() {
             return false;
         }
@@ -441,7 +441,7 @@ impl Application {
     }
 
     pub fn volume_curve_redo(&mut self) -> bool {
-        let vc = &mut self.async_jobs.mapset_overview.volume_curves;
+        let vc = &mut self.jobs.async_jobs.mapset_overview.volume_curves;
         if !vc.can_redo() {
             return false;
         }
@@ -454,7 +454,7 @@ impl Application {
 
     /// Group editing for the next gestures (`None`: each edit changes only its row).
     pub fn set_group_editing(&mut self, group: Option<GroupMode>) {
-        let vc = &mut self.async_jobs.mapset_overview.volume_curves;
+        let vc = &mut self.jobs.async_jobs.mapset_overview.volume_curves;
         if vc.group != group {
             vc.group = group;
             self.bump_view_revision();
@@ -464,8 +464,8 @@ impl Application {
     /// Called once per overview poll: starts the load when the panel is visible, receives the
     /// load and write results, and starts one write when the curves are dirty.
     pub(super) fn poll_volume_curves(&mut self) {
-        let projects_root = self.project_root.clone().unwrap_or_else(|| self.data_root.join("projects"));
-        let st = &mut self.async_jobs.mapset_overview;
+        let projects_root = self.doc_session.project_root.clone().unwrap_or_else(|| self.shell.data_root.join("projects"));
+        let st = &mut self.jobs.async_jobs.mapset_overview;
         let visible = st.visible;
         let vc = &mut st.volume_curves;
         if visible && vc.loaded.is_none() && vc.load.is_none() && !vc.folder.as_os_str().is_empty() {
@@ -527,12 +527,12 @@ impl Application {
 
     #[cfg(test)]
     pub(crate) fn volume_curve_gates(&self) -> CurveGates {
-        self.async_jobs.mapset_overview.volume_curves.gates.clone()
+        self.jobs.async_jobs.mapset_overview.volume_curves.gates.clone()
     }
 
     /// Test seam: asks the overview for a row refresh, as a sibling change on disk does.
     #[cfg(test)]
     pub(crate) fn refresh_overview_rows_for_tests(&mut self) {
-        self.async_jobs.mapset_overview.rerun_requested = true;
+        self.jobs.async_jobs.mapset_overview.rerun_requested = true;
     }
 }

@@ -174,10 +174,10 @@ fn resolve_volume_lanes(composer: &dawsu_editor_composer::Composer, rows: &[usiz
 
 impl Application {
     pub fn set_lane_layout(&mut self, mut layout: LaneLayout) -> Result<(), String> {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current edit before changing the lane layout".into());
         }
-        let document = self.document.as_mut().ok_or("No difficulty is open")?;
+        let document = self.doc_session.document.as_mut().ok_or("No difficulty is open")?;
         layout.normalise();
         let colours_changed = document.lane_layout.as_ref().is_none_or(|prev| prev.lane_colours != layout.lane_colours);
         if colours_changed {
@@ -189,45 +189,45 @@ impl Application {
     }
 
     pub fn set_time_signatures(&mut self, signatures: Vec<EditorTimeSignature>) -> Result<(), String> {
-        if self.busy {
+        if self.jobs.busy {
             return Err("Wait for the current job before changing time signatures".into());
         }
         if !signatures.iter().all(EditorTimeSignature::valid) {
             return Err("Each time signature needs a bar of 1 or later, 1–32 beats, and a beat unit of 1, 2, 4, 8 or 16.".into());
         }
-        let document = self.document.as_mut().ok_or("Open a difficulty first")?;
+        let document = self.doc_session.document.as_mut().ok_or("Open a difficulty first")?;
         document.update_time_signatures(signatures);
         self.bump_view_revision();
         Ok(())
     }
 
     pub fn set_tool(&mut self, tool: ToolKind) {
-        self.drum_move_stroke = None;
+        self.editor_view.drum_move_stroke = None;
         self.cancel_controller_stroke();
-        if let Some(d) = self.document.as_mut() {
-            self.tools.select_tool(tool, &mut d.composer);
+        if let Some(d) = self.doc_session.document.as_mut() {
+            self.editor_view.tools.select_tool(tool, &mut d.composer);
         }
         self.refresh_recovery_edit();
         self.bump_view_revision();
     }
     pub fn tool(&self) -> ToolKind {
-        self.tools.active()
+        self.editor_view.tools.active()
     }
     pub fn ramp_shape(&self) -> RampShape {
-        self.tools.ramp_shape
+        self.editor_view.tools.ramp_shape
     }
     pub fn set_ramp_shape(&mut self, shape: RampShape) {
-        if self.document.is_some() && !self.busy && !self.is_stroke_open() {
-            self.tools.ramp_shape = shape;
+        if self.doc_session.document.is_some() && !self.jobs.busy && !self.is_stroke_open() {
+            self.editor_view.tools.ramp_shape = shape;
             self.bump_view_revision();
         }
     }
     pub fn is_stroke_open(&self) -> bool {
-        self.controller_stroke.is_some() || self.tools.is_stroke_open()
+        self.editor_view.controller_stroke.is_some() || self.editor_view.tools.is_stroke_open()
     }
     pub(crate) fn cancel_controller_stroke(&mut self) {
-        if self.controller_stroke.take().is_some()
-            && let Some(d) = self.document.as_mut()
+        if self.editor_view.controller_stroke.take().is_some()
+            && let Some(d) = self.doc_session.document.as_mut()
         {
             d.composer.history.cancel();
         }
@@ -236,19 +236,19 @@ impl Application {
     /// visible data-lane indices in `rows`, so visual folder/custom lane ordering matches
     /// the on-screen marquee box.
     pub fn select_box(&mut self, from_ms: f64, to_ms: f64, rows: &[usize], additive: bool, active_lane: Option<usize>) {
-        if self.busy {
+        if self.jobs.busy {
             return;
         }
         self.cancel_controller_stroke();
-        let Some(d) = self.document.as_mut() else {
+        let Some(d) = self.doc_session.document.as_mut() else {
             return;
         };
-        if self.tools.is_stroke_open() {
-            self.drum_move_stroke = None;
-            self.tools.cancel(&mut d.composer);
+        if self.editor_view.tools.is_stroke_open() {
+            self.editor_view.drum_move_stroke = None;
+            self.editor_view.tools.cancel(&mut d.composer);
         }
         if let Some(lane) = active_lane.filter(|&row| row < d.composer.lanes.len()) {
-            self.active_lane = lane;
+            self.editor_view.active_lane = lane;
         }
         let (lo, hi) = if to_ms < from_ms { (to_ms, from_ms) } else { (from_ms, to_ms) };
         let lane_set: std::collections::HashSet<&SampleIdentity> = rows.iter().filter_map(|&row| d.composer.lanes.get(row)).collect();
@@ -273,17 +273,17 @@ impl Application {
         } else {
             d.composer.selected.replace(inside);
         }
-        self.song_object_selection.clear();
+        self.editor_view.song_object_selection.clear();
         self.bump_view_revision();
     }
     pub fn go_to_history(&mut self, position: usize) {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return;
         }
         let slot = self.active_lane_slot();
         let colors_before = self.snapshot_colors_for_history();
         let mut jump = None;
-        if let Some(document) = self.document.as_mut() {
+        if let Some(document) = self.doc_session.document.as_mut() {
             let from = document.composer.history.position();
             if let Err(err) = document.restore_deleted_samples_before_undo(position) {
                 self.set_error(Some(err));
@@ -308,29 +308,35 @@ impl Application {
 
     pub(crate) fn active_lane_slot(&self) -> Option<SampleIdentity> {
         let composer = &self.document()?.composer;
-        let lane = composer.lanes.get(self.active_lane)?;
+        let lane = composer.lanes.get(self.editor_view.active_lane)?;
         Some(composer.hitsounds().lane_slot(lane).unwrap_or(lane).clone())
     }
 
     pub(crate) fn restore_active_lane(&mut self, slot: Option<SampleIdentity>) {
-        let Some(document) = &self.document else { return };
+        let Some(document) = &self.doc_session.document else { return };
         let composer = &document.composer;
         let hits = composer.hitsounds();
         let visible = |lane: &SampleIdentity| {
             !hits.is_lane_hidden(lane) && !hits.lane_slots().any(|(_, logical)| logical == lane) && !crate::sound_groups::is_slider_identity(lane)
         };
         let wanted = slot.as_ref().map(|slot| hits.lane_slots().find_map(|(source, logical)| (logical == slot).then_some(source)).unwrap_or(slot));
-        self.active_lane = wanted
+        self.editor_view.active_lane = wanted
             .and_then(|wanted| composer.lanes.iter().position(|lane| lane == wanted && visible(lane)))
             .or_else(|| {
-                composer.lanes.iter().enumerate().filter(|(_, lane)| visible(lane)).min_by_key(|(row, _)| row.abs_diff(self.active_lane)).map(|(row, _)| row)
+                composer
+                    .lanes
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, lane)| visible(lane))
+                    .min_by_key(|(row, _)| row.abs_diff(self.editor_view.active_lane))
+                    .map(|(row, _)| row)
             })
             .unwrap_or(composer.lanes.len());
         self.bump_view_revision();
     }
 
     pub fn set_view_start(&mut self, ms: f64) {
-        if let Some(d) = self.document.as_mut()
+        if let Some(d) = self.doc_session.document.as_mut()
             && ms.is_finite()
         {
             d.composer.view_start = ms;
@@ -338,7 +344,7 @@ impl Application {
         }
     }
     pub fn set_snap(&mut self, enabled: bool, division: u32) {
-        if let Some(d) = self.document.as_mut() {
+        if let Some(d) = self.doc_session.document.as_mut() {
             let prev = d.composer.spacing;
             let next = SnapSpacing::fraction(division.max(1)).unwrap();
             let mode = d.composer.snap_mode;
@@ -351,14 +357,14 @@ impl Application {
         }
     }
     pub fn set_normal_protection(&mut self, on: bool) {
-        self.preferences.protect_hitnormals = on;
-        if let Some(d) = self.document.as_mut() {
+        self.shell.preferences.protect_hitnormals = on;
+        if let Some(d) = self.doc_session.document.as_mut() {
             d.composer.protect_normals = on;
         }
         self.save_preferences();
     }
     pub fn set_snap_options(&mut self, enabled: bool, beats: u32, divisions: u32, mode: dawsu_editor::tempo::SnapMode) {
-        if let Some(d) = self.document.as_mut() {
+        if let Some(d) = self.doc_session.document.as_mut() {
             let prev = d.composer.spacing;
             let mut spacing_changed = false;
             match SnapSpacing::new(beats, divisions) {
@@ -368,7 +374,7 @@ impl Application {
                     d.composer.snap_mode = mode;
                     spacing_changed = spacing != prev;
                 }
-                Err(error) => self.error = Some(refusals::snap(beats, divisions, error)),
+                Err(error) => self.shell.error = Some(refusals::snap(beats, divisions, error)),
             }
             if enabled && spacing_changed && mode != dawsu_editor::tempo::SnapMode::Objects {
                 self.on_live_sync_snap_changed(beats, divisions);
@@ -377,7 +383,7 @@ impl Application {
         }
     }
     pub fn set_insert_volume(&mut self, v: i32) {
-        if let Some(d) = self.document.as_mut() {
+        if let Some(d) = self.doc_session.document.as_mut() {
             // New hits are never drawn under 5% (see `Composer::volume_for_lanes`).
             d.composer.insert_volume = v.clamp(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR, 100);
             d.composer.inherit_moment_volume = false;
@@ -385,7 +391,7 @@ impl Application {
         }
     }
     pub fn set_insert_volume_match(&mut self, match_hit: bool) {
-        if let Some(d) = self.document.as_mut() {
+        if let Some(d) = self.doc_session.document.as_mut() {
             d.composer.inherit_moment_volume = match_hit;
             self.bump_view_revision();
         }
@@ -394,19 +400,20 @@ impl Application {
     /// that does not already have a hit on that lane, respecting `insert_volume`,
     /// snap mode, and beat divisor, recorded as a single Undo step.
     pub fn paint_hits_on_lane(&mut self, row: usize, start_ms: f64, end_ms: f64) -> usize {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return 0;
         }
-        let Some(d) = self.document.as_mut() else {
+        let Some(d) = self.doc_session.document.as_mut() else {
             return 0;
         };
-        let (target_row, placed) = if let Some(members) = self.drum_row_groups.as_ref().and_then(|g| g.members_for_row(row)).filter(|m| m.len() > 1) {
+        let (target_row, placed) = if let Some(members) = self.editor_view.drum_row_groups.as_ref().and_then(|g| g.members_for_row(row)).filter(|m| m.len() > 1)
+        {
             (members[0], crate::drum_editing::paint_hits_on_group(&mut d.composer, &d.file, members, start_ms, end_ms))
         } else {
             (row, d.composer.paint_hits_on_lane(row, start_ms, end_ms))
         };
         if placed > 0 {
-            self.active_lane = target_row;
+            self.editor_view.active_lane = target_row;
             self.refresh_recovery_edit();
             self.bump_view_revision();
         }
@@ -415,21 +422,22 @@ impl Application {
 
     /// Toggles a hit on `row` at `ms` regardless of active tool.
     pub fn toggle_step_hit(&mut self, row: usize, ms: f64) -> bool {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return false;
         }
-        let Some(d) = self.document.as_mut() else {
+        let Some(d) = self.doc_session.document.as_mut() else {
             return false;
         };
-        let (target_row, changed) = if let Some(members) = self.drum_row_groups.as_ref().and_then(|g| g.members_for_row(row)).filter(|m| m.len() > 1) {
-            (members[0], crate::drum_editing::toggle_step_hit_group(&mut d.composer, &d.file, members, ms))
-        } else {
-            (row, d.composer.toggle_step_hit(row, ms))
-        };
+        let (target_row, changed) =
+            if let Some(members) = self.editor_view.drum_row_groups.as_ref().and_then(|g| g.members_for_row(row)).filter(|m| m.len() > 1) {
+                (members[0], crate::drum_editing::toggle_step_hit_group(&mut d.composer, &d.file, members, ms))
+            } else {
+                (row, d.composer.toggle_step_hit(row, ms))
+            };
         if !changed {
             return false;
         }
-        self.active_lane = target_row;
+        self.editor_view.active_lane = target_row;
         self.record_shared_base_overrides_if_needed();
         self.sync_audio();
         self.refresh_recovery_edit();
@@ -437,15 +445,15 @@ impl Application {
         true
     }
     pub fn selection_volume_scope_str(&self) -> &'static str {
-        self.selection_volume_scope.as_str()
+        self.editor_view.selection_volume_scope.as_str()
     }
 
     pub fn set_selection_volume_scope(&mut self, scope: crate::SelectionVolumeScope) -> Result<(), String> {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current edit before changing volume scope".into());
         }
-        self.document.as_ref().ok_or("Open a difficulty first")?;
-        self.selection_volume_scope = scope;
+        self.doc_session.document.as_ref().ok_or("Open a difficulty first")?;
+        self.editor_view.selection_volume_scope = scope;
         self.bump_view_revision();
         Ok(())
     }
@@ -458,11 +466,11 @@ impl Application {
     }
 
     pub fn selection_volume(&mut self, v: i32, relative: bool) {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return;
         }
-        let scope = self.selection_volume_scope.clone();
-        let changed = self.document.as_mut().is_some_and(|d| match &scope {
+        let scope = self.editor_view.selection_volume_scope.clone();
+        let changed = self.doc_session.document.as_mut().is_some_and(|d| match &scope {
             crate::SelectionVolumeScope::SelectedHits => d.composer.volume_for_selected_hits(v, relative),
             crate::SelectionVolumeScope::AllLanes => d.composer.volume_for_lanes(v, relative, None),
             crate::SelectionVolumeScope::SelectedLanes(lanes) => d.composer.volume_for_lanes(v, relative, Some(lanes)),
@@ -475,11 +483,11 @@ impl Application {
     }
 
     pub fn set_moment_volume_at_scoped(&mut self, ms: f64, value: i32, volume_lanes: Option<&[usize]>) -> bool {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return false;
         }
-        let explicit_scope = self.selection_volume_scope.lane_scope().cloned();
-        let changed = self.document.as_mut().is_some_and(|d| {
+        let explicit_scope = self.editor_view.selection_volume_scope.lane_scope().cloned();
+        let changed = self.doc_session.document.as_mut().is_some_and(|d| {
             let scope = volume_lanes.filter(|rows| !rows.is_empty()).map(|rows| resolve_volume_lanes(&d.composer, rows)).or(explicit_scope);
             d.composer.set_moment_volume_at(ms, value, scope.as_ref())
         });
@@ -496,10 +504,10 @@ impl Application {
     }
 
     pub fn set_selection_sample_set(&mut self, set: SampleSet) -> bool {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return false;
         }
-        let changed = self.document.as_mut().is_some_and(|d| d.composer.set_selection_sample_set(set));
+        let changed = self.doc_session.document.as_mut().is_some_and(|d| d.composer.set_selection_sample_set(set));
         if changed {
             self.refresh_recovery_edit();
         }
@@ -507,10 +515,10 @@ impl Application {
     }
 
     pub fn toggle_selection_addition(&mut self, addition: Hitsound) -> bool {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return false;
         }
-        let changed = self.document.as_mut().is_some_and(|d| d.composer.toggle_selection_addition(addition));
+        let changed = self.doc_session.document.as_mut().is_some_and(|d| d.composer.toggle_selection_addition(addition));
         if changed {
             self.refresh_recovery_edit();
         }
@@ -519,7 +527,7 @@ impl Application {
 
     pub fn audition_selection(&mut self) {
         let hits: Vec<(SampleIdentity, f32)> = {
-            let Some(d) = self.document.as_ref() else {
+            let Some(d) = self.doc_session.document.as_ref() else {
                 return;
             };
             let model = d.composer.hitsounds();
@@ -537,12 +545,12 @@ impl Application {
     }
 
     pub fn auto_fix_problem(&mut self, time_ms: f64) -> bool {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return false;
         }
-        let outcome = self.document.as_mut().and_then(|d| d.composer.auto_fix_at(time_ms));
+        let outcome = self.doc_session.document.as_mut().and_then(|d| d.composer.auto_fix_at(time_ms));
         if let Some(msg) = outcome {
-            self.status = msg;
+            self.shell.status = msg;
             self.refresh_recovery_edit();
             self.bump_view_revision();
             true
@@ -551,10 +559,10 @@ impl Application {
         }
     }
     pub fn set_hs_mode(&mut self, hs: bool) {
-        if self.busy {
+        if self.jobs.busy {
             return;
         }
-        if let Some(d) = self.document.as_mut() {
+        if let Some(d) = self.doc_session.document.as_mut() {
             d.hs_mode = hs;
         }
         self.refresh_recovery_edit();
@@ -562,10 +570,10 @@ impl Application {
     }
     /// Selects the hits attached to one waveform object or one of its nodes.
     pub fn select_waveform_object(&mut self, map: &Path, object: usize, time: f64, node: bool, preview: bool) {
-        if self.busy || self.is_stroke_open() || !time.is_finite() {
+        if self.jobs.busy || self.is_stroke_open() || !time.is_finite() {
             return;
         }
-        let Some(document) = self.document.as_mut().filter(|document| document.path == map) else {
+        let Some(document) = self.doc_session.document.as_mut().filter(|document| document.path == map) else {
             return;
         };
         let Some(object_line) = document.file.hit_objects().get(object).map(|object| object.line()) else {
@@ -607,8 +615,8 @@ impl Application {
     }
 
     pub fn select_hit(&mut self, key: HitKey, add: bool) {
-        self.song_object_selection.clear();
-        if let Some(d) = self.document.as_mut() {
+        self.editor_view.song_object_selection.clear();
+        if let Some(d) = self.doc_session.document.as_mut() {
             if add {
                 d.composer.selected.add(key);
             } else {
@@ -619,53 +627,53 @@ impl Application {
     }
 
     pub fn command(&mut self, id: &str) {
-        let catalogue = self.catalogue.clone();
+        let catalogue = self.shell.catalogue.clone();
         if let RunOutcome::Failed { message, .. } = catalogue.run(self, id, EditorScope::Hitsound) {
-            self.error = Some(message);
+            self.shell.error = Some(message);
         }
         self.refresh_recovery_edit();
         self.bump_view_revision();
     }
     pub fn key(&mut self, chord: KeyChord) {
-        let catalogue = self.catalogue.clone();
-        let keymap = self.keymap.clone();
+        let catalogue = self.shell.catalogue.clone();
+        let keymap = self.shell.keymap.clone();
         if let KeyOutcome::Command { outcome: RunOutcome::Failed { message, .. }, .. } = catalogue.handle_key(self, &keymap, chord, EditorScope::Hitsound) {
-            self.error = Some(message);
+            self.shell.error = Some(message);
         }
         self.refresh_recovery_edit();
         self.bump_view_revision();
     }
     pub fn key_with_lane_view(&mut self, chord: KeyChord, path: PathBuf, rows: Vec<usize>, span: f64) {
-        self.key_lane_view = Some((path, rows, span));
+        self.editor_view.key_lane_view = Some((path, rows, span));
         self.key(chord);
-        self.key_lane_view = None;
+        self.editor_view.key_lane_view = None;
     }
 
     pub fn help(&self) -> Vec<HelpGroup> {
-        self.catalogue.help(&self.keymap)
+        self.shell.catalogue.help(&self.shell.keymap)
     }
     pub fn choose_key_preset(&mut self, preset: &str) {
-        self.preferences.key_preset = preset.into();
-        self.keymap = shortcuts::keymap(self.catalogue.definitions(), &self.preferences);
-        self.first_launch = false;
+        self.shell.preferences.key_preset = preset.into();
+        self.shell.keymap = shortcuts::keymap(self.shell.catalogue.definitions(), &self.shell.preferences);
+        self.shell.first_launch = false;
         self.save_preferences();
         self.bump_view_revision();
     }
     /// Replaces the active lane's editable hits, retaining its logical slot.
     /// In Drums view, consolidates all lanes merged into that drum row in one undoable step.
     pub fn replace_lane_sample(&mut self, expected_map: &Path, expected_lane: &SampleIdentity, source: &Path) -> Result<(), String> {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current operation before replacing a sample.".into());
         }
-        let d = self.document.as_ref().ok_or("Open a difficulty first.")?;
-        let current = d.composer.lanes.get(self.active_lane);
+        let d = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
+        let current = d.composer.lanes.get(self.editor_view.active_lane);
         if d.path != expected_map || current != Some(expected_lane) {
             return Err("The active lane changed while choosing a sample.".into());
         }
-        let member_lanes = self.lane_members(self.active_lane, self.drum_row_groups.as_ref())?;
+        let member_lanes = self.lane_members(self.editor_view.active_lane, self.editor_view.drum_row_groups.as_ref())?;
         let primary_lane = member_lanes[0].clone();
         let single = member_lanes.iter().all(|l| l == &primary_lane);
-        let d = self.document.as_ref().expect("checked above");
+        let d = self.doc_session.document.as_ref().expect("checked above");
 
         let root = d.path.parent().ok_or("Missing mapset folder")?;
         let source = source.canonicalize().map_err(|e| format!("Opening {}: {e}", source.display()))?;
@@ -713,9 +721,10 @@ impl Application {
             self.stage_backing(&primary_lane, crate::lane_edit::StagedSample { ext, bytes, clip })?
         };
         self.swap_member_lanes(&member_lanes, &replacement);
-        let composer = &self.document.as_ref().expect("open document").composer;
-        self.active_lane = composer.lanes.iter().position(|lane| lane == &replacement).expect("the backing lane is registered before replacing hits");
-        self.status = format!("Assigned {}", source.file_name().unwrap_or_default().to_string_lossy());
+        let composer = &self.doc_session.document.as_ref().expect("open document").composer;
+        self.editor_view.active_lane =
+            composer.lanes.iter().position(|lane| lane == &replacement).expect("the backing lane is registered before replacing hits");
+        self.shell.status = format!("Assigned {}", source.file_name().unwrap_or_default().to_string_lossy());
         self.sync_audio();
         self.bump_view_revision();
         Ok(())
@@ -740,7 +749,7 @@ impl Application {
     /// The lane at `lane_row` and the lanes merged into its drum row in `groups`; the first is
     /// the primary. Refuses slider body lanes.
     fn lane_members(&self, lane_row: usize, groups: Option<&crate::drum_view::DrumRowGroups>) -> Result<Vec<SampleIdentity>, String> {
-        let d = self.document.as_ref().ok_or("Open a difficulty first.")?;
+        let d = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
         let lane = d.composer.lanes.get(lane_row).ok_or("That lane does not exist.")?;
         let member_lanes: Vec<SampleIdentity> = groups
             .and_then(|g| g.members_for_row(lane_row))
@@ -758,7 +767,7 @@ impl Application {
     fn swap_member_lanes(&mut self, member_lanes: &[SampleIdentity], replacement: &SampleIdentity) {
         let primary_lane = member_lanes[0].clone();
         let secondaries: Vec<SampleIdentity> = member_lanes.iter().filter(|l| *l != &primary_lane).cloned().collect();
-        let composer = &mut self.document.as_mut().expect("open document").composer;
+        let composer = &mut self.doc_session.document.as_mut().expect("open document").composer;
         let replaced_set: BTreeSet<SampleIdentity> = member_lanes.iter().cloned().collect();
         let mut seen_selected = BTreeSet::new();
         let selected = composer
@@ -797,21 +806,21 @@ impl Application {
     }
 
     pub fn add_numbered_layer(&mut self) -> Result<(), String> {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current operation before adding a sample layer.".into());
         }
-        let document = self.document.as_ref().ok_or("Open a difficulty first.")?;
-        let family = document.composer.lanes.get(self.active_lane).ok_or("Choose a sample family.")?;
-        let (name, bytes, clip) = layers::create(document, &self.preferences.default_samples, family)?;
+        let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
+        let family = document.composer.lanes.get(self.editor_view.active_lane).ok_or("Choose a sample family.")?;
+        let (name, bytes, clip) = layers::create(document, &self.shell.preferences.default_samples, family)?;
         let lane = dawsu_hitsounding::rules::read_sample_file_name(&name).expect("numbered layer names are constructed from sample identities");
-        self.document.as_mut().expect("open document").pending.add(&name, &bytes)?;
+        self.doc_session.document.as_mut().expect("open document").pending.add(&name, &bytes)?;
         self.register_samples(vec![(name.clone(), clip)], false);
-        if let Some(document) = &self.document
+        if let Some(document) = &self.doc_session.document
             && let Some(row) = document.composer.lanes.iter().position(|identity| *identity == lane)
         {
-            self.active_lane = row;
+            self.editor_view.active_lane = row;
         }
-        self.status = format!("Added {name} with the default family sound.");
+        self.shell.status = format!("Added {name} with the default family sound.");
         self.bump_view_revision();
         Ok(())
     }

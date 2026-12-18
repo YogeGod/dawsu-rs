@@ -54,8 +54,8 @@ impl Application {
     pub fn select_lane(&mut self, members: &[SampleIdentity], click: LaneClick, shown: &[SampleIdentity]) {
         let slots: Vec<SampleIdentity> = members.iter().filter_map(|lane| self.slot_of(lane)).collect();
         let Some(first) = members.first() else { return };
-        let anchor_lane = self.lane_selection.anchor.as_ref().and_then(|slot| self.shown_lane(slot));
-        let mut selection = std::mem::take(&mut self.lane_selection);
+        let anchor_lane = self.editor_view.lane_selection.anchor.as_ref().and_then(|slot| self.shown_lane(slot));
+        let mut selection = std::mem::take(&mut self.editor_view.lane_selection);
         match (click, anchor_lane) {
             (LaneClick::Range, Some(anchor)) => {
                 let at = |lane: &SampleIdentity| shown.iter().position(|l| l == lane);
@@ -66,7 +66,7 @@ impl Application {
             }
             (LaneClick::Toggle, _) if slots.iter().all(|slot| selection.slots.contains(slot)) => {
                 selection.slots.retain(|slot| !slots.contains(slot));
-                self.lane_selection = selection;
+                self.editor_view.lane_selection = selection;
                 self.bump_view_revision();
                 return;
             }
@@ -80,7 +80,7 @@ impl Application {
                 selection.anchor = slots.first().cloned();
             }
         }
-        self.lane_selection = selection;
+        self.editor_view.lane_selection = selection;
         self.activate_lane(first);
         self.bump_view_revision();
     }
@@ -88,13 +88,13 @@ impl Application {
     /// The selected lanes shown now, in lane order. Hidden (removed) lanes are left out.
     pub fn selected_lanes(&self) -> Vec<SampleIdentity> {
         let Some(document) = self.document() else { return Vec::new() };
-        let shown: Vec<SampleIdentity> = self.lane_selection.slots.iter().filter_map(|slot| self.shown_lane(slot)).collect();
+        let shown: Vec<SampleIdentity> = self.editor_view.lane_selection.slots.iter().filter_map(|slot| self.shown_lane(slot)).collect();
         document.composer.lanes.iter().filter(|lane| shown.contains(lane)).cloned().collect()
     }
 
     /// Whether `lane` (as shown) is one of the selected lanes.
     pub fn is_lane_selected(&self, lane: &SampleIdentity) -> bool {
-        self.slot_of(lane).is_some_and(|slot| self.lane_selection.slots.contains(&slot) && self.shown_lane(&slot).as_ref() == Some(lane))
+        self.slot_of(lane).is_some_and(|slot| self.editor_view.lane_selection.slots.contains(&slot) && self.shown_lane(&slot).as_ref() == Some(lane))
     }
 
     /// The selected lanes' slots, as the "Selected lanes" volume scope takes them
@@ -105,21 +105,21 @@ impl Application {
 
     /// Drops lanes that no longer exist after an in-place reload and syncs `SelectionVolumeScope`.
     pub(crate) fn reconcile_selection_after_reload(&mut self) {
-        let mut selection = std::mem::take(&mut self.lane_selection);
+        let mut selection = std::mem::take(&mut self.editor_view.lane_selection);
         selection.slots.retain(|slot| self.shown_lane(slot).is_some());
         if selection.anchor.as_ref().is_some_and(|slot| self.shown_lane(slot).is_none()) {
             selection.anchor = selection.slots.first().cloned();
         }
-        self.lane_selection = selection;
-        if matches!(self.selection_volume_scope, crate::SelectionVolumeScope::SelectedLanes(_)) {
+        self.editor_view.lane_selection = selection;
+        if matches!(self.editor_view.selection_volume_scope, crate::SelectionVolumeScope::SelectedLanes(_)) {
             let surviving = self.selected_lane_slots();
-            self.selection_volume_scope =
+            self.editor_view.selection_volume_scope =
                 if surviving.is_empty() { crate::SelectionVolumeScope::SelectedHits } else { crate::SelectionVolumeScope::SelectedLanes(surviving) };
         }
     }
 
     /// Forgets the lane selection (another map opened, or the map closed).
     pub(crate) fn clear_lane_selection(&mut self) {
-        self.lane_selection = LaneSelection::default();
+        self.editor_view.lane_selection = LaneSelection::default();
     }
 }

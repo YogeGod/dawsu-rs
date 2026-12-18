@@ -2,16 +2,16 @@ use crate::drum_vst;
 
 impl Application {
     pub fn set_vst3_always_on_top(&mut self, enabled: bool) {
-        self.preferences.vst3_always_on_top = enabled;
-        self.vst3.set_always_on_top(enabled);
+        self.shell.preferences.vst3_always_on_top = enabled;
+        self.plugins.vst3.set_always_on_top(enabled);
         self.save_preferences();
         self.bump_view_revision();
     }
     pub fn set_main_window_hwnd(&mut self, hwnd: u64) {
-        self.vst3.set_owner_hwnd(hwnd);
+        self.plugins.vst3.set_owner_hwnd(hwnd);
     }
     pub fn on_window_focus_changed(&mut self, focused: bool) {
-        self.vst3.on_app_focus_changed(focused);
+        self.plugins.vst3.on_app_focus_changed(focused);
         if focused {
             self.remember_vst3_instruments_on_focus();
         }
@@ -47,27 +47,27 @@ fn clean_vst_drum_hit_name(raw: &str) -> String {
 
 impl Application {
     pub fn drum_vst_attached_id(&self) -> Option<&str> {
-        self.drum_vst.as_ref().map(|v| v.instance_id.as_str())
+        self.plugins.drum_vst.as_ref().map(|v| v.instance_id.as_str())
     }
 
     pub fn cached_drum_vst_note_names(&self) -> &[(u8, String)] {
-        self.drum_vst.as_ref().map_or(&[], drum_vst::DrumVstLiveHandle::cached_note_names)
+        self.plugins.drum_vst.as_ref().map_or(&[], drum_vst::DrumVstLiveHandle::cached_note_names)
     }
 
     pub fn cached_drum_vst_state_b64(&self) -> Option<&str> {
-        self.drum_vst_state_b64.as_deref()
+        self.plugins.drum_vst_state_b64.as_deref()
     }
 
     pub fn drum_vst_plugin_name(&self) -> Option<&str> {
-        self.drum_vst.as_ref().map(|v| v.plugin_name.as_str())
+        self.plugins.drum_vst.as_ref().map(|v| v.plugin_name.as_str())
     }
 
     pub fn saved_drum_map(&self) -> (Option<&str>, Option<bool>) {
-        self.document.as_ref().map_or((None, None), |d| (d.drum_map_json.as_deref(), d.drum_view_enabled))
+        self.doc_session.document.as_ref().map_or((None, None), |d| (d.drum_map_json.as_deref(), d.drum_view_enabled))
     }
 
     pub fn set_saved_drum_map(&mut self, map_json: Option<String>, enabled: Option<bool>) {
-        let Some(doc) = &mut self.document else {
+        let Some(doc) = &mut self.doc_session.document else {
             return;
         };
         if doc.drum_map_json == map_json && doc.drum_view_enabled == enabled {
@@ -81,7 +81,7 @@ impl Application {
     /// Re-registers any `vst-drum-*` virtual lanes referenced by an already-saved `DrumMap` so
     /// reopening a saved unbounced `Vst3Kit` diff restores editable rows immediately.
     pub fn ensure_virtual_lanes_for_existing_rows(&mut self, kit: &dawsu_hitsounding::drums::DrumMap) {
-        let Some(doc) = &mut self.document else {
+        let Some(doc) = &mut self.doc_session.document else {
             return;
         };
         let mut added = false;
@@ -116,13 +116,13 @@ impl Application {
         }
     }
     pub(crate) fn clear_live_drum_vst(&mut self) {
-        if let Some(a) = &self.audio {
+        if let Some(a) = &self.playback.audio {
             a.clear_live_source();
         }
-        if let Some(vst) = self.drum_vst.take() {
-            let _ = self.vst3.unload_plugin(&vst.instance_id);
+        if let Some(vst) = self.plugins.drum_vst.take() {
+            let _ = self.plugins.vst3.unload_plugin(&vst.instance_id);
         }
-        self.drum_vst_state_b64 = None;
+        self.plugins.drum_vst_state_b64 = None;
         self.bump_view_revision();
     }
 
@@ -135,7 +135,7 @@ impl Application {
         state_b64: Option<String>,
         note_names: Vec<(u8, String)>,
     ) -> Result<(), Vst3Error> {
-        let shm = self.vst3.take_shm(&summary.id)?.ok_or_else(|| Vst3Error::Bounce("VST3 shared-memory audio channel unavailable".to_string()))?;
+        let shm = self.plugins.vst3.take_shm(&summary.id)?.ok_or_else(|| Vst3Error::Bounce("VST3 shared-memory audio channel unavailable".to_string()))?;
         // Detach any outgoing instrument only after the replacement loads so a failure
         // leaves both the live setup and the saved per-map session intact.
         self.clear_live_drum_vst();
@@ -149,7 +149,7 @@ impl Application {
         );
         handle.set_cached_note_names(note_names);
         // Seed skin lane defaults immediately until drum_view supplies explicit drum-map rows.
-        if let Some(d) = &self.document {
+        if let Some(d) = &self.doc_session.document {
             let mut notes = HashMap::new();
             for lane in &d.composer.lanes {
                 if let Some(note) = drum_vst::default_skin_midi_note(lane) {
@@ -158,32 +158,32 @@ impl Application {
             }
             handle.set_routed_notes(notes);
         }
-        if let Some(a) = &self.audio {
+        if let Some(a) = &self.playback.audio {
             a.set_live_source(Some(Box::new(source)));
         }
-        self.drum_vst = Some(handle);
-        self.drum_vst_state_b64 = state_b64;
+        self.plugins.drum_vst = Some(handle);
+        self.plugins.drum_vst_state_b64 = state_b64;
         self.bump_view_revision();
         Ok(())
     }
 
     pub(crate) fn clear_drum_vst_loading_status(&mut self) {
-        if self.status.contains(" (Loading drum kit…)") {
-            self.status = self.status.replace(" (Loading drum kit…)", "");
-        } else if self.status == "Loading drum kit…" {
-            self.status = "Difficulty loaded".into();
+        if self.shell.status.contains(" (Loading drum kit…)") {
+            self.shell.status = self.shell.status.replace(" (Loading drum kit…)", "");
+        } else if self.shell.status == "Loading drum kit…" {
+            self.shell.status = "Difficulty loaded".into();
         }
         self.bump_view_revision();
     }
 
     pub(crate) fn set_drum_vst_unavailable_status(&mut self, err: &str) {
         let note = format!("Drum VST3 unavailable: {err}");
-        if self.status.contains(" (Loading drum kit…)") {
-            self.status = self.status.replace(" (Loading drum kit…)", &format!(" ({note})"));
-        } else if self.status == "Loading drum kit…" || self.status == "Difficulty loaded" {
-            self.status = format!("Difficulty loaded ({note})");
+        if self.shell.status.contains(" (Loading drum kit…)") {
+            self.shell.status = self.shell.status.replace(" (Loading drum kit…)", &format!(" ({note})"));
+        } else if self.shell.status == "Loading drum kit…" || self.shell.status == "Difficulty loaded" {
+            self.shell.status = format!("Difficulty loaded ({note})");
         } else {
-            self.status = note;
+            self.shell.status = note;
         }
         self.bump_view_revision();
     }
@@ -195,27 +195,27 @@ impl Application {
     pub fn spawn_load_drum_vst(&mut self, plugin_path: PathBuf, plugin_uid: Option<String>) -> u64 {
         let saved = project::DrumVstSession { plugin_path: plugin_path.to_string_lossy().into_owned(), plugin_uid, enabled: true, state_b64: None };
         self.spawn_drum_vst_load_inner(saved, true);
-        self.drum_vst_generation
+        self.plugins.drum_vst_generation
     }
 
     fn spawn_drum_vst_load_inner(&mut self, saved: project::DrumVstSession, write_session_on_attach: bool) {
-        self.drum_vst_cancel.store(true, Ordering::Relaxed);
-        self.drum_vst_generation = self.drum_vst_generation.wrapping_add(1);
+        self.plugins.drum_vst_cancel.store(true, Ordering::Relaxed);
+        self.plugins.drum_vst_generation = self.plugins.drum_vst_generation.wrapping_add(1);
         let cancel = Arc::new(AtomicBool::new(false));
-        self.drum_vst_cancel = cancel.clone();
+        self.plugins.drum_vst_cancel = cancel.clone();
         let (send, receive) = mpsc::channel();
-        self.drum_vst_job = Some(receive);
-        self.drum_vst_loading = true;
-        self.async_jobs.drum_vst_load_result = None;
-        self.async_jobs.drum_vst_write_session_on_attach = write_session_on_attach;
+        self.plugins.drum_vst_job = Some(receive);
+        self.plugins.drum_vst_loading = true;
+        self.jobs.async_jobs.drum_vst_load_result = None;
+        self.jobs.async_jobs.drum_vst_write_session_on_attach = write_session_on_attach;
         self.bump_view_revision();
-        let generation = self.drum_vst_generation;
-        let host_exe = self.vst3.host_executable();
-        let shm_name = self.vst3.next_shm_name();
+        let generation = self.plugins.drum_vst_generation;
+        let host_exe = self.plugins.vst3.host_executable();
+        let shm_name = self.plugins.vst3.next_shm_name();
         let pid = std::process::id();
-        let drum_rejected = self.async_jobs.keysound_vst3_restore.drum_rejected_slot();
+        let drum_rejected = self.jobs.async_jobs.keysound_vst3_restore.drum_rejected_slot();
         #[cfg(test)]
-        let hold = self.drum_vst_restore_hold.clone();
+        let hold = self.plugins.drum_vst_restore_hold.clone();
         let live_sr = self.live_sample_rate();
         std::thread::spawn(move || {
             #[cfg(test)]
@@ -273,60 +273,60 @@ impl Application {
         let JobResult::DrumVstReady { generation, saved, note_names, result } = result else {
             return;
         };
-        if generation != self.drum_vst_generation || self.document.is_none() {
+        if generation != self.plugins.drum_vst_generation || self.doc_session.document.is_none() {
             if let Ok(mut session) = result {
                 let _ = session.quit();
             }
-            if generation == self.drum_vst_generation {
-                self.drum_vst_loading = false;
-                self.async_jobs.drum_vst_load_result = Some(Err("Difficulty closed before Drum VST3 finished loading.".into()));
+            if generation == self.plugins.drum_vst_generation {
+                self.plugins.drum_vst_loading = false;
+                self.jobs.async_jobs.drum_vst_load_result = Some(Err("Difficulty closed before Drum VST3 finished loading.".into()));
                 self.bump_view_revision();
             }
             return;
         }
-        self.drum_vst_loading = false;
+        self.plugins.drum_vst_loading = false;
         self.bump_view_revision();
         // An explicit load (`spawn_load_drum_vst`) writes the session once attached and, like
         // `load_drum_vst`, leaves the saved session alone when it fails; a restore keeps it.
-        let explicit = std::mem::take(&mut self.async_jobs.drum_vst_write_session_on_attach);
+        let explicit = std::mem::take(&mut self.jobs.async_jobs.drum_vst_write_session_on_attach);
         match result {
             Ok(session) => {
                 let plugin_path = PathBuf::from(&saved.plugin_path);
-                let summary = self.vst3.insert_loaded_session(&plugin_path, saved.plugin_uid.clone(), PluginRole::Instrument, session);
+                let summary = self.plugins.vst3.insert_loaded_session(&plugin_path, saved.plugin_uid.clone(), PluginRole::Instrument, session);
                 self.adopt_drum_rejected_default(generation, &summary.id);
                 let state_b64 = saved
                     .state_b64
                     .clone()
                     .filter(|s| !s.is_empty())
-                    .or_else(|| vst3::plugin_warnings::state_or_warn(self.vst3.get_plugin_state(&summary.id), &plugin_path));
+                    .or_else(|| vst3::plugin_warnings::state_or_warn(self.plugins.vst3.get_plugin_state(&summary.id), &plugin_path));
                 match self.attach_drum_vst_instance(&summary, &plugin_path, saved.plugin_uid.clone(), saved.enabled, state_b64, note_names) {
                     Ok(()) => {
-                        self.drum_vst_saved = None;
+                        self.plugins.drum_vst_saved = None;
                         self.sync_audio();
                         self.clear_drum_vst_loading_status();
                         self.apply_plugin_warnings();
                         if explicit {
                             let _ = self.write_session(None, None, None, None);
                         }
-                        self.async_jobs.drum_vst_load_result = Some(Ok(()));
+                        self.jobs.async_jobs.drum_vst_load_result = Some(Ok(()));
                     }
                     Err(err) => {
-                        let _ = self.vst3.unload_plugin(&summary.id);
+                        let _ = self.plugins.vst3.unload_plugin(&summary.id);
                         if !explicit {
-                            self.drum_vst_saved = Some(saved);
+                            self.plugins.drum_vst_saved = Some(saved);
                         }
                         let msg = err.to_string();
                         self.set_drum_vst_unavailable_status(&msg);
-                        self.async_jobs.drum_vst_load_result = Some(Err(msg));
+                        self.jobs.async_jobs.drum_vst_load_result = Some(Err(msg));
                     }
                 }
             }
             Err(err) => {
                 if !explicit {
-                    self.drum_vst_saved = Some(saved);
+                    self.plugins.drum_vst_saved = Some(saved);
                 }
                 self.set_drum_vst_unavailable_status(&err);
-                self.async_jobs.drum_vst_load_result = Some(Err(err));
+                self.jobs.async_jobs.drum_vst_load_result = Some(Err(err));
             }
         }
     }
@@ -334,19 +334,19 @@ impl Application {
     /// Loads a VST3 drum instrument into an isolated sidecar and attaches it to live audio playback.
     pub fn load_drum_vst(&mut self, plugin_path: PathBuf, plugin_uid: Option<String>) -> Result<LoadedPluginSummary, Vst3Error> {
         let sr = self.live_sample_rate();
-        let summary = self.vst3.load_instrument_at_rate(plugin_path.clone(), plugin_uid.clone(), sr)?;
-        let state_b64 = vst3::plugin_warnings::state_or_warn(self.vst3.get_plugin_state(&summary.id), &plugin_path);
-        let note_names = self.vst3.note_names(&summary.id).unwrap_or_default();
+        let summary = self.plugins.vst3.load_instrument_at_rate(plugin_path.clone(), plugin_uid.clone(), sr)?;
+        let state_b64 = vst3::plugin_warnings::state_or_warn(self.plugins.vst3.get_plugin_state(&summary.id), &plugin_path);
+        let note_names = self.plugins.vst3.note_names(&summary.id).unwrap_or_default();
         if let Err(err) = self.attach_drum_vst_instance(&summary, &plugin_path, plugin_uid, true, state_b64, note_names) {
-            let _ = self.vst3.unload_plugin(&summary.id);
+            let _ = self.plugins.vst3.unload_plugin(&summary.id);
             return Err(err);
         }
-        self.drum_vst_cancel.store(true, Ordering::Relaxed);
-        self.drum_vst_job = None;
-        self.drum_vst_loading = false;
-        self.drum_vst_generation = self.drum_vst_generation.wrapping_add(1);
-        self.async_jobs.drum_vst_load_result = None;
-        self.drum_vst_saved = None;
+        self.plugins.drum_vst_cancel.store(true, Ordering::Relaxed);
+        self.plugins.drum_vst_job = None;
+        self.plugins.drum_vst_loading = false;
+        self.plugins.drum_vst_generation = self.plugins.drum_vst_generation.wrapping_add(1);
+        self.jobs.async_jobs.drum_vst_load_result = None;
+        self.plugins.drum_vst_saved = None;
         self.sync_audio();
         let _ = self.write_session(None, None, None, None);
         self.apply_plugin_warnings();
@@ -355,7 +355,7 @@ impl Application {
     }
     /// Instant ON/OFF toggle for live VST3 drum routing (keeps plugin loaded in memory).
     pub fn set_drum_vst_enabled(&mut self, enabled: bool) {
-        if let Some(vst) = &self.drum_vst {
+        if let Some(vst) = &self.plugins.drum_vst {
             vst.set_enabled(enabled);
         }
         self.sync_audio();
@@ -364,36 +364,36 @@ impl Application {
     }
 
     pub fn drum_vst_search_dirs(&self) -> &[PathBuf] {
-        self.vst3.search_dirs()
+        self.plugins.vst3.search_dirs()
     }
 
     pub fn set_drum_vst_search_dirs(&mut self, dirs: Vec<PathBuf>) {
-        self.vst3.set_search_dirs(dirs);
+        self.plugins.vst3.set_search_dirs(dirs);
         self.bump_view_revision();
     }
 
     pub fn drum_vst_note_names(&mut self) -> Result<Vec<(u8, String)>, String> {
-        let id = self.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or("Load a Drum VST3 instrument first.")?;
-        self.vst3.note_names(&id).map_err(|e| e.to_string())
+        let id = self.plugins.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or("Load a Drum VST3 instrument first.")?;
+        self.plugins.vst3.note_names(&id).map_err(|e| e.to_string())
     }
 
     pub fn drum_vst_state_b64(&mut self) -> Result<String, String> {
-        let id = self.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or("Load a Drum VST3 instrument first.")?;
-        let b64 = self.vst3.get_plugin_state(&id).map_err(|e| e.to_string())?;
-        self.drum_vst_state_b64 = Some(b64.clone());
+        let id = self.plugins.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or("Load a Drum VST3 instrument first.")?;
+        let b64 = self.plugins.vst3.get_plugin_state(&id).map_err(|e| e.to_string())?;
+        self.plugins.drum_vst_state_b64 = Some(b64.clone());
         Ok(b64)
     }
 
     pub fn open_drum_vst_editor(&mut self) -> Result<(), String> {
-        let id = self.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or("Load a Drum VST3 instrument first.")?;
-        self.vst3.open_editor(&id).map_err(|e| e.to_string())?;
+        let id = self.plugins.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or("Load a Drum VST3 instrument first.")?;
+        self.plugins.vst3.open_editor(&id).map_err(|e| e.to_string())?;
         self.bump_view_revision();
         Ok(())
     }
 
     pub fn close_drum_vst_editor(&mut self) -> Result<(), String> {
-        let id = self.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or("Load a Drum VST3 instrument first.")?;
-        self.vst3.close_editor(&id).map_err(|e| e.to_string())?;
+        let id = self.plugins.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or("Load a Drum VST3 instrument first.")?;
+        self.plugins.vst3.close_editor(&id).map_err(|e| e.to_string())?;
         let _ = self.save_drum_vst_session_state();
         self.bump_view_revision();
         Ok(())
@@ -401,8 +401,8 @@ impl Application {
 
     /// Updates the lane -> MIDI note routing map (from `DrumView` + skin defaults).
     pub fn set_drum_vst_routing(&mut self, notes: HashMap<SampleIdentity, u8>) {
-        let changed = self.drum_vst.as_ref().is_some_and(|vst| vst.routed_notes() != &notes);
-        if let Some(vst) = &mut self.drum_vst {
+        let changed = self.plugins.drum_vst.as_ref().is_some_and(|vst| vst.routed_notes() != &notes);
+        if let Some(vst) = &mut self.plugins.drum_vst {
             vst.set_routed_notes(notes);
         }
         if changed {
@@ -413,7 +413,7 @@ impl Application {
 
     /// Updates lock-free MIDI choke groups (e.g. Hi-Hat Closed/Pedal/Open) on the live drum VST3.
     pub fn set_drum_vst_choke_groups(&self, groups: HashMap<u8, u8>) {
-        if let Some(vst) = &self.drum_vst {
+        if let Some(vst) = &self.plugins.drum_vst {
             vst.set_choke_groups(groups);
         }
     }
@@ -421,16 +421,17 @@ impl Application {
     /// Toggles per-lane VST3 routing on/off; bypassed lanes fall back to sample playback.
     /// In Drums view, applies the toggle uniformly across all merged identical-audio members.
     pub fn toggle_drum_vst_lane(&mut self, row: usize) -> Result<bool, String> {
-        let doc = self.document.as_ref().ok_or("Open a difficulty first.")?;
+        let doc = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
         let primary = doc.composer.lanes.get(row).cloned().ok_or("That lane does not exist.")?;
         let members: Vec<SampleIdentity> = self
+            .editor_view
             .drum_row_groups
             .as_ref()
             .and_then(|g| g.members_for_row(row))
             .map(|rows| rows.iter().filter_map(|&r| doc.composer.lanes.get(r).cloned()).collect::<Vec<_>>())
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| vec![primary.clone()]);
-        let vst = self.drum_vst.as_mut().ok_or("Load a Drum VST3 instrument first.")?;
+        let vst = self.plugins.drum_vst.as_mut().ok_or("Load a Drum VST3 instrument first.")?;
         let routed = if members.len() > 1 {
             let target_muted = !vst.is_lane_vst_muted(&primary);
             for m in &members {
@@ -447,12 +448,12 @@ impl Application {
 
     /// Detaches and unloads the active live VST3 drum instrument and clears it from the saved session.
     pub fn unload_drum_vst(&mut self) {
-        self.drum_vst_cancel.store(true, Ordering::Relaxed);
-        self.drum_vst_job = None;
-        self.drum_vst_loading = false;
-        self.drum_vst_generation = self.drum_vst_generation.wrapping_add(1);
-        self.async_jobs.drum_vst_load_result = None;
-        self.drum_vst_saved = None;
+        self.plugins.drum_vst_cancel.store(true, Ordering::Relaxed);
+        self.plugins.drum_vst_job = None;
+        self.plugins.drum_vst_loading = false;
+        self.plugins.drum_vst_generation = self.plugins.drum_vst_generation.wrapping_add(1);
+        self.jobs.async_jobs.drum_vst_load_result = None;
+        self.plugins.drum_vst_saved = None;
         self.clear_live_drum_vst();
         self.sync_audio();
         let _ = self.write_session(None, None, None, Some(None));
@@ -461,18 +462,18 @@ impl Application {
 
     /// Refreshes the cached VST3 component state chunk and saves it into the map's session.
     pub fn save_drum_vst_session_state(&mut self) -> Result<String, Vst3Error> {
-        let id = self.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or_else(|| Vst3Error::PluginNotFound("No Drum VST3 loaded".into()))?;
-        let b64 = self.vst3.get_plugin_state(&id)?;
-        self.drum_vst_state_b64 = Some(b64.clone());
+        let id = self.plugins.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or_else(|| Vst3Error::PluginNotFound("No Drum VST3 loaded".into()))?;
+        let b64 = self.plugins.vst3.get_plugin_state(&id)?;
+        self.plugins.drum_vst_state_b64 = Some(b64.clone());
         let _ = self.write_session(None, None, None, None);
         Ok(b64)
     }
 
     /// Restores a base64 state chunk into the active Drum VST3 and saves it into the map's session.
     pub fn restore_drum_vst_state_b64(&mut self, state_b64: &str) -> Result<(), Vst3Error> {
-        let id = self.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or_else(|| Vst3Error::PluginNotFound("No Drum VST3 loaded".into()))?;
-        self.vst3.set_plugin_state(&id, state_b64)?;
-        self.drum_vst_state_b64 = Some(state_b64.to_string());
+        let id = self.plugins.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or_else(|| Vst3Error::PluginNotFound("No Drum VST3 loaded".into()))?;
+        self.plugins.vst3.set_plugin_state(&id, state_b64)?;
+        self.plugins.drum_vst_state_b64 = Some(state_b64.to_string());
         let _ = self.write_session(None, None, None, None);
         Ok(())
     }
@@ -490,8 +491,8 @@ impl Application {
 
     /// Files on an osu! hitsound lane are named after it (`bounce_plan::plan_osu_named_drum_export`).
     pub(crate) fn plan_drum_vst_render_named(&self, mode: VelocityExportMode) -> Result<DrumVstNamedPlan, String> {
-        let d = self.document.as_ref().ok_or("Open a difficulty first.")?;
-        let vst = self.drum_vst.as_ref().ok_or("Load a Drum VST3 instrument first.")?;
+        let d = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
+        let vst = self.plugins.drum_vst.as_ref().ok_or("Load a Drum VST3 instrument first.")?;
         let routed = vst.routed_notes();
         let mut hits = Vec::new();
         let mut sources = Vec::new();
@@ -532,8 +533,8 @@ impl Application {
         normalize: bool,
         auto_trim: bool,
     ) -> Result<(Vst3DrumExportPlan, Vec<BounceOutput>), String> {
-        self.bounce_cancel.reset();
-        let cancel = self.bounce_cancel.clone();
+        self.keysound.bounce_cancel.reset();
+        let cancel = self.keysound.bounce_cancel.clone();
         self.render_drum_vst_to_wavs_formatted(mode, format, normalize, move |vst3, instance_id, plan, staging_dir| {
             vst3.execute_vst3_drum_export_with_options(instance_id, plan, staging_dir, 44_100, auto_trim, Some(&cancel)).map_err(|e| e.to_string())
         })
@@ -549,8 +550,8 @@ impl Application {
         normalize: bool,
         auto_trim: bool,
     ) -> Result<serde_json::Value, String> {
-        self.bounce_cancel.reset();
-        let cancel = self.bounce_cancel.clone();
+        self.keysound.bounce_cancel.reset();
+        let cancel = self.keysound.bounce_cancel.clone();
         self.preview_drum_vst_render_with(mode, format, normalize, move |vst3, instance_id, plan, staging_dir| {
             vst3.execute_vst3_drum_export_with_options(instance_id, plan, staging_dir, 44_100, auto_trim, Some(&cancel)).map_err(|e| e.to_string())
         })
@@ -567,7 +568,7 @@ impl Application {
         F: FnOnce(&mut Vst3Manager, &str, &Vst3DrumExportPlan, &Path) -> Result<Vec<BounceOutput>, String>,
     {
         let (plan, _) = self.plan_drum_vst_render_with_sources(mode)?;
-        let mapset_root = self.document.as_ref().and_then(|d| d.path.parent().map(Path::to_path_buf)).ok_or("Map folder unavailable.")?;
+        let mapset_root = self.doc_session.document.as_ref().and_then(|d| d.path.parent().map(Path::to_path_buf)).ok_or("Map folder unavailable.")?;
         let base_bytes = crate::osz_budget::mapset_osz_uncompressed_bytes(&mapset_root);
         if plan.jobs.is_empty() {
             return Ok(serde_json::json!({
@@ -576,12 +577,12 @@ impl Application {
                 "samples": [],
             }));
         }
-        let instance_id = self.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or("Load a Drum VST3 instrument first.")?;
-        let preview_dir = self.data_root.join("renders").join(format!("preview-{}", std::process::id()));
-        let mut outputs = render_export(&mut self.vst3, &instance_id, &plan, &preview_dir)?;
+        let instance_id = self.plugins.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or("Load a Drum VST3 instrument first.")?;
+        let preview_dir = self.shell.data_root.join("renders").join(format!("preview-{}", std::process::id()));
+        let mut outputs = render_export(&mut self.plugins.vst3, &instance_id, &plan, &preview_dir)?;
         self.apply_plugin_warnings();
         let mut plan_out = plan;
-        let samples = decode_and_process_drum_outputs(&mut outputs, &mut plan_out, format, normalize, Some(&preview_dir), Some(&self.bounce_cancel))?;
+        let samples = decode_and_process_drum_outputs(&mut outputs, &mut plan_out, format, normalize, Some(&preview_dir), Some(&self.keysound.bounce_cancel))?;
         Ok(build_drum_vst_preview_json(&plan_out, base_bytes, &samples))
     }
 
@@ -741,7 +742,7 @@ impl Application {
         let mut added_names: Vec<String> = Vec::with_capacity(staged_samples.len());
         let mut additions = Vec::with_capacity(staged_samples.len());
         {
-            let d = self.document.as_mut().ok_or("Open a difficulty first.")?;
+            let d = self.doc_session.document.as_mut().ok_or("Open a difficulty first.")?;
             for sample in staged_samples {
                 if let Err(err) = d.pending.add(&sample.name, &sample.bytes) {
                     for added in &added_names {
@@ -756,7 +757,7 @@ impl Application {
         self.register_samples(additions, false);
 
         {
-            let doc = self.document.as_mut().expect("open document");
+            let doc = self.doc_session.document.as_mut().expect("open document");
             let composer = &mut doc.composer;
             let mut selected = composer.selected.items().iter().cloned().collect::<Vec<_>>();
             composer.history.begin("Render VST3 drums");
@@ -797,7 +798,7 @@ impl Application {
         }
 
         self.sync_audio();
-        self.status = format!(
+        self.shell.status = format!(
             "Staged {} VST3 drum WAV {} and switched {} mapped {} onto lanes (written to mapset on Save).",
             outputs.len(),
             if outputs.len() == 1 { "file" } else { "files" },
@@ -806,7 +807,7 @@ impl Application {
         );
         let layers = bounce_plan::drum_bounce_layer_summary(&plan);
         if !layers.is_empty() {
-            self.status.push_str(&format!(" Files: {layers}."));
+            self.shell.status.push_str(&format!(" Files: {layers}."));
         }
         self.bump_view_revision();
         Ok((plan, outputs))
@@ -822,17 +823,17 @@ impl Application {
     where
         F: FnOnce(&mut Vst3Manager, &str, &Vst3DrumExportPlan, &Path) -> Result<Vec<BounceOutput>, String>,
     {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current operation before rendering drums.".into());
         }
         let (mut plan, hit_sources) = self.plan_drum_vst_render_with_sources(mode)?;
         if plan.jobs.is_empty() {
             return Err("No hits found on mapped VST3 drum lanes.".into());
         }
-        let instance_id = self.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or("Load a Drum VST3 instrument first.")?;
-        let mapset_root = self.document.as_ref().and_then(|d| d.path.parent().map(Path::to_path_buf)).ok_or("Map folder unavailable.")?;
-        let staging_dir = self.data_root.join("renders").join(pending::mapset_key(&mapset_root));
-        let mut outputs = render_export(&mut self.vst3, &instance_id, &plan, &staging_dir)?;
+        let instance_id = self.plugins.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or("Load a Drum VST3 instrument first.")?;
+        let mapset_root = self.doc_session.document.as_ref().and_then(|d| d.path.parent().map(Path::to_path_buf)).ok_or("Map folder unavailable.")?;
+        let staging_dir = self.shell.data_root.join("renders").join(pending::mapset_key(&mapset_root));
+        let mut outputs = render_export(&mut self.plugins.vst3, &instance_id, &plan, &staging_dir)?;
         let staged_samples = decode_and_process_drum_outputs(&mut outputs, &mut plan, format, normalize, None, None)?;
         self.finish_rendered_drum_vst_samples(plan, outputs, hit_sources, staged_samples)
     }
@@ -872,12 +873,12 @@ mod tests {
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.request_open(osu.clone());
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "open job timed out");
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         (app, mapset)
     }
 
@@ -886,12 +887,12 @@ mod tests {
             drum_vst::DrumVstLiveHandle::new("vst-mock".into(), "Mock Kit".into(), "mock.vst3".into(), None, true, Box::new(NullProcessor));
         handle.set_routed_notes(routed);
         handle.set_cached_note_names(vec![(36, "Kick".into())]);
-        app.drum_vst = Some(handle);
+        app.plugins.drum_vst = Some(handle);
     }
 
     /// Moves both map hits from the hitnormal onto `lane` at volume 73.
     fn hits_on(app: &mut Application, lane: &SampleIdentity) {
-        let doc = app.document.as_mut().unwrap();
+        let doc = app.doc_session.document.as_mut().unwrap();
         doc.composer.apply("Use lane", |hits| {
             for m in [MomentId(0), MomentId(1)] {
                 hits.remove_hit(m, &normal());
@@ -963,15 +964,15 @@ mod tests {
         assert_eq!(app.plan_drum_vst_render(VelocityExportMode::default()).unwrap_err(), "Open a difficulty first.");
 
         // No instrument: routing and choke updates are no-ops; ON/OFF still saves quietly.
-        let rev = app.view_revision;
+        let rev = app.editor_view.view_revision;
         app.set_drum_vst_routing(HashMap::from([(normal(), 36)]));
-        assert_eq!(app.view_revision, rev);
+        assert_eq!(app.editor_view.view_revision, rev);
         app.set_drum_vst_choke_groups(HashMap::from([(42, 1)]));
         app.set_drum_vst_enabled(false);
         app.set_drum_vst_search_dirs(vec![scratch.path("plugins")]);
         assert_eq!(app.drum_vst_search_dirs(), [scratch.path("plugins")]);
         app.set_vst3_always_on_top(true);
-        assert!(app.preferences.vst3_always_on_top);
+        assert!(app.shell.preferences.vst3_always_on_top);
         app.set_main_window_hwnd(0);
         app.on_window_focus_changed(true);
     }
@@ -980,22 +981,22 @@ mod tests {
     fn loading_status_text_is_cleared_or_replaced_with_the_error() {
         let scratch = Scratch::new("drum-vst-status");
         let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.status = "Opened map (Loading drum kit…)".into();
+        app.shell.status = "Opened map (Loading drum kit…)".into();
         app.clear_drum_vst_loading_status();
-        assert_eq!(app.status, "Opened map");
-        app.status = "Loading drum kit…".into();
+        assert_eq!(app.shell.status, "Opened map");
+        app.shell.status = "Loading drum kit…".into();
         app.clear_drum_vst_loading_status();
-        assert_eq!(app.status, "Difficulty loaded");
+        assert_eq!(app.shell.status, "Difficulty loaded");
 
-        app.status = "Opened map (Loading drum kit…)".into();
+        app.shell.status = "Opened map (Loading drum kit…)".into();
         app.set_drum_vst_unavailable_status("boom");
-        assert_eq!(app.status, "Opened map (Drum VST3 unavailable: boom)");
-        app.status = "Loading drum kit…".into();
+        assert_eq!(app.shell.status, "Opened map (Drum VST3 unavailable: boom)");
+        app.shell.status = "Loading drum kit…".into();
         app.set_drum_vst_unavailable_status("boom");
-        assert_eq!(app.status, "Difficulty loaded (Drum VST3 unavailable: boom)");
-        app.status = "Saved".into();
+        assert_eq!(app.shell.status, "Difficulty loaded (Drum VST3 unavailable: boom)");
+        app.shell.status = "Saved".into();
         app.set_drum_vst_unavailable_status("boom");
-        assert_eq!(app.status, "Drum VST3 unavailable: boom");
+        assert_eq!(app.shell.status, "Drum VST3 unavailable: boom");
     }
 
     #[test]
@@ -1011,32 +1012,32 @@ mod tests {
         };
 
         // Restore (not explicit): the saved session is kept for a retry.
-        app.drum_vst_generation = 7;
-        app.drum_vst_loading = true;
+        app.plugins.drum_vst_generation = 7;
+        app.plugins.drum_vst_loading = true;
         app.apply_drum_vst_job_result(failed(7, &saved));
-        assert!(!app.drum_vst_loading);
-        assert_eq!(app.drum_vst_saved.as_ref().map(|s| s.plugin_path.as_str()), Some("missing.vst3"));
-        assert!(app.status.contains("Drum VST3 unavailable: no host"), "{}", app.status);
-        assert_eq!(app.async_jobs.drum_vst_load_result, Some(Err("no host".into())));
+        assert!(!app.plugins.drum_vst_loading);
+        assert_eq!(app.plugins.drum_vst_saved.as_ref().map(|s| s.plugin_path.as_str()), Some("missing.vst3"));
+        assert!(app.shell.status.contains("Drum VST3 unavailable: no host"), "{}", app.shell.status);
+        assert_eq!(app.jobs.async_jobs.drum_vst_load_result, Some(Err("no host".into())));
 
         // Explicit load: the saved session is left alone.
-        app.drum_vst_saved = None;
-        app.async_jobs.drum_vst_write_session_on_attach = true;
+        app.plugins.drum_vst_saved = None;
+        app.jobs.async_jobs.drum_vst_write_session_on_attach = true;
         app.apply_drum_vst_job_result(failed(7, &saved));
-        assert!(app.drum_vst_saved.is_none());
-        assert!(!app.async_jobs.drum_vst_write_session_on_attach);
+        assert!(app.plugins.drum_vst_saved.is_none());
+        assert!(!app.jobs.async_jobs.drum_vst_write_session_on_attach);
 
         // A stale generation changes nothing.
-        app.async_jobs.drum_vst_load_result = None;
+        app.jobs.async_jobs.drum_vst_load_result = None;
         app.apply_drum_vst_job_result(failed(6, &saved));
-        assert!(app.async_jobs.drum_vst_load_result.is_none());
+        assert!(app.jobs.async_jobs.drum_vst_load_result.is_none());
 
         // The difficulty closed before the job finished.
-        app.document = None;
-        app.drum_vst_loading = true;
+        app.doc_session.document = None;
+        app.plugins.drum_vst_loading = true;
         app.apply_drum_vst_job_result(failed(7, &saved));
-        assert!(!app.drum_vst_loading);
-        assert_eq!(app.async_jobs.drum_vst_load_result, Some(Err("Difficulty closed before Drum VST3 finished loading.".into())));
+        assert!(!app.plugins.drum_vst_loading);
+        assert_eq!(app.jobs.async_jobs.drum_vst_load_result, Some(Err("Difficulty closed before Drum VST3 finished loading.".into())));
     }
 
     #[test]
@@ -1044,23 +1045,23 @@ mod tests {
         let scratch = Scratch::new("drum-vst-spawn-cancel");
         let (mut app, _) = open_map(&scratch);
         let hold = Arc::new(AtomicBool::new(true));
-        app.drum_vst_restore_hold = Some(hold.clone());
+        app.plugins.drum_vst_restore_hold = Some(hold.clone());
         let generation = app.spawn_load_drum_vst(PathBuf::from("missing.vst3"), None);
-        assert!(app.drum_vst_loading);
-        assert!(app.async_jobs.drum_vst_write_session_on_attach);
+        assert!(app.plugins.drum_vst_loading);
+        assert!(app.jobs.async_jobs.drum_vst_write_session_on_attach);
         // A restore supersedes the explicit load: the first job is cancelled.
         app.spawn_drum_vst_restore(project::DrumVstSession { plugin_path: "missing.vst3".into(), plugin_uid: None, enabled: true, state_b64: None });
-        assert_eq!(app.drum_vst_generation, generation.wrapping_add(1));
-        app.drum_vst_cancel.store(true, Ordering::Relaxed);
-        let result = app.drum_vst_job.take().unwrap().recv_timeout(Duration::from_secs(10)).expect("cancelled job still reports");
+        assert_eq!(app.plugins.drum_vst_generation, generation.wrapping_add(1));
+        app.plugins.drum_vst_cancel.store(true, Ordering::Relaxed);
+        let result = app.plugins.drum_vst_job.take().unwrap().recv_timeout(Duration::from_secs(10)).expect("cancelled job still reports");
         let JobResult::DrumVstReady { generation: got, result: ref r, .. } = result else {
             panic!("expected a drum VST result");
         };
-        assert_eq!(got, app.drum_vst_generation);
+        assert_eq!(got, app.plugins.drum_vst_generation);
         assert_eq!(r.as_ref().err().map(String::as_str), Some("cancelled"));
         app.apply_drum_vst_job_result(result);
-        assert!(app.drum_vst_saved.is_some(), "a failed restore keeps the session");
-        assert!(app.drum_vst.is_none());
+        assert!(app.plugins.drum_vst_saved.is_some(), "a failed restore keeps the session");
+        assert!(app.plugins.drum_vst.is_none());
     }
 
     #[test]
@@ -1072,12 +1073,12 @@ mod tests {
         assert_eq!(app.drum_vst_plugin_name(), Some("Mock Kit"));
         assert_eq!(app.cached_drum_vst_note_names(), [(36, "Kick".to_string())]);
 
-        let rev = app.view_revision;
+        let rev = app.editor_view.view_revision;
         app.set_drum_vst_routing(HashMap::from([(normal(), 36)]));
-        assert!(app.view_revision > rev);
-        let rev = app.view_revision;
+        assert!(app.editor_view.view_revision > rev);
+        let rev = app.editor_view.view_revision;
         app.set_drum_vst_routing(HashMap::from([(normal(), 36)]));
-        assert_eq!(app.view_revision, rev, "unchanged routing does not bump the view");
+        assert_eq!(app.editor_view.view_revision, rev, "unchanged routing does not bump the view");
         app.set_drum_vst_choke_groups(HashMap::from([(42, 1), (46, 1)]));
         app.set_drum_vst_enabled(false);
         app.set_drum_vst_enabled(true);
@@ -1087,9 +1088,9 @@ mod tests {
         assert!(lanes.len() >= 2);
         assert!(!app.toggle_drum_vst_lane(0).unwrap());
         assert!(app.toggle_drum_vst_lane(0).unwrap());
-        app.drum_row_groups = Some(DrumRowGroups { groups: vec![vec![0, 1]], group_of_lane: HashMap::from([(0, 0), (1, 0)]) });
+        app.editor_view.drum_row_groups = Some(DrumRowGroups { groups: vec![vec![0, 1]], group_of_lane: HashMap::from([(0, 0), (1, 0)]) });
         assert!(!app.toggle_drum_vst_lane(1).unwrap());
-        let vst = app.drum_vst.as_ref().unwrap();
+        let vst = app.plugins.drum_vst.as_ref().unwrap();
         assert!(vst.is_lane_vst_muted(&lanes[0]) && vst.is_lane_vst_muted(&lanes[1]));
         assert!(app.toggle_drum_vst_lane(0).unwrap());
         assert_eq!(app.toggle_drum_vst_lane(lanes.len() + 5).unwrap_err(), "That lane does not exist.");
@@ -1101,12 +1102,12 @@ mod tests {
         assert!(app.save_drum_vst_session_state().is_err());
         assert!(app.restore_drum_vst_state_b64("AAAA").is_err());
 
-        let generation = app.drum_vst_generation;
+        let generation = app.plugins.drum_vst_generation;
         app.unload_drum_vst();
-        assert!(app.drum_vst.is_none());
-        assert!(app.drum_vst_saved.is_none());
-        assert!(!app.drum_vst_loading);
-        assert_eq!(app.drum_vst_generation, generation.wrapping_add(1));
+        assert!(app.plugins.drum_vst.is_none());
+        assert!(app.plugins.drum_vst_saved.is_none());
+        assert!(!app.plugins.drum_vst_loading);
+        assert_eq!(app.plugins.drum_vst_generation, generation.wrapping_add(1));
         assert_eq!(app.toggle_drum_vst_lane(0).unwrap_err(), "Load a Drum VST3 instrument first.");
     }
 
@@ -1192,12 +1193,12 @@ mod tests {
         assert_eq!(samples[0]["usageCount"], 2);
         assert!(preview["bouncedBytes"].as_u64().unwrap() > 0);
         assert!(app.document().unwrap().pending.get(samples[0]["filename"].as_str().unwrap()).is_none());
-        assert!(!app.data_root.join("renders").join(format!("preview-{}", std::process::id())).exists());
+        assert!(!app.shell.data_root.join("renders").join(format!("preview-{}", std::process::id())).exists());
 
         // A busy app refuses to bake.
-        app.busy = true;
+        app.jobs.busy = true;
         assert!(app.render_drum_vst_to_wavs_with(VelocityExportMode::default(), |_, _, _, _| unreachable!()).is_err());
-        app.busy = false;
+        app.jobs.busy = false;
 
         // Bake: WAV + normalise, hits switch lanes in one Undo step and the virtual lane hides.
         let before = app.document().unwrap().composer.history.position();
@@ -1217,8 +1218,8 @@ mod tests {
             assert_eq!(m0.hit_volume(&baked), 73);
             assert!(doc.composer.hitsounds().is_lane_hidden(&kick));
         }
-        assert!(app.status.starts_with("Staged 1 VST3 drum WAV file and switched 2 mapped hits"));
-        assert!(app.document.as_mut().unwrap().composer.history.undo());
+        assert!(app.shell.status.starts_with("Staged 1 VST3 drum WAV file and switched 2 mapped hits"));
+        assert!(app.doc_session.document.as_mut().unwrap().composer.history.undo());
         assert!(app.document().unwrap().composer.hitsounds().moment(MomentId(0)).has_hit(&kick));
     }
 
@@ -1285,12 +1286,12 @@ mod osu_name_tests {
 
     fn wait(app: &mut Application) {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "job timed out");
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     }
 
     fn open(scratch: &Scratch, map: &Path) -> Application {
@@ -1313,7 +1314,7 @@ mod osu_name_tests {
         let normal = lane(SampleSet::Normal, Hitsound::Normal, 0);
         let kick = lane(SampleSet::Drum, Hitsound::Normal, 0);
         let snare = lane(SampleSet::Soft, Hitsound::Clap, 0);
-        let doc = app.document.as_mut().unwrap();
+        let doc = app.doc_session.document.as_mut().unwrap();
         doc.composer.apply("Drum rows", |hits| {
             for (m, target, volume) in [(0, &kick, 40), (1, &kick, if layered { 90 } else { 40 }), (2, &kick, 40), (2, &snare, 40)] {
                 hits.remove_hit(MomentId(m), &normal);
@@ -1323,7 +1324,7 @@ mod osu_name_tests {
         let (mut handle, _source) =
             drum_vst::DrumVstLiveHandle::new("vst-mock".into(), "Mock Kit".into(), "mock.vst3".into(), None, true, Box::new(NullProcessor));
         handle.set_routed_notes(HashMap::from([(kick, 36), (snare, 38)]));
-        app.drum_vst = Some(handle);
+        app.plugins.drum_vst = Some(handle);
         (app, mapset)
     }
 
@@ -1349,7 +1350,7 @@ mod osu_name_tests {
             app.answer_save_review(true);
             wait(app);
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     }
 
     fn assert_on(app: &Application, moment: usize, lane: &SampleIdentity) {
@@ -1373,7 +1374,7 @@ mod osu_name_tests {
             assert_on(&app, moment, lane);
         }
         assert!(app.clip_for_lane(&kick_file).is_some(), "the note plays the bounced file");
-        assert!(app.status.contains("Files: soft-hitclap.wav (volume 40), drum-hitnormal.wav (volume 40)."), "{}", app.status);
+        assert!(app.shell.status.contains("Files: soft-hitclap.wav (volume 40), drum-hitnormal.wav (volume 40)."), "{}", app.shell.status);
 
         save(&mut app, scratch.path("backups"));
         assert!(mapset.join("drum-hitnormal.wav").is_file());
@@ -1397,7 +1398,7 @@ mod osu_name_tests {
         bounce(&mut app);
         assert_on(&app, 0, &lane(SampleSet::Drum, Hitsound::Normal, 2));
         assert_on(&app, 1, &lane(SampleSet::Drum, Hitsound::Normal, 3));
-        assert!(app.status.contains("drum-hitnormal2.wav (volume 40), drum-hitnormal3.wav (volume 90)"), "{}", app.status);
+        assert!(app.shell.status.contains("drum-hitnormal2.wav (volume 40), drum-hitnormal3.wav (volume 90)"), "{}", app.shell.status);
         save(&mut app, scratch.path("backups"));
         assert_eq!(std::fs::read(mapset.join("drum-hitnormal.wav")).unwrap(), existing);
         assert!(mapset.join("drum-hitnormal2.wav").is_file() && mapset.join("drum-hitnormal3.wav").is_file());

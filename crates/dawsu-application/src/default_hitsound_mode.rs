@@ -11,27 +11,27 @@ use std::path::Path;
 impl Application {
     /// Whether Default Hitsounding mode (osu!stable zero-mix editing) is active.
     pub fn default_hitsound_mode(&self) -> bool {
-        self.preferences.default_hitsound_mode
+        self.shell.preferences.default_hitsound_mode
     }
 
     /// Toggles Default Hitsounding mode on or off, persisting the preference, syncing the open
     /// composer and default 12 skin lanes/clips, and switching the volume controller to Line mode
     /// while active (restoring the user's prior Line/Per-note choice when turned off).
     pub fn set_default_hitsound_mode(&mut self, on: bool) {
-        if self.preferences.default_hitsound_mode == on {
+        if self.shell.preferences.default_hitsound_mode == on {
             if on {
                 self.sync_default_hitsound_mode_on_document();
             }
             return;
         }
-        self.preferences.default_hitsound_mode = on;
+        self.shell.preferences.default_hitsound_mode = on;
         self.save_preferences();
         if on {
-            if self.prev_volume_line_mode.is_none() {
-                self.prev_volume_line_mode = Some(self.preferences.volume_lane_line_mode);
+            if self.editor_view.prev_volume_line_mode.is_none() {
+                self.editor_view.prev_volume_line_mode = Some(self.shell.preferences.volume_lane_line_mode);
             }
             self.set_volume_lane_line_mode(true);
-        } else if let Some(prev) = self.prev_volume_line_mode.take() {
+        } else if let Some(prev) = self.editor_view.prev_volume_line_mode.take() {
             self.set_volume_lane_line_mode(prev);
         }
         self.sync_default_hitsound_mode_on_document();
@@ -42,8 +42,8 @@ impl Application {
     /// active, registers all 12 canonical default skin lanes (without marking the document dirty)
     /// and decodes any missing default skin audio clips so audition/playback work immediately.
     pub(crate) fn sync_default_hitsound_mode_on_document(&mut self) {
-        let on = self.preferences.default_hitsound_mode;
-        let Some(doc) = self.document.as_mut() else {
+        let on = self.shell.preferences.default_hitsound_mode;
+        let Some(doc) = self.doc_session.document.as_mut() else {
             return;
         };
         doc.composer.default_hitsound_mode = on;
@@ -65,19 +65,19 @@ impl Application {
                 doc.composer.lanes.push(lane.clone());
             }
         }
-        let defaults = self.preferences.default_samples.clone();
+        let defaults = self.shell.preferences.default_samples.clone();
         let defaults_list = if defaults.is_dir() { pending::sample_folder(&defaults) } else { Vec::new() };
         let empty_pending = pending::Pending::default();
         let mut decoded_any = false;
         for id in &defaults_lanes {
-            if self.samples.contains_key(id) {
+            if self.playback.samples.contains_key(id) {
                 continue;
             }
             let lane = Lane { identity: id.clone(), source: LaneSource::Skin };
             if let Ok(path) = sample_path(&lane, Path::new(""), &empty_pending, &defaults, &defaults_list)
                 && let Ok(clip) = dawsu_audio::decode(&path)
             {
-                self.samples.insert(id.clone(), clip);
+                self.playback.samples.insert(id.clone(), clip);
                 decoded_any = true;
             }
         }
@@ -151,12 +151,12 @@ mod tests {
         let mut app = Application::headless_persistent(scratch.path("data"));
         app.request_open(path);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         app
     }
 
@@ -182,7 +182,7 @@ mod tests {
         let row_sw = doc.composer.lanes.iter().position(|l| l == &soft_whistle).unwrap() as i32;
         let row_dc = doc.composer.lanes.iter().position(|l| l == &drum_clap).unwrap() as i32;
         {
-            let c = &mut app.document.as_mut().unwrap().composer;
+            let c = &mut app.doc_session.document.as_mut().unwrap().composer;
             c.insert(SongTime::from_ms(1000.0), row_sw);
             c.insert(SongTime::from_ms(1000.0), row_dc);
         }
@@ -202,7 +202,7 @@ mod tests {
         let scratch = Scratch::new("default-mode-hidden-and-drum-kit");
         let mut app = open_minimal_map(&scratch);
         let soft_whistle = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Whistle), index: CustomIndex::new(0) };
-        app.document.as_mut().unwrap().composer.history.update_external(|h| {
+        app.doc_session.document.as_mut().unwrap().composer.history.update_external(|h| {
             h.ensure_virtual_lane(&soft_whistle);
             h.set_lane_hidden(&soft_whistle, true);
         });

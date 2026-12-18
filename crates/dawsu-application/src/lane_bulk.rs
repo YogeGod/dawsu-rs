@@ -50,7 +50,7 @@ impl Application {
     pub fn drop_samples(&mut self, expected_map: &Path, replace: Option<SampleIdentity>, files: &[std::path::PathBuf]) -> Result<(), String> {
         self.lane_edit_document(expected_map)?;
         let label = if files.len() == 1 { "Add sample".to_string() } else { format!("Add {} samples", files.len()) };
-        self.document.as_mut().expect("open map was just validated").composer.history.begin(&label);
+        self.doc_session.document.as_mut().expect("open map was just validated").composer.history.begin(&label);
         let mut failed = Vec::new();
         let mut added = 0;
         for (i, file) in files.iter().enumerate() {
@@ -63,7 +63,7 @@ impl Application {
                 Err(why) => failed.push(format!("{} ({why})", file.file_name().unwrap_or_default().to_string_lossy())),
             }
         }
-        if let Some(doc) = self.document.as_mut()
+        if let Some(doc) = self.doc_session.document.as_mut()
             && doc.composer.history.is_transaction_open()
         {
             doc.composer.history.commit();
@@ -73,7 +73,7 @@ impl Application {
             if !failed.is_empty() {
                 status.push_str(&format!(" Not added: {}.", failed.join(", ")));
             }
-            self.status = status;
+            self.shell.status = status;
         }
         self.bump_view_revision();
         Ok(())
@@ -85,9 +85,9 @@ impl Application {
     /// are added as new lanes.
     pub fn auto_fit_samples(&mut self, expected_map: &Path, files: &[std::path::PathBuf]) -> Result<(), String> {
         self.lane_edit_document(expected_map)?;
-        let saved_active = self.active_lane;
+        let saved_active = self.editor_view.active_lane;
         let label = format!("Auto-fit {} samples", files.len());
-        self.document.as_mut().expect("open map was just validated").composer.history.begin(&label);
+        self.doc_session.document.as_mut().expect("open map was just validated").composer.history.begin(&label);
         let mut matched_slots = std::collections::HashSet::new();
         let mut replaced = 0usize;
         let mut added = 0usize;
@@ -102,7 +102,7 @@ impl Application {
                 if matched_slots.contains(&want) {
                     return None;
                 }
-                let doc = self.document.as_ref()?;
+                let doc = self.doc_session.document.as_ref()?;
                 let model = doc.composer.hitsounds();
                 doc.composer.lanes.iter().enumerate().find_map(|(idx, lane)| {
                     let slot = crate::drum_preset_jobs::lane_slot_identity(model.lane_slot(lane).unwrap_or(lane));
@@ -110,7 +110,7 @@ impl Application {
                 })
             });
             let result = if let Some((idx, lane, want)) = target_lane {
-                self.active_lane = idx;
+                self.editor_view.active_lane = idx;
                 match self.replace_lane_sample(expected_map, &lane, file) {
                     Ok(()) => {
                         matched_slots.insert(want);
@@ -126,11 +126,11 @@ impl Application {
                 failed.push(format!("{} ({why})", file.file_name().unwrap_or_default().to_string_lossy()));
             }
         }
-        if let Some(doc) = self.document.as_mut() {
+        if let Some(doc) = self.doc_session.document.as_mut() {
             if doc.composer.history.is_transaction_open() {
                 doc.composer.history.commit();
             }
-            self.active_lane = saved_active.min(doc.composer.lanes.len().saturating_sub(1));
+            self.editor_view.active_lane = saved_active.min(doc.composer.lanes.len().saturating_sub(1));
         }
         let mut status = match (replaced, added) {
             (r, 0) if r > 0 => format!("Auto-fit {r} sample(s) into matching lanes."),
@@ -140,7 +140,7 @@ impl Application {
         if !failed.is_empty() {
             status.push_str(&format!(" Not added: {}.", failed.join(", ")));
         }
-        self.status = status;
+        self.shell.status = status;
         self.bump_view_revision();
         Ok(())
     }
@@ -157,7 +157,7 @@ impl Application {
         let count = |lane: &SampleIdentity| hits.moments().iter().filter(|m| m.has_hit(lane)).count();
         let names: Vec<(SampleIdentity, String, usize)> =
             lanes.iter().map(|lane| (lane.clone(), lane_label(doc, hits.lane_slot(lane).unwrap_or(lane)), count(lane))).collect();
-        let doc = self.document.as_mut().expect("open map was just validated");
+        let doc = self.doc_session.document.as_mut().expect("open map was just validated");
         let skipped = doc.composer.delete_lanes(lanes);
         self.restore_active_lane(slot);
         let removed: Vec<_> = names.iter().filter(|(lane, ..)| !skipped.iter().any(|(s, _)| s == lane)).collect();
@@ -180,7 +180,7 @@ impl Application {
         if !removed.is_empty() {
             status.push_str(" Undo restores them.");
         }
-        self.status = status;
+        self.shell.status = status;
         self.bump_view_revision();
         Ok(())
     }
@@ -207,11 +207,11 @@ impl Application {
             return Err("No samples selected to delete.".into());
         }
 
-        let _guard = try_mapset(&self.data_root, &folder)?;
-        let mut ownership = Ownership::try_read(&self.data_root, &folder)?;
+        let _guard = try_mapset(&self.shell.data_root, &folder)?;
+        let mut ownership = Ownership::try_read(&self.shell.data_root, &folder)?;
         let mut disk_undo = Vec::new();
-        std::fs::create_dir_all(self.data_root.join("removed-samples")).map_err(|e| e.to_string())?;
-        let removed_lock = try_exclusive(&self.data_root.join("removed-samples.lock"))?;
+        std::fs::create_dir_all(self.shell.data_root.join("removed-samples")).map_err(|e| e.to_string())?;
+        let removed_lock = try_exclusive(&self.shell.data_root.join("removed-samples.lock"))?;
         let mut deleted = 0usize;
         let mut deleted_names: Vec<String> = Vec::new();
         let mut skipped: Vec<String> = Vec::new();
@@ -236,7 +236,7 @@ impl Application {
                 continue;
             }
 
-            let doc = self.document.as_ref().expect("open map was just validated");
+            let doc = self.doc_session.document.as_ref().expect("open map was just validated");
             let hits = doc.composer.hitsounds();
             let matched_lanes: Vec<_> = doc
                 .composer
@@ -279,7 +279,7 @@ impl Application {
                         }
                     };
                     let sha256 = dawsu_foundation::digest::sha256_hex(&bytes);
-                    let backup = match crate::pending::keep_removed(&self.data_root, &file_name, &sha256, &bytes) {
+                    let backup = match crate::pending::keep_removed(&self.shell.data_root, &file_name, &sha256, &bytes) {
                         Ok(path) => path,
                         Err(err) => {
                             skipped.push(format!("{file_name} (backup failed: {err})"));
@@ -300,11 +300,11 @@ impl Application {
                             backup: crate::pending::PendingFile { name: norm.clone(), sha256, path: backup },
                             was_ledgered: false,
                             direct: None,
-                            data: self.data_root.clone(),
+                            data: self.shell.data_root.clone(),
                         });
                     }
-                    if self.sample_file.as_ref().is_some_and(|(p, _, _)| p == &canonical) {
-                        self.sample_file = None;
+                    if self.playback.sample_file.as_ref().is_some_and(|(p, _, _)| p == &canonical) {
+                        self.playback.sample_file = None;
                     }
                 }
                 Err(err) => {
@@ -320,21 +320,21 @@ impl Application {
                         }
                     };
                     let sha256 = dawsu_foundation::digest::sha256_hex(&bytes);
-                    if let Err(err) = crate::pending::keep_removed(&self.data_root, &file_name, &sha256, &bytes) {
+                    if let Err(err) = crate::pending::keep_removed(&self.shell.data_root, &file_name, &sha256, &bytes) {
                         skipped.push(format!("{file_name} (backup failed: {err})"));
                         continue;
                     }
                 }
             }
 
-            let doc = self.document.as_mut().expect("open map was just validated");
+            let doc = self.doc_session.document.as_mut().expect("open map was just validated");
             doc.files.retain(|f| !f.replace('\\', "/").eq_ignore_ascii_case(&norm));
             if matched_lanes.is_empty() {
                 doc.pending.release(&norm);
                 if let Some(parsed) = dawsu_hitsounding::rules::read_sample_file_name(&norm) {
-                    self.samples.remove(&parsed);
+                    self.playback.samples.remove(&parsed);
                 }
-                self.samples.retain(|id, _| !matches!(id, SampleIdentity::File(n) if n.replace('\\', "/").eq_ignore_ascii_case(&norm)));
+                self.playback.samples.retain(|id, _| !matches!(id, SampleIdentity::File(n) if n.replace('\\', "/").eq_ignore_ascii_case(&norm)));
             } else {
                 // Keep decoded clips for Undo. Disk files have a separate archive,
                 // while unpublished samples still need their staged bytes.
@@ -353,11 +353,11 @@ impl Application {
             deleted.direct = ownership.manifest.owned_samples.iter().find(|(n, h)| matches(n, h)).map(|(n, _)| n.clone());
         }
         ownership.forget(&deleted_names);
-        let persisted = ownership.save(&self.data_root, &folder);
+        let persisted = ownership.save(&self.shell.data_root, &folder);
 
         if !lanes_to_remove.is_empty() {
             let slot = self.active_lane_slot();
-            let doc = self.document.as_mut().expect("open map was just validated");
+            let doc = self.doc_session.document.as_mut().expect("open map was just validated");
             doc.composer.history.begin("Delete mapset samples");
             for lane in &lanes_to_remove {
                 let _ = doc.composer.delete_lanes(std::slice::from_ref(lane));
@@ -383,7 +383,7 @@ impl Application {
         if !skipped.is_empty() {
             status.push_str(&format!(" Skipped: {}.", skipped.join(", ")));
         }
-        self.status = status.clone();
+        self.shell.status = status.clone();
         self.bump_view_revision();
         persisted?;
         Ok(status)

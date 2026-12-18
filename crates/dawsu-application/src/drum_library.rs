@@ -642,7 +642,7 @@ impl crate::Application {
     /// be assigned to it even when only Drum VST3 kit lanes are shown, and gives back the lane
     /// key to assign (`DrumMapAction::AssignRow`). It adds no hit and writes no file.
     pub fn ensure_drum_target_lane(&mut self, target: &SampleIdentity) -> Option<String> {
-        let doc = self.document.as_mut()?;
+        let doc = self.doc_session.document.as_mut()?;
         let shown = doc.composer.lanes.contains(target) && !doc.composer.hitsounds().is_lane_hidden(target);
         if !shown {
             doc.composer.history.update_external(|hits| hits.ensure_virtual_lane(target));
@@ -682,17 +682,17 @@ impl crate::Application {
     /// "Apply to all drum maps" on the user's saved drum maps (`<data_root>/drum-maps`): each file
     /// whose rows change is backed up and written again. The number of maps changed.
     pub fn apply_drum_sound_defaults_to_library(&mut self, replace: bool) -> Result<usize, String> {
-        let table = dawsu_hitsounding::drums::DrumFamily::sound_table(&self.preferences.drum_sound_defaults);
+        let table = dawsu_hitsounding::drums::DrumFamily::sound_table(&self.shell.preferences.drum_sound_defaults);
         let mut library = DrumMapLibrary::default();
-        library.ensure_loaded(&self.data_root);
-        let backups = BackupPolicy::new(self.data_root.join("backups"), 5);
+        library.ensure_loaded(&self.shell.data_root);
+        let backups = BackupPolicy::new(self.shell.data_root.join("backups"), 5);
         let mut changed = 0;
         for map in &library.maps {
             let mut map = map.clone();
             if dawsu_hitsounding::drums::DrumFamily::apply_sound_defaults(&mut map, replace, &table) == 0 {
                 continue;
             }
-            let path = library_file(&self.data_root, &map.id)?;
+            let path = library_file(&self.shell.data_root, &map.id)?;
             let read = fs::read(&path).map_err(|e| format!("Reading drum map {}: {e}", map.name))?;
             let text = write_dawsudrum(&map).map_err(|e| e.to_string())?;
             let outcome = safe_write::replace(&path, &read, text.as_bytes(), &backups).map_err(|e| e.to_string());
@@ -710,7 +710,7 @@ impl crate::Application {
     /// Undo step called `step`. All notes are lifted before any is put down, so two rows that
     /// swap hitsounds keep their own notes. Emptied `vst-drum-*` lanes are hidden.
     fn reroute_drum_rows(&mut self, kit: &mut DrumMap, step: &str, pick: impl Fn(&DrumRow, &dyn Fn(&str) -> bool) -> bool) {
-        let Some(doc) = self.document.as_ref() else {
+        let Some(doc) = self.doc_session.document.as_ref() else {
             return;
         };
         let lanes = doc.composer.hitsounds().lanes();
@@ -731,7 +731,7 @@ impl crate::Application {
         }
         let olds: Vec<Option<SampleIdentity>> = moving.iter().map(|&i| kit.rows[i].lane.as_deref().and_then(identity_of)).collect();
         let names: Vec<&str> = moving.iter().map(|&i| kit.rows[i].name.as_str()).collect();
-        let table = dawsu_hitsounding::drums::DrumFamily::sound_table(&self.preferences.drum_sound_defaults);
+        let table = dawsu_hitsounding::drums::DrumFamily::sound_table(&self.shell.preferences.drum_sound_defaults);
         let targets = dawsu_hitsounding::drums::DrumFamily::osu_lanes_with(&names, &taken, &table);
         let mut moves: Vec<(SampleIdentity, SampleIdentity)> = Vec::new();
         for ((&i, target), old) in moving.iter().zip(targets).zip(olds) {
@@ -739,7 +739,7 @@ impl crate::Application {
             kit.rows[i].lane = Some(key);
             moves.extend(old.filter(|old| *old != target).map(|old| (old, target)));
         }
-        let Some(doc) = self.document.as_mut() else {
+        let Some(doc) = self.doc_session.document.as_mut() else {
             return;
         };
         let composer = &mut doc.composer;
@@ -812,7 +812,7 @@ mod osu_target_tests {
 
     fn settle(app: &mut Application) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(std::time::Instant::now() < deadline, "job timed out");
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -860,8 +860,8 @@ mod osu_target_tests {
         let insane = folder.join("Song [Insane].osu");
         std::fs::write(&insane, MAP).unwrap();
         let mut app = Application::headless();
-        app.project_root = Some(scratch.path("projects"));
-        app.preferences.default_samples = defaults;
+        app.doc_session.project_root = Some(scratch.path("projects"));
+        app.shell.preferences.default_samples = defaults;
         let hs = app.create_hitsound_diff(&insane, false, Some(crate::HsStarterMode::Vst3Kit)).unwrap();
         app.request_open(hs.clone());
         settle(&mut app);
@@ -983,7 +983,7 @@ mod osu_target_tests {
 
     /// Puts one note on `lane` at `ms`.
     fn note(app: &mut Application, lane: &SampleIdentity, ms: f64) {
-        let doc = app.document.as_mut().unwrap();
+        let doc = app.doc_session.document.as_mut().unwrap();
         doc.composer.history.update_external(|hits| {
             hits.ensure_virtual_lane(lane);
             let moment = hits.add_moment(dawsu_foundation::SongTime::from_ms(ms), 60);
@@ -1025,7 +1025,7 @@ mod osu_target_tests {
         assert_eq!(lanes_at(&app, 1000.0), std::slice::from_ref(&hitnormal), "the Kick's note moved with it");
         assert_eq!(lanes_at(&app, 1500.0), std::slice::from_ref(&clap), "the Snare's note moved with it");
         assert_eq!(app.document().unwrap().composer.history.position(), before + 1, "one Undo step");
-        assert!(app.document.as_mut().unwrap().composer.history.undo());
+        assert!(app.doc_session.document.as_mut().unwrap().composer.history.undo());
         assert_eq!(lanes_at(&app, 1000.0), [clap], "Undo puts the notes back");
     }
 
@@ -1075,7 +1075,7 @@ mod osu_target_tests {
         let scratch = Scratch::new("drum-osu-target-migrate");
         let (mut app, _, _, _) = vst_kit(&scratch);
         let old = SampleIdentity::File("vst-drum-036-kick.wav".into());
-        let doc = app.document.as_mut().unwrap();
+        let doc = app.doc_session.document.as_mut().unwrap();
         doc.composer.history.update_external(|hits| hits.ensure_virtual_lane(&old));
         doc.composer.lanes.push(old.clone());
         doc.composer.history.update_external(|hits| {
@@ -1116,7 +1116,7 @@ mod osu_target_tests {
         assert!(!has_virtual_lane(&app), "the emptied vst-drum lane is hidden");
         assert!(!skin_hitnormal_taken);
 
-        assert!(app.document.as_mut().unwrap().composer.history.undo());
+        assert!(app.doc_session.document.as_mut().unwrap().composer.history.undo());
         let m0 = at(&app);
         assert!(m0.has_hit(&old) && !m0.has_hit(&drum_hitnormal()), "Undo puts the note back");
         assert!(!app.document().unwrap().composer.hitsounds().is_lane_hidden(&old), "Undo shows the old lane again");

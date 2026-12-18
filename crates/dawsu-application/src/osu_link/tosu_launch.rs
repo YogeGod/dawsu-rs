@@ -172,41 +172,41 @@ impl crate::Application {
     /// Saves a user-chosen `tosu.exe` path and launches it immediately if Live Sync is active.
     pub fn set_live_sync_tosu_path(&mut self, path: PathBuf) {
         if !is_tosu_binary(&path) {
-            self.live_sync.last_error = Some("Choose a valid tosu.exe executable.".into());
-            self.live_sync.bump_coarse_revision();
+            self.plugins.live_sync.last_error = Some("Choose a valid tosu.exe executable.".into());
+            self.plugins.live_sync.bump_coarse_revision();
             self.bump_view_revision();
             return;
         }
-        self.preferences.live_sync_tosu_path = Some(path);
-        self.live_sync.tosu_not_found = false;
-        self.live_sync.tosu_launch_attempted = false;
-        self.live_sync.last_error = None;
-        self.live_sync.bump_coarse_revision();
+        self.shell.preferences.live_sync_tosu_path = Some(path);
+        self.plugins.live_sync.tosu_not_found = false;
+        self.plugins.live_sync.tosu_launch_attempted = false;
+        self.plugins.live_sync.last_error = None;
+        self.plugins.live_sync.bump_coarse_revision();
         self.save_preferences();
-        if self.preferences.live_sync_enabled && self.live_sync.spawned_tosu.is_none() {
+        if self.shell.preferences.live_sync_enabled && self.plugins.live_sync.spawned_tosu.is_none() {
             self.spawn_tosu_auto_launch();
         }
     }
 
     pub(crate) fn spawn_tosu_auto_launch(&mut self) {
-        if self.live_sync.tosu_launch_job.is_some() || self.live_sync.spawned_tosu.is_some() {
+        if self.plugins.live_sync.tosu_launch_job.is_some() || self.plugins.live_sync.spawned_tosu.is_some() {
             return;
         }
-        let key = dawsu_media_pool::normalize_root_key(&self.data_root);
+        let key = dawsu_media_pool::normalize_root_key(&self.shell.data_root);
         let isolated = cfg!(test)
             || (key != dawsu_media_pool::normalize_root_key(&crate::data_folder()) && key != dawsu_media_pool::normalize_root_key(&crate::base_data_folder()));
         if isolated {
             return;
         }
-        self.live_sync.tosu_launch_attempted = true;
-        let port = if self.preferences.live_sync_port != 0 { self.preferences.live_sync_port } else { dawsu_live_sync::DEFAULT_TOSU_PORT };
-        let saved = self.preferences.live_sync_tosu_path.clone();
-        let data_root = self.data_root.clone();
+        self.plugins.live_sync.tosu_launch_attempted = true;
+        let port = if self.shell.preferences.live_sync_port != 0 { self.shell.preferences.live_sync_port } else { dawsu_live_sync::DEFAULT_TOSU_PORT };
+        let saved = self.shell.preferences.live_sync_tosu_path.clone();
+        let data_root = self.shell.data_root.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = Arc::clone(&cancel);
-        self.live_sync.tosu_launch_cancel = Some(cancel);
-        self.live_sync.tosu_launch_job = Some(rx);
+        self.plugins.live_sync.tosu_launch_cancel = Some(cancel);
+        self.plugins.live_sync.tosu_launch_job = Some(rx);
         let _ = std::thread::Builder::new().name("dawsu-tosu-launch".into()).spawn(move || {
             let outcome = ensure_tosu_running(port, saved.as_deref(), &data_root, &worker_cancel);
             if let Err(std::sync::mpsc::SendError(TosuLaunchOutcome::Spawned { mut child, .. })) = tx.send(outcome) {
@@ -217,13 +217,13 @@ impl crate::Application {
     }
 
     pub(crate) fn poll_live_sync_tosu_launch(&mut self) {
-        let outcome = match self.live_sync.tosu_launch_job.as_ref().map(std::sync::mpsc::Receiver::try_recv) {
+        let outcome = match self.plugins.live_sync.tosu_launch_job.as_ref().map(std::sync::mpsc::Receiver::try_recv) {
             Some(Ok(o)) => {
-                self.live_sync.tosu_launch_job = None;
+                self.plugins.live_sync.tosu_launch_job = None;
                 Some(o)
             }
             Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
-                self.live_sync.tosu_launch_job = None;
+                self.plugins.live_sync.tosu_launch_job = None;
                 None
             }
             _ => None,
@@ -231,24 +231,24 @@ impl crate::Application {
         let Some(outcome) = outcome else { return };
         match outcome {
             TosuLaunchOutcome::AlreadyRunning => {
-                self.live_sync.tosu_not_found = false;
+                self.plugins.live_sync.tosu_not_found = false;
             }
             TosuLaunchOutcome::Spawned { path, child } => {
-                self.live_sync.spawned_tosu = Some(child);
-                self.live_sync.tosu_not_found = false;
-                if self.preferences.live_sync_tosu_path.as_ref() != Some(&path) {
-                    self.preferences.live_sync_tosu_path = Some(path);
+                self.plugins.live_sync.spawned_tosu = Some(child);
+                self.plugins.live_sync.tosu_not_found = false;
+                if self.shell.preferences.live_sync_tosu_path.as_ref() != Some(&path) {
+                    self.shell.preferences.live_sync_tosu_path = Some(path);
                     self.save_preferences();
                 }
             }
             TosuLaunchOutcome::NotFound => {
-                self.live_sync.tosu_not_found = true;
+                self.plugins.live_sync.tosu_not_found = true;
             }
             TosuLaunchOutcome::Failed(err) => {
-                self.live_sync.last_error = Some(err);
+                self.plugins.live_sync.last_error = Some(err);
             }
         }
-        self.live_sync.bump_coarse_revision();
+        self.plugins.live_sync.bump_coarse_revision();
         self.bump_view_revision();
     }
 }

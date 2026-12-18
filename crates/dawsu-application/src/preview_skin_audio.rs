@@ -203,16 +203,16 @@ impl Application {
             let t = skin_id.trim();
             if t.is_empty() { "argon".to_string() } else { t.to_string() }
         };
-        if self.preview_skin_audio.requested_id.as_deref() == Some(normalized.as_str()) {
+        if self.playback.preview_skin_audio.requested_id.as_deref() == Some(normalized.as_str()) {
             return;
         }
-        self.preview_skin_audio.requested_id = Some(normalized.clone());
-        self.preview_skin_audio.generation = self.preview_skin_audio.generation.wrapping_add(1);
-        let generation = self.preview_skin_audio.generation;
+        self.playback.preview_skin_audio.requested_id = Some(normalized.clone());
+        self.playback.preview_skin_audio.generation = self.playback.preview_skin_audio.generation.wrapping_add(1);
+        let generation = self.playback.preview_skin_audio.generation;
         #[cfg(test)]
-        let dll_override = self.preview_skin_audio.lazer_dll_override.clone();
+        let dll_override = self.playback.preview_skin_audio.lazer_dll_override.clone();
         let (tx, rx) = mpsc::channel();
-        self.preview_skin_audio.job = Some(rx);
+        self.playback.preview_skin_audio.job = Some(rx);
         std::thread::spawn(move || {
             #[cfg(test)]
             let dll = dll_override.unwrap_or_else(skin_textures::find_lazer_resources);
@@ -225,24 +225,24 @@ impl Application {
 
     /// Polls any in-flight preview-skin audio worker and swaps playback clips when ready.
     pub(crate) fn poll_preview_skin_audio(&mut self) {
-        let Some(rx) = self.preview_skin_audio.job.as_ref() else {
+        let Some(rx) = self.playback.preview_skin_audio.job.as_ref() else {
             return;
         };
         match rx.try_recv() {
             Ok((generation, clips)) => {
-                self.preview_skin_audio.job = None;
-                if generation != self.preview_skin_audio.generation {
+                self.playback.preview_skin_audio.job = None;
+                if generation != self.playback.preview_skin_audio.generation {
                     return;
                 }
-                self.preview_skin_audio.clips = clips;
+                self.playback.preview_skin_audio.clips = clips;
                 self.bump_view_revision();
                 // Invariant MJ1: never clobber Export target preview playback while it owns audio.
-                if !self.async_jobs.mapset_overview.playback.export_preview {
+                if !self.jobs.async_jobs.mapset_overview.playback.export_preview {
                     self.sync_audio();
                 }
             }
             Err(mpsc::TryRecvError::Disconnected) => {
-                self.preview_skin_audio.job = None;
+                self.playback.preview_skin_audio.job = None;
             }
             Err(mpsc::TryRecvError::Empty) => {}
         }
@@ -262,7 +262,7 @@ mod tests {
 
     fn settle_preview_audio(app: &mut Application) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while app.preview_skin_audio.is_active() {
+        while app.playback.preview_skin_audio.is_active() {
             app.poll();
             assert!(std::time::Instant::now() < deadline, "preview skin audio job timed out");
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -271,7 +271,7 @@ mod tests {
 
     fn settle_busy(app: &mut Application) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(std::time::Instant::now() < deadline, "busy job timed out");
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -351,8 +351,8 @@ mod tests {
         std::fs::write(&map_path, MAP).unwrap();
 
         let mut app = Application::headless();
-        app.preview_skin_audio.lazer_dll_override = Some(None);
-        app.preferences.default_samples = defaults;
+        app.playback.preview_skin_audio.lazer_dll_override = Some(None);
+        app.shell.preferences.default_samples = defaults;
         app.request_open(map_path.clone());
         settle_busy(&mut app);
 
@@ -365,7 +365,7 @@ mod tests {
         assert_eq!(frames(app.listen_clip_for_lane(&clap2_lane)), Some(100));
 
         // Switch preview skin -> active background job (not busy!).
-        let before_samples: Vec<_> = app.samples.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let before_samples: Vec<_> = app.playback.samples.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         app.set_preview_skin_audio(format!("dir:{}", skin_dir.display()));
         assert!(!app.is_busy(), "preview skin audio must not block user via is_busy()");
         settle_preview_audio(&mut app);
@@ -379,22 +379,22 @@ mod tests {
         assert_eq!(played, [100, 222], "timeline plays mapset clap (100) + preview skin hitnormal (222)");
         assert_eq!(frames(app.listen_clip_for_lane(&hitnormal_lane)), Some(222), "lane audition uses preview skin");
         assert_eq!(frames(app.listen_clip_for_lane(&clap2_lane)), Some(100), "mapset file untouched when skin_only is off");
-        assert_eq!(frames(app.listen_clip(hits, &app.samples, &slide_id)), None, "44-byte silent skin WAV must stay silent");
+        assert_eq!(frames(app.listen_clip(hits, &app.playback.samples, &slide_id)), None, "44-byte silent skin WAV must stay silent");
 
         // clip_for_lane (used by Save/Export/Sound Grouping), self.samples, dirty flag, and disk files are 100% untouched.
         assert_eq!(frames(app.clip_for_lane(&hitnormal_lane)), Some(500), "clip_for_lane must never read preview skin");
         assert!(!app.is_dirty(), "switching preview skin must never dirty beatmap");
-        assert_eq!(app.samples.len(), before_samples.len());
+        assert_eq!(app.playback.samples.len(), before_samples.len());
         for (k, v) in before_samples {
-            assert!(Arc::ptr_eq(&app.samples[&k], &v));
+            assert!(Arc::ptr_eq(&app.playback.samples[&k], &v));
         }
         assert_eq!(std::fs::read(&map_path).unwrap(), MAP);
 
         // Stale generation replies are discarded cleanly.
-        let stale_gen = app.preview_skin_audio.generation;
+        let stale_gen = app.playback.preview_skin_audio.generation;
         let (tx, rx) = mpsc::channel();
-        app.preview_skin_audio.generation = stale_gen + 1;
-        app.preview_skin_audio.job = Some(rx);
+        app.playback.preview_skin_audio.generation = stale_gen + 1;
+        app.playback.preview_skin_audio.job = Some(rx);
         assert!(app.has_active_background_jobs(), "in-flight preview skin audio registers in has_active_background_jobs()");
         assert!(!app.is_busy(), "in-flight preview skin audio never marks is_busy()");
         tx.send((stale_gen, HashMap::new())).unwrap();
@@ -403,15 +403,15 @@ mod tests {
 
         // While export_preview owns audio (invariant MJ1), completing a skin load updates clips
         // without clobbering Export preview via sync_audio().
-        app.async_jobs.mapset_overview.playback.export_preview = true;
-        let cur_gen = app.preview_skin_audio.generation;
+        app.jobs.async_jobs.mapset_overview.playback.export_preview = true;
+        let cur_gen = app.playback.preview_skin_audio.generation;
         let (tx2, rx2) = mpsc::channel();
-        app.preview_skin_audio.job = Some(rx2);
-        let rev_before = app.view_revision;
+        app.playback.preview_skin_audio.job = Some(rx2);
+        let rev_before = app.editor_view.view_revision;
         tx2.send((cur_gen, HashMap::new())).unwrap();
         app.poll_preview_skin_audio();
-        assert_ne!(app.view_revision, rev_before);
-        assert!(app.async_jobs.mapset_overview.playback.export_preview);
+        assert_ne!(app.editor_view.view_revision, rev_before);
+        assert!(app.jobs.async_jobs.mapset_overview.playback.export_preview);
         assert_eq!(frames(app.listen_clip_for_lane(&hitnormal_lane)), Some(500));
     }
 }

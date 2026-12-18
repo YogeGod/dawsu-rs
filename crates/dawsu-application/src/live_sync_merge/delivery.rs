@@ -103,51 +103,51 @@ impl Delivery {
 impl Application {
     /// Opt in only for this open difficulty. Never inherit consent from the old reminder.
     pub fn live_reload_on_return(&self) -> bool {
-        self.document.as_ref().is_some_and(|doc| doc.delivery.auto_request)
+        self.doc_session.document.as_ref().is_some_and(|doc| doc.delivery.auto_request)
     }
 
     pub fn set_live_reload_on_return(&mut self, enabled: bool) {
-        if let Some(doc) = self.document.as_mut() {
+        if let Some(doc) = self.doc_session.document.as_mut() {
             doc.delivery.auto_request = enabled;
             doc.delivery.auto_confirm = false;
             doc.delivery.pending = None;
             doc.delivery.sending = None;
-            self.live_sync.bump_coarse_revision();
+            self.plugins.live_sync.bump_coarse_revision();
             self.bump_view_revision();
         }
     }
 
     pub fn live_confirm_reload(&self) -> bool {
-        self.document.as_ref().is_some_and(|doc| doc.delivery.auto_request && doc.delivery.auto_confirm)
+        self.doc_session.document.as_ref().is_some_and(|doc| doc.delivery.auto_request && doc.delivery.auto_confirm)
     }
     pub fn set_live_confirm_reload(&mut self, enabled: bool) {
-        if let Some(doc) = self.document.as_mut() {
+        if let Some(doc) = self.doc_session.document.as_mut() {
             doc.delivery.auto_confirm = enabled && doc.delivery.auto_request;
             if !enabled {
                 doc.delivery.sending = None;
             }
-            self.live_sync.bump_coarse_revision();
+            self.plugins.live_sync.bump_coarse_revision();
             self.bump_view_revision();
         }
     }
 
     fn same_stable_editor(&self) -> bool {
-        self.preferences.live_sync_enabled
-            && self.preferences.live_sync_auto_push_edits
-            && self.preferences.live_sync_direction == dawsu_live_sync::SyncDirection::Bidirectional
-            && self.live_sync.status == dawsu_live_sync::LiveSyncStatus::Synced
-            && self.live_sync.latest_snapshot.as_ref().is_some_and(|s| {
+        self.shell.preferences.live_sync_enabled
+            && self.shell.preferences.live_sync_auto_push_edits
+            && self.shell.preferences.live_sync_direction == dawsu_live_sync::SyncDirection::Bidirectional
+            && self.plugins.live_sync.status == dawsu_live_sync::LiveSyncStatus::Synced
+            && self.plugins.live_sync.latest_snapshot.as_ref().is_some_and(|s| {
                 s.in_editor
                     && s.client == dawsu_live_sync::TosuClientKind::Stable
                     && s.resolved_path.is_some()
-                    && self.document.as_ref().is_some_and(|doc| super::snapshot_matches_document(doc, s))
+                    && self.doc_session.document.as_ref().is_some_and(|doc| super::snapshot_matches_document(doc, s))
             })
     }
 
     pub(super) fn arm_saved_reload(&mut self) {
         if self.live_reload_on_return()
             && self.same_stable_editor()
-            && let Some(doc) = self.document.as_mut()
+            && let Some(doc) = self.doc_session.document.as_mut()
             && !crate::practice::is_practice_mapset_path(&doc.path)
         {
             doc.delivery.pending = Some((doc.composer.history.version(), std::time::Instant::now()));
@@ -155,27 +155,27 @@ impl Application {
     }
 
     pub(super) fn finish_saved_reload(&mut self, success: bool) {
-        if let Some(doc) = self.document.as_mut()
+        if let Some(doc) = self.doc_session.document.as_mut()
             && doc.delivery.sending.take().is_some()
         {
             doc.delivery.requested = success;
-            self.live_sync.bump_coarse_revision();
+            self.plugins.live_sync.bump_coarse_revision();
             self.bump_view_revision();
         }
     }
 
     pub(super) fn poll_saved_reload(&mut self) {
-        let Some(doc) = self.document.as_ref() else { return };
+        let Some(doc) = self.doc_session.document.as_ref() else { return };
         if let Some((version, _)) = &doc.delivery.sending {
             if !self.same_stable_editor()
                 || *version != doc.composer.history.version()
                 || self.is_playing()
                 || !self.confirmed_stable_pause(dawsu_audio::monotonic_now_ns())
-                || self.external_osu_changed
+                || self.doc_session.external_osu_changed
                 || self.is_stroke_open()
-                || self.live_sync.pending_play_toggle.is_some()
-                || self.live_sync.pending_outbound_uri.is_some()
-                || !self.live_sync.pending_live_hitsound_deltas.is_empty()
+                || self.plugins.live_sync.pending_play_toggle.is_some()
+                || self.plugins.live_sync.pending_outbound_uri.is_some()
+                || !self.plugins.live_sync.pending_live_hitsound_deltas.is_empty()
             {
                 self.finish_saved_reload(false);
             }
@@ -187,15 +187,20 @@ impl Application {
             || doc.composer.history.is_dirty()
             || start.elapsed().as_secs() >= 60
             || self.edit_disputed()
-            || self.external_osu_changed
-            || !self.live_sync.pending_live_hitsound_deltas.is_empty()
+            || self.doc_session.external_osu_changed
+            || !self.plugins.live_sync.pending_live_hitsound_deltas.is_empty()
         {
-            self.document.as_mut().unwrap().delivery.pending = None;
-            self.live_sync.bump_coarse_revision();
+            self.doc_session.document.as_mut().unwrap().delivery.pending = None;
+            self.plugins.live_sync.bump_coarse_revision();
             self.bump_view_revision();
             return;
         }
-        if self.busy || self.is_stroke_open() || self.live_sync.parse_job.is_some() || self.transport_busy_for_reload() || self.is_isolated_live_sync_root() {
+        if self.jobs.busy
+            || self.is_stroke_open()
+            || self.plugins.live_sync.parse_job.is_some()
+            || self.transport_busy_for_reload()
+            || self.is_isolated_live_sync_root()
+        {
             return;
         }
         let Some(hwnd) = crate::osu_link::focused_editor(&doc.path) else { return };
@@ -204,14 +209,14 @@ impl Application {
         let hash = doc.last_synced_sha256.clone();
         let token = std::sync::Arc::new(());
         let weak = std::sync::Arc::downgrade(&token);
-        let delivery = &mut self.document.as_mut().unwrap().delivery;
+        let delivery = &mut self.doc_session.document.as_mut().unwrap().delivery;
         let auto_confirm = delivery.auto_confirm;
         delivery.sending = Some((version, token));
         delivery.pending = None;
         let (tx, rx) = std::sync::mpsc::channel();
-        self.live_sync.outbound_job = Some(rx);
-        self.live_sync.outbound_job_is_reload = true;
-        self.live_sync.bump_coarse_revision();
+        self.plugins.live_sync.outbound_job = Some(rx);
+        self.plugins.live_sync.outbound_job_is_reload = true;
+        self.plugins.live_sync.bump_coarse_revision();
         self.bump_view_revision();
         std::thread::spawn(move || {
             let _ = tx.send(crate::osu_link::request_saved_reload(&path, &hash, &id, hwnd, &weak, auto_confirm));
@@ -219,10 +224,10 @@ impl Application {
     }
 
     pub(crate) fn delivery_status(&self) -> Option<&'static str> {
-        let doc = self.document.as_ref()?;
+        let doc = self.doc_session.document.as_ref()?;
         if self.edit_disputed() {
             Some("Resolve conflicting hits before saving.")
-        } else if self.live_sync.auto_push_due.is_some() {
+        } else if self.plugins.live_sync.auto_push_due.is_some() {
             Some("Save pending. Waiting for both editors to pause.")
         } else if doc.delivery.pending.is_some() {
             Some("Saved. Switch to the paused stable editor to request reload.")
@@ -246,6 +251,6 @@ impl Application {
     }
 
     pub(crate) fn dispute_count(&self) -> usize {
-        self.live_sync.pending_conflicts.len() + self.document.as_ref().map_or(0, |d| d.delivery.body_conflicts.len())
+        self.plugins.live_sync.pending_conflicts.len() + self.doc_session.document.as_ref().map_or(0, |d| d.delivery.body_conflicts.len())
     }
 }

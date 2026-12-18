@@ -95,12 +95,12 @@ impl crate::Native {
         };
         let state = crate::repaint::RepaintState {
             playing: self.app.is_playing() || self.app.live_sync_is_playing(),
-            recording: self.app.midi_recorder.armed,
+            recording: self.app.midi_recorder_armed(),
             meters_live: peaks,
             stroke: self.stroke,
             animating: self.view.motion.is_active(),
             focused: focused != Some(false),
-            midi_connected: self.app.midi_recorder.listener.is_connected(),
+            midi_connected: self.app.midi_input_connected(),
             background_jobs: self.app.has_active_background_jobs(),
             osu_link: self.osu_link_rx.is_some(),
             live_sync_enabled: self.app.preferences().live_sync_enabled,

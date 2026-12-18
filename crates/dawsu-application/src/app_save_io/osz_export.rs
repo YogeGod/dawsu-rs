@@ -8,7 +8,7 @@ impl Application {
     /// Suggested `.osz` filename for the open mapset (`<Artist> - <Title>.osz`, falling back to
     /// the sanitized mapset folder name or `beatmap.osz`).
     pub fn suggested_osz_filename(&self) -> Option<String> {
-        let doc = self.document.as_ref()?;
+        let doc = self.doc_session.document.as_ref()?;
         let artist = doc.file.value("Metadata", "Artist").map(|s| s.trim().to_string()).unwrap_or_default();
         let title = doc.file.value("Metadata", "Title").map(|s| s.trim().to_string()).unwrap_or_default();
         let meta = match (artist.is_empty(), title.is_empty()) {
@@ -27,14 +27,14 @@ impl Application {
         if self.is_busy() {
             return;
         }
-        let Some(folder) = self.document.as_ref().and_then(|d| d.path.parent().map(Path::to_path_buf)) else {
+        let Some(folder) = self.doc_session.document.as_ref().and_then(|d| d.path.parent().map(Path::to_path_buf)) else {
             return;
         };
         let cancel = Arc::new(AtomicBool::new(false));
-        self.cancel = cancel.clone();
+        self.jobs.cancel = cancel.clone();
         let (send, receive) = mpsc::channel();
-        self.jobs = Some(receive);
-        self.busy = true;
+        self.jobs.jobs = Some(receive);
+        self.jobs.busy = true;
         let progress = self.track_progress_with_unit("Exporting .osz…", "files");
         std::thread::spawn(move || {
             let result = dawsu_osu_format::export_osz(&folder, &target, &|| cancel.load(Ordering::Relaxed), &mut |done, total| progress.report(done, total))
@@ -52,7 +52,7 @@ impl Application {
             Ok((OszExport::Exported, size)) => {
                 let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "export.osz".into());
                 let limit = self.bancho_osz_limit_bytes();
-                self.status = match size {
+                self.shell.status = match size {
                     Some(bytes) if bytes > limit => {
                         format!("Exported {name} ({} / {} Bancho limit — over limit)", format_byte_size(bytes), format_byte_size(limit))
                     }
@@ -61,15 +61,15 @@ impl Application {
                 };
             }
             Ok((outcome @ OszExport::TargetInsideFolder, _)) => {
-                self.error = Some(refusals::export_osz(&outcome));
-                self.status = "Export .osz did not complete".into();
+                self.shell.error = Some(refusals::export_osz(&outcome));
+                self.shell.status = "Export .osz did not complete".into();
             }
             Ok((outcome @ OszExport::Cancelled, _)) => {
-                self.status = refusals::export_osz(&outcome);
+                self.shell.status = refusals::export_osz(&outcome);
             }
             Err(err) => {
-                self.error = Some(format!("Could not export .osz: {err}"));
-                self.status = "Export .osz did not complete".into();
+                self.shell.error = Some(format!("Could not export .osz: {err}"));
+                self.shell.status = "Export .osz did not complete".into();
             }
         }
     }

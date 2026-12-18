@@ -129,12 +129,12 @@ fn open_vst_diff(scratch: &Scratch) -> (Application, DrumView, PathBuf) {
     let hs = app.create_hitsound_diff(&insane, false, Some(HsStarterMode::Vst3Kit)).unwrap();
     app.request_open(hs.clone());
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.busy {
+    while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline, "open timed out");
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     let mut drums = DrumView::for_editor();
     drums.sync_on_document_open(&mut app);
     (app, drums, hs)

@@ -42,9 +42,9 @@ fn build(
     mix: bool,
 ) -> (Vec<ScheduledSound>, Vec<drum_vst::DrumMidiCue>) {
     let (include_hitsounds, include_keysounds) = if mix { crate::keysound_ops::transport_cue_visibility(app) } else { (true, false) };
-    let (muted, solo): (&[SampleIdentity], &[SampleIdentity]) = if mix { (&app.muted, &app.solo) } else { (&[], &[]) };
+    let (muted, solo): (&[SampleIdentity], &[SampleIdentity]) = if mix { (&app.playback.muted, &app.playback.solo) } else { (&[], &[]) };
     let gain_of = |lane: &SampleIdentity| if mix { app.lane_gain(lane) } else { 1.0 };
-    let strip_id = |lane: &SampleIdentity| if mix { app.mixer_fx.strip_id_for_sample(lane) } else { dawsu_audio::STRIP_DRY };
+    let strip_id = |lane: &SampleIdentity| if mix { app.plugins.mixer_fx.strip_id_for_sample(lane) } else { dawsu_audio::STRIP_DRY };
     let mut sounds = Vec::new();
     let mut midi_cues = Vec::new();
     if include_hitsounds {
@@ -57,13 +57,13 @@ fn build(
         };
         let audible = |lane: &SampleIdentity| !muted.contains(lane) && (solo.is_empty() || solo.contains(lane));
         let routed_vst_note = |lane: &SampleIdentity| -> Option<u8> {
-            let vst = app.drum_vst.as_ref().filter(|_| app.drum_vst_plays_routed_hits())?;
+            let vst = app.plugins.drum_vst.as_ref().filter(|_| app.drum_vst_plays_routed_hits())?;
             vst.routed_note_for(lane).or_else(|| {
                 let played = hits.lane(lane)?.plays_as();
                 (&played != lane).then(|| vst.routed_note_for(&played)).flatten()
             })
         };
-        if app.drum_vst.as_ref().is_some_and(|v| v.is_enabled()) {
+        if app.plugins.drum_vst.as_ref().is_some_and(|v| v.is_enabled()) {
             for (moment_idx, m) in hits.moments().iter().enumerate() {
                 for lane in m.hits().filter(|l| audible(l) && !is_listen_muted(moment_idx, l)) {
                     if let Some(note) = routed_vst_note(lane) {
@@ -131,12 +131,12 @@ mod tests {
         std::fs::write(&map, bytes).unwrap();
         app.request_open(map);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(std::time::Instant::now() < deadline, "open job timed out");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     }
 
     /// Every lane and played sample of the open document gets its own one-sample clip.
@@ -144,14 +144,14 @@ mod tests {
         let hits = app.document().unwrap().composer.hitsounds().clone();
         for lane in hits.lanes() {
             for id in [lane.identity.clone(), lane.plays_as()] {
-                let tag = app.samples.len() as f32 + 1.0;
-                app.samples.entry(id).or_insert_with(|| Arc::new(AudioClip { samples: vec![tag], channels: 1, sample_rate: 48_000 }));
+                let tag = app.playback.samples.len() as f32 + 1.0;
+                app.playback.samples.entry(id).or_insert_with(|| Arc::new(AudioClip { samples: vec![tag], channels: 1, sample_rate: 48_000 }));
             }
         }
     }
 
     fn name_of(app: &Application, clip: &Arc<AudioClip>) -> String {
-        app.samples.iter().find(|(_, c)| Arc::ptr_eq(c, clip)).map_or_else(|| "foreign".into(), |(id, _)| format!("{id:?}"))
+        app.playback.samples.iter().find(|(_, c)| Arc::ptr_eq(c, clip)).map_or_else(|| "foreign".into(), |(id, _)| format!("{id:?}"))
     }
 
     fn describe(app: &Application, sounds: &[ScheduledSound]) -> Vec<String> {
@@ -165,16 +165,16 @@ mod tests {
         open(&mut app, scratch, "Map.osu", MAP);
         fill_samples(&mut app);
         app.set_lane_gain(clap(), 0.5);
-        app.mixer_fx.session.strips.insert(
+        app.plugins.mixer_fx.session.strips.insert(
             format!("lane:{}", project::lane_key(&clap())),
             vec![serde_json::from_str(r#"{"slot_id":"fx-1","plugin_path":"fx.vst3","name":"FX"}"#).unwrap()],
         );
         app.bump_revision_and_push_graph();
-        app.document.as_mut().unwrap().composer.listen_muted.push(HitKey { moment: 0, lane: normal() });
+        app.doc_session.document.as_mut().unwrap().composer.listen_muted.push(HitKey { moment: 0, lane: normal() });
         let (mut handle, _source) =
             drum_vst::DrumVstLiveHandle::new("vst-test".into(), "Test Drum Kit".into(), "test-kit.vst3".into(), None, true, Box::new(SilentDrumProcessor));
         handle.set_routed_notes(HashMap::from([(whistle(), 42)]));
-        app.drum_vst = Some(handle);
+        app.plugins.drum_vst = Some(handle);
         app
     }
 
@@ -201,34 +201,34 @@ mod tests {
         assert_eq!(midi, expected_midi);
 
         let composer = &app.document().unwrap().composer;
-        let (sounds, midi) = super::build_cues(&app, composer.hitsounds(), &composer.listen_muted, |id| app.samples.get(id).cloned());
+        let (sounds, midi) = super::build_cues(&app, composer.hitsounds(), &composer.listen_muted, |id| app.playback.samples.get(id).cloned());
         assert_eq!(describe(&app, &sounds), expected);
         assert_eq!(midi, expected_midi);
     }
 
     fn times_of(app: &Application, sounds: &[ScheduledSound], lane: &SampleIdentity) -> Vec<f64> {
-        let clip = app.samples.get(lane).unwrap();
+        let clip = app.playback.samples.get(lane).unwrap();
         sounds.iter().filter(|s| Arc::ptr_eq(&s.clip, clip)).map(|s| s.at_ms).collect()
     }
 
     fn cues_from_open(app: &Application, listen_muted: &[HitKey]) -> (Vec<ScheduledSound>, Vec<drum_vst::DrumMidiCue>) {
         let hits = app.document().unwrap().composer.hitsounds();
-        super::build_cues(app, hits, listen_muted, |id| app.samples.get(id).cloned())
+        super::build_cues(app, hits, listen_muted, |id| app.playback.samples.get(id).cloned())
     }
 
     #[test]
     fn build_cues_applies_lane_mute_and_solo_by_identity() {
         let scratch = Scratch::new("cue-schedule-mute-solo");
         let mut app = fixture(&scratch);
-        app.drum_vst = None;
+        app.plugins.drum_vst = None;
 
-        app.muted.push(clap());
+        app.playback.muted.push(clap());
         let (sounds, _) = cues_from_open(&app, &[]);
         assert!(times_of(&app, &sounds, &clap()).is_empty(), "a muted lane plays nothing");
         assert_eq!(times_of(&app, &sounds, &normal()), [1000.0, 1500.0, 2000.0, 3000.0, 3000.0]);
 
-        app.muted.clear();
-        app.solo.push(clap());
+        app.playback.muted.clear();
+        app.playback.solo.push(clap());
         let (sounds, _) = cues_from_open(&app, &[]);
         assert_eq!(describe(&app, &sounds).len(), 1, "a lane solo silences every lane outside it");
         assert_eq!(times_of(&app, &sounds, &clap()), [1500.0]);
@@ -238,7 +238,7 @@ mod tests {
     fn build_cues_skips_listen_mutes_only_when_given() {
         let scratch = Scratch::new("cue-schedule-listen-mutes");
         let mut app = fixture(&scratch);
-        app.drum_vst = None;
+        app.plugins.drum_vst = None;
         assert!(!app.document().unwrap().composer.listen_muted.is_empty());
 
         let (sounds, _) = cues_from_open(&app, &[]);
@@ -260,7 +260,7 @@ mod tests {
         let scratch = Scratch::new("cue-schedule-clip-lookup");
         let app = fixture(&scratch);
         let hits = app.document().unwrap().composer.hitsounds();
-        assert!(!app.samples.is_empty());
+        assert!(!app.playback.samples.is_empty());
 
         let (sounds, midi) = super::build_cues(&app, hits, &[], |_| None);
         assert!(sounds.is_empty(), "a lookup with no clip gives no audio cue");
@@ -284,7 +284,7 @@ mod tests {
         .unwrap();
         let other = Document::read(&other_map).unwrap();
 
-        let (sounds, midi) = super::build_cues(&app, other.composer.hitsounds(), &[], |id| app.samples.get(id).cloned());
+        let (sounds, midi) = super::build_cues(&app, other.composer.hitsounds(), &[], |id| app.playback.samples.get(id).cloned());
         assert_eq!(midi, [drum_vst::DrumMidiCue { at_ms: 4000.0, note: 42, velocity: 127 }]);
         assert_eq!(sounds.iter().map(|s| s.at_ms).collect::<Vec<_>>(), [4000.0, 4500.0]);
 
@@ -299,17 +299,17 @@ mod tests {
         let hits = app.document().unwrap().composer.hitsounds().clone();
         let at = hits.moments().iter().position(|m| m.hits().any(|l| *l == whistle())).unwrap();
         let midi_at = |app: &Application, muted: &[HitKey]| -> Vec<f64> {
-            super::build_cues(app, &hits, muted, |id| app.samples.get(id).cloned()).1.iter().map(|c| c.at_ms).collect()
+            super::build_cues(app, &hits, muted, |id| app.playback.samples.get(id).cloned()).1.iter().map(|c| c.at_ms).collect()
         };
         assert_eq!(midi_at(&app, &[]), [3000.0], "audible and not listen-muted");
         assert!(midi_at(&app, &[HitKey { moment: at, lane: whistle() }]).is_empty(), "a listen-muted hit sends no note");
         assert_eq!(midi_at(&app, &[HitKey { moment: at, lane: clap() }]), [3000.0], "another lane's listen mute is not this one's");
-        app.muted.push(whistle());
+        app.playback.muted.push(whistle());
         assert!(midi_at(&app, &[]).is_empty(), "a muted lane sends no note");
-        app.muted.clear();
-        app.solo.push(clap());
+        app.playback.muted.clear();
+        app.playback.solo.push(clap());
         assert!(midi_at(&app, &[]).is_empty(), "a solo outside the lane sends no note");
-        app.solo.push(whistle());
+        app.playback.solo.push(whistle());
         assert_eq!(midi_at(&app, &[]), [3000.0], "a soloed lane sends its note");
     }
 
@@ -320,7 +320,7 @@ mod tests {
         let mut hits = app.document().unwrap().composer.hitsounds().clone();
         let at = hits.moments().iter().position(|m| m.hits().any(|l| *l == whistle())).unwrap();
         let velocity = |app: &Application, hits: &dawsu_hitsounding::Hitsounds| -> u8 {
-            let (_, midi) = super::build_cues(app, hits, &[], |id| app.samples.get(id).cloned());
+            let (_, midi) = super::build_cues(app, hits, &[], |id| app.playback.samples.get(id).cloned());
             assert_eq!(midi.len(), 1, "{midi:?}");
             midi[0].velocity
         };
@@ -351,13 +351,13 @@ mod tests {
         .unwrap();
         crate::keysound_ops::settle_cue_clips(&app);
         assert!(!crate::keysound_ops::scheduled_keysound_cues(&app).is_empty(), "the open document has keysounds");
-        app.muted.push(normal());
-        app.solo.push(clap());
-        app.song_solo = true;
+        app.playback.muted.push(normal());
+        app.playback.solo.push(clap());
+        app.playback.song_solo = true;
         app.set_lane_gain(whistle(), 0.5);
 
         let hits = app.document().unwrap().composer.hitsounds().clone();
-        let (sounds, midi) = super::build_export_preview_cues(&app, &hits, |id| app.samples.get(id).cloned());
+        let (sounds, midi) = super::build_export_preview_cues(&app, &hits, |id| app.playback.samples.get(id).cloned());
         let hit = |sound: &str| format!("Standard {{ set: Normal, sound: {sound}, index: CustomIndex(0) }}");
         assert_eq!(
             describe(&app, &sounds),
@@ -392,7 +392,7 @@ mod tests {
         let moment = hits.add_moment(dawsu_foundation::SongTime::from_ms(5000.0), 100);
         hits.add_hit(moment, whistle2.clone());
         assert_eq!(hits.lane(&whistle2).map(|l| l.plays_as()), Some(whistle()));
-        let (sounds, midi) = super::build_cues(&app, &hits, &[], |id| app.samples.get(id).cloned());
+        let (sounds, midi) = super::build_cues(&app, &hits, &[], |id| app.playback.samples.get(id).cloned());
         assert_eq!(midi.iter().map(|c| (c.at_ms, c.note)).collect::<Vec<_>>(), [(3000.0, 42), (5000.0, 42)]);
         assert!(!sounds.iter().any(|s| s.at_ms == 5000.0), "a routed hit is MIDI, not audio");
     }

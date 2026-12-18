@@ -175,8 +175,8 @@ impl crate::Application {
         if warnings.is_empty() {
             return;
         }
-        self.status = warnings.join(" ");
-        with_store(|store| store.shown.clone_from(&self.status));
+        self.shell.status = warnings.join(" ");
+        with_store(|store| store.shown.clone_from(&self.shell.status));
         self.bump_view_revision();
     }
 
@@ -185,12 +185,12 @@ impl crate::Application {
     pub fn set_status_after_plugin_render(&mut self, done: impl Into<String>) {
         let shown = with_store(|store| std::mem::take(&mut store.shown));
         let mut parts = Vec::new();
-        if !shown.is_empty() && self.status == shown {
+        if !shown.is_empty() && self.shell.status == shown {
             parts.push(shown);
         }
         parts.extend(take_all());
         parts.push(done.into());
-        self.status = parts.join(" ");
+        self.shell.status = parts.join(" ");
         self.bump_view_revision();
     }
 }
@@ -223,7 +223,9 @@ mod tests {
     }
 
     fn app_with_status(status: &str) -> crate::Application {
-        crate::Application { status: status.into(), ..Default::default() }
+        let mut app = crate::Application::headless();
+        app.shell.status = status.into();
+        app
     }
 
     const KONTAKT_REJECTED: &str = "Kontakt 7 did not accept its saved settings (for a sampler like Kontakt: the loaded library); it plays its default sound.";
@@ -316,18 +318,18 @@ mod tests {
         assert!(silence.finish(Ok::<_, String>(()), kontakt()).is_ok());
         apply_state(Err::<(), _>("rejected again"), kontakt()); // repeat: shown once
         app.apply_plugin_warnings(); // what `poll_async_jobs` does every poll
-        assert_eq!(app.status, format!("{KONTAKT_REJECTED} {KONTAKT_SILENT}"));
+        assert_eq!(app.shell.status, format!("{KONTAKT_REJECTED} {KONTAKT_SILENT}"));
         assert!(take_all().is_empty(), "the poll drained the queue");
     }
 
     #[test]
     fn an_empty_poll_keeps_the_status_and_the_view_revision() {
         let mut app = app_with_status("Rendered 3 drum samples");
-        let revision = app.view_revision;
+        let revision = app.editor_view.view_revision;
         app.apply_plugin_warnings();
         app.apply_plugin_warnings();
-        assert_eq!(app.status, "Rendered 3 drum samples");
-        assert_eq!(app.view_revision, revision, "an empty poll must not invalidate the UI");
+        assert_eq!(app.shell.status, "Rendered 3 drum samples");
+        assert_eq!(app.editor_view.view_revision, revision, "an empty poll must not invalidate the UI");
     }
 
     #[test]
@@ -336,11 +338,11 @@ mod tests {
         push(no_sound_message("Kontakt 7"));
         app.apply_plugin_warnings();
         app.set_status_after_plugin_render("Bounced VST3 drums: staged 3 samples across 9 hits.");
-        assert_eq!(app.status, format!("{KONTAKT_SILENT} Bounced VST3 drums: staged 3 samples across 9 hits."));
+        assert_eq!(app.shell.status, format!("{KONTAKT_SILENT} Bounced VST3 drums: staged 3 samples across 9 hits."));
         // Not yet drained (no poll in between): still comes first.
         push(no_sound_message("Kontakt 7"));
         app.set_status_after_plugin_render("Done.");
-        assert_eq!(app.status, format!("{KONTAKT_SILENT} Done."));
+        assert_eq!(app.shell.status, format!("{KONTAKT_SILENT} Done."));
     }
 
     #[test]
@@ -350,8 +352,8 @@ mod tests {
         app.apply_plugin_warnings();
         app.set_status("The user did something else.");
         app.set_status_after_plugin_render("Done.");
-        assert_eq!(app.status, "Done.", "a warning no longer on screen is not brought back");
+        assert_eq!(app.shell.status, "Done.", "a warning no longer on screen is not brought back");
         app.set_status_after_plugin_render("Done again.");
-        assert_eq!(app.status, "Done again.");
+        assert_eq!(app.shell.status, "Done again.");
     }
 }

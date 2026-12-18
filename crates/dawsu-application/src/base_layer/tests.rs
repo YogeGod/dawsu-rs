@@ -29,20 +29,20 @@ fn folder_entries(dir: &Path) -> Vec<String> {
 fn app_with_temp_data(scratch: &Scratch) -> crate::Application {
     let mut app = crate::Application::headless();
     let data_root = scratch.path("appdata");
-    app.project_root = Some(data_root.join("projects"));
-    app.data_root = data_root;
+    app.doc_session.project_root = Some(data_root.join("projects"));
+    app.shell.data_root = data_root;
     app
 }
 
 fn open_map(app: &mut crate::Application, path: &Path) {
     app.request_open(path.to_path_buf());
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.busy {
+    while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 }
 
 // The Shared Base UI (ui/lib/sharedBase.js, BaseDiffStrip, SharedBaseModal) reads these names.
@@ -174,7 +174,7 @@ fn overrides_are_preserved_unless_overwrite_is_true_and_clear_removes_file() {
     open_map(&mut app, &hard);
     // Simulate a mapper editing the 1000ms moment on Hard while Shared Base is enabled.
     let whistle = resolve_sample("Skin|normal-hitwhistle").unwrap();
-    app.document.as_mut().unwrap().composer.add(1000.0, whistle.clone(), 90, 5.0);
+    app.doc_session.document.as_mut().unwrap().composer.add(1000.0, whistle.clone(), 90, 5.0);
     app.refresh_recovery_edit();
 
     let status = app.shared_base_status();
@@ -255,7 +255,7 @@ fn coverage_summary_respects_fallback_sound() {
     let mut app = app_with_temp_data(&scratch);
     open_map(&mut app, &diff);
     // Remove the default hitnormal so the 1000ms object has 0 explicit hits.
-    let doc = app.document.as_mut().unwrap();
+    let doc = app.doc_session.document.as_mut().unwrap();
     let moment_id = MomentId(0);
     let existing: Vec<_> = doc.composer.hitsounds().moment(moment_id).hits().cloned().collect();
     doc.composer.apply("Clear hits", |h| {
@@ -323,11 +323,11 @@ fn live_diff_projections_and_volume_envelope_and_relink_moved_mapset() {
     fs::write(&normal, sample_osu("Normal", &["256,192,1000,1,0,0:0:0:100:", "256,192,3000,1,0,0:0:0:100:"])).unwrap();
 
     let mut app = app_with_temp_data(&scratch);
-    app.preferences.songs_folder = songs.clone();
+    app.shell.preferences.songs_folder = songs.clone();
     open_map(&mut app, &hard);
     app.shared_base_capture_current().unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.async_jobs.shared_base_scan.is_active() {
+    while app.jobs.async_jobs.shared_base_scan.is_active() {
         app.poll();
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(2));
@@ -443,13 +443,13 @@ fn apply_base_to_all_diffs_succeeds_with_volume_envelope() {
 fn save_map(app: &mut crate::Application) {
     app.save();
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.busy {
+    while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(!app.save_review_pending(), "unexpected save review during test");
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 }
 
 #[test]
@@ -472,7 +472,7 @@ fn apply_base_to_all_keeps_overrides_recorded_by_editing_mixed_case_diff() {
 
     open_map(&mut app, &hard);
     let whistle = resolve_sample("Skin|normal-hitwhistle").unwrap();
-    app.document.as_mut().unwrap().composer.add(1000.0, whistle, 90, 5.0);
+    app.doc_session.document.as_mut().unwrap().composer.add(1000.0, whistle, 90, 5.0);
     app.refresh_recovery_edit();
     save_map(&mut app);
 
@@ -668,8 +668,8 @@ fn base_layer_cache_avoids_disk_reads_on_getters_and_propagates_save_errors() {
 
     let projects_dir = scratch.path("appdata").join("projects");
     let base_path = storage_path(&projects_dir, &diff).unwrap();
-    assert!(app.base_layer.cache.base_path.as_ref() == Some(&base_path));
-    assert!(app.base_layer.cache.layer_revision >= 3);
+    assert!(app.doc_session.base_layer.cache.base_path.as_ref() == Some(&base_path));
+    assert!(app.doc_session.base_layer.cache.layer_revision >= 3);
 
     // Delete the file on disk: all read getters must continue reading from cached_layer with zero disk I/O.
     fs::remove_file(&base_path).unwrap();
@@ -681,8 +681,8 @@ fn base_layer_cache_avoids_disk_reads_on_getters_and_propagates_save_errors() {
 
     // Closing the document invalidates the cache.
     app.close_document();
-    assert!(app.base_layer.cache.cached_layer.is_none());
-    assert!(app.base_layer.cache.base_path.is_none());
+    assert!(app.doc_session.base_layer.cache.cached_layer.is_none());
+    assert!(app.doc_session.base_layer.cache.base_path.is_none());
 
     // Write mutators propagate save_base errors when the file is locked.
     #[cfg(windows)]
@@ -720,13 +720,13 @@ fn slider_body_rule_applies_without_moments_clears_whistle_set_and_registers_lan
     fs::write(&hard, sample_osu("Hard", &[slider_line])).unwrap();
 
     let mut app = app_with_temp_data(&scratch);
-    app.preferences.default_samples = defaults_dir;
+    app.shell.preferences.default_samples = defaults_dir;
     open_map(&mut app, &insane);
     app.shared_base_capture_current().unwrap();
 
     open_map(&mut app, &hard);
     // Give the slider an explicit Drum whistle_set before applying Soft SliderBody rule.
-    app.document.as_mut().unwrap().composer.apply("Explicit whistle set", |hits| {
+    app.doc_session.document.as_mut().unwrap().composer.apply("Explicit whistle set", |hits| {
         hits.set_body_whistle_set(0, Some(SampleSet::Drum));
         hits.set_body_whistle(0, false);
     });
@@ -764,12 +764,12 @@ fn slider_body_rule_applies_without_moments_clears_whistle_set_and_registers_lan
         app.discard_and_open();
     }
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.busy {
+    while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     app.shared_base_add_rule(Some("map [hard].osu"), BaseRule::SliderBody { slider_time_ms: 1000, sample_set: "soft".into(), whistle: true }).unwrap();
     let all_res = app.shared_base_apply_to_all_diffs(5.0, false).unwrap();
     assert!(all_res.failed_diffs.is_empty(), "failures: {:?}", all_res.failed_diffs);
@@ -828,12 +828,12 @@ fn c1_rule_emptied_gameplay_moment_preserves_hitnormal_and_no_object_clears_clea
             app.discard_and_open();
         }
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     };
 
     // Hard kept its normal-hitnormal and stripped normal-hitclap.
@@ -897,7 +897,7 @@ fn c2_spawn_shared_base_apply_all_blocks_concurrent_ops_and_merges_overrides_on_
     app.spawn_shared_base_apply_all(5.0, true).unwrap();
     assert!(app.is_shared_base_applying_all());
     assert!(app.is_busy());
-    assert!(app.async_jobs.has_disk_write_in_flight());
+    assert!(app.jobs.async_jobs.has_disk_write_in_flight());
 
     // Mutators & open/save entry points refuse or no-op while is_busy() is true.
     assert!(app.shared_base_capture_current().is_err());
@@ -937,19 +937,19 @@ fn c3_m2_sibling_scan_loading_flag_guide_objects_and_osu_watch_cursors() {
     open_map(&mut app, &insane);
     // Wait for initial async scan to complete.
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.async_jobs.shared_base_scan.is_active() {
+    while app.jobs.async_jobs.shared_base_scan.is_active() {
         app.poll();
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(2));
     }
 
     // Loading flag starts true when sibling cache is cleared, and clears after scan completes.
-    app.async_jobs.shared_base_scan.sibling_cache.invalidate_paths(std::slice::from_ref(&hard));
+    app.jobs.async_jobs.shared_base_scan.sibling_cache.invalidate_paths(std::slice::from_ref(&hard));
     let loading_tabs = app.shared_base_diff_projections(5.0);
     assert!(loading_tabs.iter().find(|t| t.file == "Map [Hard].osu").unwrap().loading);
     app.request_shared_base_scan(5.0);
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.async_jobs.shared_base_scan.is_active() {
+    while app.jobs.async_jobs.shared_base_scan.is_active() {
         app.poll();
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(2));
@@ -964,26 +964,26 @@ fn c3_m2_sibling_scan_loading_flag_guide_objects_and_osu_watch_cursors() {
     };
     let expected_times: Vec<f64> =
         decompiled_hard.moments().iter().filter(|m| !matches!(m.place(), dawsu_hitsounding::Place::NoObject)).map(|m| m.time().ms()).collect();
-    let cached_entry = app.async_jobs.shared_base_scan.sibling_cache.get(&hard).unwrap();
+    let cached_entry = app.jobs.async_jobs.shared_base_scan.sibling_cache.get(&hard).unwrap();
     let guide_times: Vec<f64> = cached_entry.guide_objects.iter().map(|g| g.time_ms).collect();
     assert_eq!(guide_times, expected_times);
 
     // OsuWatch sibling revision advances without starving take_siblings_changed() or SharedBaseScan.
     std::thread::sleep(Duration::from_millis(35));
     fs::write(&hard, sample_osu("Hard", &["256,192,1000,1,0,0:0:0:100:", "256,192,4000,1,0,0:0:0:100:"])).unwrap();
-    app.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
-    let rev_before = app.osu_watch.siblings_revision();
+    app.doc_session.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
+    let rev_before = app.doc_session.osu_watch.siblings_revision();
     app.poll();
-    assert!(app.osu_watch.siblings_revision() > rev_before);
+    assert!(app.doc_session.osu_watch.siblings_revision() > rev_before);
     assert!(app.take_siblings_changed());
     app.poll();
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.async_jobs.shared_base_scan.is_active() {
+    while app.jobs.async_jobs.shared_base_scan.is_active() {
         app.poll();
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(2));
     }
-    let updated_entry = app.async_jobs.shared_base_scan.sibling_cache.get(&hard).unwrap();
+    let updated_entry = app.jobs.async_jobs.shared_base_scan.sibling_cache.get(&hard).unwrap();
     assert_eq!(updated_entry.index.len(), 2);
 }
 
@@ -1001,11 +1001,11 @@ fn shared_base_apply_all_in_flight_blocks_open_save_export_hs_diff_and_volume_wr
     open_map(&mut app, &insane);
     // Make document dirty so request_open would set pending_open if unguarded, and save() would spawn a job.
     let whistle = resolve_sample("Skin|normal-hitwhistle").unwrap();
-    app.document.as_mut().unwrap().composer.add(1000.0, whistle, 90, 5.0);
+    app.doc_session.document.as_mut().unwrap().composer.add(1000.0, whistle, 90, 5.0);
     assert!(app.is_dirty());
 
     let (_tx, rx) = std::sync::mpsc::channel();
-    app.async_jobs.shared_base_apply_all = Some(rx);
+    app.jobs.async_jobs.shared_base_apply_all = Some(rx);
     assert!(app.is_busy());
     assert!(app.is_mapset_busy());
 
@@ -1013,27 +1013,27 @@ fn shared_base_apply_all_in_flight_blocks_open_save_export_hs_diff_and_volume_wr
     app.request_open(hard.clone());
     assert!(!app.has_pending_open(), "request_open must ignore while shared_base_apply_all is in flight");
     app.request_open_practice_mapset();
-    assert!(app.jobs.is_none());
-    app.revert_requested = true;
+    assert!(app.jobs.jobs.is_none());
+    app.doc_session.revert_requested = true;
     app.confirm_revert();
     assert!(app.revert_requested(), "confirm_revert must ignore while shared_base_apply_all is in flight");
-    app.revert_requested = false;
+    app.doc_session.revert_requested = false;
     app.revert_document();
     assert!(!app.revert_requested());
     assert!(app.begin_revert_mapset(&[]).is_err());
     assert!(app.begin_undo_mapset_revert().is_err());
-    app.pending_open = Some(hard.clone());
+    app.shell.pending_open = Some(hard.clone());
     app.discard_and_open();
     assert!(app.has_pending_open(), "discard_and_open must ignore while shared_base_apply_all is in flight");
-    app.pending_open = None;
+    app.shell.pending_open = None;
     app.start_reload_from_disk("reload", true);
-    assert!(app.jobs.is_none());
+    assert!(app.jobs.jobs.is_none());
 
     // save.rs guards
     app.save();
-    assert!(app.jobs.is_none(), "save must ignore while shared_base_apply_all is in flight");
+    assert!(app.jobs.jobs.is_none(), "save must ignore while shared_base_apply_all is in flight");
     app.apply_output();
-    assert!(app.jobs.is_none());
+    assert!(app.jobs.jobs.is_none());
 
     // export.rs guard
     let export_err = app.run_export(0).unwrap_err();
@@ -1047,9 +1047,9 @@ fn shared_base_apply_all_in_flight_blocks_open_save_export_hs_diff_and_volume_wr
     app.clear_error();
     app.write_volume_curves();
     assert!(app.error().is_none(), "write_volume_curves must return early when is_busy(): {:?}", app.error());
-    assert!(app.jobs.is_none());
+    assert!(app.jobs.jobs.is_none());
 
-    app.async_jobs.shared_base_apply_all = None;
+    app.jobs.async_jobs.shared_base_apply_all = None;
 }
 
 #[test]
@@ -1067,7 +1067,7 @@ fn oversized_sibling_osu_is_skipped_cleanly_without_panic_or_stuck_loading() {
     let mut app = app_with_temp_data(&scratch);
     open_map(&mut app, &insane);
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.async_jobs.shared_base_scan.is_active() {
+    while app.jobs.async_jobs.shared_base_scan.is_active() {
         app.poll();
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(2));

@@ -215,16 +215,16 @@ pub(crate) fn moment_playback_for_app<'a>(
 ) -> Option<MomentPlaybackSummary> {
     let merges = app.set_merges();
     let bus_muted =
-        app.preferences.hitsounds_muted || crate::keysound_ops::hitsound_bus_muted_by_solo(app) || !crate::keysound_ops::transport_cue_visibility(app).0;
+        app.shell.preferences.hitsounds_muted || crate::keysound_ops::hitsound_bus_muted_by_solo(app) || !crate::keysound_ops::transport_cue_visibility(app).0;
     let vst_active = app.drum_vst_plays_routed_hits();
     resolve_moment_playback_with_mutes(
         hits,
         selection,
-        &app.muted,
-        &app.solo,
+        &app.playback.muted,
+        &app.playback.solo,
         app.skin_sounds_only(),
         |lane| {
-            let vst = app.drum_vst.as_ref().filter(|_| vst_active)?;
+            let vst = app.plugins.drum_vst.as_ref().filter(|_| vst_active)?;
             vst.routed_note_for(lane).or_else(|| {
                 let played = hits.lane(lane)?.plays_as();
                 (&played != lane).then(|| vst.routed_note_for(&played)).flatten()
@@ -442,7 +442,7 @@ mod tests {
         let mut app = Application::headless();
         app.request_open(map);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy || app.document.is_none() {
+        while app.jobs.busy || app.doc_session.document.is_none() {
             app.poll();
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
@@ -451,7 +451,7 @@ mod tests {
         let skin_base = SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(0) };
         let (mut handle, _src) = drum_vst::DrumVstLiveHandle::new("vst-1".into(), "Kit".into(), "kit.vst3".into(), None, true, Box::new(SilentProcessor));
         handle.set_routed_notes(HashMap::from([(skin_base, 36)]));
-        app.drum_vst = Some(handle);
+        app.plugins.drum_vst = Some(handle);
 
         let hits = app.document().unwrap().composer.hitsounds().clone();
         let lane = hits.moments()[0].hits().next().unwrap().clone();
@@ -469,7 +469,7 @@ mod tests {
         assert_eq!(skin.sounds[0].vst_note, None);
 
         // 3. Global hitsounds mute marks hits muted in playback summary.
-        app.preferences.hitsounds_muted = true;
+        app.shell.preferences.hitsounds_muted = true;
         let muted = moment_playback_for_app(&app, &hits, [(0usize, &lane)].into_iter(), &none_muted).unwrap();
         assert!(muted.sounds[0].muted_by_mixer);
     }

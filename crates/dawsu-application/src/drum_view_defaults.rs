@@ -34,7 +34,7 @@ impl DrumView {
         }
         for sibling in other_difficulties(&folder, &current) {
             let cached = self.per_diff.get_mut(&sibling).map(|kit: &mut Kit| (apply(&mut kit.preset), write_dawsudrum(&kit.preset)));
-            let Some(root) = app.project_root.as_deref() else {
+            let Some(root) = app.doc_session.project_root.as_deref() else {
                 changed += usize::from(cached.is_some_and(|(c, _)| c));
                 continue;
             };
@@ -134,18 +134,18 @@ mod tests {
     fn open(app: &mut Application, drums: &mut DrumView, path: PathBuf) -> PathBuf {
         app.request_open(path);
         let deadline = Instant::now() + Duration::from_secs(20);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "timed out");
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         drums.sync_on_document_open(app);
         app.document().unwrap().path.clone()
     }
 
     fn saved_lanes(app: &Application, map: &Path) -> Vec<Option<String>> {
-        let project = crate::project::Project::load(app.project_root.as_deref().unwrap(), None, map).unwrap();
+        let project = crate::project::Project::load(app.doc_session.project_root.as_deref().unwrap(), None, map).unwrap();
         let map = dawsu_hitsounding::drums::read_dawsudrum(project.settings.drum_map_json.as_deref().expect("a saved drum map")).unwrap();
         map.rows.into_iter().map(|r| r.lane).collect()
     }
@@ -190,7 +190,7 @@ mod tests {
         // Insane's drum map and the mapset-wide kit the other difficulties share.
         assert_eq!(drums.apply_sound_defaults_to_other_difficulties(&app, true), Ok(2));
         assert_eq!(saved_lanes(&app, &insane)[0].as_deref(), Some("Skin|normal-hitnormal"), "the session file is rewritten");
-        let backups = app.project_root.as_deref().unwrap().join("backups");
+        let backups = app.doc_session.project_root.as_deref().unwrap().join("backups");
         assert!(std::fs::read_dir(&backups).is_ok_and(|mut d| d.next().is_some()), "a backup first");
         assert_eq!(hard_rows(&drums, &app), hard_before, "the open difficulty keeps its drum map");
 

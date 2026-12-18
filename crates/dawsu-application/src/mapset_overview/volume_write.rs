@@ -40,7 +40,7 @@ impl Application {
         if self.is_busy() {
             return;
         }
-        let refusal = match self.document.as_ref() {
+        let refusal = match self.doc_session.document.as_ref() {
             None => Some("Open a difficulty first.".to_string()),
             Some(_) if self.is_dirty() => Some(format!("{SAVE_FIRST}.")),
             Some(d) => {
@@ -49,17 +49,17 @@ impl Application {
             }
         };
         if let Some(refusal) = refusal {
-            self.error = Some(refusal);
+            self.shell.error = Some(refusal);
             self.bump_view_revision();
             return;
         }
         let curves: Curves = self.volume_curves().curves().iter().filter(|(_, c)| !c.is_empty()).map(|(k, c)| (k.clone(), c.clone())).collect();
         if curves.is_empty() {
-            self.error = Some(format!("{NOTHING_TO_WRITE}."));
+            self.shell.error = Some(format!("{NOTHING_TO_WRITE}."));
             self.bump_view_revision();
             return;
         }
-        let clean = self.preferences.clean_redundant_greenlines;
+        let clean = self.shell.preferences.clean_redundant_greenlines;
         self.review_job(move |source, cancel, _diagnostics, progress| {
             plan_volume_write(&source, &curves, clean, &|| cancel.load(Ordering::Relaxed), progress, raster)
         });

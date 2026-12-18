@@ -160,28 +160,29 @@ impl SampleEditorVstState {
 impl Application {
     /// Returns the lane identity currently open in the Sample Editor (O(1), no snapshot cloning).
     pub fn sample_editor_target_lane(&self) -> Option<&SampleIdentity> {
-        if !self.sample_editor.open {
+        if !self.editor_view.sample_editor.open {
             return None;
         }
-        match self.sample_editor.target.as_ref()? {
+        match self.editor_view.sample_editor.target.as_ref()? {
             SampleEditTarget::Lane { lane, .. } => Some(lane),
             SampleEditTarget::StandaloneFile { .. } => None,
         }
     }
 
     pub(crate) fn sample_editor_available_effects(&self) -> Vec<AvailableEffectView> {
-        crate::mixer_fx::available_effects_from(&self.vst3)
+        crate::mixer_fx::available_effects_from(&self.plugins.vst3)
     }
 
     pub(crate) fn sample_editor_vst3_slot_views(&self) -> Vec<SampleEditorFxSlotView> {
-        self.sample_editor
+        self.editor_view
+            .sample_editor
             .vst
             .slots
             .iter()
             .map(|slot| {
                 let (editor_open, alive) = match &slot.instance_id {
                     Some(id) => {
-                        let ed = self.vst3.instance_editor_open(id);
+                        let ed = self.plugins.vst3.instance_editor_open(id);
                         (ed.unwrap_or(false), ed.is_some())
                     }
                     None => (slot.mock_editor_open, true),
@@ -203,56 +204,56 @@ impl Application {
     }
 
     pub(crate) fn sample_editor_has_open_vst3_editor(&self) -> bool {
-        self.sample_editor.vst.slots.iter().any(|slot| {
+        self.editor_view.sample_editor.vst.slots.iter().any(|slot| {
             !slot.bypassed
                 && match &slot.instance_id {
-                    Some(id) => self.vst3.instance_editor_open(id).unwrap_or(false),
+                    Some(id) => self.plugins.vst3.instance_editor_open(id).unwrap_or(false),
                     None => slot.mock_editor_open,
                 }
         })
     }
 
     pub(crate) fn unload_sample_editor_vst3(&mut self) {
-        self.sample_editor.session_id = self.sample_editor.session_id.wrapping_add(1);
-        self.sample_editor.vst.signal_cancel();
-        self.sample_editor.vst.signal_bounce_cancel();
-        self.sample_editor.vst.spawn_rx = None;
-        self.sample_editor.vst.bounce_rx = None;
-        self.sample_editor.vst.pending_silent_bounce = None;
-        let slots = std::mem::take(&mut self.sample_editor.vst.slots);
+        self.editor_view.sample_editor.session_id = self.editor_view.sample_editor.session_id.wrapping_add(1);
+        self.editor_view.sample_editor.vst.signal_cancel();
+        self.editor_view.sample_editor.vst.signal_bounce_cancel();
+        self.editor_view.sample_editor.vst.spawn_rx = None;
+        self.editor_view.sample_editor.vst.bounce_rx = None;
+        self.editor_view.sample_editor.vst.pending_silent_bounce = None;
+        let slots = std::mem::take(&mut self.editor_view.sample_editor.vst.slots);
         for slot in slots {
             if let Some(id) = slot.instance_id {
-                let _ = self.vst3.unload_plugin(&id);
+                let _ = self.plugins.vst3.unload_plugin(&id);
             }
         }
     }
 
     /// Spawns a new independent VST3 effect insert for the Sample Editor on a background thread.
     pub fn sample_editor_add_vst3(&mut self, plugin_path: String, plugin_uid: Option<String>, display_name: Option<String>) -> Result<(), String> {
-        if !self.sample_editor.open {
+        if !self.editor_view.sample_editor.open {
             return Err("Open a sample in the Sample Editor first.".into());
         }
-        if self.sample_editor.vst.is_loading() {
+        if self.editor_view.sample_editor.vst.is_loading() {
             return Err("Wait for the current VST3 plugin to finish loading.".into());
         }
-        if self.sample_editor.vst.slots.len() >= MAX_SAMPLE_EDITOR_VST3 {
+        if self.editor_view.sample_editor.vst.slots.len() >= MAX_SAMPLE_EDITOR_VST3 {
             return Err(format!("Maximum of {MAX_SAMPLE_EDITOR_VST3} VST3 inserts reached."));
         }
-        let host_exe = self.vst3.host_executable().map_err(|e| e.to_string())?;
-        let shm_name = self.vst3.next_shm_name();
-        let sr = self.sample_editor.source_clip.as_ref().map_or(48_000, |c| c.sample_rate.clamp(1, MAX_OUTPUT_SAMPLE_RATE));
-        let session_id = self.sample_editor.session_id;
-        let seq = self.sample_editor.vst.next_slot_seq;
-        self.sample_editor.vst.next_slot_seq += 1;
+        let host_exe = self.plugins.vst3.host_executable().map_err(|e| e.to_string())?;
+        let shm_name = self.plugins.vst3.next_shm_name();
+        let sr = self.editor_view.sample_editor.source_clip.as_ref().map_or(48_000, |c| c.sample_rate.clamp(1, MAX_OUTPUT_SAMPLE_RATE));
+        let session_id = self.editor_view.sample_editor.session_id;
+        let seq = self.editor_view.sample_editor.vst.next_slot_seq;
+        self.editor_view.sample_editor.vst.next_slot_seq += 1;
         let slot_id = format!("se-fx-{seq}");
         let name = display_name
             .filter(|n| !n.trim().is_empty())
             .unwrap_or_else(|| PathBuf::from(&plugin_path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "VST3 FX".into()));
         let pid = std::process::id();
         let (tx, rx) = mpsc::channel();
-        self.sample_editor.vst.spawn_rx = Some(rx);
-        self.sample_editor.error = None;
-        self.sample_editor.bump();
+        self.editor_view.sample_editor.vst.spawn_rx = Some(rx);
+        self.editor_view.sample_editor.error = None;
+        self.editor_view.sample_editor.bump();
 
         let path_clone = plugin_path.clone();
         let uid_clone = plugin_uid.clone();
@@ -275,20 +276,20 @@ impl Application {
     }
 
     pub fn sample_editor_remove_vst3(&mut self, slot_id: &str) {
-        let Some(pos) = self.sample_editor.vst.slots.iter().position(|s| s.slot_id == slot_id) else {
+        let Some(pos) = self.editor_view.sample_editor.vst.slots.iter().position(|s| s.slot_id == slot_id) else {
             return;
         };
-        let removed = self.sample_editor.vst.slots.remove(pos);
+        let removed = self.editor_view.sample_editor.vst.slots.remove(pos);
         if let Some(id) = removed.instance_id {
-            let _ = self.vst3.unload_plugin(&id);
+            let _ = self.plugins.vst3.unload_plugin(&id);
         }
-        self.sample_editor.vst.pending_silent_bounce = None;
-        self.sample_editor.bump();
+        self.editor_view.sample_editor.vst.pending_silent_bounce = None;
+        self.editor_view.sample_editor.bump();
         self.schedule_sample_editor_render();
     }
 
     pub fn sample_editor_set_vst3_bypass(&mut self, slot_id: &str, bypassed: bool) {
-        let Some(slot) = self.sample_editor.vst.slots.iter_mut().find(|s| s.slot_id == slot_id) else {
+        let Some(slot) = self.editor_view.sample_editor.vst.slots.iter_mut().find(|s| s.slot_id == slot_id) else {
             return;
         };
         if slot.bypassed == bypassed {
@@ -296,61 +297,61 @@ impl Application {
         }
         slot.bypassed = bypassed;
         if let Some(id) = &slot.instance_id {
-            let _ = self.vst3.set_plugin_bypass(id, bypassed);
+            let _ = self.plugins.vst3.set_plugin_bypass(id, bypassed);
         }
-        self.sample_editor.vst.pending_silent_bounce = None;
-        self.sample_editor.bump();
+        self.editor_view.sample_editor.vst.pending_silent_bounce = None;
+        self.editor_view.sample_editor.bump();
         self.schedule_sample_editor_render();
     }
 
     pub fn sample_editor_set_vst3_wet_dry(&mut self, slot_id: &str, wet_dry: f32) {
         let clamped = if wet_dry.is_finite() { wet_dry.clamp(0.0, 1.0) } else { 1.0 };
-        let Some(slot) = self.sample_editor.vst.slots.iter_mut().find(|s| s.slot_id == slot_id) else {
+        let Some(slot) = self.editor_view.sample_editor.vst.slots.iter_mut().find(|s| s.slot_id == slot_id) else {
             return;
         };
         if (slot.wet_dry - clamped).abs() < 1e-4 {
             return;
         }
         slot.wet_dry = clamped;
-        self.sample_editor.vst.pending_silent_bounce = None;
-        self.sample_editor.bump();
+        self.editor_view.sample_editor.vst.pending_silent_bounce = None;
+        self.editor_view.sample_editor.bump();
         self.schedule_sample_editor_render();
     }
 
     pub fn sample_editor_move_vst3(&mut self, slot_id: &str, new_index: usize) {
-        let Some(old_index) = self.sample_editor.vst.slots.iter().position(|s| s.slot_id == slot_id) else {
+        let Some(old_index) = self.editor_view.sample_editor.vst.slots.iter().position(|s| s.slot_id == slot_id) else {
             return;
         };
-        let target = new_index.min(self.sample_editor.vst.slots.len().saturating_sub(1));
+        let target = new_index.min(self.editor_view.sample_editor.vst.slots.len().saturating_sub(1));
         if old_index == target {
             return;
         }
-        let slot = self.sample_editor.vst.slots.remove(old_index);
-        self.sample_editor.vst.slots.insert(target, slot);
-        self.sample_editor.vst.pending_silent_bounce = None;
-        self.sample_editor.bump();
+        let slot = self.editor_view.sample_editor.vst.slots.remove(old_index);
+        self.editor_view.sample_editor.vst.slots.insert(target, slot);
+        self.editor_view.sample_editor.vst.pending_silent_bounce = None;
+        self.editor_view.sample_editor.bump();
         self.schedule_sample_editor_render();
     }
 
     pub fn sample_editor_toggle_vst3_editor(&mut self, slot_id: &str) -> Result<(), String> {
-        let Some(idx) = self.sample_editor.vst.slots.iter().position(|s| s.slot_id == slot_id) else {
+        let Some(idx) = self.editor_view.sample_editor.vst.slots.iter().position(|s| s.slot_id == slot_id) else {
             return Err("VST3 insert slot not found.".into());
         };
-        let instance_id = self.sample_editor.vst.slots[idx].instance_id.clone();
+        let instance_id = self.editor_view.sample_editor.vst.slots[idx].instance_id.clone();
         if let Some(id) = instance_id {
-            let currently_open = self.vst3.instance_editor_open(&id).unwrap_or(false);
+            let currently_open = self.plugins.vst3.instance_editor_open(&id).unwrap_or(false);
             if currently_open {
-                let _ = self.vst3.close_editor(&id);
-                self.sample_editor.bump();
+                let _ = self.plugins.vst3.close_editor(&id);
+                self.editor_view.sample_editor.bump();
                 self.schedule_sample_editor_render();
             } else {
-                self.vst3.open_editor(&id).map_err(|e| e.to_string())?;
-                self.sample_editor.bump();
+                self.plugins.vst3.open_editor(&id).map_err(|e| e.to_string())?;
+                self.editor_view.sample_editor.bump();
             }
         } else {
-            let was_open = self.sample_editor.vst.slots[idx].mock_editor_open;
-            self.sample_editor.vst.slots[idx].mock_editor_open = !was_open;
-            self.sample_editor.bump();
+            let was_open = self.editor_view.sample_editor.vst.slots[idx].mock_editor_open;
+            self.editor_view.sample_editor.vst.slots[idx].mock_editor_open = !was_open;
+            self.editor_view.sample_editor.bump();
             if was_open {
                 self.schedule_sample_editor_render();
             }
@@ -360,15 +361,15 @@ impl Application {
 
     /// Re-renders the Sample Editor preview through the current VST3 chain (e.g. after tweaking plugin knobs).
     pub fn sample_editor_refresh_vst3(&mut self) {
-        if self.sample_editor.open {
-            self.sample_editor.bump();
+        if self.editor_view.sample_editor.open {
+            self.editor_view.sample_editor.bump();
             self.schedule_sample_editor_render();
         }
     }
 
     pub fn sample_editor_cancel_silent_bounce(&mut self) {
-        if self.sample_editor.vst.pending_silent_bounce.take().is_some() {
-            self.sample_editor.bump();
+        if self.editor_view.sample_editor.vst.pending_silent_bounce.take().is_some() {
+            self.editor_view.sample_editor.bump();
         }
     }
 
@@ -376,16 +377,16 @@ impl Application {
     /// Runs synchronously when zero active VST3 slots are loaded, or asynchronously on a background
     /// worker when >= 1 active VST3 slot is loaded (keeping the 60 Hz UI thread non-blocking).
     pub fn sample_editor_start_bounce(&mut self, target: SampleBounceTarget, allow_silent: bool) -> Result<(), String> {
-        if !self.sample_editor.open {
+        if !self.editor_view.sample_editor.open {
             return Err("Open a sample in the Sample Editor first.".into());
         }
-        if self.sample_editor.vst.is_bouncing() {
+        if self.editor_view.sample_editor.vst.is_bouncing() {
             return Err("A sample bounce is already in progress.".into());
         }
-        self.sample_editor.vst.pending_silent_bounce = None;
-        self.sample_editor.error = None;
+        self.editor_view.sample_editor.vst.pending_silent_bounce = None;
+        self.editor_view.sample_editor.error = None;
 
-        if !self.sample_editor.vst.has_active_slots() {
+        if !self.editor_view.sample_editor.vst.has_active_slots() {
             let res = match &target {
                 SampleBounceTarget::ReplaceLane => self.sample_editor_bounce_replace_lane(allow_silent).map(|_| ()),
                 SampleBounceTarget::NewLane => self.sample_editor_bounce_to_new_lane(allow_silent).map(|_| ()),
@@ -393,12 +394,12 @@ impl Application {
             };
             if let Err(err) = res {
                 if err == SILENT_OUTPUT_CONFIRM_ERR {
-                    self.sample_editor.vst.pending_silent_bounce = Some(target);
-                    self.sample_editor.bump();
+                    self.editor_view.sample_editor.vst.pending_silent_bounce = Some(target);
+                    self.editor_view.sample_editor.bump();
                     return Ok(());
                 }
-                self.sample_editor.error = Some(err.clone());
-                self.sample_editor.bump();
+                self.editor_view.sample_editor.error = Some(err.clone());
+                self.editor_view.sample_editor.bump();
                 return Err(err);
             }
             return Ok(());
@@ -409,13 +410,13 @@ impl Application {
             return Err("Finish the current operation before bouncing a sample.".into());
         }
         let (map_path, expected_lane, doc_generation) = match &target {
-            SampleBounceTarget::ReplaceLane => match self.sample_editor.target.as_ref() {
+            SampleBounceTarget::ReplaceLane => match self.editor_view.sample_editor.target.as_ref() {
                 Some(SampleEditTarget::Lane { map_path, doc_generation, lane, can_replace, .. }) => {
                     if !*can_replace {
                         return Err("Slider body samples cannot be replaced here; use Bounce to new lane or Save WAV copy.".into());
                     }
-                    let doc = self.document.as_ref().ok_or("Open a difficulty first.")?;
-                    if doc.path != *map_path || self.document_generation != *doc_generation {
+                    let doc = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
+                    if doc.path != *map_path || self.doc_session.document_generation != *doc_generation {
                         return Err("The open difficulty changed while editing this sample.".into());
                     }
                     (Some(map_path.clone()), Some(lane.clone()), *doc_generation)
@@ -426,28 +427,29 @@ impl Application {
                 None => return Err("Open a sample in the Sample Editor first.".into()),
             },
             SampleBounceTarget::NewLane => {
-                if self.document.is_none() {
+                if self.doc_session.document.is_none() {
                     return Err("Open a difficulty first.".into());
                 }
-                (None, None, self.document_generation)
+                (None, None, self.doc_session.document_generation)
             }
-            SampleBounceTarget::SaveWav(_) => (None, None, self.document_generation),
+            SampleBounceTarget::SaveWav(_) => (None, None, self.doc_session.document_generation),
         };
-        let stem = self.sample_editor.target.as_ref().map(|t| clean_stem(t.label())).ok_or("Open a sample in the Sample Editor first.")?;
-        let source = self.sample_editor.source_clip.clone().ok_or("No sample loaded in Sample Editor.")?;
-        let layer_b = self.sample_editor.layer_b_clip.clone();
-        let recipe = self.sample_editor.recipe.clone();
-        let slots = self.sample_editor.vst.active_job_slots();
+        let stem = self.editor_view.sample_editor.target.as_ref().map(|t| clean_stem(t.label())).ok_or("Open a sample in the Sample Editor first.")?;
+        let source = self.editor_view.sample_editor.source_clip.clone().ok_or("No sample loaded in Sample Editor.")?;
+        let layer_b = self.editor_view.sample_editor.layer_b_clip.clone();
+        let recipe = self.editor_view.sample_editor.recipe.clone();
+        let slots = self.editor_view.sample_editor.vst.active_job_slots();
 
         // Cancel any in-flight preview render so the bounce worker owns the slot mutexes cleanly,
         // while keeping a dedicated bounce cancel flag immune to preview re-renders.
-        self.sample_editor.vst.signal_cancel();
-        self.sample_editor.vst.signal_bounce_cancel();
-        let cancel = Arc::clone(&self.sample_editor.vst.bounce_cancel);
-        let request = AsyncBounceRequest { session_id: self.sample_editor.session_id, target, allow_silent, doc_generation, map_path, expected_lane, stem };
+        self.editor_view.sample_editor.vst.signal_cancel();
+        self.editor_view.sample_editor.vst.signal_bounce_cancel();
+        let cancel = Arc::clone(&self.editor_view.sample_editor.vst.bounce_cancel);
+        let request =
+            AsyncBounceRequest { session_id: self.editor_view.sample_editor.session_id, target, allow_silent, doc_generation, map_path, expected_lane, stem };
         let (tx, rx) = mpsc::channel();
-        self.sample_editor.vst.bounce_rx = Some(rx);
-        self.sample_editor.bump();
+        self.editor_view.sample_editor.vst.bounce_rx = Some(rx);
+        self.editor_view.sample_editor.bump();
 
         let _ = std::thread::Builder::new().name("dawsu-se-vst3-bounce".into()).spawn(move || {
             let outcome = match render_pre_fx(&source, layer_b.as_deref(), &recipe) {
@@ -480,7 +482,7 @@ impl Application {
 
     pub(crate) fn poll_sample_editor_vst3(&mut self) {
         // 1. Poll async VST3 sidecar spawn.
-        let spawned = match self.sample_editor.vst.spawn_rx.as_ref() {
+        let spawned = match self.editor_view.sample_editor.vst.spawn_rx.as_ref() {
             Some(rx) => match rx.try_recv() {
                 Ok(out) => Some(Ok(out)),
                 Err(mpsc::TryRecvError::Empty) => None,
@@ -489,27 +491,27 @@ impl Application {
             None => None,
         };
         if let Some(received) = spawned {
-            self.sample_editor.vst.spawn_rx = None;
+            self.editor_view.sample_editor.vst.spawn_rx = None;
             match received {
                 Ok(out) => {
-                    if !self.sample_editor.open || out.session_id != self.sample_editor.session_id {
+                    if !self.editor_view.sample_editor.open || out.session_id != self.editor_view.sample_editor.session_id {
                         if let Ok(mut session) = out.result {
                             let _ = session.quit();
                         }
                     } else {
                         match out.result {
                             Ok(session) => {
-                                let summary = self.vst3.insert_loaded_session(
+                                let summary = self.plugins.vst3.insert_loaded_session(
                                     PathBuf::from(&out.plugin_path),
                                     out.plugin_uid.clone(),
                                     crate::vst3::PluginRole::Effect,
                                     session,
                                 );
-                                match self.vst3.take_shm(&summary.id) {
+                                match self.plugins.vst3.take_shm(&summary.id) {
                                     Ok(Some(shm)) => {
                                         let latency = shm.latency_samples();
                                         let processor: Box<dyn SampleFxProcessor> = Box::new(ShmSampleFxProcessor(shm));
-                                        self.sample_editor.vst.slots.push(SampleEditorVstSlot {
+                                        self.editor_view.sample_editor.vst.slots.push(SampleEditorVstSlot {
                                             slot_id: out.slot_id,
                                             plugin_path: out.plugin_path,
                                             plugin_uid: out.plugin_uid,
@@ -522,33 +524,33 @@ impl Application {
                                             last_error: None,
                                             last_latency: latency,
                                         });
-                                        self.sample_editor.error = None;
-                                        self.sample_editor.bump();
+                                        self.editor_view.sample_editor.error = None;
+                                        self.editor_view.sample_editor.bump();
                                         self.schedule_sample_editor_render();
                                     }
                                     _ => {
-                                        let _ = self.vst3.unload_plugin(&summary.id);
-                                        self.sample_editor.error = Some(format!("Failed to attach audio channel for {}.", out.name));
-                                        self.sample_editor.bump();
+                                        let _ = self.plugins.vst3.unload_plugin(&summary.id);
+                                        self.editor_view.sample_editor.error = Some(format!("Failed to attach audio channel for {}.", out.name));
+                                        self.editor_view.sample_editor.bump();
                                     }
                                 }
                             }
                             Err(err) => {
-                                self.sample_editor.error = Some(format!("Failed to load {}: {err}", out.name));
-                                self.sample_editor.bump();
+                                self.editor_view.sample_editor.error = Some(format!("Failed to load {}: {err}", out.name));
+                                self.editor_view.sample_editor.bump();
                             }
                         }
                     }
                 }
                 Err(()) => {
-                    self.sample_editor.error = Some("VST3 plugin load cancelled unexpectedly.".into());
-                    self.sample_editor.bump();
+                    self.editor_view.sample_editor.error = Some("VST3 plugin load cancelled unexpectedly.".into());
+                    self.editor_view.sample_editor.bump();
                 }
             }
         }
 
         // 2. Poll async VST3 bounce completion.
-        let bounced = match self.sample_editor.vst.bounce_rx.as_ref() {
+        let bounced = match self.editor_view.sample_editor.vst.bounce_rx.as_ref() {
             Some(rx) => match rx.try_recv() {
                 Ok(out) => Some(Ok(out)),
                 Err(mpsc::TryRecvError::Empty) => None,
@@ -557,40 +559,40 @@ impl Application {
             None => None,
         };
         if let Some(received) = bounced {
-            self.sample_editor.vst.bounce_rx = None;
+            self.editor_view.sample_editor.vst.bounce_rx = None;
             match received {
-                Ok(out) if self.sample_editor.open && out.request.session_id == self.sample_editor.session_id => {
-                    self.sample_editor.vst.apply_slot_reports(&out.slot_reports);
+                Ok(out) if self.editor_view.sample_editor.open && out.request.session_id == self.editor_view.sample_editor.session_id => {
+                    self.editor_view.sample_editor.vst.apply_slot_reports(&out.slot_reports);
                     match out.result {
                         Ok(BouncePrepared::NeedsSilentConfirm) => {
-                            self.sample_editor.vst.pending_silent_bounce = Some(out.request.target);
+                            self.editor_view.sample_editor.vst.pending_silent_bounce = Some(out.request.target);
                         }
                         Ok(BouncePrepared::Audio { bytes, clip }) => {
                             if let Err(err) = self.commit_async_bounce(out.request, bytes, clip) {
-                                self.sample_editor.error = Some(err);
+                                self.editor_view.sample_editor.error = Some(err);
                             }
                         }
                         Err(err) => {
-                            self.sample_editor.error = Some(err);
+                            self.editor_view.sample_editor.error = Some(err);
                         }
                     }
-                    self.sample_editor.bump();
+                    self.editor_view.sample_editor.bump();
                 }
                 Ok(_) => {}
                 Err(()) => {
-                    self.sample_editor.error = Some("Sample bounce stopped unexpectedly.".into());
-                    self.sample_editor.bump();
+                    self.editor_view.sample_editor.error = Some("Sample bounce stopped unexpectedly.".into());
+                    self.editor_view.sample_editor.bump();
                 }
             }
-            if self.sample_editor.open && self.sample_editor.pending_rerender && !self.sample_editor.is_rendering() {
+            if self.editor_view.sample_editor.open && self.editor_view.sample_editor.pending_rerender && !self.editor_view.sample_editor.is_rendering() {
                 self.schedule_sample_editor_render();
             }
         }
 
         // 3. Lock-free check for plugin `restart_flags` when idle (never blocks the 60 Hz UI thread).
-        if self.sample_editor.open && !self.sample_editor.is_rendering() && !self.sample_editor.vst.is_bouncing() {
+        if self.editor_view.sample_editor.open && !self.editor_view.sample_editor.is_rendering() && !self.editor_view.sample_editor.vst.is_bouncing() {
             let mut needs_rerender = false;
-            for slot in &self.sample_editor.vst.slots {
+            for slot in &self.editor_view.sample_editor.vst.slots {
                 if slot.bypassed {
                     continue;
                 }
@@ -601,13 +603,14 @@ impl Application {
                 }
             }
             if !needs_rerender
-                && !self.sample_editor.ab_original
+                && !self.editor_view.sample_editor.ab_original
                 && self.sample_editor_has_open_vst3_editor()
-                && ((self.sample_editor.looping && self.listen_owner == crate::media_preview::ListenOwner::SampleEditor) || self.is_playing())
+                && ((self.editor_view.sample_editor.looping && self.playback.listen_owner == crate::media_preview::ListenOwner::SampleEditor)
+                    || self.is_playing())
             {
-                let due = self.sample_editor.last_live_vst_rerender.is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(250));
+                let due = self.editor_view.sample_editor.last_live_vst_rerender.is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(250));
                 if due {
-                    self.sample_editor.last_live_vst_rerender = Some(std::time::Instant::now());
+                    self.editor_view.sample_editor.last_live_vst_rerender = Some(std::time::Instant::now());
                     needs_rerender = true;
                 }
             }
@@ -626,24 +629,24 @@ impl Application {
                 let expected_lane = req.expected_lane.ok_or("Missing target lane for bounce.")?;
                 let map_path = req.map_path.ok_or("Missing map path for bounce.")?;
                 let lane_row = {
-                    let doc = self.document.as_ref().ok_or("Open a difficulty first.")?;
-                    if doc.path != map_path || self.document_generation != req.doc_generation {
+                    let doc = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
+                    if doc.path != map_path || self.doc_session.document_generation != req.doc_generation {
                         return Err("The open difficulty changed while bouncing this sample.".into());
                     }
                     doc.composer.lanes.iter().position(|l| l == &expected_lane).ok_or("The target lane was removed or changed.")?
                 };
-                let groups = self.drum_row_groups.clone();
+                let groups = self.editor_view.drum_row_groups.clone();
                 let replacement = self.replace_lane_with_staged(lane_row, StagedSample { ext: "wav".into(), bytes, clip }, groups.as_ref())?;
-                if let Some(doc) = self.document.as_ref()
+                if let Some(doc) = self.doc_session.document.as_ref()
                     && let Some(row) = doc.composer.lanes.iter().position(|l| l == &replacement)
                 {
-                    self.active_lane = row;
+                    self.editor_view.active_lane = row;
                 }
-                if let Some(SampleEditTarget::Lane { lane, label, .. }) = self.sample_editor.target.as_mut() {
+                if let Some(SampleEditTarget::Lane { lane, label, .. }) = self.editor_view.sample_editor.target.as_mut() {
                     *lane = replacement.clone();
                     *label = lane_display_label(&replacement);
                 }
-                self.status = "Bounced edited sample into lane (Ctrl+Z to undo)".into();
+                self.shell.status = "Bounced edited sample into lane (Ctrl+Z to undo)".into();
                 self.sync_audio();
                 self.refresh_recovery_edit();
                 self.bump_view_revision();
@@ -653,22 +656,22 @@ impl Application {
                 if self.is_busy() || self.is_stroke_open() {
                     return Err("Finish the current operation before bouncing a sample.".into());
                 }
-                if self.document.is_none() || self.document_generation != req.doc_generation {
+                if self.doc_session.document.is_none() || self.doc_session.document_generation != req.doc_generation {
                     return Err("The open difficulty changed while bouncing this sample.".into());
                 }
                 let (name, _) = {
-                    let doc = self.document.as_ref().ok_or("Open a difficulty first.")?;
+                    let doc = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
                     crate::layers::create_custom_file_name(doc, &req.stem, "wav", &bytes)?
                 };
                 let identity = SampleIdentity::File(name.clone());
-                self.document.as_mut().ok_or("Open a difficulty first.")?.pending.add(&name, &bytes)?;
+                self.doc_session.document.as_mut().ok_or("Open a difficulty first.")?.pending.add(&name, &bytes)?;
                 self.register_samples(vec![(name.clone(), clip)], false);
-                if let Some(doc) = self.document.as_mut() {
+                if let Some(doc) = self.doc_session.document.as_mut() {
                     doc.composer.history.update_external(|hits| hits.set_lane_hidden(&identity, true));
                     doc.composer.show_lane(&identity);
                 }
                 self.restore_active_lane(Some(identity));
-                self.status = format!("Bounced edited sample to new lane {name}");
+                self.shell.status = format!("Bounced edited sample to new lane {name}");
                 self.sync_audio();
                 self.refresh_recovery_edit();
                 self.bump_view_revision();
@@ -684,11 +687,12 @@ impl Application {
     }
 
     fn render_and_encode_current(&self, allow_silent: bool) -> Result<(Vec<u8>, Arc<AudioClip>), String> {
-        if self.sample_editor.vst.has_active_slots() {
+        if self.editor_view.sample_editor.vst.has_active_slots() {
             return Err("Use sample_editor_start_bounce when VST3 inserts are active.".into());
         }
-        let source = self.sample_editor.source_clip.as_ref().ok_or("No sample loaded in Sample Editor.")?;
-        let rendered = render_sample_with_layer(source, self.sample_editor.layer_b_clip.as_deref(), &self.sample_editor.recipe).map_err(|e| e.to_string())?;
+        let source = self.editor_view.sample_editor.source_clip.as_ref().ok_or("No sample loaded in Sample Editor.")?;
+        let rendered = render_sample_with_layer(source, self.editor_view.sample_editor.layer_b_clip.as_deref(), &self.editor_view.sample_editor.recipe)
+            .map_err(|e| e.to_string())?;
         if rendered.metrics.is_silent {
             if !allow_silent {
                 return Err(SILENT_OUTPUT_CONFIRM_ERR.into());
@@ -703,7 +707,7 @@ impl Application {
 
     /// Bounces the edited sample into its target lane via Undo-backed pending staging (0-VST3 sync path).
     pub fn sample_editor_bounce_replace_lane(&mut self, allow_silent: bool) -> Result<SampleIdentity, String> {
-        let (map_path, doc_generation, expected_lane, can_replace) = match self.sample_editor.target.as_ref() {
+        let (map_path, doc_generation, expected_lane, can_replace) = match self.editor_view.sample_editor.target.as_ref() {
             Some(SampleEditTarget::Lane { map_path, doc_generation, lane, can_replace, .. }) => (map_path.clone(), *doc_generation, lane.clone(), *can_replace),
             Some(SampleEditTarget::StandaloneFile { .. }) => {
                 return Err("Standalone files cannot replace a lane directly; use Bounce to new lane or Save WAV copy.".into());
@@ -715,7 +719,7 @@ impl Application {
         }
         let (bytes, clip) = self.render_and_encode_current(allow_silent)?;
         let req = AsyncBounceRequest {
-            session_id: self.sample_editor.session_id,
+            session_id: self.editor_view.sample_editor.session_id,
             target: SampleBounceTarget::ReplaceLane,
             allow_silent,
             doc_generation,
@@ -724,8 +728,8 @@ impl Application {
             stem: String::new(),
         };
         self.commit_async_bounce(req, bytes, clip)?;
-        self.sample_editor.bump();
-        match self.sample_editor.target.as_ref() {
+        self.editor_view.sample_editor.bump();
+        match self.editor_view.sample_editor.target.as_ref() {
             Some(SampleEditTarget::Lane { lane, .. }) => Ok(lane.clone()),
             _ => Err("Replacement lane missing after bounce.".into()),
         }
@@ -733,30 +737,30 @@ impl Application {
 
     /// Bounces the edited sample into a brand-new custom lane in the active difficulty (0-VST3 sync path).
     pub fn sample_editor_bounce_to_new_lane(&mut self, allow_silent: bool) -> Result<SampleIdentity, String> {
-        let stem = self.sample_editor.target.as_ref().map(|t| clean_stem(t.label())).ok_or("Open a sample in the Sample Editor first.")?;
+        let stem = self.editor_view.sample_editor.target.as_ref().map(|t| clean_stem(t.label())).ok_or("Open a sample in the Sample Editor first.")?;
         let (bytes, clip) = self.render_and_encode_current(allow_silent)?;
         let req = AsyncBounceRequest {
-            session_id: self.sample_editor.session_id,
+            session_id: self.editor_view.sample_editor.session_id,
             target: SampleBounceTarget::NewLane,
             allow_silent,
-            doc_generation: self.document_generation,
+            doc_generation: self.doc_session.document_generation,
             map_path: None,
             expected_lane: None,
             stem,
         };
         self.commit_async_bounce(req, bytes, clip)?;
-        let doc = self.document.as_ref().ok_or("Open a difficulty first.")?;
-        doc.composer.lanes.get(self.active_lane).cloned().ok_or_else(|| "Bounced lane missing.".into())
+        let doc = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
+        doc.composer.lanes.get(self.editor_view.active_lane).cloned().ok_or_else(|| "Bounced lane missing.".into())
     }
 
     /// Writes the edited sample as a 16-bit PCM WAV file via atomic `safe_write` (0-VST3 sync path).
     pub fn sample_editor_bounce_save_wav(&mut self, dest: &Path, allow_silent: bool) -> Result<(), String> {
         let (bytes, clip) = self.render_and_encode_current(allow_silent)?;
         let req = AsyncBounceRequest {
-            session_id: self.sample_editor.session_id,
+            session_id: self.editor_view.sample_editor.session_id,
             target: SampleBounceTarget::SaveWav(dest.to_path_buf()),
             allow_silent,
-            doc_generation: self.document_generation,
+            doc_generation: self.doc_session.document_generation,
             map_path: None,
             expected_lane: None,
             stem: String::new(),
@@ -766,11 +770,11 @@ impl Application {
 
     #[cfg(test)]
     pub(crate) fn sample_editor_attach_mock_vst3(&mut self, name: &str, processor: Box<dyn SampleFxProcessor>) -> String {
-        let seq = self.sample_editor.vst.next_slot_seq;
-        self.sample_editor.vst.next_slot_seq += 1;
+        let seq = self.editor_view.sample_editor.vst.next_slot_seq;
+        self.editor_view.sample_editor.vst.next_slot_seq += 1;
         let slot_id = format!("se-mock-{seq}");
         let latency = processor.latency_samples();
-        self.sample_editor.vst.slots.push(SampleEditorVstSlot {
+        self.editor_view.sample_editor.vst.slots.push(SampleEditorVstSlot {
             slot_id: slot_id.clone(),
             plugin_path: format!("mock://{name}"),
             plugin_uid: None,
@@ -783,7 +787,7 @@ impl Application {
             last_error: None,
             last_latency: latency,
         });
-        self.sample_editor.bump();
+        self.editor_view.sample_editor.bump();
         self.schedule_sample_editor_render();
         slot_id
     }

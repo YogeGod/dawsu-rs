@@ -28,9 +28,9 @@ pub(crate) fn handle_edit_action(app: &mut Application, kind: &str, track_id: Op
             if indices.is_empty() {
                 return Ok(());
             }
-            let next_group = next_split_group(&app.keysounds.document);
+            let next_group = next_split_group(&app.keysound.keysounds.document);
             let repeated_step_ms = payload.get("repeatedStepMs").and_then(|v| v.as_f64());
-            let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+            let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
             if let Some(step_ms) = repeated_step_ms {
                 track.notes = editing::split_notes_repeated(&track.notes, &indices, step_ms, next_group, MIN_NOTE_MS);
             } else {
@@ -44,7 +44,7 @@ pub(crate) fn handle_edit_action(app: &mut Application, kind: &str, track_id: Op
             if !delta_ms.is_finite() || indices.is_empty() {
                 return Ok(());
             }
-            let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+            let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
             for idx in indices {
                 if let Some(note) = track.notes.get_mut(idx) {
                     let dur = note.duration_ms().max(MIN_NOTE_MS);
@@ -61,14 +61,14 @@ pub(crate) fn handle_edit_action(app: &mut Application, kind: &str, track_id: Op
             }
             let delta_start = payload.get("deltaStartMs").and_then(|v| v.as_f64()).unwrap_or(0.0);
             let delta_end = payload.get("deltaEndMs").and_then(|v| v.as_f64()).unwrap_or(0.0);
-            let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+            let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
             track.notes = editing::nudge_note_edges(&track.notes, &indices, delta_start, delta_end, MIN_NOTE_MS);
         }
         "adjust_velocities" => {
             let indices =
                 payload.get("noteIndices").and_then(|v| v.as_array()).map(|arr| arr.iter().filter_map(|v| v.as_u64().map(|i| i as usize)).collect::<Vec<_>>());
             let delta = payload.get("delta").and_then(|v| v.as_i64()).ok_or("Missing delta")?.clamp(-127, 127) as i16;
-            let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+            let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
             track.notes = editing::adjust_velocities(&track.notes, indices.as_deref(), delta);
         }
         _ => return Err(format!("Unknown keysound edit action: {kind}")),
@@ -90,20 +90,20 @@ mod tests {
         app.keysounds_action(&json!({ "kind": "add_note", "trackId": tid, "startMs": 150.0, "endMs": 550.0, "pitch": 64, "velocity": 90 })).unwrap();
 
         app.keysounds_action(&json!({ "kind": "split_notes", "trackId": tid, "noteIndices": [0, 1], "splitMs": 300.0 })).unwrap();
-        assert_eq!(app.keysounds.document.tracks[0].notes.len(), 4);
+        assert_eq!(app.keysound.keysounds.document.tracks[0].notes.len(), 4);
 
         app.keysounds_action(&json!({ "kind": "undo" })).unwrap();
-        assert_eq!(app.keysounds.document.tracks[0].notes.len(), 2);
+        assert_eq!(app.keysound.keysounds.document.tracks[0].notes.len(), 2);
 
         app.keysounds_action(&json!({ "kind": "nudge_notes", "trackId": tid, "noteIndices": [0, 1], "deltaMs": 50.0 })).unwrap();
-        assert_eq!(app.keysounds.document.tracks[0].notes[0].start_ms, 150.0);
-        assert_eq!(app.keysounds.document.tracks[0].notes[1].start_ms, 200.0);
+        assert_eq!(app.keysound.keysounds.document.tracks[0].notes[0].start_ms, 150.0);
+        assert_eq!(app.keysound.keysounds.document.tracks[0].notes[1].start_ms, 200.0);
 
         app.keysounds_action(&json!({ "kind": "nudge_note_edges", "trackId": tid, "noteIndices": [0], "deltaStartMs": 0.0, "deltaEndMs": 100.0 })).unwrap();
-        assert_eq!(app.keysounds.document.tracks[0].notes[0].end_ms, 650.0);
+        assert_eq!(app.keysound.keysounds.document.tracks[0].notes[0].end_ms, 650.0);
 
         app.keysounds_action(&json!({ "kind": "adjust_velocities", "trackId": tid, "noteIndices": [0, 1], "delta": -10 })).unwrap();
-        assert_eq!(app.keysounds.document.tracks[0].notes[0].velocity, 70);
-        assert_eq!(app.keysounds.document.tracks[0].notes[1].velocity, 80);
+        assert_eq!(app.keysound.keysounds.document.tracks[0].notes[0].velocity, 70);
+        assert_eq!(app.keysound.keysounds.document.tracks[0].notes[1].velocity, 80);
     }
 }

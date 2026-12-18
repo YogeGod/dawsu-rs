@@ -5,18 +5,18 @@ impl Application {
     /// Returns all sample-set merges detected on the currently open difficulty (cached per
     /// `(document_generation, history.version())` so UI queries run in `O(1)` after the first pass).
     pub fn set_merges(&self) -> Vec<SetMergeInfo> {
-        let Some(doc) = self.document.as_ref() else {
+        let Some(doc) = self.doc_session.document.as_ref() else {
             return Vec::new();
         };
-        let key = (self.document_generation, doc.composer.history.version());
-        if let Ok(guard) = self.base_layer.merges_cache.lock()
+        let key = (self.doc_session.document_generation, doc.composer.history.version());
+        if let Ok(guard) = self.doc_session.base_layer.merges_cache.lock()
             && let Some((doc_gen, ver, cached)) = guard.as_ref()
             && (*doc_gen, *ver) == key
         {
             return cached.clone();
         }
         let merges = detect_set_merges(doc.composer.hitsounds());
-        if let Ok(mut guard) = self.base_layer.merges_cache.lock() {
+        if let Ok(mut guard) = self.doc_session.base_layer.merges_cache.lock() {
             *guard = Some((key.0, key.1, merges.clone()));
         }
         merges
@@ -25,10 +25,10 @@ impl Application {
     /// Toggles inline sample-set merge visibility (`Preferences::show_set_merges`), saves
     /// preferences, and bumps `view_revision`.
     pub fn set_show_set_merges(&mut self, show: bool) {
-        if self.preferences.show_set_merges == show {
+        if self.shell.preferences.show_set_merges == show {
             return;
         }
-        self.preferences.show_set_merges = show;
+        self.shell.preferences.show_set_merges = show;
         self.save_preferences();
         self.bump_view_revision();
     }
@@ -74,7 +74,7 @@ mod tests {
 
         // Add a Drum whistle at 1000 ms -> Soft clap + Drum whistle is an Additions merge.
         let drum_whistle = SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Hit(Hitsound::Whistle), index: CustomIndex::new(0) };
-        let doc = app.document.as_mut().unwrap();
+        let doc = app.doc_session.document.as_mut().unwrap();
         doc.composer.apply("Add Drum Whistle", |hits| {
             hits.add_hit_with_volume(dawsu_hitsounding::MomentId(0), drum_whistle, 80);
         });

@@ -237,7 +237,7 @@ impl Trace {
 
 impl crate::Application {
     pub(super) fn trace_live_sync_frame(&mut self) {
-        let trace = &mut self.live_sync.trace;
+        let trace = &mut self.plugins.live_sync.trace;
         if trace.observation.as_ref().is_some_and(|o| dawsu_audio::monotonic_now_ns().saturating_sub(o.start_ns) > 2_000_000_000) {
             trace.observation = None;
             trace.record(format!("observed state=expired request={}", trace.request));
@@ -245,8 +245,8 @@ impl crate::Application {
         if trace.tx.is_none() || trace.last_report.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
             return;
         }
-        let sync = &self.live_sync;
-        let prefs = &self.preferences;
+        let sync = &self.plugins.live_sync;
+        let prefs = &self.shell.preferences;
         let line = format!(
             "heartbeat status={} source={:?} direction={:?} routing={:?} control={} local_ms={:.1} playing={} clock={:?} pending={} busy={}",
             Trace::status(&sync.status),
@@ -260,8 +260,8 @@ impl crate::Application {
             sync.pending_outbound_uri.is_some(),
             sync.outbound_job.is_some()
         );
-        self.live_sync.trace.last_report = Some(Instant::now());
-        self.live_sync.trace.record(line);
+        self.plugins.live_sync.trace.last_report = Some(Instant::now());
+        self.plugins.live_sync.trace.record(line);
     }
 }
 
@@ -314,16 +314,16 @@ mod tests {
         std::fs::write(&path, "osu file format v14\n[Metadata]\nTitle:Private map\nVersion:Hard\n[HitObjects]\n64,64,1000,1,0,0:0:0:0:\n").unwrap();
         app.request_open(path);
         let deadline = Instant::now() + Duration::from_secs(8);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(2));
         }
         let (trace, worker) = Trace::start(scratch.path("logs")).unwrap();
-        app.live_sync.trace = trace;
-        app.preferences.live_sync_enabled = true;
-        app.preferences.live_sync_auto_switch_diff = false;
-        app.preferences.live_sync_direction = dawsu_live_sync::SyncDirection::Bidirectional;
+        app.plugins.live_sync.trace = trace;
+        app.shell.preferences.live_sync_enabled = true;
+        app.shell.preferences.live_sync_auto_switch_diff = false;
+        app.shell.preferences.live_sync_direction = dawsu_live_sync::SyncDirection::Bidirectional;
         let source = TelemetrySource::Direct;
         let snapshot = |path| LiveSyncEvent::V2Snapshot {
             snapshot: Box::new(TosuSnapshot {
@@ -337,14 +337,14 @@ mod tests {
             received_at: Instant::now(),
             source,
         };
-        let open = app.document.as_ref().unwrap().path.clone();
+        let open = app.doc_session.document.as_ref().unwrap().path.clone();
         app.apply_live_sync_events(vec![LiveSyncEvent::Connected { endpoint: Endpoint::V2, source }, snapshot(open.clone())]);
-        assert_eq!(app.live_sync.status, LiveSyncStatus::Synced);
+        assert_eq!(app.plugins.live_sync.status, LiveSyncStatus::Synced);
         app.trace_live_sync_frame();
         app.notify_outbound_seek(247000.);
         app.stop_transport();
         app.apply_live_sync_events(vec![snapshot(scratch.path("OtherSecret.osu"))]);
-        assert!(matches!(app.live_sync.status, LiveSyncStatus::MapMismatch { .. }));
+        assert!(matches!(app.plugins.live_sync.status, LiveSyncStatus::MapMismatch { .. }));
         app.apply_live_sync_events(vec![LiveSyncEvent::PreciseTick { current_time_ms: 247287., received_at: Instant::now(), source }]);
         app.apply_live_sync_events(vec![LiveSyncEvent::Disconnected { endpoint: Endpoint::V2, source }]);
         app.apply_live_sync_events(vec![snapshot(open)]);

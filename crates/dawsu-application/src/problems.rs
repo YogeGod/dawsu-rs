@@ -45,7 +45,7 @@ mod tests {
 
     fn wait(app: &mut Application) {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "save check did not finish");
             std::thread::sleep(Duration::from_millis(5));
@@ -59,8 +59,8 @@ mod tests {
         let original = include_bytes!("../tests/project-fixture.osu");
         std::fs::write(&map, original).unwrap();
         let mut app = Application::headless();
-        app.document = Some(Document::read(&map).unwrap());
-        let d = app.document.as_mut().unwrap();
+        app.doc_session.document = Some(Document::read(&map).unwrap());
+        let d = app.doc_session.document.as_mut().unwrap();
         let path = d.path.clone();
         for time in [250.0, 350.0] {
             d.composer.add(time, SampleIdentity::File("loose.wav".into()), 75, 0.0);
@@ -69,7 +69,7 @@ mod tests {
         app.review_save();
         wait(&mut app);
         assert!(app.save_problem_review());
-        assert!(app.error.is_none());
+        assert!(app.shell.error.is_none());
         assert_eq!(app.output_problems().iter().map(|p| p.time).collect::<Vec<_>>(), [250.0, 350.0]);
         assert!(app.output_problems().iter().all(|p| p.target == path && p.timeline == path));
         assert_eq!(std::fs::read(&map).unwrap(), original);
@@ -77,7 +77,7 @@ mod tests {
         app.save_with_backups(scratch.path("backups"));
         wait(&mut app);
         assert!(!app.save_problem_review());
-        assert!(app.error.as_deref().unwrap().contains("2 hits cannot be written"));
+        assert!(app.shell.error.as_deref().unwrap().contains("2 hits cannot be written"));
         assert_eq!(app.output_problems().len(), 2);
         assert!(app.is_dirty());
         assert_eq!(std::fs::read(&map).unwrap(), original);
@@ -85,7 +85,7 @@ mod tests {
 
         // Diagnostics describe the checked edit revision. A subsequent edit
         // must not leave warnings on the old timeline positions.
-        app.document.as_mut().unwrap().composer.undo();
+        app.doc_session.document.as_mut().unwrap().composer.undo();
         assert!(app.output_problems().is_empty());
         assert!(!app.save_problem_review());
     }
@@ -112,8 +112,8 @@ mod tests {
         let original = include_bytes!("../tests/project-fixture.osu");
         std::fs::write(&map, original).unwrap();
         let mut app = Application::headless();
-        app.document = Some(Document::read(&map).unwrap());
-        app.document.as_mut().unwrap().composer.apply("Change volume", |hits| {
+        app.doc_session.document = Some(Document::read(&map).unwrap());
+        app.doc_session.document.as_mut().unwrap().composer.apply("Change volume", |hits| {
             hits.set_volume(dawsu_hitsounding::MomentId(0), 75);
         });
         app.review_save();
@@ -137,19 +137,19 @@ impl super::Application {
     fn step_problem(&mut self, step: isize) {
         let problems = self.output_problems();
         if problems.is_empty() {
-            self.problem_cursor = ProblemCursor::default();
+            self.save_export.problem_cursor = ProblemCursor::default();
             self.set_status("No problems to step through.");
             return;
         }
         let set: Vec<(PathBuf, u64)> = problems.iter().map(|p| (p.target.clone(), p.time.to_bits())).collect();
-        let shown = if set == self.problem_cursor.set { self.problem_cursor.shown } else { None };
+        let shown = if set == self.save_export.problem_cursor.set { self.save_export.problem_cursor.shown } else { None };
         let len = problems.len() as isize;
         let index = match shown {
             Some(i) => (i as isize + step).rem_euclid(len),
             None if step < 0 => len - 1,
             None => 0,
         } as usize;
-        self.problem_cursor = ProblemCursor { shown: Some(index), set };
+        self.save_export.problem_cursor = ProblemCursor { shown: Some(index), set };
         self.seek(problems[index].time.max(0.0));
         self.bump_view_revision();
     }
@@ -165,7 +165,7 @@ pub(super) fn bind_commands(registry: &mut dawsu_editor::commands::CommandRegist
             app.step_problem(1);
             Ok(())
         },
-        Some(|app| !app.busy),
+        Some(|app| !app.jobs.busy),
     );
     registry.bind(
         &CommandDefinition::new("previousProblem", "Go to the previous problem").keys(&[K::new(Key::F8, Mods::SHIFT)]),
@@ -174,6 +174,6 @@ pub(super) fn bind_commands(registry: &mut dawsu_editor::commands::CommandRegist
             app.step_problem(-1);
             Ok(())
         },
-        Some(|app| !app.busy),
+        Some(|app| !app.jobs.busy),
     );
 }

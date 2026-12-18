@@ -517,15 +517,15 @@ mod open_audit_tests {
         let source = MAP.replace("4,1,0,100", "4,0,0,100");
         std::fs::write(&path, &source).unwrap();
         let mut app = Application::headless();
-        app.project_root = Some(scratch.path("projects"));
+        app.doc_session.project_root = Some(scratch.path("projects"));
         app.request_open(path.clone());
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "open timed out");
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         assert!(app.warnings().iter().any(|w| w.contains("Soft in osu!stable")), "{:?}", app.warnings());
         let hits = app.document().unwrap().composer.hitsounds();
         let cues = dawsu_hitsounding::cue_list(hits, &[], &[]);
@@ -546,15 +546,15 @@ mod open_audit_tests {
         let before = std::fs::read(scratch.path("soft-hitclap.mp3")).unwrap();
 
         let mut app = Application::headless();
-        app.project_root = Some(scratch.path("projects"));
+        app.doc_session.project_root = Some(scratch.path("projects"));
         app.request_open(normal);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "open timed out");
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 
         let mp3 = |w: &&String| w.contains("is an MP3");
         assert!(app.warnings().iter().filter(mp3).any(|w| w.contains("soft-hitclap.mp3") && w.contains("WAV or OGG")), "{:?}", app.warnings());

@@ -843,9 +843,11 @@ mod tests {
         let library = scratch.path("vst3-library");
         moduleinfo_bundle(&library, "Library Kit");
         let picked = moduleinfo_bundle(&scratch.path("elsewhere"), "Picked Kit");
-        harness.state_mut().app.vst3 = dawsu_application::vst3::Vst3Manager::with_search_dirs(vec![library])
-            .with_host_executable(scratch.path("missing-host.exe"))
-            .with_blacklist_path(scratch.path("data").join("vst3-blacklist.json"));
+        harness.state_mut().app.set_vst3_manager_for_test(
+            dawsu_application::vst3::Vst3Manager::with_search_dirs(vec![library])
+                .with_host_executable(scratch.path("missing-host.exe"))
+                .with_blacklist_path(scratch.path("data").join("vst3-blacklist.json")),
+        );
         harness.run_steps(2);
 
         // The file dialog answers the file inside the bundle, as Windows' dialog does.
@@ -859,9 +861,9 @@ mod tests {
         step_until(&mut harness, std::time::Duration::from_secs(10), |n| n.app.vst3_pick_running(Vst3PickFor::DrumKit).is_none());
         harness.run_steps(3);
 
-        let names: Vec<String> = harness.state().app.vst3.scanned_plugins().iter().map(|p| p.name.clone()).collect();
+        let names: Vec<String> = harness.state().app.scanned_vst3_plugins().iter().map(|p| p.name.clone()).collect();
         assert_eq!(names, ["Picked Kit"], "only the picked plug-in was read");
-        assert_eq!(harness.state().app.vst3.scanned_plugins()[0].path, picked, "the inner file maps to its bundle");
+        assert_eq!(harness.state().app.scanned_vst3_plugins()[0].path, picked, "the inner file maps to its bundle");
         assert!(!harness.state().drum_ui.scanning, "no library scan ran");
         assert!(harness.state().drum_ui.scanned_plugins().iter().any(|c| c.name == "Picked Kit"), "the Output list shows it");
     }

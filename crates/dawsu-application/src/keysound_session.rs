@@ -149,8 +149,8 @@ pub(crate) fn default_dawsuks_path_for(data_root: &Path, map_path: &Path) -> Pat
 }
 
 fn default_dawsuks_path(app: &Application) -> Option<PathBuf> {
-    let doc = app.document.as_ref()?;
-    let path = default_dawsuks_path_for(&app.data_root, &doc.path);
+    let doc = app.doc_session.document.as_ref()?;
+    let path = default_dawsuks_path_for(&app.shell.data_root, &doc.path);
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -158,12 +158,12 @@ fn default_dawsuks_path(app: &Application) -> Option<PathBuf> {
 }
 
 fn load_cached_soundfont(app: &mut Application, path: &Path) -> Result<Arc<SampleInstrument>, String> {
-    if let Some(cached) = app.keysound_history.soundfont_cache.get(path).cloned() {
+    if let Some(cached) = app.keysound.keysound_history.soundfont_cache.get(path).cloned() {
         app.warm_keysound_live_clips(path, &cached);
         return Ok(cached);
     }
     let loaded = Arc::new(SampleInstrument::load(path)?);
-    app.keysound_history.soundfont_cache.insert(path.to_path_buf(), loaded.clone());
+    app.keysound.keysound_history.soundfont_cache.insert(path.to_path_buf(), loaded.clone());
     app.warm_keysound_live_clips(path, &loaded);
     Ok(loaded)
 }
@@ -207,7 +207,7 @@ pub(crate) fn audition_soundfont_note(
     if samples.is_empty() {
         return Err("No playable sample mapped to that key in this SoundFont.".into());
     }
-    if let Some(audio) = app.audio.as_ref() {
+    if let Some(audio) = app.playback.audio.as_ref() {
         audio.audition(Arc::new(AudioClip { samples, channels: 2, sample_rate: KEYSOUND_RENDER_RATE }), 0.9);
     }
     Ok(())
@@ -217,16 +217,16 @@ pub(crate) fn audition_soundfont_note(
 /// and automatically loading a previously saved bound `.dawsuks` project for `map_path` if present.
 pub(crate) fn reset_for_map(app: &mut Application, map_path: Option<&Path>) {
     app.detach_all_keysound_vst_tracks();
-    let old_instances: Vec<String> = app.keysound_history.track_instances.values().cloned().collect();
+    let old_instances: Vec<String> = app.keysound.keysound_history.track_instances.values().cloned().collect();
     for inst_id in old_instances {
-        let _ = app.vst3.unload_plugin(&inst_id);
+        let _ = app.plugins.vst3.unload_plugin(&inst_id);
     }
     let audio_hint = map_path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    app.keysounds = KeysoundProject::new(audio_hint, "Keysounds");
-    app.keysound_history = KeysoundUndoHistory::default();
+    app.keysound.keysounds = KeysoundProject::new(audio_hint, "Keysounds");
+    app.keysound.keysound_history = KeysoundUndoHistory::default();
 
     if let Some(path) = map_path {
-        let bound = default_dawsuks_path_for(&app.data_root, path);
+        let bound = default_dawsuks_path_for(&app.shell.data_root, path);
         if bound.is_file()
             && let Ok(meta) = std::fs::metadata(&bound)
             && meta.len() <= MAX_DAWSUKS_BYTES
@@ -235,8 +235,8 @@ pub(crate) fn reset_for_map(app: &mut Application, map_path: Option<&Path>) {
             && let Ok(loaded) = KeysoundProject::from_json(text)
         {
             let first_id = loaded.document.tracks.first().map(|t| t.id);
-            app.keysounds = loaded;
-            app.keysound_history =
+            app.keysound.keysounds = loaded;
+            app.keysound.keysound_history =
                 KeysoundUndoHistory { project_path: Some(bound), saved_bytes: Some(raw_bytes), active_track_id: first_id, ..KeysoundUndoHistory::default() };
         }
     }
@@ -250,18 +250,24 @@ pub(crate) fn save_dawsuks_to(app: &mut Application, explicit_path: Option<PathB
             validate_dawsuks_path(&p)?;
             p
         }
-        None => app.keysound_history.project_path.clone().or_else(|| default_dawsuks_path(app)).ok_or("Open a difficulty or choose a .dawsuks path first.")?,
+        None => app
+            .keysound
+            .keysound_history
+            .project_path
+            .clone()
+            .or_else(|| default_dawsuks_path(app))
+            .ok_or("Open a difficulty or choose a .dawsuks path first.")?,
     };
     validate_dawsuks_path(&path)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     app.capture_keysound_vst3_states();
-    let json_text = app.keysounds.to_json().map_err(|e| e.to_string())?;
+    let json_text = app.keysound.keysounds.to_json().map_err(|e| e.to_string())?;
     let json_bytes = json_text.into_bytes();
     if path.exists() {
-        let expected = if app.keysound_history.project_path.as_deref() == Some(path.as_path()) {
-            app.keysound_history.saved_bytes.clone()
+        let expected = if app.keysound.keysound_history.project_path.as_deref() == Some(path.as_path()) {
+            app.keysound.keysound_history.saved_bytes.clone()
         } else if allow_overwrite_unloaded {
             std::fs::read(&path).ok()
         } else {
@@ -270,17 +276,17 @@ pub(crate) fn save_dawsuks_to(app: &mut Application, explicit_path: Option<PathB
         let Some(expected_bytes) = expected else {
             return Err("A .dawsuks project already exists on disk and was not loaded into this session. Open it first or choose another path.".into());
         };
-        let policy = BackupPolicy::new(app.data_root.join("backups"), 10);
+        let policy = BackupPolicy::new(app.shell.data_root.join("backups"), 10);
         match replace(&path, &expected_bytes, &json_bytes, &policy).map_err(|e| e.to_string())? {
             WriteOutcome::Saved { .. } => {
-                app.keysound_history.mark_saved(path.clone(), json_bytes);
+                app.keysound.keysound_history.mark_saved(path.clone(), json_bytes);
                 Ok(path)
             }
             WriteOutcome::ChangedOnDisk => Err("Keysound project changed on disk since it was loaded. Reopen it or save under another name.".into()),
         }
     } else {
         safe_write::create(&path, &json_bytes).map_err(|e| e.to_string())?;
-        app.keysound_history.mark_saved(path.clone(), json_bytes);
+        app.keysound.keysound_history.mark_saved(path.clone(), json_bytes);
         Ok(path)
     }
 }
@@ -299,13 +305,13 @@ pub(crate) fn load_dawsuks_from(app: &mut Application, path: PathBuf) -> Result<
     let text = std::str::from_utf8(&raw_bytes).map_err(|e| format!("Invalid UTF-8 in .dawsuks project: {e}"))?;
     let loaded = KeysoundProject::from_json(text).map_err(|e| e.to_string())?;
     app.detach_all_keysound_vst_tracks();
-    let old_instances: Vec<String> = app.keysound_history.track_instances.values().cloned().collect();
+    let old_instances: Vec<String> = app.keysound.keysound_history.track_instances.values().cloned().collect();
     for inst_id in old_instances {
-        let _ = app.vst3.unload_plugin(&inst_id);
+        let _ = app.plugins.vst3.unload_plugin(&inst_id);
     }
     let first_id = loaded.document.tracks.first().map(|t| t.id);
-    app.keysounds = loaded;
-    app.keysound_history =
+    app.keysound.keysounds = loaded;
+    app.keysound.keysound_history =
         KeysoundUndoHistory { project_path: Some(path.clone()), saved_bytes: Some(raw_bytes), active_track_id: first_id, ..KeysoundUndoHistory::default() };
     app.spawn_keysound_vst3_restore();
     Ok(path)
@@ -356,34 +362,36 @@ fn is_track_audible(doc: &KeysoundDocument, track_id: u64) -> bool {
 }
 
 pub(crate) fn summary(app: &mut Application) -> Value {
-    let loaded = app.vst3.list_loaded();
+    let loaded = app.plugins.vst3.list_loaded();
     let active_id = app
+        .keysound
         .keysound_history
         .active_track_id
-        .filter(|id| app.keysounds.document.tracks.iter().any(|t| t.id == *id))
-        .or_else(|| app.keysounds.document.tracks.first().map(|t| t.id));
-    app.keysound_history.active_track_id = active_id;
+        .filter(|id| app.keysound.keysounds.document.tracks.iter().any(|t| t.id == *id))
+        .or_else(|| app.keysound.keysounds.document.tracks.first().map(|t| t.id));
+    app.keysound.keysound_history.active_track_id = active_id;
     // Which notes Generate would place on an object, so the roll can show the rest as left out.
-    let synced = app.document.as_ref().map(|d| sync_flags(&app.keysounds.document, &d.file, &ExportSettings::default())).unwrap_or_default();
-    let chord_conflicts = app.document.as_ref().map(|d| detect_chords(&app.keysounds.document, &d.file, 10.0)).unwrap_or_default();
+    let synced =
+        app.doc_session.document.as_ref().map(|d| sync_flags(&app.keysound.keysounds.document, &d.file, &ExportSettings::default())).unwrap_or_default();
+    let chord_conflicts = app.doc_session.document.as_ref().map(|d| detect_chords(&app.keysound.keysounds.document, &d.file, 10.0)).unwrap_or_default();
     json!({
-        "targetDifficulty": app.keysounds.target_difficulty,
-        "sidecarAvailable": app.vst3.is_sidecar_available(),
-        "revision": app.keysound_history.revision,
-        "canUndo": app.keysound_history.can_undo(),
-        "canRedo": app.keysound_history.can_redo(),
-        "dirty": app.keysound_history.dirty,
+        "targetDifficulty": app.keysound.keysounds.target_difficulty,
+        "sidecarAvailable": app.plugins.vst3.is_sidecar_available(),
+        "revision": app.keysound.keysound_history.revision,
+        "canUndo": app.keysound.keysound_history.can_undo(),
+        "canRedo": app.keysound.keysound_history.can_redo(),
+        "dirty": app.keysound.keysound_history.dirty,
         "activeTrackId": active_id,
         "chordConflicts": chord_conflicts,
-        "tracks": app.keysounds.document.tracks.iter().map(|t| {
+        "tracks": app.keysound.keysounds.document.tracks.iter().map(|t| {
             let is_active = Some(t.id) == active_id;
-            let is_audible = is_track_audible(&app.keysounds.document, t.id);
+            let is_audible = is_track_audible(&app.keysound.keysounds.document, t.id);
             let sf_presets: Vec<String> = t
                 .instrument
                 .soundfont_path
                 .as_deref()
                 .filter(|p| SampleInstrument::is_soundfont_path(Path::new(p)))
-                .and_then(|p| app.keysound_history.soundfont_cache.get(Path::new(p)))
+                .and_then(|p| app.keysound.keysound_history.soundfont_cache.get(Path::new(p)))
                 .map(|inst| inst.summary().presets)
                 .unwrap_or_default();
             let is_soundfont = t
@@ -405,7 +413,7 @@ pub(crate) fn summary(app: &mut Application) -> Value {
                 "vst3Path": t.instrument.soundfont_path,
                 "vst3Uid": t.instrument.vst3_plugin_uid,
                 // A loaded VST3 instance: the Inspector's Edit instrument icon opens its window.
-                "hasVst3": app.keysound_history.track_instances.contains_key(&t.id),
+                "hasVst3": app.keysound.keysound_history.track_instances.contains_key(&t.id),
                 "isSoundfont": is_soundfont,
                 "soundfontPreset": t.instrument.program.unwrap_or(0),
                 "soundfontPresets": sf_presets,
@@ -427,7 +435,7 @@ pub(crate) fn summary(app: &mut Application) -> Value {
                 },
             })
         }).collect::<Vec<_>>(),
-        "vst3Plugins": app.vst3.scanned_plugins().iter().map(|p| json!({
+        "vst3Plugins": app.plugins.vst3.scanned_plugins().iter().map(|p| json!({
             "id": p.uid,
             "name": p.name,
             "vendor": p.vendor,
@@ -482,7 +490,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 | "set_soundfont_preset"
                 | "clear_instrument"
         );
-    let snapshot_before = mutating.then(|| app.keysounds.document.clone());
+    let snapshot_before = mutating.then(|| app.keysound.keysounds.document.clone());
     let mut sync_result_json: Option<Value> = None;
 
     match kind {
@@ -492,24 +500,24 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             return Ok(json!({ "ok": true }));
         }
         "cancel_bounce" => {
-            app.bounce_cancel.cancel();
+            app.keysound.bounce_cancel.cancel();
             return Ok(json!({ "cancelled": true }));
         }
         "select_track" => {
-            if app.keysound_history.active_track_id != track_id {
-                app.keysound_history.active_track_id = track_id;
-                app.keysound_history.revision = app.keysound_history.revision.saturating_add(1);
+            if app.keysound.keysound_history.active_track_id != track_id {
+                app.keysound.keysound_history.active_track_id = track_id;
+                app.keysound.keysound_history.revision = app.keysound.keysound_history.revision.saturating_add(1);
                 app.bump_view_revision();
             }
         }
         "undo" => {
-            if app.keysound_history.undo(&mut app.keysounds.document) {
+            if app.keysound.keysound_history.undo(&mut app.keysound.keysounds.document) {
                 crate::keysound_ops::on_document_changed(app, true);
                 app.bump_view_revision();
             }
         }
         "redo" => {
-            if app.keysound_history.redo(&mut app.keysounds.document) {
+            if app.keysound.keysound_history.redo(&mut app.keysound.keysounds.document) {
                 crate::keysound_ops::on_document_changed(app, true);
                 app.bump_view_revision();
             }
@@ -523,8 +531,8 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
         "load_dawsuks" => {
             let path = payload.get("path").and_then(|v| v.as_str()).map(PathBuf::from).ok_or("Missing .dawsuks path")?;
             let loaded_path = load_dawsuks_from(app, path)?;
-            app.status = format!("Opened Keysound project ({}).", dawsu_foundation::display_path(&loaded_path));
-            app.keysound_history.revision = app.keysound_history.revision.saturating_add(1);
+            app.shell.status = format!("Opened Keysound project ({}).", dawsu_foundation::display_path(&loaded_path));
+            app.keysound.keysound_history.revision = app.keysound.keysound_history.revision.saturating_add(1);
             crate::keysound_ops::on_document_changed(app, true);
             app.bump_view_revision();
         }
@@ -535,13 +543,13 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             };
             let target_time = payload.get("timeMs").and_then(|v| v.as_f64());
             let target_track = track_id;
-            if let Some(doc) = app.document.as_ref() {
-                let conflicts = detect_chords(&app.keysounds.document, &doc.file, 10.0);
+            if let Some(doc) = app.doc_session.document.as_ref() {
+                let conflicts = detect_chords(&app.keysound.keysounds.document, &doc.file, 10.0);
                 if let Some(conflict) =
                     conflicts.iter().find(|c| target_time.is_none_or(|t| (c.time_ms - t).abs() <= 2.0) && target_track.is_none_or(|tid| c.track_id == tid))
-                    && resolve_chord(&mut app.keysounds.document, conflict, policy)
+                    && resolve_chord(&mut app.keysound.keysounds.document, conflict, policy)
                 {
-                    app.status = format!("Resolved chord {}.", conflict.suggested_name);
+                    app.shell.status = format!("Resolved chord {}.", conflict.suggested_name);
                 }
             }
         }
@@ -550,21 +558,21 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 "top_note_only" | "top_only" => ChordResolution::TopNoteOnly,
                 _ => ChordResolution::FlattenPolyphonic,
             };
-            if let Some(doc) = app.document.as_ref() {
-                let count = resolve_all_chords(&mut app.keysounds.document, &doc.file, 10.0, policy);
+            if let Some(doc) = app.doc_session.document.as_ref() {
+                let count = resolve_all_chords(&mut app.keysound.keysounds.document, &doc.file, 10.0, policy);
                 if count > 0 {
-                    app.status = format!("Resolved {count} chord conflict(s).");
+                    app.shell.status = format!("Resolved {count} chord conflict(s).");
                 }
             }
         }
         "preview_bounce" => {
-            app.bounce_cancel.reset();
-            let cancel = app.bounce_cancel.clone();
+            app.keysound.bounce_cancel.reset();
+            let cancel = app.keysound.bounce_cancel.clone();
             let (plan, base_bytes, is_ogg) = {
-                let document = app.document.as_ref().ok_or("Open a difficulty first.")?;
+                let document = app.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
                 let settings = export_settings_from_payload(payload);
                 let file_name = document.path.file_name().and_then(|n| n.to_str()).unwrap_or("map.osu");
-                let plan = plan_generate_keysounds(&app.keysounds.document, &document.file, file_name, &settings);
+                let plan = plan_generate_keysounds(&app.keysound.keysounds.document, &document.file, file_name, &settings);
                 let base_bytes = document.path.parent().map(mapset_disk_bytes).unwrap_or(0);
                 let is_ogg = settings.sample_extension.eq_ignore_ascii_case("ogg");
                 (plan, base_bytes, is_ogg)
@@ -580,7 +588,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             let name = payload.get("name").and_then(|v| v.as_str()).unwrap_or("Keysound Track");
             let plugin = payload.get("vst3Plugin").and_then(|v| v.as_str());
             let new_id = app.keysounds_add_track(name, plugin);
-            app.keysound_history.active_track_id = Some(new_id);
+            app.keysound.keysound_history.active_track_id = Some(new_id);
         }
         // One track per MIDI track and channel (TDD Keysounding 7); the first becomes active.
         "import_midi" => {
@@ -592,8 +600,8 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 if track.notes.is_empty() {
                     continue;
                 }
-                track.id = app.keysounds.document.add_track(track.name.clone(), track.channel, track.is_drum);
-                if let Some(slot) = app.keysounds.document.tracks.iter_mut().find(|t| t.id == track.id) {
+                track.id = app.keysound.keysounds.document.add_track(track.name.clone(), track.channel, track.is_drum);
+                if let Some(slot) = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == track.id) {
                     first.get_or_insert(track.id);
                     *slot = track;
                 }
@@ -601,15 +609,15 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             let Some(first) = first else {
                 return Err("This MIDI file has no notes.".into());
             };
-            app.keysound_history.active_track_id = Some(first);
+            app.keysound.keysound_history.active_track_id = Some(first);
         }
         "delete_track" => {
             if let Some(id) = track_id {
                 app.detach_keysound_vst_track(id);
-                if let Some(inst_id) = app.keysound_history.track_instances.remove(&id) {
-                    let _ = app.vst3.unload_plugin(&inst_id);
+                if let Some(inst_id) = app.keysound.keysound_history.track_instances.remove(&id) {
+                    let _ = app.plugins.vst3.unload_plugin(&inst_id);
                 }
-                app.keysounds.document.delete_track(id);
+                app.keysound.keysounds.document.delete_track(id);
             }
         }
         "rename_track" => {
@@ -618,12 +626,12 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             if name.is_empty() {
                 return Err("Track name is empty".to_string());
             }
-            let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+            let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
             track.name = name.to_string();
         }
         "snap_notes_to_grid" => {
             let id = track_id.ok_or("Missing trackId")?;
-            let composer = &app.document.as_ref().ok_or("Open a difficulty first")?.composer;
+            let composer = &app.doc_session.document.as_ref().ok_or("Open a difficulty first")?.composer;
             if !composer.snap_enabled {
                 return Err("Snap is off".to_string());
             }
@@ -632,7 +640,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 composer.hitsounds().moments().iter().filter(|moment| moment.place() != Place::NoObject).map(|moment| moment.time()).collect();
             objects.sort_by(|a, b| a.ms().total_cmp(&b.ms()));
             let tempo = composer.tempo.clone();
-            let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+            let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
             for note in &mut track.notes {
                 let length = note.duration_ms();
                 // Whole milliseconds, as the roll's own drag results are.
@@ -647,7 +655,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             let end_ms = payload.get("endMs").and_then(|v| v.as_f64()).unwrap_or(start_ms + 200.0).max(start_ms + 20.0);
             let pitch = payload.get("pitch").and_then(|v| v.as_u64()).unwrap_or(60).min(127) as u8;
             let velocity = payload.get("velocity").and_then(|v| v.as_u64()).unwrap_or(100).clamp(1, 127) as u8;
-            let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+            let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
             track.notes.push(KeysoundNote::new(start_ms, end_ms, pitch, velocity));
             track.sort_notes();
         }
@@ -658,7 +666,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
         "move_note" => {
             let id = track_id.ok_or("Missing trackId")?;
             let index = payload.get("noteIndex").and_then(|v| v.as_u64()).ok_or("Missing noteIndex")? as usize;
-            let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+            let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
             let note = track.notes.get_mut(index).ok_or("Note index out of range")?;
             let dur = note.duration_ms().max(20.0);
             if let Some(start_ms) = payload.get("startMs").and_then(|v| v.as_f64()) {
@@ -675,14 +683,14 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             let id = track_id.ok_or("Missing trackId")?;
             let index = payload.get("noteIndex").and_then(|v| v.as_u64()).ok_or("Missing noteIndex")? as usize;
             let end_ms = payload.get("endMs").and_then(|v| v.as_f64()).ok_or("Missing endMs")?;
-            let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+            let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
             let note = track.notes.get_mut(index).ok_or("Note index out of range")?;
             note.end_ms = end_ms.max(note.start_ms + 20.0);
         }
         "delete_note" => {
             let id = track_id.ok_or("Missing trackId")?;
             let index = payload.get("noteIndex").and_then(|v| v.as_u64()).ok_or("Missing noteIndex")? as usize;
-            let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+            let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
             if index < track.notes.len() {
                 track.notes.remove(index);
             }
@@ -699,7 +707,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 .collect();
             indices.sort_unstable_by(|a, b| b.cmp(a));
             indices.dedup();
-            let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+            let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
             for index in indices {
                 if index < track.notes.len() {
                     track.notes.remove(index);
@@ -710,7 +718,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             let id = track_id.ok_or("Missing trackId")?;
             let index = payload.get("noteIndex").and_then(|v| v.as_u64()).ok_or("Missing noteIndex")? as usize;
             let velocity = payload.get("velocity").and_then(|v| v.as_u64()).unwrap_or(100).clamp(1, 127) as u8;
-            let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+            let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
             track.notes = editing::set_velocity(&track.notes, Some(&[index]), velocity);
         }
         "set_velocities" => {
@@ -723,20 +731,20 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                     Some((a.first()?.as_u64()? as usize, a.get(1)?.as_u64()?.clamp(1, 127) as u8))
                 })
                 .collect();
-            let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+            let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
             track.notes = editing::set_velocities(&track.notes, &updates);
         }
         "quantize_notes" => {
             let id = track_id.ok_or("Missing trackId")?;
             let step_ms = payload.get("stepMs").and_then(|v| v.as_f64()).unwrap_or(125.0).max(5.0);
-            let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+            let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
             track.notes = editing::quantize_notes(&track.notes, None, step_ms, 0.0, 1.0);
             track.sort_notes();
         }
         "transpose_notes" => {
             let id = track_id.ok_or("Missing trackId")?;
             let semitones = payload.get("semitones").and_then(|v| v.as_i64()).unwrap_or(0).clamp(-127, 127) as i8;
-            let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+            let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
             track.notes = editing::transpose_notes(&track.notes, None, semitones);
         }
         "toggle_mute" => crate::keysound_color::toggle_track_flag(app, track_id, false)?,
@@ -745,7 +753,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
         "set_note_colors" => crate::keysound_color::set_note_colors(app, track_id, payload)?,
         "trim_overlaps" => {
             let id = track_id.ok_or("Missing trackId")?;
-            let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+            let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
             track.notes = editing::trim_overlaps(&track.notes);
             track.sort_notes();
         }
@@ -756,7 +764,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             let tolerance_ms = payload.get("chordToleranceMs").and_then(|v| v.as_f64()).unwrap_or(15.0).clamp(0.0, 100.0);
             let indices: Option<Vec<usize>> =
                 payload.get("noteIndices").and_then(|v| v.as_array()).map(|arr| arr.iter().filter_map(|n| n.as_u64().map(|i| i as usize)).collect());
-            let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+            let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
             track.notes = editing::strum_notes(&track.notes, indices.as_deref(), spread_ms, direction, tolerance_ms);
             track.sort_notes();
         }
@@ -764,10 +772,10 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             let id = track_id.ok_or("Missing trackId")?;
             let timing_ms = payload.get("timingMs").and_then(|v| v.as_f64()).unwrap_or(10.0).clamp(0.0, 100.0);
             let velocity_range = payload.get("velocityRange").and_then(|v| v.as_u64()).unwrap_or(12).min(64) as u8;
-            let seed = payload.get("seed").and_then(|v| v.as_u64()).unwrap_or_else(|| app.keysound_history.revision.wrapping_add(1));
+            let seed = payload.get("seed").and_then(|v| v.as_u64()).unwrap_or_else(|| app.keysound.keysound_history.revision.wrapping_add(1));
             let indices: Option<Vec<usize>> =
                 payload.get("noteIndices").and_then(|v| v.as_array()).map(|arr| arr.iter().filter_map(|n| n.as_u64().map(|i| i as usize)).collect());
-            let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+            let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
             track.notes = editing::humanise_notes(&track.notes, indices.as_deref(), timing_ms, velocity_range, seed);
             track.sort_notes();
         }
@@ -778,11 +786,11 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             let start_vel = payload.get("startVelocity").and_then(|v| v.as_u64()).unwrap_or(64).clamp(1, 127) as u8;
             let end_vel = payload.get("endVelocity").and_then(|v| v.as_u64()).unwrap_or(110).clamp(1, 127) as u8;
             let curve = payload.get("curve").and_then(|v| v.as_f64()).unwrap_or(0.0);
-            let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+            let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
             track.notes = editing::apply_velocity_ramp(&track.notes, start_ms, end_ms, start_vel, end_vel, curve);
         }
         "sync_to_objects" => {
-            let document = app.document.as_ref().ok_or("Open a difficulty first.")?;
+            let document = app.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
             let mut settings = export_settings_from_payload(payload);
             if let Some(max_shift) = payload.get("maxShiftMs").and_then(|v| v.as_f64())
                 && max_shift.is_finite()
@@ -791,18 +799,18 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 settings.sync_tolerance_ms = max_shift;
             }
             let sync = if let Some(id) = track_id {
-                let mut track = app.keysounds.document.tracks.iter().find(|t| t.id == id).cloned().ok_or("Keysound track not found")?;
+                let mut track = app.keysound.keysounds.document.tracks.iter().find(|t| t.id == id).cloned().ok_or("Keysound track not found")?;
                 track.muted = false;
                 track.solo = false;
-                let mut scoped = app.keysounds.document.clone();
+                let mut scoped = app.keysound.keysounds.document.clone();
                 scoped.tracks = vec![track];
                 preview_sync(&scoped, &document.file, &settings)
             } else {
-                preview_sync(&app.keysounds.document, &document.file, &settings)
+                preview_sync(&app.keysound.keysounds.document, &document.file, &settings)
             };
             let mut touched_tracks = BTreeSet::new();
             for placed in &sync.synced {
-                if let Some(track) = app.keysounds.document.tracks.iter_mut().find(|t| t.id == placed.track_id)
+                if let Some(track) = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == placed.track_id)
                     && let Some(note) = track.notes.get_mut(placed.note_index)
                 {
                     let dur = note.duration_ms();
@@ -813,7 +821,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 }
             }
             for tid in touched_tracks {
-                if let Some(track) = app.keysounds.document.tracks.iter_mut().find(|t| t.id == tid) {
+                if let Some(track) = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == tid) {
                     track.sort_notes();
                 }
             }
@@ -827,8 +835,8 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
         }
         "open_editor" => {
             let id = track_id.ok_or("Missing trackId")?;
-            let instance = app.keysound_history.track_instances.get(&id).cloned().ok_or("Load a VST3 instrument on this track first.")?;
-            app.vst3.open_editor(&instance).map_err(|e| e.to_string())?;
+            let instance = app.keysound.keysound_history.track_instances.get(&id).cloned().ok_or("Load a VST3 instrument on this track first.")?;
+            app.plugins.vst3.open_editor(&instance).map_err(|e| e.to_string())?;
         }
         "load_vst3" => {
             let id = track_id.ok_or("Missing trackId")?;
@@ -836,20 +844,20 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             let plugin_uid = payload.get("pluginUid").and_then(|v| v.as_str()).map(|s| s.to_string());
             let plugin_name = payload.get("pluginName").and_then(|v| v.as_str()).unwrap_or("VST3 Instrument");
             let sr = app.live_sample_rate();
-            let loaded = app.vst3.load_instrument_at_rate(PathBuf::from(plugin_path), plugin_uid.clone(), sr).map_err(|e| e.to_string())?;
-            if let Some(prev_inst) = app.keysound_history.track_instances.insert(id, loaded.id.clone()) {
+            let loaded = app.plugins.vst3.load_instrument_at_rate(PathBuf::from(plugin_path), plugin_uid.clone(), sr).map_err(|e| e.to_string())?;
+            if let Some(prev_inst) = app.keysound.keysound_history.track_instances.insert(id, loaded.id.clone()) {
                 app.detach_keysound_vst_track(id);
-                let _ = app.vst3.unload_plugin(&prev_inst);
+                let _ = app.plugins.vst3.unload_plugin(&prev_inst);
             }
             app.attach_keysound_vst3_slot(id, &loaded.id);
-            let state = app.vst3.get_plugin_state(&loaded.id).ok();
-            if let Some(track) = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id) {
+            let state = app.plugins.vst3.get_plugin_state(&loaded.id).ok();
+            if let Some(track) = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id) {
                 track.instrument.name = format!("{plugin_name} ({})", loaded.id);
                 track.instrument.soundfont_path = Some(plugin_path.to_string());
                 track.instrument.vst3_plugin_uid = plugin_uid;
                 track.instrument.vst3_state_b64 = state;
             }
-            app.keysound_history.active_track_id = Some(id);
+            app.keysound.keysound_history.active_track_id = Some(id);
         }
         "load_soundfont" => {
             let id = track_id.ok_or("Missing trackId")?;
@@ -858,23 +866,23 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             let inst = load_cached_soundfont(app, Path::new(path_str))?;
             let info = inst.summary();
             app.detach_keysound_vst_track(id);
-            if let Some(prev_inst) = app.keysound_history.track_instances.remove(&id) {
-                let _ = app.vst3.unload_plugin(&prev_inst);
+            if let Some(prev_inst) = app.keysound.keysound_history.track_instances.remove(&id) {
+                let _ = app.plugins.vst3.unload_plugin(&prev_inst);
             }
-            if let Some(track) = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id) {
+            if let Some(track) = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id) {
                 track.instrument.name = format!("{} ({})", info.name, info.format.to_uppercase());
                 track.instrument.soundfont_path = Some(path_str.to_string());
                 track.instrument.program = Some(preset_index);
                 track.instrument.vst3_plugin_uid = None;
                 track.instrument.vst3_state_b64 = None;
             }
-            app.keysound_history.active_track_id = Some(id);
-            app.status = format!("Loaded SoundFont {} ({} regions).", info.name, info.region_count);
+            app.keysound.keysound_history.active_track_id = Some(id);
+            app.shell.status = format!("Loaded SoundFont {} ({} regions).", info.name, info.region_count);
         }
         "set_soundfont_preset" => {
             let id = track_id.ok_or("Missing trackId")?;
             let preset_index = payload.get("presetIndex").and_then(|v| v.as_u64()).unwrap_or(0).min(255) as u8;
-            if let Some(track) = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id) {
+            if let Some(track) = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id) {
                 track.instrument.program = Some(preset_index);
             }
         }
@@ -883,15 +891,15 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             let pitch = payload.get("pitch").and_then(|v| v.as_u64()).unwrap_or(60).min(127) as u8;
             let velocity = payload.get("velocity").and_then(|v| v.as_u64()).unwrap_or(100).clamp(1, 127) as u8;
             let duration_ms = payload.get("durationMs").and_then(|v| v.as_f64()).unwrap_or(140.0);
-            let target_track_id = track_id.or(app.keysound_history.active_track_id);
+            let target_track_id = track_id.or(app.keysound.keysound_history.active_track_id);
             if let Some(tid) = target_track_id
-                && !is_track_audible(&app.keysounds.document, tid)
+                && !is_track_audible(&app.keysound.keysounds.document, tid)
             {
                 return Ok(json!({ "previewed": true }));
             }
-            let live_id = target_track_id.and_then(|tid| app.keysound_history.track_instances.get(&tid).cloned());
+            let live_id = target_track_id.and_then(|tid| app.keysound.keysound_history.track_instances.get(&tid).cloned());
             let track_meta = target_track_id.and_then(|tid| {
-                app.keysounds.document.tracks.iter().find(|t| t.id == tid).map(|t| {
+                app.keysound.keysounds.document.tracks.iter().find(|t| t.id == tid).map(|t| {
                     (
                         t.channel,
                         t.instrument.soundfont_path.clone(),
@@ -911,7 +919,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                     && let Ok(samples) = render_soundfont_chord(&inst, preset_index, &[pitch], velocity, duration_ms, KEYSOUND_RENDER_RATE)
                     && !samples.is_empty()
                 {
-                    if let Some(audio) = app.audio.as_ref() {
+                    if let Some(audio) = app.playback.audio.as_ref() {
                         audio.audition(Arc::new(AudioClip { samples, channels: 2, sample_rate: KEYSOUND_RENDER_RATE }), 0.9);
                     }
                     return Ok(json!({ "previewed": true }));
@@ -919,7 +927,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             }
             let channel = track_meta.as_ref().map_or(0, |m| m.0);
             if let Some(ref instance_id) = live_id {
-                let _ = app.vst3.send_preview_note(
+                let _ = app.plugins.vst3.send_preview_note(
                     instance_id,
                     MidiPreviewNote { channel, note: pitch, velocity, duration_ms: duration_ms.clamp(20.0, 4000.0).round() as u32 },
                 );
@@ -927,23 +935,24 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             if target_track_id.is_some_and(|tid| app.preview_keysound_vst_note(tid, pitch, velocity, duration_ms)) {
                 return Ok(json!({ "previewed": true }));
             }
-            let vst3_info = live_id.as_deref().and_then(|id| app.vst3.instance_info(id)).or_else(|| {
+            let vst3_info = live_id.as_deref().and_then(|id| app.plugins.vst3.instance_info(id)).or_else(|| {
                 track_meta.as_ref().and_then(|(_, path, uid, _, _)| {
                     let raw = path.as_deref()?;
                     if raw.to_ascii_lowercase().ends_with(".vst3") || Path::new(raw).exists() { Some((PathBuf::from(raw), uid.clone())) } else { None }
                 })
             });
             if let Some((plugin_path, plugin_uid)) = vst3_info
-                && app.vst3.is_sidecar_available()
-                && let Ok(host_exe) = app.vst3.host_executable()
+                && app.plugins.vst3.is_sidecar_available()
+                && let Ok(host_exe) = app.plugins.vst3.host_executable()
             {
                 let events = chord_midi_events(channel, &[pitch], velocity, duration_ms, KEYSOUND_RENDER_RATE);
-                let state_b64 = live_id.as_deref().and_then(|id| app.vst3.get_plugin_state(id).ok()).or_else(|| track_meta.as_ref().and_then(|m| m.3.clone()));
-                let shm_name = app.vst3.next_shm_name();
-                let tmp_dir = app.data_root.join("renders").join("preview-note");
+                let state_b64 =
+                    live_id.as_deref().and_then(|id| app.plugins.vst3.get_plugin_state(id).ok()).or_else(|| track_meta.as_ref().and_then(|m| m.3.clone()));
+                let shm_name = app.plugins.vst3.next_shm_name();
+                let tmp_dir = app.shell.data_root.join("renders").join("preview-note");
                 let fallback_synth = live_id.is_none();
                 let (tx, rx) = std::sync::mpsc::channel();
-                app.async_jobs.keysounds_preview_rx = Some(rx);
+                app.jobs.async_jobs.keysounds_preview_rx = Some(rx);
                 std::thread::spawn(move || {
                     let rendered = crate::vst3::render_midi_batches_standalone(
                         host_exe,
@@ -968,7 +977,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 });
                 return Ok(json!({ "previewed": true }));
             }
-            if let Some(audio) = app.audio.as_ref()
+            if let Some(audio) = app.playback.audio.as_ref()
                 && live_id.is_none()
             {
                 audio.audition(synth_note_clip(pitch, velocity, duration_ms), 0.8);
@@ -984,9 +993,9 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
     }
 
     if let Some(before) = snapshot_before
-        && app.keysounds.document != before
+        && app.keysound.keysounds.document != before
     {
-        app.keysound_history.record(before);
+        app.keysound.keysound_history.record(before);
         crate::keysound_ops::on_document_changed(app, matches!(kind, "toggle_mute" | "toggle_solo" | "delete_track" | "clear_instrument"));
         app.bump_view_revision();
     } else if matches!(
@@ -1203,7 +1212,7 @@ mod tests {
     use std::fs;
 
     fn poll_until_idle(app: &mut Application) {
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
@@ -1228,7 +1237,7 @@ mod tests {
         fs::write(&map_path, osu.as_bytes()).unwrap();
 
         let mut app = create(scratch.path("data"));
-        app.error = None;
+        app.shell.error = None;
         app.request_open(map_path);
         poll_until_idle(&mut app);
         // Open launches a separate capture. Synchronous generation now refuses a contended lock.
@@ -1247,9 +1256,9 @@ mod tests {
         handle(&mut app, &json!({"kind":"add_note","trackId":tid,"startMs":1000.0,"endMs":1200.0,"pitch":60,"velocity":100})).unwrap();
         let names = || fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name()).collect::<BTreeSet<_>>();
         let before = names();
-        app.data_root = scratch.path("failed-root");
-        let reservation = crate::original_snapshot::lock(&app.data_root, &folder).unwrap();
-        fs::write(app.data_root.join("original-snapshots"), b"blocked").unwrap();
+        app.shell.data_root = scratch.path("failed-root");
+        let reservation = crate::original_snapshot::lock(&app.shell.data_root, &folder).unwrap();
+        fs::write(app.shell.data_root.join("original-snapshots"), b"blocked").unwrap();
         app.spawn_keysounds_bounce(json!({}), false).unwrap();
         for _ in 0..5 {
             app.poll();
@@ -1302,8 +1311,9 @@ mod tests {
         let tid = res["tracks"][0]["id"].as_u64().unwrap();
         handle(&mut app, &json!({ "kind": "add_note", "trackId": tid, "startMs": 1000.0, "endMs": 1150.0, "pitch": 60, "velocity": 100 })).unwrap();
 
-        let doc = app.document.as_ref().unwrap();
-        let expected_plan = plan_generate_keysounds(&app.keysounds.document, &doc.file, "Artist - Song (Mapper) [Hard].osu", &ExportSettings::default());
+        let doc = app.doc_session.document.as_ref().unwrap();
+        let expected_plan =
+            plan_generate_keysounds(&app.keysound.keysounds.document, &doc.file, "Artist - Song (Mapper) [Hard].osu", &ExportSettings::default());
         assert_eq!(expected_plan.manifest.len(), 1);
         let expected_first_name = expected_plan.manifest[0].filename.clone();
         let preexisting_bytes = b"RIFFuser-preexisting-sample";
@@ -1325,7 +1335,7 @@ mod tests {
         assert_eq!(hit_sample_name, Some(expected_fallback.as_str()));
 
         let ledger_names: Vec<String> =
-            app.document.as_ref().unwrap().pending.ledger().unwrap().entries().unwrap().into_iter().map(|entry| entry.name).collect();
+            app.doc_session.document.as_ref().unwrap().pending.ledger().unwrap().entries().unwrap().into_iter().map(|entry| entry.name).collect();
         assert_eq!(ledger_names, vec![expected_fallback.clone()]);
 
         // Regenerating with the same note reuses the identical fallback file without creating _3.wav.
@@ -1349,7 +1359,7 @@ mod tests {
         poll_until_idle(&mut app);
         assert_eq!(first["generated"]["manifestCount"], 2);
 
-        let ledger = app.document.as_ref().unwrap().pending.ledger().unwrap();
+        let ledger = app.doc_session.document.as_ref().unwrap().pending.ledger().unwrap();
         let initial_entries = ledger.entries().unwrap();
         assert_eq!(initial_entries.len(), 2);
         let kept_entry = initial_entries.iter().find(|e| e.name.contains("_p060_")).unwrap().clone();
@@ -1369,7 +1379,7 @@ mod tests {
             scratch.path("data").join("removed-samples").join(format!("{}.wav", dropped_entry.sha256)).is_file(),
             "swept keysound WAV should be preserved in removed-samples"
         );
-        assert!(app.status.contains("Removed 1 unused sample file"), "{}", app.status);
+        assert!(app.shell.status.contains("Removed 1 unused sample file"), "{}", app.shell.status);
 
         let remaining_names: Vec<String> = ledger.entries().unwrap().into_iter().map(|e| e.name).collect();
         assert_eq!(remaining_names, vec![kept_entry.name]);
@@ -1401,7 +1411,7 @@ mod tests {
     #[test]
     fn switching_maps_resets_keysounds_and_auto_restores_bound_project() {
         let (scratch, map_dir, mut app) = setup_mapset("keysound-map-switch", "256,192,1000,1,0,0:0:0:0:\r\n");
-        let map_a = app.document.as_ref().unwrap().path.clone();
+        let map_a = app.doc_session.document.as_ref().unwrap().path.clone();
         let map_b = map_dir.join("Artist - Song (Mapper) [Normal].osu");
         fs::write(
             &map_b,
@@ -1414,20 +1424,20 @@ mod tests {
         assert!(app.is_dirty());
         app.save();
         poll_until_idle(&mut app);
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         assert!(!app.is_dirty(), "app.save() should save dirty keysounds and clear dirty");
 
         // Switch to map B -> map A's tracks and project_path must NOT leak into map B!
         app.request_open(map_b.clone());
         poll_until_idle(&mut app);
-        assert!(app.keysounds.document.tracks.is_empty());
-        assert!(app.keysound_history.project_path.is_none());
+        assert!(app.keysound.keysounds.document.tracks.is_empty());
+        assert!(app.keysound.keysound_history.project_path.is_none());
 
         // Switch back to map A -> bound .dawsuks auto-restores cleanly!
         app.request_open(map_a);
         poll_until_idle(&mut app);
-        assert_eq!(app.keysounds.document.tracks.len(), 1);
-        assert_eq!(app.keysounds.document.tracks[0].name, "Map A Lead");
+        assert_eq!(app.keysound.keysounds.document.tracks.len(), 1);
+        assert_eq!(app.keysound.keysounds.document.tracks[0].name, "Map A Lead");
         assert!(!app.is_dirty());
         let _ = scratch;
     }
@@ -1487,7 +1497,7 @@ mod tests {
         assert_eq!(view["activeTrackId"], tracks[0]["id"]);
 
         handle(&mut app, &json!({ "kind": "undo" })).unwrap();
-        assert!(app.keysounds.document.tracks.is_empty(), "one undo removes the import");
+        assert!(app.keysound.keysounds.document.tracks.is_empty(), "one undo removes the import");
     }
 
     #[test]
@@ -1501,15 +1511,15 @@ mod tests {
 
         // Arm, inject one note, disarm via toggle_midi_recording.
         app.toggle_midi_recording(None, None, None).unwrap();
-        app.midi_recorder.record_event(1000.0, dawsu_audio_instruments::MidiInputEvent::NoteOn { channel: 0, pitch: 64, velocity: 100 });
+        app.keysound.midi_recorder.record_event(1000.0, dawsu_audio_instruments::MidiInputEvent::NoteOn { channel: 0, pitch: 64, velocity: 100 });
         app.toggle_midi_recording(None, None, None).unwrap();
 
-        assert_eq!(app.keysounds.document.tracks.iter().find(|t| t.id == t1).unwrap().notes.len(), 0);
-        assert_eq!(app.keysounds.document.tracks.iter().find(|t| t.id == t2).unwrap().notes.len(), 1);
-        assert!(app.keysound_history.can_undo());
+        assert_eq!(app.keysound.keysounds.document.tracks.iter().find(|t| t.id == t1).unwrap().notes.len(), 0);
+        assert_eq!(app.keysound.keysounds.document.tracks.iter().find(|t| t.id == t2).unwrap().notes.len(), 1);
+        assert!(app.keysound.keysound_history.can_undo());
 
         handle(&mut app, &json!({ "kind": "undo" })).unwrap();
-        assert_eq!(app.keysounds.document.tracks.iter().find(|t| t.id == t2).unwrap().notes.len(), 0);
+        assert_eq!(app.keysound.keysounds.document.tracks.iter().find(|t| t.id == t2).unwrap().notes.len(), 0);
     }
 
     #[test]
@@ -1625,7 +1635,7 @@ mod tests {
         assert_eq!(app.tap_recorded_count(), 0);
         assert!(app.tap_recording_armed(), "still armed for the next pass");
         assert_eq!(app.document().unwrap().composer.hitsounds().moments().len(), before + 2);
-        assert!(app.status.starts_with("Recorded 2 taps."), "{}", app.status);
+        assert!(app.shell.status.starts_with("Recorded 2 taps."), "{}", app.shell.status);
         // A second pass is its own Undo step.
         app.seek(1700.0);
         assert!(app.tap_lane(0));
@@ -1637,9 +1647,9 @@ mod tests {
         let done = app.toggle_tap_recording().unwrap();
         assert_eq!(done.committed_taps, 0);
         // An empty pass changes nothing.
-        let status = app.status.clone();
+        let status = app.shell.status.clone();
         app.commit_tap_take();
-        assert_eq!(app.status, status);
+        assert_eq!(app.shell.status, status);
     }
 
     #[test]
@@ -1650,7 +1660,7 @@ mod tests {
 
         // 1. Disarming via toggle_tap_recording when midi_recorder is armed commits armed MIDI notes.
         app.toggle_midi_recording(None, None, None).unwrap();
-        app.midi_recorder.record_event(1122.0, dawsu_audio_instruments::MidiInputEvent::NoteOn { channel: 9, pitch: 36, velocity: 100 });
+        app.keysound.midi_recorder.record_event(1122.0, dawsu_audio_instruments::MidiInputEvent::NoteOn { channel: 9, pitch: 36, velocity: 100 });
         let done = app.toggle_tap_recording().unwrap();
         assert!(!done.armed);
         assert_eq!(done.committed_taps, 1);
@@ -1659,10 +1669,10 @@ mod tests {
         assert_eq!(app.document().unwrap().composer.hitsounds().moments().len(), before);
 
         // Drain anything already in retrospective from step 1, then test unarmed capture.
-        let _ = app.midi_recorder.take_retrospective();
+        let _ = app.keysound.midi_recorder.take_retrospective();
         app.seek(1495.0);
         assert!(app.tap_lane(1));
-        app.midi_recorder.record_retrospective_event(1998.0, dawsu_audio_instruments::MidiInputEvent::NoteOn { channel: 9, pitch: 36, velocity: 110 });
+        app.keysound.midi_recorder.record_retrospective_event(1998.0, dawsu_audio_instruments::MidiInputEvent::NoteOn { channel: 9, pitch: 36, velocity: 110 });
         let captured = app.capture_retrospective(None, None).unwrap();
         assert_eq!(captured.committed_hits, 2);
         assert_eq!(app.document().unwrap().composer.hitsounds().moments().len(), before + 2);
@@ -1693,29 +1703,29 @@ mod tests {
         let muted = handle(&mut app, &json!({ "kind": "toggle_mute", "trackId": t1 })).unwrap();
         assert_eq!(muted["tracks"][0]["muted"], json!(true));
         assert_eq!(muted["tracks"][0]["solo"], json!(false));
-        assert!(!is_track_audible(&app.keysounds.document, t1));
-        assert!(is_track_audible(&app.keysounds.document, t2));
+        assert!(!is_track_audible(&app.keysound.keysounds.document, t1));
+        assert!(is_track_audible(&app.keysound.keysounds.document, t2));
         let preview = handle(&mut app, &json!({ "kind": "preview_bounce", "format": "wav16" })).unwrap();
         assert_eq!(preview["bouncePreview"]["sourceNotes"], json!(1));
 
         // Undo unmutes track 1.
         let unmuted = handle(&mut app, &json!({ "kind": "undo" })).unwrap();
         assert_eq!(unmuted["tracks"][0]["muted"], json!(false));
-        assert!(is_track_audible(&app.keysounds.document, t1));
+        assert!(is_track_audible(&app.keysound.keysounds.document, t1));
 
         // Solo track 1 -> only track 1 is audible.
         let soloed = handle(&mut app, &json!({ "kind": "toggle_solo", "trackId": t1 })).unwrap();
         assert_eq!(soloed["tracks"][0]["solo"], json!(true));
         assert_eq!(soloed["tracks"][1]["solo"], json!(false));
-        assert!(is_track_audible(&app.keysounds.document, t1));
-        assert!(!is_track_audible(&app.keysounds.document, t2));
+        assert!(is_track_audible(&app.keysound.keysounds.document, t1));
+        assert!(!is_track_audible(&app.keysound.keysounds.document, t2));
         let preview = handle(&mut app, &json!({ "kind": "preview_bounce", "format": "wav16" })).unwrap();
         assert_eq!(preview["bouncePreview"]["sourceNotes"], json!(1));
 
         // Muting the only soloed track silences everything (soloed && !muted).
         handle(&mut app, &json!({ "kind": "toggle_mute", "trackId": t1 })).unwrap();
-        assert!(!is_track_audible(&app.keysounds.document, t1));
-        assert!(!is_track_audible(&app.keysounds.document, t2));
+        assert!(!is_track_audible(&app.keysound.keysounds.document, t1));
+        assert!(!is_track_audible(&app.keysound.keysounds.document, t2));
         let preview = handle(&mut app, &json!({ "kind": "preview_bounce", "format": "wav16" })).unwrap();
         assert_eq!(preview["bouncePreview"]["sourceNotes"], json!(0));
 
@@ -1725,8 +1735,8 @@ mod tests {
         assert_eq!(after_undo1["tracks"][0]["solo"], json!(true));
         let after_undo2 = handle(&mut app, &json!({ "kind": "undo" })).unwrap();
         assert_eq!(after_undo2["tracks"][0]["solo"], json!(false));
-        assert!(is_track_audible(&app.keysounds.document, t1));
-        assert!(is_track_audible(&app.keysounds.document, t2));
+        assert!(is_track_audible(&app.keysound.keysounds.document, t1));
+        assert!(is_track_audible(&app.keysound.keysounds.document, t2));
     }
 
     #[test]
@@ -1989,8 +1999,8 @@ mod tests {
         let err = handle(&mut app, &json!({ "kind": "open_editor", "trackId": tid })).unwrap_err();
         assert_eq!(err, "Load a VST3 instrument on this track first.");
 
-        app.keysound_history.track_instances.insert(tid, "inst-lead".into());
-        app.keysounds.document.tracks[0].instrument.vst3_plugin_uid = Some("UID-LEAD".into());
+        app.keysound.keysound_history.track_instances.insert(tid, "inst-lead".into());
+        app.keysound.keysounds.document.tracks[0].instrument.vst3_plugin_uid = Some("UID-LEAD".into());
         let res = handle(&mut app, &json!({ "kind": "view" })).unwrap();
         assert_eq!(res["tracks"][0]["hasVst3"], json!(true));
         assert_eq!(res["tracks"][0]["vst3Uid"], json!("UID-LEAD"));

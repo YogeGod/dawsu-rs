@@ -31,12 +31,12 @@ fn held() -> Held {
         std::thread::sleep(Duration::from_millis(5));
     }
     let hold = Arc::new(AtomicBool::new(true));
-    app.autosave_write_hold = Some(hold.clone());
+    app.recovery.autosave_write_hold = Some(hold.clone());
     Held { _scratch: scratch, app, map, data, hold }
 }
 
 fn edit(app: &mut Application, volume: i32) {
-    app.document.as_mut().unwrap().composer.apply("Volume", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), volume));
+    app.doc_session.document.as_mut().unwrap().composer.apply("Volume", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), volume));
 }
 
 fn files(data: &Path) -> Vec<String> {
@@ -55,7 +55,7 @@ fn files(data: &Path) -> Vec<String> {
 fn start_held_write(h: &mut Held, volume: i32) {
     edit(&mut h.app, volume);
     h.app.poll();
-    assert!(h.app.autosave_job.is_some(), "the edit starts a timed write");
+    assert!(h.app.recovery.autosave_job.is_some(), "the edit starts a timed write");
     assert!(h.app.has_active_background_jobs(), "a timed write in flight is background work");
     std::thread::sleep(Duration::from_millis(50));
     assert!(files(&h.data).is_empty(), "held before the file is made");
@@ -81,7 +81,7 @@ fn autosave_held_writer_racing_a_save_leaves_no_copy() {
     start_held_write(&mut h, 63);
     h.app.save();
     wait(&mut h.app);
-    assert!(!h.app.has_dirty_beatmap(), "{:?}", h.app.error);
+    assert!(!h.app.has_dirty_beatmap(), "{:?}", h.app.shell.error);
     assert_eq!(files(&h.data), Vec::<String>::new());
 }
 
@@ -124,9 +124,9 @@ fn autosave_survives_a_failed_crash_copy() {
     let timed = files(&h.data);
     assert_eq!(timed.len(), 1);
     // A crash copy that cannot be written keeps the timed copy.
-    let checkpoint = h.app.checkpoint.take();
-    h.app.data_root = h.data.join("recovery").join(&timed[0]);
-    h.app.checkpoint = checkpoint;
+    let checkpoint = h.app.recovery.checkpoint.take();
+    h.app.shell.data_root = h.data.join("recovery").join(&timed[0]);
+    h.app.recovery.checkpoint = checkpoint;
     assert!(h.app.write_recovery_copy().is_err());
     assert_eq!(files(&h.data), timed);
 }
@@ -146,10 +146,10 @@ fn autosave_follows_the_interval_and_a_shorter_one_takes_effect_on_the_next_poll
     edit(&mut h.app, 64);
     h.app.refresh_recovery_edit();
     h.app.autosave_recovery(start + Duration::from_secs(16));
-    assert!(h.app.autosave_job.is_none(), "not due before 120 s");
+    assert!(h.app.recovery.autosave_job.is_none(), "not due before 120 s");
     h.app.set_autosave_interval_secs(15);
     h.app.autosave_recovery(start + Duration::from_secs(16));
-    assert!(h.app.autosave_job.is_some(), "15 s have passed");
+    assert!(h.app.recovery.autosave_job.is_some(), "15 s have passed");
     h.app.autosave_recovery_now();
     assert_ne!(files(&h.data), first);
     assert_eq!(files(&h.data).len(), 1);
@@ -160,11 +160,11 @@ fn autosave_follows_the_interval_and_a_shorter_one_takes_effect_on_the_next_poll
     edit(&mut h.app, 65);
     h.app.refresh_recovery_edit();
     h.app.autosave_recovery(start + Duration::from_secs(10_000));
-    assert!(h.app.autosave_job.is_none(), "Off never writes");
+    assert!(h.app.recovery.autosave_job.is_none(), "Off never writes");
     // Back on, the dirty map is written on the very next poll.
     h.app.set_autosave_interval_secs(30);
     h.app.autosave_recovery(start + Duration::from_secs(10_000));
-    assert!(h.app.autosave_job.is_some());
+    assert!(h.app.recovery.autosave_job.is_some());
     h.app.autosave_recovery_now();
 }
 
@@ -180,14 +180,14 @@ fn autosave_write_error_shows_one_status_line_and_retries_at_the_next_interval()
     h.app.refresh_recovery_edit();
     h.app.autosave_recovery(start);
     h.app.finish_autosave(true);
-    assert!(h.app.status.starts_with("Could not write the recovery copy: "), "{}", h.app.status);
-    assert!(h.app.error.is_none(), "no modal");
-    h.app.status = "Editing".into();
+    assert!(h.app.shell.status.starts_with("Could not write the recovery copy: "), "{}", h.app.shell.status);
+    assert!(h.app.shell.error.is_none(), "no modal");
+    h.app.shell.status = "Editing".into();
     h.app.autosave_recovery(start + Duration::from_secs(1));
-    assert!(h.app.autosave_job.is_none(), "no retry before the interval");
+    assert!(h.app.recovery.autosave_job.is_none(), "no retry before the interval");
     h.app.autosave_recovery(start + Duration::from_secs(31));
     h.app.finish_autosave(true);
-    assert_eq!(h.app.status, "Editing", "logged once");
+    assert_eq!(h.app.shell.status, "Editing", "logged once");
     std::fs::remove_file(h.data.join("recovery")).unwrap();
     h.app.autosave_recovery(start + Duration::from_secs(62));
     h.app.finish_autosave(true);
@@ -200,7 +200,7 @@ fn autosave_dropped_mid_open_still_releases_outgoing_pending_claims() {
     h.hold.store(false, Ordering::Relaxed);
     let other = h.map.with_file_name("other.osu");
     std::fs::write(&other, FIXTURE).unwrap();
-    h.app.document.as_mut().unwrap().pending.add("normal-hitnormal2.wav", b"RIFF1").unwrap();
+    h.app.doc_session.document.as_mut().unwrap().pending.add("normal-hitnormal2.wav", b"RIFF1").unwrap();
     edit(&mut h.app, 63);
     h.app.autosave_recovery_now();
     assert_eq!(files(&h.data).len(), 1);
@@ -214,5 +214,5 @@ fn autosave_dropped_mid_open_still_releases_outgoing_pending_claims() {
     wait(&mut h.app);
     assert!(h.app.document().unwrap().path.ends_with("other.osu"));
     assert!(files(&h.data).is_empty());
-    assert!(h.app.document.as_mut().unwrap().pending.add("normal-hitnormal2.wav", b"RIFF2").is_ok());
+    assert!(h.app.doc_session.document.as_mut().unwrap().pending.add("normal-hitnormal2.wav", b"RIFF2").is_ok());
 }

@@ -39,10 +39,10 @@ impl SongObjectSelection {
 impl Application {
     /// Currently selected Song Object indices (empty if none or if document changed).
     pub fn selected_song_objects(&self) -> &BTreeSet<usize> {
-        if self.document.is_none() || self.song_object_selection.doc_gen != self.document_generation() {
+        if self.doc_session.document.is_none() || self.editor_view.song_object_selection.doc_gen != self.document_generation() {
             &EMPTY_SONG_SELECTION
         } else {
-            &self.song_object_selection.selected
+            &self.editor_view.song_object_selection.selected
         }
     }
 
@@ -53,12 +53,16 @@ impl Application {
 
     /// Anchor Song Object index for `←`/`→` and `Shift+←`/`Shift+→` stepping.
     pub fn song_object_anchor(&self) -> Option<usize> {
-        if self.document.is_none() || self.song_object_selection.doc_gen != self.document_generation() { None } else { self.song_object_selection.anchor }
+        if self.doc_session.document.is_none() || self.editor_view.song_object_selection.doc_gen != self.document_generation() {
+            None
+        } else {
+            self.editor_view.song_object_selection.anchor
+        }
     }
 
     /// Clears the Song Object selection and bumps `view_revision` if anything was selected.
     pub fn clear_song_object_selection(&mut self) {
-        if self.song_object_selection.clear() {
+        if self.editor_view.song_object_selection.clear() {
             self.bump_view_revision();
         }
     }
@@ -66,26 +70,26 @@ impl Application {
     /// Replaces the Song Object selection from an inbound `osu!stable` Live Sync update without
     /// altering playhead position or queuing any outbound URI. Returns `true` if selection changed.
     pub(crate) fn replace_song_object_selection_silent(&mut self, indices: BTreeSet<usize>) -> bool {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return false;
         }
         let doc_gen = self.document_generation();
-        let total = match self.document.as_ref() {
+        let total = match self.doc_session.document.as_ref() {
             Some(doc) => doc.file.hit_objects().len(),
             None => return false,
         };
         let filtered: BTreeSet<usize> = indices.into_iter().filter(|&i| i < total).collect();
-        self.song_object_selection.sync_doc(doc_gen);
-        if self.song_object_selection.selected == filtered {
+        self.editor_view.song_object_selection.sync_doc(doc_gen);
+        if self.editor_view.song_object_selection.selected == filtered {
             return false;
         }
         if !filtered.is_empty()
-            && let Some(doc) = self.document.as_mut()
+            && let Some(doc) = self.doc_session.document.as_mut()
         {
             doc.composer.selected.clear();
         }
-        self.song_object_selection.anchor = filtered.iter().next_back().copied();
-        self.song_object_selection.selected = filtered;
+        self.editor_view.song_object_selection.anchor = filtered.iter().next_back().copied();
+        self.editor_view.song_object_selection.selected = filtered;
         self.bump_view_revision();
         true
     }
@@ -95,28 +99,28 @@ impl Application {
     /// Clears timeline hit selection so keyboard focus stays unambiguous.
     /// Returns the object's start timestamp in ms if valid.
     pub fn select_song_object(&mut self, object_index: usize, shift: bool) -> Option<f64> {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return None;
         }
         let doc_gen = self.document_generation();
         let time_ms = {
-            let doc = self.document.as_mut()?;
+            let doc = self.doc_session.document.as_mut()?;
             let t = doc.file.hit_objects().get(object_index).map(|o| o.time())?;
             doc.composer.selected.clear();
             t
         };
-        self.song_object_selection.sync_doc(doc_gen);
+        self.editor_view.song_object_selection.sync_doc(doc_gen);
         if shift {
-            if !self.song_object_selection.selected.remove(&object_index) {
-                self.song_object_selection.selected.insert(object_index);
-                self.song_object_selection.anchor = Some(object_index);
-            } else if self.song_object_selection.anchor == Some(object_index) {
-                self.song_object_selection.anchor = self.song_object_selection.selected.iter().next_back().copied();
+            if !self.editor_view.song_object_selection.selected.remove(&object_index) {
+                self.editor_view.song_object_selection.selected.insert(object_index);
+                self.editor_view.song_object_selection.anchor = Some(object_index);
+            } else if self.editor_view.song_object_selection.anchor == Some(object_index) {
+                self.editor_view.song_object_selection.anchor = self.editor_view.song_object_selection.selected.iter().next_back().copied();
             }
         } else {
-            self.song_object_selection.selected.clear();
-            self.song_object_selection.selected.insert(object_index);
-            self.song_object_selection.anchor = Some(object_index);
+            self.editor_view.song_object_selection.selected.clear();
+            self.editor_view.song_object_selection.selected.insert(object_index);
+            self.editor_view.song_object_selection.anchor = Some(object_index);
         }
         self.bump_view_revision();
         Some(time_ms)
@@ -126,35 +130,37 @@ impl Application {
     /// With `extend == true` (`Shift+←`/`Shift+→`), adds the adjacent object to the selection.
     /// Returns the newly focused object's start timestamp in ms so the timeline can reveal it.
     pub fn step_song_object_selection(&mut self, dir: i32, extend: bool) -> Option<f64> {
-        if self.busy || self.is_stroke_open() || dir == 0 {
+        if self.jobs.busy || self.is_stroke_open() || dir == 0 {
             return None;
         }
         let doc_gen = self.document_generation();
-        self.song_object_selection.sync_doc(doc_gen);
-        if self.song_object_selection.selected.is_empty() {
+        self.editor_view.song_object_selection.sync_doc(doc_gen);
+        if self.editor_view.song_object_selection.selected.is_empty() {
             return None;
         }
-        let total = self.document.as_ref()?.file.hit_objects().len();
+        let total = self.doc_session.document.as_ref()?.file.hit_objects().len();
         if total == 0 {
             return None;
         }
-        let base = self
-            .song_object_selection
-            .anchor
-            .filter(|&i| i < total)
-            .or_else(|| if dir < 0 { self.song_object_selection.selected.first().copied() } else { self.song_object_selection.selected.last().copied() })?;
+        let base = self.editor_view.song_object_selection.anchor.filter(|&i| i < total).or_else(|| {
+            if dir < 0 {
+                self.editor_view.song_object_selection.selected.first().copied()
+            } else {
+                self.editor_view.song_object_selection.selected.last().copied()
+            }
+        })?;
         let next = if dir < 0 { base.saturating_sub(1) } else { (base + 1).min(total - 1) };
         let time_ms = {
-            let doc = self.document.as_mut()?;
+            let doc = self.doc_session.document.as_mut()?;
             let t = doc.file.hit_objects().get(next).map(|o| o.time())?;
             doc.composer.selected.clear();
             t
         };
         if !extend {
-            self.song_object_selection.selected.clear();
+            self.editor_view.song_object_selection.selected.clear();
         }
-        self.song_object_selection.selected.insert(next);
-        self.song_object_selection.anchor = Some(next);
+        self.editor_view.song_object_selection.selected.insert(next);
+        self.editor_view.song_object_selection.anchor = Some(next);
         self.bump_view_revision();
         Some(time_ms)
     }
@@ -166,22 +172,23 @@ impl Application {
     /// it is removed from all of them; otherwise it is added to every matched moment missing it
     /// (respecting `default_hitsound_mode`, active sample set, and auditioning when enabled).
     pub fn toggle_song_objects_addition(&mut self, addition: Hitsound) -> bool {
-        if self.busy || self.is_stroke_open() || !matches!(addition, Hitsound::Whistle | Hitsound::Finish | Hitsound::Clap) {
+        if self.jobs.busy || self.is_stroke_open() || !matches!(addition, Hitsound::Whistle | Hitsound::Finish | Hitsound::Clap) {
             return false;
         }
         let doc_gen = self.document_generation();
-        self.song_object_selection.sync_doc(doc_gen);
-        if self.song_object_selection.selected.is_empty() {
+        self.editor_view.song_object_selection.sync_doc(doc_gen);
+        if self.editor_view.song_object_selection.selected.is_empty() {
             return false;
         }
 
         let target_sound = Sound::Hit(addition);
         let (removals, additions_to_add, default_mode) = {
-            let Some(doc) = self.document.as_ref() else {
+            let Some(doc) = self.doc_session.document.as_ref() else {
                 return false;
             };
             let hit_objects = doc.file.hit_objects();
-            let selected_lines: BTreeSet<_> = self.song_object_selection.selected.iter().filter_map(|&idx| hit_objects.get(idx).map(|o| o.line())).collect();
+            let selected_lines: BTreeSet<_> =
+                self.editor_view.song_object_selection.selected.iter().filter_map(|&idx| hit_objects.get(idx).map(|o| o.line())).collect();
             if selected_lines.is_empty() {
                 return false;
             }
@@ -263,7 +270,7 @@ impl Application {
         };
         let mut placed_lanes: Vec<(SampleIdentity, i32)> = Vec::new();
         let lane_step = self.begin_lane_step();
-        if let Some(doc) = self.document.as_mut() {
+        if let Some(doc) = self.doc_session.document.as_mut() {
             doc.composer.apply(label, |hits| {
                 for (id, lane) in &removals {
                     hits.remove_hit(*id, lane);
@@ -287,7 +294,7 @@ impl Application {
         if let Some(lane_step) = lane_step {
             self.finish_lane_step(label, lane_step);
         }
-        if self.preferences.audition
+        if self.shell.preferences.audition
             && let Some((first_lane, vol)) = placed_lanes.first()
         {
             self.audition_lane(first_lane, (*vol as f32 / 100.0).clamp(0.05, 1.0));
@@ -331,12 +338,12 @@ mod tests {
         let mut app = Application::headless_persistent(scratch.path("data"));
         app.request_open(path);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         app
     }
 

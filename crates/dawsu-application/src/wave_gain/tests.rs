@@ -6,12 +6,12 @@ use std::time::{Duration, Instant};
 fn open(app: &mut Application, path: PathBuf) {
     app.request_open(path);
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.busy {
+    while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 }
 
 #[test]
@@ -25,10 +25,10 @@ fn the_vertical_zoom_is_clamped_to_a_quarter_and_eight_times() {
     assert!((stepped(1.0, 4) - 2.0).abs() < 1e-3, "four notches double the height");
     assert_eq!(stepped(stepped(1.0, 3), -3), 1.0, "stepping back lands on 1x");
     let mut app = Application::headless();
-    let before = app.view_revision;
+    let before = app.editor_view.view_revision;
     app.set_wave_gain(50.0);
     assert_eq!(app.wave_gain(), MAX);
-    assert!(app.view_revision > before, "a zoom change is a view change");
+    assert!(app.editor_view.view_revision > before, "a zoom change is a view change");
     app.step_wave_gain(-100);
     assert_eq!(app.wave_gain(), MIN);
     assert_eq!(label(2.0), "2.0x");
@@ -45,19 +45,19 @@ fn the_vertical_zoom_is_saved_per_map_and_comes_back_on_reopen() {
     }
     let root = fixture.path("sessions");
     let mut app = Application::headless();
-    app.project_root = Some(root.clone());
+    app.doc_session.project_root = Some(root.clone());
     open(&mut app, a.clone());
     assert_eq!(app.wave_gain(), 1.0, "a new map starts at 1x");
     app.set_wave_gain(0.5);
     app.save_session().unwrap();
 
     let mut other = Application::headless();
-    other.project_root = Some(root.clone());
+    other.doc_session.project_root = Some(root.clone());
     open(&mut other, b);
     assert_eq!(other.wave_gain(), 1.0, "another map keeps its own zoom");
 
     let mut reopened = Application::headless();
-    reopened.project_root = Some(root);
+    reopened.doc_session.project_root = Some(root);
     reopened.set_wave_gain(3.0);
     open(&mut reopened, a);
     assert_eq!(reopened.wave_gain(), 0.5, "the map's saved zoom comes back");

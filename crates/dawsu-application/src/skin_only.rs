@@ -81,19 +81,19 @@ pub(crate) fn sample_path(lane: &Lane, folder: &Path, pending: &pending::Pending
 impl Application {
     /// Playback › Skin sounds only is on.
     pub fn skin_sounds_only(&self) -> bool {
-        self.skin_only.on
+        self.playback.skin_only.on
     }
 
     /// Switches Skin sounds only and reschedules playback. Nothing is written to disk. Turning
     /// it on reads the skin's sounds (at most 21 short files) from the default sounds folder.
     pub fn set_skin_sounds_only(&mut self, on: bool) {
-        if self.skin_only.on == on {
+        if self.playback.skin_only.on == on {
             return;
         }
-        self.skin_only.on = on;
-        self.skin_only.clips.clear();
+        self.playback.skin_only.on = on;
+        self.playback.skin_only.clips.clear();
         if on {
-            let defaults = &self.preferences.default_samples;
+            let defaults = &self.shell.preferences.default_samples;
             let defaults_list = if defaults.is_dir() { pending::sample_folder(defaults) } else { Vec::new() };
             for skin in skin_sounds() {
                 let lane = Lane { identity: skin.clone(), source: LaneSource::Skin };
@@ -102,7 +102,7 @@ impl Application {
                     .ok()
                     .and_then(|path| dawsu_audio::decode(&path).ok());
                 if let Some(clip) = clip {
-                    self.skin_only.clips.insert(skin, clip);
+                    self.playback.skin_only.clips.insert(skin, clip);
                 }
             }
         }
@@ -120,9 +120,9 @@ impl Application {
         clips: &'a HashMap<SampleIdentity, Arc<AudioClip>>,
         played: &SampleIdentity,
     ) -> Option<&'a Arc<AudioClip>> {
-        if !self.skin_only.on {
+        if !self.playback.skin_only.on {
             if matches!(played, SampleIdentity::Standard { .. })
-                && let Some(override_clip) = self.preview_skin_audio.get(played)
+                && let Some(override_clip) = self.playback.preview_skin_audio.get(played)
             {
                 return override_clip;
             }
@@ -131,16 +131,16 @@ impl Application {
         // A skin sound with no clip of its own (a lane shown after the map was read, such as a
         // drum row's osu! target) plays the flag's clip for it.
         let skin = skin_for(hits, played).unwrap_or_else(|| played.clone());
-        if let Some(override_clip) = self.preview_skin_audio.get(&skin) {
+        if let Some(override_clip) = self.playback.preview_skin_audio.get(&skin) {
             return override_clip;
         }
-        clips.get(&skin).or_else(|| self.skin_only.clips.get(&skin))
+        clips.get(&skin).or_else(|| self.playback.skin_only.clips.get(&skin))
     }
 
     /// Whether hits on lanes routed to the drum VST3 play on it: not while Skin sounds only is
     /// on, which plays every hit as the skin's sound for its osu! hitsound (a drum row's target).
     pub(crate) fn drum_vst_plays_routed_hits(&self) -> bool {
-        !self.skin_only.on
+        !self.playback.skin_only.on
     }
 
     /// The clip main playback uses (the clip lookup `build_cues` gets in app_playback.rs).
@@ -150,7 +150,7 @@ impl Application {
         if let Some(clip) = self.sample_editor_live_lane_clip(hits, played) {
             return Some(clip.clone());
         }
-        self.listen_clip(hits, &self.samples, played).cloned()
+        self.listen_clip(hits, &self.playback.samples, played).cloned()
     }
 
     /// The clip a lane's audition and the media preview play: routes through `listen_clip` so both
@@ -163,7 +163,7 @@ impl Application {
         if let Some(clip) = self.sample_editor_live_lane_clip(hits, &played) {
             return Some(clip);
         }
-        self.listen_clip(hits, &self.samples, &played)
+        self.listen_clip(hits, &self.playback.samples, &played)
     }
 }
 
@@ -209,21 +209,21 @@ mod tests {
         let map = folder.join("Map.osu");
         std::fs::write(&map, MAP).unwrap();
         let mut app = Application::headless();
-        app.preferences.default_samples = defaults;
+        app.shell.preferences.default_samples = defaults;
         app.request_open(map);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(std::time::Instant::now() < deadline, "open job timed out");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         app
     }
 
     fn settle(app: &mut Application) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(std::time::Instant::now() < deadline, "job timed out");
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -251,15 +251,15 @@ mod tests {
         let clap2 = hits.lane(&soft(Hitsound::Clap, 2)).expect("soft clap 2 lane");
         assert_eq!(clap2.source, LaneSource::File("soft-hitclap2.wav".into()));
         // A map whose lanes never play the skin clap has none loaded: the flag's own clip plays.
-        app.samples.remove(&soft(Hitsound::Clap, 0));
+        app.playback.samples.remove(&soft(Hitsound::Clap, 0));
 
         assert!(!app.skin_sounds_only());
         assert_eq!(played_frames(&app), [100, 500], "off: the mapset clap and the skin hitnormal");
 
-        let revision = app.view_revision;
+        let revision = app.editor_view.view_revision;
         app.set_skin_sounds_only(true);
         assert!(app.skin_sounds_only());
-        assert_ne!(app.view_revision, revision, "the switch is a UI-visible change");
+        assert_ne!(app.editor_view.view_revision, revision, "the switch is a UI-visible change");
         assert_eq!(played_frames(&app), [300, 500], "on: the default soft-hitclap; hitnormal still plays");
         assert_eq!(skin_only::skin_identity(clap2), soft(Hitsound::Clap, 0));
 
@@ -273,15 +273,15 @@ mod tests {
         let mut app = open(&scratch);
         let hits_before = app.document().unwrap().composer.hitsounds().clone();
         let version = app.document().unwrap().composer.history.version();
-        let clips_before: Vec<(SampleIdentity, Arc<AudioClip>)> = app.samples.iter().map(|(id, clip)| (id.clone(), clip.clone())).collect();
+        let clips_before: Vec<(SampleIdentity, Arc<AudioClip>)> = app.playback.samples.iter().map(|(id, clip)| (id.clone(), clip.clone())).collect();
         app.set_skin_sounds_only(true);
         let _ = played_frames(&app);
         // Save and Export read the document and `samples`; neither changed.
         assert_eq!(app.document().unwrap().composer.hitsounds(), &hits_before);
         assert_eq!(app.document().unwrap().composer.history.version(), version);
-        assert_eq!(app.samples.len(), clips_before.len());
+        assert_eq!(app.playback.samples.len(), clips_before.len());
         for (id, clip) in clips_before {
-            assert!(Arc::ptr_eq(&app.samples[&id], &clip), "{id:?} kept its clip");
+            assert!(Arc::ptr_eq(&app.playback.samples[&id], &clip), "{id:?} kept its clip");
         }
         let map = std::fs::read(scratch.path("map").join("Map.osu")).unwrap();
         assert_eq!(map, MAP, "nothing is written to disk");
@@ -311,7 +311,7 @@ mod tests {
         let mut app = open(&scratch);
         let hits = app.document().unwrap().composer.hitsounds().clone();
         let file = SampleIdentity::File("soft-hitclap2.wav".into());
-        let closed: HashMap<SampleIdentity, Arc<AudioClip>> = HashMap::from([(file.clone(), app.samples[&file].clone())]);
+        let closed: HashMap<SampleIdentity, Arc<AudioClip>> = HashMap::from([(file.clone(), app.playback.samples[&file].clone())]);
         assert_eq!(frames(app.listen_clip(&hits, &closed, &file)), Some(100), "off: its mapset clap");
         app.set_skin_sounds_only(true);
         assert_eq!(frames(app.listen_clip(&hits, &closed, &file)), Some(300), "on: the default soft-hitclap");
@@ -339,7 +339,7 @@ mod tests {
                 app.answer_save_review(true);
                 settle(&mut app);
             }
-            assert!(app.error.is_none() && !app.is_dirty(), "{:?}", app.error);
+            assert!(app.shell.error.is_none() && !app.is_dirty(), "{:?}", app.shell.error);
             assert_eq!(app.skin_sounds_only(), on);
             let folder = scratch.path(name);
             let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(&folder)

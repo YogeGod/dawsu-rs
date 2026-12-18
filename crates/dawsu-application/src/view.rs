@@ -792,7 +792,7 @@ pub fn snapshot_with_static(app: &Application, include_scene: bool, include_stat
                             mods = mods.union(flag);
                         }
                     }
-                    let id = app.keymap.command_for(KeyCombination::new(Key::Tab, mods))?;
+                    let id = app.shell.keymap.command_for(KeyCombination::new(Key::Tab, mods))?;
                     Some((ctrl, shift, alt, matches!(id, "open" | "help")))
                 })
             })

@@ -252,7 +252,7 @@ impl Application {
         let leniency = clamp_leniency(leniency_ms);
 
         let (key, planned, planned_bodies, skipped_overrides, unmatched_base_moments) = {
-            let document = self.document.as_ref().ok_or("Open a difficulty first.")?;
+            let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
             let key = diff_key(document);
             let diff_overrides = layer.overrides_by_diff.get(&key);
             let diff_rules = layer.rules_by_diff.get(&key).or_else(|| layer.rules_by_diff.get(&key.to_ascii_lowercase())).map(Vec::as_slice).unwrap_or(&[]);
@@ -316,7 +316,7 @@ impl Application {
             layer.rules_by_diff.get(&key).or_else(|| layer.rules_by_diff.get(&key.to_ascii_lowercase())).cloned().unwrap_or_default();
         let mut touched_bodies = Vec::new();
         if !planned.is_empty() || !planned_bodies.is_empty() {
-            let document = self.document.as_mut().ok_or("Open a difficulty first.")?;
+            let document = self.doc_session.document.as_mut().ok_or("Open a difficulty first.")?;
             document.composer.apply("Apply Shared Base", |h| {
                 touched_bodies = apply_slider_body_rules(h, &diff_rules, leniency);
                 for (moment_id, _, _, hits) in &planned {
@@ -352,8 +352,8 @@ impl Application {
         self.refresh_recovery_edit();
         self.recompute_scan_cache();
 
-        let status = self.document.as_ref().map(|doc| build_status(doc, Some(&layer))).unwrap_or_default();
-        self.status = format!(
+        let status = self.doc_session.document.as_ref().map(|doc| build_status(doc, Some(&layer))).unwrap_or_default();
+        self.shell.status = format!(
             "Applied Shared Base to {} {} ({} skipped, {} unmatched).",
             applied_moments,
             if applied_moments == 1 { "moment" } else { "moments" },
@@ -368,12 +368,12 @@ impl Application {
         if body_indices.is_empty() {
             return Ok(());
         }
-        let Some(doc) = self.document.as_mut() else {
+        let Some(doc) = self.doc_session.document.as_mut() else {
             return Ok(());
         };
         let hits = doc.composer.history.document();
         let folder = doc.path.parent().ok_or("Missing mapset folder")?.to_path_buf();
-        let defaults = &self.preferences.default_samples;
+        let defaults = &self.shell.preferences.default_samples;
         let defaults_list = crate::pending::sample_folder(defaults);
         for &index in body_indices {
             let Some(body) = hits.bodies().get(index) else {
@@ -385,18 +385,18 @@ impl Application {
                     doc.composer.lanes.push(lane.identity.clone());
                 }
                 let source = lane.plays_as();
-                if self.samples.contains_key(&source) {
+                if self.playback.samples.contains_key(&source) {
                     continue;
                 }
                 match sample_path(lane, &folder, &doc.pending, defaults, &defaults_list)
                     .and_then(|path| dawsu_audio::decode(&path).map_err(|err| err.to_string()))
                 {
                     Ok(clip) => {
-                        self.samples.insert(source, clip);
+                        self.playback.samples.insert(source, clip);
                     }
-                    Err(error) if !self.warnings.contains(&error) => {
-                        self.warnings.push(error);
-                        self.view_revision = self.view_revision.wrapping_add(1);
+                    Err(error) if !self.shell.warnings.contains(&error) => {
+                        self.shell.warnings.push(error);
+                        self.editor_view.view_revision = self.editor_view.view_revision.wrapping_add(1);
                     }
                     Err(_) => {}
                 }
@@ -412,31 +412,31 @@ impl Application {
         if self.is_busy() {
             return Err("Wait for the current job to finish first.".into());
         }
-        let before_history = self.document.as_ref().map(|d| d.composer.history.version());
+        let before_history = self.doc_session.document.as_ref().map(|d| d.composer.history.version());
         let current_result = self.shared_base_apply_to_current(leniency_ms, overwrite_overrides)?;
-        let after_history = self.document.as_ref().map(|d| d.composer.history.version());
+        let after_history = self.doc_session.document.as_ref().map(|d| d.composer.history.version());
         let current_updated = current_result.applied_moments > 0 || before_history != after_history;
 
         let (mapset_root, path, existing) = self.load_base_for_write()?;
         let mut layer = existing.ok_or_else(|| "No Shared Base captured for this mapset yet.".to_string())?;
         let leniency = clamp_leniency(leniency_ms);
         let (current_path, siblings) = {
-            let document = self.document.as_ref().ok_or("Open a difficulty first.")?;
+            let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
             (document.path.clone(), document.difficulties.clone())
         };
         let current_canon = current_path.canonicalize().unwrap_or_else(|_| current_path.clone());
         let folder_files = current_path.parent().and_then(|p| dawsu_osu_format::list_folder(p).ok()).unwrap_or_default();
 
-        let _guard = crate::original_snapshot::writer(&self.data_root, &mapset_root)?;
+        let _guard = crate::original_snapshot::writer(&self.shell.data_root, &mapset_root)?;
         let batch = apply_siblings_batch(&layer, &current_canon, &siblings, &folder_files, self.backups_folder(), leniency, overwrite_overrides);
         for path in &batch.updated_sibling_stamps {
-            crate::original_snapshot::record_map(&self.data_root, path, false)?;
+            crate::original_snapshot::record_map(&self.shell.data_root, path, false)?;
         }
         if apply_pending_overrides(&mut layer, &batch.pending_overrides_to_merge) {
             self.save_base_and_update_cache(mapset_root, path, layer.clone())?;
         }
         if !batch.updated_sibling_stamps.is_empty() {
-            self.async_jobs.shared_base_scan.sibling_cache.invalidate_paths(&batch.updated_sibling_stamps);
+            self.jobs.async_jobs.shared_base_scan.sibling_cache.invalidate_paths(&batch.updated_sibling_stamps);
             self.request_shared_base_scan(leniency);
         }
 
@@ -445,8 +445,8 @@ impl Application {
         let total_applied_moments = current_result.applied_moments + batch.total_applied_moments;
         let total_skipped_overrides = current_result.skipped_overrides + batch.total_skipped_overrides;
         let failed_diffs = batch.failed_diffs;
-        let status = self.document.as_ref().map(|doc| build_status(doc, Some(&layer))).unwrap_or_default();
-        self.status = if failed_diffs.is_empty() {
+        let status = self.doc_session.document.as_ref().map(|doc| build_status(doc, Some(&layer))).unwrap_or_default();
+        self.shell.status = if failed_diffs.is_empty() {
             format!("Applied Shared Base across {updated_diffs} diff(s) ({total_applied_moments} moments, {total_skipped_overrides} overrides kept).")
         } else {
             format!("Applied Shared Base across {updated_diffs} diff(s) ({total_applied_moments} moments, {} issue(s)).", failed_diffs.len())
@@ -463,29 +463,29 @@ impl Application {
         if self.is_stroke_open() {
             return Err("Finish the current edit before applying Shared Base.".into());
         }
-        let before_history = self.document.as_ref().map(|d| d.composer.history.version());
+        let before_history = self.doc_session.document.as_ref().map(|d| d.composer.history.version());
         let current_result = self.shared_base_apply_to_current(leniency_ms, overwrite_overrides)?;
-        let after_history = self.document.as_ref().map(|d| d.composer.history.version());
+        let after_history = self.doc_session.document.as_ref().map(|d| d.composer.history.version());
         let current_updated = current_result.applied_moments > 0 || before_history != after_history;
 
         let (_, base_path, existing) = self.load_base_for_write()?;
         let layer = existing.ok_or_else(|| "No Shared Base captured for this mapset yet.".to_string())?;
-        let started_base_revision = self.base_layer.cache.layer_revision;
+        let started_base_revision = self.doc_session.base_layer.cache.layer_revision;
         let leniency = clamp_leniency(leniency_ms);
-        let doc_generation = self.document_generation;
+        let doc_generation = self.doc_session.document_generation;
         let (current_path, siblings) = {
-            let document = self.document.as_ref().ok_or("Open a difficulty first.")?;
+            let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
             (document.path.clone(), document.difficulties.clone())
         };
         let backups_folder = self.backups_folder();
 
         let (send, recv) = mpsc::channel();
-        self.async_jobs.shared_base_apply_all = Some(recv);
-        self.async_jobs.shared_base_apply_all_result = None;
-        self.status = "Applying Shared Base across difficulties…".into();
+        self.jobs.async_jobs.shared_base_apply_all = Some(recv);
+        self.jobs.async_jobs.shared_base_apply_all_result = None;
+        self.shell.status = "Applying Shared Base across difficulties…".into();
         self.bump_view_revision();
 
-        let data = self.data_root.clone();
+        let data = self.shell.data_root.clone();
         std::thread::spawn(move || {
             let current_canon = current_path;
             let _guard =
@@ -527,39 +527,40 @@ impl Application {
     }
 
     pub fn is_shared_base_applying_all(&self) -> bool {
-        self.async_jobs.shared_base_apply_all.is_some()
+        self.jobs.async_jobs.shared_base_apply_all.is_some()
     }
 
     pub fn take_shared_base_apply_all_result(&mut self) -> Option<Result<SharedBaseApplyAllResult, String>> {
-        self.async_jobs.shared_base_apply_all_result.take()
+        self.jobs.async_jobs.shared_base_apply_all_result.take()
     }
 
     pub(crate) fn poll_shared_base_apply_all(&mut self) {
-        let Some(rx) = self.async_jobs.shared_base_apply_all.as_ref() else {
+        let Some(rx) = self.jobs.async_jobs.shared_base_apply_all.as_ref() else {
             return;
         };
         match rx.try_recv() {
             Ok(output) => {
-                self.async_jobs.shared_base_apply_all = None;
+                self.jobs.async_jobs.shared_base_apply_all = None;
                 let mut outcome = output.outcome;
                 if !output.pending_overrides_to_merge.is_empty() {
-                    let same_cache = self.base_layer.cache.base_path.as_ref() == Some(&output.base_path)
-                        && self.base_layer.cache.layer_revision == output.started_base_revision;
-                    let loaded = if same_cache { self.base_layer.cache.cached_layer.clone() } else { load_base(&output.base_path).ok().flatten() };
+                    let same_cache = self.doc_session.base_layer.cache.base_path.as_ref() == Some(&output.base_path)
+                        && self.doc_session.base_layer.cache.layer_revision == output.started_base_revision;
+                    let loaded = if same_cache { self.doc_session.base_layer.cache.cached_layer.clone() } else { load_base(&output.base_path).ok().flatten() };
                     if let Some(mut layer) = loaded
                         && apply_pending_overrides(&mut layer, &output.pending_overrides_to_merge)
                     {
                         match save_base(&output.base_path, &layer) {
                             Ok(()) => {
-                                if self.base_layer.cache.base_path.as_ref() == Some(&output.base_path) {
+                                if self.doc_session.base_layer.cache.base_path.as_ref() == Some(&output.base_path) {
                                     let mtime = read_mtime(&output.base_path).unwrap_or(None);
                                     let mapset_root = self
+                                        .doc_session
                                         .base_layer
                                         .cache
                                         .mapset_root
                                         .clone()
                                         .unwrap_or_else(|| output.base_path.parent().unwrap_or(Path::new("")).to_path_buf());
-                                    self.base_layer.cache.record_saved(mapset_root, output.base_path.clone(), mtime, layer);
+                                    self.doc_session.base_layer.cache.record_saved(mapset_root, output.base_path.clone(), mtime, layer);
                                 }
                             }
                             Err(err) => {
@@ -571,17 +572,17 @@ impl Application {
                     }
                 }
                 if !output.updated_sibling_stamps.is_empty() {
-                    self.async_jobs.shared_base_scan.sibling_cache.invalidate_paths(&output.updated_sibling_stamps);
-                    if output.doc_generation == self.document_generation {
-                        let leniency = self.async_jobs.shared_base_scan.desired_leniency_ms;
+                    self.jobs.async_jobs.shared_base_scan.sibling_cache.invalidate_paths(&output.updated_sibling_stamps);
+                    if output.doc_generation == self.doc_session.document_generation {
+                        let leniency = self.jobs.async_jobs.shared_base_scan.desired_leniency_ms;
                         self.request_shared_base_scan(leniency);
                     }
                 }
                 if let Ok(res) = &mut outcome {
-                    if let Some(doc) = self.document.as_ref() {
-                        res.status = build_status(doc, self.base_layer.cache.cached_layer.as_ref());
+                    if let Some(doc) = self.doc_session.document.as_ref() {
+                        res.status = build_status(doc, self.doc_session.base_layer.cache.cached_layer.as_ref());
                     }
-                    self.status = if res.failed_diffs.is_empty() {
+                    self.shell.status = if res.failed_diffs.is_empty() {
                         format!(
                             "Applied Shared Base across {} diff(s) ({} moments, {} overrides kept).",
                             res.updated_diffs, res.total_applied_moments, res.total_skipped_overrides
@@ -595,16 +596,16 @@ impl Application {
                         )
                     };
                 } else if let Err(err) = &outcome {
-                    self.status = err.clone();
+                    self.shell.status = err.clone();
                 }
                 self.recompute_scan_cache();
-                self.async_jobs.shared_base_apply_all_result = Some(outcome);
+                self.jobs.async_jobs.shared_base_apply_all_result = Some(outcome);
                 self.bump_view_revision();
             }
             Err(mpsc::TryRecvError::Disconnected) => {
-                self.async_jobs.shared_base_apply_all = None;
-                self.status = "Shared Base apply worker stopped unexpectedly.".into();
-                self.async_jobs.shared_base_apply_all_result = Some(Err("Shared Base apply worker stopped unexpectedly.".into()));
+                self.jobs.async_jobs.shared_base_apply_all = None;
+                self.shell.status = "Shared Base apply worker stopped unexpectedly.".into();
+                self.jobs.async_jobs.shared_base_apply_all_result = Some(Err("Shared Base apply worker stopped unexpectedly.".into()));
                 self.bump_view_revision();
             }
             Err(mpsc::TryRecvError::Empty) => {}

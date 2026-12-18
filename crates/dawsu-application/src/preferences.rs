@@ -388,7 +388,7 @@ pub(super) fn without_bom(bytes: &[u8]) -> &[u8] {
 impl crate::Application {
     /// Active data root folder (`data_folder()` in production, isolated scratch dir in tests).
     pub fn data_root(&self) -> &Path {
-        &self.data_root
+        &self.shell.data_root
     }
 
     /// Headless application with isolated on-disk `preferences.json` persistence (no audio device,
@@ -396,7 +396,7 @@ impl crate::Application {
     pub fn headless_persistent(data_root: PathBuf) -> Self {
         let (preferences, _) = load(&data_root.join("preferences.json"), None);
         let mut app = Self::create(preferences, false, None, None, true, data_root.clone());
-        app.project_root = Some(data_root.join("projects"));
+        app.doc_session.project_root = Some(data_root.join("projects"));
         app
     }
 
@@ -405,26 +405,26 @@ impl crate::Application {
     pub fn headless_first_launch(data_root: PathBuf) -> Self {
         let (preferences, first_launch) = load(&data_root.join("preferences.json"), None);
         let mut app = Self::create(preferences, first_launch, None, None, true, data_root.clone());
-        app.project_root = Some(data_root.join("projects"));
+        app.doc_session.project_root = Some(data_root.join("projects"));
         app
     }
 
     /// Persists whether the top workspace ribbon renders in compact icon-only mode.
     pub fn set_compact_toolbar(&mut self, compact: bool) {
-        if self.preferences.compact_toolbar == compact {
+        if self.shell.preferences.compact_toolbar == compact {
             return;
         }
-        self.preferences.compact_toolbar = compact;
+        self.shell.preferences.compact_toolbar = compact;
         self.bump_view_revision();
         self.save_preferences();
     }
 
     /// Persists the active workspace toolbar preset (`Focus` or `Studio`).
     pub fn set_workspace_preset(&mut self, preset: WorkspacePreset) {
-        if self.preferences.workspace_preset == preset {
+        if self.shell.preferences.workspace_preset == preset {
             return;
         }
-        self.preferences.workspace_preset = preset;
+        self.shell.preferences.workspace_preset = preset;
         self.bump_view_revision();
         self.save_preferences();
     }
@@ -432,17 +432,17 @@ impl crate::Application {
     /// Atomically saves both first-launch onboarding choices (keyboard preset and workspace mode)
     /// and clears the `first_launch` flag.
     pub fn complete_first_launch(&mut self, key_preset: &str, workspace_preset: WorkspacePreset) {
-        self.preferences.key_preset = key_preset.into();
-        self.preferences.workspace_preset = workspace_preset;
-        self.keymap = shortcuts::keymap(self.catalogue.definitions(), &self.preferences);
-        self.first_launch = false;
+        self.shell.preferences.key_preset = key_preset.into();
+        self.shell.preferences.workspace_preset = workspace_preset;
+        self.shell.keymap = shortcuts::keymap(self.shell.catalogue.definitions(), &self.shell.preferences);
+        self.shell.first_launch = false;
         self.save_preferences();
         self.bump_view_revision();
     }
 
     /// The user's drum sound defaults as stored (only the changed sounds).
     pub fn drum_sound_choices(&self) -> &std::collections::BTreeMap<String, String> {
-        &self.preferences.drum_sound_defaults
+        &self.shell.preferences.drum_sound_defaults
     }
 
     /// Sets the default osu! hitsound of drum sound `id` (`drum-hitnormal`, or `auto` for a
@@ -459,9 +459,9 @@ impl crate::Application {
             .and_then(|d| d.default)
             .map_or_else(|| DrumFamily::AUTOMATIC.to_string(), DrumFamily::osu_sound_name);
         if value == built_in {
-            self.preferences.drum_sound_defaults.remove(id);
+            self.shell.preferences.drum_sound_defaults.remove(id);
         } else {
-            self.preferences.drum_sound_defaults.insert(id.to_string(), value.to_string());
+            self.shell.preferences.drum_sound_defaults.insert(id.to_string(), value.to_string());
         }
         self.save_preferences();
         Ok(())
@@ -469,7 +469,7 @@ impl crate::Application {
 
     /// "Reset to dawsu! defaults": forgets every drum sound default the user set.
     pub fn reset_drum_sound_defaults(&mut self) {
-        self.preferences.drum_sound_defaults.clear();
+        self.shell.preferences.drum_sound_defaults.clear();
         self.save_preferences();
     }
 }
@@ -682,7 +682,7 @@ mod tests {
         assert!(pref.key_overrides["osu!"]["undo"].is_empty());
         assert_eq!(pref.key_overrides["osu!"]["nudgeLeft"], ["Alt+OemComma"]);
         let app = crate::Application::create(pref.clone(), false, None, None, false, crate::data_folder());
-        assert_eq!(app.keymap.command_for(dawsu_editor::keys::KeyCombination::plain(dawsu_editor::keys::Key::F5)), Some("play"));
+        assert_eq!(app.shell.keymap.command_for(dawsu_editor::keys::KeyCombination::plain(dawsu_editor::keys::Key::F5)), Some("play"));
         assert!(pref.classic_browser && pref.protect_hitnormals);
         assert!(!pref.show_browser && !pref.show_inspector && !pref.audition && !pref.lane_names);
         assert!((pref.master_gain - 0.47).abs() < 0.0001);
@@ -901,15 +901,15 @@ mod tests {
 
         let mut app = crate::Application::headless_persistent(root.clone());
         assert!(!app.preferences().vst3_always_on_top);
-        assert!(!app.vst3.always_on_top());
+        assert!(!app.plugins.vst3.always_on_top());
 
         app.set_vst3_always_on_top(true);
         assert!(app.preferences().vst3_always_on_top);
-        assert!(app.vst3.always_on_top());
+        assert!(app.plugins.vst3.always_on_top());
 
         let reloaded = crate::Application::headless_persistent(root);
         assert!(reloaded.preferences().vst3_always_on_top);
-        assert!(reloaded.vst3.always_on_top());
+        assert!(reloaded.plugins.vst3.always_on_top());
     }
 
     #[test]
@@ -928,7 +928,7 @@ mod tests {
             plugin_name: "Kontakt 7".into(),
             state_b64: Some("S0FUQ0g=".into()),
         };
-        app.preferences.last_vst3_instrument = Some(last.clone());
+        app.shell.preferences.last_vst3_instrument = Some(last.clone());
         app.save_preferences();
         let reloaded = crate::Application::headless_persistent(root);
         assert_eq!(reloaded.preferences().last_vst3_instrument, Some(last));
@@ -976,7 +976,7 @@ mod tests {
 
         // Atomic first-launch commit sets both key preset and workspace mode independently.
         let mut fresh = crate::Application::create(Preferences::default(), false, None, None, true, root.clone());
-        fresh.first_launch = true;
+        fresh.shell.first_launch = true;
         fresh.complete_first_launch("osu!", WorkspacePreset::Focus);
         assert!(!fresh.first_launch());
         assert_eq!(fresh.preferences().key_preset, "osu!");

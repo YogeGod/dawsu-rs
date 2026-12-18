@@ -62,8 +62,8 @@ impl Application {
         } else {
             BTreeMap::new()
         };
-        let root = self.project_root.clone().unwrap_or_else(|| self.data_root.join("projects"));
-        let folder = self.document.as_ref().and_then(|d| d.path.parent()).map(PathBuf::from);
+        let root = self.doc_session.project_root.clone().unwrap_or_else(|| self.shell.data_root.join("projects"));
+        let folder = self.doc_session.document.as_ref().and_then(|d| d.path.parent()).map(PathBuf::from);
         Envelopes {
             shared: shared_envelope,
             by_diff: diff_envelopes,

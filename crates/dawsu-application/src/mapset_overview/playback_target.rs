@@ -157,24 +157,24 @@ fn solo_refusal(rows: &[DiffSummary], path: &Path, keys_mode: bool, visible: boo
 impl Application {
     /// The solo asked for on the overview (`None`: the open difficulty plays).
     pub fn overview_solo(&self) -> Option<&Path> {
-        self.async_jobs.mapset_overview.playback.requested.as_deref()
+        self.jobs.async_jobs.mapset_overview.playback.requested.as_deref()
     }
 
     /// The target whose cues are loaded now.
     pub fn playback_target(&self) -> PlaybackTarget {
-        self.async_jobs.mapset_overview.playback.applied.clone()
+        self.jobs.async_jobs.mapset_overview.playback.applied.clone()
     }
 
     /// How long the last delivered listen job took to read and decode its difficulty.
     pub fn overview_listen_job_time(&self) -> Option<Duration> {
-        self.async_jobs.mapset_overview.playback.closed.as_ref().map(|c| c.elapsed)
+        self.jobs.async_jobs.mapset_overview.playback.closed.as_ref().map(|c| c.elapsed)
     }
 
     /// `None` when the open difficulty is both heard and asked for; otherwise the difficulty heard
     /// now, with `loading` while another solo's cues are read.
     pub fn listening_to(&self) -> Option<ListeningTo> {
-        let open = self.document.as_ref().map(|d| d.path.as_path());
-        let st = &self.async_jobs.mapset_overview;
+        let open = self.doc_session.document.as_ref().map(|d| d.path.as_path());
+        let st = &self.jobs.async_jobs.mapset_overview;
         let pb = &st.playback;
         let applied = pb.applied_path();
         let requested = pb.requested.as_deref();
@@ -202,9 +202,9 @@ impl Application {
     /// is not a `Ready` row before any read (m5). A closed difficulty loads in a background job;
     /// the previous target plays until its cues are ready.
     pub fn set_overview_solo(&mut self, path: Option<PathBuf>) -> Result<(), String> {
-        let open = self.document.as_ref().map(|d| d.path.clone());
-        let keys_mode = self.keysounds_playback;
-        let st = &self.async_jobs.mapset_overview;
+        let open = self.doc_session.document.as_ref().map(|d| d.path.clone());
+        let keys_mode = self.keysound.keysounds_playback;
+        let st = &self.jobs.async_jobs.mapset_overview;
         let target = match &path {
             None => PlaybackTarget::Open,
             Some(p) => match resolve_target(&st.overview.rows, open.as_deref(), Some(p), keys_mode, st.visible) {
@@ -216,7 +216,7 @@ impl Application {
             PlaybackTarget::Soloed(p) => st.overview.rows.iter().find(|r| same_path(&r.path, p)).map_or(0, |r| r.revision),
             PlaybackTarget::Open => 0,
         };
-        let pb = &mut self.async_jobs.mapset_overview.playback;
+        let pb = &mut self.jobs.async_jobs.mapset_overview.playback;
         if let (PlaybackTarget::Soloed(p), Some(r)) = (&target, pb.requested.as_deref())
             && pb.job.is_some()
             && same_path(p, r)
@@ -242,7 +242,7 @@ impl Application {
             }
         }
         self.bump_view_revision();
-        if !self.async_jobs.mapset_overview.playback.export_preview {
+        if !self.jobs.async_jobs.mapset_overview.playback.export_preview {
             self.sync_audio();
         }
         Ok(())
@@ -254,6 +254,7 @@ impl Application {
         // An identity the open document's pending files override is not reused (m4): the closed
         // difficulty plays the saved file.
         let overridden: HashSet<SampleIdentity> = self
+            .doc_session
             .document
             .iter()
             .flat_map(|d| {
@@ -265,9 +266,9 @@ impl Application {
                     .map(|l| l.plays_as())
             })
             .collect();
-        let open_clips = self.samples.clone();
-        let defaults = self.preferences.default_samples.clone();
-        let pb = &mut self.async_jobs.mapset_overview.playback;
+        let open_clips = self.playback.samples.clone();
+        let defaults = self.shell.preferences.default_samples.clone();
+        let pb = &mut self.jobs.async_jobs.mapset_overview.playback;
         let cancel = Arc::new(AtomicBool::new(false));
         pb.cancel = cancel.clone();
         pb.job_row_revision = row_revision;
@@ -294,7 +295,7 @@ impl Application {
 
     /// Delivers a finished listen job (called from `poll_mapset_overview`).
     pub(crate) fn poll_overview_listen(&mut self) {
-        let pb = &mut self.async_jobs.mapset_overview.playback;
+        let pb = &mut self.jobs.async_jobs.mapset_overview.playback;
         let Some(recv) = &pb.job else { return };
         let done = match recv.try_recv() {
             Ok(done) => done,
@@ -317,17 +318,17 @@ impl Application {
                 pb.applied = PlaybackTarget::Soloed(closed.path.clone());
                 pb.closed = Some(closed);
                 for w in warnings {
-                    self.warnings.push(w);
+                    self.shell.warnings.push(w);
                 }
             }
             Err(e) => {
                 let name = pb.requested.as_deref().map(dawsu_foundation::display_path).unwrap_or_default();
                 pb.requested = pb.applied_path().map(Path::to_path_buf);
-                self.warnings.push(format!("{name} can't be played: {e}"));
+                self.shell.warnings.push(format!("{name} can't be played: {e}"));
             }
         }
         self.bump_view_revision();
-        if !self.async_jobs.mapset_overview.playback.export_preview {
+        if !self.jobs.async_jobs.mapset_overview.playback.export_preview {
             self.sync_audio();
         }
     }
@@ -335,14 +336,14 @@ impl Application {
     /// The audio and drum VST MIDI cues of the applied target (MJ3, MJ4): the open difficulty's
     /// hits, listen mutes and samples, or the closed difficulty's own hits and clips.
     pub(crate) fn playback_cues(&self, d: &Document) -> (Vec<ScheduledSound>, Vec<drum_vst::DrumMidiCue>) {
-        let st = &self.async_jobs.mapset_overview;
+        let st = &self.jobs.async_jobs.mapset_overview;
         let pb = &st.playback;
         debug_assert!(
             pb.applied_path().is_none_or(|p| same_path(p, &d.path) || pb.closed.as_ref().is_some_and(|c| same_path(&c.path, p))),
             "a soloed closed difficulty must have its cues"
         );
         // From `applied` only (MJ3): a soloed row briefly missing from the rows keeps playing.
-        if !self.keysounds_playback
+        if !self.keysound.keysounds_playback
             && st.visible
             && let Some(p) = pb.applied_path()
             && !same_path(p, &d.path)
@@ -360,12 +361,12 @@ impl Application {
     /// An Export target preview plays its own cues (test seam for native tests).
     #[doc(hidden)]
     pub fn overview_export_preview(&self) -> bool {
-        self.async_jobs.mapset_overview.playback.export_preview
+        self.jobs.async_jobs.mapset_overview.playback.export_preview
     }
 
     /// P3-04's own reloads leave an Export target preview alone (MJ1).
     fn resync_overview_playback(&mut self) {
-        if !self.async_jobs.mapset_overview.playback.export_preview {
+        if !self.jobs.async_jobs.mapset_overview.playback.export_preview {
             self.sync_audio();
         }
     }
@@ -374,7 +375,7 @@ impl Application {
     /// A no-op when nothing is requested, applied, cached or loading (the hide hook runs every
     /// frame while the panel is hidden). `reason` is shown as a warning.
     pub(crate) fn clear_overview_solo(&mut self, reason: Option<String>) {
-        let pb = &mut self.async_jobs.mapset_overview.playback;
+        let pb = &mut self.jobs.async_jobs.mapset_overview.playback;
         if pb.requested.is_none() && pb.applied == PlaybackTarget::Open && pb.closed.is_none() && pb.job.is_none() {
             return;
         }
@@ -383,7 +384,7 @@ impl Application {
         pb.applied = PlaybackTarget::Open;
         pb.closed = None;
         if let Some(reason) = reason {
-            self.warnings.push(reason);
+            self.shell.warnings.push(reason);
         }
         self.bump_view_revision();
         self.resync_overview_playback();
@@ -395,7 +396,7 @@ impl Application {
     pub(super) fn overview_solo_before_open(&mut self, result: &crate::JobResult) {
         let crate::JobResult::Open(_, _, _, Ok(loaded)) = result else { return };
         let next = &loaded.document.path;
-        let pb = &mut self.async_jobs.mapset_overview.playback;
+        let pb = &mut self.jobs.async_jobs.mapset_overview.playback;
         let PlaybackTarget::Soloed(p) = &pb.applied else { return };
         let cached = pb.closed.as_ref().is_some_and(|c| same_path(&c.path, p));
         let same_folder = p.parent().zip(next.parent()).is_some_and(|(a, b)| same_path(a, b));
@@ -411,12 +412,12 @@ impl Application {
     /// was open and has no closed cues plays `Open` until the next publish starts its listen job.
     pub(super) fn overview_playback_follow_open(&mut self, reset: bool) {
         if reset {
-            self.async_jobs.mapset_overview.playback.export_preview = false;
+            self.jobs.async_jobs.mapset_overview.playback.export_preview = false;
             self.clear_overview_solo(None);
             return;
         }
-        let open = self.document.as_ref().map(|d| d.path.clone());
-        let pb = &mut self.async_jobs.mapset_overview.playback;
+        let open = self.doc_session.document.as_ref().map(|d| d.path.clone());
+        let pb = &mut self.jobs.async_jobs.mapset_overview.playback;
         let Some(p) = pb.requested.clone() else { return };
         let changed = if open.as_deref().is_some_and(|o| same_path(o, &p)) {
             let loading = pb.job.is_some();
@@ -444,8 +445,8 @@ impl Application {
     /// clears the solo with a reason. A newer row revision starts one re-run; what plays now
     /// keeps playing until it delivers. Stamps are never compared across jobs.
     pub(super) fn overview_solo_after_publish(&mut self, dropped: &HashMap<PathBuf, DiffSummary>) {
-        let open = self.document.as_ref().map(|d| d.path.clone());
-        let st = &self.async_jobs.mapset_overview;
+        let open = self.doc_session.document.as_ref().map(|d| d.path.clone());
+        let st = &self.jobs.async_jobs.mapset_overview;
         let Some(p) = st.playback.requested.clone() else { return };
         if open.as_deref().is_some_and(|o| same_path(o, &p)) {
             return; // the open difficulty plays from memory
@@ -466,7 +467,7 @@ impl Application {
                     return;
                 }
                 let revision = row.revision;
-                self.async_jobs.mapset_overview.playback.cancel_job();
+                self.jobs.async_jobs.mapset_overview.playback.cancel_job();
                 self.start_listen_job(p, revision);
                 self.bump_view_revision();
                 return;
@@ -478,7 +479,7 @@ impl Application {
     /// Test seam: asks the overview for a re-run (as a Save or a sibling change does).
     #[cfg(test)]
     pub(crate) fn rerun_mapset_overview(&mut self) {
-        self.async_jobs.mapset_overview.rerun_requested = true;
+        self.jobs.async_jobs.mapset_overview.rerun_requested = true;
     }
 }
 

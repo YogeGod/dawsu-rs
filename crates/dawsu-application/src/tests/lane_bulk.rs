@@ -20,7 +20,7 @@ fn fixture(name: &str) -> Fx {
     let path = scratch.path("map.osu");
     std::fs::write(&path, MAP).unwrap();
     let mut app = Application::headless();
-    app.project_root = Some(scratch.path("projects"));
+    app.doc_session.project_root = Some(scratch.path("projects"));
     open(&mut app, path.clone());
     app.reset_fresh_open_for_tests();
     let hits = app.document().unwrap().composer.hitsounds();
@@ -136,7 +136,7 @@ fn bulk_remove_skips_protected_lanes_and_undo_still_works() {
     fx.app.delete_lanes(&path, &[normal.clone(), clap.clone()], rev).unwrap();
     assert!(hidden(&fx, &clap), "the clap lane goes");
     assert!(!hidden(&fx, &normal), "the protected hitnormal lane is skipped");
-    assert!(fx.app.status.contains("Skipped"), "the status names the skip: {}", fx.app.status);
+    assert!(fx.app.shell.status.contains("Skipped"), "the status names the skip: {}", fx.app.shell.status);
     assert!(fx.app.document().unwrap().composer.history.can_undo(), "history is not left open");
     fx.app.command("undo");
     assert!(!hidden(&fx, &clap));
@@ -197,7 +197,7 @@ fn beta_remaining_delete_undo_restores_sample_for_save() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
-    let guard = crate::original_snapshot::lock(&app.data_root, path.parent().unwrap()).unwrap();
+    let guard = crate::original_snapshot::lock(&app.shell.data_root, path.parent().unwrap()).unwrap();
     ledger.add(std::slice::from_ref(&entry)).unwrap();
     drop(guard);
     let lane = SampleIdentity::File("voice.wav".into());
@@ -211,7 +211,7 @@ fn beta_remaining_delete_undo_restores_sample_for_save() {
     assert!(app.lane_clip(&lane).is_some(), "undo must restore playable audio");
     app.save();
     wait(&mut app);
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     assert_eq!(std::fs::read(&sample).unwrap(), bytes);
     let pos = app.document().unwrap().composer.history.position();
     app.delete_mapset_samples(&path, &["voice.wav".into()]).unwrap();
@@ -228,9 +228,9 @@ fn beta_remaining_delete_undo_restores_sample_for_save() {
 }
 
 fn edit_review_projects(app: &mut Application, target: &std::path::Path) {
-    app.keysound_history.project_path = Some(target.to_path_buf());
+    app.keysound.keysound_history.project_path = Some(target.to_path_buf());
     crate::keysound_session::handle(app, &serde_json::json!({"kind":"add_track","name":"Piano"})).unwrap();
-    app.document.as_mut().unwrap().composer.apply("Edit", |h| h.set_volume(dawsu_hitsounding::MomentId(0), 55));
+    app.doc_session.document.as_mut().unwrap().composer.apply("Edit", |h| h.set_volume(dawsu_hitsounding::MomentId(0), 55));
 }
 
 #[test]
@@ -266,7 +266,7 @@ fn beta21_review_failed_map_write_keeps_keysounds_unsaved() {
     std::fs::write(&path, "changed externally").unwrap();
     app.answer_save_review(true);
     wait(app);
-    assert!(app.error.is_some());
+    assert!(app.shell.error.is_some());
     assert_eq!(std::fs::read_to_string(path).unwrap(), "changed externally");
     assert!(!target.exists() && app.has_dirty_keysounds());
 }
@@ -288,7 +288,7 @@ fn beta_remaining_review_keysounds_waits_for_confirmation() {
     wait(app);
     app.answer_save_review(true);
     wait(app);
-    assert!(target.exists() && !app.is_dirty(), "{:?}", app.error);
+    assert!(target.exists() && !app.is_dirty(), "{:?}", app.shell.error);
 }
 
 #[test]
@@ -297,12 +297,12 @@ fn beta_remaining_hs_mix_keeps_quiet_circle() {
     let path = scratch.path("map.osu");
     std::fs::write(&path, "osu file format v14\n[TimingPoints]\n0,500,4,1,0,80,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:3:\n").unwrap();
     let mut app = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
-    app.project_root = Some(scratch.path("projects"));
+    app.doc_session.project_root = Some(scratch.path("projects"));
     wav(&scratch.path("a.wav"), 8000);
     wav(&scratch.path("b.wav"), 4000);
     open(&mut app, path.clone());
     app.set_hs_mode(true);
-    let c = &mut app.document.as_mut().unwrap().composer;
+    let c = &mut app.doc_session.document.as_mut().unwrap().composer;
     assert_eq!(c.hitsounds().moments()[0].volume(), 3);
     c.add(500., SampleIdentity::File("a.wav".into()), 80, 0.);
     c.add(500.25, SampleIdentity::File("b.wav".into()), 40, 0.);
@@ -327,7 +327,7 @@ fn beta_remaining_hs_mix_keeps_quiet_circle() {
     assert_eq!(expected.moments()[1].volume(), 3);
     app.save();
     wait(&mut app);
-    assert!(app.error.is_none() && !app.is_dirty(), "{:?}", app.error);
+    assert!(app.shell.error.is_none() && !app.is_dirty(), "{:?}", app.shell.error);
     let result = std::fs::read_to_string(path).unwrap();
     assert!(result.contains("500,1,0,1:0:2:0:") && result.contains("1000,1,0,0:0:0:3:"), "{result}");
 }

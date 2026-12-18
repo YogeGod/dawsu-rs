@@ -138,11 +138,11 @@ pub(super) fn delete_base(path: &Path) -> Result<(), String> {
 
 impl Application {
     pub(super) fn shared_base_projects_root(&self) -> PathBuf {
-        self.project_root.clone().unwrap_or_else(|| self.data_root.join("projects"))
+        self.doc_session.project_root.clone().unwrap_or_else(|| self.shell.data_root.join("projects"))
     }
 
     pub(super) fn shared_base_location(&self) -> Result<(PathBuf, PathBuf), String> {
-        let document = self.document.as_ref().ok_or("Open a difficulty first.")?;
+        let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
         let folder = canonical_mapset_folder(&document.path)?;
         let hash = mapset_base_digest(&folder);
         Ok((folder, self.shared_base_projects_root().join(format!("base-{hash}.json"))))
@@ -152,31 +152,31 @@ impl Application {
         let (mapset_root, base_path) = self.shared_base_location()?;
         let mtime = read_mtime(&base_path)?;
         let layer = load_base(&base_path)?;
-        self.base_layer.cache.record_loaded(mapset_root.clone(), base_path.clone(), mtime, layer);
+        self.doc_session.base_layer.cache.record_loaded(mapset_root.clone(), base_path.clone(), mtime, layer);
         Ok((mapset_root, base_path))
     }
 
     pub(super) fn load_base_for_write(&mut self) -> Result<(PathBuf, PathBuf, Option<SharedBaseLayer>), String> {
         let (mapset_root, base_path) = self.shared_base_location()?;
         let mtime = read_mtime(&base_path)?;
-        if self.base_layer.cache.matches(&mapset_root, &base_path) && mtime.is_none() && self.base_layer.cache.disk_mtime.is_none() {
+        if self.doc_session.base_layer.cache.matches(&mapset_root, &base_path) && mtime.is_none() && self.doc_session.base_layer.cache.disk_mtime.is_none() {
             return Ok((mapset_root, base_path, None));
         }
         let layer = load_base(&base_path)?;
-        self.base_layer.cache.record_loaded(mapset_root.clone(), base_path.clone(), mtime, layer.clone());
+        self.doc_session.base_layer.cache.record_loaded(mapset_root.clone(), base_path.clone(), mtime, layer.clone());
         Ok((mapset_root, base_path, layer))
     }
 
     pub(super) fn save_base_and_update_cache(&mut self, mapset_root: PathBuf, base_path: PathBuf, layer: SharedBaseLayer) -> Result<(), String> {
         save_base(&base_path, &layer)?;
         let mtime = read_mtime(&base_path).unwrap_or(None);
-        self.base_layer.cache.record_saved(mapset_root, base_path, mtime, layer);
+        self.doc_session.base_layer.cache.record_saved(mapset_root, base_path, mtime, layer);
         Ok(())
     }
 
     pub(super) fn delete_base_and_update_cache(&mut self, mapset_root: PathBuf, base_path: PathBuf) -> Result<(), String> {
         delete_base(&base_path)?;
-        self.base_layer.cache.record_deleted(mapset_root, base_path);
+        self.doc_session.base_layer.cache.record_deleted(mapset_root, base_path);
         Ok(())
     }
 
@@ -201,11 +201,11 @@ impl Application {
                     .ok_or("No .osu difficulty found in the chosen folder.")?
             }
         } else {
-            let songs_dir = &self.preferences.songs_folder;
+            let songs_dir = &self.shell.preferences.songs_folder;
             if !songs_dir.is_dir() {
                 return Err("Set your osu! Songs folder in Preferences or pick the moved folder directly.".into());
             }
-            let index = songs_index::load_or_build_songs_index(songs_dir, &self.data_root, false);
+            let index = songs_index::load_or_build_songs_index(songs_dir, &self.shell.data_root, false);
             index.find_relink_candidate(missing_osu_path).ok_or_else(|| format!("Could not locate {missing_file} in the Songs folder."))?
         };
 
@@ -234,10 +234,10 @@ impl Application {
             && save_base(&new_base_path, &layer).is_ok()
         {
             migrated_base = true;
-            if self.base_layer.cache.base_path.as_ref() == Some(&new_base_path) {
+            if self.doc_session.base_layer.cache.base_path.as_ref() == Some(&new_base_path) {
                 let mtime = read_mtime(&new_base_path).unwrap_or(None);
                 let mapset_root = canonical_mapset_folder(&new_osu_path).unwrap_or_else(|_| new_osu_path.to_path_buf());
-                self.base_layer.cache.record_saved(mapset_root, new_base_path, mtime, layer);
+                self.doc_session.base_layer.cache.record_saved(mapset_root, new_base_path, mtime, layer);
             }
         }
 
@@ -249,7 +249,7 @@ impl Application {
         }
 
         // Replace missing path in recent maps list if present.
-        for recent in &mut self.preferences.recent {
+        for recent in &mut self.shell.preferences.recent {
             if *recent == missing_osu_path {
                 *recent = new_osu_path.clone();
             }

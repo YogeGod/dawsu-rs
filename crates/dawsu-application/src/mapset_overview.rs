@@ -334,18 +334,18 @@ impl OverviewJobs {
 
 impl Application {
     pub fn mapset_overview(&self) -> &MapsetOverview {
-        &self.async_jobs.mapset_overview.overview
+        &self.jobs.async_jobs.mapset_overview.overview
     }
 
     /// A summary job is running (native repaints while it does).
     pub fn mapset_overview_in_flight(&self) -> bool {
-        self.async_jobs.mapset_overview.job.is_some() || self.async_jobs.mapset_overview.playback.job_running() || self.volume_curves_in_flight()
+        self.jobs.async_jobs.mapset_overview.job.is_some() || self.jobs.async_jobs.mapset_overview.playback.job_running() || self.volume_curves_in_flight()
     }
 
     /// Called by the panel every frame: `visible` false runs no job and no star lookup; `songs`
     /// is the shared Songs index cache used for star ratings.
     pub fn request_mapset_overview(&mut self, visible: bool, songs: Option<SongsIndexCache>) {
-        let st = &mut self.async_jobs.mapset_overview;
+        let st = &mut self.jobs.async_jobs.mapset_overview;
         st.visible = visible;
         st.songs = songs;
         if !visible {
@@ -357,7 +357,7 @@ impl Application {
     /// Test seam for native tests: sets star ratings and re-orders the rows.
     #[doc(hidden)]
     pub fn set_mapset_overview_stars(&mut self, stars: HashMap<PathBuf, f64>) {
-        let ov = &mut self.async_jobs.mapset_overview.overview;
+        let ov = &mut self.jobs.async_jobs.mapset_overview.overview;
         ov.stars.extend(stars.into_iter().map(|(p, s)| (p, Some(s))));
         order_rows(&mut ov.rows, &ov.stars);
         ov.revision += 1;
@@ -367,22 +367,22 @@ impl Application {
     /// A Save or Output finished: re-stat the folder (both write `.osu` files).
     pub(crate) fn mapset_overview_after_job(&mut self, result: &crate::JobResult) {
         if matches!(result, crate::JobResult::Save { .. } | crate::JobResult::Output(_)) {
-            self.async_jobs.mapset_overview.rerun_requested = true;
+            self.jobs.async_jobs.mapset_overview.rerun_requested = true;
         }
         self.overview_solo_before_open(result);
     }
 
     pub(crate) fn poll_mapset_overview(&mut self) {
-        let siblings_rev = self.osu_watch.siblings_revision();
-        if siblings_rev != self.async_jobs.mapset_overview.last_siblings_revision {
-            self.async_jobs.mapset_overview.last_siblings_revision = siblings_rev;
-            self.async_jobs.mapset_overview.rerun_requested = true;
+        let siblings_rev = self.doc_session.osu_watch.siblings_revision();
+        if siblings_rev != self.jobs.async_jobs.mapset_overview.last_siblings_revision {
+            self.jobs.async_jobs.mapset_overview.last_siblings_revision = siblings_rev;
+            self.jobs.async_jobs.mapset_overview.rerun_requested = true;
         }
         self.overview_follow_open_document();
         self.receive_overview_msgs();
         self.poll_overview_listen();
         self.poll_volume_curves();
-        if !self.async_jobs.mapset_overview.visible {
+        if !self.jobs.async_jobs.mapset_overview.visible {
             return;
         }
         self.overview_debounce_open_row();
@@ -392,8 +392,8 @@ impl Application {
 
     /// Map open, same-folder switch, close: compares the open path with the last one seen.
     fn overview_follow_open_document(&mut self) {
-        let path = self.document.as_ref().map(|d| d.path.clone());
-        let st = &mut self.async_jobs.mapset_overview;
+        let path = self.doc_session.document.as_ref().map(|d| d.path.clone());
+        let st = &mut self.jobs.async_jobs.mapset_overview;
         if path == st.seen_open {
             return;
         }
@@ -418,10 +418,10 @@ impl Application {
     }
 
     fn overview_debounce_open_row(&mut self) {
-        let Some(d) = &self.document else { return };
-        let key = (self.document_generation, d.composer.history.version());
+        let Some(d) = &self.doc_session.document else { return };
+        let key = (self.doc_session.document_generation, d.composer.history.version());
         let song_end = self.duration_ms();
-        let st = &mut self.async_jobs.mapset_overview;
+        let st = &mut self.jobs.async_jobs.mapset_overview;
         if st.open_key == Some(key) {
             if st.song_end != song_end {
                 self.rebuild_song_lane();
@@ -441,10 +441,10 @@ impl Application {
     }
 
     fn rebuild_song_lane(&mut self) {
-        let Some(d) = &self.document else { return };
+        let Some(d) = &self.doc_session.document else { return };
         let song_end = self.duration_ms();
         let points = d.file.timing_points();
-        let st = &mut self.async_jobs.mapset_overview;
+        let st = &mut self.jobs.async_jobs.mapset_overview;
         st.song_end = song_end;
         st.overview.song =
             SongLane { red_lines: points.iter().filter(|p| p.uninherited()).map(|p| p.time()).collect(), kiai: kiai_intervals(&points, song_end) };
@@ -452,12 +452,12 @@ impl Application {
 
     /// The open row, from the in-memory document only (`source = Memory`).
     fn rebuild_open_row(&mut self) {
-        let Some(d) = &self.document else { return };
-        let key = (self.document_generation, d.composer.history.version());
+        let Some(d) = &self.doc_session.document else { return };
+        let key = (self.doc_session.document_generation, d.composer.history.version());
         let mut row = summary(&d.path, &d.file, RowStatus::Ready, hits_of(d.composer.hitsounds()));
         row.source = RowSource::Memory;
         self.rebuild_song_lane();
-        let st = &mut self.async_jobs.mapset_overview;
+        let st = &mut self.jobs.async_jobs.mapset_overview;
         row.revision = st.revision();
         st.open_key = Some(key);
         st.pending_key = None;
@@ -470,15 +470,15 @@ impl Application {
     }
 
     fn start_overview_job(&mut self) {
-        let st = &mut self.async_jobs.mapset_overview;
+        let st = &mut self.jobs.async_jobs.mapset_overview;
         if !st.rerun_requested || st.job.is_some() || st.overview.folder.as_os_str().is_empty() {
             return;
         }
         st.rerun_requested = false;
         let integrity = self.overview_integrity_input();
-        let st = &mut self.async_jobs.mapset_overview;
-        let skip = self.document.as_ref().map(|d| d.path.clone());
-        let songs_dir = &self.preferences.songs_folder;
+        let st = &mut self.jobs.async_jobs.mapset_overview;
+        let skip = self.doc_session.document.as_ref().map(|d| d.path.clone());
+        let songs_dir = &self.shell.preferences.songs_folder;
         let input = JobInput {
             folder: st.overview.folder.clone(),
             skip: skip.clone(),
@@ -502,7 +502,7 @@ impl Application {
 
     fn receive_overview_msgs(&mut self) {
         loop {
-            let st = &mut self.async_jobs.mapset_overview;
+            let st = &mut self.jobs.async_jobs.mapset_overview;
             let Some(recv) = st.job.as_ref() else { return };
             match recv.try_recv() {
                 Ok(JobMsg::Rows { generation, rows }) => self.apply_overview_rows(generation, rows),
@@ -528,8 +528,8 @@ impl Application {
     }
 
     fn apply_overview_rows(&mut self, generation: u64, rows: Vec<(DiffSummary, bool)>) {
-        let open = self.document.as_ref().map(|d| d.path.clone());
-        let st = &mut self.async_jobs.mapset_overview;
+        let open = self.doc_session.document.as_ref().map(|d| d.path.clone());
+        let st = &mut self.jobs.async_jobs.mapset_overview;
         if generation != st.overview.overview_generation {
             return;
         }
@@ -868,14 +868,14 @@ mod job_tests {
     /// Polls until no job runs and no refresh is pending.
     fn settle(app: &mut Application) {
         poll_until(app, "the overview to settle", |a| {
-            let st = &a.async_jobs.mapset_overview;
-            st.job.is_none() && !st.rerun_requested && st.seen_open == a.document.as_ref().map(|d| d.path.clone())
+            let st = &a.jobs.async_jobs.mapset_overview;
+            st.job.is_none() && !st.rerun_requested && st.seen_open == a.doc_session.document.as_ref().map(|d| d.path.clone())
         });
     }
 
     fn open(app: &mut Application, path: &Path) {
         app.open_now(OpenSource::Map(path.to_path_buf()));
-        poll_until(app, "the open", |a| !a.busy);
+        poll_until(app, "the open", |a| !a.jobs.busy);
     }
 
     fn row(app: &Application, version: &str) -> DiffSummary {
@@ -887,17 +887,18 @@ mod job_tests {
     }
 
     fn trigger(app: &mut Application) {
-        app.async_jobs.mapset_overview.rerun_requested = true;
+        app.jobs.async_jobs.mapset_overview.rerun_requested = true;
     }
 
     /// Holds every job after it read its rows; `held` counts the jobs that got there.
     fn hold(app: &mut Application) {
-        app.async_jobs.mapset_overview.permits.store(0, SeqCst);
-        app.async_jobs.mapset_overview.held.store(0, SeqCst);
+        app.jobs.async_jobs.mapset_overview.permits.store(0, SeqCst);
+        app.jobs.async_jobs.mapset_overview.held.store(0, SeqCst);
     }
 
     fn set_open_volume(app: &mut Application, volume: i32) {
-        app.document
+        app.doc_session
+            .document
             .as_mut()
             .unwrap()
             .composer
@@ -1012,7 +1013,7 @@ mod job_tests {
         let (easy, normal) = (row(&s.app, "Easy"), row(&s.app, "Normal"));
         std::thread::sleep(Duration::from_millis(40));
         write_diff(&s.folder, "Easy", &[1000, 2000]);
-        s.app.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
+        s.app.doc_session.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
         poll_until(&mut s.app, "the edited sibling", |a| row(a, "Easy").hits.len() == 2);
         settle(&mut s.app);
         assert!(row(&s.app, "Easy").revision > easy.revision);
@@ -1065,12 +1066,12 @@ mod job_tests {
         write_diff(&other, "Extra", &[1000]);
         hold(&mut s.app);
         trigger(&mut s.app);
-        poll_until(&mut s.app, "the held job", |a| a.async_jobs.mapset_overview.held.load(SeqCst) == 1);
+        poll_until(&mut s.app, "the held job", |a| a.jobs.async_jobs.mapset_overview.held.load(SeqCst) == 1);
         open(&mut s.app, &insane);
-        poll_until(&mut s.app, "the new job", |a| a.async_jobs.mapset_overview.held.load(SeqCst) == 2);
+        poll_until(&mut s.app, "the new job", |a| a.jobs.async_jobs.mapset_overview.held.load(SeqCst) == 2);
         assert!(s.app.mapset_overview().folder.ends_with("Other"));
         assert_eq!(order(&s.app), ["Insane"]);
-        s.app.async_jobs.mapset_overview.permits.store(usize::MAX, SeqCst);
+        s.app.jobs.async_jobs.mapset_overview.permits.store(usize::MAX, SeqCst);
         settle(&mut s.app);
         let mut versions = order(&s.app);
         versions.sort();
@@ -1083,14 +1084,14 @@ mod job_tests {
         let mut s = set("overview-rerun", &[("Hard", &[1000]), ("Easy", &[1000])]);
         hold(&mut s.app);
         trigger(&mut s.app);
-        poll_until(&mut s.app, "the held job", |a| a.async_jobs.mapset_overview.held.load(SeqCst) == 1);
+        poll_until(&mut s.app, "the held job", |a| a.jobs.async_jobs.mapset_overview.held.load(SeqCst) == 1);
         // The job has read Easy already; this edit lands while it is in flight.
         std::thread::sleep(Duration::from_millis(40));
         write_diff(&s.folder, "Easy", &[1000, 2000]);
-        s.app.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
-        poll_until(&mut s.app, "the sibling trigger", |a| a.async_jobs.mapset_overview.rerun_requested);
+        s.app.doc_session.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
+        poll_until(&mut s.app, "the sibling trigger", |a| a.jobs.async_jobs.mapset_overview.rerun_requested);
         assert!(s.app.mapset_overview_in_flight());
-        s.app.async_jobs.mapset_overview.permits.store(usize::MAX, SeqCst);
+        s.app.jobs.async_jobs.mapset_overview.permits.store(usize::MAX, SeqCst);
         settle(&mut s.app);
         assert_eq!(row(&s.app, "Easy").hits.len(), 2);
     }
@@ -1102,25 +1103,25 @@ mod job_tests {
         write_diff(&s.folder, "Easy", &[1000, 2000]);
         hold(&mut s.app);
         trigger(&mut s.app);
-        poll_until(&mut s.app, "the held job", |a| a.async_jobs.mapset_overview.held.load(SeqCst) == 1);
+        poll_until(&mut s.app, "the held job", |a| a.jobs.async_jobs.mapset_overview.held.load(SeqCst) == 1);
         set_open_volume(&mut s.app, 40);
-        let generation = s.app.document_generation;
+        let generation = s.app.doc_session.document_generation;
         s.app.save();
-        poll_until(&mut s.app, "the save", |a| !a.busy);
-        assert!(s.app.document_generation > generation, "{:?}", s.app.error);
-        assert!(s.app.async_jobs.mapset_overview.rerun_requested);
+        poll_until(&mut s.app, "the save", |a| !a.jobs.busy);
+        assert!(s.app.doc_session.document_generation > generation, "{:?}", s.app.shell.error);
+        assert!(s.app.jobs.async_jobs.mapset_overview.rerun_requested);
         // Only the first job may publish; the rerun the save asked for stays held.
-        s.app.async_jobs.mapset_overview.permits.store(1, SeqCst);
-        poll_until(&mut s.app, "the rerun", |a| a.async_jobs.mapset_overview.held.load(SeqCst) == 2);
+        s.app.jobs.async_jobs.mapset_overview.permits.store(1, SeqCst);
+        poll_until(&mut s.app, "the rerun", |a| a.jobs.async_jobs.mapset_overview.held.load(SeqCst) == 2);
         assert_eq!(row(&s.app, "Easy").hits.len(), 2, "the in-flight result was kept");
-        s.app.async_jobs.mapset_overview.permits.store(usize::MAX, SeqCst);
+        s.app.jobs.async_jobs.mapset_overview.permits.store(usize::MAX, SeqCst);
         settle(&mut s.app);
     }
 
     #[test]
     fn worker_never_overwrites_open_row() {
         let mut s = set("overview-open-row", &[("Hard", &[1000]), ("Easy", &[1000])]);
-        s.app.async_jobs.mapset_overview.debounce = Duration::ZERO;
+        s.app.jobs.async_jobs.mapset_overview.debounce = Duration::ZERO;
         set_open_volume(&mut s.app, 30);
         poll_until(&mut s.app, "the open row", |a| row(a, "Hard").hits[0].1 == 30);
         trigger(&mut s.app);
@@ -1131,11 +1132,11 @@ mod job_tests {
         // A job that read Easy from disk while Hard was open must not replace Easy's open row.
         hold(&mut s.app);
         trigger(&mut s.app);
-        poll_until(&mut s.app, "the held job", |a| a.async_jobs.mapset_overview.held.load(SeqCst) == 1);
+        poll_until(&mut s.app, "the held job", |a| a.jobs.async_jobs.mapset_overview.held.load(SeqCst) == 1);
         s.app.request_open(s.folder.join("Artist - Song (m) [Easy].osu"));
         s.app.discard_and_open();
-        poll_until(&mut s.app, "the switch", |a| !a.busy && row(a, "Easy").source == RowSource::Memory);
-        s.app.async_jobs.mapset_overview.permits.store(usize::MAX, SeqCst);
+        poll_until(&mut s.app, "the switch", |a| !a.jobs.busy && row(a, "Easy").source == RowSource::Memory);
+        s.app.jobs.async_jobs.mapset_overview.permits.store(usize::MAX, SeqCst);
         settle(&mut s.app);
         assert_eq!(row(&s.app, "Easy").source, RowSource::Memory);
         assert_eq!(s.app.mapset_overview().rows.iter().filter(|r| r.version == "Easy").count(), 1);
@@ -1144,13 +1145,13 @@ mod job_tests {
     #[test]
     fn discarded_edits_never_show_in_sibling_row() {
         let mut s = set("overview-discard", &[("Hard", &[1000]), ("Easy", &[1000])]);
-        s.app.async_jobs.mapset_overview.debounce = Duration::ZERO;
+        s.app.jobs.async_jobs.mapset_overview.debounce = Duration::ZERO;
         set_open_volume(&mut s.app, 30);
         poll_until(&mut s.app, "the open row", |a| row(a, "Hard").hits[0].1 == 30);
         let easy = s.folder.join("Artist - Song (m) [Easy].osu");
         s.app.request_open(easy);
         s.app.discard_and_open();
-        poll_until(&mut s.app, "the open", |a| !a.busy);
+        poll_until(&mut s.app, "the open", |a| !a.jobs.busy);
         poll_until(&mut s.app, "the switch", |a| row(a, "Easy").source == RowSource::Memory);
         assert!(s.app.mapset_overview().rows.iter().all(|r| r.version != "Hard" || r.hits[0].1 != 30));
         settle(&mut s.app);
@@ -1189,7 +1190,7 @@ mod job_tests {
     #[test]
     fn no_osu_db_skips_index_build() {
         let mut s = set("overview-no-osu-db", &[("Hard", &[1000]), ("Easy", &[1000])]);
-        s.app.preferences.songs_folder = s.scratch.path("Songs");
+        s.app.shell.preferences.songs_folder = s.scratch.path("Songs");
         let cache_root = s.scratch.path("songs-cache");
         s.app.request_mapset_overview(true, Some(SongsIndexCache::new(cache_root.clone())));
         trigger(&mut s.app);
@@ -1255,7 +1256,7 @@ mod job_tests {
         let mut s = set("overview-stars-db", &[("Hard", &[1000]), ("Easy", &[1000, 2000])]);
         let files = ["Artist - Song (m) [Hard].osu", "Artist - Song (m) [Easy].osu"];
         std::fs::write(s.scratch.path("osu!.db"), osu_db(&[("Set", files[0], 5.25), ("Set", files[1], 2.0)])).unwrap();
-        s.app.preferences.songs_folder = s.scratch.path("Songs");
+        s.app.shell.preferences.songs_folder = s.scratch.path("Songs");
         let songs = SongsIndexCache::new(s.scratch.path("songs-cache"));
         s.app.request_mapset_overview(true, Some(songs.clone()));
         trigger(&mut s.app);

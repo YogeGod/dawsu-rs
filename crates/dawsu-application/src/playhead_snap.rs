@@ -53,7 +53,7 @@ impl MusicalTimingSnapshot {
 
 impl Application {
     pub fn musical_timing_snapshot(&self) -> Option<MusicalTimingSnapshot> {
-        self.document.as_ref().map(|document| {
+        self.doc_session.document.as_ref().map(|document| {
             let composer = &document.composer;
             let snap_label = if composer.snap_enabled {
                 if composer.snap_mode == SnapMode::Objects {
@@ -75,7 +75,7 @@ impl Application {
     pub(crate) fn grid_seek_steps(&mut self, direction: i32, count: u8) {
         let time = SongTime::from_ms(self.sync_preview_ms().unwrap_or_else(|| self.position_ms()));
         let playing = self.is_playing() || self.live_sync_is_playing() || self.playing_seek();
-        if let Some(d) = self.document.as_ref() {
+        if let Some(d) = self.doc_session.document.as_ref() {
             let composer = &d.composer;
             let target_ms = if playing {
                 // Match osu!lazer (Editor.cs:1329 + EditorClock.cs:116-136): unsnapped continuous
@@ -105,7 +105,7 @@ impl Application {
         if bypass_snap {
             return clamped;
         }
-        let Some(doc) = self.document.as_ref() else {
+        let Some(doc) = self.doc_session.document.as_ref() else {
             return clamped;
         };
         ToolTarget::snap(&doc.composer, SongTime::from_ms(clamped)).ms().clamp(0.0, duration)
@@ -115,7 +115,7 @@ impl Application {
     /// `Go to Time`, bookmark jumps, problem jumps, Return-on-Stop), never by playback frames,
     /// ruler clicks/drags, audio output switches, or map open/reload cursor restoration.
     pub fn playhead_seek_revision(&self) -> u64 {
-        self.playhead_seek_revision
+        self.playback.playhead_seek_revision
     }
 
     /// Seeks from a pointer click or drag on the visible timeline ruler / song row without
@@ -124,11 +124,13 @@ impl Application {
         self.set_playback_position(ms);
         // The native ruler commits only on release. During a drag, stale leader ticks
         // and any queued wheel jump must not pull the pointer back to the old time.
-        if self.live_sync.is_transport_synced(&self.preferences) && self.preferences.live_sync_direction == dawsu_live_sync::SyncDirection::Bidirectional {
-            self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
-            self.live_sync.pending_outbound_uri = None;
+        if self.plugins.live_sync.is_transport_synced(&self.shell.preferences)
+            && self.shell.preferences.live_sync_direction == dawsu_live_sync::SyncDirection::Bidirectional
+        {
+            self.plugins.live_sync.last_observed_seek_rev = self.playback.playhead_seek_revision;
+            self.plugins.live_sync.pending_outbound_uri = None;
             self.cancel_seek_resume(dawsu_audio::monotonic_now_ns());
-            self.live_sync.clock_lock.suppress_inbound(dawsu_audio::monotonic_now_ns(), dawsu_live_sync::OUTBOUND_ECHO_SUPPRESS_NS);
+            self.plugins.live_sync.clock_lock.suppress_inbound(dawsu_audio::monotonic_now_ns(), dawsu_live_sync::OUTBOUND_ECHO_SUPPRESS_NS);
         }
     }
 
@@ -136,24 +138,24 @@ impl Application {
     /// map open/reload initialization, and timeline scrubbing.
     pub(crate) fn set_playback_position(&mut self, ms: f64) {
         let clamped = if ms.is_finite() { ms.clamp(0.0, self.duration_ms()) } else { 0.0 };
-        self.playback_start = clamped;
-        if let Some(a) = &self.audio {
+        self.playback.playback_start = clamped;
+        if let Some(a) = &self.playback.audio {
             a.seek(clamped);
         }
     }
 
     #[doc(hidden)]
     pub fn set_simulated_playing_for_tests(&mut self, playing: Option<bool>) {
-        self.simulated_playing = playing;
+        self.playback.simulated_playing = playing;
         if playing == Some(true) {
-            self.return_position = self.playback_start;
+            self.playback.return_position = self.playback.playback_start;
         }
     }
 
     #[doc(hidden)]
     pub fn advance_simulated_playback_for_tests(&mut self, delta_ms: f64) {
-        if self.simulated_playing == Some(true) && delta_ms.is_finite() {
-            self.playback_start = (self.playback_start + delta_ms).clamp(0.0, self.duration_ms());
+        if self.playback.simulated_playing == Some(true) && delta_ms.is_finite() {
+            self.playback.playback_start = (self.playback.playback_start + delta_ms).clamp(0.0, self.duration_ms());
         }
     }
 }

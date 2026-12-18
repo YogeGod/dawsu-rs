@@ -31,7 +31,7 @@ const FORBIDDEN: &[&str] = &["build_view(", "build_decorated_view(", "drum_row_g
 /// line is gone, so the list stays honest.
 const ALLOWED: &[(&str, &str, &str)] = &[(
     "crates/dawsu-application/src/drum_preset_jobs.rs",
-    "let groups = self.drum_row_groups.clone().or(apply_groups);",
+    "let groups = self.editor_view.drum_row_groups.clone().or(apply_groups);",
     "finish_apply falls back to apply_groups (from rows_even_when_off) when the Drums view is off",
 )];
 

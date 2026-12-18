@@ -30,8 +30,8 @@ fn edited_at(name: &str, times: &[i64]) -> (Scratch, Application, PathBuf) {
     let hard = crate::practice::materialize_practice_mapset_in(&scratch.path("songs"), None, Duration::from_secs(3600)).unwrap();
     let mut app = Application::headless();
     let data = scratch.path("data");
-    app.data_root = data.clone();
-    app.project_root = Some(data.join("projects"));
+    app.shell.data_root = data.clone();
+    app.doc_session.project_root = Some(data.join("projects"));
     open(&mut app, hard.clone());
     add_claps(&mut app, times);
     (scratch, app, hard)
@@ -41,7 +41,8 @@ fn add_claps(app: &mut Application, times: &[i64]) {
     let moments = app.document().unwrap().composer.hitsounds().moments();
     let at: Vec<usize> =
         times.iter().map(|&ms| moments.iter().position(|m| m.time().ms().round() as i64 == ms).unwrap_or_else(|| panic!("a moment at {ms} ms"))).collect();
-    app.document
+    app.doc_session
+        .document
         .as_mut()
         .unwrap()
         .composer
@@ -98,7 +99,7 @@ fn review_into(app: &mut Application, targets: Vec<PathBuf>, write_copies: bool)
 fn write_review(scratch: &Scratch, app: &mut Application, id: u64) {
     app.run_export_in(id, scratch.path("export-backups")).unwrap();
     let deadline = Instant::now() + Duration::from_secs(60);
-    while app.busy {
+    while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline, "export did not finish");
         std::thread::sleep(Duration::from_millis(5));
@@ -109,7 +110,7 @@ fn write_review(scratch: &Scratch, app: &mut Application, id: u64) {
 fn export_into_normal_with(scratch: &Scratch, app: &mut Application, write_copies: bool) -> Vec<String> {
     let (id, copies) = review_into_normal(app, write_copies);
     write_review(scratch, app, id);
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     assert_eq!(app.export_status().write_error, None);
     copies
 }
@@ -119,7 +120,7 @@ fn immediate_save_waits_for_the_original_and_never_recaptures_saved_bytes() {
     let (scratch, mut app, hard) = edited("first-save-locked");
     let folder = hard.parent().unwrap();
     let before = std::fs::read(&hard).unwrap();
-    let reservation = crate::original_snapshot::lock(&app.data_root, folder).unwrap();
+    let reservation = crate::original_snapshot::lock(&app.shell.data_root, folder).unwrap();
     app.save_with_backups(scratch.path("backups"));
     for _ in 0..5 {
         app.poll();
@@ -128,7 +129,7 @@ fn immediate_save_waits_for_the_original_and_never_recaptures_saved_bytes() {
     assert_eq!(std::fs::read(&hard).unwrap(), before);
     drop(reservation);
     let deadline = Instant::now() + Duration::from_secs(30);
-    while app.busy || app.save_review_pending() {
+    while app.jobs.busy || app.save_review_pending() {
         app.poll();
         if app.save_review_pending() {
             app.answer_save_review(true);
@@ -136,9 +137,9 @@ fn immediate_save_waits_for_the_original_and_never_recaptures_saved_bytes() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     assert_ne!(std::fs::read(&hard).unwrap(), before);
-    let snapshot = crate::original_snapshot::snapshot_dir(&app.data_root, folder);
+    let snapshot = crate::original_snapshot::snapshot_dir(&app.shell.data_root, folder);
     assert_eq!(std::fs::read(snapshot.join(hard.file_name().unwrap())).unwrap(), before);
 }
 #[test]
@@ -253,7 +254,7 @@ fn a_repeat_export_stops_on_a_file_planted_under_the_copy_name() {
     std::fs::write(root.join(copy), b"RIFFplanted").unwrap();
     let before = folder_samples(&root);
     write_review(&scratch, &mut app, id);
-    let error = app.export_status().write_error.map(str::to_string).or_else(|| app.error.clone()).expect("the write stops on the planted file");
+    let error = app.export_status().write_error.map(str::to_string).or_else(|| app.shell.error.clone()).expect("the write stops on the planted file");
     // safe_write::create refuses the existing file and names it.
     assert!(error.contains(copy.as_str()) && error.contains("creating the file"), "{error}");
     assert!(folder_samples(&root) == before, "no file added or changed");
@@ -272,12 +273,12 @@ fn a_repeat_export_into_two_targets_writes_the_copy_once() {
     let normal = normal_target(&app);
     let easy = normal.with_file_name(crate::practice::NORMAL_FILENAME.replace("[Normal]", "[Easy]"));
     std::fs::write(&easy, std::fs::read_to_string(&normal).unwrap().replace("Version: Normal", "Version: Easy")).unwrap();
-    app.document.as_mut().unwrap().add_difficulty(easy);
+    app.doc_session.document.as_mut().unwrap().add_difficulty(easy);
     let before = folder_samples(&root);
     let targets = normal_and_easy_targets(&app);
     let (id, _) = review_into(&mut app, targets, true);
     write_review(&scratch, &mut app, id);
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     assert_eq!(app.export_status().write_error, None);
     let after = folder_samples(&root);
     let added: Vec<_> = after.keys().filter(|name| !before.contains_key(*name)).collect();
@@ -312,8 +313,8 @@ fn revert_direct_export_then_undo_restores_both_ledgers_and_owned_wavs() {
     let root = normal.parent().unwrap();
     let source = read(&hard).unwrap();
     let original = read(&normal).unwrap();
-    let snapshot = crate::original_snapshot::snapshot_dir(&app.data_root, root).join(normal.file_name().unwrap());
-    let manifest = crate::export_manifest::manifest_path(&app.data_root, root);
+    let snapshot = crate::original_snapshot::snapshot_dir(&app.shell.data_root, root).join(normal.file_name().unwrap());
+    let manifest = crate::export_manifest::manifest_path(&app.shell.data_root, root);
     let ledger = app.document().unwrap().pending.ledger().unwrap();
     let pending = || ledger.scoped(|p| Ok(read(p).unwrap())).unwrap();
 
@@ -322,7 +323,7 @@ fn revert_direct_export_then_undo_restores_both_ledgers_and_owned_wavs() {
     assert_ne!(exported, original);
     let direct_before = read(&manifest).unwrap();
     let pending_before = pending();
-    let owned = crate::export_manifest::load_manifest(&app.data_root, root).owned_samples;
+    let owned = crate::export_manifest::load_manifest(&app.shell.data_root, root).owned_samples;
     assert!(!owned.is_empty());
     let check_wavs = || {
         for (name, hash) in &owned {
@@ -335,7 +336,7 @@ fn revert_direct_export_then_undo_restores_both_ledgers_and_owned_wavs() {
     wait(&mut app);
     app.begin_revert_mapset(&[]).unwrap();
     wait(&mut app);
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     assert_eq!(read(&normal).unwrap(), original);
     assert_eq!(read(&snapshot).unwrap(), original);
 
@@ -348,7 +349,7 @@ fn revert_direct_export_then_undo_restores_both_ledgers_and_owned_wavs() {
     assert_ne!(read(&normal).unwrap(), exported);
     assert_ne!(read(&manifest).unwrap(), reverted_manifest);
     assert_ne!(pending(), reverted_pending);
-    let published = crate::export_manifest::load_manifest(&app.data_root, root).owned_samples;
+    let published = crate::export_manifest::load_manifest(&app.shell.data_root, root).owned_samples;
     let entries = ledger.strict_entries().unwrap();
     assert!(
         published.iter().any(|(name, hash)| {
@@ -367,7 +368,7 @@ fn revert_direct_export_then_undo_restores_both_ledgers_and_owned_wavs() {
     app.go_to_history(0);
     app.begin_undo_mapset_revert().unwrap();
     wait(&mut app);
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     assert_eq!(read(&normal).unwrap(), exported);
     assert_eq!(read(&manifest).unwrap(), direct_before);
     assert_eq!(pending(), pending_before);

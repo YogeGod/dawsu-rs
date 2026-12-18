@@ -146,17 +146,17 @@ impl Application {
     /// Keeps `groups` for the Apply job just started; [`Self::finish_apply`] uses them when the
     /// app has no drum row groups of its own (the Drums view is off).
     pub(crate) fn set_apply_row_groups(&mut self, groups: Option<DrumRowGroups>) {
-        let jobs = &mut self.async_jobs.drum_presets;
+        let jobs = &mut self.jobs.async_jobs.drum_presets;
         jobs.apply_groups = if jobs.rx.is_some() { groups } else { None };
     }
 
     fn map_token(&self) -> Option<MapToken> {
-        let document = self.document.as_ref()?;
-        Some(MapToken { map: document.path.clone(), generation: self.document_generation, history_version: document.composer.history.version() })
+        let document = self.doc_session.document.as_ref()?;
+        Some(MapToken { map: document.path.clone(), generation: self.doc_session.document_generation, history_version: document.composer.history.version() })
     }
 
     fn spawn_preset_job(&mut self, job: impl FnOnce() -> Done + Send + 'static) -> Result<(), String> {
-        let jobs = &mut self.async_jobs.drum_presets;
+        let jobs = &mut self.jobs.async_jobs.drum_presets;
         if jobs.rx.is_some() {
             return Err("Wait for the current sample preset job to finish.".into());
         }
@@ -172,35 +172,35 @@ impl Application {
 
     /// The sample presets as last listed (by [`Self::refresh_sample_presets`] or an import).
     pub fn sample_presets(&self) -> &[SamplePresetItem] {
-        &self.async_jobs.drum_presets.presets
+        &self.jobs.async_jobs.drum_presets.presets
     }
 
     /// A job that writes files runs (a bounce, a sound set save, a sample preset job). Closing
     /// the window waits for it; `is_busy` stays narrow so the editing buttons keep working.
     pub fn has_disk_write_in_flight(&self) -> bool {
-        self.async_jobs.has_disk_write_in_flight()
+        self.jobs.async_jobs.has_disk_write_in_flight()
     }
 
     pub fn sample_preset_job_running(&self) -> bool {
-        self.async_jobs.drum_presets.is_active()
+        self.jobs.async_jobs.drum_presets.is_active()
     }
 
     /// The status of the last finished Apply: the message shown, or why it was refused.
     pub fn take_sample_preset_result(&mut self) -> Option<Result<String, String>> {
-        self.async_jobs.drum_presets.result.take()
+        self.jobs.async_jobs.drum_presets.result.take()
     }
 
     /// Lists the sample presets and discovered Hitsound Packs on the worker.
     pub fn refresh_sample_presets(&mut self) -> Result<(), String> {
-        let data_root = self.data_root.clone();
-        let media_folders: Vec<PathBuf> = self.preferences.hitsound_library.iter().cloned().collect();
+        let data_root = self.shell.data_root.clone();
+        let media_folders: Vec<PathBuf> = self.shell.preferences.hitsound_library.iter().cloned().collect();
         self.spawn_preset_job(move || Done::Refresh(list_all_presets(&data_root, &media_folders)))
     }
 
     /// Reads and decodes preset `id` on the worker for the drum rows in `targets`; the result is
     /// applied in [`Self::poll_drum_preset_jobs`] when the map is still as it is now.
     pub(crate) fn request_apply_sample_preset(&mut self, expected_map: &Path, id: &str, targets: Vec<ApplyTarget>) -> Result<(), String> {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current operation before applying a sample preset.".into());
         }
         let token = self.map_token().ok_or("Open a difficulty first.")?;
@@ -210,15 +210,19 @@ impl Application {
         if targets.is_empty() {
             return Err("Assign drum rows to lanes before applying a sample preset.".into());
         }
-        let (data_root, id) = (self.data_root.clone(), id.to_owned());
+        let (data_root, id) = (self.shell.data_root.clone(), id.to_owned());
         self.spawn_preset_job(move || Done::Apply(token, stage_preset(&data_root, &id, targets)))
     }
 
     /// Reads drum file `path` on the worker, keeping its samples as a preset; `DrumView` takes
     /// the map with [`Self::take_finished_drum_import`].
     pub(crate) fn request_drum_import(&mut self, expected_map: &Path, path: &Path, into_library: bool) -> Result<(), String> {
-        let (data_root, media_folders, expected_map, path) =
-            (self.data_root.clone(), self.preferences.hitsound_library.iter().cloned().collect::<Vec<_>>(), expected_map.to_path_buf(), path.to_path_buf());
+        let (data_root, media_folders, expected_map, path) = (
+            self.shell.data_root.clone(),
+            self.shell.preferences.hitsound_library.iter().cloned().collect::<Vec<_>>(),
+            expected_map.to_path_buf(),
+            path.to_path_buf(),
+        );
         self.spawn_preset_job(move || {
             let result = drum_sample_presets::import_drum_file(&data_root, &path);
             let presets = list_all_presets(&data_root, &media_folders);
@@ -229,8 +233,8 @@ impl Application {
     /// Runs a preset write (`job`: Save as, Delete) on the worker, then lists the presets again;
     /// its status line is [`Self::take_sample_preset_result`].
     pub(crate) fn request_preset_write(&mut self, job: impl FnOnce(&Path) -> Result<String, String> + Send + 'static) -> Result<(), String> {
-        let data_root = self.data_root.clone();
-        let media_folders: Vec<PathBuf> = self.preferences.hitsound_library.iter().cloned().collect();
+        let data_root = self.shell.data_root.clone();
+        let media_folders: Vec<PathBuf> = self.shell.preferences.hitsound_library.iter().cloned().collect();
         self.spawn_preset_job(move || {
             let result = job(&data_root);
             Done::Write(result, list_all_presets(&data_root, &media_folders))
@@ -238,11 +242,11 @@ impl Application {
     }
 
     pub(crate) fn take_finished_drum_import(&mut self) -> Option<FinishedImport> {
-        self.async_jobs.drum_presets.import.take()
+        self.jobs.async_jobs.drum_presets.import.take()
     }
 
     pub(crate) fn poll_drum_preset_jobs(&mut self) {
-        let Some(rx) = self.async_jobs.drum_presets.rx.as_ref() else {
+        let Some(rx) = self.jobs.async_jobs.drum_presets.rx.as_ref() else {
             return;
         };
         let done = match rx.try_recv() {
@@ -250,29 +254,29 @@ impl Application {
             Err(mpsc::TryRecvError::Empty) => return,
             Err(mpsc::TryRecvError::Disconnected) => Err("The sample preset job stopped unexpectedly."),
         };
-        self.async_jobs.drum_presets.rx = None;
-        let apply_groups = self.async_jobs.drum_presets.apply_groups.take();
+        self.jobs.async_jobs.drum_presets.rx = None;
+        let apply_groups = self.jobs.async_jobs.drum_presets.apply_groups.take();
         match done {
-            Ok(Done::Refresh(presets)) => self.async_jobs.drum_presets.presets = presets,
+            Ok(Done::Refresh(presets)) => self.jobs.async_jobs.drum_presets.presets = presets,
             Ok(Done::Apply(token, staged)) => {
                 let result = staged.and_then(|rows| self.finish_apply(&token, rows, apply_groups));
                 if let Err(e) = &result {
-                    self.status = e.clone();
+                    self.shell.status = e.clone();
                 }
-                self.async_jobs.drum_presets.result = Some(result);
+                self.jobs.async_jobs.drum_presets.result = Some(result);
             }
             Ok(Done::Import(import, presets)) => {
-                self.async_jobs.drum_presets.presets = presets;
-                self.async_jobs.drum_presets.import = Some(import);
+                self.jobs.async_jobs.drum_presets.presets = presets;
+                self.jobs.async_jobs.drum_presets.import = Some(import);
             }
             Ok(Done::Write(result, presets)) => {
-                self.async_jobs.drum_presets.presets = presets;
+                self.jobs.async_jobs.drum_presets.presets = presets;
                 match &result {
-                    Ok(status) | Err(status) => self.status = status.clone(),
+                    Ok(status) | Err(status) => self.shell.status = status.clone(),
                 }
-                self.async_jobs.drum_presets.result = Some(result);
+                self.jobs.async_jobs.drum_presets.result = Some(result);
             }
-            Err(e) => self.async_jobs.drum_presets.result = Some(Err(e.into())),
+            Err(e) => self.jobs.async_jobs.drum_presets.result = Some(Err(e.into())),
         }
         self.bump_view_revision();
     }
@@ -281,29 +285,29 @@ impl Application {
     /// the app's drum row groups, else by `apply_groups` (the Drums view is off). A row that fails
     /// is named and skipped.
     fn finish_apply(&mut self, token: &MapToken, rows: StagedRows, apply_groups: Option<DrumRowGroups>) -> Result<String, String> {
-        if self.map_token().as_ref() != Some(token) || self.busy || self.is_stroke_open() {
+        if self.map_token().as_ref() != Some(token) || self.jobs.busy || self.is_stroke_open() {
             return Err(STALE.into());
         }
-        let groups = self.drum_row_groups.clone().or(apply_groups);
+        let groups = self.editor_view.drum_row_groups.clone().or(apply_groups);
         let total = rows.len();
-        let active_lane = self.active_lane;
+        let active_lane = self.editor_view.active_lane;
         let mut skipped = Vec::new();
-        self.document.as_mut().expect("token matched an open map").composer.history.begin("Apply sample preset");
+        self.doc_session.document.as_mut().expect("token matched an open map").composer.history.begin("Apply sample preset");
         for (lane_row, name, sample) in rows {
             if self.replace_lane_with_staged(lane_row, sample, groups.as_ref()).is_err() {
                 skipped.push(name);
             }
         }
-        self.document.as_mut().expect("token matched an open map").composer.history.commit();
-        self.active_lane = active_lane;
+        self.doc_session.document.as_mut().expect("token matched an open map").composer.history.commit();
+        self.editor_view.active_lane = active_lane;
         self.sync_audio();
         let applied = total - skipped.len();
-        self.status = if skipped.is_empty() {
+        self.shell.status = if skipped.is_empty() {
             format!("Applied {applied} of {total} samples.")
         } else {
             format!("Applied {applied} of {total} samples. Skipped: {}.", skipped.join(", "))
         };
-        Ok(self.status.clone())
+        Ok(self.shell.status.clone())
     }
 }
 
@@ -371,8 +375,8 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let mut app = Application::headless_with_projects(root);
         app.request_open(path);
-        wait(&mut app, |a| !a.busy);
-        assert!(app.error.is_none(), "{:?}", app.error);
+        wait(&mut app, |a| !a.jobs.busy);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         let map = app.document().unwrap().path.clone();
         let mut drums = DrumView::for_editor();
         drums.sync_on_document_open(&mut app);
@@ -383,7 +387,7 @@ mod tests {
         // Back to Hitsounds mode, as Window > Drum Map leaves it.
         drums.toggle(&app, &map, false).unwrap();
         drums.sync_app(&mut app);
-        assert!(app.drum_row_groups.is_none(), "the Drums view is off");
+        assert!(app.editor_view.drum_row_groups.is_none(), "the Drums view is off");
         let rows = drums.rows_even_when_off(&app).unwrap().1.drum_rows.unwrap();
         assert!(rows.iter().any(|r| r.rows.len() > 1), "an alias row merges two lanes: {rows:?}");
         let before: Vec<SampleIdentity> = app.document().unwrap().composer.hitsounds().moment(MomentId(0)).hits().cloned().collect();
@@ -411,7 +415,7 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let mut app = Application::headless_with_projects(root);
         app.request_open(path);
-        wait(&mut app, |a| !a.busy);
+        wait(&mut app, |a| !a.jobs.busy);
         let map = app.document().unwrap().path.clone();
         let mut drums = DrumView::for_editor();
         drums.sync_on_document_open(&mut app);

@@ -49,7 +49,7 @@ fn view_state_token_without_transport_ignores_playing_toggle_only() {
     let s_stopped = t_stopped.without_transport();
 
     // Toggling playing changes full token while scene token stays equal.
-    app.simulated_playing = Some(true);
+    app.playback.simulated_playing = Some(true);
     let t_playing = app.view_state_token();
     assert_ne!(t_stopped, t_playing);
     assert_eq!(s_stopped, t_playing.without_transport(), "playing toggle alone must not invalidate scene cache");
@@ -74,11 +74,11 @@ fn add_difficulty_updates_and_prunes_cached_hs_difficulties() {
 
     std::fs::write(&extra_osu, HS_SIBLING_MAP).unwrap();
     let canonical_extra = extra_osu.canonicalize().unwrap_or_else(|_| extra_osu.clone());
-    app.document.as_mut().unwrap().add_difficulty(canonical_extra.clone());
+    app.doc_session.document.as_mut().unwrap().add_difficulty(canonical_extra.clone());
     assert_eq!(snapshot_native_scene(&app).unwrap().hs_difficulties, vec![canonical_extra.clone()]);
 
     // Overwriting the same file as a regular non-HS difficulty must prune stale hs_difficulties.
     std::fs::write(&extra_osu, SLIDER_MAP).unwrap();
-    app.document.as_mut().unwrap().add_difficulty(canonical_extra);
+    app.doc_session.document.as_mut().unwrap().add_difficulty(canonical_extra);
     assert!(snapshot_native_scene(&app).unwrap().hs_difficulties.is_empty());
 }

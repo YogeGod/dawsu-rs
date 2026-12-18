@@ -62,13 +62,19 @@ impl Application {
         if self.is_busy() || self.is_stroke_open() || self.has_disk_write_in_flight() {
             return Err("Finish the current operation first.".into());
         }
-        let path = self.document.as_ref().map(|d| d.path.clone()).or_else(|| self.restore.fallback.clone()).ok_or("Open a difficulty first.")?;
-        let generation = self.document_generation;
-        let data = self.data_root.clone();
+        let path = self
+            .doc_session
+            .document
+            .as_ref()
+            .map(|d| d.path.clone())
+            .or_else(|| self.doc_session.restore.fallback.clone())
+            .ok_or("Open a difficulty first.")?;
+        let generation = self.doc_session.document_generation;
+        let data = self.shell.data_root.clone();
         let (tx, rx) = std::sync::mpsc::channel();
-        self.jobs = Some(rx);
-        self.busy = true;
-        self.status = match request {
+        self.jobs.jobs = Some(rx);
+        self.jobs.busy = true;
+        self.shell.status = match request {
             Request::Preview => "Checking backup…",
             Request::Restore(..) => "Reverting mapset…",
             Request::Undo => "Restoring backup…",
@@ -85,20 +91,20 @@ impl Application {
         self.queue_restore(Request::Preview)
     }
     pub fn revert_preview(&self) -> Option<&SnapshotPreview> {
-        self.restore.preview.as_ref()
+        self.doc_session.restore.preview.as_ref()
     }
     pub fn dismiss_revert_preview(&mut self) {
-        self.restore.preview = None;
+        self.doc_session.restore.preview = None;
         self.bump_view_revision();
     }
     pub fn begin_revert_mapset(&mut self, include: &[String]) -> Result<(), String> {
-        let view = self.restore.preview.clone().ok_or("Review the backup first.")?;
+        let view = self.doc_session.restore.preview.clone().ok_or("Review the backup first.")?;
         self.queue_restore(Request::Restore(include.to_vec(), view))?;
-        self.restore.preview = None;
+        self.doc_session.restore.preview = None;
         Ok(())
     }
     pub fn undo_maps_only(&self) -> bool {
-        self.restore.legacy
+        self.doc_session.restore.legacy
     }
     pub fn begin_undo_mapset_revert(&mut self) -> Result<(), String> {
         if self.is_dirty() {
@@ -109,23 +115,23 @@ impl Application {
     pub(crate) fn finish_restore(&mut self, path: PathBuf, result: Result<Completion, String>) {
         match result {
             Err(e) => {
-                self.error = Some(e);
-                self.status = "Mapset operation failed".into();
+                self.shell.error = Some(e);
+                self.shell.status = "Mapset operation failed".into();
             }
             Ok(Completion::Preview(view)) => {
-                self.restore.preview = Some(view);
-                self.status = "Review the original snapshot".into();
+                self.doc_session.restore.preview = Some(view);
+                self.shell.status = "Review the original snapshot".into();
             }
             Ok(Completion::Restored(count, target, can_undo)) => {
-                self.pending_open = None;
-                self.revert_requested = false;
-                self.restore.fallback = can_undo.then_some(path);
-                self.restore.legacy = false;
+                self.shell.pending_open = None;
+                self.doc_session.revert_requested = false;
+                self.doc_session.restore.fallback = can_undo.then_some(path);
+                self.doc_session.restore.legacy = false;
                 if let Some(target) = target {
-                    self.restore.reopening = true;
+                    self.doc_session.restore.reopening = true;
                     self.start_open(OpenSource::Map(target), false);
-                    self.sweep_after_open = true;
-                    self.status = format!("Restored {count} mapset files. Reopening…");
+                    self.jobs.sweep_after_open = true;
+                    self.shell.status = format!("Restored {count} mapset files. Reopening…");
                 } else {
                     self.restore_failed_open("No difficulty survived the restore.".into());
                 }
@@ -134,12 +140,12 @@ impl Application {
         self.bump_view_revision();
     }
     pub(crate) fn restore_failed_open(&mut self, e: String) {
-        self.restore.reopening = false;
-        self.sweep_after_open = false;
+        self.doc_session.restore.reopening = false;
+        self.jobs.sweep_after_open = false;
         self.close_without_waiting(false);
-        self.document_generation += 1;
-        self.status = "Returned to Start after restoring the mapset.".into();
-        self.error = Some(if self.restore.fallback.is_some() { format!("{e} The backup is available through Undo revert.") } else { e });
+        self.doc_session.document_generation += 1;
+        self.shell.status = "Returned to Start after restoring the mapset.".into();
+        self.shell.error = Some(if self.doc_session.restore.fallback.is_some() { format!("{e} The backup is available through Undo revert.") } else { e });
     }
 }
 
@@ -166,7 +172,7 @@ mod tests {
         let mut app = Application::headless_with_projects(data);
         let wait = |app: &mut Application| {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-            while app.busy {
+            while app.jobs.busy {
                 app.poll();
                 assert!(std::time::Instant::now() < deadline);
                 std::thread::sleep(std::time::Duration::from_millis(5));
@@ -176,12 +182,12 @@ mod tests {
         wait(&mut app);
         app.begin_preview_revert().unwrap();
         wait(&mut app);
-        let generation = app.document_generation;
+        let generation = app.doc_session.document_generation;
         app.begin_revert_mapset(&[]).unwrap();
         wait(&mut app);
-        assert_ne!(generation, app.document_generation);
-        assert!(!app.status.contains("Reopening"));
-        assert!(app.document().is_none() && app.sweep.is_none() && app.can_undo_revert(), "{:?}", app.error);
+        assert_ne!(generation, app.doc_session.document_generation);
+        assert!(!app.shell.status.contains("Reopening"));
+        assert!(app.document().is_none() && app.jobs.sweep.is_none() && app.can_undo_revert(), "{:?}", app.shell.error);
         assert!(!path.exists());
         app.begin_undo_mapset_revert().unwrap();
         wait(&mut app);

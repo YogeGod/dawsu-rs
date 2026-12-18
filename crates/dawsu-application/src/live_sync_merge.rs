@@ -61,18 +61,18 @@ impl Application {
     /// Transient file locks or mid-write partial `.osu` files return `TransientError` so the
     /// watcher retries cleanly on the next 250 ms tick without alarming the user.
     pub(crate) fn spawn_live_sync_disk_parse(&mut self) {
-        if self.live_sync.parse_job.is_some() {
+        if self.plugins.live_sync.parse_job.is_some() {
             return;
         }
-        let Some(doc) = self.document.as_ref() else {
+        let Some(doc) = self.doc_session.document.as_ref() else {
             return;
         };
-        let generation = self.document_generation;
+        let generation = self.doc_session.document_generation;
         let path = doc.path.clone();
         let last_sha = doc.last_synced_sha256.clone();
         let pending = doc.pending.clone();
         let (tx, rx) = mpsc::channel();
-        self.live_sync.parse_job = Some(rx);
+        self.plugins.live_sync.parse_job = Some(rx);
         std::thread::spawn(move || {
             let outcome = parse_disk_osu_worker(generation, path, &last_sha, &pending);
             let _ = tx.send(outcome);
@@ -82,17 +82,17 @@ impl Application {
     /// Polls any in-flight Live Sync `.osu` parse job; holds the result queued while busy or
     /// during an open tool/drag stroke so edits are never disrupted mid-gesture.
     pub(crate) fn poll_live_sync_disk_merge(&mut self) {
-        if self.busy || self.is_stroke_open() || self.edit_disputed() {
+        if self.jobs.busy || self.is_stroke_open() || self.edit_disputed() {
             return;
         }
-        let outcome = match self.live_sync.parse_job.as_ref().map(mpsc::Receiver::try_recv) {
+        let outcome = match self.plugins.live_sync.parse_job.as_ref().map(mpsc::Receiver::try_recv) {
             Some(Ok(outcome)) => {
-                self.live_sync.parse_job = None;
+                self.plugins.live_sync.parse_job = None;
                 Some(outcome)
             }
             Some(Err(mpsc::TryRecvError::Disconnected)) => {
-                self.live_sync.parse_job = None;
-                self.osu_watch.invalidate_stamp();
+                self.plugins.live_sync.parse_job = None;
+                self.doc_session.osu_watch.invalidate_stamp();
                 None
             }
             _ => None,
@@ -100,7 +100,7 @@ impl Application {
         match outcome {
             Some(DiskParseOutcome::Unchanged) | None => {}
             Some(DiskParseOutcome::TransientError) => {
-                self.osu_watch.invalidate_stamp();
+                self.doc_session.osu_watch.invalidate_stamp();
             }
             Some(DiskParseOutcome::Parsed(parsed)) => {
                 self.apply_live_sync_disk_merge(*parsed);
@@ -114,17 +114,17 @@ impl Application {
     /// pressing Undo never restores stale `ObjectId(LineId)` values and Save compiles with zero
     /// `LineRefused` errors.
     pub(crate) fn apply_live_sync_disk_merge(&mut self, parsed: ParsedDiskOsu) {
-        if parsed.generation != self.document_generation || !self.document.as_ref().is_some_and(|d| d.path == parsed.path) {
+        if parsed.generation != self.doc_session.document_generation || !self.doc_session.document.as_ref().is_some_and(|d| d.path == parsed.path) {
             return;
         }
         let (plan, path, changed_beat_divisor) = {
-            let doc = self.document.as_mut().expect("verified open document");
+            let doc = self.doc_session.document.as_mut().expect("verified open document");
             let changed_beat_divisor = crate::live_sync_ops::changed_osu_file_beat_divisor(&doc.file, &parsed.file);
             let mut plan = compute_three_way_merge(&doc.sync_base, doc.composer.hitsounds(), &parsed.hits);
             let Some(retained) = doc.delivery.guard_bodies(doc.composer.hitsounds(), &parsed.hits) else {
-                self.external_osu_changed = true;
-                self.live_sync.auto_push_due = None;
-                self.status = "A changed slider no longer matches the disk map. Local edits kept. Review before reopening.".into();
+                self.doc_session.external_osu_changed = true;
+                self.plugins.live_sync.auto_push_due = None;
+                self.shell.status = "A changed slider no longer matches the disk map. Local edits kept. Review before reopening.".into();
                 self.bump_view_revision();
                 return;
             };
@@ -185,27 +185,28 @@ impl Application {
         };
 
         self.drop_autosave();
-        self.checkpoint = self.document.as_ref().filter(|d| !crate::practice::is_practice_mapset_path(&d.path)).map(crate::recovery::Checkpoint::new);
-        self.document_generation += 1;
-        self.export.clear();
-        self.osu_watch.reset_for(&path);
-        self.external_osu_changed = false;
-        self.live_sync.last_observed_edit_version = self.document.as_ref().map(|d| d.composer.history.version());
-        if let Some((_, since)) = self.live_sync.auto_push_due {
-            self.live_sync.auto_push_due = self.live_sync.last_observed_edit_version.map(|v| (v, since));
+        self.recovery.checkpoint =
+            self.doc_session.document.as_ref().filter(|d| !crate::practice::is_practice_mapset_path(&d.path)).map(crate::recovery::Checkpoint::new);
+        self.doc_session.document_generation += 1;
+        self.save_export.export.clear();
+        self.doc_session.osu_watch.reset_for(&path);
+        self.doc_session.external_osu_changed = false;
+        self.plugins.live_sync.last_observed_edit_version = self.doc_session.document.as_ref().map(|d| d.composer.history.version());
+        if let Some((_, since)) = self.plugins.live_sync.auto_push_due {
+            self.plugins.live_sync.auto_push_due = self.plugins.live_sync.last_observed_edit_version.map(|v| (v, since));
         }
-        self.live_sync.pending_beat_divisor = None;
-        self.live_sync.beat_divisor_push_due = None;
-        self.live_sync.pending_live_hitsound_deltas.clear();
-        self.live_sync.pending_live_selection = None;
+        self.plugins.live_sync.pending_beat_divisor = None;
+        self.plugins.live_sync.beat_divisor_push_due = None;
+        self.plugins.live_sync.pending_live_hitsound_deltas.clear();
+        self.plugins.live_sync.pending_live_selection = None;
         if let Some(div) = changed_beat_divisor {
             self.apply_live_beat_divisor(div);
         }
-        self.live_sync.pending_conflicts = plan.conflicts;
-        self.live_sync.last_orphaned_count = plan.orphaned_count;
-        self.live_sync.bump_coarse_revision();
+        self.plugins.live_sync.pending_conflicts = plan.conflicts;
+        self.plugins.live_sync.last_orphaned_count = plan.orphaned_count;
+        self.plugins.live_sync.bump_coarse_revision();
 
-        self.status = if self.edit_disputed() {
+        self.shell.status = if self.edit_disputed() {
             format!("Resolve {} conflict(s) before saving.", self.dispute_count())
         } else if plan.orphaned_count > 0 {
             format!("Synced from osu! ({} local hit moment(s) preserved as orphaned hits).", plan.orphaned_count)
@@ -221,74 +222,75 @@ impl Application {
         let now = dawsu_audio::monotonic_now_ns();
         self.is_playing()
             || !self.confirmed_stable_pause(now)
-            || self.external_osu_changed
+            || self.doc_session.external_osu_changed
             || self.edit_disputed()
-            || self.live_sync.clock_lock.leader_playing(now)
-            || self.live_sync.clock_lock.is_suppressed(now)
-            || self.live_sync.outbound_job.is_some()
-            || self.live_sync.pending_outbound_uri.is_some()
-            || self.live_sync.pending_play_toggle.is_some()
-            || self.live_sync.last_outbound_uri_at.is_some_and(|sent| sent.elapsed() < AUTO_PUSH_DEBOUNCE)
+            || self.plugins.live_sync.clock_lock.leader_playing(now)
+            || self.plugins.live_sync.clock_lock.is_suppressed(now)
+            || self.plugins.live_sync.outbound_job.is_some()
+            || self.plugins.live_sync.pending_outbound_uri.is_some()
+            || self.plugins.live_sync.pending_play_toggle.is_some()
+            || self.plugins.live_sync.last_outbound_uri_at.is_some_and(|sent| sent.elapsed() < AUTO_PUSH_DEBOUNCE)
     }
 
     // Keep transport commands out of the initial Ctrl+L transition.
     pub(crate) fn reload_settling(&self, now: i64) -> bool {
-        self.live_sync.reload_suppress_until_ns.is_some_and(|end| now < end.saturating_sub(RELOAD_ECHO_NS - RELOAD_SETTLE_NS))
+        self.plugins.live_sync.reload_suppress_until_ns.is_some_and(|end| now < end.saturating_sub(RELOAD_ECHO_NS - RELOAD_SETTLE_NS))
     }
 
     /// Save settled edits with backup while both editors are paused. Stable may have unsaved edits.
     pub(crate) fn poll_live_sync_auto_push(&mut self) {
         self.poll_saved_reload();
-        let can_auto_push = self.preferences.live_sync_enabled
-            && self.live_sync.status == LiveSyncStatus::Synced
-            && self.preferences.live_sync_direction == SyncDirection::Bidirectional
-            && self.preferences.live_sync_auto_push_edits;
+        let can_auto_push = self.shell.preferences.live_sync_enabled
+            && self.plugins.live_sync.status == LiveSyncStatus::Synced
+            && self.shell.preferences.live_sync_direction == SyncDirection::Bidirectional
+            && self.shell.preferences.live_sync_auto_push_edits;
 
-        let Some(doc) = self.document.as_ref() else {
-            self.live_sync.last_observed_edit_version = None;
-            self.live_sync.auto_push_due = None;
-            self.live_sync.beat_divisor_push_due = None;
+        let Some(doc) = self.doc_session.document.as_ref() else {
+            self.plugins.live_sync.last_observed_edit_version = None;
+            self.plugins.live_sync.auto_push_due = None;
+            self.plugins.live_sync.beat_divisor_push_due = None;
             return;
         };
         let version = doc.composer.history.version();
         let dirty = doc.composer.history.is_dirty();
         let is_practice = crate::practice::is_practice_mapset_path(&doc.path);
 
-        if self.live_sync.last_observed_edit_version != Some(version) {
-            self.live_sync.last_observed_edit_version = Some(version);
+        if self.plugins.live_sync.last_observed_edit_version != Some(version) {
+            self.plugins.live_sync.last_observed_edit_version = Some(version);
             if can_auto_push && dirty && !is_practice {
-                self.live_sync.auto_push_due = Some((version, Instant::now()));
+                self.plugins.live_sync.auto_push_due = Some((version, Instant::now()));
             } else {
-                self.live_sync.auto_push_due = None;
+                self.plugins.live_sync.auto_push_due = None;
             }
         }
 
         if !can_auto_push || is_practice {
-            self.live_sync.auto_push_due = None;
-            self.live_sync.beat_divisor_push_due = None;
+            self.plugins.live_sync.auto_push_due = None;
+            self.plugins.live_sync.beat_divisor_push_due = None;
             return;
         }
-        let has_pending_divisor = self.live_sync.beat_divisor_push_due.is_some() && self.live_sync.pending_beat_divisor.is_some();
+        let has_pending_divisor = self.plugins.live_sync.beat_divisor_push_due.is_some() && self.plugins.live_sync.pending_beat_divisor.is_some();
         if !dirty && !has_pending_divisor {
-            self.live_sync.auto_push_due = None;
+            self.plugins.live_sync.auto_push_due = None;
             return;
         }
-        if self.busy || self.is_stroke_open() || self.transport_busy_for_reload() || self.live_sync.parse_job.is_some() {
+        if self.jobs.busy || self.is_stroke_open() || self.transport_busy_for_reload() || self.plugins.live_sync.parse_job.is_some() {
             return;
         }
         let hits_due = dirty
-            && self.live_sync.auto_push_due.is_some_and(|(due_version, since)| {
-                due_version == version && self.live_sync.auto_push_last_failed_version != Some(version) && since.elapsed() >= AUTO_PUSH_DEBOUNCE
+            && self.plugins.live_sync.auto_push_due.is_some_and(|(due_version, since)| {
+                due_version == version && self.plugins.live_sync.auto_push_last_failed_version != Some(version) && since.elapsed() >= AUTO_PUSH_DEBOUNCE
             });
         let divisor_due = self
+            .plugins
             .live_sync
             .beat_divisor_push_due
-            .is_some_and(|(div, since)| self.live_sync.pending_beat_divisor == Some(div) && since.elapsed() >= AUTO_PUSH_DEBOUNCE);
+            .is_some_and(|(div, since)| self.plugins.live_sync.pending_beat_divisor == Some(div) && since.elapsed() >= AUTO_PUSH_DEBOUNCE);
         if !hits_due && !divisor_due {
             return;
         }
-        self.live_sync.auto_push_due = None;
-        self.live_sync.beat_divisor_push_due = None;
+        self.plugins.live_sync.auto_push_due = None;
+        self.plugins.live_sync.beat_divisor_push_due = None;
         self.save();
     }
 
@@ -296,54 +298,54 @@ impl Application {
     /// Disk success may queue a request. Only stable can confirm delivery.
     pub(crate) fn on_live_sync_save_finished(&mut self, saved_path: &Path, ok: bool, version: u64) {
         if !ok {
-            self.live_sync.auto_push_last_failed_version = Some(version);
-            self.live_sync.auto_push_due = None;
-            self.live_sync.beat_divisor_push_due = None;
+            self.plugins.live_sync.auto_push_last_failed_version = Some(version);
+            self.plugins.live_sync.auto_push_due = None;
+            self.plugins.live_sync.beat_divisor_push_due = None;
             return;
         }
-        self.live_sync.auto_push_last_failed_version = None;
-        if let Some(doc) = self.document.as_ref() {
-            self.live_sync.last_observed_edit_version = Some(doc.composer.history.version());
+        self.plugins.live_sync.auto_push_last_failed_version = None;
+        if let Some(doc) = self.doc_session.document.as_ref() {
+            self.plugins.live_sync.last_observed_edit_version = Some(doc.composer.history.version());
         }
-        self.live_sync.auto_push_due = None;
-        self.live_sync.beat_divisor_push_due = None;
+        self.plugins.live_sync.auto_push_due = None;
+        self.plugins.live_sync.beat_divisor_push_due = None;
 
-        if self.document.as_ref().is_some_and(|doc| doc.path == saved_path && doc.delivery.unconfirmed) {
+        if self.doc_session.document.as_ref().is_some_and(|doc| doc.path == saved_path && doc.delivery.unconfirmed) {
             self.arm_saved_reload();
-            self.live_sync.bump_coarse_revision();
+            self.plugins.live_sync.bump_coarse_revision();
             self.bump_view_revision();
         }
     }
 
     pub(crate) fn is_isolated_live_sync_root(&self) -> bool {
-        is_isolated_data_root(&self.data_root)
+        is_isolated_data_root(&self.shell.data_root)
     }
 
     pub(crate) fn poll_live_sync_outbound(&mut self) {
-        let was_reload = self.live_sync.outbound_job_is_reload;
-        let result = match self.live_sync.outbound_job.as_ref().map(mpsc::Receiver::try_recv) {
+        let was_reload = self.plugins.live_sync.outbound_job_is_reload;
+        let result = match self.plugins.live_sync.outbound_job.as_ref().map(mpsc::Receiver::try_recv) {
             Some(Ok(res)) => {
-                self.live_sync.outbound_job = None;
-                self.live_sync.outbound_job_is_reload = false;
+                self.plugins.live_sync.outbound_job = None;
+                self.plugins.live_sync.outbound_job_is_reload = false;
                 Some(res)
             }
             Some(Err(mpsc::TryRecvError::Disconnected)) => {
-                self.live_sync.outbound_job = None;
-                self.live_sync.clock_lock.clear_play_expectation();
-                if self.live_sync.seek_landing.take().is_some() && self.live_sync.pending_play_toggle == Some(true) {
-                    self.live_sync.pending_play_toggle = None;
+                self.plugins.live_sync.outbound_job = None;
+                self.plugins.live_sync.clock_lock.clear_play_expectation();
+                if self.plugins.live_sync.seek_landing.take().is_some() && self.plugins.live_sync.pending_play_toggle == Some(true) {
+                    self.plugins.live_sync.pending_play_toggle = None;
                 }
-                self.live_sync.outbound_job_is_reload = false;
+                self.plugins.live_sync.outbound_job_is_reload = false;
                 None
             }
             _ => None,
         };
-        if was_reload && self.live_sync.outbound_job.is_none() {
+        if was_reload && self.plugins.live_sync.outbound_job.is_none() {
             self.finish_saved_reload(matches!(result, Some(Ok(()))));
         }
         if let Some(res) = result {
             #[cfg(feature = "sync-diagnostics")]
-            self.live_sync.trace.outbound_result(was_reload, res.is_ok());
+            self.plugins.live_sync.trace.outbound_result(was_reload, res.is_ok());
             #[cfg(feature = "sync-diagnostics")]
             if let Err(message) = &res {
                 // Never include window titles, paths or raw OS errors.
@@ -358,28 +360,28 @@ impl Application {
                 } else {
                     "other"
                 };
-                self.live_sync.trace.record(format!("outbound_failure reload={was_reload} reason={reason}"));
+                self.plugins.live_sync.trace.record(format!("outbound_failure reload={was_reload} reason={reason}"));
             }
             if was_reload && res.is_ok() {
                 let now_ns = dawsu_audio::monotonic_now_ns();
-                self.live_sync.reload_suppress_until_ns = Some(now_ns.saturating_add(RELOAD_ECHO_NS));
+                self.plugins.live_sync.reload_suppress_until_ns = Some(now_ns.saturating_add(RELOAD_ECHO_NS));
                 // Keep the reader running. The user can decline the prompt.
             }
             match res {
                 Ok(()) => {
-                    if self.live_sync.last_error.take().is_some() {
-                        self.live_sync.bump_coarse_revision();
+                    if self.plugins.live_sync.last_error.take().is_some() {
+                        self.plugins.live_sync.bump_coarse_revision();
                         self.bump_view_revision();
                     }
                 }
                 Err(err) => {
-                    self.live_sync.clock_lock.clear_play_expectation();
-                    if self.live_sync.seek_landing.take().is_some() && self.live_sync.pending_play_toggle == Some(true) {
-                        self.live_sync.pending_play_toggle = None;
+                    self.plugins.live_sync.clock_lock.clear_play_expectation();
+                    if self.plugins.live_sync.seek_landing.take().is_some() && self.plugins.live_sync.pending_play_toggle == Some(true) {
+                        self.plugins.live_sync.pending_play_toggle = None;
                     }
-                    self.status = err.clone();
-                    self.live_sync.last_error = Some(err);
-                    self.live_sync.bump_coarse_revision();
+                    self.shell.status = err.clone();
+                    self.plugins.live_sync.last_error = Some(err);
+                    self.plugins.live_sync.bump_coarse_revision();
                     self.bump_view_revision();
                 }
             }
@@ -387,17 +389,17 @@ impl Application {
     }
 
     pub(crate) fn maybe_auto_switch_live_sync_diff(&mut self) {
-        if !self.preferences.live_sync_auto_switch_diff || self.is_dirty() || self.is_busy() {
+        if !self.shell.preferences.live_sync_auto_switch_diff || self.is_dirty() || self.is_busy() {
             return;
         }
-        let LiveSyncStatus::MapMismatch { active_osu_path, .. } = &self.live_sync.status else {
+        let LiveSyncStatus::MapMismatch { active_osu_path, .. } = &self.plugins.live_sync.status else {
             return;
         };
-        if active_osu_path.as_os_str().is_empty() || self.live_sync.last_auto_switch_path.as_ref() == Some(active_osu_path) {
+        if active_osu_path.as_os_str().is_empty() || self.plugins.live_sync.last_auto_switch_path.as_ref() == Some(active_osu_path) {
             return;
         }
         let target = active_osu_path.clone();
-        self.live_sync.last_auto_switch_path = Some(target.clone());
+        self.plugins.live_sync.last_auto_switch_path = Some(target.clone());
         self.request_open(target);
     }
 }
@@ -571,14 +573,14 @@ SliderTickRate: 1
     fn review_conflict(during_review: bool) {
         let scratch = Scratch::new("review-conflict");
         let mut app = pending_fixture(&scratch);
-        app.preferences.live_sync_auto_push_edits = false;
+        app.shell.preferences.live_sync_auto_push_edits = false;
         let target = scratch.path("song.dawsuks");
-        app.keysound_history.project_path = Some(target.clone());
+        app.keysound.keysound_history.project_path = Some(target.clone());
         crate::keysound_session::handle(&mut app, &serde_json::json!({"kind":"add_track","name":"Piano"})).unwrap();
         if during_review {
             app.review_save();
             wait_idle(&mut app);
-            assert!(app.save_review_pending(), "{:?}", app.error);
+            assert!(app.save_review_pending(), "{:?}", app.shell.error);
         }
         app.apply_live_osu_hitsound_deltas(&[dawsu_live_sync::LiveObjectHitsoundDelta {
             start_time_ms: 1000,
@@ -631,7 +633,7 @@ SliderTickRate: 1
         std::fs::write(&map, &text).unwrap();
         let doc = app.document().unwrap();
         let super::DiskParseOutcome::Parsed(parsed) =
-            super::parse_disk_osu_worker(app.document_generation, doc.path.clone(), &doc.last_synced_sha256, &doc.pending)
+            super::parse_disk_osu_worker(app.doc_session.document_generation, doc.path.clone(), &doc.last_synced_sha256, &doc.pending)
         else {
             panic!("expected timing update")
         };
@@ -653,12 +655,12 @@ SliderTickRate: 1
         app.request_open(map.clone());
         wait_idle(&mut app);
         app.set_slider_tick_override(0, 2500., Some((SampleSet::Soft, 3))).unwrap();
-        let doc = app.document.as_mut().unwrap();
+        let doc = app.doc_session.document.as_mut().unwrap();
         doc.owned_hs_circles.insert(doc.compile_base.hit_objects()[0].line());
         doc.pending.add("pending.wav", b"sample").unwrap();
         std::fs::write(&map, text.replace("[HitObjects]", "\n[HitObjects]")).unwrap();
         let super::DiskParseOutcome::Parsed(parsed) =
-            super::parse_disk_osu_worker(app.document_generation, doc.path.clone(), &doc.last_synced_sha256, &doc.pending)
+            super::parse_disk_osu_worker(app.doc_session.document_generation, doc.path.clone(), &doc.last_synced_sha256, &doc.pending)
         else {
             panic!()
         };
@@ -750,7 +752,7 @@ SliderTickRate: 1
 
     fn wait_idle(app: &mut Application) {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "timed out waiting for app job");
             std::thread::sleep(Duration::from_millis(2));
@@ -773,9 +775,9 @@ SliderTickRate: 1
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.request_open(map.clone());
         wait_idle(&mut app);
-        app.document.as_mut().unwrap().composer.add(1000.0, hit(Hitsound::Clap), 100, 1.0);
+        app.doc_session.document.as_mut().unwrap().composer.add(1000.0, hit(Hitsound::Clap), 100, 1.0);
         app.autosave_recovery_now();
-        assert!(app.autosave_id.is_some());
+        assert!(app.recovery.autosave_id.is_some());
         std::fs::write(&map, external).unwrap();
         let doc = app.document().unwrap();
         let super::DiskParseOutcome::Parsed(parsed) =
@@ -784,13 +786,13 @@ SliderTickRate: 1
             panic!("expected the new disk map");
         };
         app.apply_live_sync_disk_merge(*parsed);
-        assert!(app.autosave_id.is_none(), "the old disk revision must not be offered for recovery");
+        assert!(app.recovery.autosave_id.is_none(), "the old disk revision must not be offered for recovery");
         app
     }
 
     fn assert_merge_recovers(app: &mut Application, scratch: &Scratch) -> Application {
         app.autosave_recovery_now();
-        let id = app.autosave_id.clone().expect("merged edits must be autosaved");
+        let id = app.recovery.autosave_id.clone().expect("merged edits must be autosaved");
         let mut reopened = Application::headless_with_projects(scratch.path("data"));
         reopened.restore_recovery(&id).unwrap();
         wait_idle(&mut reopened);
@@ -805,7 +807,7 @@ SliderTickRate: 1
     fn disk_merge_recovers_orphan_and_sound_set_placement_after_deletion() {
         let scratch = Scratch::new("live-sync-restore-orphan");
         let mut app = merge_fixture(&scratch, &EXTERNAL_UPDATED_MAP.replace("256,192,1000,1,0,0:0:0:0:\n", ""));
-        app.document.as_mut().unwrap().composer.apply("Place set", |hits| {
+        app.doc_session.document.as_mut().unwrap().composer.apply("Place set", |hits| {
             assert_eq!(hits.moment(MomentId(0)).place(), dawsu_hitsounding::Place::NoObject);
             hits.place_sound_set(MomentId(0), "set", "digest", 100, &[("member".into(), hit(Hitsound::Clap), 100)]).unwrap();
         });
@@ -830,7 +832,7 @@ SliderTickRate: 1
         app.save();
         wait_idle(&mut app);
         assert!(app.error().is_none() && !app.has_dirty_beatmap(), "{:?}", app.error());
-        app.document.as_mut().unwrap().composer.add(500.0, hit(Hitsound::Finish), 100, 1.0);
+        app.doc_session.document.as_mut().unwrap().composer.add(500.0, hit(Hitsound::Finish), 100, 1.0);
         let reopened = assert_merge_recovers(&mut app, &scratch);
         assert!(reopened.document().unwrap().composer.hitsounds().moment(MomentId(0)).has_hit(&hit(Hitsound::Finish)));
     }
@@ -849,7 +851,7 @@ SliderTickRate: 1
         // Make a local unsaved hitsound edit at moment A (1000 ms -> Clap).
         let clap = hit(Hitsound::Clap);
         let whistle = hit(Hitsound::Whistle);
-        app.document.as_mut().unwrap().composer.add(1000.0, clap.clone(), 100, 1.0);
+        app.doc_session.document.as_mut().unwrap().composer.add(1000.0, clap.clone(), 100, 1.0);
         assert!(app.has_dirty_beatmap());
 
         // Externally write a new circle at 500 ms (shifting LineIds!) + add Whistle at moment B (2000 ms).
@@ -915,23 +917,23 @@ SliderTickRate: 1
         assert!(user_song_gain > 0.0);
 
         // Engage Live Sync state (without spawning background sockets) and mark synced + playing.
-        app.preferences.live_sync_enabled = true;
-        app.live_sync.set_test_synced(true);
+        app.shell.preferences.live_sync_enabled = true;
+        app.plugins.live_sync.set_test_synced(true);
         app.set_simulated_playing_for_tests(Some(true));
 
         // 1. SongInOsu (default): song bus muted non-destructively, hitsounds full, user pref untouched.
-        app.preferences.live_sync_audio_routing = SyncAudioRouting::SongInOsu;
+        app.shell.preferences.live_sync_audio_routing = SyncAudioRouting::SongInOsu;
         assert_eq!(app.playback_song_gain(), 0.0);
         assert!((app.playback_hitsound_gain() - app.preferences().hitsound_gain).abs() < 1e-6);
         assert_eq!(app.preferences().song_gain, user_song_gain);
 
         // 2. AllInDawsu: song bus plays at full user gain.
-        app.preferences.live_sync_audio_routing = SyncAudioRouting::AllInDawsu;
+        app.shell.preferences.live_sync_audio_routing = SyncAudioRouting::AllInDawsu;
         assert!((app.playback_song_gain() - user_song_gain).abs() < 1e-6);
         assert!((app.playback_hitsound_gain() - app.preferences().hitsound_gain).abs() < 1e-6);
 
         // 3. VisualOnly: both buses muted and start_for_live_sync stays silent while moving playhead.
-        app.preferences.live_sync_audio_routing = SyncAudioRouting::VisualOnly;
+        app.shell.preferences.live_sync_audio_routing = SyncAudioRouting::VisualOnly;
         assert_eq!(app.playback_song_gain(), 0.0);
         assert_eq!(app.playback_hitsound_gain(), 0.0);
         app.start_for_live_sync(1500.0, 1.0);
@@ -939,8 +941,8 @@ SliderTickRate: 1
         assert!((app.position_ms() - 1500.0).abs() < 1e-3);
 
         // 4. pause_for_live_sync bypasses preferences.return_on_stop = true.
-        app.preferences.live_sync_audio_routing = SyncAudioRouting::SongInOsu;
-        app.preferences.return_on_stop = true;
+        app.shell.preferences.live_sync_audio_routing = SyncAudioRouting::SongInOsu;
+        app.shell.preferences.return_on_stop = true;
         app.start_for_live_sync(1000.0, 1.0);
         assert!(app.is_playing());
         app.pause_for_live_sync(1750.0);
@@ -949,10 +951,10 @@ SliderTickRate: 1
 
         // 5. Large positive offset (> HARD_SEEK_MS = 40 ms) applied once, never doubled into a HardSeek thrash loop.
         app.set_live_sync_offset_ms(60.0);
-        let offset_ms = f64::from(app.preferences.live_sync_offset_ms);
-        app.live_sync.clock_lock.reset();
+        let offset_ms = f64::from(app.shell.preferences.live_sync_offset_ms);
+        app.plugins.live_sync.clock_lock.reset();
         for k in 0..4i64 {
-            let step = app.live_sync.clock_lock.ingest_sample(k * 20_000_000, 3_000.0 + (k as f64) * 20.0);
+            let step = app.plugins.live_sync.clock_lock.ingest_sample(k * 20_000_000, 3_000.0 + (k as f64) * 20.0);
             for action in step.actions {
                 app.apply_live_sync_action(action, offset_ms);
             }
@@ -960,10 +962,10 @@ SliderTickRate: 1
         // StartPlayback landed at 3040 + 60 = 3100 ms; after the 80 ms seek cooldown (t = 140 ms,
         // leader = 3140, target = 3200), evaluating drift against audible = 3000 ms triggers ONE HardSeek
         // to 3200 ms (NOT 3260 ms!).
-        let action = app.live_sync.clock_lock.evaluate_drift(140_000_000, 3_000.0, offset_ms, true);
+        let action = app.plugins.live_sync.clock_lock.evaluate_drift(140_000_000, 3_000.0, offset_ms, true);
         app.apply_live_sync_action(action, 0.0);
         assert!((app.position_ms() - 3_200.0).abs() < 1.0, "offset must be applied once (expected ~3200 ms, got {})", app.position_ms());
-        let follow = app.live_sync.clock_lock.evaluate_drift(140_000_000, app.position_ms(), offset_ms, true);
+        let follow = app.plugins.live_sync.clock_lock.evaluate_drift(140_000_000, app.position_ms(), offset_ms, true);
         assert_eq!(follow, dawsu_live_sync::SyncAction::SetRateRatio(1.0), "next frame at settled position must sit in deadband, never re-seek");
     }
 
@@ -973,11 +975,11 @@ SliderTickRate: 1
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.request_open(map);
         wait_idle(&mut app);
-        app.preferences.live_sync_enabled = true;
-        app.preferences.live_sync_direction = dawsu_live_sync::SyncDirection::Bidirectional;
-        app.preferences.live_sync_auto_push_edits = true;
-        app.live_sync.set_test_synced(false);
-        app.document.as_mut().unwrap().composer.add(1000., hit(Hitsound::Clap), 100, 1.);
+        app.shell.preferences.live_sync_enabled = true;
+        app.shell.preferences.live_sync_direction = dawsu_live_sync::SyncDirection::Bidirectional;
+        app.shell.preferences.live_sync_auto_push_edits = true;
+        app.plugins.live_sync.set_test_synced(false);
+        app.doc_session.document.as_mut().unwrap().composer.add(1000., hit(Hitsound::Clap), 100, 1.);
         app.poll_live_sync_auto_push();
         app
     }
@@ -999,7 +1001,7 @@ SliderTickRate: 1
         };
         app.apply_live_osu_hitsound_deltas(&[change(8)]);
         assert!(app.apply_live_osu_hitsound_deltas(&[change(0)]));
-        assert!(app.live_sync.pending_conflicts.is_empty());
+        assert!(app.plugins.live_sync.pending_conflicts.is_empty());
     }
 
     #[test]
@@ -1037,10 +1039,10 @@ SliderTickRate: 1
             edge_sounds: vec![],
         };
         assert!(app.apply_live_osu_hitsound_deltas(&[change(2000)]));
-        assert!(app.live_sync.auto_push_due.is_some());
+        assert!(app.plugins.live_sync.auto_push_due.is_some());
         app.apply_live_osu_hitsound_deltas(&[change(1000)]);
         assert!(app.document().unwrap().composer.hitsounds().moment(MomentId(0)).has_hit(&hit(Hitsound::Clap)));
-        assert_eq!(app.live_sync.pending_conflicts.len(), 1);
+        assert_eq!(app.plugins.live_sync.pending_conflicts.len(), 1);
         app.save();
         assert!(!app.is_busy());
     }
@@ -1055,41 +1057,41 @@ SliderTickRate: 1
         app.request_open(map.clone());
         wait_idle(&mut app);
 
-        app.preferences.live_sync_enabled = true;
-        app.preferences.live_sync_direction = dawsu_live_sync::SyncDirection::Bidirectional;
-        app.preferences.live_sync_auto_push_edits = true;
+        app.shell.preferences.live_sync_enabled = true;
+        app.shell.preferences.live_sync_direction = dawsu_live_sync::SyncDirection::Bidirectional;
+        app.shell.preferences.live_sync_auto_push_edits = true;
         app.set_live_sync_synced_for_tests(true, false);
         app.poll_live_sync_auto_push();
 
         let clap = hit(Hitsound::Clap);
-        app.document.as_mut().unwrap().composer.add(1000.0, clap.clone(), 100, 1.0);
+        app.doc_session.document.as_mut().unwrap().composer.add(1000.0, clap.clone(), 100, 1.0);
         assert!(app.is_dirty());
 
         // First poll arms debounce timer without saving immediately.
         app.poll_live_sync_auto_push();
-        assert!(app.live_sync.auto_push_due.is_some());
+        assert!(app.plugins.live_sync.auto_push_due.is_some());
         assert!(!app.is_busy(), "auto-push must wait for the 350 ms debounce");
 
         // Fast-forward debounce timer and verify save runs and writes Clap onto disk.
         let version = app.document().unwrap().composer.history.version();
-        app.live_sync.auto_push_due = Some((version, Instant::now() - Duration::from_secs(2)));
+        app.plugins.live_sync.auto_push_due = Some((version, Instant::now() - Duration::from_secs(2)));
         app.notify_outbound_seek(1100.);
         app.poll_live_sync_auto_push();
         assert!(!app.is_busy(), "a seek still landing must not race a reload");
-        assert!(app.live_sync.auto_push_due.is_some());
-        app.live_sync.seek_landing = None;
-        app.live_sync.clock_lock.reset();
-        app.live_sync.last_outbound_uri_at = None;
+        assert!(app.plugins.live_sync.auto_push_due.is_some());
+        app.plugins.live_sync.seek_landing = None;
+        app.plugins.live_sync.clock_lock.reset();
+        app.plugins.live_sync.last_outbound_uri_at = None;
         app.poll_live_sync_auto_push();
         assert!(!app.is_busy(), "silence cannot confirm pause");
         let now = dawsu_audio::monotonic_now_ns();
-        app.live_sync.clock_lock.ingest_sample(now - 200_000_000, 1100.);
-        app.live_sync.clock_lock.ingest_sample(now - 10_000_000, 1100.);
+        app.plugins.live_sync.clock_lock.ingest_sample(now - 200_000_000, 1100.);
+        app.plugins.live_sync.clock_lock.ingest_sample(now - 10_000_000, 1100.);
         app.poll_live_sync_auto_push();
         assert!(app.is_busy(), "auto-push should trigger background save once debounce elapses");
         wait_idle(&mut app);
         assert!(!app.is_dirty(), "document should be clean after auto-push save");
-        assert!(app.live_sync.outbound_job.is_none());
+        assert!(app.plugins.live_sync.outbound_job.is_none());
         assert!(app.live_sync_view().delivery_status.unwrap().contains("Reload"));
         let saved = app.document().unwrap().path.clone();
         assert!(!app.live_reload_on_return());
@@ -1100,16 +1102,16 @@ SliderTickRate: 1
         app.set_live_reload_on_return(false);
         assert!(!app.live_confirm_reload());
         app.set_live_reload_on_return(true);
-        app.live_sync.latest_snapshot = Some(super::TosuSnapshot { client: super::TosuClientKind::Stable, in_editor: true, ..Default::default() });
+        app.plugins.live_sync.latest_snapshot = Some(super::TosuSnapshot { client: super::TosuClientKind::Stable, in_editor: true, ..Default::default() });
         app.on_live_sync_save_finished(&saved, true, version);
         assert!(!app.delivery_status().unwrap().contains("Switch"), "title alone cannot arm reload");
-        app.live_sync.latest_snapshot.as_mut().unwrap().resolved_path = Some(map.clone());
+        app.plugins.live_sync.latest_snapshot.as_mut().unwrap().resolved_path = Some(map.clone());
         app.on_live_sync_save_finished(&saved, true, version);
         assert!(app.delivery_status().unwrap().contains("Switch"));
-        app.live_sync.latest_snapshot.as_mut().unwrap().resolved_path = Some(scratch.path("other.osu"));
+        app.plugins.live_sync.latest_snapshot.as_mut().unwrap().resolved_path = Some(scratch.path("other.osu"));
         app.poll_live_sync_auto_push();
         assert!(!app.delivery_status().unwrap().contains("Switch"));
-        app.live_sync.latest_snapshot.as_mut().unwrap().resolved_path = Some(map.clone());
+        app.plugins.live_sync.latest_snapshot.as_mut().unwrap().resolved_path = Some(map.clone());
         app.on_live_sync_save_finished(&saved, true, version);
         assert!(app.delivery_status().unwrap().contains("Switch"));
         app.set_live_sync_auto_push_edits(false);

@@ -46,11 +46,11 @@ impl Application {
     /// Chooses Write the copy (`write`) or Leave it out for one default copy of the current
     /// preview, by file name, or for all of them (`None`). Export writes only the chosen ones.
     pub fn choose_default_copy(&mut self, file_name: Option<&str>, write: bool) {
-        let Some(preview) = self.export.preview.as_mut() else { return };
+        let Some(preview) = self.save_export.export.preview.as_mut() else { return };
         let names: Vec<String> =
             preview.default_copies.iter().map(|copy| copy.file_name.clone()).filter(|name| file_name.is_none_or(|chosen| chosen == name)).collect();
         for name in names {
-            for set in [&mut preview.write_copies, &mut self.export.copies.write] {
+            for set in [&mut preview.write_copies, &mut self.save_export.export.copies.write] {
                 if write {
                     set.insert(name.clone())
                 } else {
@@ -64,7 +64,7 @@ impl Application {
     /// The default copies the last Export write wrote, by file name: empty when all were left
     /// out, `None` when its preview had none (or before the first write).
     pub fn export_default_copies_written(&self) -> Option<&[String]> {
-        self.export.copies.written.as_deref()
+        self.save_export.export.copies.written.as_deref()
     }
 }
 
@@ -379,7 +379,7 @@ mod tests {
     fn mapset_at(name: &str, extra: SampleIdentity, volume: i32) -> (Scratch, Application, PathBuf) {
         let (scratch, mut app, target) = mapset_with(name, "256,192,1000,1,0,1:0:3:100:", &["normal-hitnormal3.wav"], std::slice::from_ref(&extra));
         if volume != 100 {
-            let composer = &mut app.document.as_mut().unwrap().composer;
+            let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
             composer.apply("Hit volume", |hits| hits.set_hit_volume(dawsu_hitsounding::MomentId(0), &extra, volume));
         }
         (scratch, app, target)
@@ -400,12 +400,12 @@ mod tests {
         let target = scratch.path("target.osu").canonicalize().unwrap();
         let mut app = Application::headless();
         let data = source.parent().unwrap().join("data");
-        app.data_root = data.clone();
-        app.project_root = Some(data.join("projects"));
+        app.shell.data_root = data.clone();
+        app.doc_session.project_root = Some(data.join("projects"));
         app.request_open(source);
         wait_main(&mut app);
-        assert!(app.error.is_none(), "{:?}", app.error);
-        let composer = &mut app.document.as_mut().unwrap().composer;
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
         for extra in extras {
             composer.add(1000.0, extra.clone(), 100, 1.0);
         }
@@ -414,7 +414,7 @@ mod tests {
 
     fn wait_main(app: &mut Application) {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.busy {
+        while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "main job did not finish");
             std::thread::sleep(Duration::from_millis(5));
@@ -514,7 +514,7 @@ mod tests {
         )
         .unwrap();
         let target = target.canonicalize().unwrap();
-        let composer = &mut app.document.as_mut().unwrap().composer;
+        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
         for time in [2000.0, 1000.0] {
             composer.add(time, standard(SampleSet::Soft, Hitsound::Clap, 1), 100, 1.0);
         }
@@ -534,7 +534,7 @@ mod tests {
         // Soft clap at the hit's 100 plus drum clap at 60: a new sound, written without asking.
         let (_scratch, mut app, target) = mapset_with("default-copy-mixed-volume", "256,192,1000,1,0,1:0:3:100:", &["normal-hitnormal3.wav"], &[]);
         let (soft, drum) = (standard(SampleSet::Soft, Hitsound::Clap, 1), standard(SampleSet::Drum, Hitsound::Clap, 1));
-        let composer = &mut app.document.as_mut().unwrap().composer;
+        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
         composer.add(1000.0, soft, 100, 1.0);
         composer.add(1000.0, drum.clone(), 100, 1.0);
         composer.apply("Hit volume", |hits| hits.set_hit_volume(dawsu_hitsounding::MomentId(0), &drum, 60));
@@ -759,7 +759,7 @@ mod tests {
     /// A source whose one hit (`hit`, at `time`) plays only `sound` (its hitnormal taken off).
     fn only_at(name: &str, hit: &str, time: f64, sound: SampleIdentity) -> (Scratch, Application, PathBuf) {
         let (scratch, mut app, target) = mapset_with(name, hit, &[], &[]);
-        let composer = &mut app.document.as_mut().unwrap().composer;
+        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
         composer.add(time, sound, 100, 1.0);
         let normal = composer.hitsounds().moments()[0]
             .hits()
@@ -888,7 +888,7 @@ mod tests {
     fn a_whole_hit_file_or_tick_below_full_volume_is_not_marked() {
         let clap = standard(SampleSet::Soft, Hitsound::Clap, 1);
         let (scratch, app, _) = mapset("default-copy-marked-volume", clap.clone());
-        let hits = app.document.as_ref().unwrap().composer.hitsounds().clone();
+        let hits = app.doc_session.document.as_ref().unwrap().composer.hitsounds().clone();
         let mix = || StagedMix::indexed_bytes(&scratch.path(""), "normal-hitnormal5.wav", 5, vec![1]);
         for kind in [Kind::Hit, Kind::Tick] {
             assert_eq!(marked(mix(), &[(clap.clone(), 80)], [&hits; 2], kind).default_copy, None, "{kind:?} at 80");
@@ -916,7 +916,7 @@ mod tests {
         // source's other hit takes Export's start index (100) with no file, so the silent index
         // moves on; the mix with it must not count as a default copy.
         let (scratch, mut app, target) = mapset_with("default-copy-silent", "256,192,500,1,0,1:0:100:100:\n256,192,1000,1,0,0:0:0:0:", &[], &[]);
-        let composer = &mut app.document.as_mut().unwrap().composer;
+        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
         composer.add(1000.0, standard(SampleSet::Soft, Hitsound::Whistle, 1), 100, 1.0);
         composer.add(1000.0, standard(SampleSet::Drum, Hitsound::Clap, 1), 100, 1.0);
         let at = composer.hitsounds().moments().iter().position(|m| m.time().ms() == 1000.0).unwrap();
@@ -981,7 +981,7 @@ mod tests {
         let target = scratch.path("target.osu");
         std::fs::write(&target, format!("{}100,100,1000,1,0,0:0:0:0:\n100,100,2000,1,0,0:0:0:0:\n", MAP.replace("DIFF", "Target"))).unwrap();
         let target = target.canonicalize().unwrap();
-        let composer = &mut app.document.as_mut().unwrap().composer;
+        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
         // 1000 ms: default normal-hitnormal (skin) + custom soft-hitclap3 (IndexesDiffer -> per-role merge).
         composer.add(1000.0, standard(SampleSet::Soft, Hitsound::Clap, 3), 100, 1.0);
         // 2000 ms: custom soft-hitnormal4 + custom soft-hitfinish3 (IndexesDiffer -> per-role merge).

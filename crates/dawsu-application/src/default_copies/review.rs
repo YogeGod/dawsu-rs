@@ -76,19 +76,19 @@ impl Application {
     /// The default copies of the pending Copy hitsounds or Generate review and the file names
     /// chosen Write the copy. Empty without a review.
     pub fn output_default_copies(&self) -> (&[DefaultCopy], &BTreeSet<String>) {
-        match self.output_review {
-            Some(_) => (&self.output_copies.copies, &self.output_copies.write),
-            None => (&[], &self.output_copies.write),
+        match self.save_export.output_review {
+            Some(_) => (&self.save_export.output_copies.copies, &self.save_export.output_copies.write),
+            None => (&[], &self.save_export.output_copies.write),
         }
     }
 
     /// Chooses Write the copy (`write`) or Leave it out for one default copy of the pending
     /// review, by file name, or for all of them (`None`).
     pub fn choose_output_default_copy(&mut self, file_name: Option<&str>, write: bool) {
-        if self.output_review.is_none() {
+        if self.save_export.output_review.is_none() {
             return;
         }
-        let review = &mut self.output_copies;
+        let review = &mut self.save_export.output_copies;
         for copy in review.copies.iter().filter(|copy| file_name.is_none_or(|chosen| chosen == copy.file_name)) {
             if write {
                 review.write.insert(copy.file_name.clone());

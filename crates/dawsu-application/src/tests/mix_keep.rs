@@ -27,12 +27,12 @@ fn unpadded(path: &Path, frames: usize) -> Vec<f32> {
 
 fn wait(app: &mut Application) {
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.busy {
+    while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 }
 
 fn names(plan: &crate::output::WritePlan) -> Vec<String> {
@@ -98,16 +98,16 @@ fn a_paired_generate_keeps_earlier_tiny_role_files_at_their_index() {
         fs::write(mapset.join(name), encode_wav16(&[level; 2]).unwrap()).unwrap();
     }
     let mut app = Application::headless();
-    app.project_root = Some(scratch.path("projects"));
+    app.doc_session.project_root = Some(scratch.path("projects"));
     open(&mut app, map.clone());
     app.set_export_settings(ExportSettings { pair_samples: true, ..ExportSettings::default() }).unwrap();
-    let document = app.document.as_mut().unwrap();
+    let document = app.doc_session.document.as_mut().unwrap();
     for (set, sound, index) in [(SampleSet::Soft, Hitsound::Clap, 3), (SampleSet::Drum, Hitsound::Finish, 4)] {
         document.composer.add(1000.0, SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: dawsu_foundation::CustomIndex::new(index) }, 50, 1.0);
     }
     app.generate();
     wait(&mut app);
-    let first = names(app.output_review.as_ref().unwrap());
+    let first = names(app.save_export.output_review.as_ref().unwrap());
     assert_eq!(first.len(), 3, "{first:?}");
     app.apply_output_in(scratch.path("backups"));
     wait(&mut app);
@@ -120,7 +120,7 @@ fn a_paired_generate_keeps_earlier_tiny_role_files_at_their_index() {
 
     app.generate();
     wait(&mut app);
-    let plan = app.output_review.as_ref().unwrap();
+    let plan = app.save_export.output_review.as_ref().unwrap();
     assert_eq!(names(plan), first, "same names, same custom index");
     assert!(plan.mixes.iter().all(|mix| mix.is_reused()), "the earlier files are kept");
     app.apply_output_in(scratch.path("backups"));
@@ -144,15 +144,15 @@ fn a_generate_keeps_an_earlier_tiny_per_role_mix_at_its_index() {
         fs::write(mapset.join(name), encode_wav16(&[level; 2]).unwrap()).unwrap();
     }
     let mut app = Application::headless();
-    app.project_root = Some(scratch.path("projects"));
+    app.doc_session.project_root = Some(scratch.path("projects"));
     open(&mut app, map.clone());
-    let document = app.document.as_mut().unwrap();
+    let document = app.doc_session.document.as_mut().unwrap();
     for (set, sound, index) in [(SampleSet::Soft, Hitsound::Normal, 3), (SampleSet::Soft, Hitsound::Clap, 4)] {
         document.composer.add(1000.0, SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: dawsu_foundation::CustomIndex::new(index) }, 100, 1.0);
     }
     app.generate();
     wait(&mut app);
-    let first = names(app.output_review.as_ref().unwrap());
+    let first = names(app.save_export.output_review.as_ref().unwrap());
     app.apply_output_in(scratch.path("backups"));
     wait(&mut app);
     let merged = first.iter().find(|name| name.contains("hitnormal")).unwrap_or_else(|| panic!("a merged hitnormal: {first:?}"));
@@ -163,7 +163,7 @@ fn a_generate_keeps_an_earlier_tiny_per_role_mix_at_its_index() {
 
     app.generate();
     wait(&mut app);
-    let plan = app.output_review.as_ref().unwrap();
+    let plan = app.save_export.output_review.as_ref().unwrap();
     assert_eq!(names(plan), first, "same names, same custom index");
     assert!(plan.mixes.iter().all(|mix| mix.is_reused()), "the earlier files are kept");
     app.apply_output_in(scratch.path("backups"));

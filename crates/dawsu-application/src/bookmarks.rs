@@ -24,10 +24,10 @@ fn label_text(text: String) -> Option<String> {
 
 impl Application {
     fn editable_bookmarks(&mut self) -> Result<&mut Document, String> {
-        if self.busy || self.tools.is_stroke_open() {
+        if self.jobs.busy || self.editor_view.tools.is_stroke_open() {
             return Err("Finish the current edit before changing bookmarks".into());
         }
-        self.document.as_mut().ok_or_else(|| "Open a difficulty first".into())
+        self.doc_session.document.as_mut().ok_or_else(|| "Open a difficulty first".into())
     }
 
     pub fn add_bookmark(&mut self, label: Option<String>) -> Result<(), String> {
@@ -72,17 +72,17 @@ impl Application {
         if self.document().is_some_and(|d| d.bookmarks().iter().any(|mark| mark.time.ms() == time)) {
             let position = time.min(self.duration_ms());
             self.seek(position);
-            self.set_view_start(position - 32.0 / self.zoom);
+            self.set_view_start(position - 32.0 / self.editor_view.zoom);
         }
     }
 
     pub(super) fn step_bookmark(&mut self, forward: bool) {
-        let Some(doc) = &self.document else { return };
+        let Some(doc) = &self.doc_session.document else { return };
         let at = SongTime::from_ms(self.position_ms());
         let next = if forward { doc.bookmarks.next(at) } else { doc.bookmarks.previous(at) };
         if let Some(time) = next {
             self.jump_to_bookmark(time.ms());
-            self.bookmark_step = Some(time.ms());
+            self.editor_view.bookmark_step = Some(time.ms());
             self.bump_view_revision();
         }
     }

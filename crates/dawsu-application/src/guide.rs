@@ -51,16 +51,16 @@ impl GuideState {
 
 impl Application {
     pub fn guide_choice(&self) -> &GuideChoice {
-        &self.base_layer.guide.choice
+        &self.doc_session.base_layer.guide.choice
     }
 
     pub fn set_guide_choice(&mut self, choice: GuideChoice) {
-        if self.base_layer.guide.choice != choice {
-            self.base_layer.guide.choice = choice;
-            if self.document.is_some()
-                && !matches!(self.base_layer.guide.choice, GuideChoice::Off)
-                && self.async_jobs.shared_base_scan.sibling_cache.mapset_root.is_none()
-                && !self.async_jobs.shared_base_scan.is_active()
+        if self.doc_session.base_layer.guide.choice != choice {
+            self.doc_session.base_layer.guide.choice = choice;
+            if self.doc_session.document.is_some()
+                && !matches!(self.doc_session.base_layer.guide.choice, GuideChoice::Off)
+                && self.jobs.async_jobs.shared_base_scan.sibling_cache.mapset_root.is_none()
+                && !self.jobs.async_jobs.shared_base_scan.is_active()
             {
                 self.request_shared_base_scan(crate::base_layer::DEFAULT_LENIENCY_MS);
             }
@@ -71,10 +71,11 @@ impl Application {
     /// Non-`[Hitsounds]` sibling difficulties available from [`SiblingObjectCache`], sorted by
     /// descending gameplay object count, then version name and path.
     pub fn guide_diffs(&self) -> Vec<(String, PathBuf, usize)> {
-        let Some(doc) = self.document.as_ref() else {
+        let Some(doc) = self.doc_session.document.as_ref() else {
             return Vec::new();
         };
         let mut diffs: Vec<(String, PathBuf, usize)> = self
+            .jobs
             .async_jobs
             .shared_base_scan
             .sibling_cache
@@ -90,9 +91,9 @@ impl Application {
     /// Active Reference Guide difficulty version label and sorted [`GuideObject`] slice from
     /// [`SiblingObjectCache`] (zero UI-thread `.osu` parsing or disk I/O).
     pub fn guide_objects(&self) -> Option<(&str, &[GuideObject])> {
-        let doc = self.document.as_ref()?;
-        let cache = &self.async_jobs.shared_base_scan.sibling_cache;
-        match &self.base_layer.guide.choice {
+        let doc = self.doc_session.document.as_ref()?;
+        let cache = &self.jobs.async_jobs.shared_base_scan.sibling_cache;
+        match &self.doc_session.base_layer.guide.choice {
             GuideChoice::Off => None,
             GuideChoice::File(path) => {
                 cache.get(path).filter(|entry| !same_path(&entry.path, &doc.path)).map(|entry| (entry.version.as_str(), entry.guide_objects.as_ref()))
@@ -132,7 +133,7 @@ mod tests {
     fn open_and_settle_scan(app: &mut Application, path: &Path) {
         app.request_open(path.to_path_buf());
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.is_busy() || app.async_jobs.shared_base_scan.is_active() {
+        while app.is_busy() || app.jobs.async_jobs.shared_base_scan.is_active() {
             app.poll();
             assert!(Instant::now() < deadline, "timed out waiting for open + sibling scan");
             std::thread::sleep(Duration::from_millis(5));

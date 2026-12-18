@@ -11,7 +11,7 @@ impl Application {
     /// Claims a mapset name for `staged` beside `primary_lane`, keeps its bytes pending and
     /// registers its clip. Returns the new lane.
     pub(super) fn stage_backing(&mut self, primary_lane: &SampleIdentity, staged: StagedSample) -> Result<SampleIdentity, String> {
-        let d = self.document.as_mut().ok_or("Open a difficulty first.")?;
+        let d = self.doc_session.document.as_mut().ok_or("Open a difficulty first.")?;
         let allow_index_one = matches!(
             primary_lane,
             SampleIdentity::Standard { index, .. } if index.get() == 0
@@ -24,7 +24,7 @@ impl Application {
         d.pending.add(&name, &staged.bytes)?;
         self.register_samples(vec![(name, staged.clip)], false);
         if new_lane {
-            self.document.as_mut().expect("open document").composer.history.update_external(|hits| hits.set_lane_hidden(&lane, true));
+            self.doc_session.document.as_mut().expect("open document").composer.history.update_external(|hits| hits.set_lane_hidden(&lane, true));
         }
         Ok(lane)
     }
@@ -51,7 +51,7 @@ impl Application {
     }
 
     pub(crate) fn lane_edit_document(&self, expected_map: &Path) -> Result<&Document, String> {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current operation before editing lanes".into());
         }
         self.document().filter(|doc| doc.path == expected_map).ok_or_else(|| "The difficulty changed while choosing a lane".into())
@@ -70,10 +70,10 @@ impl Application {
             }
             self.register_added_samples(vec![(name, clip)]);
             // Keep the catalog entry and cached audio after Undo, but return it to the Add list.
-            let doc = self.document.as_mut().expect("open map was just validated");
+            let doc = self.doc_session.document.as_mut().expect("open map was just validated");
             doc.composer.history.update_external(|hits| hits.set_lane_hidden(lane, true));
         }
-        let doc = self.document.as_mut().expect("open map was just validated");
+        let doc = self.doc_session.document.as_mut().expect("open map was just validated");
         doc.composer.show_lane(lane);
         let hits = doc.composer.hitsounds();
         let slot = hits.lane_slot(lane).unwrap_or(lane).clone();
@@ -92,7 +92,7 @@ impl Application {
         }
         self.lane_edit_document(expected_map)?;
         let label = format!("Add {} lanes", lanes.len());
-        self.document.as_mut().expect("open map was just validated").composer.history.begin(&label);
+        self.doc_session.document.as_mut().expect("open map was just validated").composer.history.begin(&label);
         let mut added = 0usize;
         let mut failed = Vec::new();
         for lane in lanes {
@@ -101,7 +101,7 @@ impl Application {
                 Err(why) => failed.push(why),
             }
         }
-        if let Some(doc) = self.document.as_mut()
+        if let Some(doc) = self.doc_session.document.as_mut()
             && doc.composer.history.is_transaction_open()
         {
             doc.composer.history.commit();
@@ -111,9 +111,9 @@ impl Application {
             return Err(failed.into_iter().next().unwrap_or_else(|| "No lanes were added.".into()));
         }
         if !failed.is_empty() {
-            self.status = format!("Added {added} of {} lanes ({} skipped).", lanes.len(), failed.len());
+            self.shell.status = format!("Added {added} of {} lanes ({} skipped).", lanes.len(), failed.len());
         } else {
-            self.status = format!("Added {added} lanes.");
+            self.shell.status = format!("Added {added} lanes.");
         }
         self.bump_view_revision();
         Ok(added)
@@ -151,11 +151,11 @@ impl Application {
                 })
                 .map(|lane| lane.identity.clone());
             if let Some(identity) = existing {
-                let doc = self.document.as_mut().expect("open map was just validated");
+                let doc = self.doc_session.document.as_mut().expect("open map was just validated");
                 doc.composer.show_lane(&identity);
                 let slot = doc.composer.hitsounds().lane_slot(&identity).unwrap_or(&identity).clone();
                 self.restore_active_lane(Some(slot));
-                self.status = format!("Added {}", canonical.file_name().unwrap_or_default().to_string_lossy());
+                self.shell.status = format!("Added {}", canonical.file_name().unwrap_or_default().to_string_lossy());
                 return Ok(identity);
             }
             if let Ok(rel) = canonical.strip_prefix(&root) {
@@ -167,11 +167,11 @@ impl Application {
                 }
                 let identity = read_sample_file_name(&rel_name).unwrap_or_else(|| SampleIdentity::File(rel_name.clone()));
                 self.register_samples(vec![(rel_name, clip)], false);
-                let doc = self.document.as_mut().expect("open map was just validated");
+                let doc = self.doc_session.document.as_mut().expect("open map was just validated");
                 doc.composer.history.update_external(|hits| hits.set_lane_hidden(&identity, true));
                 doc.composer.show_lane(&identity);
                 self.restore_active_lane(Some(identity.clone()));
-                self.status = format!("Added {}", canonical.file_name().unwrap_or_default().to_string_lossy());
+                self.shell.status = format!("Added {}", canonical.file_name().unwrap_or_default().to_string_lossy());
                 return Ok(identity);
             }
         }
@@ -182,10 +182,10 @@ impl Application {
         let (name, used_hash_fallback) = super::layers::create_custom_file_name(doc, &original_stem, &extension, &bytes)?;
         let identity = SampleIdentity::File(name.clone());
 
-        self.document.as_mut().expect("open map was just validated").pending.add(&name, &bytes)?;
+        self.doc_session.document.as_mut().expect("open map was just validated").pending.add(&name, &bytes)?;
         self.register_samples(vec![(name.clone(), clip)], false);
 
-        let doc = self.document.as_mut().expect("open map was just validated");
+        let doc = self.doc_session.document.as_mut().expect("open map was just validated");
         if used_hash_fallback && !original_stem.is_empty() {
             let mut layout = doc.lane_layout().cloned().unwrap_or_default();
             layout.lane_names.insert(super::project::lane_key(&identity), original_stem.clone());
@@ -195,7 +195,7 @@ impl Application {
         doc.composer.history.update_external(|hits| hits.set_lane_hidden(&identity, true));
         doc.composer.show_lane(&identity);
         self.restore_active_lane(Some(identity.clone()));
-        self.status = format!("Added {original_stem}.{extension}");
+        self.shell.status = format!("Added {original_stem}.{extension}");
         self.bump_view_revision();
         Ok(identity)
     }
@@ -221,10 +221,10 @@ impl Application {
             })
             .map(|lane| lane.identity.clone())
             .collect();
-        let doc = self.document.as_mut().expect("open map was just validated");
+        let doc = self.doc_session.document.as_mut().expect("open map was just validated");
         let shown = doc.composer.show_lanes("Show 12 default lanes", &skin_lanes);
         if shown > 0 {
-            self.status = format!("Shown {shown} default skin lanes.");
+            self.shell.status = format!("Shown {shown} default skin lanes.");
             self.bump_view_revision();
         }
         Ok(shown)
@@ -259,7 +259,7 @@ impl Application {
             }
             None => None,
         };
-        let before = self.document.as_ref().and_then(|d| d.lane_layout.as_ref()).and_then(|l| l.folder_colours.get(&group)).cloned();
+        let before = self.doc_session.document.as_ref().and_then(|d| d.lane_layout.as_ref()).and_then(|l| l.folder_colours.get(&group)).cloned();
         if before == cleaned {
             return Ok(false);
         }
@@ -275,10 +275,10 @@ impl Application {
     }
 
     fn commit_layout_order(&mut self, label: &str, edit: impl FnOnce(&mut crate::project::LaneLayout)) -> Result<(), String> {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current edit before reordering lanes".into());
         }
-        let doc = self.document.as_mut().ok_or("No difficulty is open")?;
+        let doc = self.doc_session.document.as_mut().ok_or("No difficulty is open")?;
         let mut next = doc.lane_layout.clone().unwrap_or_default();
         let before = (next.lane_order.clone(), next.folder_order.clone(), next.folder_colours.clone());
         edit(&mut next);
@@ -308,7 +308,7 @@ impl Application {
         let mut layout_changed = false;
         let mut undo_key = None;
         {
-            let doc = self.document.as_mut().ok_or("Open a difficulty first")?;
+            let doc = self.doc_session.document.as_mut().ok_or("Open a difficulty first")?;
             let before_pos = doc.composer.history.position();
             let before_key = doc.composer.history.evicted().saturating_add(before_pos as u64);
             let is_reorder = before_pos > 0 && doc.composer.history.steps().get(before_pos - 1).copied().is_some_and(is_layout_step);
@@ -344,7 +344,7 @@ impl Application {
         let mut layout_changed = false;
         let mut redo_key = None;
         {
-            let doc = self.document.as_mut().ok_or("Open a difficulty first")?;
+            let doc = self.doc_session.document.as_mut().ok_or("Open a difficulty first")?;
             let before_pos = doc.composer.history.position();
             doc.composer.redo();
             let after_pos = doc.composer.history.position();
@@ -376,7 +376,7 @@ impl Application {
 
     pub(crate) fn apply_lane_order_for_history_jump(&mut self, from_pos: usize, to_pos: usize) {
         let mut layout_changed = false;
-        if let Some(doc) = self.document.as_mut() {
+        if let Some(doc) = self.doc_session.document.as_mut() {
             let evicted = doc.composer.history.evicted();
             let steps = doc.composer.history.steps();
             let reorder_steps: Vec<bool> = steps.into_iter().map(is_layout_step).collect();
@@ -423,7 +423,7 @@ impl Application {
         let name = lane_label(doc, hits.lane_slot(lane).unwrap_or(lane));
         let count = hits.moments().iter().filter(|moment| moment.has_hit(lane)).count();
         let links = super::sound_sets::live_placements(hits);
-        let doc = self.document.as_mut().expect("open map was just validated");
+        let doc = self.doc_session.document.as_mut().expect("open map was just validated");
         doc.composer.delete_lane(lane)?;
         let broken = links - super::sound_sets::live_placements(doc.composer.hitsounds());
         self.restore_active_lane(slot);
@@ -441,7 +441,7 @@ impl Application {
         if count > 0 || broken > 0 {
             status.push_str(" Undo restores them.");
         }
-        self.status = status;
+        self.shell.status = status;
         self.bump_view_revision();
         Ok(())
     }
@@ -449,7 +449,7 @@ impl Application {
     /// Clones `lane`'s sample file to the next numbered variant (`name2.ext`, `name3.ext`, ...)
     /// in the mapset folder and adds it as a visible lane right after `lane`.
     pub fn clone_sample_variant(&mut self, lane: usize) -> Result<SampleIdentity, String> {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current operation before cloning a sample variant.".into());
         }
         let doc = self.document().ok_or("Open a difficulty first.")?;
@@ -482,9 +482,9 @@ impl Application {
             .unwrap_or_else(|| "wav".to_string());
         let variant_name = super::layers::create_backing(doc, &source_identity, &ext, &bytes, false)?;
         let variant_identity = read_sample_file_name(&variant_name).unwrap_or_else(|| SampleIdentity::File(variant_name.clone()));
-        self.document.as_mut().expect("open map was just validated").pending.add(&variant_name, &bytes)?;
+        self.doc_session.document.as_mut().expect("open map was just validated").pending.add(&variant_name, &bytes)?;
         self.register_samples(vec![(variant_name.clone(), clip)], false);
-        let doc = self.document.as_mut().expect("open map was just validated");
+        let doc = self.doc_session.document.as_mut().expect("open map was just validated");
         doc.composer.history.update_external(|hits| hits.set_lane_hidden(&variant_identity, true));
         doc.composer.show_lane(&variant_identity);
         if let Some(pos) = doc.composer.lanes.iter().position(|l| l == &variant_identity) {
@@ -492,8 +492,8 @@ impl Application {
         }
         let insert_at = (lane + 1).min(doc.composer.lanes.len());
         doc.composer.lanes.insert(insert_at, variant_identity.clone());
-        self.active_lane = insert_at;
-        self.status = format!("Cloned {source_name} as {variant_name}.");
+        self.editor_view.active_lane = insert_at;
+        self.shell.status = format!("Cloned {source_name} as {variant_name}.");
         self.bump_view_revision();
         Ok(variant_identity)
     }
@@ -501,13 +501,13 @@ impl Application {
     /// Moves every second selected hit on `from_lane` (chronologically) onto `to_lane`
     /// as a single undoable edit.
     pub fn alternate_variants(&mut self, from_lane: usize, to_lane: usize) -> Result<usize, String> {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current operation before alternating variants.".into());
         }
         if from_lane == to_lane {
             return Err("Choose two different lanes to alternate.".into());
         }
-        let doc = self.document.as_mut().ok_or("Open a difficulty first.")?;
+        let doc = self.doc_session.document.as_mut().ok_or("Open a difficulty first.")?;
         let from_id = doc.composer.lanes.get(from_lane).cloned().ok_or("Source lane is unavailable.")?;
         let to_id = doc.composer.lanes.get(to_lane).cloned().ok_or("Target variant lane is unavailable.")?;
         let moved = doc.composer.alternate_lane_hits(&from_id, &to_id);
@@ -516,7 +516,7 @@ impl Application {
         }
         let from_name = lane_label(doc, &from_id);
         let to_name = lane_label(doc, &to_id);
-        self.status = format!("Alternated {moved} hits from {from_name} to {to_name}.");
+        self.shell.status = format!("Alternated {moved} hits from {from_name} to {to_name}.");
         self.bump_view_revision();
         Ok(moved)
     }
@@ -740,7 +740,7 @@ mod tests {
         // Push 10 edits, then a lane reorder, then 250 more edits (> MAX_HISTORY_STEPS = 256)
         // so the oldest steps evict while the lane reorder remains inside the retained history.
         let push_noop = |app: &mut Application| {
-            let doc = app.document.as_mut().unwrap();
+            let doc = app.doc_session.document.as_mut().unwrap();
             let _ = doc.composer.history.apply::<(), ()>("Edit hit", false, |_| Ok(()));
         };
         for _ in 0..10 {

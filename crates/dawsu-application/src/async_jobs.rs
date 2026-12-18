@@ -162,15 +162,15 @@ fn try_take_channel<T>(slot: &mut Option<mpsc::Receiver<T>>) -> Option<Result<T,
 
 impl Application {
     pub fn spawn_vst3_scan(&mut self, retry_blocked: bool) {
-        if self.async_jobs.vst3_scan.is_some() {
+        if self.jobs.async_jobs.vst3_scan.is_some() {
             return;
         }
-        let host_exe_res = self.vst3.host_executable();
-        let dirs = self.vst3.search_dirs().to_vec();
-        let (blacklist, reset_dirty) = self.vst3.blacklist_snapshot(retry_blocked);
+        let host_exe_res = self.plugins.vst3.host_executable();
+        let dirs = self.plugins.vst3.search_dirs().to_vec();
+        let (blacklist, reset_dirty) = self.plugins.vst3.blacklist_snapshot(retry_blocked);
         let (send, recv) = mpsc::channel();
-        self.async_jobs.vst3_scan = Some(recv);
-        self.async_jobs.vst3_scan_result = None;
+        self.jobs.async_jobs.vst3_scan = Some(recv);
+        self.jobs.async_jobs.vst3_scan_result = None;
         self.bump_view_revision();
         std::thread::spawn(move || {
             let outcome = scan_dirs_with_blacklist(host_exe_res, &dirs, blacklist).map(|(report, bl, scan_dirty)| (report, bl, reset_dirty || scan_dirty));
@@ -179,25 +179,25 @@ impl Application {
     }
 
     pub fn take_vst3_scan_result(&mut self) -> Option<Result<Vst3ScanReport, Vst3Error>> {
-        self.async_jobs.vst3_scan_result.take()
+        self.jobs.async_jobs.vst3_scan_result.take()
     }
 
     /// The finished scan's report, or `None` while it runs. With no scan running and no result
     /// left (a second caller of the same scan, after the first took it), the plug-ins the last
     /// scan cached.
     pub fn poll_vst3_scan(&mut self) -> Option<Result<Vst3ScanReport, Vst3Error>> {
-        if let Some(result) = self.async_jobs.vst3_scan_result.take() {
+        if let Some(result) = self.jobs.async_jobs.vst3_scan_result.take() {
             return Some(result);
         }
-        if self.async_jobs.vst3_scan.is_some() {
+        if self.jobs.async_jobs.vst3_scan.is_some() {
             return None;
         }
         Some(Ok(Vst3ScanReport {
             discovered_paths: Vec::new(),
-            plugins: self.vst3.scanned_plugins().to_vec(),
+            plugins: self.plugins.vst3.scanned_plugins().to_vec(),
             skipped: Vec::new(),
             blocked: Vec::new(),
-            sidecar_available: self.vst3.is_sidecar_available(),
+            sidecar_available: self.plugins.vst3.is_sidecar_available(),
         }))
     }
 
@@ -209,18 +209,18 @@ impl Application {
         auto_trim: bool,
         preview_only: bool,
     ) -> Result<(), String> {
-        self.async_jobs.refuse_second_bounce()?;
-        if !preview_only && (self.busy || self.is_stroke_open()) {
+        self.jobs.async_jobs.refuse_second_bounce()?;
+        if !preview_only && (self.jobs.busy || self.is_stroke_open()) {
             return Err("Finish the current operation before rendering drums.".into());
         }
         let (mut plan, hit_sources) = self.plan_drum_vst_render_with_sources(mode)?;
-        let mapset_root = self.document.as_ref().and_then(|d| d.path.parent().map(Path::to_path_buf)).ok_or("Map folder unavailable.")?;
+        let mapset_root = self.doc_session.document.as_ref().and_then(|d| d.path.parent().map(Path::to_path_buf)).ok_or("Map folder unavailable.")?;
         if plan.jobs.is_empty() {
             if !preview_only {
                 return Err("No hits found on mapped VST3 drum lanes.".into());
             }
             let base_bytes = mapset_disk_bytes_pub(&mapset_root);
-            self.async_jobs.drum_vst_bounce_result = Some(Ok(DrumVstBounceOutcome::Preview(json!({
+            self.jobs.async_jobs.drum_vst_bounce_result = Some(Ok(DrumVstBounceOutcome::Preview(json!({
                 "baseBytes": base_bytes,
                 "bouncedBytes": 0u64,
                 "samples": [],
@@ -228,23 +228,24 @@ impl Application {
             self.bump_view_revision();
             return Ok(());
         }
-        let instance_id = self.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or("Load a Drum VST3 instrument first.")?;
-        let (plugin_path, plugin_uid) = self.vst3.instance_info(&instance_id).ok_or_else(|| format!("VST3 plug-in instance '{instance_id}' is not loaded."))?;
-        let state_b64 = self.vst3.get_plugin_state(&instance_id).ok();
-        let host_exe = self.vst3.host_executable().map_err(|e| e.to_string())?;
-        let shm_name = self.vst3.next_shm_name();
-        let generation = self.document_generation;
+        let instance_id = self.plugins.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or("Load a Drum VST3 instrument first.")?;
+        let (plugin_path, plugin_uid) =
+            self.plugins.vst3.instance_info(&instance_id).ok_or_else(|| format!("VST3 plug-in instance '{instance_id}' is not loaded."))?;
+        let state_b64 = self.plugins.vst3.get_plugin_state(&instance_id).ok();
+        let host_exe = self.plugins.vst3.host_executable().map_err(|e| e.to_string())?;
+        let shm_name = self.plugins.vst3.next_shm_name();
+        let generation = self.doc_session.document_generation;
         let base_bytes = if preview_only { mapset_disk_bytes_pub(&mapset_root) } else { 0 };
         let work_dir = if preview_only {
-            self.data_root.join("renders").join(format!("preview-{}", std::process::id()))
+            self.shell.data_root.join("renders").join(format!("preview-{}", std::process::id()))
         } else {
-            self.data_root.join("renders").join(pending::mapset_key(&mapset_root))
+            self.shell.data_root.join("renders").join(pending::mapset_key(&mapset_root))
         };
-        self.bounce_cancel.reset();
-        let cancel = self.bounce_cancel.clone();
+        self.keysound.bounce_cancel.reset();
+        let cancel = self.keysound.bounce_cancel.clone();
         let (send, recv) = mpsc::channel();
-        self.async_jobs.drum_vst_bounce = Some(recv);
-        self.async_jobs.drum_vst_bounce_result = None;
+        self.jobs.async_jobs.drum_vst_bounce = Some(recv);
+        self.jobs.async_jobs.drum_vst_bounce_result = None;
         self.bump_view_revision();
 
         std::thread::spawn(move || {
@@ -270,7 +271,7 @@ impl Application {
     }
 
     pub fn take_drum_vst_bounce_result(&mut self) -> Option<Result<DrumVstBounceOutcome, String>> {
-        self.async_jobs.drum_vst_bounce_result.take()
+        self.jobs.async_jobs.drum_vst_bounce_result.take()
     }
 
     pub fn spawn_keysounds_load_vst3(&mut self, track_id: u64, plugin_path: PathBuf, plugin_uid: Option<String>, plugin_name: String) -> Result<(), String> {
@@ -279,37 +280,37 @@ impl Application {
 
     /// Finished Drum VST3 load result for `generation`, or `None` while the background load runs.
     pub fn poll_drum_vst_load(&mut self, generation: u64) -> Option<Result<(), String>> {
-        if generation != self.drum_vst_generation {
+        if generation != self.plugins.drum_vst_generation {
             return Some(Err("Drum VST3 load was superseded.".into()));
         }
-        if let Some(result) = self.async_jobs.drum_vst_load_result.take() {
+        if let Some(result) = self.jobs.async_jobs.drum_vst_load_result.take() {
             return Some(result);
         }
-        if self.drum_vst_loading || self.drum_vst_job.is_some() {
+        if self.plugins.drum_vst_loading || self.plugins.drum_vst_job.is_some() {
             return None;
         }
         Some(Err("Drum VST3 load was cancelled.".into()))
     }
 
     pub fn spawn_mixer_fx_add_insert(&mut self, strip: &str, plugin_path: String, plugin_uid: Option<String>, name: Option<String>) -> Result<(), String> {
-        if self.async_jobs.mixer_fx_add.is_some() || self.async_jobs.mixer_fx_restore.is_some() {
+        if self.jobs.async_jobs.mixer_fx_add.is_some() || self.jobs.async_jobs.mixer_fx_restore.is_some() {
             return Err("Wait for the current mixer FX operation to finish.".into());
         }
-        if self.mixer_fx.has_test_host() {
+        if self.plugins.mixer_fx.has_test_host() {
             let res = self.mixer_fx_add_insert(strip, plugin_path, plugin_uid, name);
-            self.async_jobs.mixer_fx_result = Some(res.clone());
+            self.jobs.async_jobs.mixer_fx_result = Some(res.clone());
             self.bump_view_revision();
             return res.map(|_| ());
         }
         let (strip_key, config) = self.prepare_mixer_fx_add_insert(strip, plugin_path, plugin_uid, name)?;
-        let host_exe = self.vst3.host_executable().map_err(|e| e.to_string())?;
-        let shm_name = self.vst3.next_shm_name();
+        let host_exe = self.plugins.vst3.host_executable().map_err(|e| e.to_string())?;
+        let shm_name = self.plugins.vst3.next_shm_name();
         let sr = self.live_sample_rate();
-        let generation = self.document_generation;
+        let generation = self.doc_session.document_generation;
         let pid = std::process::id();
         let (send, recv) = mpsc::channel();
-        self.async_jobs.mixer_fx_add = Some(recv);
-        self.async_jobs.mixer_fx_result = None;
+        self.jobs.async_jobs.mixer_fx_add = Some(recv);
+        self.jobs.async_jobs.mixer_fx_result = None;
         self.bump_view_revision();
 
         std::thread::spawn(move || {
@@ -329,9 +330,9 @@ impl Application {
     }
 
     pub fn spawn_restore_mixer_fx_from_session(&mut self, saved: Option<MixerFxSession>) {
-        self.async_jobs.mixer_fx_restore_seq = self.async_jobs.mixer_fx_restore_seq.wrapping_add(1);
-        self.async_jobs.mixer_fx_restore = None;
-        if self.mixer_fx.has_test_host() {
+        self.jobs.async_jobs.mixer_fx_restore_seq = self.jobs.async_jobs.mixer_fx_restore_seq.wrapping_add(1);
+        self.jobs.async_jobs.mixer_fx_restore = None;
+        if self.plugins.mixer_fx.has_test_host() {
             self.restore_mixer_fx_from_session(saved);
             return;
         }
@@ -339,7 +340,7 @@ impl Application {
         if desired_slots.is_empty() {
             return;
         }
-        let host_exe = match self.vst3.host_executable() {
+        let host_exe = match self.plugins.vst3.host_executable() {
             Ok(path) => path,
             Err(err) => {
                 let reason = err.to_string();
@@ -349,18 +350,18 @@ impl Application {
             }
         };
         let sr = self.live_sample_rate();
-        let generation = self.document_generation;
-        let seq = self.async_jobs.mixer_fx_restore_seq;
+        let generation = self.doc_session.document_generation;
+        let seq = self.jobs.async_jobs.mixer_fx_restore_seq;
         let pid = std::process::id();
         let specs: Vec<(FxSlotConfig, String)> = desired_slots
             .into_iter()
             .map(|slot| {
-                let shm = self.vst3.next_shm_name();
+                let shm = self.plugins.vst3.next_shm_name();
                 (slot, shm)
             })
             .collect();
         let (send, recv) = mpsc::channel();
-        self.async_jobs.mixer_fx_restore = Some(recv);
+        self.jobs.async_jobs.mixer_fx_restore = Some(recv);
         self.bump_view_revision();
 
         std::thread::spawn(move || {
@@ -387,17 +388,17 @@ impl Application {
     }
 
     pub fn take_mixer_fx_job_result(&mut self) -> Option<Result<MixerFxSnapshot, String>> {
-        self.async_jobs.mixer_fx_result.take()
+        self.jobs.async_jobs.mixer_fx_result.take()
     }
 
     pub fn spawn_save_sound_set_from_selection(&mut self, map: PathBuf, name: String) -> Result<(), SaveSetError> {
-        if self.async_jobs.sound_set_save.is_some() {
+        if self.jobs.async_jobs.sound_set_save.is_some() {
             return Err(SaveSetError::Refused("Wait for the current sound set save to finish.".into()));
         }
         let prepared = self.prepare_save_sound_set_from_selection(&map, &name)?;
         let (send, recv) = mpsc::channel();
-        self.async_jobs.sound_set_save = Some(recv);
-        self.async_jobs.sound_set_save_result = None;
+        self.jobs.async_jobs.sound_set_save = Some(recv);
+        self.jobs.async_jobs.sound_set_save_result = None;
         self.bump_view_revision();
         std::thread::spawn(move || {
             let _ = send.send(execute_save_sound_set(prepared));
@@ -406,7 +407,7 @@ impl Application {
     }
 
     pub fn take_save_sound_set_result(&mut self) -> Option<Result<(), SaveSetError>> {
-        self.async_jobs.sound_set_save_result.take()
+        self.jobs.async_jobs.sound_set_save_result.take()
     }
 
     pub(crate) fn poll_async_jobs(&mut self) {
@@ -415,16 +416,16 @@ impl Application {
         self.poll_mapset_overview();
         self.poll_shared_base_apply_all();
         self.poll_shared_base_scan();
-        if let Some(Ok((track_id, clip, gain))) = try_take_channel(&mut self.async_jobs.keysounds_preview_rx)
-            && track_id.is_none_or(|tid| crate::keysound_ops::is_track_audible(&self.keysounds.document, tid))
-            && let Some(audio) = self.audio.as_ref()
+        if let Some(Ok((track_id, clip, gain))) = try_take_channel(&mut self.jobs.async_jobs.keysounds_preview_rx)
+            && track_id.is_none_or(|tid| crate::keysound_ops::is_track_audible(&self.keysound.keysounds.document, tid))
+            && let Some(audio) = self.playback.audio.as_ref()
         {
             audio.audition(clip, gain);
         }
-        if let Some(msg) = try_take_channel(&mut self.async_jobs.vst3_scan) {
-            self.async_jobs.vst3_scan_result = Some(match msg {
+        if let Some(msg) = try_take_channel(&mut self.jobs.async_jobs.vst3_scan) {
+            self.jobs.async_jobs.vst3_scan_result = Some(match msg {
                 Ok(Ok((report, blacklist, dirty))) => {
-                    self.vst3.apply_scan_result(&report, blacklist, dirty);
+                    self.plugins.vst3.apply_scan_result(&report, blacklist, dirty);
                     Ok(report)
                 }
                 Ok(Err(err)) => Err(err),
@@ -433,23 +434,23 @@ impl Application {
             self.bump_view_revision();
         }
 
-        if let Some(msg) = try_take_channel(&mut self.async_jobs.drum_vst_bounce) {
-            self.async_jobs.drum_vst_bounce_result = Some(match msg {
+        if let Some(msg) = try_take_channel(&mut self.jobs.async_jobs.drum_vst_bounce) {
+            self.jobs.async_jobs.drum_vst_bounce_result = Some(match msg {
                 Ok(Ok(DrumVstBounceWorkerDone::Preview { generation, payload })) => {
-                    if self.bounce_cancel.is_cancelled() {
+                    if self.keysound.bounce_cancel.is_cancelled() {
                         Err("Render cancelled.".into())
-                    } else if generation != self.document_generation || self.document.is_none() {
+                    } else if generation != self.doc_session.document_generation || self.doc_session.document.is_none() {
                         Err("Difficulty changed while previewing Drum VST3.".into())
                     } else {
                         Ok(DrumVstBounceOutcome::Preview(payload))
                     }
                 }
                 Ok(Ok(DrumVstBounceWorkerDone::Rendered { generation, plan, outputs, hit_sources, staged_samples })) => {
-                    if self.bounce_cancel.is_cancelled() {
+                    if self.keysound.bounce_cancel.is_cancelled() {
                         Err("Render cancelled.".into())
-                    } else if generation != self.document_generation || self.document.is_none() {
+                    } else if generation != self.doc_session.document_generation || self.doc_session.document.is_none() {
                         Err("Difficulty changed while rendering Drum VST3.".into())
-                    } else if self.busy || self.is_stroke_open() {
+                    } else if self.jobs.busy || self.is_stroke_open() {
                         Err("Finish the current operation before committing rendered drums.".into())
                     } else {
                         self.finish_rendered_drum_vst_samples(plan, outputs, hit_sources, staged_samples)
@@ -463,35 +464,36 @@ impl Application {
         }
 
         self.poll_keysound_vst3_restore();
-        if let Some(msg) = try_take_channel(&mut self.async_jobs.keysounds_vst3_load) {
-            self.async_jobs.keysounds_vst3_load_result = Some(match msg {
+        if let Some(msg) = try_take_channel(&mut self.jobs.async_jobs.keysounds_vst3_load) {
+            self.jobs.async_jobs.keysounds_vst3_load_result = Some(match msg {
                 Ok(done) => {
-                    let stale = done.generation != self.document_generation || !self.keysounds.document.tracks.iter().any(|t| t.id == done.track_id);
+                    let stale = done.generation != self.doc_session.document_generation
+                        || !self.keysound.keysounds.document.tracks.iter().any(|t| t.id == done.track_id);
                     match done.result {
                         Ok((mut session, _state)) if stale => {
                             let _ = session.quit();
                             Err("Keysound track changed before VST3 finished loading.".into())
                         }
                         Ok((session, state)) => {
-                            let before = self.keysounds.document.clone();
-                            let loaded = self.vst3.insert_loaded_session(&done.plugin_path, done.plugin_uid.clone(), PluginRole::Instrument, session);
-                            if let Some(prev_inst) = self.keysound_history.track_instances.insert(done.track_id, loaded.id.clone()) {
+                            let before = self.keysound.keysounds.document.clone();
+                            let loaded = self.plugins.vst3.insert_loaded_session(&done.plugin_path, done.plugin_uid.clone(), PluginRole::Instrument, session);
+                            if let Some(prev_inst) = self.keysound.keysound_history.track_instances.insert(done.track_id, loaded.id.clone()) {
                                 self.detach_keysound_vst_track(done.track_id);
-                                let _ = self.vst3.unload_plugin(&prev_inst);
+                                let _ = self.plugins.vst3.unload_plugin(&prev_inst);
                             }
                             self.attach_keysound_vst3_slot(done.track_id, &loaded.id);
-                            if let Some(track) = self.keysounds.document.tracks.iter_mut().find(|t| t.id == done.track_id) {
+                            if let Some(track) = self.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == done.track_id) {
                                 track.instrument.name = format!("{} ({})", done.plugin_name, loaded.id);
                                 track.instrument.soundfont_path = Some(done.plugin_path.to_string_lossy().into_owned());
                                 track.instrument.vst3_plugin_uid = done.plugin_uid;
                                 track.instrument.vst3_state_b64 = state;
                             }
-                            self.keysound_history.active_track_id = Some(done.track_id);
+                            self.keysound.keysound_history.active_track_id = Some(done.track_id);
                             self.remember_last_vst3_instrument(done.track_id, Some(&done.plugin_name));
-                            if self.keysounds.document != before {
-                                self.keysound_history.record(before);
+                            if self.keysound.keysounds.document != before {
+                                self.keysound.keysound_history.record(before);
                             } else {
-                                self.keysound_history.revision = self.keysound_history.revision.saturating_add(1);
+                                self.keysound.keysound_history.revision = self.keysound.keysound_history.revision.saturating_add(1);
                             }
                             Ok(keysounds_summary_json(self))
                         }
@@ -503,18 +505,18 @@ impl Application {
             self.bump_view_revision();
         }
 
-        if let Some(msg) = try_take_channel(&mut self.async_jobs.keysounds_bounce) {
-            if self.async_jobs.keysound_write.take().is_some() {
-                self.busy = false;
+        if let Some(msg) = try_take_channel(&mut self.jobs.async_jobs.keysounds_bounce) {
+            if self.jobs.async_jobs.keysound_write.take().is_some() {
+                self.jobs.busy = false;
             }
-            self.async_jobs.keysounds_bounce_result = Some(match msg {
+            self.jobs.async_jobs.keysounds_bounce_result = Some(match msg {
                 Ok(Ok(KeysoundsBounceWorkerDone::Preview { generation, preview, newly_loaded_sf })) => {
                     for (path, inst) in newly_loaded_sf {
-                        self.keysound_history.soundfont_cache.entry(path).or_insert(inst);
+                        self.keysound.keysound_history.soundfont_cache.entry(path).or_insert(inst);
                     }
-                    if self.bounce_cancel.is_cancelled() {
+                    if self.keysound.bounce_cancel.is_cancelled() {
                         Err("Render cancelled.".into())
-                    } else if generation != self.document_generation || self.document.is_none() {
+                    } else if generation != self.doc_session.document_generation || self.doc_session.document.is_none() {
                         Err("Difficulty changed while previewing keysounds.".into())
                     } else {
                         let mut out = keysounds_summary_json(self);
@@ -524,7 +526,7 @@ impl Application {
                 }
                 Ok(Ok(KeysoundsBounceWorkerDone::Generated(stage))) => commit_staged_keysounds(self, *stage),
                 Ok(Ok(KeysoundsBounceWorkerDone::ExportedHitsounds(stage))) => {
-                    if self.bounce_cancel.is_cancelled() {
+                    if self.keysound.bounce_cancel.is_cancelled() {
                         Err("Render cancelled.".into())
                     } else {
                         crate::keysound_export::commit_staged_hitsound_export(self, *stage)
@@ -536,10 +538,10 @@ impl Application {
             self.bump_view_revision();
         }
 
-        if let Some(msg) = try_take_channel(&mut self.async_jobs.mixer_fx_add) {
-            self.async_jobs.mixer_fx_result = Some(match msg {
+        if let Some(msg) = try_take_channel(&mut self.jobs.async_jobs.mixer_fx_add) {
+            self.jobs.async_jobs.mixer_fx_result = Some(match msg {
                 Ok(done) => {
-                    if done.generation != self.document_generation || self.document.is_none() {
+                    if done.generation != self.doc_session.document_generation || self.doc_session.document.is_none() {
                         if let Ok((mut session, _)) = done.result {
                             let _ = session.quit();
                         }
@@ -553,9 +555,12 @@ impl Application {
             self.bump_view_revision();
         }
 
-        if let Some(msg) = try_take_channel(&mut self.async_jobs.mixer_fx_restore) {
+        if let Some(msg) = try_take_channel(&mut self.jobs.async_jobs.mixer_fx_restore) {
             if let Ok(done) = msg {
-                if done.seq != self.async_jobs.mixer_fx_restore_seq || done.generation != self.document_generation || self.document.is_none() {
+                if done.seq != self.jobs.async_jobs.mixer_fx_restore_seq
+                    || done.generation != self.doc_session.document_generation
+                    || self.doc_session.document.is_none()
+                {
                     for (_, res) in done.outcomes {
                         if let Ok((mut session, _)) = res {
                             let _ = session.quit();
@@ -568,8 +573,8 @@ impl Application {
             self.bump_view_revision();
         }
 
-        if let Some(msg) = try_take_channel(&mut self.async_jobs.sound_set_save) {
-            self.async_jobs.sound_set_save_result = Some(match msg {
+        if let Some(msg) = try_take_channel(&mut self.jobs.async_jobs.sound_set_save) {
+            self.jobs.async_jobs.sound_set_save_result = Some(match msg {
                 Ok(Ok((saved_name, silent))) => {
                     self.apply_save_sound_set_success(&saved_name, silent);
                     Ok(())
@@ -729,7 +734,7 @@ Version: Normal
         assert_token_bumps!("set_preview_skin", app.set_preview_skin(Some("default".into())));
         assert_token_bumps!("set_selection_lane_scope", app.set_selection_lane_scope(Some(BTreeSet::from([SampleIdentity::File("kick.wav".into())]))).unwrap());
         assert_token_bumps!("set_export_settings", app.set_export_settings(crate::ExportSettings::default()).unwrap());
-        assert_token_bumps!("keysound_history.mark_saved", app.keysound_history.mark_saved(scratch.path("p.dawsuks"), vec![1, 2]));
+        assert_token_bumps!("keysound_history.mark_saved", app.keysound.keysound_history.mark_saved(scratch.path("p.dawsuks"), vec![1, 2]));
         let t1 = app.keysounds_add_track("Lead", None);
         let t2 = app.keysounds_add_track("Pad", None);
         assert_ne!(t1, t2);
@@ -755,14 +760,14 @@ Version: Normal
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.open_now(crate::OpenSource::Map(map));
         poll_until(&mut app, |a| a.document().is_some() && !a.is_busy());
-        assert!(app.drum_vst_saved.is_none());
+        assert!(app.plugins.drum_vst_saved.is_none());
 
         app.spawn_load_drum_vst(scratch.path("missing.vst3"), None);
         assert!(app.has_active_background_jobs());
         poll_until(&mut app, |a| !a.has_active_background_jobs());
         assert!(app.drum_vst().is_none());
-        assert!(app.drum_vst_saved.is_none(), "a plug-in that never loaded must not become the session's drum VST3");
-        assert!(!app.async_jobs.drum_vst_write_session_on_attach);
+        assert!(app.plugins.drum_vst_saved.is_none(), "a plug-in that never loaded must not become the session's drum VST3");
+        assert!(!app.jobs.async_jobs.drum_vst_write_session_on_attach);
     }
 
     #[test]
@@ -788,22 +793,22 @@ Version: Normal
         assert!(!app.has_disk_write_in_flight());
 
         let (_drum_send, drum_recv) = mpsc::channel();
-        app.async_jobs.drum_vst_bounce = Some(drum_recv);
+        app.jobs.async_jobs.drum_vst_bounce = Some(drum_recv);
         assert!(app.has_disk_write_in_flight(), "Drum VST3 bounce writes renders");
         assert!(!app.is_busy());
-        app.async_jobs.drum_vst_bounce = None;
+        app.jobs.async_jobs.drum_vst_bounce = None;
 
         let (_keys_send, keys_recv) = mpsc::channel();
-        app.async_jobs.keysounds_bounce = Some(keys_recv);
+        app.jobs.async_jobs.keysounds_bounce = Some(keys_recv);
         assert!(app.has_disk_write_in_flight(), "keysound bounce writes WAVs into the mapset");
         assert!(!app.is_busy());
-        app.async_jobs.keysounds_bounce = None;
+        app.jobs.async_jobs.keysounds_bounce = None;
 
         let (_set_send, set_recv) = mpsc::channel();
-        app.async_jobs.sound_set_save = Some(set_recv);
+        app.jobs.async_jobs.sound_set_save = Some(set_recv);
         assert!(app.has_disk_write_in_flight(), "sound set save writes the set");
         assert!(!app.is_busy());
-        app.async_jobs.sound_set_save = None;
+        app.jobs.async_jobs.sound_set_save = None;
 
         assert!(!app.has_disk_write_in_flight());
     }
@@ -921,14 +926,14 @@ Version: Normal
         app.spawn_keysounds_bounce(json!({}), true).unwrap();
         let second = app.spawn_keysounds_bounce(json!({}), true);
         assert!(second.is_err(), "a second bounce must be refused while one runs");
-        app.bounce_cancel.cancel();
+        app.keysound.bounce_cancel.cancel();
         assert!(app.spawn_keysounds_bounce(json!({}), true).is_err());
-        assert!(app.bounce_cancel.is_cancelled(), "a refused spawn leaves the cancel standing");
+        assert!(app.keysound.bounce_cancel.is_cancelled(), "a refused spawn leaves the cancel standing");
         poll_until(&mut app, |a| !a.has_active_background_jobs());
         let _ = app.take_keysounds_bounce_result().expect("first bounce result");
 
         app.spawn_keysounds_bounce(json!({}), false).unwrap();
-        app.bounce_cancel.cancel();
+        app.keysound.bounce_cancel.cancel();
         poll_until(&mut app, |a| !a.has_active_background_jobs());
         let cancelled = app.take_keysounds_bounce_result().expect("cancelled bounce").unwrap_err();
         assert!(cancelled.contains("cancelled"));
@@ -979,8 +984,8 @@ Version: Normal
         proj.save(settings).unwrap();
 
         let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.project_root = Some(projects.clone());
-        app.vst3 = crate::vst3::Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(scratch.path("missing-dawsu-vst3-host.exe"));
+        app.doc_session.project_root = Some(projects.clone());
+        app.plugins.vst3 = crate::vst3::Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(scratch.path("missing-dawsu-vst3-host.exe"));
 
         app.open_now(crate::OpenSource::Map(map.clone()));
         poll_until(&mut app, |a| a.document().is_some() && !a.is_busy());
@@ -1003,8 +1008,8 @@ Version: Normal
         let dummy_host = scratch.path("dummy-restore-host.exe");
         std::fs::write(&dummy_host, b"").unwrap();
         let mut async_app = Application::headless_with_projects(scratch.path("data2"));
-        async_app.project_root = Some(projects);
-        async_app.vst3 = crate::vst3::Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(dummy_host);
+        async_app.doc_session.project_root = Some(projects);
+        async_app.plugins.vst3 = crate::vst3::Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(dummy_host);
         async_app.open_now(crate::OpenSource::Map(map));
         poll_until(&mut async_app, |a| a.document().is_some() && !a.is_busy());
         poll_until(&mut async_app, |a| !a.has_active_background_jobs());
@@ -1028,7 +1033,7 @@ Version: Normal
         let dummy_host = scratch.path("dummy-vst3-host.exe");
         std::fs::write(&dummy_host, b"").unwrap();
         let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.vst3 = crate::vst3::Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(dummy_host);
+        app.plugins.vst3 = crate::vst3::Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(dummy_host);
         app.open_now(crate::OpenSource::Map(map));
         poll_until(&mut app, |a| a.document().is_some() && !a.is_busy());
 
@@ -1053,7 +1058,7 @@ Version: Normal
         let dummy_host = scratch.path("dummy-vst3-host.exe");
         std::fs::write(&dummy_host, b"").unwrap();
         let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.vst3 = crate::vst3::Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(dummy_host);
+        app.plugins.vst3 = crate::vst3::Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(dummy_host);
         app.open_now(crate::OpenSource::Map(map.clone()));
         poll_until(&mut app, |a| a.document().is_some() && !a.is_busy());
 
@@ -1065,24 +1070,24 @@ Version: Normal
         // 2. Non-preview spawn_keysounds_bounce refuses active sweep immediately without blocking
         //    and leaves a standing bounce_cancel untouched.
         let (sweep_tx, sweep_rx) = mpsc::channel();
-        app.sweep = Some(sweep_rx);
-        app.bounce_cancel.cancel();
+        app.jobs.sweep = Some(sweep_rx);
+        app.keysound.bounce_cancel.cancel();
         let t0 = Instant::now();
         let refused = app.spawn_keysounds_bounce(json!({}), false);
         assert!(refused.is_err(), "must refuse while sweep is running");
         assert!(t0.elapsed() < Duration::from_secs(1), "must not block waiting on sweep");
-        assert!(app.bounce_cancel.is_cancelled());
+        assert!(app.keysound.bounce_cancel.is_cancelled());
         drop(sweep_tx);
-        app.sweep = None;
-        app.bounce_cancel.reset();
+        app.jobs.sweep = None;
+        app.keysound.bounce_cancel.reset();
 
         // 3. spawn_drum_vst_bounce refuses missing drum instrument and concurrent keysounds bounce
         assert!(app.spawn_drum_vst_bounce(VelocityExportMode::ExactPerVolume, BounceAudioFormat::Wav16, true, true, true).is_err());
         let (bounce_tx, bounce_rx) = mpsc::channel();
-        app.async_jobs.keysounds_bounce = Some(bounce_rx);
+        app.jobs.async_jobs.keysounds_bounce = Some(bounce_rx);
         assert!(app.spawn_drum_vst_bounce(VelocityExportMode::ExactPerVolume, BounceAudioFormat::Wav16, true, true, true).is_err());
         drop(bounce_tx);
-        app.async_jobs.keysounds_bounce = None;
+        app.jobs.async_jobs.keysounds_bounce = None;
 
         // 4. spawn_keysounds_load_vst3 validates track, blocks concurrent loads, and settles error
         assert!(app.spawn_keysounds_load_vst3(999_999, scratch.path("missing.vst3"), None, "Missing".into()).is_err());
@@ -1095,7 +1100,7 @@ Version: Normal
 
         // 5. spawn_vst3_scan skips when a scan is already active
         let (scan_tx, scan_rx) = mpsc::channel();
-        app.async_jobs.vst3_scan = Some(scan_rx);
+        app.jobs.async_jobs.vst3_scan = Some(scan_rx);
         app.spawn_vst3_scan(false);
         assert!(
             scan_tx
@@ -1112,11 +1117,11 @@ Version: Normal
 
         // 6. spawn_save_sound_set_from_selection refuses when already saving
         let (ss_tx, ss_rx) = mpsc::channel();
-        app.async_jobs.sound_set_save = Some(ss_rx);
+        app.jobs.async_jobs.sound_set_save = Some(ss_rx);
         let save_err = app.spawn_save_sound_set_from_selection(map, "DupSet".into()).unwrap_err();
         assert!(matches!(save_err, SaveSetError::Refused(_)));
         drop(ss_tx);
-        app.async_jobs.sound_set_save = None;
+        app.jobs.async_jobs.sound_set_save = None;
 
         // 7. poll_keysounds_vst3_load transitions pending -> settled -> cancelled
         app.spawn_keysounds_load_vst3(tid, scratch.path("missing-ks-poll.vst3"), None, "MissingKs".into()).unwrap();
@@ -1142,7 +1147,7 @@ Version: Normal
         // document_generation catches up to the old drum_vst_generation.
         let gen3 = app.spawn_load_drum_vst(scratch.path("missing-drum-3.vst3"), None);
         poll_until(&mut app, |a| !a.is_drum_vst_loading());
-        app.async_jobs.drum_vst_load_result = Some(Ok(()));
+        app.jobs.async_jobs.drum_vst_load_result = Some(Ok(()));
         let map2 = scratch.path("map2.osu");
         std::fs::write(&map2, MINIMAL_MAP).unwrap();
         app.open_now(crate::OpenSource::Map(map2.clone()));

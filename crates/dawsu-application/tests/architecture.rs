@@ -37,7 +37,6 @@ const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
     ("crates/dawsu-application/src/drum_view.rs", 878),
     ("crates/dawsu-application/src/export.rs", 1009),
     ("crates/dawsu-application/src/keysound_session.rs", 1460),
-    ("crates/dawsu-application/src/lib.rs", 1147),
     ("crates/dawsu-application/src/mixer_fx.rs", 1175),
     ("crates/dawsu-application/src/mixes.rs", 949),
     ("crates/dawsu-application/src/output.rs", 1023),
@@ -194,7 +193,7 @@ fn no_oncelock_result_in_production_code() {
 
 #[test]
 fn application_struct_does_not_add_new_raw_pub_fields() {
-    let legacy_pub_fields = ["waveform", "keymap", "midi_recorder", "keysounds", "keysound_history", "bounce_cancel", "vst3", "mixer_fx"];
+    let legacy_pub_fields: [&str; 0] = [];
     let text = fs::read_to_string(workspace_root().join("crates/dawsu-application/src/lib.rs")).unwrap();
     let lines = non_test_lines(&text);
     let mut in_app_struct = false;
@@ -228,6 +227,46 @@ fn application_struct_does_not_add_new_raw_pub_fields() {
     let stale: Vec<&str> = legacy_pub_fields.into_iter().filter(|f| !seen_legacy.contains(f)).collect();
     assert!(stale.is_empty(), "stale legacy_pub_fields entries (ratchet down list now that fields are encapsulated): {stale:?}");
     assert!(unexpected.is_empty(), "new raw `pub` field(s) added to Application:\n{}", unexpected.join("\n"));
+}
+
+#[test]
+fn application_struct_stays_grouped_into_at_most_15_top_level_fields() {
+    const MAX_TOP_LEVEL_FIELDS: usize = 15;
+    let text = fs::read_to_string(workspace_root().join("crates/dawsu-application/src/lib.rs")).unwrap();
+    let lines = non_test_lines(&text);
+    let mut in_app_struct = false;
+    let mut found_struct = false;
+    let mut fields = Vec::new();
+
+    for (_line_no, line) in lines {
+        let trimmed = line.trim();
+        if !in_app_struct {
+            if trimmed.starts_with("pub struct Application {") {
+                in_app_struct = true;
+                found_struct = true;
+            }
+            continue;
+        }
+        if trimmed == "}" {
+            break;
+        }
+        if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some((name, _ty)) = trimmed.split_once(':') {
+            let field = name.split_whitespace().last().unwrap_or("").trim();
+            if !field.is_empty() {
+                fields.push(field.to_string());
+            }
+        }
+    }
+
+    assert!(found_struct, "could not locate `pub struct Application` in lib.rs");
+    assert!(
+        fields.len() <= MAX_TOP_LEVEL_FIELDS,
+        "pub struct Application has {} top-level fields (max {MAX_TOP_LEVEL_FIELDS}); add new fields to an owned sub-struct in app_state.rs instead: {fields:?}",
+        fields.len()
+    );
 }
 
 #[test]

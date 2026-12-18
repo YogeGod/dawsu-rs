@@ -13,7 +13,7 @@ const LONG_SLIDER: &str = concat!(
 
 fn app_in(scratch: &Scratch) -> Application {
     let mut app = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
-    app.preferences.default_samples = scratch.path("defaults");
+    app.shell.preferences.default_samples = scratch.path("defaults");
     app
 }
 
@@ -34,7 +34,7 @@ fn save(app: &mut Application) {
         app.answer_save_review(true);
         wait(app);
     }
-    assert!(app.error.is_none() && !app.is_dirty(), "{:?}", app.error);
+    assert!(app.shell.error.is_none() && !app.is_dirty(), "{:?}", app.shell.error);
 }
 
 fn body_volume(app: &mut Application, volume: i32) {
@@ -135,7 +135,7 @@ fn recovery_undo_restores_both_saved_and_unsaved_tick_changes() {
     app.set_slider_tick_override(0, 1500., None).unwrap();
     app.set_slider_tick_override(0, 2500., Some((SampleSet::Drum, 4))).unwrap();
     let mut restored = crash_and_restore(&scratch, app);
-    assert!(restored.error.is_none(), "{:?}", restored.error);
+    assert!(restored.shell.error.is_none(), "{:?}", restored.shell.error);
     restored.command("undo");
     assert_eq!(restored.slider_tick_override_at(1500.), Some((SampleSet::Soft, 3)));
     assert_eq!(restored.slider_tick_override_at(2500.), None);
@@ -172,7 +172,7 @@ fn recovery_keeps_slider_body_edits_before_and_after_save() {
         }
         let expected = app.document().unwrap().composer.hitsounds().bodies()[0].state();
         let mut restored = crash_and_restore(&scratch, app);
-        assert!(restored.error.is_none(), "{:?}", restored.error);
+        assert!(restored.shell.error.is_none(), "{:?}", restored.shell.error);
         assert_eq!(restored.document().unwrap().composer.hitsounds().bodies()[0].state(), expected);
         if saved {
             restored.command("undo");
@@ -196,7 +196,7 @@ fn a_recovery_copy_made_after_a_save_restores_with_or_without_a_tick_sound() {
         app.command("selectAll");
         app.selection_volume(50, false);
         let restored = crash_and_restore(&scratch, app);
-        assert!(restored.error.is_none(), "tick sound saved: {tick_before_save}: {:?}", restored.error);
+        assert!(restored.shell.error.is_none(), "tick sound saved: {tick_before_save}: {:?}", restored.shell.error);
         assert!(restored.is_dirty(), "the edit after the Save is unsaved again");
         assert!(!hit_volumes(&restored).is_empty() && hit_volumes(&restored).iter().all(|&v| v == 50), "{:?}", hit_volumes(&restored));
         let expected = tick_before_save.then_some((SampleSet::Drum, 2));
@@ -216,7 +216,7 @@ fn restore_saves_like_the_session(scratch: &Scratch, path: &Path, mut app: Appli
     let mut restored = app_in(scratch);
     restored.restore_recovery(&offer.id).unwrap();
     wait(&mut restored);
-    assert!(restored.error.is_none(), "{:?}", restored.error);
+    assert!(restored.shell.error.is_none(), "{:?}", restored.shell.error);
     assert!(restored.is_dirty(), "unsaved tick sounds are unsaved again");
     check(&restored);
     save(&mut restored);
@@ -283,7 +283,7 @@ fn a_tick_sound_beside_a_sample_mix_saves_and_comes_back_with_a_recovery_copy() 
     }
     let with_project = |scratch: &Scratch| {
         let mut app = app_in(scratch);
-        app.project_root = Some(scratch.path("projects"));
+        app.doc_session.project_root = Some(scratch.path("projects"));
         app
     };
     let path = scratch.path("map").join("Map.osu");
@@ -291,11 +291,11 @@ fn a_tick_sound_beside_a_sample_mix_saves_and_comes_back_with_a_recovery_copy() 
     fs::write(&path, LONG_SLIDER.replace("0,500,4,2,1,60,1,0", "0,500,4,1,0,60,1,0")).unwrap();
     let mut app = with_project(&scratch);
     open(&mut app, path.clone());
-    app.active_lane = app.document().unwrap().composer.lanes.iter().position(|lane| lane == &hitnormal(0)).unwrap();
+    app.editor_view.active_lane = app.document().unwrap().composer.lanes.iter().position(|lane| lane == &hitnormal(0)).unwrap();
     app.command("addNumberedLayer");
-    assert!(app.error.is_none(), "{:?}", app.error);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     // The slider head plays the skin's hitnormal and layer 2 at 40: Save writes a sample mix there.
-    app.document.as_mut().unwrap().composer.apply("Mix", |hits| {
+    app.doc_session.document.as_mut().unwrap().composer.apply("Mix", |hits| {
         hits.add_hit(dawsu_hitsounding::MomentId(0), hitnormal(2));
         hits.set_hit_volume(dawsu_hitsounding::MomentId(0), &hitnormal(2), 40);
     });
@@ -313,7 +313,7 @@ fn a_tick_sound_beside_a_sample_mix_saves_and_comes_back_with_a_recovery_copy() 
     let mut restored = with_project(&scratch);
     restored.restore_recovery(&offer.id).unwrap();
     wait(&mut restored);
-    assert!(restored.error.is_none(), "{:?}", restored.error);
+    assert!(restored.shell.error.is_none(), "{:?}", restored.shell.error);
     assert_eq!(restored.slider_tick_override_at(1500.0), Some((SampleSet::Drum, 2)));
 }
 
@@ -376,20 +376,20 @@ fn recovery_after_deleting_an_owned_circle_keeps_original_ownership() {
 
     let launch = || {
         let mut app = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
-        app.project_root = Some(scratch.path("projects"));
+        app.doc_session.project_root = Some(scratch.path("projects"));
         open(&mut app, map.clone());
         app
     };
     let mut app = launch();
     app.set_hs_mode(true);
     // It rounds to the original, also centered circle's file time.
-    app.document.as_mut().unwrap().composer.add(1000.25, lane.clone(), 67, 0.0);
+    app.doc_session.document.as_mut().unwrap().composer.add(1000.25, lane.clone(), 67, 0.0);
     save(&mut app);
     assert_eq!(app.document().unwrap().file.hit_objects().len(), 2);
     drop(app);
 
     let erase = |app: &mut Application| {
-        let composer = &mut app.document.as_mut().unwrap().composer;
+        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
         let id = composer.hitsounds().moments().iter().position(|m| m.has_hit(&lane)).unwrap();
         composer.apply("Erase owned hit", |hits| hits.remove_hit(dawsu_hitsounding::MomentId(id), &lane));
     };
@@ -397,15 +397,15 @@ fn recovery_after_deleting_an_owned_circle_keeps_original_ownership() {
     erase(&mut reopened);
     save(&mut reopened);
     assert_eq!(std::fs::read(&map).unwrap(), original);
-    reopened.document.as_mut().unwrap().composer.apply("Later edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 33));
+    reopened.doc_session.document.as_mut().unwrap().composer.apply("Later edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 33));
     reopened.refresh_recovery_edit();
     let offer = reopened.write_recovery_copy().unwrap().unwrap();
     drop(reopened);
     let mut restored = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
-    restored.project_root = Some(scratch.path("projects"));
+    restored.doc_session.project_root = Some(scratch.path("projects"));
     restored.restore_recovery(&offer.id).unwrap();
     wait(&mut restored);
-    assert!(restored.error.is_none(), "{:?}", restored.error);
+    assert!(restored.shell.error.is_none(), "{:?}", restored.shell.error);
     assert_eq!(restored.document().unwrap().owned_hs_circles.len(), 1);
     save(&mut restored);
     assert_eq!(restored.document().unwrap().file.hit_objects().len(), 1);
@@ -423,8 +423,8 @@ fn imported_tick_on_mapper_kiai_line_survives_save_and_sweep() {
         let source = scratch.path("tick.wav");
         wav(&source, 1234);
         let mut app = app_in(&scratch);
-        app.project_root = Some(scratch.path("projects"));
-        app.preferences.clean_redundant_greenlines = clean;
+        app.doc_session.project_root = Some(scratch.path("projects"));
+        app.shell.preferences.clean_redundant_greenlines = clean;
         open(&mut app, path.clone());
         let tick = app.slider_body_info(0).unwrap().tick_times_ms[0];
         assert!((tick - 1500.6).abs() < 0.001);
@@ -441,12 +441,12 @@ fn imported_tick_on_mapper_kiai_line_survives_save_and_sweep() {
         assert!(doc.pending.get(&name).is_none());
         drop(app);
         let mut reopened = app_in(&scratch);
-        reopened.project_root = Some(scratch.path("projects"));
+        reopened.doc_session.project_root = Some(scratch.path("projects"));
         open(&mut reopened, path.clone());
         reopened.start_sweep(false);
-        assert!(reopened.sweep.is_some());
+        assert!(reopened.jobs.sweep.is_some());
         wait(&mut reopened);
-        assert!(reopened.sweep.is_none());
+        assert!(reopened.jobs.sweep.is_none());
         assert!(root.join(name).is_file());
     }
 }

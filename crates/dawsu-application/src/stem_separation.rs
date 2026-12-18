@@ -209,14 +209,14 @@ mod enabled {
         /// Pure in-memory key for the open difficulty's song (`(mapset_dir, AudioFilename)`).
         /// Performs zero filesystem I/O so it is safe to call from 60 Hz UI draw loops.
         fn open_song_key(&self) -> Option<(PathBuf, String)> {
-            let document = self.document.as_ref()?;
+            let document = self.doc_session.document.as_ref()?;
             let folder = document.path.parent()?.to_path_buf();
             let name = document.file.general("AudioFilename")?;
             Some((folder, name))
         }
 
         fn open_song_path(&self) -> Option<PathBuf> {
-            let document = self.document.as_ref()?;
+            let document = self.doc_session.document.as_ref()?;
             let folder = document.path.parent()?;
             let name = document.file.general("AudioFilename")?;
             crate::safe_child(folder, &name).ok()
@@ -226,7 +226,7 @@ mod enabled {
         /// currently open song. Returns `None` when idle, done, cancelled, failed, or running for
         /// a different song. Safe to call every frame from the 60 Hz UI thread.
         pub fn stem_separation_job_progress(&self) -> Option<(StemSeparationJobState, Option<f32>)> {
-            let job = self.stem_separation.active.as_ref()?;
+            let job = self.plugins.stem_separation.active.as_ref()?;
             let current_key = self.open_song_key()?;
             if job.song_key.as_ref() != Some(&current_key) {
                 return None;
@@ -241,35 +241,40 @@ mod enabled {
 
         fn cached_stem_for_open_song(&self) -> Option<PathBuf> {
             let song_path = self.open_song_path()?;
-            let hash = self.stem_separation.song_sha256_hex(&song_path).ok()?;
-            let cached = stem_cache_path(&self.data_root, &hash);
+            let hash = self.plugins.stem_separation.song_sha256_hex(&song_path).ok()?;
+            let cached = stem_cache_path(&self.shell.data_root, &hash);
             if cached.is_file() { Some(cached) } else { None }
         }
 
         fn build_stem_separation_status(&self) -> StemSeparationStatus {
-            let model_path = default_model_path(&self.data_root);
+            let model_path = default_model_path(&self.shell.data_root);
             let model_meta = fs::metadata(&model_path).ok();
             // Size only: the full SHA-256 check runs before the model is used, not on every poll.
             let model_ready = model_meta.as_ref().is_some_and(|m| m.is_file() && m.len() == DEFAULT_MODEL_SIZE);
             let model_size_bytes = model_meta.filter(|m| m.is_file()).map(|m| m.len());
-            let runtime_ready = find_onnxruntime_library(&self.data_root, false).is_some();
+            let runtime_ready = find_onnxruntime_library(&self.shell.data_root, false).is_some();
             let song_path = self.open_song_path();
             let song_name = song_path.as_deref().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
             let cached_stem_path = self.cached_stem_for_open_song().map(|p| p.to_string_lossy().into_owned());
             let download_bytes_needed = if runtime_ready { 0 } else { ORT_PACKAGE_SIZE } + if model_ready { 0 } else { DEFAULT_MODEL_SIZE };
-            let job_matches_open_song =
-                self.stem_separation.active.as_ref().and_then(|job| job.song_path.as_deref()).is_some_and(|job_song| song_path.as_deref() == Some(job_song));
+            let job_matches_open_song = self
+                .plugins
+                .stem_separation
+                .active
+                .as_ref()
+                .and_then(|job| job.song_path.as_deref())
+                .is_some_and(|job_song| song_path.as_deref() == Some(job_song));
 
             StemSeparationStatus {
-                job: self.stem_separation.current_state(),
+                job: self.plugins.stem_separation.current_state(),
                 model_ready,
                 runtime_ready,
                 model_size_bytes,
                 cached_stem_path,
-                song_loaded: self.song.is_some(),
+                song_loaded: self.playback.song.is_some(),
                 song_name,
                 // A stem still decoding counts: the dialog offers "Separate again", not "Load cached drums".
-                active_stem_loaded: self.has_drum_stem() || self.drum_stem_loading,
+                active_stem_loaded: self.has_drum_stem() || self.playback.drum_stem_loading,
                 active_stem_monitoring: self.is_monitoring_stem(),
                 download_bytes_needed,
                 job_matches_open_song,
@@ -279,11 +284,11 @@ mod enabled {
         /// Called from `poll()`: the first time a finished job is seen for the open song, its stem
         /// loads into the Song ↔ Stem monitor (`T`), whether or not the dialog is still asking.
         pub(crate) fn poll_stem_separation(&mut self) {
-            if !self.stem_separation.has_unapplied_done() {
+            if !self.plugins.stem_separation.has_unapplied_done() {
                 return;
             }
             let current_song = self.open_song_path();
-            if let Some(stem_path) = self.stem_separation.take_unapplied_done(current_song.as_deref()) {
+            if let Some(stem_path) = self.plugins.stem_separation.take_unapplied_done(current_song.as_deref()) {
                 self.load_drum_stem(stem_path);
             }
         }
@@ -296,21 +301,21 @@ mod enabled {
 
         /// Starts background on-demand drum stem separation for the currently open song.
         pub fn stem_separation_start(&mut self, options: StemSeparationStartOptions) -> Result<StemSeparationStatus, String> {
-            if self.stem_separation.is_running() {
+            if self.plugins.stem_separation.is_running() {
                 return Ok(self.build_stem_separation_status());
             }
             let song_path = self.open_song_path().ok_or_else(|| "Open a map with a song first.".to_string())?;
-            let song_clip = self.song.clone().ok_or_else(|| "Wait for the song audio to finish loading first.".to_string())?;
+            let song_clip = self.playback.song.clone().ok_or_else(|| "Wait for the song audio to finish loading first.".to_string())?;
 
-            let song_hash = self.stem_separation.song_sha256_hex(&song_path)?;
-            let out_stem_path = stem_cache_path(&self.data_root, &song_hash);
+            let song_hash = self.plugins.stem_separation.song_sha256_hex(&song_path)?;
+            let out_stem_path = stem_cache_path(&self.shell.data_root, &song_hash);
 
             let song_key = self.open_song_key();
             if !options.force_rerun && out_stem_path.is_file() {
-                self.stem_separation.generation += 1;
-                let generation = self.stem_separation.generation;
-                self.stem_separation.applied_generation = generation;
-                self.stem_separation.active = Some(Arc::new(SharedJob {
+                self.plugins.stem_separation.generation += 1;
+                let generation = self.plugins.stem_separation.generation;
+                self.plugins.stem_separation.applied_generation = generation;
+                self.plugins.stem_separation.active = Some(Arc::new(SharedJob {
                     state: Mutex::new(StemSeparationJobState::Done { stem_path: out_stem_path.to_string_lossy().into_owned() }),
                     cancel: Arc::new(AtomicBool::new(false)),
                     generation,
@@ -328,8 +333,8 @@ mod enabled {
                 return Err(format!("Model file not found: {}", custom.display()));
             }
 
-            self.stem_separation.generation += 1;
-            let generation = self.stem_separation.generation;
+            self.plugins.stem_separation.generation += 1;
+            let generation = self.plugins.stem_separation.generation;
             let cancel = Arc::new(AtomicBool::new(false));
             let job = Arc::new(SharedJob {
                 // No total yet: the dialog shows a moving bar, not 0%, while the runtime is looked up.
@@ -339,9 +344,9 @@ mod enabled {
                 song_path: Some(song_path),
                 song_key,
             });
-            self.stem_separation.active = Some(job.clone());
+            self.plugins.stem_separation.active = Some(job.clone());
 
-            let data_root = self.data_root.clone();
+            let data_root = self.shell.data_root.clone();
             std::thread::Builder::new()
                 .name("dawsu-stem-separation".into())
                 .spawn(move || {
@@ -414,16 +419,16 @@ mod enabled {
 
         /// Cancels any active stem separation or model download job.
         pub fn stem_separation_cancel(&mut self) -> StemSeparationStatus {
-            self.stem_separation.cancel();
+            self.plugins.stem_separation.cancel();
             self.build_stem_separation_status()
         }
 
         /// Deletes the downloaded 166 MB HT-Demucs model file from `<app_data>/models/` to free disk space.
         pub fn stem_separation_delete_cache(&mut self) -> Result<StemSeparationStatus, String> {
-            if self.stem_separation.is_running() {
+            if self.plugins.stem_separation.is_running() {
                 return Err("Cancel the running separation before removing the downloaded model.".into());
             }
-            let model_path = default_model_path(&self.data_root);
+            let model_path = default_model_path(&self.shell.data_root);
             if model_path.is_file() {
                 fs::remove_file(&model_path).map_err(|e| format!("Could not remove downloaded model: {e}"))?;
             }
@@ -502,11 +507,11 @@ mod enabled {
             write_stereo_wav_atomic(&scratch.path("song.wav"), &song, &song, TARGET_SAMPLE_RATE).unwrap();
             let data_root = scratch.path("data");
             let mut app = Application::headless();
-            app.project_root = Some(data_root.join("projects"));
-            app.data_root = data_root;
+            app.doc_session.project_root = Some(data_root.join("projects"));
+            app.shell.data_root = data_root;
             app.request_open(map);
-            wait_for(&mut app, |app| app.busy || app.song_loading);
-            assert!(app.error.is_none(), "{:?}", app.error);
+            wait_for(&mut app, |app| app.jobs.busy || app.jobs.song_loading);
+            assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
             app
         }
 
@@ -521,12 +526,12 @@ mod enabled {
 
         /// What the separation thread leaves behind: a `Done` job nobody has applied yet.
         fn finish_job(app: &mut Application, song_path: Option<PathBuf>, stem_path: &Path) {
-            app.stem_separation.generation += 1;
+            app.plugins.stem_separation.generation += 1;
             let song_key = song_path.as_deref().and_then(|p| Some((p.parent()?.to_path_buf(), p.file_name()?.to_string_lossy().into_owned())));
-            app.stem_separation.active = Some(Arc::new(SharedJob {
+            app.plugins.stem_separation.active = Some(Arc::new(SharedJob {
                 state: Mutex::new(StemSeparationJobState::Done { stem_path: stem_path.to_string_lossy().into_owned() }),
                 cancel: Arc::new(AtomicBool::new(false)),
-                generation: app.stem_separation.generation,
+                generation: app.plugins.stem_separation.generation,
                 song_path,
                 song_key,
             }));
@@ -542,11 +547,11 @@ mod enabled {
             assert!(key.is_some());
 
             let set_state = |app: &mut Application, song_key: Option<(PathBuf, String)>, state: StemSeparationJobState| {
-                app.stem_separation.generation += 1;
-                app.stem_separation.active = Some(Arc::new(SharedJob {
+                app.plugins.stem_separation.generation += 1;
+                app.plugins.stem_separation.active = Some(Arc::new(SharedJob {
                     state: Mutex::new(state),
                     cancel: Arc::new(AtomicBool::new(false)),
-                    generation: app.stem_separation.generation,
+                    generation: app.plugins.stem_separation.generation,
                     song_path: None,
                     song_key,
                 }));
@@ -593,26 +598,26 @@ mod enabled {
             assert!(song.is_some());
             finish_job(&mut app, song, &stem);
             assert!(app.build_stem_separation_status().job_matches_open_song);
-            let revision = app.view_revision;
+            let revision = app.editor_view.view_revision;
             app.poll();
-            assert!(app.view_revision > revision);
+            assert!(app.editor_view.view_revision > revision);
             assert!(app.build_stem_separation_status().active_stem_loaded, "a loading stem counts as loaded");
             // A tiny WAV can finish decoding inside the same poll; otherwise it is still loading.
-            if app.drum_stem_loading {
-                assert_eq!(app.status, "Loading drum stem…");
+            if app.playback.drum_stem_loading {
+                assert_eq!(app.shell.status, "Loading drum stem…");
             } else {
                 assert!(app.has_drum_stem());
             }
-            wait_for(&mut app, |app| app.drum_stem_loading);
+            wait_for(&mut app, |app| app.playback.drum_stem_loading);
             assert!(app.has_drum_stem());
             assert_eq!(app.drum_stem_path(), Some(stem.as_path()));
-            assert_eq!(app.status, READY);
+            assert_eq!(app.shell.status, READY);
 
             // The job is applied once: the next poll does not load it again.
-            let generation = app.drum_stem_generation;
+            let generation = app.playback.drum_stem_generation;
             app.poll();
-            assert_eq!(app.drum_stem_generation, generation);
-            assert_eq!(app.status, READY);
+            assert_eq!(app.playback.drum_stem_generation, generation);
+            assert_eq!(app.shell.status, READY);
         }
 
         #[test]
@@ -625,11 +630,11 @@ mod enabled {
             finish_job(&mut app, Some(scratch.path("other.wav")), &stem);
             assert!(!app.build_stem_separation_status().job_matches_open_song);
             app.poll();
-            assert!(!app.drum_stem_loading);
+            assert!(!app.playback.drum_stem_loading);
             assert!(!app.has_drum_stem());
-            assert_ne!(app.status, "Loading drum stem…");
+            assert_ne!(app.shell.status, "Loading drum stem…");
             // Settled once, so later polls do not resolve the song path again every tick.
-            assert!(!app.stem_separation.has_unapplied_done());
+            assert!(!app.plugins.stem_separation.has_unapplied_done());
         }
 
         #[test]
@@ -649,14 +654,14 @@ mod enabled {
         fn stem_separation_poll_loads_nothing_when_the_open_map_has_no_song() {
             let scratch = Scratch::new("stem-poll-no-song");
             let mut app = open_map_with_song(&scratch);
-            app.document.as_mut().unwrap().path = scratch.path("elsewhere").join("map.osu");
+            app.doc_session.document.as_mut().unwrap().path = scratch.path("elsewhere").join("map.osu");
             assert!(app.open_song_path().is_none());
             let drums = tone(4_410, 90.0);
             let stem = scratch.path("drums.wav");
             write_stereo_wav_atomic(&stem, &drums, &drums, TARGET_SAMPLE_RATE).unwrap();
             finish_job(&mut app, Some(scratch.path("song.wav")), &stem);
             app.poll();
-            assert!(!app.drum_stem_loading);
+            assert!(!app.playback.drum_stem_loading);
             assert!(!app.has_drum_stem());
         }
 
@@ -677,15 +682,15 @@ mod enabled {
             }
             let scratch = Scratch::new("stem-download-bytes");
             let mut app = Application::headless();
-            app.data_root = scratch.path("app_data");
+            app.shell.data_root = scratch.path("app_data");
             assert_eq!(app.build_stem_separation_status().download_bytes_needed, 287_015_333);
 
-            fs::create_dir_all(models_dir(&app.data_root)).unwrap();
+            fs::create_dir_all(models_dir(&app.shell.data_root)).unwrap();
             let (_, _, runtime_size) = dawsu_stems::onnxruntime_package_entry().unwrap();
-            File::create(models_dir(&app.data_root).join(onnxruntime_lib_filename())).unwrap().set_len(runtime_size).unwrap();
+            File::create(models_dir(&app.shell.data_root).join(onnxruntime_lib_filename())).unwrap().set_len(runtime_size).unwrap();
             assert_eq!(app.build_stem_separation_status().download_bytes_needed, 165_612_636);
 
-            File::create(default_model_path(&app.data_root)).unwrap().set_len(DEFAULT_MODEL_SIZE).unwrap();
+            File::create(default_model_path(&app.shell.data_root)).unwrap().set_len(DEFAULT_MODEL_SIZE).unwrap();
             assert_eq!(app.build_stem_separation_status().download_bytes_needed, 0);
         }
     }
@@ -728,15 +733,15 @@ mod disabled {
         /// Returns stem separation status when built without the `stem-separation` feature.
         pub fn stem_separation_status(&mut self) -> StemSeparationStatus {
             StemSeparationStatus {
-                job: self.stem_separation.current_state(),
+                job: self.plugins.stem_separation.current_state(),
                 model_ready: false,
                 runtime_ready: false,
                 model_size_bytes: None,
                 cached_stem_path: None,
-                song_loaded: self.song.is_some(),
+                song_loaded: self.playback.song.is_some(),
                 song_name: None,
                 // A stem still decoding counts: the dialog offers "Separate again", not "Load cached drums".
-                active_stem_loaded: self.has_drum_stem() || self.drum_stem_loading,
+                active_stem_loaded: self.has_drum_stem() || self.playback.drum_stem_loading,
                 active_stem_monitoring: self.is_monitoring_stem(),
                 download_bytes_needed: 0,
                 job_matches_open_song: false,

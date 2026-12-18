@@ -131,37 +131,37 @@ impl Application {
     pub fn spawn_vst3_pick(&mut self, picked: &Path, for_: Vst3PickFor) -> Result<(), String> {
         // A finished read whose picker is no longer drawn must not block this one.
         self.drain_vst3_pick();
-        if self.vst3.pick.running.is_some() {
+        if self.plugins.vst3.pick.running.is_some() {
             return Err("Wait for the VST3 being read to finish.".into());
         }
         let path = normalize_picked_vst3(picked);
-        let host = self.vst3.host_executable();
-        let cache = Arc::clone(&self.vst3.scan_cache.cache);
-        let cache_path = self.vst3.scan_cache.path.clone();
+        let host = self.plugins.vst3.host_executable();
+        let cache = Arc::clone(&self.plugins.vst3.scan_cache.cache);
+        let cache_path = self.plugins.vst3.scan_cache.path.clone();
         let (send, recv) = mpsc::channel();
         let worker_path = path.clone();
         std::thread::spawn(move || {
             let _ = send.send(scan_picked(&worker_path, host, &cache, cache_path.as_deref()));
         });
-        self.vst3.pick.running = Some((path, for_, recv));
+        self.plugins.vst3.pick.running = Some((path, for_, recv));
         self.bump_view_revision();
         Ok(())
     }
 
     /// The plug-in being read for `for_`, while its scan runs.
     pub fn vst3_pick_running(&self, for_: Vst3PickFor) -> Option<&Path> {
-        self.vst3.pick.running.as_ref().filter(|(_, f, _)| *f == for_).map(|(p, _, _)| p.as_path())
+        self.plugins.vst3.pick.running.as_ref().filter(|(_, f, _)| *f == for_).map(|(p, _, _)| p.as_path())
     }
 
     /// Takes `for_`'s finished pick. Whoever polls first adds the plug-in to the list.
     pub fn poll_vst3_pick(&mut self, for_: Vst3PickFor) -> Option<Vst3PickDone> {
         self.drain_vst3_pick();
-        if self.vst3.pick.done.as_ref().is_some_and(|d| d.for_ == for_) { self.vst3.pick.done.take() } else { None }
+        if self.plugins.vst3.pick.done.as_ref().is_some_and(|d| d.for_ == for_) { self.plugins.vst3.pick.done.take() } else { None }
     }
 
     /// Moves a finished read into the answer slot and adds its plug-ins to the list.
     fn drain_vst3_pick(&mut self) {
-        let finished = match self.vst3.pick.running.as_ref() {
+        let finished = match self.plugins.vst3.pick.running.as_ref() {
             Some((_, _, recv)) => match recv.try_recv() {
                 Ok(msg) => Some(msg),
                 Err(mpsc::TryRecvError::Empty) => None,
@@ -170,12 +170,12 @@ impl Application {
             None => None,
         };
         if let Some(result) = finished
-            && let Some((path, owner, _)) = self.vst3.pick.running.take()
+            && let Some((path, owner, _)) = self.plugins.vst3.pick.running.take()
         {
             if let Ok(found) = &result {
-                merge_plugins(&mut self.vst3.scanned_plugins, found.clone());
+                merge_plugins(&mut self.plugins.vst3.scanned_plugins, found.clone());
             }
-            self.vst3.pick.done = Some(Vst3PickDone { path, for_: owner, result });
+            self.plugins.vst3.pick.done = Some(Vst3PickDone { path, for_: owner, result });
             self.bump_view_revision();
         }
     }
@@ -224,10 +224,10 @@ mod tests {
         let bundle = moduleinfo_bundle(&plugins_dir, "Pick Synth");
         let data = scratch.path("data");
         let mut app = Application::headless_with_projects(data.clone());
-        app.vst3 = Vst3Manager::with_search_dirs(vec![scratch.path("empty-library")])
+        app.plugins.vst3 = Vst3Manager::with_search_dirs(vec![scratch.path("empty-library")])
             .with_host_executable(scratch.path("missing-host.exe"))
             .with_blacklist_path(data.join("vst3-blacklist.json"));
-        assert!(app.vst3.scanned_plugins().is_empty());
+        assert!(app.plugins.vst3.scanned_plugins().is_empty());
 
         app.spawn_vst3_pick(&bundle, Vst3PickFor::DrumKit).unwrap();
         assert!(app.vst3_pick_running(Vst3PickFor::DrumKit).is_some());
@@ -235,7 +235,7 @@ mod tests {
         let done = wait_pick(&mut app, Vst3PickFor::DrumKit);
         assert_eq!(done.first_instrument().unwrap().name, "Pick Synth");
         assert!(!app.has_active_background_jobs(), "no library scan started");
-        assert_eq!(app.vst3.scanned_plugins().len(), 1);
+        assert_eq!(app.plugins.vst3.scanned_plugins().len(), 1);
 
         // Next start: listed at once from the cache file.
         let next = Vst3Manager::with_search_dirs(Vec::new()).with_blacklist_path(data.join("vst3-blacklist.json"));

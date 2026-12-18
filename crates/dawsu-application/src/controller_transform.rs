@@ -164,12 +164,12 @@ impl Application {
     /// (requires `>= 2` distinct selected moments). Returns `false` if busy, another stroke is
     /// already open, or fewer than 2 moments are selected.
     pub fn begin_volume_transform(&mut self, mode: TransformMode, volume_lanes: Option<&[usize]>) -> bool {
-        if self.busy || self.is_stroke_open() {
+        if self.jobs.busy || self.is_stroke_open() {
             return false;
         }
-        let active_lane_idx = self.active_lane;
-        let fallback_scope = self.selection_volume_scope.lane_scope().cloned();
-        let Some(d) = self.document.as_mut() else {
+        let active_lane_idx = self.editor_view.active_lane;
+        let fallback_scope = self.editor_view.selection_volume_scope.lane_scope().cloned();
+        let Some(d) = self.doc_session.document.as_mut() else {
             return false;
         };
         let scope = volume_lanes.filter(|rows| !rows.is_empty()).map(|rows| resolve_scope(&d.composer, rows)).or(fallback_scope);
@@ -178,7 +178,7 @@ impl Application {
             return false;
         };
         d.composer.history.begin(mode.undo_label());
-        self.controller_stroke = Some(controller::ControllerStroke::Transform(stroke));
+        self.editor_view.controller_stroke = Some(controller::ControllerStroke::Transform(stroke));
         self.bump_view_revision();
         true
     }
@@ -186,10 +186,10 @@ impl Application {
     /// Updates the active Volume-lane smart-handle transform live from the immutable pre-drag
     /// snapshot. Safe to switch `mode` mid-drag (e.g. toggling `Alt`).
     pub fn update_volume_transform(&mut self, mode: TransformMode, delta_v: f64) {
-        let Some(controller::ControllerStroke::Transform(stroke)) = self.controller_stroke.as_ref() else {
+        let Some(controller::ControllerStroke::Transform(stroke)) = self.editor_view.controller_stroke.as_ref() else {
             return;
         };
-        let Some(d) = self.document.as_mut() else {
+        let Some(d) = self.doc_session.document.as_mut() else {
             return;
         };
         if stroke.apply(&mut d.composer, mode, delta_v) {
@@ -200,10 +200,10 @@ impl Application {
     /// Finishes the active Volume-lane smart-handle transform, committing 1 undo step if any hit
     /// changed or cancelling cleanly without dirtying the map when unchanged (including drag-and-return).
     pub fn finish_volume_transform(&mut self) {
-        let Some(controller::ControllerStroke::Transform(stroke)) = self.controller_stroke.take() else {
+        let Some(controller::ControllerStroke::Transform(stroke)) = self.editor_view.controller_stroke.take() else {
             return;
         };
-        if let Some(d) = self.document.as_mut() {
+        if let Some(d) = self.doc_session.document.as_mut() {
             stroke.finish_history(&mut d.composer);
         }
         self.sync_audio();
@@ -214,7 +214,7 @@ impl Application {
     /// Cancels an active Volume-lane smart-handle transform, restoring pre-drag volumes while
     /// preserving the current selection.
     pub fn cancel_volume_transform(&mut self) {
-        if matches!(self.controller_stroke, Some(controller::ControllerStroke::Transform(_))) {
+        if matches!(self.editor_view.controller_stroke, Some(controller::ControllerStroke::Transform(_))) {
             self.cancel_controller_stroke();
             self.refresh_recovery_edit();
             self.bump_view_revision();
@@ -233,7 +233,7 @@ impl Application {
     /// Returns the active transform stroke's exact selection mean so the UI's dashed pivot line
     /// matches the backend collapse target pixel-for-pixel.
     pub fn active_volume_transform_mean(&self) -> Option<f64> {
-        match self.controller_stroke.as_ref()? {
+        match self.editor_view.controller_stroke.as_ref()? {
             controller::ControllerStroke::Transform(stroke) => Some(stroke.mean()),
             _ => None,
         }
@@ -371,7 +371,7 @@ mod tests {
         let scratch = Scratch::new("ctrl-transform-default-kept");
         let mut app = open_test_map(&scratch, "256,192,1000,1,0,0:0:0:60:\n256,192,2000,1,0,0:0:0:60:");
         let kept = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(2) };
-        let composer = &mut app.document.as_mut().unwrap().composer;
+        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
         composer.default_hitsound_mode = true;
         composer.apply("fixture", |h| h.add_hit_with_volume(MomentId(0), kept.clone(), 30));
         let skin_keys: Vec<_> = (0..2)
