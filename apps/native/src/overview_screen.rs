@@ -577,17 +577,18 @@ fn diff_row(ui: &mut egui::Ui, cx: &RowCx<'_>, st: &mut State, tex: &mut rows::S
             st.selected = Some(diff.path.clone());
         }
     }
-    let clip = |right: f32| painter.with_clip_rect(Rect::from_min_max(rect.min, pos2(right, rect.bottom())).intersect(painter.clip_rect()));
-    clip(name_right).text(pos2(badge.right() + 6.0, rect.top() + 14.0), egui::Align2::LEFT_CENTER, diff.version.clone(), crate::theme::semibold(12.0), p.text);
+    let text_x = badge.right() + 6.0;
+    let paint_truncated = |text: String, font: egui::FontId, color: egui::Color32, y: f32, right: f32| {
+        let mut job = egui::text::LayoutJob::simple_singleline(text, font, color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width((right - text_x).max(16.0));
+        let galley = ui.fonts_mut(|f| f.layout_job(job));
+        painter.galley(pos2(text_x, y - galley.size().y * 0.5), galley, color);
+    };
+    paint_truncated(diff.version.clone(), crate::theme::semibold(12.0), p.text, rect.top() + 14.0, name_right);
     // The `Vol` toggle (P3-05 S6) at the header's bottom right; the detail line stops before it.
     let detail_right = if volume_lane::supported(diff) { volume_lane::toggle(ui, rect, diff, &mut st.vol).left() - 4.0 } else { text_right };
-    // The hit count first, truncated cleanly with ellipsis clear of `Vol`.
-    let detail_left = badge.right() + 6.0;
-    let detail_budget = (detail_right - detail_left).max(16.0);
-    let mut detail_job = egui::text::LayoutJob::simple_singleline(header_detail(diff), egui::FontId::proportional(11.0), p.secondary);
-    detail_job.wrap = egui::text::TextWrapping::truncate_at_width(detail_budget);
-    let detail_galley = ui.fonts_mut(|f| f.layout_job(detail_job));
-    clip(detail_right).galley(pos2(detail_left, rect.bottom() - 14.0 - detail_galley.size().y * 0.5), detail_galley, p.secondary);
+    // The hit count first, so a long mapper name never hides it (the Master row too).
+    paint_truncated(header_detail(diff), egui::FontId::proportional(11.0), p.secondary, rect.bottom() - 14.0, detail_right);
     let hits = st.hits.sorted(diff);
     match &diff.status {
         RowStatus::Ready => {
@@ -655,7 +656,7 @@ fn moments(count: usize) -> String {
 
 /// The header's second line: the moment count, then the mapper.
 pub(crate) fn header_detail(diff: &DiffSummary) -> String {
-    format!("{} · Mapper: {}", moments(diff.hits.len()), diff.creator)
+    format!("{} · {}", moments(diff.hits.len()), diff.creator)
 }
 
 /// The row's region (R-OVX-REGIONS): the song from start to end as a rounded block, `fill` with a
