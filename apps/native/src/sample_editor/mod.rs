@@ -76,10 +76,14 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SampleEditor
 
     let mut open = true;
     let window_id = egui::Id::unique("sample-editor-window");
+    let screen = ctx.content_rect().size();
+    let max_w = (screen.x - 24.0).max(620.0);
+    let max_h = (screen.y - 24.0).max(420.0);
     let resp = egui::Window::new("Sample Editor")
         .id(window_id)
-        .default_size([900.0, 580.0])
-        .min_size([620.0, 440.0])
+        .default_size([960.0_f32.min(max_w), 620.0_f32.min(max_h)])
+        .min_size([620.0, 420.0])
+        .max_size([max_w, max_h])
         .resizable(true)
         .collapsible(false)
         .open(&mut open)
@@ -94,30 +98,34 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SampleEditor
             let snap = fresh.as_ref().unwrap_or(&snap);
             ui.add_space(6.0);
 
-            // Middle workspace: Left VST3 Inserts rack + Center Tabbed Strip/EQ/Fades/Layer B
-            ui.horizontal_top(|ui| {
-                inserts::show(ui, app, snap);
-                ui.add_space(8.0);
-                ui.vertical(|ui| {
-                    show_tab_bar(ui, snap, state);
-                    ui.add_space(4.0);
-                    match state.tab {
-                        SampleEditorTab::ChannelStrip => channel_strip::show(ui, app, snap, state),
-                        SampleEditorTab::Equalizer => eq_ui::show(ui, app, snap, state),
-                        SampleEditorTab::FadesTrim => fades_trim::show(ui, app, snap, state),
-                        SampleEditorTab::LayerB => layer_ui::show(ui, app, snap, state),
-                    }
+            // Keep the bottom health + bounce footer pinned in view even at 125%-150% DPI.
+            let body_max_h = (max_h - 148.0).max(200.0);
+            egui::ScrollArea::vertical().id_salt("sample-editor-body").max_height(body_max_h).auto_shrink([false, true]).show(ui, |ui| {
+                // Middle workspace: Left VST3 Inserts rack + Center Tabbed Strip/EQ/Fades/Layer B
+                ui.horizontal_top(|ui| {
+                    inserts::show(ui, app, snap);
+                    ui.add_space(8.0);
+                    ui.vertical(|ui| {
+                        show_tab_bar(ui, snap, state);
+                        ui.add_space(4.0);
+                        match state.tab {
+                            SampleEditorTab::ChannelStrip => channel_strip::show(ui, app, snap, state),
+                            SampleEditorTab::Equalizer => eq_ui::show(ui, app, snap, state),
+                            SampleEditorTab::FadesTrim => fades_trim::show(ui, app, snap, state),
+                            SampleEditorTab::LayerB => layer_ui::show(ui, app, snap, state),
+                        }
+                    });
                 });
+
+                ui.add_space(6.0);
+                ui.separator();
+                ui.add_space(4.0);
+
+                // Bottom Waveform Analyser (visible across all tabs)
+                show_waveform_header(ui, app, snap);
+                ui.add_space(3.0);
+                waveform::show(ui, app, snap, state);
             });
-
-            ui.add_space(6.0);
-            ui.separator();
-            ui.add_space(4.0);
-
-            // Bottom Waveform Analyser (visible across all tabs)
-            show_waveform_header(ui, app, snap);
-            ui.add_space(3.0);
-            waveform::show(ui, app, snap, state);
 
             ui.add_space(6.0);
             show_health_strip(ui, snap);
