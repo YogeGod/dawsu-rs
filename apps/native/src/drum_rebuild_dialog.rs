@@ -111,12 +111,20 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
                 ui.separator();
                 let has_chokes = dialog.preview.has_chokes();
                 let mut inc_chokes = dialog.preview.all_chokes_included();
-                if ui.add_enabled(has_chokes, egui::Checkbox::new(&mut inc_chokes, "Include chokes")).changed() {
+                if ui
+                    .add_enabled(has_chokes, egui::Checkbox::new(&mut inc_chokes, "Include chokes"))
+                    .on_disabled_hover_text("This kit has no cymbal choke notes")
+                    .changed()
+                {
                     dialog.preview.set_chokes(inc_chokes);
                 }
                 let has_misc = dialog.preview.has_misc_snare();
                 let mut inc_misc = dialog.preview.all_misc_snare_included();
-                if ui.add_enabled(has_misc, egui::Checkbox::new(&mut inc_misc, "Include misc. snare")).changed() {
+                if ui
+                    .add_enabled(has_misc, egui::Checkbox::new(&mut inc_misc, "Include misc. snare"))
+                    .on_disabled_hover_text("This kit has no extra snare articulations")
+                    .changed()
+                {
                     dialog.preview.set_misc_snare(inc_misc);
                 }
             });

@@ -104,7 +104,8 @@ impl EditDialog {
                 };
                 match kind {
                     "quantize" => row(ui, "Strength (%)", &mut |ui, label_id| {
-                        ui.add(egui::DragValue::new(&mut self.strength).range(1.0..=100.0)).labelled_by(label_id);
+                        ui.add(egui::DragValue::new(&mut self.strength).range(1.0..=100.0).speed(0.5).fixed_decimals(0).suffix("%"))
+                            .labelled_by(label_id);
                     }),
                     "repeat" => {
                         row(ui, "Copies", &mut |ui, label_id| {
@@ -124,7 +125,9 @@ impl EditDialog {
                         });
                         let delete = self.operation == 2;
                         row(ui, "Offset (ms)", &mut |ui, label_id| {
-                            ui.add_enabled(!delete, egui::DragValue::new(&mut self.offset).speed(1.0)).labelled_by(label_id);
+                            ui.add_enabled(!delete, egui::DragValue::new(&mut self.offset).speed(1.0).suffix(" ms"))
+                                .labelled_by(label_id)
+                                .on_disabled_hover_text("Offset is unused when deleting a range");
                         });
                     }
                     _ => {
@@ -136,13 +139,14 @@ impl EditDialog {
                             }).response.labelled_by(label_id);
                         });
                         row(ui, "From volume (%)", &mut |ui, label_id| {
-                            ui.add(egui::DragValue::new(&mut self.low).range(0..=100)).labelled_by(label_id);
+                            ui.add(egui::DragValue::new(&mut self.low).range(0..=100).suffix("%")).labelled_by(label_id);
                         });
                         row(ui, "To volume (%)", &mut |ui, label_id| {
-                            ui.add(egui::DragValue::new(&mut self.high).range(0..=100)).labelled_by(label_id);
+                            ui.add(egui::DragValue::new(&mut self.high).range(0..=100).suffix("%")).labelled_by(label_id);
                         });
                         row(ui, "Scale by (%)", &mut |ui, label_id| {
-                            ui.add(egui::DragValue::new(&mut self.percent).range(0.0..=f64::MAX)).labelled_by(label_id);
+                            ui.add(egui::DragValue::new(&mut self.percent).range(0.0..=f64::MAX).speed(1.0).fixed_decimals(0).suffix("%"))
+                                .labelled_by(label_id);
                         });
                         ui.label(RichText::new("Every sound it applies to is scaled by the same factor, so their balance stays. A sound that reaches 1% or 100% stops there; a silent sound stays silent.").small().color(crate::theme::palette().muted));
                     }

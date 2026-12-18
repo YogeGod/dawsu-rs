@@ -505,11 +505,15 @@ pub fn modal_frame(ctx: &egui::Context, spec: ModalSpec<'_>, open: &mut bool, bu
 
 /// Primary accent button (`#5ac8fa`, hover `#8ee0ff`, `#08080a` 12 px semibold, 30 px tall).
 pub fn primary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
+    let enabled = enabled && ui.is_enabled();
     let p = crate::theme::palette();
     let ink = if enabled { p.accent_ink } else { p.disabled };
     let g = ui.painter().layout_no_wrap(label.to_string(), crate::theme::semibold(12.0), ink);
-    let (rect, resp) =
-        ui.allocate_exact_size(vec2((g.size().x + 24.0).max(64.0), crate::theme::BUTTON_H), if enabled { Sense::click() } else { Sense::hover() });
+    let (rect, resp) = ui
+        .add_enabled_ui(enabled, |ui| {
+            ui.allocate_exact_size(vec2((g.size().x + 24.0).max(64.0), crate::theme::BUTTON_H), if enabled { Sense::click() } else { Sense::hover() })
+        })
+        .inner;
     let fill = if !enabled {
         p.control
     } else if resp.hovered() {
@@ -525,11 +529,15 @@ pub fn primary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Re
 
 /// Secondary bordered button (`#242428`, hover `#303036`, `1 px #2b2b30`, 30 px tall).
 pub fn secondary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
+    let enabled = enabled && ui.is_enabled();
     let p = crate::theme::palette();
     let ink = if enabled { p.text } else { p.disabled };
     let g = ui.painter().layout_no_wrap(label.to_string(), crate::theme::medium(12.0), ink);
-    let (rect, resp) =
-        ui.allocate_exact_size(vec2((g.size().x + 24.0).max(56.0), crate::theme::BUTTON_H), if enabled { Sense::click() } else { Sense::hover() });
+    let (rect, resp) = ui
+        .add_enabled_ui(enabled, |ui| {
+            ui.allocate_exact_size(vec2((g.size().x + 24.0).max(56.0), crate::theme::BUTTON_H), if enabled { Sense::click() } else { Sense::hover() })
+        })
+        .inner;
     let fill = if !enabled {
         p.panel
     } else if resp.hovered() {
@@ -556,6 +564,7 @@ fn solid_danger_colors(error: Color32) -> (Color32, Color32) {
 /// Danger button: `solid = true` fills the error color with black or white ink, whichever reads
 /// better; `solid = false` outlines `#ef4444` + `#f87171`.
 pub fn danger_button(ui: &mut egui::Ui, label: &str, solid: bool, enabled: bool) -> egui::Response {
+    let enabled = enabled && ui.is_enabled();
     let p = crate::theme::palette();
     let (solid_ink, solid_hover) = solid_danger_colors(p.error);
     let (ink, fill, stroke) = if !enabled {
@@ -566,8 +575,11 @@ pub fn danger_button(ui: &mut egui::Ui, label: &str, solid: bool, enabled: bool)
         (crate::schemes::text_on(p.error, p.panel), Color32::TRANSPARENT, egui::Stroke::new(1., p.error))
     };
     let g = ui.painter().layout_no_wrap(label.to_string(), crate::theme::semibold(12.0), ink);
-    let (rect, resp) =
-        ui.allocate_exact_size(vec2((g.size().x + 24.0).max(64.0), crate::theme::BUTTON_H), if enabled { Sense::click() } else { Sense::hover() });
+    let (rect, resp) = ui
+        .add_enabled_ui(enabled, |ui| {
+            ui.allocate_exact_size(vec2((g.size().x + 24.0).max(64.0), crate::theme::BUTTON_H), if enabled { Sense::click() } else { Sense::hover() })
+        })
+        .inner;
     let bg = if enabled && resp.hovered() { if solid { solid_hover } else { p.error.gamma_multiply(0.14) } } else { fill };
     squircle(ui.painter(), rect, crate::theme::CONTROL, bg, stroke);
     ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
@@ -829,5 +841,23 @@ mod tests {
         let icon = window_icon().expect("bundled apps/native/icons/icon.png must decode");
         assert!(icon.width >= 256 && icon.height >= 256, "unexpected icon size {}x{}", icon.width, icon.height);
         assert_eq!(icon.rgba.len(), (icon.width * icon.height * 4) as usize);
+    }
+
+    #[test]
+    fn buttons_report_enabled_state_for_disabled_hover_tooltips() {
+        let mut out = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+            assert!(!primary_button(ui, "Primary", false).enabled());
+            assert!(primary_button(ui, "Primary", true).enabled());
+            assert!(!secondary_button(ui, "Secondary", false).enabled());
+            assert!(secondary_button(ui, "Secondary", true).enabled());
+            assert!(!danger_button(ui, "Danger", true, false).enabled());
+            assert!(danger_button(ui, "Danger", true, true).enabled());
+            ui.add_enabled_ui(false, |ui| {
+                assert!(!primary_button(ui, "Primary", true).enabled());
+                assert!(!secondary_button(ui, "Secondary", true).enabled());
+                assert!(!danger_button(ui, "Danger", false, true).enabled());
+            });
+        });
+        out.textures_delta.clear();
     }
 }
