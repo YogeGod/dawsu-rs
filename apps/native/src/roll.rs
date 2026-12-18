@@ -900,74 +900,81 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
         ui.add_space(4.0);
         crate::inspector::summary(ui, RichText::new("Track").size(11.0).color(p.muted));
         let choices_len = ribbon_instrument::instrument_choices(&summary).len();
-        crate::inspector::field_row(ui, "Instrument", 32.0, |ui| {
-            let loaded = track.is_some_and(|t| t.has_vst3);
-            // Right-to-left layout inside `field_row`: Edit icon button sits at right edge, piano picker to its left.
-            let edit_resp = ui
-                .add_enabled_ui(loaded, |ui| {
-                    let (er, resp) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
-                    let fill = if !loaded {
-                        p.control.gamma_multiply(0.55)
-                    } else if resp.hovered() {
-                        p.hover
-                    } else {
-                        p.control
-                    };
-                    ui.painter().rect(er, RADIUS_SMALL, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
-                    if let Some(t) = crate::chrome::icon(ui.ctx(), "EditInstrument") {
-                        ui.painter().image(
-                            t.id(),
-                            Rect::from_center_size(er.center(), egui::vec2(15.0, 15.0)),
-                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                            if loaded { p.text } else { p.disabled },
-                        );
+        egui::Frame::new()
+            .fill(p.inspector_card_bg())
+            .stroke(Stroke::new(1.0, p.inspector_card_border()))
+            .corner_radius(RADIUS_SMALL)
+            .inner_margin(egui::Margin::symmetric(10, 6))
+            .show(ui, |ui| {
+                ui.label(RichText::new("Instrument").size(11.0).color(p.secondary));
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    let loaded = track.is_some_and(|t| t.has_vst3);
+                    let name = ribbon_instrument::clean_instrument_name(track);
+                    let pick_w = (ui.available_width() - 32.0).max(72.0);
+                    let menu = ui
+                        .add_enabled_ui(track.is_some(), |ui| {
+                            let (pr, resp) = ui.allocate_exact_size(egui::vec2(pick_w, 26.0), egui::Sense::click());
+                            let fill = if track.is_none() {
+                                p.control.gamma_multiply(0.55)
+                            } else if resp.hovered() {
+                                p.hover
+                            } else {
+                                p.control
+                            };
+                            ui.painter().rect(pr, RADIUS_SMALL, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+                            let ink = if track.is_some() { p.text } else { p.disabled };
+                            if let Some(icon) = crate::chrome::icon(ui.ctx(), "Piano") {
+                                ui.painter().image(
+                                    icon.id(),
+                                    Rect::from_center_size(Pos2::new(pr.left() + 13.0, pr.center().y), egui::vec2(15.0, 15.0)),
+                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                    ink,
+                                );
+                            }
+                            let mut job = egui::text::LayoutJob::simple_singleline(name.clone(), FontId::proportional(11.5), ink);
+                            job.wrap = egui::text::TextWrapping::truncate_at_width((pr.width() - 36.0).max(20.0));
+                            let g = ui.fonts_mut(|f| f.layout_job(job));
+                            ui.painter().galley(Pos2::new(pr.left() + 24.0, pr.center().y - g.size().y / 2.0), g, ink);
+                            ui.painter().text(Pos2::new(pr.right() - 8.0, pr.center().y), Align2::RIGHT_CENTER, "▾", FontId::proportional(10.0), p.muted);
+                            resp
+                        })
+                        .inner
+                        .on_hover_text(format!("Track instrument: {name}"));
+                    egui::Popup::menu(&menu).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                        crate::theme::menu(ui);
+                        ribbon_instrument::show_instrument_picker_menu(ui, app, roll, &summary, track, "track-instruments", &mut asks);
+                    });
+                    let edit_resp = ui
+                        .add_enabled_ui(loaded, |ui| {
+                            let (er, resp) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
+                            let fill = if !loaded {
+                                p.control.gamma_multiply(0.55)
+                            } else if resp.hovered() {
+                                p.hover
+                            } else {
+                                p.control
+                            };
+                            ui.painter().rect(er, RADIUS_SMALL, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+                            if let Some(t) = crate::chrome::icon(ui.ctx(), "EditInstrument") {
+                                ui.painter().image(
+                                    t.id(),
+                                    Rect::from_center_size(er.center(), egui::vec2(15.0, 15.0)),
+                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                    if loaded { p.text } else { p.disabled },
+                                );
+                            }
+                            resp
+                        })
+                        .inner
+                        .on_hover_text(if loaded { "Open the instrument's window" } else { "Load a VST3 instrument first" });
+                    if edit_resp.clicked()
+                        && let Some(t) = track
+                    {
+                        asks.push(Ask::Send(json!({ "kind": "open_editor", "trackId": t.id })));
                     }
-                    resp
-                })
-                .inner
-                .on_hover_text(if loaded { "Open the instrument's window" } else { "Load a VST3 instrument first" });
-            if edit_resp.clicked()
-                && let Some(t) = track
-            {
-                asks.push(Ask::Send(json!({ "kind": "open_editor", "trackId": t.id })));
-            }
-
-            let name = ribbon_instrument::clean_instrument_name(track);
-            let pick_w = (ui.available_width() - 4.0).clamp(84.0, 130.0);
-            let menu = ui
-                .add_enabled_ui(track.is_some(), |ui| {
-                    let (pr, resp) = ui.allocate_exact_size(egui::vec2(pick_w, 26.0), egui::Sense::click());
-                    let fill = if track.is_none() {
-                        p.control.gamma_multiply(0.55)
-                    } else if resp.hovered() {
-                        p.hover
-                    } else {
-                        p.control
-                    };
-                    ui.painter().rect(pr, RADIUS_SMALL, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
-                    let ink = if track.is_some() { p.text } else { p.disabled };
-                    if let Some(icon) = crate::chrome::icon(ui.ctx(), "Piano") {
-                        ui.painter().image(
-                            icon.id(),
-                            Rect::from_center_size(Pos2::new(pr.left() + 13.0, pr.center().y), egui::vec2(15.0, 15.0)),
-                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                            ink,
-                        );
-                    }
-                    let mut job = egui::text::LayoutJob::simple_singleline(name.clone(), FontId::proportional(11.5), ink);
-                    job.wrap = egui::text::TextWrapping::truncate_at_width((pr.width() - 36.0).max(20.0));
-                    let g = ui.fonts_mut(|f| f.layout_job(job));
-                    ui.painter().galley(Pos2::new(pr.left() + 24.0, pr.center().y - g.size().y / 2.0), g, ink);
-                    ui.painter().text(Pos2::new(pr.right() - 8.0, pr.center().y), Align2::RIGHT_CENTER, "▾", FontId::proportional(10.0), p.muted);
-                    resp
-                })
-                .inner
-                .on_hover_text(format!("Track instrument: {name}"));
-            egui::Popup::menu(&menu).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-                crate::theme::menu(ui);
-                ribbon_instrument::show_instrument_picker_menu(ui, app, roll, &summary, track, "track-instruments", &mut asks);
+                });
             });
-        });
         if let Some(t) = track.filter(|t| t.is_soundfont && t.soundfont_presets.len() > 1) {
             crate::inspector::field_row(ui, "Preset", 30.0, |ui| {
                 let shown = t.soundfont_presets.get(t.soundfont_preset).cloned().unwrap_or_default();
@@ -1058,20 +1065,30 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                 json!({ "kind": "sync_to_objects", "trackId": id, "maxShiftMs": 50 }),
             );
         });
-        crate::inspector::field_row(ui, "Transpose", 30.0, |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            for (label, semitones) in [("+12", 12), ("+1", 1), ("−1", -1), ("−12", -12)] {
-                if ui
-                    .add_enabled(
-                        notes > 0,
-                        egui::Button::new(RichText::new(label).size(10.5)).fill(p.control).corner_radius(RADIUS_SMALL).min_size(egui::vec2(22.0, 22.0)),
-                    )
-                    .clicked()
-                {
-                    asks.push(Ask::Send(json!({ "kind": "transpose_notes", "trackId": id, "semitones": semitones })));
-                }
-            }
-        });
+        egui::Frame::new()
+            .fill(p.inspector_card_bg())
+            .stroke(Stroke::new(1.0, p.inspector_card_border()))
+            .corner_radius(RADIUS_SMALL)
+            .inner_margin(egui::Margin::symmetric(10, 6))
+            .show(ui, |ui| {
+                ui.label(RichText::new("Transpose").size(11.0).color(p.secondary));
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let btn_w = ((ui.available_width() - 12.0) / 4.0).max(26.0);
+                    for (label, semitones) in [("−12", -12), ("−1", -1), ("+1", 1), ("+12", 12)] {
+                        if ui
+                            .add_enabled(
+                                notes > 0,
+                                egui::Button::new(RichText::new(label).size(11.0)).fill(p.control).corner_radius(RADIUS_SMALL).min_size(egui::vec2(btn_w, 24.0)),
+                            )
+                            .clicked()
+                        {
+                            asks.push(Ask::Send(json!({ "kind": "transpose_notes", "trackId": id, "semitones": semitones })));
+                        }
+                    }
+                });
+            });
         if let Some(sync) = &summary.sync_result {
             let synced = sync["syncedCount"].as_u64().unwrap_or(0);
             let unsynced = sync["unsyncedCount"].as_u64().unwrap_or(0);

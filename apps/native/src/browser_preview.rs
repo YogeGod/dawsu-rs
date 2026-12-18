@@ -201,7 +201,10 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
     let lane_block =
         footer.blocked.or_else(|| target.is_none().then_some(if footer.slider { "Slider body is read-only." } else { "Choose an editable lane." }));
     let play_notice = play_block.filter(|&msg| msg != "Loading preview…");
-    let reason = lane_block.or(footer.selected_is_flac.then_some("FLAC converts to WAV.")).or(play_notice);
+    let reason = lane_block
+        .or(footer.selected_is_flac.then_some("FLAC converts to WAV."))
+        .or(play_notice)
+        .filter(|&msg| !(footer.file.is_none() && msg == "Choose a sample."));
     let height = footer.wave_h + 91. + assign_h + if inline { 0. } else { 38. } + if reason.is_some() { 24. } else { 0. } + 40.;
     ui.allocate_ui_with_layout(egui::vec2(w, height), egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.spacing_mut().item_spacing = egui::vec2(6., 6.);

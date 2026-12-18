@@ -508,7 +508,7 @@ pub(crate) fn show(
         let (gap, _) = ui.allocate_exact_size(vec2(ui.available_width(), DIVIDER_H + DIVIDER_GAP), Sense::hover());
         ui.painter().rect_filled(Rect::from_min_size(gap.min, vec2(gap.width(), DIVIDER_H)), 0.0, p.border);
     }
-    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+    let scroll = egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = ROW_GAP;
         for diff in ov.rows.iter().filter(|r| Some(r.path.as_path()) != pick.path()) {
             ask = diff_row(ui, &cx, st, &mut tex, diff, false).or(ask.take());
@@ -518,7 +518,8 @@ pub(crate) fn show(
     if let Some(band) = ruler.band {
         sections_ui::paint_row_band(ui, band, rows_top, &st.view.mapping(lanes.left(), lane_w, duration));
     }
-    let rows = Rect::from_min_max(pos2(ruler.ruler_band.left(), rows_top), pos2(ruler.ruler_band.right(), ui.min_rect().bottom()));
+    let rows_bottom = scroll.inner_rect.bottom().min(ui.max_rect().bottom()).max(rows_top);
+    let rows = Rect::from_min_max(pos2(ruler.ruler_band.left(), rows_top), pos2(ruler.ruler_band.right(), rows_bottom));
     ruler::paint_over(ui, app, &st.editor_view, ruler.ruler_band, rows, playhead);
     (ask, actions)
 }
