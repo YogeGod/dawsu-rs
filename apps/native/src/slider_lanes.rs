@@ -259,7 +259,8 @@ pub fn show(
         crate::lanes::paint_lane_tile(painter, tile, icon, p.control, p.secondary);
         let (pill, switch) = row_controls(hrect);
         let name_x = tile.right() + if hrect.width() < 190.0 { 6.0 } else { 10.0 };
-        let name_budget = (pill.left() - name_x - 4.0).max(16.0);
+        let name_right = if idx == 2 { hrect.right() - 8.0 } else { pill.left() - 4.0 };
+        let name_budget = (name_right - name_x).max(16.0);
         let mut name_job = egui::text::LayoutJob::simple_singleline(name.to_owned(), theme::semibold(12.5), p.text);
         name_job.wrap = egui::text::TextWrapping::truncate_at_width(name_budget);
         let name_galley = ui.fonts_mut(|f| f.layout_job(name_job));
