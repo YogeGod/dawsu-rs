@@ -17,9 +17,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
     let mut drag_started = false;
     let mut drag_stopped = false;
 
+    const FADES_GROUP_MIN_H: f32 = 152.0;
     ui.columns(2, |cols| {
         // Column 1: Trim & Cleanup
         cols[0].group(|ui| {
+            ui.set_min_height(FADES_GROUP_MIN_H);
             ui.label(RichText::new("Trim & Cleanup").strong().color(p.text));
             ui.add_space(4.0);
             let max_start = (recipe.trim_end_ms.unwrap_or(dur_ms) - 1.0).max(0.0);
@@ -57,12 +59,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
 
         // Column 2: Fades
         cols[1].group(|ui| {
+            ui.set_min_height(FADES_GROUP_MIN_H);
             ui.label(RichText::new("Fades").strong().color(p.text));
             ui.add_space(4.0);
             let max_fade = dur_ms.clamp(10.0, 2_000.0);
             let fi_resp = ui.add(egui::Slider::new(&mut recipe.fade_in_ms, 0.0..=max_fade).text("Fade in").suffix(" ms").fixed_decimals(1));
             track_drag(&fi_resp, &mut live_change, &mut drag_started, &mut drag_stopped);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("In curve").size(11.0).color(p.muted));
                 for curve in FadeCurve::ALL {
                     if ui.selectable_value(&mut recipe.fade_in_curve, curve, curve.label()).changed() {
@@ -74,7 +77,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
             ui.add_space(8.0);
             let fo_resp = ui.add(egui::Slider::new(&mut recipe.fade_out_ms, 0.0..=max_fade).text("Fade out").suffix(" ms").fixed_decimals(1));
             track_drag(&fo_resp, &mut live_change, &mut drag_started, &mut drag_stopped);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("Out curve").size(11.0).color(p.muted));
                 for curve in FadeCurve::ALL {
                     if ui.selectable_value(&mut recipe.fade_out_curve, curve, curve.label()).changed() {

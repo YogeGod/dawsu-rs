@@ -128,7 +128,7 @@ pub(super) fn header(ui: &mut egui::Ui, r: Rect, mixer: &mut Mixer, active: Opti
     let lane = if mixer.keysounds { "Velocity" } else { "Volume" };
     for (label, selected) in [(lane, false), ("Mixer", true)] {
         let tab = if shallow {
-            Rect::from_min_size(r.min + egui::vec2(4., if selected { 4. } else { 34. }), egui::vec2(84., 27.))
+            Rect::from_min_size(r.min + egui::vec2(4., if selected { 34. } else { 4. }), egui::vec2(84., 27.))
         } else {
             Rect::from_min_size(r.min + egui::vec2(if selected { 88. } else { 8. }, 6.), egui::vec2(if selected { 89. } else { 80. }, 27.))
         };
@@ -184,7 +184,10 @@ pub(super) fn header(ui: &mut egui::Ui, r: Rect, mixer: &mut Mixer, active: Opti
     if room < 60. {
         return;
     }
-    p.vline(r.left() + 194., r.top() + 9. ..=r.top() + 30., Stroke::new(1., rgb(0x313239)));
+    let has_target = active.is_some_and(|t| !t.is_empty()) || !selection.is_empty();
+    if has_target {
+        p.vline(r.left() + 194., r.top() + 9. ..=r.top() + 30., Stroke::new(1., rgb(0x313239)));
+    }
     let first = (room * 0.4).min(110.);
     for (offset, width, text, color) in [(0., first, active.unwrap_or(""), CYAN), (first, room - first, selection, PINK)] {
         if text.is_empty() || width < 26. {

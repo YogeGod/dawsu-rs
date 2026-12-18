@@ -18,32 +18,33 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
         ui.horizontal(|ui| {
             ui.label(RichText::new("Layer B Source").strong().color(p.text));
             if let Some(name) = &snap.layer_b_label {
-                ui.label(RichText::new(name).color(p.accent));
+                ui.add(egui::Label::new(RichText::new(name).color(p.accent)).truncate()).on_hover_text(name);
             } else {
                 ui.label(RichText::new("None loaded").color(p.muted));
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add_enabled(snap.layer_b_label.is_some(), egui::Button::new("Clear Layer B")).clicked() {
-                    app.sample_editor_clear_layer_b();
-                }
-                if ui.button("Load audio file…").on_hover_text("Load a WAV, OGG, or MP3 file as Layer B").clicked()
-                    && let Some(path) = rfd::FileDialog::new().add_filter("Audio", &["wav", "ogg", "mp3"]).pick_file()
-                    && let Err(err) = app.sample_editor_load_layer_b_file(&path)
-                {
-                    app.set_error(Some(err));
-                }
-                if !snap.available_lanes.is_empty() {
-                    egui::ComboBox::from_id_salt("sample-editor-layer-b-lane").selected_text("From map lane…").show_ui(ui, |ui| {
-                        for (row, label) in &snap.available_lanes {
-                            if ui.selectable_label(false, label).clicked()
-                                && let Err(err) = app.sample_editor_load_layer_b_lane(*row)
-                            {
-                                app.set_error(Some(err));
-                            }
+        });
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            if !snap.available_lanes.is_empty() {
+                egui::ComboBox::from_id_salt("sample-editor-layer-b-lane").selected_text("From map lane…").show_ui(ui, |ui| {
+                    for (row, label) in &snap.available_lanes {
+                        if ui.selectable_label(false, label).clicked()
+                            && let Err(err) = app.sample_editor_load_layer_b_lane(*row)
+                        {
+                            app.set_error(Some(err));
                         }
-                    });
-                }
-            });
+                    }
+                });
+            }
+            if ui.button("Load audio file…").on_hover_text("Load a WAV, OGG, or MP3 file as Layer B").clicked()
+                && let Some(path) = rfd::FileDialog::new().add_filter("Audio", &["wav", "ogg", "mp3"]).pick_file()
+                && let Err(err) = app.sample_editor_load_layer_b_file(&path)
+            {
+                app.set_error(Some(err));
+            }
+            if ui.add_enabled(snap.layer_b_label.is_some(), egui::Button::new("Clear Layer B")).clicked() {
+                app.sample_editor_clear_layer_b();
+            }
         });
 
         ui.add_space(6.0);
