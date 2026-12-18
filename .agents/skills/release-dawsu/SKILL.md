@@ -36,6 +36,8 @@ Authoritative scripts and workflow: `tools/bump-version.ps1`, `tools/semver-pe.p
    Follow the repo's independent pre-merge review gate (`/ready-review`) before merging or tagging.
 2. From the clean, verified commit, build the matching Release sidecar against Steinberg VST 3 SDK `v3.8.1_build_84` (see `.agents/skills/vst3-host-dev/SKILL.md`). Copy it to `$env:CARGO_TARGET_DIR\release\dawsu_vst3_host.exe` (default `target\release`). Record its hash and the commit.
 
+**Done when:** `node tools/verify-handoff.mjs --auto` and `/ready-review` are green on the release commit, and `dawsu_vst3_host.exe` (built from the same commit against SDK `v3.8.1_build_84`) is copied to the release target directory with its SHA-256 and commit SHA recorded.
+
 ## 3. Windows packaging & flat-ZIP verification
 
 1. Install Inno Setup 6. Set `$version` to the validated Cargo version, `$freshOutput` to a new empty directory and `$stagedPacks` to the reviewed external `approved-packs` copy. Keep the 165 files unchanged through compilation. Never put pack audio in Git. For beta run
@@ -51,7 +53,7 @@ Authoritative scripts and workflow: `tools/bump-version.ps1`, `tools/semver-pe.p
    - Inspect entries inside `dawsu-v<semver>-windows-x64-portable.zip` (e.g., via `[System.IO.Compression.ZipFile]::OpenRead(...)`) and confirm zero `/` or `\` directory entries and presence of `dawsu.exe`, `dawsu_vst3_host.exe`, `portable.marker`, `LICENSE`, `PRIVACY.md`, `README.md`, and `THIRD-PARTY-NOTICES.md`.
    - Confirm every digest in `$freshOutput/SHA256SUMS.txt` matches `Get-FileHash -Algorithm SHA256` on the corresponding artifact.
 
-**Done when:** All three artifacts exist in `dist/release/`, the portable ZIP is strictly flat with `dawsu.exe`, `dawsu_vst3_host.exe`, `portable.marker`, and the four legal docs, and every `SHA256SUMS.txt` hash matches.
+**Done when:** All three artifacts exist in `$freshOutput`, the portable ZIP is strictly flat with `dawsu.exe`, `dawsu_vst3_host.exe`, `portable.marker`, and the four legal docs, and every `SHA256SUMS.txt` hash matches.
 
 ## 4. Tagging & GitHub Releases (`.github/workflows/release.yml`)
 
@@ -64,6 +66,8 @@ Authoritative scripts and workflow: `tools/bump-version.ps1`, `tools/semver-pe.p
 2. Tags and manual dispatch (version required) only validate the Windows portable package. CI never builds Setup, receives audio, uploads artifacts or publishes. Require successful checks and verify the tag resolves to the tested commit.
 3. Before publication, install the tested Setup on a fresh machine with all three tasks selected. Compare all 13 eligible drum maps and their credits against the repo, both audio groups and credits against the pinned manifest, and verify Media and Drum discovery. Complete the candidate release checks including rollback.
 4. Only with separate publication approval, stage exactly the tested Setup, portable ZIP and matching SHA256SUMS.txt in a draft. Download and compare all three hashes before publishing. Mark alpha as prerelease and beta, rc and stable as official Latest. Recheck public downloads and updater behavior after publication.
+
+**Done when:** CI portable validation passed on the pushed tag resolving to the tested commit, fresh-machine Setup + pack + rollback checks passed, and (only after separate publication approval) the published GitHub Release assets match the recorded SHA-256 hashes and pass live download and updater checks.
 
 ## 5. Release gotchas
 

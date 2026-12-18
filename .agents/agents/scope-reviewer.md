@@ -23,4 +23,4 @@ Read the applicable repository instructions and accepted decisions. Use the rewr
 6. **Boundaries & size.** Check crate-local `AGENTS.md` rules: no domain/networking logic added to `apps/native`, no new self-contained domain engine or heavy native dependency dumped into `dawsu-application`, and no new `>800` non-test LOC `.rs` file or feature growth of an existing oversized file without a submodule split.
 7. **Repo hygiene.** Flag personal machine paths (`E:/`, `C:/Users/`, Obsidian vault paths, local cache dirs) committed to tracked files instead of gitignored `AGENTS.local.md`.
 
-Give each finding a file and line, the affected requirement, and the concrete difference. End with whether the change matches the goal and name any missing evidence.
+Give each finding a file and line, the affected requirement, and the concrete difference. End with one verdict: **matches**, **needs changes**, or **can't tell**, and name any missing evidence.
