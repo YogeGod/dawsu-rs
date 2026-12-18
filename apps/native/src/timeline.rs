@@ -2060,7 +2060,7 @@ pub fn show(
                 // Pass 1 (M5): ghost pre-drag bars behind live bars; then bars + Pass 2 smart handles overlay.
                 crate::volume_handles::paint_ghosts(&volume_painter, &view.vol_handles, volume_lane, true, |ms| time_left + view.x_of(ms), y_of);
                 let shown = &view.cache.volume_bars.as_ref().expect("populated above").2;
-                // Bars come in time order; draw discrete Cubase-style velocity stems in Per-note mode.
+                // Bars come in time order; draw discrete velocity stems in Per-note mode.
                 let r = crate::song_cull::point_range(|i| shown[i].ms, shown.len(), view.ms_of(-8.0), view.ms_of(volume_lane.right() - time_left + 8.0));
                 for bar in &shown[r] {
                     let x = time_left + view.x_of(bar.ms);
