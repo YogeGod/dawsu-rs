@@ -237,19 +237,12 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
                 roll.bounce = true;
                 ui.close();
             }
-            if ui
-                .add_enabled(any_notes && !roll.generating, egui::Button::new("Export to Hitsounds"))
-                .on_disabled_hover_text("Add notes on a keysound track first.")
-                .clicked()
-            {
+            let export_disabled_tip = if roll.generating { "Keysounds export is already in progress" } else { "Add notes on a keysound track first." };
+            if ui.add_enabled(any_notes && !roll.generating, egui::Button::new("Export to Hitsounds")).on_disabled_hover_text(export_disabled_tip).clicked() {
                 roll.spawn_hitsound_export(ui, app);
                 ui.close();
             }
-            if ui
-                .add_enabled(any_notes && !roll.generating, egui::Button::new("Generate [Keysounds]"))
-                .on_disabled_hover_text("Add notes on a keysound track first.")
-                .clicked()
-            {
+            if ui.add_enabled(any_notes && !roll.generating, egui::Button::new("Generate [Keysounds]")).on_disabled_hover_text(export_disabled_tip).clicked() {
                 roll.spawn_generate_diff(ui, app);
                 ui.close();
             }
@@ -264,7 +257,11 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
                 }
                 ui.close();
             }
-            if ui.add_enabled(!roll.scanning, egui::Button::new(if roll.scanning { "Scanning…" } else { "Scan VST3" })).clicked() {
+            if ui
+                .add_enabled(!roll.scanning, egui::Button::new(if roll.scanning { "Scanning…" } else { "Scan VST3" }))
+                .on_disabled_hover_text("VST3 scan already in progress")
+                .clicked()
+            {
                 app.spawn_vst3_scan(false);
                 roll.scanning = true;
                 ui.close();
