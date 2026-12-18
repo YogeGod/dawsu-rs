@@ -336,6 +336,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                     ui.add(egui::Label::new(RichText::new(&status).size(13.0).color(if app.error().is_some() { p.error } else { p.secondary })).truncate())
                         .on_hover_text(&status);
                 } else {
+                    if !warnings.is_empty() || !problems.is_empty() || app.external_osu_changed() || (selected > 0 && !(tight && needs_attention)) {
+                        ui.label(RichText::new("·").small().color(p.muted));
+                    }
                     for (i, (keys, action)) in hints.into_iter().enumerate() {
                         if ui.available_width() < 130. {
                             break;

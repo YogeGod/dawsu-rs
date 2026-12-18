@@ -2059,20 +2059,11 @@ pub fn show(
                 // Pass 1 (M5): ghost pre-drag bars behind live bars; then bars + Pass 2 smart handles overlay.
                 crate::volume_handles::paint_ghosts(&volume_painter, &view.vol_handles, volume_lane, true, |ms| time_left + view.x_of(ms), y_of);
                 let shown = &view.cache.volume_bars.as_ref().expect("populated above").2;
-                let mut previous: Option<Pos2> = None;
-                // Bars come in time order; draw the visible ones plus one each side for the edge lines (P2-05).
+                // Bars come in time order; draw discrete Cubase-style velocity stems in Per-note mode.
                 let r = crate::song_cull::point_range(|i| shown[i].ms, shown.len(), view.ms_of(-8.0), view.ms_of(volume_lane.right() - time_left + 8.0));
-                for bar in &shown[r.start.saturating_sub(1)..(r.end + 1).min(shown.len())] {
+                for bar in &shown[r] {
                     let x = time_left + view.x_of(bar.ms);
                     let top = y_of(bar.volume as f32);
-                    let point = Pos2::new(x, top);
-                    if let Some(from) = previous
-                        && from.x <= volume_lane.right() + 8.0
-                        && x >= time_left - 8.0
-                    {
-                        volume_painter.line_segment([from, point], Stroke::new(1.25, egui::Color32::from_white_alpha(56)));
-                    }
-                    previous = Some(point);
                     if x < time_left - 8.0 || x > volume_lane.right() + 8.0 {
                         continue;
                     }
