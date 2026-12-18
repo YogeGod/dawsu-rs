@@ -17,7 +17,7 @@ const GROUP_HEIGHT: f32 = 200.0;
 /// The plain reason a row shows, with its distance in ms where there is one.
 pub(super) fn reason(outcome: &MomentOutcome) -> String {
     match outcome {
-        MomentOutcome::OutsideTolerance { distance_ms, .. } => format!("Outside Match within · {distance_ms:.0} ms"),
+        MomentOutcome::OutsideTolerance { distance_ms, .. } => format!("Nearest object is {distance_ms:.0} ms away"),
         MomentOutcome::NoTarget => "No hit objects in this difficulty".into(),
         MomentOutcome::DisplacedByLaterMoment { .. } => "Overridden by a later moment".into(),
         MomentOutcome::OnSliderBody { .. } => "On slider body".into(),
@@ -169,7 +169,7 @@ mod tests {
     #[test]
     fn reasons_use_plain_mapper_words_with_the_distance() {
         let t = SongTime::from_ms(0.0);
-        assert_eq!(reason(&MomentOutcome::OutsideTolerance { nearest_target: t, distance_ms: 6.0 }), "Outside Match within · 6 ms");
+        assert_eq!(reason(&MomentOutcome::OutsideTolerance { nearest_target: t, distance_ms: 6.0 }), "Nearest object is 6 ms away");
         assert_eq!(reason(&MomentOutcome::NoTarget), "No hit objects in this difficulty");
         assert_eq!(reason(&MomentOutcome::DisplacedByLaterMoment { target_time: t }), "Overridden by a later moment");
         assert_eq!(reason(&MomentOutcome::OnSliderBody { target_time: t }), "On slider body");
@@ -186,7 +186,7 @@ mod tests {
         let titles: Vec<_> = review.groups.iter().map(|g| (g.title, g.total, g.open)).collect();
         assert_eq!(titles, [("Unmatched", 1, true), ("Overridden", 0, false), ("On slider body", 0, false), ("Matched", 1, false)]);
         let row = &review.groups[0].rows[0];
-        assert_eq!((row.time_ms, row.time.as_str(), row.reason.as_str()), (1500.0, "00:01.500", "Outside Match within · 6 ms"));
+        assert_eq!((row.time_ms, row.time.as_str(), row.reason.as_str()), (1500.0, "00:01.500", "Nearest object is 6 ms away"));
     }
 
     #[test]
