@@ -67,7 +67,7 @@ fn counted(count: usize, one: &str, many: &str) -> String {
 /// The lane names as the headers show them (a mapper's rename included), by composer lane; a lane
 /// without a header row of its own falls back to its scene name.
 fn header_names(app: &Application) -> Vec<(dawsu_foundation::SampleIdentity, String)> {
-    let (Some(doc), Some(scene)) = (app.document(), dawsu_application::view::snapshot_view(app, true).scene) else { return Vec::new() };
+    let (Some(doc), Some(scene)) = (app.document(), dawsu_application::view::snapshot_scene(app, true)) else { return Vec::new() };
     let rows = crate::timeline::lanes_with(&scene, &crate::popovers::LaneOptions::default()).rows;
     doc.composer
         .lanes

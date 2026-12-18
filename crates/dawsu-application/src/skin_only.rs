@@ -144,8 +144,6 @@ impl Application {
     }
 
     /// The clip main playback uses (the clip lookup `build_cues` gets in app_playback.rs).
-    // Until app_playback.rs calls it (IDEA-7 wiring line); harmless after, remove it then.
-    #[allow(dead_code)]
     pub(crate) fn playback_clip(&self, hits: &Hitsounds, played: &SampleIdentity) -> Option<Arc<AudioClip>> {
         if let Some(clip) = self.sample_editor_live_lane_clip(hits, played) {
             return Some(clip.clone());
@@ -156,7 +154,6 @@ impl Application {
     /// The clip a lane's audition and the media preview play: routes through `listen_clip` so both
     /// playback-only Map Preview skin audio and Skin sounds only match timeline playback, while
     /// leaving `clip_for_lane` (Save/Export/Sound Grouping) completely untouched.
-    #[allow(dead_code)]
     pub(crate) fn listen_clip_for_lane(&self, lane: &SampleIdentity) -> Option<&Arc<AudioClip>> {
         let hits = self.document()?.composer.hitsounds();
         let played = hits.lane(lane)?.plays_as();

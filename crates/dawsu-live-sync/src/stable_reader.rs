@@ -44,7 +44,6 @@ pub enum DirectEvent {
 /// Background 120 Hz read-only `osu!stable` reader handle.
 pub struct DirectOsuReader {
     stop: Arc<AtomicBool>,
-    reprime_live_editor: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -52,24 +51,16 @@ impl DirectOsuReader {
     /// Starts the background read-only reader thread pushing into `tx` and invoking `wake`.
     pub fn start(tx: mpsc::SyncSender<DirectEvent>, wake: Option<WakeCallback>) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
-        let reprime_live_editor = Arc::new(AtomicBool::new(false));
         let worker_stop = Arc::clone(&stop);
-        let worker_reprime = Arc::clone(&reprime_live_editor);
         let worker = thread::Builder::new().name("dawsu-osu-direct".into()).spawn(move || {
             #[cfg(windows)]
-            win::run_loop(worker_stop, worker_reprime, tx, wake);
+            win::run_loop(worker_stop, tx, wake);
             #[cfg(not(windows))]
             {
-                let _ = (worker_stop, worker_reprime, tx, wake);
+                let _ = (worker_stop, tx, wake);
             }
         });
-        Self { stop, reprime_live_editor, worker: worker.ok() }
-    }
-
-    /// Requests that the Stage 2B live editor tracker silently re-prime on its next poll
-    /// (called right after `Ctrl+L` reloads `osu!stable` so the reloaded state becomes the new baseline).
-    pub fn request_reprime(&self) {
-        self.reprime_live_editor.store(true, Ordering::Release);
+        Self { stop, worker: worker.ok() }
     }
 
     pub fn request_stop(&self) {
@@ -563,7 +554,7 @@ pub(crate) mod win {
         Some(snap)
     }
 
-    pub(super) fn run_loop(stop: Arc<AtomicBool>, reprime_live_editor: Arc<AtomicBool>, tx: mpsc::SyncSender<DirectEvent>, wake: Option<WakeCallback>) {
+    pub(super) fn run_loop(stop: Arc<AtomicBool>, tx: mpsc::SyncSender<DirectEvent>, wake: Option<WakeCallback>) {
         const MAX_TOTAL_SCAN_ATTEMPTS: u32 = 6;
         let mut reported_lazer = false;
         while !stop.load(Ordering::Acquire) {
@@ -677,10 +668,6 @@ pub(crate) mod win {
                             live_tracker.reset();
                             last_live_objects_at = None;
                         }
-                        if reprime_live_editor.swap(false, Ordering::AcqRel) {
-                            live_tracker.reset();
-                            last_live_objects_at = None;
-                        }
 
                         let snap_due = last_snap_at.is_none_or(|t| t.elapsed() >= SNAPSHOT_REFRESH);
                         let status_changed = last_snap_key.as_ref().is_none_or(|(s, _, _)| *s != Some(status));
@@ -749,7 +736,6 @@ pub(crate) mod win {
                             };
                             if let Some(objects) = objects
                                 && read_beatmap_ptr(handle.0, &addrs) == bm_ptr_now
-                                && !reprime_live_editor.load(Ordering::Acquire)
                             {
                                 let diff = live_tracker.ingest(bm_key, objects);
                                 if !diff.is_empty() {

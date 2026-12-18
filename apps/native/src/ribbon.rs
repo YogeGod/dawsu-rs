@@ -602,7 +602,7 @@ pub(super) fn keysounds_toggles_well(ui: &mut egui::Ui, app: &mut Application, r
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dawsu_application::view::snapshot_view;
+    use dawsu_application::view::snapshot_scene;
     use dawsu_test_support::Scratch;
 
     fn assert_partition_invariants(width: f32, left_w: f32, right_w: f32, gap: f32) -> (Rect, Rect, Rect) {
@@ -677,7 +677,7 @@ mod tests {
     #[test]
     fn compact_ribbon_fits_1024px_without_overflow_and_full_keeps_insert_vol_visible() {
         let (_scratch, mut app) = open_test_app("ribbon-layout-fit");
-        let scene = snapshot_view(&app, true).scene.expect("scene");
+        let scene = snapshot_scene(&app, true).expect("scene");
         let lanes = timeline::lanes_of(&scene);
         let mut drums = DrumView::for_editor();
         let mut drum_ui = drums::DrumUi::default();
@@ -819,7 +819,7 @@ mod tests {
     #[test]
     fn pinned_right_buttons_toggle_compact_zones_and_mixer_ask() {
         let (_scratch, mut app) = open_test_app("ribbon-right-actions");
-        let scene = snapshot_view(&app, true).scene.expect("scene");
+        let scene = snapshot_scene(&app, true).expect("scene");
         let lanes = timeline::lanes_of(&scene);
         let mut drums = DrumView::for_editor();
         let mut drum_ui = drums::DrumUi::default();

@@ -254,14 +254,6 @@ impl Application {
         self.editor_view.cycle = cycle;
         self.cycle_changed();
     }
-    pub fn set_locator_left(&mut self, left: f64) {
-        self.editor_view.locator_left = left;
-        self.cycle_changed();
-    }
-    pub fn set_locator_right(&mut self, right: f64) {
-        self.editor_view.locator_right = right;
-        self.cycle_changed();
-    }
     pub fn set_cycle(&mut self, enabled: bool) {
         self.editor_view.cycle = enabled;
         self.cycle_changed();

@@ -51,15 +51,6 @@ impl Application {
         !self.selected_song_objects().is_empty()
     }
 
-    /// Anchor Song Object index for `←`/`→` and `Shift+←`/`Shift+→` stepping.
-    pub fn song_object_anchor(&self) -> Option<usize> {
-        if self.doc_session.document.is_none() || self.editor_view.song_object_selection.doc_gen != self.document_generation() {
-            None
-        } else {
-            self.editor_view.song_object_selection.anchor
-        }
-    }
-
     /// Clears the Song Object selection and bumps `view_revision` if anything was selected.
     pub fn clear_song_object_selection(&mut self) {
         if self.editor_view.song_object_selection.clear() {

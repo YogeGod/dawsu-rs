@@ -768,7 +768,7 @@ mod tests {
 
     use crate::lanes::HeaderRow;
     use crate::timeline::{Lanes, drum_lanes_of, lanes_of};
-    use dawsu_application::{PointerPhase, view::snapshot_view};
+    use dawsu_application::{PointerPhase, view::snapshot_scene};
     use dawsu_editor::tools::ToolKind;
     use dawsu_test_support::Scratch;
 
@@ -790,7 +790,7 @@ mod tests {
 
     /// The rows the native timeline shows, as main.rs builds them: drum rows while the kit is on.
     fn shown(app: &Application, drums: &DrumView) -> (Lanes, Option<Vec<dawsu_application::drum_view::DrumRowSnapshot>>) {
-        let scene = snapshot_view(app, true).scene.unwrap();
+        let scene = snapshot_scene(app, true).unwrap();
         let keys: Vec<(String, String)> = scene.lanes.iter().map(|l| (l.key.clone(), l.source_key.clone())).collect();
         let decorated = drums.build_decorated_view(app, Some((scene.lane_order.as_slice(), keys.as_slice())));
         match decorated.filter(|d| d.drum_view.enabled).and_then(|d| d.drum_rows) {
@@ -877,7 +877,7 @@ mod tests {
         assert!(lanes.rows.iter().all(|r| r.can_replace), "standard and custom drum rows must be replaceable");
 
         // A drum row whose member list includes a slider-body lane must stay non-replaceable.
-        let mut scene = snapshot_view(&app, true).scene.unwrap();
+        let mut scene = snapshot_scene(&app, true).unwrap();
         let primary = lanes.rows[0].scene_row;
         let slider_idx = (0..scene.lanes.len()).find(|&i| i != primary).expect("a second scene lane");
         scene.lanes[slider_idx].can_replace = false;
@@ -934,7 +934,7 @@ mod tests {
         let count = |app: &Application, drums: &DrumView| shown(app, drums).0.rows.iter().find(|r| r.scene_row == row).map_or(0, |r| r.hits_ms.len());
         assert_eq!(count(&app, &drums), before + 1);
         let plain_has = |app: &Application| {
-            let scene = snapshot_view(app, true).scene.unwrap();
+            let scene = snapshot_scene(app, true).unwrap();
             lanes_of(&scene).rows.iter().find(|r| r.scene_row == row).is_some_and(|r| r.hits_ms.contains(&3000.0))
         };
         assert!(plain_has(&app), "the hit is on the drum's own lane");

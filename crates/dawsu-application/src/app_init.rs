@@ -9,14 +9,9 @@ use crate::{
 use dawsu_audio::AudioEngine;
 use dawsu_editor::tools::ToolBox;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-
-/// The developer's local default sounds, used by the desktop app when no default sounds
-/// folder is saved ([`Application::for_desktop`]). On other computers the folder is missing
-/// and nothing changes.
-const LOCAL_DEFAULT_SAMPLES: &str = "E:/GitHub/dawsu-hitsounding-editor/src/OsuHitsound.Audio/DefaultSamples";
 
 pub(crate) fn open_preferred_audio(preferences: &Preferences, buffer_ms: Option<u32>) -> Result<AudioEngine, String> {
     match (preferences.audio_backend, preferences.audio_device_id.as_deref(), preferences.device.as_deref()) {
@@ -28,24 +23,6 @@ pub(crate) fn open_preferred_audio(preferences: &Preferences, buffer_ms: Option<
 impl Application {
     pub fn new() -> Self {
         Self::with_data_root(data_folder())
-    }
-
-    /// The desktop app's start: [`Self::with_data_root`], then the local default sounds when
-    /// the preferences name no default sounds folder. Tests that build the app in the same
-    /// process start with `with_data_root` alone, so they never see a folder that exists on
-    /// one computer only.
-    pub fn for_desktop(data_root: PathBuf) -> Self {
-        let mut app = Self::with_data_root(data_root);
-        app.use_local_default_samples(Path::new(LOCAL_DEFAULT_SAMPLES));
-        app
-    }
-
-    /// Uses `local` as the default sounds folder when none is saved and the folder exists.
-    /// The folder is only read.
-    pub(crate) fn use_local_default_samples(&mut self, local: &Path) {
-        if self.shell.preferences.default_samples.as_os_str().is_empty() && local.is_dir() {
-            self.shell.preferences.default_samples = local.to_path_buf();
-        }
     }
 
     pub fn with_data_root(data_root: PathBuf) -> Self {

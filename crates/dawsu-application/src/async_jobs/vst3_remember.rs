@@ -192,6 +192,7 @@ fn read_state(app: &mut Application, instance_id: &str) -> Option<String> {
 }
 
 impl Application {
+    #[cfg(test)]
     pub fn take_keysounds_vst3_load_result(&mut self) -> Option<Result<serde_json::Value, String>> {
         self.jobs.async_jobs.keysounds_vst3_load_result.take()
     }

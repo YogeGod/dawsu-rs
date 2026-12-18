@@ -88,11 +88,6 @@ impl RowIntegrity {
             _ => None,
         }
     }
-
-    /// Objects that need a green-line fix before Import can run (`report.blocking`), when any.
-    pub fn import_blocked(&self) -> Option<usize> {
-        self.report().map(|r| r.blocking).filter(|&n| n > 0)
-    }
 }
 
 /// How long the last integrity step took, for one mapset.

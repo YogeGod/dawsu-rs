@@ -403,11 +403,6 @@ impl Application {
         self.plugins.vst3.scan_plugins().map_err(|e| e.to_string())
     }
 
-    /// Clears the persistent VST3 scan blacklist and re-scans all discovered plug-ins.
-    pub fn retry_blocked_vst3_plugins(&mut self) -> Result<vst3::Vst3ScanReport, String> {
-        self.plugins.vst3.retry_blocked_plugins().map_err(|e| e.to_string())
-    }
-
     /// Parses and inspects an `.sfz` or `.sf2` SoundFont file, caching it for fast playback.
     pub fn inspect_soundfont_file(&mut self, path: &Path) -> Result<dawsu_audio_instruments::SamplerSummary, String> {
         keysound_session::inspect_soundfont(self, path)
@@ -416,28 +411,6 @@ impl Application {
     /// Renders and auditions one note from an `.sfz` or `.sf2` SoundFont file.
     pub fn audition_soundfont_note(&mut self, path: &Path, preset_index: usize, pitch: u8, velocity: u8, duration_ms: f64) -> Result<(), String> {
         keysound_session::audition_soundfont_note(self, path, preset_index, pitch, velocity, duration_ms)
-    }
-
-    /// Returns a JSON summary of the keysound tracks, notes, and scanned VST3 instruments.
-    pub fn keysounds_summary(&self) -> serde_json::Value {
-        serde_json::json!({
-            "targetDifficulty": self.keysound.keysounds.target_difficulty,
-            "tracks": self.keysound.keysounds.document.tracks.iter().map(|t| serde_json::json!({
-                "id": t.id,
-                "name": t.name,
-                "channel": t.channel,
-                "isDrum": t.is_drum,
-                "muted": t.muted,
-                "noteCount": t.notes.len(),
-                "instrument": t.instrument.name,
-            })).collect::<Vec<_>>(),
-            "vst3Plugins": self.plugins.vst3.scanned_plugins().iter().map(|p| serde_json::json!({
-                "id": p.uid,
-                "name": p.name,
-                "vendor": p.vendor,
-                "isInstrument": p.is_instrument,
-            })).collect::<Vec<_>>(),
-        })
     }
 
     /// Adds a keysound track (optionally naming a scanned VST3 instrument) and returns its ID.

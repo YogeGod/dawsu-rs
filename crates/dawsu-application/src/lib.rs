@@ -190,7 +190,6 @@ pub use export::{ExportChoices, ExportOptions, ExportPreview, ExportStatus, Prev
 pub use export_settings::{ExportCombination, ExportSettings};
 pub use mixes::MixFormat;
 pub use original_snapshot::SnapshotPreview;
-pub use playhead_snap::{MusicalSample, MusicalTimingSnapshot};
 pub use problems::{OutputProblem, orphaned_hit_times};
 pub use project::{HsStarterMode, LaneLayout};
 pub use recovery::{AUTOSAVE_INTERVAL_CHOICES, DEFAULT_AUTOSAVE_INTERVAL_SECS, RecoveryOffer, autosave_due, normalize_autosave_interval_secs};

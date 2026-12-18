@@ -1,5 +1,5 @@
 use super::*;
-use crate::view::{snapshot_native_scene, snapshot_view};
+use crate::view::{snapshot_native_scene, snapshot_scene};
 
 const HS_SIBLING_MAP: &[u8] = b"osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Metadata]\r\nTitle:Song\r\nArtist:Art\r\nVersion:Hitsounds\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,0,70,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n";
 
@@ -16,7 +16,7 @@ fn snapshot_native_scene_matches_scene_without_overlays_or_disk_reads() {
     let mut app = Application::headless();
     open(&mut app, main_osu);
 
-    let full = snapshot_view(&app, true).scene.expect("full scene");
+    let full = snapshot_scene(&app, true).expect("full scene");
     let native = snapshot_native_scene(&app).expect("native scene");
 
     assert_eq!(native.path, full.path);
@@ -27,7 +27,7 @@ fn snapshot_native_scene_matches_scene_without_overlays_or_disk_reads() {
     assert!(native.combos.is_none(), "native scene must skip unused combo overlay");
     assert!(native.gameplay.is_none(), "native scene must skip unused gameplay overlay");
 
-    // Deleting the sibling .osu file after open proves snapshot_native_scene and snapshot_view
+    // Deleting the sibling .osu file after open proves snapshot_native_scene and snapshot_scene
     // read cached hs_difficulties rather than performing synchronous fs::read_to_string per frame.
     std::fs::remove_file(&hs_osu).unwrap();
     let native_after = snapshot_native_scene(&app).expect("native scene after sibling removal");

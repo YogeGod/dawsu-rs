@@ -1,5 +1,5 @@
 use super::*;
-use crate::view::snapshot_view;
+use crate::view::snapshot_scene;
 use dawsu_editor_composer::HitKey;
 
 const COLOR_MAP: &[u8] = b"\
@@ -28,7 +28,7 @@ fn open_color_fixture(name: &str) -> (Scratch, Application, PathBuf) {
 #[test]
 fn track_color_projects_uppercase_custom_sample_undoes_and_persists_without_dirtying_osu() {
     let (_scratch, mut app, map) = open_color_fixture("track-color-roundtrip");
-    let snap = snapshot_view(&app, true).scene.unwrap();
+    let snap = snapshot_scene(&app, true).unwrap();
     let custom_lane = snap.lanes.iter().find(|l| l.colour_key.contains("Custom_Kick.wav")).expect("uppercase custom sample lane present");
     let key = custom_lane.colour_key.clone();
 
@@ -36,7 +36,7 @@ fn track_color_projects_uppercase_custom_sample_undoes_and_persists_without_dirt
     assert!(app.set_lanes_color(std::slice::from_ref(&key), Some("#E04545")).unwrap());
     assert!(!app.is_dirty(), "track color must use affects_save=false");
 
-    let snap2 = snapshot_view(&app, true).scene.unwrap();
+    let snap2 = snapshot_scene(&app, true).unwrap();
     assert_eq!(
         snap2.lane_layout.as_ref().and_then(|l| l.lane_colour(&key)),
         Some("#e04545"),
@@ -45,17 +45,17 @@ fn track_color_projects_uppercase_custom_sample_undoes_and_persists_without_dirt
 
     // Undo and Redo restore track color cleanly without marking .osu dirty.
     app.command("undo");
-    let snap_undo = snapshot_view(&app, true).scene.unwrap();
+    let snap_undo = snapshot_scene(&app, true).unwrap();
     assert_eq!(snap_undo.lane_layout.as_ref().and_then(|l| l.lane_colour(&key)), None);
     assert!(!app.is_dirty());
 
     app.command("redo");
-    let snap_redo = snapshot_view(&app, true).scene.unwrap();
+    let snap_redo = snapshot_scene(&app, true).unwrap();
     assert_eq!(snap_redo.lane_layout.as_ref().and_then(|l| l.lane_colour(&key)), Some("#e04545"));
 
     // Reopen without Ctrl+S -> persisted SessionSettings restores exact-cased track color.
     let reopened = reopen(&app, &map);
-    let snap_reopen = snapshot_view(&reopened, true).scene.unwrap();
+    let snap_reopen = snapshot_scene(&reopened, true).unwrap();
     assert_eq!(snap_reopen.lane_layout.as_ref().and_then(|l| l.lane_colour(&key)), Some("#e04545"));
 
     // Invalid hex rejected cleanly.
@@ -81,7 +81,7 @@ fn event_color_override_survives_track_change_transforms_undo_and_reopen() {
     assert_eq!(app.selected_event_color(), Some(Some([0x38, 0xc2, 0xb4])));
 
     // Verify SceneHitView exposes RGB color and JSON emits 5-element array ONLY for overridden hit.
-    let snap = snapshot_view(&app, true).scene.unwrap();
+    let snap = snapshot_scene(&app, true).unwrap();
     let mut saw_colored = false;
     let mut saw_uncolored = false;
     for (_, _, hits) in snap.moments.hits_by_time() {
@@ -107,7 +107,7 @@ fn event_color_override_survives_track_change_transforms_undo_and_reopen() {
 
     // Reopen without Ctrl+S -> both track color and event color persist.
     let reopened = reopen(&app, &map);
-    let snap_reopen = snapshot_view(&reopened, true).scene.unwrap();
+    let snap_reopen = snapshot_scene(&reopened, true).unwrap();
     assert_eq!(snap_reopen.lane_layout.as_ref().and_then(|l| l.lane_colour(&clap_key)), Some("#e04545"));
     let persisted_color =
         reopened.document().unwrap().composer.hitsounds().moments().iter().find(|m| (m.time().ms() - 2000.0).abs() < 1.0).and_then(|m| m.hit_color(&clap));

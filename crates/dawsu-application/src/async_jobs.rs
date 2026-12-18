@@ -178,6 +178,7 @@ impl Application {
         });
     }
 
+    #[cfg(test)]
     pub fn take_vst3_scan_result(&mut self) -> Option<Result<Vst3ScanReport, Vst3Error>> {
         self.jobs.async_jobs.vst3_scan_result.take()
     }
@@ -304,6 +305,7 @@ impl Application {
         Some(Err("Drum VST3 load was cancelled.".into()))
     }
 
+    #[cfg(test)]
     pub fn spawn_mixer_fx_add_insert(&mut self, strip: &str, plugin_path: String, plugin_uid: Option<String>, name: Option<String>) -> Result<(), String> {
         if self.jobs.async_jobs.mixer_fx_add.is_some() || self.jobs.async_jobs.mixer_fx_restore.is_some() {
             return Err("Wait for the current mixer FX operation to finish.".into());
@@ -403,6 +405,7 @@ impl Application {
         });
     }
 
+    #[cfg(test)]
     pub fn take_mixer_fx_job_result(&mut self) -> Option<Result<MixerFxSnapshot, String>> {
         self.jobs.async_jobs.mixer_fx_result.take()
     }

@@ -1,73 +1,12 @@
-//! Playhead snapping (`FIX-04`), musical timing snapshots, grid seeking, and timeline vs.
+//! Playhead snapping (`FIX-04`), grid seeking, and timeline vs.
 //! explicit navigation seek separation.
 
 use crate::Application;
-use dawsu_editor::tempo::{SnapMode, TempoMap};
+use dawsu_editor::tempo::SnapMode;
 use dawsu_editor::tools::ToolTarget;
 use dawsu_foundation::SongTime;
 
-/// Musical position/tempo/meter snapshot evaluated at a given song timestamp (ms).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MusicalSample {
-    pub bpm_centi: u32,
-    pub meter_num: u16,
-    pub meter_den: u16,
-    pub bar: i64,
-    pub beat: u32,
-    pub tick: u16,
-}
-
-/// Lock-free snapshot of document timing so push telemetry computes live red-line transitions
-/// identically to `Document::editor_bar_at` without touching `Application`.
-#[derive(Clone, Debug)]
-pub struct MusicalTimingSnapshot {
-    tempo: TempoMap,
-    editor_bars: Vec<crate::editor_meter::EditorBarSection>,
-    pub snap_label: String,
-}
-
-impl MusicalTimingSnapshot {
-    pub fn at(&self, position_ms: f64) -> MusicalSample {
-        let time = SongTime::from_ms(position_ms);
-        let section = self.tempo.section_at(time);
-        let bpm =
-            if section.beat_length_ms > 0.0 && section.beat_length_ms.is_finite() { (60_000.0 / section.beat_length_ms).clamp(0.0, 4_000_000.0) } else { 0.0 };
-        let bpm_centi = (bpm * 100.0).round() as u32;
-        let index = self.editor_bars.partition_point(|bar| bar.start <= time.ms());
-        let (bar_beat, (num, den)) = if let Some(bar_sec) = self.editor_bars.get(index.saturating_sub(1)) {
-            (bar_sec.position(time.ms()), (bar_sec.numerator, bar_sec.denominator))
-        } else {
-            (self.tempo.bar_beat_at(time), (section.beats_per_bar, 4))
-        };
-        let tick = ((bar_beat.beat_fraction * 480.0 + 1e-9).floor() as u32).min(479) as u16;
-        MusicalSample {
-            bpm_centi,
-            meter_num: num.min(u16::MAX as u32) as u16,
-            meter_den: den.min(u16::MAX as u32) as u16,
-            bar: bar_beat.bar,
-            beat: bar_beat.beat,
-            tick,
-        }
-    }
-}
-
 impl Application {
-    pub fn musical_timing_snapshot(&self) -> Option<MusicalTimingSnapshot> {
-        self.doc_session.document.as_ref().map(|document| {
-            let composer = &document.composer;
-            let snap_label = if composer.snap_enabled {
-                if composer.snap_mode == SnapMode::Objects {
-                    "Objects".into()
-                } else {
-                    format!("{}/{}", composer.spacing.beats(), composer.spacing.divisions())
-                }
-            } else {
-                "Snap off".into()
-            };
-            MusicalTimingSnapshot { tempo: composer.tempo.clone(), editor_bars: document.editor_bars.clone(), snap_label }
-        })
-    }
-
     pub fn grid_seek(&mut self, direction: i32) {
         self.grid_seek_steps(direction, 1);
     }

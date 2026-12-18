@@ -1,7 +1,6 @@
 //! Thin `Application` wiring for Mixer FX backed by Layer 4 `dawsu-vst3`.
 
-use crate::{Application, lane_name};
-use dawsu_foundation::SampleIdentity;
+use crate::Application;
 
 #[cfg(test)]
 pub(crate) use dawsu_vst3::TestEffectHost;
@@ -121,6 +120,7 @@ impl Application {
         Ok(self.apply_mixer_fx_mutation(mutation))
     }
 
+    #[cfg(test)]
     pub(crate) fn prepare_mixer_fx_add_insert(
         &mut self,
         strip: &str,
@@ -207,11 +207,6 @@ impl Application {
     pub(crate) fn install_mock_fx_host(&mut self, host: Box<dyn TestEffectHost>) {
         self.plugins.mixer_fx.install_test_host(host);
     }
-
-    #[allow(dead_code)]
-    pub(crate) fn _describe_strip_key(sample: &SampleIdentity) -> String {
-        lane_name(sample)
-    }
 }
 
 #[cfg(test)]
@@ -219,7 +214,7 @@ mod tests {
     use super::*;
     use crate::project::lane_key;
     use dawsu_audio::{AudioEffectProcessor, STRIP_DRY, STRIP_LANE_BASE};
-    use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
+    use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};

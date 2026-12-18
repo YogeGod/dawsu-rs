@@ -28,7 +28,6 @@ pub const TRIM_SILENCE_THRESHOLD: f32 = 1.0e-3;
 pub const ANTI_CLICK_MARGIN_MS: f64 = 0.5;
 
 /// Minimum peak/true-peak warning threshold: -0.3 dBTP (`10^(-0.3/20)`).
-pub const MAX_TRUE_PEAK_DBTP: f32 = -0.3;
 const MAX_TRUE_PEAK_LINEAR: f32 = 0.966_050_86;
 
 /// A single Ranking Criteria or osu! playback health issue found on a hitsound sample.

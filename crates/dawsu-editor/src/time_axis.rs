@@ -67,10 +67,6 @@ impl TimeAxis {
         self.version
     }
 
-    pub fn visible_duration_ms(&self) -> f64 {
-        self.width_px / self.zoom
-    }
-
     pub fn x(&self, time: SongTime) -> f64 {
         (time.ms() - self.left_ms) * self.zoom
     }

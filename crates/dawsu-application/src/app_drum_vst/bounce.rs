@@ -194,12 +194,6 @@ impl Application {
         Ok((plan, sources, names))
     }
 
-    /// Executes "Render drums to WAVs…" into dawsu!'s render staging folder, registers the WAVs
-    /// as pending samples, and switches routed hits onto those WAV lanes in one Undo step.
-    pub fn render_drum_vst_to_wavs(&mut self, mode: VelocityExportMode) -> Result<(Vst3DrumExportPlan, Vec<BounceOutput>), String> {
-        self.render_drum_vst_with_options(mode, bounce_plan::BounceAudioFormat::Wav16, false, true)
-    }
-
     /// Renders routed VST3 drum hits with optional uniform batch peak normalisation, `-60 dBFS`
     /// auto-trim, cooperative cancellation, and Ogg Vorbis or 16-bit WAV output, staging them as
     /// pending mapset samples in one Undo step.
@@ -217,23 +211,7 @@ impl Application {
         })
     }
 
-    /// Renders a non-destructive preview of the planned VST3 drum bounce and returns real measured
-    /// duration, sample peak (dBFS), usage count, silence flag, and encoded byte size per sample
-    /// without mutating the open difficulty or staging pending samples.
-    pub fn preview_drum_vst_render_with_options(
-        &mut self,
-        mode: VelocityExportMode,
-        format: bounce_plan::BounceAudioFormat,
-        normalize: bool,
-        auto_trim: bool,
-    ) -> Result<serde_json::Value, String> {
-        self.keysound.bounce_cancel.reset();
-        let cancel = self.keysound.bounce_cancel.clone();
-        self.preview_drum_vst_render_with(mode, format, normalize, move |vst3, instance_id, plan, staging_dir| {
-            vst3.execute_vst3_drum_export_with_options(instance_id, plan, staging_dir, 44_100, auto_trim, Some(&cancel)).map_err(|e| e.to_string())
-        })
-    }
-
+    #[cfg(test)]
     pub(crate) fn preview_drum_vst_render_with<F>(
         &mut self,
         mode: VelocityExportMode,

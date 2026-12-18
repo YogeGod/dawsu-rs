@@ -32,6 +32,7 @@ impl Application {
         self.poll_preview_skin_audio();
         self.poll_keysound_cue_clips();
         self.keysound.keysound_live.drain_retired();
+        let _ = self.collect_retired_audio();
         self.poll_keysound_live_assets();
         let clock_snap = self.clock_snapshot();
         let midi_events = self.keysound.midi_recorder.poll_with_snapshot(

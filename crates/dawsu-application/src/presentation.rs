@@ -287,17 +287,6 @@ pub fn musical_position_text(app: &Application, position: f64) -> Option<String>
     })
 }
 
-pub fn format_editor_window_title(map_title: &str, version: &str, path: &Path) -> String {
-    let file_stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-    if !version.is_empty() && !map_title.is_empty() {
-        format!("{map_title} [{version}] — dawsu!")
-    } else if !file_stem.is_empty() {
-        format!("{file_stem} — dawsu!")
-    } else {
-        "dawsu!".to_string()
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlaybackStart {
@@ -444,20 +433,6 @@ pub fn mix_lanes(app: &mut Application, lanes: Vec<SampleIdentity>, operation: &
             toggle(app, lane);
         }
     }
-}
-
-pub fn group_mix(app: &mut Application, set: &str, operation: &str) {
-    let Some(document) = app.document().filter(|_| !app.is_busy()) else {
-        return;
-    };
-    let lanes = document
-        .composer
-        .lanes
-        .iter()
-        .filter(|lane| matches!(lane, SampleIdentity::Standard { set: lane_set, .. } if sample_set_name(*lane_set) == set))
-        .cloned()
-        .collect();
-    mix_lanes(app, lanes, operation, None);
 }
 
 /// A default skin hit lane (index 0): the lanes default hitsound mode lists first.
