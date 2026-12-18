@@ -171,7 +171,10 @@ pub fn rows_grid(ui: &mut egui::Ui, rows: &mut [PackRow], selected_row: &mut Opt
             if gain_resp.changed() || gain_resp.gained_focus() || gain_resp.clicked() {
                 *selected_row = Some(i);
             }
-            let button = ui.add_enabled(can_listen, egui::Button::new("Listen")).on_hover_text("Play this instrument on the loaded Drum VST3");
+            let button = ui
+                .add_enabled(can_listen, egui::Button::new("Listen"))
+                .on_hover_text("Play this instrument on the loaded Drum VST3")
+                .on_disabled_hover_text("Load a Drum VST3 instrument first");
             if button.clicked() {
                 *selected_row = Some(i);
                 listen = Some(i);
@@ -447,7 +450,11 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &DrumView, slot: 
                 ui.label(format!("These files are already in {}:", dawsu_foundation::display_path(&folder)));
                 ui.add(egui::Label::new(RichText::new(existing.join(", ")).size(11.0)).wrap());
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(!running, egui::Button::new("Replace all")).clicked() {
+                    if ui
+                        .add_enabled(!running, egui::Button::new("Replace all"))
+                        .on_disabled_hover_text("Wait for the current sample preset job to finish")
+                        .clicked()
+                    {
                         dialog.ask_replace = None;
                         match start(app, dialog, folder, live_plan.clone(), true) {
                             Ok(()) => close = true,
