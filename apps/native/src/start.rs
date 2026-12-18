@@ -633,7 +633,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
                     ("openFromOsu", ActionIcon::Link, "Open from osu!", "Open the map active in osu! editor"),
                     ("importOsz", ActionIcon::Bundled("PackageOpen"), "Import .osz…", "Unpack a mapset and open it"),
                     ("folders", ActionIcon::Bundled("Folder"), "Folders…", "Songs folder and hitsound library"),
-                    ("tryPractice", ActionIcon::Bundled("Play"), "Try practice mapset", "Safe temporary 2-diff sandbox — won't touch your maps"),
+                    ("tryPractice", ActionIcon::Bundled("Play"), "Try practice mapset", "Temporary 2-diff sandbox, won't touch your maps"),
                 ];
                 let mut rows_iter = actions.into_iter();
                 let mut row_idx = 0usize;

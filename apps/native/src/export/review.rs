@@ -137,10 +137,10 @@ pub fn verdict_reason(verdict: &TargetVerdict) -> Option<String> {
         TargetVerdict::ReadBackFailed => "read-back check failed".into(),
         TargetVerdict::Refused => "Copy refused this difficulty".into(),
         TargetVerdict::NotCopied => "hitsounds were not copied".into(),
-        TargetVerdict::NothingLanded(NothingLandedReason::TargetEmpty) => "nothing landed — target has no hit objects".into(),
+        TargetVerdict::NothingLanded(NothingLandedReason::TargetEmpty) => "nothing landed: target has no hit objects".into(),
         // `nearest_ms` is the full distance, not the amount past Match within.
         TargetVerdict::NothingLanded(NothingLandedReason::AllOutsideTolerance { nearest_ms }) => {
-            format!("nothing landed — nearest moment is {} ms away, outside Match within", nearest_ms.round())
+            format!("nothing landed: nearest moment is {} ms away, outside Match within", nearest_ms.round())
         }
     })
 }
@@ -328,7 +328,7 @@ pub(super) fn draw_review_pane(ui: &mut egui::Ui, inputs: ReviewPaneInputs<'_>, 
 
         if let Some((projected, limit)) = bancho_budget {
             let note = if c.write_mode == ExportWriteMode::HitsoundOnly {
-                "Hitsound-only folder — mapset unchanged"
+                "Hitsound-only folder, mapset unchanged"
             } else {
                 "Projected post-export mapset total (new mixes minus archived stale files)"
             };
@@ -360,7 +360,7 @@ pub(super) fn draw_review_pane(ui: &mut egui::Ui, inputs: ReviewPaneInputs<'_>, 
                     Color32::from_rgba_unmultiplied(255, 69, 58, 20),
                     Color32::from_rgba_unmultiplied(255, 69, 58, 128),
                     p.error,
-                    "Read-back check failed — Export blocked",
+                    "Read-back check failed. Export blocked.",
                 )
             };
             egui::Frame::new().fill(fill).stroke(Stroke::new(1.0, border)).corner_radius(crate::theme::RADIUS_PANEL).inner_margin(12).show(ui, |ui| {
@@ -702,9 +702,9 @@ mod tests {
         assert_eq!(verdict_reason(&TargetVerdict::Ok), None);
         assert_eq!(
             verdict_reason(&TargetVerdict::NothingLanded(NothingLandedReason::TargetEmpty)).as_deref(),
-            Some("nothing landed — target has no hit objects")
+            Some("nothing landed: target has no hit objects")
         );
-        assert_eq!(verdict_reason(&outside(12.4)).as_deref(), Some("nothing landed — nearest moment is 12 ms away, outside Match within"));
+        assert_eq!(verdict_reason(&outside(12.4)).as_deref(), Some("nothing landed: nearest moment is 12 ms away, outside Match within"));
         assert!(verdict_reason(&TargetVerdict::ReadBackFailed).is_some());
         assert!(verdict_reason(&TargetVerdict::Refused).is_some());
         assert!(verdict_reason(&TargetVerdict::NotCopied).is_some());
@@ -718,7 +718,7 @@ mod tests {
             (PathBuf::from("m/a - b (c) [Insane].osu"), TargetVerdict::Ok),
         ];
         let choices = Choices::default();
-        assert_eq!(verdict_warnings(&verdicts, &choices), vec!["Hard: nothing landed — target has no hit objects".to_string()]);
+        assert_eq!(verdict_warnings(&verdicts, &choices), vec!["Hard: nothing landed: target has no hit objects".to_string()]);
     }
 
     #[test]

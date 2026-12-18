@@ -71,15 +71,15 @@ pub fn top_bar_pill(ui: &mut egui::Ui, app: &mut Application, icon_only: bool) -
 
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Live Sync"));
     let tip = match &view.status {
-        LiveSyncStatus::Off => "osu!stable Live Sync (Off) — click to configure".to_owned(),
+        LiveSyncStatus::Off => "osu!stable Live Sync (off): configure".to_owned(),
         LiveSyncStatus::WaitingForTosu if view.direct_reader_available => {
-            "Live Sync: waiting for osu!stable — open a beatmap in osu!stable's editor".to_owned()
+            "Live Sync: waiting for osu!stable. Open a beatmap in osu!stable's editor.".to_owned()
         }
         LiveSyncStatus::WaitingForTosu => format!("Live Sync: waiting for tosu on 127.0.0.1:{}", view.port),
         LiveSyncStatus::NotInEditor if view.active_source == TelemetrySource::Direct => {
-            "Live Sync: connected directly to osu!stable — open a beatmap in the editor".to_owned()
+            "Live Sync: connected to osu!stable. Open a beatmap in the editor.".to_owned()
         }
-        LiveSyncStatus::NotInEditor => "Live Sync: connected to tosu — open a beatmap in osu!stable editor".to_owned(),
+        LiveSyncStatus::NotInEditor => "Live Sync: connected to tosu. Open a beatmap in osu!stable's editor.".to_owned(),
         LiveSyncStatus::LazerUnsupported => "Live Sync: osu!lazer is not supported (osu!stable only)".to_owned(),
         LiveSyncStatus::MapMismatch { .. } => "Live Sync: osu!stable has a different difficulty open".to_owned(),
         LiveSyncStatus::Synced => "Live Sync: locked to osu!stable editor".to_owned(),
@@ -269,7 +269,7 @@ fn status_section(ui: &mut egui::Ui, app: &mut Application, view: &LiveSyncView)
     let p = crate::theme::palette();
     match &view.status {
         LiveSyncStatus::Off => {
-            ui.label(RichText::new("Off — enable to follow osu!stable editor transport and merge .osu saves.").small().color(p.muted));
+            ui.label(RichText::new("Off. Enable to follow osu!stable editor transport and merge .osu saves.").small().color(p.muted));
         }
         LiveSyncStatus::WaitingForTosu => {
             if view.direct_reader_available {
@@ -294,14 +294,14 @@ fn status_section(ui: &mut egui::Ui, app: &mut Application, view: &LiveSyncView)
         }
         LiveSyncStatus::NotInEditor => {
             let msg = if view.active_source == TelemetrySource::Direct {
-                "Connected directly to osu!stable — open your beatmap in the editor."
+                "Connected to osu!stable. Open your beatmap in the editor."
             } else {
-                "Connected to tosu — open your beatmap in osu!stable's editor."
+                "Connected to tosu. Open your beatmap in osu!stable's editor."
             };
             ui.label(RichText::new(msg).small().color(p.warning));
         }
         LiveSyncStatus::LazerUnsupported => {
-            ui.label(RichText::new("osu!lazer detected — Live Sync supports osu!stable only.").small().color(p.error));
+            ui.label(RichText::new("osu!lazer detected. Live Sync supports osu!stable only.").small().color(p.error));
         }
         LiveSyncStatus::MapMismatch { display_name, .. } => {
             ui.label(RichText::new(format!("Different map open in osu!: {display_name}")).small().color(p.warning));
@@ -328,11 +328,7 @@ fn status_section(ui: &mut egui::Ui, app: &mut Application, view: &LiveSyncView)
                 && let Some(tick_ms) = app.live_sync_tick_ms()
                 && tick_ms > 80.0
             {
-                ui.label(
-                    RichText::new(format!("Tip: tosu is polling every ~{:.0} ms — set POLL_RATE=25 in tosu.env for snappier sync.", tick_ms))
-                        .small()
-                        .color(p.muted),
-                );
+                ui.label(RichText::new(format!("tosu polls every ~{:.0} ms. Set POLL_RATE=25 in tosu.env for faster sync.", tick_ms)).small().color(p.muted));
             }
             if view.last_orphaned_count > 0 {
                 ui.label(

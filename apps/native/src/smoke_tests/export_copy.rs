@@ -73,7 +73,7 @@ fn export_preview_warns_when_nothing_lands_in_a_target() {
     harness.run_steps(2);
 
     assert!(harness.query_by_label("Some difficulties got no hitsounds").is_some());
-    assert!(harness.query_by_label("Hard: nothing landed — nearest moment is 250 ms away, outside Match within").is_some());
+    assert!(harness.query_by_label("Hard: nothing landed: nearest moment is 250 ms away, outside Match within").is_some());
     assert!(harness.query_by_label("Read-back check passed").is_none());
     let export_btn = harness.get_by_label("Export 1 difficulty");
     assert!(!export_btn.accesskit_node().is_disabled(), "a nothing-landed warning never blocks Export");

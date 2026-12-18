@@ -296,9 +296,9 @@ pub fn show_editor(ui: &mut egui::Ui, ctx: EditorContext<'_>) -> Option<EditorAc
                 let meta = format!("Duration: {} ms  ·  Peak: {}  ·  RMS: {}", clip.duration_ms, format_dbfs(clip.peak_dbfs), format_dbfs(clip.rms_dbfs));
                 ui.label(RichText::new(meta).font(FontId::monospace(10.5)).color(p.secondary));
                 if clip.silent {
-                    ui.label(RichText::new("Shaped sample is silent — reduce Start offset or raise Gain.").size(10.5).color(p.error));
+                    ui.label(RichText::new("Shaped sample is silent. Reduce Start offset or raise Gain.").size(10.5).color(p.error));
                 } else if stale {
-                    ui.label(RichText::new("Velocity or layers changed — click Refresh preview to re-render.").size(10.5).color(p.warning));
+                    ui.label(RichText::new("Velocity or layers changed. Click Refresh preview to re-render.").size(10.5).color(p.warning));
                 } else if export_settings.normalize_mode == PackNormalizeMode::WholeKit && cached_kit_count < total_kit_count {
                     ui.label(RichText::new("Whole-kit ceiling balances across all kit files at export.").size(10.5).color(p.muted));
                 }

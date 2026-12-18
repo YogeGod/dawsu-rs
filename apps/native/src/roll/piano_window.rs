@@ -326,9 +326,9 @@ pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
                 let tip = match roll.piano_tab {
                     PianoTab::Play => {
                         let pitch = base.saturating_add(pc).min(127);
-                        format!("{} ({}) — click or press {} to play", ks::pitch_name(pitch), note_name, KEYCAPS[usize::from(pc)])
+                        format!("{} ({}): click or press {} to play", ks::pitch_name(pitch), note_name, KEYCAPS[usize::from(pc)])
                     }
-                    PianoTab::Scale => format!("{note_name} — click to toggle in scale · right-click or Shift+click to set root"),
+                    PianoTab::Scale => format!("{note_name}: click to toggle in scale, right-click or Shift+click to set root"),
                 };
                 resp.on_hover_text(tip);
             }

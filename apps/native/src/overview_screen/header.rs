@@ -20,7 +20,10 @@ pub(super) fn show(ui: &mut egui::Ui, app: &mut Application, st: &mut State, fol
             ui.set_height(32.0);
             ui.add_space(8.0);
             ask = edit_action(ui, app, st);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| zoom_control(ui, st));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(10.0);
+                zoom_control(ui, st);
+            });
         });
     }
     let mut inline = true;
@@ -48,6 +51,7 @@ pub(super) fn show(ui: &mut egui::Ui, app: &mut Application, st: &mut State, fol
         ui.painter().rect_filled(rect, crate::theme::RADIUS_MARK, rows::KIAI);
         ui.label(egui::RichText::new("Kiai").size(11.0).color(p.secondary));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(10.0);
             if wide {
                 zoom_control(ui, st);
             }

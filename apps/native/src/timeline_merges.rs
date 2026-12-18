@@ -185,7 +185,7 @@ pub fn paint_header_badge(
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let tip = format!("{count} sample-set merge{} — click to jump to next", if count == 1 { "" } else { "s" });
+    let tip = format!("{count} sample-set merge{}. Click to jump to next.", if count == 1 { "" } else { "s" });
     if resp.on_hover_text(tip).clicked()
         && let Some(next) = SetMergeOverlay::next_merge_time(&merges.times, playhead_ms)
     {

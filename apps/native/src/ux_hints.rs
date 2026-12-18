@@ -46,7 +46,7 @@ pub fn enabled_hover(id: &str, ctx: &HintContext<'_>) -> Option<String> {
 /// Plain-English prerequisite explanation for a disabled menu/ribbon control.
 pub fn disabled_reason(id: &str, ctx: &HintContext<'_>) -> Option<&'static str> {
     if ctx.rules.overview && !menus::overview_allows(id) {
-        return Some("Unavailable in Overview — open a difficulty to edit.");
+        return Some("Unavailable in Overview. Open a difficulty to edit.");
     }
     if ctx.rules.busy_job {
         return Some("Wait for the current background operation to finish.");
@@ -59,7 +59,7 @@ pub fn disabled_reason(id: &str, ctx: &HintContext<'_>) -> Option<&'static str> 
     }
     match id {
         "toggleStemMonitor" | "clearDrumStem" if !ctx.rules.stem_loaded => {
-            Some("No drum stem yet — click Drums on the Song header or Playback › Separate drums (AI)…")
+            Some("No drum stem yet. Click Drums on the Song header or Playback › Separate drums (AI)…")
         }
         "cut" | "copy" | "delete" | "duplicate" | "quantize" | "repeat" | "saveSoundSet" => {
             if ctx.rules.keys_mode {
@@ -94,7 +94,7 @@ pub fn disabled_reason(id: &str, ctx: &HintContext<'_>) -> Option<&'static str> 
             if ctx.rules.keys_mode {
                 Some("Switch out of Keysounds mode to delete a lane.")
             } else if !ctx.rules.active_lane_deletable {
-                Some("Built-in lanes cannot be deleted — select a custom sample lane.")
+                Some("Built-in lanes cannot be deleted. Select a custom sample lane.")
             } else {
                 None
             }
@@ -103,7 +103,7 @@ pub fn disabled_reason(id: &str, ctx: &HintContext<'_>) -> Option<&'static str> 
             if ctx.rules.keys_mode {
                 Some("Switch out of Keysounds mode to revert the mapset.")
             } else if !ctx.rules.original_snapshot {
-                Some("No original backup yet — one is saved automatically on your first save or export.")
+                Some("No original backup yet. One is saved on your first save or export.")
             } else {
                 None
             }
@@ -118,7 +118,7 @@ pub fn disabled_reason(id: &str, ctx: &HintContext<'_>) -> Option<&'static str> 
             }
         }
         "mapsetOverview" | "sharedBase" if ctx.rules.keys_mode => Some("Exit Keysounds mode first."),
-        _ if ctx.rules.keys_mode => Some("Unavailable in Keysounds mode — switch back to Hitsounds or Drums."),
+        _ if ctx.rules.keys_mode => Some("Unavailable in Keysounds mode. Switch back to Hitsounds or Drums."),
         _ => None,
     }
 }

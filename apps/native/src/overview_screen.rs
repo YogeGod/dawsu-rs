@@ -26,8 +26,8 @@ use std::path::{Path, PathBuf};
 
 /// The free key that goes between the Overview and the editor (no default keymap binding).
 pub(crate) const SHORTCUT: egui::Key = egui::Key::F2;
-/// Fixed header column (plan § 3.2).
-pub(crate) const HEADER_W: f32 = 220.0;
+/// Fixed header column (aligned with Editor lane header proportions so detail text clears `Vol`).
+pub(crate) const HEADER_W: f32 = 248.0;
 /// The info strip under the rows (plan § 3.2).
 const INFO_H: f32 = 28.0;
 /// A difficulty row: the region's 40 px of lanes plus its inset and border.
@@ -580,14 +580,13 @@ fn diff_row(ui: &mut egui::Ui, cx: &RowCx<'_>, st: &mut State, tex: &mut rows::S
     clip(name_right).text(pos2(badge.right() + 6.0, rect.top() + 14.0), egui::Align2::LEFT_CENTER, diff.version.clone(), crate::theme::semibold(12.0), p.text);
     // The `Vol` toggle (P3-05 S6) at the header's bottom right; the detail line stops before it.
     let detail_right = if volume_lane::supported(diff) { volume_lane::toggle(ui, rect, diff, &mut st.vol).left() - 4.0 } else { text_right };
-    // The hit count first, so a long mapper name never hides it (the Master row too).
-    clip(detail_right).text(
-        pos2(badge.right() + 6.0, rect.bottom() - 14.0),
-        egui::Align2::LEFT_CENTER,
-        header_detail(diff),
-        egui::FontId::proportional(11.0),
-        p.secondary,
-    );
+    // The hit count first, truncated cleanly with ellipsis clear of `Vol`.
+    let detail_left = badge.right() + 6.0;
+    let detail_budget = (detail_right - detail_left).max(16.0);
+    let mut detail_job = egui::text::LayoutJob::simple_singleline(header_detail(diff), egui::FontId::proportional(11.0), p.secondary);
+    detail_job.wrap = egui::text::TextWrapping::truncate_at_width(detail_budget);
+    let detail_galley = ui.fonts_mut(|f| f.layout_job(detail_job));
+    clip(detail_right).galley(pos2(detail_left, rect.bottom() - 14.0 - detail_galley.size().y * 0.5), detail_galley, p.secondary);
     let hits = st.hits.sorted(diff);
     match &diff.status {
         RowStatus::Ready => {

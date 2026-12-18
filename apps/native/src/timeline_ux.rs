@@ -332,8 +332,8 @@ fn paint_song_stem_control(
         crate::chrome::squircle_stroke(head_painter, pill, crate::theme::CONTROL, Stroke::new(1.0, p.border));
         head_painter.text(song_rect.center(), Align2::CENTER_CENTER, "Song", font.clone(), p.text);
         head_painter.text(drums_rect.center(), Align2::CENTER_CENTER, "Drums", font, if drums_resp.hovered() { p.text } else { p.secondary });
-        song_resp.on_hover_text("Playing full song — click Drums to separate or attach a drum stem");
-        drums_resp.on_hover_text("No drum stem yet — click to separate with AI or attach a file")
+        song_resp.on_hover_text("Playing full song. Click Drums to separate or attach a drum stem.");
+        drums_resp.on_hover_text("No drum stem yet. Click to separate with AI or attach a file.")
     } else {
         let resp = ui.interact(pill, ui.scope_id().with("song-stem-setup"), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Drum stem options"));

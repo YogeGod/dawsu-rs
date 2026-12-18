@@ -84,7 +84,7 @@ pub(super) struct ExportBlock {
 
 pub(super) fn export_disabled_reason(block: ExportBlock) -> &'static str {
     if block.verify_failed {
-        "Read-back check failed — Export blocked"
+        "Read-back check failed. Export blocked."
     } else if block.count == 0 {
         "Include at least one difficulty to export"
     } else if !block.valid {
@@ -92,11 +92,11 @@ pub(super) fn export_disabled_reason(block: ExportBlock) -> &'static str {
     } else if block.busy {
         "Wait for the current job to finish"
     } else if block.stale {
-        "Preview is out of date — refresh first"
+        "Preview is out of date. Refresh first."
     } else if block.previewing {
         "Waiting for live preview to finish"
     } else {
-        "No preview yet — press Refresh"
+        "No preview yet. Press Refresh."
     }
 }
 
@@ -131,9 +131,9 @@ mod tests {
     #[test]
     fn an_idle_window_without_a_preview_never_says_a_preview_is_running() {
         let ready = ExportBlock { count: 1, valid: true, ..Default::default() };
-        assert_eq!(export_disabled_reason(ready), "No preview yet — press Refresh");
+        assert_eq!(export_disabled_reason(ready), "No preview yet. Press Refresh.");
         assert_eq!(export_disabled_reason(ExportBlock { previewing: true, ..ready }), "Waiting for live preview to finish");
-        assert_eq!(export_disabled_reason(ExportBlock { stale: true, ..ready }), "Preview is out of date — refresh first");
+        assert_eq!(export_disabled_reason(ExportBlock { stale: true, ..ready }), "Preview is out of date. Refresh first.");
         assert_eq!(export_disabled_reason(ExportBlock { busy: true, ..ready }), "Wait for the current job to finish");
     }
 }

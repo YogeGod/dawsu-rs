@@ -52,7 +52,7 @@ pub fn playhead_group_compact(ui: &mut egui::Ui, app: &mut Application, follow: 
         let busy_tip = if app.document().is_none() { "Open a map difficulty first." } else { "Wait for the current background operation to finish." };
         let follow_fill = if suspended { p.warning } else { p.accent };
         let follow_tip = if suspended {
-            "Follow suspended during timeline interaction — click to resume following (stopping also resumes)"
+            "Follow paused during timeline edit. Click to resume (stopping also resumes)."
         } else {
             "Follow: scroll the timeline to keep the playhead visible"
         };

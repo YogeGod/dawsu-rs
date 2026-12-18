@@ -345,7 +345,7 @@ fn body_contents(ui: &mut egui::Ui, dialog: &mut PackDialog, can_vst: bool, rend
         let noun = if live_plan.len() == 1 { "file" } else { "files" };
         ui.label(
             RichText::new(format!(
-                "Max un-trimmed WAV estimate: ~{} ({} {noun} · external folder — mapset unchanged)",
+                "Max un-trimmed WAV estimate: ~{} ({} {noun} · external folder, mapset unchanged)",
                 dawsu_application::osz_budget::format_mb(total_bytes),
                 live_plan.len()
             ))
@@ -678,6 +678,6 @@ mod tests {
 
         // Conservative WAV size estimate renders alongside the external-folder note.
         assert!(harness.query_by_label_contains("Max un-trimmed WAV estimate:").is_some());
-        assert!(harness.query_by_label_contains("external folder — mapset unchanged").is_some());
+        assert!(harness.query_by_label_contains("external folder, mapset unchanged").is_some());
     }
 }

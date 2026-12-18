@@ -273,43 +273,53 @@ pub(crate) fn master_line(ui: &mut egui::Ui, app: &Application, rows: &[DiffSumm
         MasterPick::Ambiguous(_) | MasterPick::None => PICK.to_string(),
     };
     let mut ask = None;
-    ui.horizontal(|ui| {
-        ui.set_height(26.0);
-        ui.add_space(8.0);
-        ui.label(egui::RichText::new("Master:").size(11.0).color(p.secondary));
-        let combo = egui::ComboBox::from_id_salt("overview-master").width(180.0).selected_text(egui::RichText::new(&shown).size(11.0)).show_ui(ui, |ui| {
-            let user = matches!(pick, MasterPick::User(_));
-            if ui.selectable_label(!user, AUTOMATIC).on_hover_text("The one hitsound difficulty with hits").clicked() && user {
-                ask = Some(Ask::Master(None));
-            }
-            for row in rows {
-                let chosen = matches!(&pick, MasterPick::User(path) if *path == row.path);
-                if ui.selectable_label(chosen, &row.version).clicked() && !chosen {
-                    ask = Some(Ask::Master(Some(row.path.clone())));
+    let bar = egui::Frame::new()
+        .fill(p.chrome)
+        .inner_margin(egui::Margin::symmetric(0, 1))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.set_height(24.0);
+                ui.add_space(8.0);
+                ui.label(egui::RichText::new("Master:").size(11.0).color(p.secondary));
+                let combo =
+                    egui::ComboBox::from_id_salt("overview-master").width(180.0).selected_text(egui::RichText::new(&shown).size(11.0)).show_ui(ui, |ui| {
+                        let user = matches!(pick, MasterPick::User(_));
+                        if ui.selectable_label(!user, AUTOMATIC).on_hover_text("The one hitsound difficulty with hits").clicked() && user {
+                            ask = Some(Ask::Master(None));
+                        }
+                        for row in rows {
+                            let chosen = matches!(&pick, MasterPick::User(path) if *path == row.path);
+                            if ui.selectable_label(chosen, &row.version).clicked() && !chosen {
+                                ask = Some(Ask::Master(Some(row.path.clone())));
+                            }
+                        }
+                    });
+                // A focused picker would take Up/Down/Enter from the screen's own keys (§ 8.1 C1).
+                if combo.response.has_focus() {
+                    combo.response.surrender_focus();
                 }
-            }
-        });
-        // A focused picker would take Up/Down/Enter from the screen's own keys (§ 8.1 C1).
-        if combo.response.has_focus() {
-            combo.response.surrender_focus();
-        }
-        let open_master = pick.path().is_some_and(|m| app.document().is_some_and(|d| d.path == m));
-        let (text, color) = match &pick {
-            MasterPick::Ambiguous(_) => ("Two or more hitsound difficulties: pick the one to compare the others with".to_string(), p.warning),
-            MasterPick::None => ("No hitsound difficulty with hits: pick the one to compare the others with".to_string(), p.muted),
-            _ if !open_master => (format!("{OPEN_MASTER}: the other difficulties are compared while it is open"), p.muted),
-            _ if stale || app.mapset_overview_in_flight() => (CHECKING.to_string(), p.muted),
-            _ => ("Badges compare each difficulty's hitsounds with the master's".to_string(), p.muted),
-        };
-        let checking = text == CHECKING;
-        if checking {
-            ui.spinner();
-        }
-        ui.label(egui::RichText::new(text).size(11.0).color(color));
-        if pick.path().is_some() {
-            ask = import_button(ui, app, open_master, checking).or(ask.take());
-        }
-    });
+                let open_master = pick.path().is_some_and(|m| app.document().is_some_and(|d| d.path == m));
+                let (text, color) = match &pick {
+                    MasterPick::Ambiguous(_) => ("Two or more hitsound difficulties: pick the one to compare the others with".to_string(), p.warning),
+                    MasterPick::None => ("No hitsound difficulty with hits: pick the one to compare the others with".to_string(), p.muted),
+                    _ if !open_master => (format!("{OPEN_MASTER}: the other difficulties are compared while it is open"), p.muted),
+                    _ if stale || app.mapset_overview_in_flight() => (CHECKING.to_string(), p.muted),
+                    _ => ("Badges compare each difficulty's hitsounds with the master's".to_string(), p.muted),
+                };
+                let checking = text == CHECKING;
+                if checking {
+                    ui.spinner();
+                }
+                ui.label(egui::RichText::new(text).size(11.0).color(color));
+                if pick.path().is_some() {
+                    ask = import_button(ui, app, open_master, checking).or(ask.take());
+                }
+            });
+        })
+        .response
+        .rect;
+    ui.painter().hline(bar.left()..=bar.right(), bar.bottom(), egui::Stroke::new(1.0, p.border));
     ask
 }
 

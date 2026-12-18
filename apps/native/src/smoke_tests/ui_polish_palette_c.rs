@@ -90,7 +90,7 @@ fn top_left_logo_brand_returns_to_start_screen_without_losing_edits() {
     assert!(harness.state().app.is_dirty(), "deleting selected hits must mark map dirty");
 
     // Click the top-left musical-note dawsu! logo button -> lands on Start screen safely.
-    harness.get_by_role_and_label(Role::Button, "Home — Start screen").click();
+    harness.get_by_role_and_label(Role::Button, "Home: Start screen").click();
     harness.run_steps(3);
     assert!(harness.state().start.home, "top-left logo click must open Start screen");
     assert!(harness.state().app.document().is_some(), "open map must remain loaded");

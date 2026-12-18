@@ -292,7 +292,7 @@ pub fn mode_bar_compact(
     let open = app.document().is_some();
     let has_drum_vst = app.drum_vst().is_some();
 
-    let hs_tip = if compact { "Hitsounds — the hitsound lanes" } else { "The hitsound lanes" };
+    let hs_tip = if compact { "Hitsounds: the hitsound lanes" } else { "The hitsound lanes" };
     if standard_mode_pill(ui, Mode::Hitsounds, "ModeHitsounds", "Hitsounds", !enabled && !*keys, open, compact).on_hover_text(hs_tip).clicked() {
         *keys = false;
         if enabled {
@@ -302,8 +302,8 @@ pub fn mode_bar_compact(
 
     let drums_on = enabled && !*keys;
     let hint = match (compact, enabled) {
-        (true, true) => "Drums — Drum Map Setup: which lane each drum plays",
-        (true, false) => "Drums — show the lanes as drum rows",
+        (true, true) => "Drums: Drum Map Setup, which lane each drum plays",
+        (true, false) => "Drums: show the lanes as drum rows",
         (false, true) => "Drum Map Setup: which lane each drum plays",
         (false, false) => "Show the lanes as drum rows",
     };
@@ -321,7 +321,7 @@ pub fn mode_bar_compact(
         *keys = false;
     }
 
-    let ks_tip = if compact { "Keysounds — Melodic Keysounding (Piano Roll)" } else { "Melodic Keysounding (Piano Roll)" };
+    let ks_tip = if compact { "Keysounds: melodic keysounding (piano roll)" } else { "Melodic keysounding (piano roll)" };
     let entered = standard_mode_pill(ui, Mode::Keysounds, "ModeKeysounds", "Keysounds", *keys, open, compact).on_hover_text(ks_tip).clicked() && !*keys;
     if entered {
         *keys = true;

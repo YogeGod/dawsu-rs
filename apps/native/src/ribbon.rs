@@ -483,9 +483,9 @@ pub(super) fn default_hitsound_mode_well(ui: &mut egui::Ui, app: &mut Applicatio
             ui.painter().galley(pos2(rect.left() + 32.0, rect.center().y - g.size().y * 0.5), g, ink);
         }
         let tip = if on {
-            "Default hitsounding (ON) — restricts edits to osu!'s 12 built-in skin sounds with zero custom sample mixes, and switches Volume to Line mode"
+            "Default hitsounding (on): uses osu!'s 12 built-in skin sounds only, no custom mixes, and Volume in Line mode"
         } else {
-            "Default hitsounding — restrict edits to osu!'s 12 built-in skin sounds (zero custom sample mixes) and auto-switch Volume to Line mode"
+            "Default hitsounding: uses osu!'s 12 built-in skin sounds only, no custom mixes, and switches Volume to Line mode"
         };
         if resp.on_hover_text(tip).clicked() && !busy {
             app.set_default_hitsound_mode(!on);
@@ -522,7 +522,7 @@ fn compact_toggle_button(ui: &mut egui::Ui, compact: bool) -> egui::Response {
         ui.painter().image(tex.id(), icon_rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), ink);
     }
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, compact, "Compact toolbar"));
-    let tip = if compact { "Compact toolbar (on) — click to show full text labels" } else { "Compact toolbar — switch to icon-only pills" };
+    let tip = if compact { "Compact toolbar (on): show full text labels" } else { "Compact toolbar: icon-only pills" };
     resp.on_hover_text(tip)
 }
 

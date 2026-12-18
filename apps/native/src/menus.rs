@@ -412,7 +412,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
                 let allow_palette = !checks.rules.overview;
                 let resp = ui
                     .add_enabled(allow_palette, egui::Button::new("Command palette…").shortcut_text("Ctrl+K"))
-                    .on_disabled_hover_text("Unavailable in Overview — open a difficulty to run editor commands.");
+                    .on_disabled_hover_text("Unavailable in Overview. Open a difficulty to run editor commands.");
                 if resp.clicked() {
                     ask = Some(Ask::Palette);
                     ui.close();

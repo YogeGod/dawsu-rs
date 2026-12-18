@@ -304,9 +304,9 @@ pub fn show_compact(
                         6.0
                     });
                     let title = if objects {
-                        "Snapping to beatmap objects — click to switch to beat grid"
+                        "Snapping to beatmap objects. Click to switch to beat grid."
                     } else {
-                        "Snapping to beat grid — click to snap to beatmap objects"
+                        "Snapping to beat grid. Click to snap to beatmap objects."
                     };
                     let pill = if objects { "Objects" } else { "Grid" };
                     // Bound the Objects pill to the same footprint as Grid in the single row.

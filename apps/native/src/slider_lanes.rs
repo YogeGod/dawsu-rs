@@ -578,7 +578,7 @@ pub fn show(
             let t_resp = ui.interact(hit_rect, ui.scope_id().with(("slider-tick-dot", body.index, tick_idx)), egui::Sense::click());
             let a11y_label = format!("Slider tick at {tick_ms:.0} ms ({tick_label})");
             t_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, a11y_label.clone()));
-            let t_resp = t_resp.on_hover_text(format!("{tick_label} — click to change tick sample"));
+            let t_resp = t_resp.on_hover_text(format!("{tick_label}. Click to change tick sample."));
             let hovered = t_resp.hovered() || hover_pos.is_some_and(|hp| (hp - center).length() <= hit_r);
             paint_osu_tick_dot(&clip_tick, center, col, custom.is_some(), hovered || is_open_here);
             let clicked = t_resp.clicked() || t_resp.secondary_clicked() || (hovered && (primary_pressed || secondary_clicked));
