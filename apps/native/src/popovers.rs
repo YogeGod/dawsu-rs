@@ -182,7 +182,7 @@ pub fn lane_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnaps
                 app.set_row_height(step_lane_height(height, 1.15));
             }
         });
-        if ui.button("Collapse sample layers").clicked() {
+        if ui.button("Collapse sample layers").on_hover_text("Fold all numbered sample families (e.g. Normal 2, 3…) under their head lane").clicked() {
             collapse_layers(app, lanes);
         }
         let mut used = options.used.is_some();
@@ -198,13 +198,19 @@ pub fn lane_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnaps
                 app.set_error(Some(error));
             }
         }
-        let filter = ui.add(egui::TextEdit::singleline(&mut options.filter).hint_text("Filter lanes").desired_width(150.0));
-        if take_focus_filter() {
-            filter.request_focus();
-        }
-        if filter.changed() {
-            changed = true;
-        }
+        ui.horizontal(|ui| {
+            let filter = ui.add(egui::TextEdit::singleline(&mut options.filter).hint_text("Filter lanes").desired_width(150.0));
+            if take_focus_filter() {
+                filter.request_focus();
+            }
+            if filter.changed() {
+                changed = true;
+            }
+            if !options.filter.is_empty() && ui.small_button("×").on_hover_text("Clear lane filter").clicked() {
+                options.filter.clear();
+                changed = true;
+            }
+        });
     });
     changed
 }

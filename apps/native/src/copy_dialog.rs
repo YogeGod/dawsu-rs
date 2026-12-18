@@ -236,7 +236,27 @@ impl CopyDialog {
                             });
                         });
                     };
-                    ui.label(format!("Copy from {source_label}")).on_hover_text(&source_name);
+                    if self.targets.len() > 1 {
+                        let any_on = self.targets.iter().any(|(_, on)| *on);
+                        let any_off = self.targets.iter().any(|(_, on)| !*on);
+                        ui.horizontal(|ui| {
+                            ui.label(format!("Copy from {source_label}")).on_hover_text(&source_name);
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.add_enabled(any_on, egui::Button::new("Clear").small()).clicked() {
+                                    for (_, on) in &mut self.targets {
+                                        *on = false;
+                                    }
+                                }
+                                if ui.add_enabled(any_off, egui::Button::new("Select all").small()).clicked() {
+                                    for (_, on) in &mut self.targets {
+                                        *on = true;
+                                    }
+                                }
+                            });
+                        });
+                    } else {
+                        ui.label(format!("Copy from {source_label}")).on_hover_text(&source_name);
+                    }
                     if self.import_mode {
                         ui.label(RichText::new(IMPORT_HELP).small().weak());
                     }
