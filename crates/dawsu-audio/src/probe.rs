@@ -52,10 +52,6 @@ impl AudioCodec {
         matches!(self, Self::Ogg | Self::Mp3)
     }
 
-    pub const fn is_osu_hitsound_format(self) -> bool {
-        matches!(self, Self::Wav | Self::Ogg | Self::Mp3)
-    }
-
     pub const fn short_label(self) -> &'static str {
         match self {
             Self::Wav => "WAV",

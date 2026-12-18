@@ -309,7 +309,7 @@ const OVERVIEW_COLUMNS: usize = 300;
 /// draws from, MAP.md W0-2), named and foldered as the Tauri lane headers do (MAP.md W1-3).
 #[cfg(test)]
 pub fn lanes(app: &Application) -> Lanes {
-    dawsu_application::view::snapshot_view(app, true).scene.as_ref().map_or_else(Lanes::default, lanes_of)
+    dawsu_application::view::snapshot_scene(app, true).as_ref().map_or_else(Lanes::default, lanes_of)
 }
 
 /// [`lanes`] from a scene already built (the app keeps one per view state, `main.rs`).
@@ -2278,7 +2278,7 @@ mod tests {
     }
 
     fn shown(app: &Application) -> Vec<String> {
-        let scene = dawsu_application::view::snapshot_view(app, true).scene.unwrap();
+        let scene = dawsu_application::view::snapshot_scene(app, true).unwrap();
         lanes_with(&scene, &crate::popovers::LaneOptions::default()).rows.iter().map(|r| r.colour_key.clone()).collect()
     }
 
@@ -2309,7 +2309,7 @@ mod tests {
         let mut layout = app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();
         layout.collapsed_folders = ["normal".into()].into();
         app.set_lane_layout(layout).unwrap();
-        let scene = dawsu_application::view::snapshot_view(&app, true).scene.unwrap();
+        let scene = dawsu_application::view::snapshot_scene(&app, true).unwrap();
         let lanes = lanes_with(&scene, &crate::popovers::LaneOptions::default());
         let divider = lanes.header.iter().position(|h| *h == HeaderRow::Divider).expect("the divider row");
         let below: Vec<&Row> = lanes.header[divider + 1..]
@@ -2343,7 +2343,7 @@ mod tests {
             app.poll();
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        let scene = dawsu_application::view::snapshot_view(&app, true).scene.unwrap();
+        let scene = dawsu_application::view::snapshot_scene(&app, true).unwrap();
         let clap_row = scene.lanes.iter().position(|l| l.colour_key == "Skin|normal-hitclap").unwrap();
         app.set_error(None);
         app.set_active_lane(clap_row);
@@ -2408,7 +2408,7 @@ mod tests {
         let frame =
             |events| egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(1280.0, 720.0))), events, ..Default::default() };
         let run_frame = |app: &Application, view: &mut View, skin: &mut crate::skin::Skin, events| {
-            let scene = dawsu_application::view::snapshot_view(app, true).scene.unwrap();
+            let scene = dawsu_application::view::snapshot_scene(app, true).unwrap();
             let lanes_data = lanes_with(&scene, &crate::popovers::LaneOptions::default());
             let song_data = song(app);
             let mut actions = Vec::new();

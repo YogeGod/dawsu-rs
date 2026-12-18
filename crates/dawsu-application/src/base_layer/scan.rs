@@ -17,9 +17,7 @@ pub(crate) struct SiblingCacheEntry {
     pub modified: Option<SystemTime>,
     pub version: String,
     pub index: ObjectTimeIndex,
-    #[allow(dead_code)]
     pub guide_objects: Arc<[GuideObject]>,
-    #[allow(dead_code)]
     pub is_hs: bool,
 }
 
@@ -343,10 +341,6 @@ impl Application {
                 self.request_shared_base_scan(leniency);
             }
         }
-    }
-
-    pub fn shared_base_cached_status(&self) -> Option<&SharedBaseStatus> {
-        self.async_jobs.shared_base_scan.cached_status.as_ref()
     }
 
     pub fn is_shared_base_scanning(&self) -> bool {

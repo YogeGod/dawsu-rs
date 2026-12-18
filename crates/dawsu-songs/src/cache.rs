@@ -62,16 +62,6 @@ impl SongsIndexCache {
         self.inner.1.notify_all();
     }
 
-    pub fn warm_up(&self, songs_dir: PathBuf) {
-        if !songs_dir.is_dir() {
-            return;
-        }
-        let cache = self.clone();
-        std::thread::spawn(move || {
-            let _ = cache.entries_for(&songs_dir);
-        });
-    }
-
     pub fn entries_for(&self, songs_dir: &Path) -> Arc<SongsIndex> {
         self.get_or_build_with(songs_dir, false, build_songs_index_from_cache)
     }

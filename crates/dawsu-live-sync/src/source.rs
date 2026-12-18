@@ -82,18 +82,6 @@ impl LiveSyncSource {
         self.active_source
     }
 
-    pub fn is_direct_enabled(&self) -> bool {
-        self.direct.is_some()
-    }
-
-    /// Requests the direct `osu!stable` reader to re-prime its Stage 2B live editor baseline
-    /// silently (used right after a `Ctrl+L` reload from `dawsu!`).
-    pub fn request_live_reprime(&self) {
-        if let Some(direct) = &self.direct {
-            direct.request_reprime();
-        }
-    }
-
     /// Non-blocking drain returning the next arbitrated telemetry event (`<0.1 ms`).
     pub fn try_recv(&mut self) -> Option<LiveSyncEvent> {
         if let Some(rx) = &self.direct_rx

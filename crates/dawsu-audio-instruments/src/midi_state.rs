@@ -39,17 +39,6 @@ impl MidiStateTracker {
         }
     }
 
-    pub fn reset_all(&mut self) {
-        self.active_notes = [[0; 128]; 16];
-        self.sustain_pedal = [false; 16];
-        self.sostenuto_pedal = [false; 16];
-        self.soft_pedal = [false; 16];
-        self.cc_values = [[0; 128]; 16];
-        self.cc_set = [[false; 128]; 16];
-        self.program = [None; 16];
-        self.pitch_bend = [None; 16];
-    }
-
     /// Updates state from one channel voice MIDI message (`status`, `data1`, `data2`).
     pub fn track_event(&mut self, status: u8, data1: u8, data2: u8) {
         let kind = status & 0xF0;

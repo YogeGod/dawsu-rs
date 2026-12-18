@@ -341,7 +341,7 @@ pub(crate) struct KeepRules<'a> {
     pub(crate) copies: &'a [SampleIdentity],
 }
 
-/// Shared retention decision used by both `clean_up()` and read-only `plan_sweep()`.
+/// Shared retention decision used by both `clean_up()` and read-only `run_plan_sweep()`.
 pub(crate) fn is_kept_by_rules(name: &str, lower: &str, rules: &KeepRules<'_>, undo_only: bool, closing: bool) -> bool {
     let KeepRules { used, other_mode_indexes, projects, own_project, copies } = *rules;
     let index = match read_sample_file_name(name) {
@@ -434,7 +434,7 @@ fn clean_up(request: &mut Request, outcome: &mut Outcome, entry: &pending::Pendi
     Step::Drop
 }
 
-/// One removable ledger or legacy-mix file reported by a read-only `plan_sweep()` dry-run.
+/// One removable ledger or legacy-mix file reported by a read-only `run_plan_sweep()` dry-run.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnusedSampleCandidate {
@@ -519,16 +519,6 @@ impl Application {
             undo_files,
             presence: document.presence.clone(),
         })
-    }
-
-    /// Read-only dry-run listing ledger/mix files safe to quarantine to `removed-samples`.
-    /// Honors `DECISIONS.md` (undo-reachable files, active hits, recovery copies, sibling projects,
-    /// other-mode indexes, multi-session lock, and byte-hash ownership) without modifying files.
-    pub fn plan_sweep(&self) -> Result<Vec<UnusedSampleCandidate>, String> {
-        let Some(snapshot) = self.plan_sweep_snapshot() else {
-            return Ok(Vec::new());
-        };
-        run_plan_sweep(snapshot)
     }
 
     /// Starts cleaning up the ledger's files nothing in the mapset plays, in a job. With

@@ -1,9 +1,9 @@
 //! Per-map mixer insert VST3 effects, weighted-DAG PDC routing, A/B comparison,
 //! Single-Window Swap + Pin management, undo/redo, and session persistence.
 
+use crate::Application;
 use crate::project;
 use crate::vst3::{Vst3Manager, plugin_warnings};
-use crate::{Application, lane_name};
 use dawsu_audio::{
     AudioEffectProcessor, FxInsertSpec, FxStripSpec, MixerFxGraph, PdcNode, STRIP_DRY, STRIP_HITSOUNDS, STRIP_LANE_BASE, STRIP_MASTER, STRIP_SONG, compute_pdc,
 };
@@ -1290,11 +1290,6 @@ impl Application {
     #[cfg(test)]
     pub(crate) fn install_mock_fx_host(&mut self, host: Box<dyn TestEffectHost>) {
         self.mixer_fx.test_host = Some(host);
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn _describe_strip_key(sample: &SampleIdentity) -> String {
-        lane_name(sample)
     }
 }
 

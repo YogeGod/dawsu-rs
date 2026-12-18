@@ -186,7 +186,6 @@ pub use export::{ExportChoices, ExportOptions, ExportPreview, ExportStatus, Prev
 pub use export_settings::{ExportCombination, ExportSettings};
 pub use mixes::MixFormat;
 pub use original_snapshot::SnapshotPreview;
-pub use playhead_snap::{MusicalSample, MusicalTimingSnapshot};
 pub use problems::{OutputProblem, orphaned_hit_times};
 pub use project::{HsStarterMode, LaneLayout};
 pub use recovery::{AUTOSAVE_INTERVAL_CHOICES, DEFAULT_AUTOSAVE_INTERVAL_SECS, RecoveryOffer, autosave_due, normalize_autosave_interval_secs};
@@ -232,10 +231,6 @@ fn open_preferred_audio(preferences: &Preferences, buffer_ms: Option<u32>) -> Re
         (backend, device, _) => AudioEngine::open_output(backend, device, buffer_ms),
     }
 }
-/// The developer's local default sounds, used by the desktop app when no default sounds
-/// folder is saved ([`Application::for_desktop`]). On other computers the folder is missing
-/// and nothing changes.
-const LOCAL_DEFAULT_SAMPLES: &str = "E:/GitHub/dawsu-hitsounding-editor/src/OsuHitsound.Audio/DefaultSamples";
 pub use data_folder::{base_data_folder, data_folder, data_folder_override, set_data_folder_override};
 #[derive(Debug, Clone)]
 pub enum PlatformRequest {
@@ -551,22 +546,6 @@ pub struct Application {
 impl Application {
     pub fn new() -> Self {
         Self::with_data_root(data_folder())
-    }
-    /// The desktop app's start: [`Self::with_data_root`], then the local default sounds when
-    /// the preferences name no default sounds folder. Tests that build the app in the same
-    /// process start with `with_data_root` alone, so they never see a folder that exists on
-    /// one computer only.
-    pub fn for_desktop(data_root: PathBuf) -> Self {
-        let mut app = Self::with_data_root(data_root);
-        app.use_local_default_samples(Path::new(LOCAL_DEFAULT_SAMPLES));
-        app
-    }
-    /// Uses `local` as the default sounds folder when none is saved and the folder exists.
-    /// The folder is only read.
-    fn use_local_default_samples(&mut self, local: &Path) {
-        if self.preferences.default_samples.as_os_str().is_empty() && local.is_dir() {
-            self.preferences.default_samples = local.to_path_buf();
-        }
     }
     pub fn with_data_root(data_root: PathBuf) -> Self {
         let file = data_root.join("preferences.json");
@@ -1041,14 +1020,6 @@ impl Application {
         self.locator_left = left;
         self.locator_right = right;
         self.cycle = cycle;
-        self.cycle_changed();
-    }
-    pub fn set_locator_left(&mut self, left: f64) {
-        self.locator_left = left;
-        self.cycle_changed();
-    }
-    pub fn set_locator_right(&mut self, right: f64) {
-        self.locator_right = right;
         self.cycle_changed();
     }
     pub fn set_cycle(&mut self, enabled: bool) {

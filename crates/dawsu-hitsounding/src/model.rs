@@ -523,14 +523,6 @@ impl Hitsounds {
         }
     }
 
-    /// Notes that the mapper keeps these placements on their version although the library has
-    /// `digest`; no hit changes.
-    pub fn accept_set_version(&mut self, set_id: &str, digest: &str) {
-        for p in self.placements.iter_mut().filter(|p| p.set_id == set_id) {
-            p.accepted_digest = Some(digest.to_owned());
-        }
-    }
-
     /// Puts back placements read from a project or a recovery copy; ones whose moment is out of range are dropped.
     pub fn restore_placements(&mut self, placements: Vec<crate::sound_sets::SoundSetPlacement>) {
         let count = self.moments.len();

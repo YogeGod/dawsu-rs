@@ -296,7 +296,7 @@ mod tests {
 
     #[test]
     fn loading_diffs_omitted_from_matched_map_do_not_show_zero_badge() {
-        use dawsu_application::{Application, DiffProjectionTab, view::snapshot_view};
+        use dawsu_application::{Application, DiffProjectionTab, view::snapshot_scene};
         use dawsu_test_support::Scratch;
         use std::path::PathBuf;
         use std::time::{Duration, Instant};
@@ -320,7 +320,7 @@ mod tests {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
-        let scene = snapshot_view(&app, true).scene.expect("scene snapshot");
+        let scene = snapshot_scene(&app, true).expect("scene snapshot");
         let find_diff = |ver: &str| {
             scene.difficulties.iter().find(|p| super::label(p) == ver).cloned().unwrap_or_else(|| panic!("missing {ver} in {:?}", scene.difficulties))
         };

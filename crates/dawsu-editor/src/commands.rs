@@ -220,11 +220,6 @@ impl<C> CommandRegistry<C> {
         Self::default()
     }
 
-    /// A registry that knows other areas than `areas::ALL` (tests).
-    pub fn with_areas(known_areas: &[CommandArea]) -> Self {
-        CommandRegistry { known_areas: known_areas.to_vec(), ..Self::default() }
-    }
-
     /// Declares a command. Declaring the same definition again is harmless; a different definition
     /// with the same id is kept, so the catalogue check reports the duplicate.
     pub fn declare(&mut self, definition: &CommandDefinition) -> usize {

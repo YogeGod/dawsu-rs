@@ -48,10 +48,6 @@ pub fn timing_set(file: &OsuFile, listing: &[String], sections: &mut Option<Hash
     }
 }
 
-pub fn indexed_name(index: u32, format: MixFormat) -> String {
-    format!("normal-hitnormal{index}.{}", format.extension())
-}
-
 /// Returns `true` iff `name` is a safe mapset-relative path inside `root` whose on-disk bytes equal `wav`.
 pub fn has_contents(root: &Path, name: &str, wav: &[u8]) -> bool {
     if check_map_path(name).is_err() {

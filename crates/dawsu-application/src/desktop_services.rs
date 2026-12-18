@@ -1,8 +1,7 @@
 use crate::Application;
-use crate::bounce_plan::{OszBudgetSummary, calculate_osz_budget};
 use crate::sample_fingerprint::SampleFingerprintIndex;
 use dawsu_audio::{OutputBackend, OutputDevice};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -293,32 +292,10 @@ pub fn inspect_mapset_folder(path: &Path) -> Result<MapsetInspectResult, String>
     Ok(MapsetInspectResult::Choose { folder: path.to_path_buf(), artist, title, creator, difficulties: entries })
 }
 
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum PreviewSource {
-    Lane { row: usize },
-    Library { location: crate::library::Location },
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SampleOutline {
     pub ms: f64,
     pub peaks: Vec<f32>,
-}
-
-/// The Sample Browser's preview outline: length in ms and bar peaks.
-pub fn sample_outline(app: &mut Application, source: PreviewSource) -> Result<SampleOutline, String> {
-    let (ms, peaks) = match source {
-        PreviewSource::Lane { row } => {
-            let lane = app.document().and_then(|d| d.composer.lanes.get(row)).ok_or("No such lane.")?;
-            app.lane_sample_outline(lane, PREVIEW_BARS).ok_or("The sample isn't loaded.")?
-        }
-        PreviewSource::Library { location } => {
-            let sample = location.sample(app.preferences().hitsound_library.as_deref())?;
-            app.sample_file_outline(&sample, PREVIEW_BARS)?
-        }
-    };
-    Ok(SampleOutline { ms, peaks })
 }
 
 #[derive(Clone)]
@@ -391,37 +368,17 @@ impl SampleFingerprintCache {
     }
 }
 
-/// Cached per-lane hit counts and target difficulty list for Export Review views.
+/// Cached target difficulty list for Export Review views.
 #[derive(Default)]
 pub struct ExportCache {
     /// Path, load or Save, and the mapset's difficulties.
     pub targets_for: Option<(PathBuf, u64, Vec<PathBuf>)>,
     pub targets: Vec<PathBuf>,
-    /// Path, load or Save, history version and lane count.
-    pub counts_for: Option<(PathBuf, u64, u64, usize)>,
-    /// Hits per lane, in lane order.
-    pub counts: Vec<usize>,
-    /// How often either was read, for tests.
+    /// How often the cache was refreshed, for tests.
     pub reads: usize,
 }
 
 impl ExportCache {
-    pub fn refresh_lane_counts(&mut self, app: &Application) -> Option<&[usize]> {
-        let d = app.document()?;
-        let generation = app.document_generation();
-        let key = (d.path.clone(), generation, d.composer.history.version(), d.composer.lanes.len());
-        if self.counts_for.as_ref() != Some(&key) {
-            let mut hit_counts = HashMap::new();
-            for lane in d.composer.hitsounds().moments().iter().flat_map(|moment| moment.hits()) {
-                *hit_counts.entry(lane).or_insert(0_usize) += 1;
-            }
-            self.counts = d.composer.lanes.iter().map(|lane| hit_counts.get(lane).copied().unwrap_or(0)).collect();
-            self.counts_for = Some(key);
-            self.reads += 1;
-        }
-        Some(&self.counts)
-    }
-
     pub fn refresh_targets(&mut self, app: &Application) -> &[PathBuf] {
         match app.document() {
             Some(d) => {
@@ -447,24 +404,6 @@ pub fn export_title_from_parts(title: Option<&str>, difficulty: Option<&str>) ->
         (Some(title), _) => format!("Export · {title}"),
         _ => "Export".into(),
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct KeysoundDedupReport {
-    pub source_notes: usize,
-    pub unique_samples: usize,
-    pub dedup_percent: u8,
-    pub budget: OszBudgetSummary,
-}
-
-pub fn keysounds_dedup_report(source_notes: usize, unique_samples: usize, base_bytes: u64, bounced_bytes: u64) -> KeysoundDedupReport {
-    let dedup_percent = if source_notes == 0 {
-        0
-    } else {
-        (((source_notes.saturating_sub(unique_samples)) as f64 / source_notes as f64) * 100.0).round().clamp(0.0, 100.0) as u8
-    };
-    KeysoundDedupReport { source_notes, unique_samples, dedup_percent, budget: calculate_osz_budget(base_bytes, bounced_bytes) }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

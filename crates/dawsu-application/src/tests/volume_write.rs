@@ -442,7 +442,7 @@ fn review_lists_lines_added_and_edited_per_difficulty() {
         }
         assert_eq!(plan.details.iter().filter(|d| *d == ONE_WAY).count(), 1);
         // The review the native app shows lists the same lines.
-        let view = crate::view::snapshot_view(&s.app, false).review.expect("a review snapshot");
+        let view = crate::view::snapshot_output_review(&s.app).expect("a review snapshot");
         let shown = serde_json::to_value(&view).unwrap();
         assert!(shown["details"].as_array().unwrap().iter().any(|d| d == ONE_WAY), "{shown}");
     }
