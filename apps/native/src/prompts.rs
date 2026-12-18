@@ -71,7 +71,10 @@ impl GenerateDialog {
             m.footer(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    if crate::chrome::primary_button(ui, if unsaved { "Save" } else { "Generate" }, !busy).clicked() {
+                    if crate::chrome::primary_button(ui, if unsaved { "Save" } else { "Generate" }, !busy)
+                        .on_disabled_hover_text("Wait for the current task to finish")
+                        .clicked()
+                    {
                         submit = true;
                     }
                     if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {

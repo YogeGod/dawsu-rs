@@ -221,7 +221,7 @@ pub fn presets_section(ui: &mut egui::Ui, app: &mut Application, drums: &mut Dru
         let name = fitting.iter().find(|item| item.id == id).map_or("this preset", |item| item.name.as_str());
         ui.label(RichText::new(format!("Delete \"{name}\"?")).size(11.5));
         ui.horizontal(|ui| {
-            if crate::drum_setup::sidebar_btn(ui, "Yes, delete", 84.0, !running, true).clicked() {
+            if crate::drum_setup::sidebar_btn(ui, "Yes, delete", 84.0, !running, true).on_disabled_hover_text(WAIT_FOR_JOB).clicked() {
                 state.confirm_delete = None;
                 send(app, drums, state, PresetAction::Delete { id });
             }
