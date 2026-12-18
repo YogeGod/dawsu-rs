@@ -462,12 +462,13 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
             if !plugins.is_empty() && matches.is_empty() {
                 crate::list_filter::empty_notice(ui, &query);
             }
+            let vst3_ready = state.plugins.is_none() || state.sidecar;
             for idx in matches {
                 let choice = &plugins[idx];
                 let choice_path = choice.path.to_string_lossy();
                 let on = active.is_some_and(|l| is_same_drum_vst(&l.1, &l.2, &choice.uid, &choice_path));
                 let label = label_of(choice);
-                if ui.add(egui::Button::selectable(on, label)).clicked() {
+                if ui.add_enabled(vst3_ready, egui::Button::selectable(on, label)).on_disabled_hover_text("VST3 host unavailable").clicked() {
                     let same = live.as_ref().is_some_and(|l| is_same_drum_vst(&l.1, &l.2, &choice.uid, &choice_path));
                     if same {
                         app.set_drum_vst_enabled(true);
@@ -481,7 +482,11 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
         });
         ui.separator();
         // Clicking Scan VST3 keeps the popover open (PR #172).
-        if ui.add_enabled(!state.scanning, egui::Button::new(if state.scanning { "Scanning…" } else { "Scan VST3" })).clicked() {
+        if ui
+            .add_enabled(!state.scanning, egui::Button::new(if state.scanning { "Scanning…" } else { "Scan VST3" }))
+            .on_disabled_hover_text("VST3 scan already in progress")
+            .clicked()
+        {
             app.spawn_vst3_scan(false);
             state.scanning = true;
         }
