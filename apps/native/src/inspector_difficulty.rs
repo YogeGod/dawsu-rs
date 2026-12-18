@@ -38,9 +38,10 @@ pub fn show_difficulty_body(ui: &mut egui::Ui, app: &mut Application, scene: Opt
         crate::inspector_playback_summary::show_difficulty_mute_slider_ends(ui, app, &mut state.slider_mute_cache, ready);
         ui.add_space(6.0);
         for difficulty in &scene.difficulties {
-            let name = difficulty.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let full = difficulty.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let short = crate::strip::label(difficulty);
             let current = path.as_deref() == Some(difficulty.as_path());
-            if ui.selectable_label(current, name).clicked() && !current {
+            if ui.selectable_label(current, short).on_hover_text(full).clicked() && !current {
                 app.request_open(difficulty.clone());
             }
         }
