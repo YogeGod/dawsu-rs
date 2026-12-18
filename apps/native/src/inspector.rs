@@ -563,10 +563,11 @@ fn section(
                     let title_text = folder.map_or(row.name.clone(), |f| format!("{} · {f}", row.name));
                     let title_resp = ui
                         .add(
-                            egui::Label::new(RichText::new(title_text).size(12.0).family(crate::theme::semi_family()).color(p.text))
+                            egui::Label::new(RichText::new(&title_text).size(12.0).family(crate::theme::semi_family()).color(p.text))
+                                .truncate()
                                 .sense(egui::Sense::click()),
                         )
-                        .on_hover_text("Alt-click to choose track color");
+                        .on_hover_text(format!("{title_text}\nAlt-click to choose track color"));
                     if title_resp.clicked() && ui.input(|i| i.modifiers.alt) {
                         asked = Some(Ask::TrackColor {
                             keys: row.member_colour_keys.clone(),
@@ -576,7 +577,9 @@ fn section(
                         });
                     }
                     if let Some(file) = scene.lanes.get(row.scene_row).and_then(|l| l.sample.clone()) {
-                        summary(ui, RichText::new(file).size(12.0).color(p.muted));
+                        egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 0, top: 0, bottom: 0 }).show(ui, |ui| {
+                            ui.add(egui::Label::new(RichText::new(&file).size(12.0).color(p.muted)).truncate()).on_hover_text(&file);
+                        });
                     }
                     field_row(ui, "Lane color", 32.0, |ui| {
                         let pill_resp = crate::color_popover::inspector_track_color_pill(ui, row.colour.as_deref(), &row.name)
@@ -656,7 +659,7 @@ pub fn show_bookmarks_body(ui: &mut egui::Ui, app: &mut Application, state: &mut
     let list_h = (ui.available_height() - footer_h).max(80.0);
     if rows.is_empty() {
         ui.allocate_ui(egui::vec2(ui.available_width(), list_h), |ui| {
-            ui.label(RichText::new("No bookmarks. Add one at the playhead with + Add.").size(12.0).color(p.muted));
+            ui.label(RichText::new("Press + Add (Ctrl+B) to mark the playhead.").size(12.0).color(p.muted));
         });
     } else {
         egui::ScrollArea::vertical().id_salt("right-zone-bookmarks").max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {

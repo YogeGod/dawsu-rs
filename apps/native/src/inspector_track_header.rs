@@ -161,6 +161,16 @@ fn show_hitsounds_header(ui: &mut egui::Ui, app: &mut Application, scene: Option
             ui.close();
         }
         let active_lane = app.document().and_then(|d| d.composer.lanes.get(app.active_lane()).cloned());
+        if ui
+            .add_enabled(!busy && active_lane.is_some(), egui::Button::new("Edit sample…"))
+            .on_disabled_hover_text("Select a lane to edit its sample")
+            .clicked()
+        {
+            if let Err(err) = app.open_sample_editor_for_lane(app.active_lane()) {
+                app.set_error(Some(err));
+            }
+            ui.close();
+        }
         let can_replace = info.as_ref().is_some_and(|i| i.can_replace) && active_lane.is_some();
         if ui.add_enabled(!busy && can_replace, egui::Button::new("Replace sample…")).on_disabled_hover_text("This lane's sample cannot be replaced").clicked()
         {
