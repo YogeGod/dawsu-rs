@@ -80,7 +80,12 @@ pub(crate) fn close_hint(app: &mut Application) {
 /// the quick folder menu for the docked list.
 fn breadcrumb(ui: &mut egui::Ui, state: &mut Browser, root: Option<&Path>, dim: egui::Color32) {
     let Some(tree) = state.source.as_ref().map(|s| std::sync::Arc::clone(&s.tree)) else { return };
-    let root_name = root.and_then(Path::file_name).and_then(|n| n.to_str()).unwrap_or("Place").to_string();
+    let raw_name = root.and_then(Path::file_name).and_then(|n| n.to_str()).unwrap_or("Place");
+    let root_name = if matches!(state.location, super::MediaLocation::Mapset) && raw_name.starts_with("session-") {
+        "Practice mapset".to_string()
+    } else {
+        raw_name.to_string()
+    };
     let current = state.query.folder.clone().filter(|f| !f.is_empty());
     let mut parts: Vec<(String, Option<String>)> = vec![(root_name.clone(), None)];
     if let Some(folder) = &current {

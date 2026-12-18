@@ -766,6 +766,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
                                     ui.label(RichText::new("Recovery copies").size(13.0).family(crate::theme::semi_family()).color(p.text));
                                     for offer in offers {
                                         ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 8.0;
                                             ui.label(RichText::new(format!("{} [{}]", offer.mapset, offer.difficulty)).size(12.5).color(p.text));
                                             ui.label(RichText::new(created_text(offer.created_ms)).size(11.5).color(p.muted));
                                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1027,6 +1028,7 @@ fn songs(ui: &mut egui::Ui, app: &mut Application, start: &mut Start, folder: &P
                 });
             ui.add_enabled_ui(!busy, |ui| {
                 ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
                     ui.label(RichText::new("Mode").size(12.0).color(p.muted));
                     let mode = MODES.iter().find(|m| m.0 == start.mode).map_or("", |m| m.1);
                     egui::ComboBox::from_id_salt("start-mode").selected_text(mode).show_ui(ui, |ui| {
@@ -1040,6 +1042,7 @@ fn songs(ui: &mut egui::Ui, app: &mut Application, start: &mut Start, folder: &P
                     } else {
                         converts.on_hover_text("Also list osu! maps converted to this mode");
                     }
+                    ui.add_space(6.0);
                     ui.label(RichText::new("Stars").size(12.0).color(p.muted));
                     let (mut min, mut max) = start.stars_held.unwrap_or(start.stars);
                     let low = ui.add(egui::Slider::new(&mut min, 0.0..=10.0).step_by(0.1).show_value(false));
@@ -1053,6 +1056,7 @@ fn songs(ui: &mut egui::Ui, app: &mut Application, start: &mut Start, folder: &P
                         start.stars = (min, max);
                         start.stars_held = None;
                     }
+                    ui.add_space(6.0);
                     ui.label(RichText::new("Sort by").size(12.0).color(p.muted));
                     let sort = SORTS.iter().find(|s| s.0 == start.sort).map_or("", |s| s.1);
                     egui::ComboBox::from_id_salt("start-sort").selected_text(sort).show_ui(ui, |ui| {
@@ -1060,6 +1064,7 @@ fn songs(ui: &mut egui::Ui, app: &mut Application, start: &mut Start, folder: &P
                             ui.selectable_value(&mut start.sort, value, label);
                         }
                     });
+                    ui.add_space(6.0);
                     ui.label(RichText::new("Group by").size(12.0).color(p.muted));
                     let group = GROUPS.iter().find(|g| g.0 == start.group).map_or("", |g| g.1);
                     egui::ComboBox::from_id_salt("start-group").selected_text(group).show_ui(ui, |ui| {
@@ -1067,6 +1072,7 @@ fn songs(ui: &mut egui::Ui, app: &mut Application, start: &mut Start, folder: &P
                             ui.selectable_value(&mut start.group, value, label);
                         }
                     });
+                    ui.add_space(6.0);
                     ui.label(RichText::new("Collection").size(12.0).color(p.muted));
                     let collections = start.result.as_ref().map(|r| r.collections.clone()).unwrap_or_default();
                     let shown = if start.collection.is_empty() {
