@@ -588,7 +588,12 @@ fn diff_row(ui: &mut egui::Ui, cx: &RowCx<'_>, st: &mut State, tex: &mut rows::S
     // The `Vol` toggle (P3-05 S6) at the header's bottom right; the detail line stops before it.
     let detail_right = if volume_lane::supported(diff) { volume_lane::toggle(ui, rect, diff, &mut st.vol).left() - 4.0 } else { text_right };
     // The hit count first, so a long mapper name never hides it (the Master row too).
-    paint_truncated(header_detail(diff), egui::FontId::proportional(11.0), p.secondary, rect.bottom() - 14.0, detail_right);
+    let detail_budget = (detail_right - text_x).max(16.0);
+    let full_detail = header_detail(diff);
+    let count_only = moments(diff.hits.len());
+    let count_w = ui.painter().layout_no_wrap(format!("{count_only} · XX"), egui::FontId::proportional(11.0), p.secondary).size().x;
+    let detail_text = if detail_budget >= count_w { full_detail } else { count_only };
+    paint_truncated(detail_text, egui::FontId::proportional(11.0), p.secondary, rect.bottom() - 14.0, detail_right);
     let hits = st.hits.sorted(diff);
     match &diff.status {
         RowStatus::Ready => {

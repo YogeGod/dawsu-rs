@@ -263,7 +263,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     let shallow = full.height() < 160.;
     let wide = full.width() >= 900. && full.height() >= 280.;
     let compact = !wide && !shallow;
-    let active = lanes.rows.iter().find(|row| row.members.contains(&app.active_lane())).map(|r| r.name.as_str());
+    let active = (!mixer.keysounds).then(|| lanes.rows.iter().find(|row| row.members.contains(&app.active_lane())).map(|r| r.name.as_str())).flatten();
     // Rebuild only when the scene changes, never scan every hit on a playback frame.
     let token = app.view_state_token().without_transport();
     if mixer.selection_token != Some(token) {
@@ -274,7 +274,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         controls::mini_mixer(ui, full, mixer, app, scene, lanes, [master_l, master_r]);
         return;
     }
-    let count = scene.and_then(|s| s.selection.as_ref()).map_or(0, |sel| sel.count);
+    let count = if mixer.keysounds { 0 } else { scene.and_then(|s| s.selection.as_ref()).map_or(0, |sel| sel.count) };
     let mut selection = String::new();
     if count > 0 {
         selection = format!("{count} {}", if count == 1 { "hit" } else { "hits" });

@@ -1264,7 +1264,8 @@ pub fn show(
     }
 
     // The lanes scroll when they are taller than their space; rows are laid out from `rows_top`.
-    let max_scroll = ((lanes_data.header.len() + usize::from(lanes_data.hidden_skin > 0 && !app.default_hitsound_mode())) as f32 * ROW_H - lanes.height()).max(0.0);
+    let max_scroll =
+        ((lanes_data.header.len() + usize::from(lanes_data.hidden_skin > 0 && !app.default_hitsound_mode())) as f32 * ROW_H - lanes.height()).max(0.0);
     view.row_scroll = view.row_scroll.clamp(0.0, max_scroll);
     let rows_top = lanes.top() - view.row_scroll;
     // The rows in view: the first and last slot. A row partly scrolled off is drawn, clipped to the
