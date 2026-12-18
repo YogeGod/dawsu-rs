@@ -103,13 +103,27 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
         }
     }
 
-    // Draw Start / End trim handle bars.
+    // Draw Start / End trim handle bars with inward-padded labels so they never overlap the bar.
     let handle_color = Color32::from_rgb(255, 170, 70);
-    for (x, label) in [(start_x, format!("In {:.0}ms", trim_start_ms)), (end_x, format!("Out {:.0}ms", trim_end_ms))] {
-        if x >= inner.left() - 2.0 && x <= inner.right() + 2.0 {
-            painter.line_segment([pos2(x, rect.top() + 2.0), pos2(x, rect.bottom() - 2.0)], Stroke::new(2.0, handle_color));
-            painter.text(pos2((x + 3.0).min(inner.right() - 56.0), rect.top() + 2.0), egui::Align2::LEFT_TOP, label, FontId::monospace(9.5), handle_color);
-        }
+    if start_x >= inner.left() - 2.0 && start_x <= inner.right() + 2.0 {
+        painter.line_segment([pos2(start_x, rect.top() + 2.0), pos2(start_x, rect.bottom() - 2.0)], Stroke::new(2.0, handle_color));
+        painter.text(
+            pos2((start_x + 4.0).min(inner.right() - 68.0), rect.top() + 2.0),
+            egui::Align2::LEFT_TOP,
+            format!("In {:.0}ms", trim_start_ms),
+            FontId::monospace(9.5),
+            handle_color,
+        );
+    }
+    if end_x >= inner.left() - 2.0 && end_x <= inner.right() + 2.0 {
+        painter.line_segment([pos2(end_x, rect.top() + 2.0), pos2(end_x, rect.bottom() - 2.0)], Stroke::new(2.0, handle_color));
+        painter.text(
+            pos2((end_x - 4.0).max(inner.left() + 68.0), rect.top() + 2.0),
+            egui::Align2::RIGHT_TOP,
+            format!("Out {:.0}ms", trim_end_ms),
+            FontId::monospace(9.5),
+            handle_color,
+        );
     }
 
     // 4. Live playhead.
