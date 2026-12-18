@@ -135,6 +135,8 @@ pub struct Transport {
     invalid: bool,
     /// The ◂ tab folded the go-to-start and go-to-end buttons away (Tauri's `collapsed`).
     collapsed: bool,
+    /// True on the read-only Overview screen so Record cannot be armed there.
+    pub(crate) read_only: bool,
 }
 
 impl Transport {
@@ -252,20 +254,30 @@ pub fn show(
                                     if seg(ui, "Play", playing, p.play).on_hover_text("Play or pause (Space)").clicked() {
                                         app.play_pause_from(playback_start.position(app));
                                     }
-                                    if chrome::icon_button_radius(
-                                        ui,
-                                        "Circle",
-                                        key_size,
-                                        15.0,
-                                        p.control,
-                                        egui::Color32::from_rgb(0x4a, 0x1c, 0x1a),
-                                        armed,
-                                        if armed { p.error } else { p.secondary },
-                                        crate::theme::CONTROL,
-                                    )
-                                    .on_hover_text(if armed { "Stop MIDI recording and add the notes" } else { "Arm MIDI recording" })
-                                    .clicked()
-                                    {
+                                    let rec_resp = ui
+                                        .add_enabled_ui(!state.read_only, |ui| {
+                                            chrome::icon_button_radius(
+                                                ui,
+                                                "Circle",
+                                                key_size,
+                                                15.0,
+                                                p.control,
+                                                egui::Color32::from_rgb(0x4a, 0x1c, 0x1a),
+                                                armed && !state.read_only,
+                                                if state.read_only {
+                                                    p.disabled
+                                                } else if armed {
+                                                    p.error
+                                                } else {
+                                                    p.secondary
+                                                },
+                                                crate::theme::CONTROL,
+                                            )
+                                        })
+                                        .inner
+                                        .on_disabled_hover_text("Open a difficulty in the editor to record")
+                                        .on_hover_text(if armed { "Stop MIDI recording and add the notes" } else { "Arm MIDI recording" });
+                                    if !state.read_only && rec_resp.clicked() {
                                         let divisor = app.document().map(|d| d.composer.spacing.divisions());
                                         let (tone, title, body) = match app.toggle_midi_recording(None, None, divisor) {
                                             Ok(status) => record_toast(&status),

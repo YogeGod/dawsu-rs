@@ -1186,6 +1186,7 @@ impl Native {
                                 // Transport centred on the window, clipped to the gap between map_chip and Export….
                                 let transport_slot = ui.available_rect_before_wrap();
                                 if transport_slot.width() > 40.0 {
+                                    self.transport.read_only = !editor;
                                     top_bar::centered_in_slot(ui, transport_slot, bar_rect.center().x, |ui| {
                                         transport::show(
                                             ui,
