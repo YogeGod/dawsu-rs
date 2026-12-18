@@ -29,6 +29,12 @@ Put your samples on a real timeline, right under your circles and waveform. Draw
 
 <br>
 
+<a href="docs/media/dawsu-first-look.mp4"><img src="docs/screenshots/readme/first-look-poster.jpg" alt="Still from the dawsu! first look video: the osu! editor and dawsu! side by side, playing in sync" width="100%"></a>
+
+<sub>▶ <a href="docs/media/dawsu-first-look.mp4"><b>Watch the 1:24 first look</b></a>: a ranked map hitsounded from start to finish, with osu! synced live next to dawsu!.</sub>
+
+<br><br>
+
 <img src="docs/screenshots/readme/drums-mixer.png" alt="The dawsu! timeline in Drums view: hit circles over the song waveform, color-coded sample lanes in the middle, and the live Mixer with peak meters underneath" width="100%">
 
 <sub>Your circles and waveform up top, color-coded sample lanes in the middle, and the live Mixer underneath.</sub>
