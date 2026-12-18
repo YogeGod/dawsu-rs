@@ -579,7 +579,7 @@ fn updates(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs, update_s
                                 crate::toasts::show(crate::toasts::Input {
                                     tone: "success",
                                     title: "Update armed".into(),
-                                    body: "The update will install when you close dawsu!.".into(),
+                                    body: "The update will install when you close dawsu!".into(),
                                     ..Default::default()
                                 });
                             }
