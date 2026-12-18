@@ -295,7 +295,8 @@ impl SharedBase {
                 });
                 ui.separator();
                 let diff = self.diff_file.clone();
-                egui::ScrollArea::vertical().id_salt("sb-body").max_height(460.0).auto_shrink([false, true]).show(ui, |ui| {
+                let max_h = ui.available_height().clamp(120.0, 460.0);
+                egui::ScrollArea::vertical().id_salt("sb-body").max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
                     match self.tab {
                         Tab::Overview => {
                             ui.label(status_line(&status));
@@ -308,16 +309,20 @@ impl SharedBase {
                             }
                             for tab in &projections {
                                 ui.horizontal(|ui| {
-                                    ui.label(RichText::new(&tab.version).strong());
                                     let counts = if tab.loading {
                                         "Scanning…".to_string()
                                     } else {
                                         format!("{} matched · {} empty · {} orphaned", tab.matched, tab.empty, tab.orphaned)
                                     };
-                                    ui.label(RichText::new(counts).small().weak());
-                                    if !tab.is_active && ui.add_enabled(!busy, egui::Button::new("Open").small()).clicked() {
-                                        app.request_open(std::path::PathBuf::from(&tab.path));
-                                    }
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        if !tab.is_active && ui.add_enabled(!busy, egui::Button::new("Open").small()).clicked() {
+                                            app.request_open(std::path::PathBuf::from(&tab.path));
+                                        }
+                                        ui.label(RichText::new(counts).small().weak());
+                                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                            ui.add(egui::Label::new(RichText::new(&tab.version).strong()).truncate()).on_hover_text(&tab.version);
+                                        });
+                                    });
                                 });
                             }
                             if applying_all {
@@ -338,22 +343,36 @@ impl SharedBase {
                                 if let Some(note) = leniency_note(&self.leniency) {
                                     ui.label(RichText::new(note).small().color(crate::theme::palette().warning));
                                 }
-                                crate::chrome::switch_row(ui, &mut self.overwrite, "Overwrite this difficulty's overrides", status.has_base);
                             });
+                            crate::chrome::switch_row(ui, &mut self.overwrite, "Overwrite this difficulty's overrides", status.has_base);
                             ui.horizontal(|ui| {
-                                if crate::chrome::primary_button(ui, "Apply to this difficulty", !busy && status.has_base).clicked() {
+                                let can_apply = !busy && status.has_base;
+                                let apply_why = if busy { "Wait for the current job to finish" } else { "Capture a Shared Base first" };
+                                let apply_one = crate::chrome::primary_button(ui, "Apply to this difficulty", can_apply);
+                                let apply_one = if can_apply { apply_one } else { apply_one.on_hover_text(apply_why).on_disabled_hover_text(apply_why) };
+                                if apply_one.clicked() {
                                     let r = app.shared_base_apply_to_current(leniency, self.overwrite);
                                     self.result(r, |r| apply_summary(r.applied_moments, r.skipped_overrides, r.unmatched_base_moments));
                                 }
-                                if crate::chrome::secondary_button(ui, "Apply to all difficulties", !busy && status.has_base).clicked() {
+                                let apply_all = crate::chrome::secondary_button(ui, "Apply to all difficulties", can_apply);
+                                let apply_all = if can_apply { apply_all } else { apply_all.on_hover_text(apply_why).on_disabled_hover_text(apply_why) };
+                                if apply_all.clicked() {
                                     self.asking = Some(Ask::ApplyAll);
                                 }
                             });
                             ui.horizontal(|ui| {
-                                if crate::chrome::secondary_button(ui, "Reset overrides", !busy && status.current_diff_overrides > 0).clicked() {
+                                let can_reset = !busy && status.current_diff_overrides > 0;
+                                let reset_why = if busy { "Wait for the current job to finish" } else { "This difficulty has no overrides to reset" };
+                                let reset = crate::chrome::secondary_button(ui, "Reset overrides", can_reset);
+                                let reset = if can_reset { reset } else { reset.on_hover_text(reset_why).on_disabled_hover_text(reset_why) };
+                                if reset.clicked() {
                                     self.asking = Some(Ask::ResetOverrides);
                                 }
-                                if crate::chrome::danger_button(ui, "Clear Shared Base", false, !busy && (status.has_base || status.enabled)).clicked() {
+                                let can_clear = !busy && (status.has_base || status.enabled);
+                                let clear_why = if busy { "Wait for the current job to finish" } else { "No Shared Base to clear" };
+                                let clear = crate::chrome::danger_button(ui, "Clear Shared Base", false, can_clear);
+                                let clear = if can_clear { clear } else { clear.on_hover_text(clear_why).on_disabled_hover_text(clear_why) };
+                                if clear.clicked() {
                                     self.asking = Some(Ask::Clear);
                                 }
                             });
@@ -862,7 +881,7 @@ mod tests {
         harness.query_all_by_label("Capture this difficulty as the Base").last().unwrap().click();
         harness.run_steps(2);
         harness.query_all_by_label("Apply to all difficulties").last().unwrap().click();
-        harness.run_steps(2);
+        harness.run_steps(3);
         harness.query_all_by_label("Apply to all").last().unwrap().click();
         harness.run_steps(1);
         assert!(harness.state().app.is_shared_base_applying_all(), "Apply to all click must start the background worker before modal closes");
