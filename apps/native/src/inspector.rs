@@ -185,7 +185,7 @@ impl Inspector {
             });
             m.footer(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if crate::chrome::primary_button(ui, action_label, !busy).clicked() {
+                    if crate::chrome::primary_button(ui, action_label, !busy).on_disabled_hover_text("Wait for the current task to finish").clicked() {
                         submit = true;
                     }
                     if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
@@ -251,7 +251,8 @@ impl Inspector {
             });
             m.footer(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if crate::chrome::primary_button(ui, "Review output", can_submit).clicked() {
+                    let tip = if busy { "Wait for the current task to finish" } else { "Enter a difficulty name" };
+                    if crate::chrome::primary_button(ui, "Review output", can_submit).on_disabled_hover_text(tip).clicked() {
                         submit = true;
                     }
                     if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
