@@ -107,11 +107,15 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
             m.body(|ui| {
                 let p = crate::theme::palette();
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut state.search).hint_text("Filter sound sets…").desired_width(240.0));
+                    let filter_w = if state.search.is_empty() { 240.0 } else { 212.0 };
+                    ui.add(egui::TextEdit::singleline(&mut state.search).hint_text("Filter sound sets…").desired_width(filter_w));
+                    if !state.search.is_empty() && ui.small_button("×").on_hover_text("Clear filter").clicked() {
+                        state.search.clear();
+                    }
                     if crate::chrome::secondary_button(ui, "Refresh", true).clicked() {
                         state.refresh_library(app);
                     }
-                    if crate::chrome::secondary_button(ui, "From file…", map.is_some()).clicked()
+                    if crate::chrome::secondary_button(ui, "From file…", map.is_some()).on_disabled_hover_text("Open a difficulty first").clicked()
                         && let Some(map_path) = map.as_ref()
                         && let Some(files) = rfd::FileDialog::new().set_title("Place sound set files").add_filter("Sound set", &["dawsuset"]).pick_files()
                         && !files.is_empty()
@@ -150,7 +154,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                             ui.label(RichText::new("Reading library sets…").color(p.secondary).small());
                         }
                         let q = state.search.trim().to_lowercase();
-                        egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                        egui::ScrollArea::vertical().id_salt("place-sound-set-list").max_height(300.0).show(ui, |ui| {
                             let mut shown = 0usize;
                             for set in &lib.sets {
                                 if !q.is_empty() && !set.name.to_lowercase().contains(&q) {
@@ -159,27 +163,15 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                                 shown += 1;
                                 ui.horizontal(|ui| {
                                     let can_place = map.is_some() && !set.duplicate && !set.missing;
-                                    let mut checked = state.selected_ids.contains(&set.id);
-                                    if ui.add_enabled(can_place, egui::Checkbox::without_text(&mut checked)).changed() {
-                                        if checked {
-                                            state.selected_ids.insert(set.id.clone());
-                                        } else {
-                                            state.selected_ids.remove(&set.id);
-                                        }
-                                    }
-                                    ui.label(RichText::new(&set.name).strong());
-                                    ui.label(RichText::new(format!("{} sounds", set.sounds)).color(p.secondary).small());
-                                    if set.in_map {
-                                        ui.label(RichText::new("in map").color(p.accent_text()).small());
-                                    }
-                                    if set.duplicate {
-                                        ui.label(RichText::new("duplicate id").color(p.warning).small());
-                                    }
-                                    if set.missing {
-                                        ui.label(RichText::new("missing file").color(p.error).small());
-                                    }
+                                    let place_disabled_tip = if map.is_none() {
+                                        "Open a difficulty first"
+                                    } else if set.duplicate {
+                                        "Duplicate sound set ID"
+                                    } else {
+                                        "Sound set file is missing"
+                                    };
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        if ui.add_enabled(can_place, egui::Button::new("Place").small()).clicked()
+                                        if ui.add_enabled(can_place, egui::Button::new("Place").small()).on_disabled_hover_text(place_disabled_tip).clicked()
                                             && let Some(map_path) = map.as_ref()
                                         {
                                             match app.place_library_sound_set(map_path, &set.id) {
@@ -195,6 +187,27 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                                                 Err(error) => state.error = Some(error),
                                             }
                                         }
+                                        if set.missing {
+                                            ui.label(RichText::new("missing file").color(p.error).small());
+                                        }
+                                        if set.duplicate {
+                                            ui.label(RichText::new("duplicate id").color(p.warning).small());
+                                        }
+                                        if set.in_map {
+                                            ui.label(RichText::new("in map").color(p.accent_text()).small());
+                                        }
+                                        ui.label(RichText::new(format!("{} sounds", set.sounds)).color(p.secondary).small());
+                                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                            let mut checked = state.selected_ids.contains(&set.id);
+                                            if ui.add_enabled(can_place, egui::Checkbox::without_text(&mut checked)).changed() {
+                                                if checked {
+                                                    state.selected_ids.insert(set.id.clone());
+                                                } else {
+                                                    state.selected_ids.remove(&set.id);
+                                                }
+                                            }
+                                            ui.add(egui::Label::new(RichText::new(&set.name).strong()).truncate()).on_hover_text(&set.name);
+                                        });
                                     });
                                 });
                             }
@@ -283,7 +296,10 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
             let mut close_now = false;
             m.footer(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if crate::chrome::primary_button(ui, "Save", can_save).clicked() {
+                    if crate::chrome::primary_button(ui, "Save", can_save)
+                        .on_disabled_hover_text(if map.is_none() { "Open a difficulty first" } else { "Enter a name for the sound set" })
+                        .clicked()
+                    {
                         do_save = true;
                     }
                     if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
@@ -370,7 +386,11 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                             Err(error) => state.error = Some(error),
                         }
                     }
-                    if crate::chrome::secondary_button(ui, "Reset", true).on_hover_text(RESET_TIP).clicked() {
+                    if crate::chrome::secondary_button(ui, "Reset", view.edited > 0)
+                        .on_hover_text(RESET_TIP)
+                        .on_disabled_hover_text("No manual edits to reset")
+                        .clicked()
+                    {
                         match app.reset_sound_set_placement(id) {
                             Ok(()) => {
                                 state.error = None;
@@ -510,7 +530,7 @@ mod tests {
         click(&mut harness, "Place");
         step_until(&mut harness, Duration::from_secs(5), |n| !n.app.is_busy() && n.scene.as_ref().is_some_and(|s| s.placement.is_some()));
 
-        // An error from an earlier step goes away once Reset works.
+        // An error from an earlier step goes away once Reset works; Reset is disabled with 0 edits.
         {
             let native = harness.state_mut();
             native.sound_sets.open_placement(&native.app, native.scene.as_ref());
@@ -518,6 +538,10 @@ mod tests {
         }
         harness.run_steps(3);
         assert!(harness.query_by_label("An earlier step failed.").is_some());
+        click(&mut harness, "Reset");
+        assert!(harness.query_by_label("An earlier step failed.").is_some(), "Reset is disabled when edited == 0");
+        harness.state_mut().sound_sets.placement.as_mut().expect("placement view").edited = 1;
+        harness.run_steps(3);
         click(&mut harness, "Reset");
         assert!(harness.query_by_label("An earlier step failed.").is_none(), "Reset worked, so the old error is gone");
         assert_eq!(super::RESET_TIP, "Put the sounds you edited by hand back as the set placed them (Ctrl+Z undoes this)");
