@@ -334,7 +334,17 @@ pub(super) fn strip(
             ui.label("Click to select lane");
         }
     });
-    caption(ui, select_plate, name, if compact { 11.5 } else { 12.8 }, if quiet { accent.gamma_multiply(0.65) } else { accent });
+    let set_tag = foot.0.trim_end_matches(" · skin");
+    let plate_label = if lane
+        && matches!(set_tag, "Normal" | "Soft" | "Drum")
+        && matches!(name.split_whitespace().next(), Some("Normal" | "Whistle" | "Finish" | "Clap"))
+        && !name.starts_with(set_tag)
+    {
+        format!("{set_tag} {name}")
+    } else {
+        name.to_string()
+    };
+    caption(ui, select_plate, &plate_label, if compact { 11.5 } else { 12.8 }, if quiet { accent.gamma_multiply(0.65) } else { accent });
     let level = Rect::from_center_size(egui::pos2(r.center().x, if shallow { y - 12. } else { r.bottom() - 36. }), egui::vec2(size.x - 12., 20.));
     let fader = if shallow {
         stereo(&p, Rect::from_min_size(r.min + egui::vec2(6., 23.), egui::vec2(size.x - 12., 9.)), [peak; 2], true);

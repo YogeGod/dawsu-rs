@@ -175,6 +175,7 @@ pub(crate) struct ListView {
 #[derive(Default)]
 pub struct Browser {
     pub location: MediaLocation,
+    pub(crate) editor_mode: crate::inspector::InspectorMode,
     pub query: MediaQuery,
     /// Pack, role, slot, tag and favorite filters.
     pub filters: BrowserFilters,
@@ -441,18 +442,36 @@ pub(crate) fn preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&S
     let selected = selected_details(state);
     let busy = app.is_busy();
     let has_map = app.document().is_some();
-    let active_lane = scene.and_then(|s| s.lanes.get(app.active_lane()));
-    let target = active_lane.filter(|l| l.can_replace && has_map).map(|l| {
-        let sound = crate::lanes::lane_sound(&l.name, l.group, l.index, l.family.as_deref());
-        let set = sound.set.trim_end_matches(" · skin");
-        if l.group.is_some() && !sound.name.starts_with(set) { format!("{} {}", set, sound.name) } else { sound.name }
+    let active_index = app.active_lane();
+    let active_lane = scene.and_then(|s| s.lanes.get(active_index));
+    let drum_name = state
+        .editor_mode
+        .is_drums()
+        .then(|| {
+            scene
+                .and_then(|s| s.drum_rows.as_ref())
+                .and_then(|rows| rows.iter().find(|r| r.row == Some(active_index) || r.rows.contains(&active_index)))
+                .and_then(|r| r.name.as_deref())
+        })
+        .flatten();
+    let target = (!state.editor_mode.is_keysounds()).then_some(()).and_then(|()| {
+        active_lane.filter(|l| l.can_replace && has_map).map(|l| {
+            if let Some(name) = drum_name {
+                return name.to_string();
+            }
+            let sound = crate::lanes::lane_sound(&l.name, l.group, l.index, l.family.as_deref());
+            let set = sound.set.trim_end_matches(" · skin");
+            if l.group.is_some() && !sound.name.starts_with(set) { format!("{} {}", set, sound.name) } else { sound.name }
+        })
     });
     let selected_count = state.visible_picks;
     let key = state.selected_key.as_deref();
     let file = key.and_then(|k| k.rsplit('/').next());
     let short = selected.as_ref().and_then(|d| d.short.clone()).unwrap_or_else(|| file.unwrap_or("No sample").to_owned());
     let blocked = edit_block(app).or_else(|| {
-        if state.missing_pick {
+        if state.editor_mode.is_keysounds() {
+            Some("Switch to Hitsounds or Drums to assign.")
+        } else if state.missing_pick {
             Some("Sample not found.")
         } else if selected_count == 0 && !state.selected_keys.is_empty() {
             Some("Select a visible sample.")

@@ -1068,7 +1068,8 @@ pub fn show(
     let volume_scope = volume_rows(lanes_data, app.active_lane());
     let mut actions = Vec::new();
     let guide_h = crate::timeline_guide::height(app, keys.is_some());
-    let slider_drawer_h = crate::slider_lanes::height(app, keys.is_some());
+    let is_drums = lanes_data.rows.iter().any(|r| r.remove.is_none());
+    let slider_drawer_h = crate::slider_lanes::height(app, keys.is_some() || is_drums);
     let song_top = rect.top() + RULER_H;
     let prev_song_h = crate::timeline_ux::effective_song_height(view.song_height, rect.height(), RULER_H, slider_drawer_h + guide_h, OVERVIEW_H);
     let song_splitter_active =
@@ -1263,8 +1264,7 @@ pub fn show(
     }
 
     // The lanes scroll when they are taller than their space; rows are laid out from `rows_top`.
-    // The rows, then the Add lane row.
-    let max_scroll = ((lanes_data.header.len() + 1 + usize::from(lanes_data.hidden_skin > 0)) as f32 * ROW_H - lanes.height()).max(0.0);
+    let max_scroll = ((lanes_data.header.len() + usize::from(lanes_data.hidden_skin > 0 && !app.default_hitsound_mode())) as f32 * ROW_H - lanes.height()).max(0.0);
     view.row_scroll = view.row_scroll.clamp(0.0, max_scroll);
     let rows_top = lanes.top() - view.row_scroll;
     // The rows in view: the first and last slot. A row partly scrolled off is drawn, clipped to the
@@ -1985,14 +1985,6 @@ pub fn show(
         && row_button(ui, show_top, &header_layout::show_default_lanes_label(lanes_data.hidden_skin), "Reveal osu!'s default skin lanes in one undoable step")
     {
         actions.push(Action::ShowDefaultLanes);
-    }
-    let add_top = show_top + if lanes_data.hidden_skin > 0 { ROW_H } else { 0.0 };
-    if keys.is_none()
-        && add_top + ROW_H > lanes.top()
-        && add_top < lanes.bottom()
-        && row_button(ui, add_top, "Add lane", "Add a lane for a sample in the map folder, or show a hidden lane")
-    {
-        actions.push(Action::AddLane);
     }
     ui.set_clip_rect(outer_clip);
     if let Some((rect, colour)) = thumb {

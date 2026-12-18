@@ -336,9 +336,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                     ui.add(egui::Label::new(RichText::new(&status).size(13.0).color(if app.error().is_some() { p.error } else { p.secondary })).truncate())
                         .on_hover_text(&status);
                 } else {
-                    for (keys, action) in hints {
+                    for (i, (keys, action)) in hints.into_iter().enumerate() {
                         if ui.available_width() < 130. {
                             break;
+                        }
+                        if i > 0 {
+                            ui.label(RichText::new("·").small().color(p.muted));
                         }
                         ui.label(RichText::new(keys).monospace().small().background_color(p.control));
                         ui.label(RichText::new(action).small().color(p.secondary));
