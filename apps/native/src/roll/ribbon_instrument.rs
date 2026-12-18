@@ -80,7 +80,10 @@ pub(super) fn show_instrument_picker_menu(
 
     if let Some(t) = track
         && let Some(last_name) = app.last_vst3_instrument_offer(t.id).map(str::to_string)
-        && ui.add_enabled(summary.sidecar_available && !roll.loading_vst3, egui::Button::new(format!("Load last instrument ({last_name})"))).clicked()
+        && ui
+            .add_enabled(summary.sidecar_available && !roll.loading_vst3, egui::Button::new(format!("Load last instrument ({last_name})")))
+            .on_disabled_hover_text(if roll.loading_vst3 { "Loading VST3 instrument…" } else { "VST3 host unavailable" })
+            .clicked()
     {
         match app.spawn_keysounds_load_last_vst3(t.id) {
             Ok(_) => roll.loading_vst3 = true,
@@ -104,7 +107,11 @@ pub(super) fn show_instrument_picker_menu(
             let plugin = choices[idx];
             let active = ks::is_track_vst3_active(track, &plugin.id, &plugin.path, "");
             let label = label_of(&plugin);
-            if ui.add_enabled(summary.sidecar_available, egui::Button::selectable(active, label)).clicked() {
+            if ui
+                .add_enabled(summary.sidecar_available && !roll.loading_vst3, egui::Button::selectable(active, label))
+                .on_disabled_hover_text(if roll.loading_vst3 { "Loading VST3 instrument…" } else { "VST3 host unavailable" })
+                .clicked()
+            {
                 if !active
                     && !roll.loading_vst3
                     && let Some(tid) = ensure_active_track_id(app, roll, track)
@@ -127,7 +134,11 @@ pub(super) fn show_instrument_picker_menu(
         }
         ui.close();
     }
-    if ui.add_enabled(!roll.scanning, egui::Button::new(if roll.scanning { "Scanning…" } else { "Scan VST3" })).clicked() {
+    if ui
+        .add_enabled(!roll.scanning, egui::Button::new(if roll.scanning { "Scanning…" } else { "Scan VST3" }))
+        .on_disabled_hover_text("VST3 scan already in progress")
+        .clicked()
+    {
         app.spawn_vst3_scan(false);
         roll.scanning = true;
     }
