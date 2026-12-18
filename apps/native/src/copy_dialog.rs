@@ -340,7 +340,8 @@ impl CopyDialog {
                     if empty {
                         cancel = crate::chrome::primary_button(ui, "Close", true).clicked();
                     } else {
-                        review = crate::chrome::primary_button(ui, "Review output", !busy).clicked();
+                        review =
+                            crate::chrome::primary_button(ui, "Review output", !busy).on_disabled_hover_text("Wait for the current task to finish").clicked();
                         cancel = crate::chrome::secondary_button(ui, "Cancel", true).clicked();
                     }
                 });

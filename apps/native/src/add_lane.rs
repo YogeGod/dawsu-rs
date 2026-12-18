@@ -77,7 +77,13 @@ impl AddLane {
                     return;
                 }
                 if self.candidates.len() > 6 {
-                    ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Filter samples…").desired_width(f32::INFINITY));
+                    ui.horizontal(|ui| {
+                        let w = (ui.available_width() - if self.filter.is_empty() { 0.0 } else { 26.0 }).max(120.0);
+                        ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Filter samples…").desired_width(w));
+                        if !self.filter.is_empty() && ui.small_button("×").on_hover_text("Clear filter").clicked() {
+                            self.filter.clear();
+                        }
+                    });
                     ui.add_space(4.0);
                 }
                 let matches = crate::list_filter::filter_indices(&self.candidates, &self.filter, |(_, name)| name.clone());
@@ -115,7 +121,10 @@ impl AddLane {
             let mut close_now = false;
             m.footer(|ui| {
                 ui.horizontal(|ui| {
-                    if crate::chrome::secondary_button(ui, "Browse files…", !app.is_busy()).clicked() {
+                    if crate::chrome::secondary_button(ui, "Browse files…", !app.is_busy())
+                        .on_disabled_hover_text("Wait for the current task to finish")
+                        .clicked()
+                    {
                         browse_files = true;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -125,7 +134,11 @@ impl AddLane {
                             }
                         } else {
                             let label = if selected_count > 1 { format!("Add ({selected_count})") } else { "Add".to_string() };
-                            if crate::chrome::primary_button(ui, &label, !app.is_busy() && selected_count > 0).clicked() {
+                            let add_disabled_tip = if app.is_busy() { "Wait for the current task to finish" } else { "Select at least one sample to add" };
+                            if crate::chrome::primary_button(ui, &label, !app.is_busy() && selected_count > 0)
+                                .on_disabled_hover_text(add_disabled_tip)
+                                .clicked()
+                            {
                                 add = true;
                             }
                             if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
