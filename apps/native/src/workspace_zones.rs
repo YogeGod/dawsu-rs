@@ -280,6 +280,7 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
         fold_right = fold;
 
         ui.add_space(4.0);
+        browser.editor_mode = inspector.mode;
         match active_tab {
             RightZoneTab::Media => browser::show(ui, app, scene, browser),
             RightZoneTab::History => inspector::show_history_body(ui, app, scene, inspector, keys_mode),

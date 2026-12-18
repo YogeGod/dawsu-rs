@@ -724,11 +724,12 @@ pub fn show_bookmarks_body(ui: &mut egui::Ui, app: &mut Application, state: &mut
             }
         }
     });
+    let nav_enabled = ready && !rows.is_empty();
     ui.horizontal(|ui| {
-        if button(ui, ready, "Previous").on_hover_text("Previous bookmark (Ctrl+←)").clicked() {
+        if button(ui, nav_enabled, "Previous").on_hover_text("Previous bookmark (Ctrl+←)").clicked() {
             app.command("previousBookmark");
         }
-        if button(ui, ready, "Next").on_hover_text("Next bookmark (Ctrl+→)").clicked() {
+        if button(ui, nav_enabled, "Next").on_hover_text("Next bookmark (Ctrl+→)").clicked() {
             app.command("nextBookmark");
         }
     });
