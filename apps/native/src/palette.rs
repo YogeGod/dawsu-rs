@@ -244,12 +244,13 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
                             ui.painter().image(tex.id(), ir, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), p.muted);
                         }
                         let esc_w = 34.0;
+                        let clear_w = if palette.query.is_empty() { 0.0 } else { 26.0 };
                         let edit = ui.add(
                             egui::TextEdit::singleline(&mut palette.query)
                                 .frame(egui::Frame::NONE)
                                 .font(egui::FontId::proportional(14.0))
                                 .hint_text("Type a command…")
-                                .desired_width((ui.available_width() - esc_w - 10.0).max(120.0)),
+                                .desired_width((ui.available_width() - esc_w - clear_w - 10.0).max(120.0)),
                         );
                         ui.ctx().accesskit_node_builder(edit.id, |b| b.set_label("Command palette search"));
                         edit.request_focus();
@@ -265,6 +266,15 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
                                 .show(ui, |ui| {
                                     ui.label(egui::RichText::new("Esc").size(10.0).monospace().color(p.muted));
                                 });
+                            if !palette.query.is_empty()
+                                && ui
+                                    .add(egui::Button::new(egui::RichText::new("×").size(12.0).color(p.secondary)).frame(false))
+                                    .on_hover_text("Clear search")
+                                    .clicked()
+                            {
+                                palette.query.clear();
+                                palette.selected = 0;
+                            }
                         });
                     });
                 });
@@ -274,7 +284,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
             // Command list (padding 6, gap 2, 34 px rows, active accent-tinted panel + 1 px #5ac8fa + 6x6 dot).
             egui::Frame::NONE.inner_margin(egui::Margin::same(6)).show(ui, |ui| {
                 ui.set_width((width - 12.0).max(160.0));
-                egui::ScrollArea::vertical().max_height(list_max_h).auto_shrink([false, true]).show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt("command-palette-list").max_height(list_max_h).auto_shrink([false, true]).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     let row_w = ui.available_width();
                     let active_bg = active_row_fill(&p);
