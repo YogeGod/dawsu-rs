@@ -8,7 +8,7 @@ use egui_kittest::kittest::Queryable;
 use std::fs;
 use std::time::Duration;
 
-const ROW: &str = "Outside Match within · 6 ms";
+const ROW: &str = "Nearest object is 6 ms away";
 
 fn position(harness: &egui_kittest::Harness<'_, crate::Native>) -> f64 {
     harness.state().app.position_ms()

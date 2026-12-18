@@ -591,7 +591,8 @@ pub fn show(
                 let mut mode = state.change_volume.mode;
                 field_row(ui, "Change", 28.0, |ui| {
                     ui.add_enabled_ui(can_batch, |ui| {
-                        egui::ComboBox::from_id_salt("insp-volume-mode").width(102.0).selected_text(mode.label()).show_ui(ui, |ui| {
+                        let w = ui.available_width().clamp(64.0, 102.0);
+                        egui::ComboBox::from_id_salt("insp-volume-mode").width(w).selected_text(mode.label()).show_ui(ui, |ui| {
                             ui.selectable_value(&mut mode, VolumeChangeMode::Absolute, VolumeChangeMode::Absolute.label());
                             ui.selectable_value(&mut mode, VolumeChangeMode::Scale, VolumeChangeMode::Scale.label());
                             ui.selectable_value(&mut mode, VolumeChangeMode::Relative, VolumeChangeMode::Relative.label());
@@ -613,7 +614,8 @@ pub fn show(
                 let mut picked_scope = scope_mode;
                 field_row(ui, "Applies to", 28.0, |ui| {
                     ui.add_enabled_ui(can_batch, |ui| {
-                        egui::ComboBox::from_id_salt("insp-volume-scope").width(108.0).selected_text(picked_scope.label()).show_ui(ui, |ui| {
+                        let w = ui.available_width().clamp(64.0, 108.0);
+                        egui::ComboBox::from_id_salt("insp-volume-scope").width(w).selected_text(picked_scope.label()).show_ui(ui, |ui| {
                             for choice in VolumeScopeMode::ALL {
                                 ui.selectable_value(&mut picked_scope, choice, choice.label());
                             }

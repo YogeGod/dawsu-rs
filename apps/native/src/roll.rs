@@ -877,14 +877,14 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                 if crate::inspector::button(ui, true, "New track").clicked() {
                     asks.push(Ask::AddTrack);
                 }
-                ui.label(RichText::new("No tracks").size(12.0).color(p.muted));
             } else {
                 let shown = summary
                     .tracks
                     .iter()
                     .position(|t| Some(t.id) == summary.active_track_id)
                     .map_or_else(String::new, |i| format!("{} · {}", i + 1, summary.tracks[i].name));
-                egui::ComboBox::from_id_salt("ks-track").selected_text(shown).width(128.0).truncate().show_ui(ui, |ui| {
+                let w = ui.available_width().clamp(64.0, 128.0);
+                egui::ComboBox::from_id_salt("ks-track").selected_text(shown).width(w).truncate().show_ui(ui, |ui| {
                     for (i, t) in summary.tracks.iter().enumerate() {
                         if ui.selectable_label(Some(t.id) == summary.active_track_id, format!("{} · {}", i + 1, t.name)).clicked() {
                             asks.push(Ask::SelectTrack(t.id));
@@ -978,7 +978,8 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
         if let Some(t) = track.filter(|t| t.is_soundfont && t.soundfont_presets.len() > 1) {
             crate::inspector::field_row(ui, "Preset", 30.0, |ui| {
                 let shown = t.soundfont_presets.get(t.soundfont_preset).cloned().unwrap_or_default();
-                egui::ComboBox::from_id_salt("ks-sf-preset").selected_text(shown).width(128.0).truncate().show_ui(ui, |ui| {
+                let w = ui.available_width().clamp(64.0, 128.0);
+                egui::ComboBox::from_id_salt("ks-sf-preset").selected_text(shown).width(w).truncate().show_ui(ui, |ui| {
                     let query =
                         if t.soundfont_presets.len() > 6 { crate::list_filter::chip(ui, "ks-sf-preset-filter", "Type to filter…") } else { String::new() };
                     let matches = crate::list_filter::filter_indices(&t.soundfont_presets, &query, Clone::clone);
@@ -1117,7 +1118,8 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
         });
         crate::inspector::field_row(ui, "Scale", 30.0, |ui| {
             let label = roll.scale_display_name();
-            egui::ComboBox::from_id_salt("ks-scale").selected_text(label).width(128.0).truncate().show_ui(ui, |ui| {
+            let w = ui.available_width().clamp(64.0, 128.0);
+            egui::ComboBox::from_id_salt("ks-scale").selected_text(label).width(w).truncate().show_ui(ui, |ui| {
                 let query = if ks::SCALES.len() > 6 { crate::list_filter::chip(ui, "ks-scale-filter", "Type to filter scales…") } else { String::new() };
                 let matches = crate::list_filter::filter_indices(ks::SCALES.as_slice(), &query, |entry| entry.1.to_string());
                 if matches.is_empty() {
