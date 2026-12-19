@@ -372,10 +372,10 @@ impl MediaPoolCache {
 /// Validates that `rel_path` stays strictly inside canonical `root` and names a supported audio
 /// file (`.wav`, `.ogg`, `.mp3`, or `.flac`). Rejects `..`, absolute segments, and escaping symlinks.
 pub fn resolve_media_path(root: &Path, rel_path: &str) -> Result<PathBuf, String> {
-    let normalized = rel_path.trim().replace('\\', "/");
-    if normalized.is_empty() {
+    if rel_path.trim().is_empty() {
         return Err("Choose a sample file first.".into());
     }
+    let normalized = rel_path.replace('\\', "/");
     let rel = Path::new(&normalized);
     let mut has_normal = false;
     for part in rel.components() {
@@ -586,5 +586,19 @@ mod tests {
         assert_eq!(key1, key2);
         cache.invalidate(&lib);
         assert_eq!(cache.cached_root_key_count(), 0);
+    }
+
+    #[test]
+    fn resolve_media_path_preserves_leading_spaces_in_folder_names() {
+        let scratch = Scratch::new("media-pool-leading-space");
+        let root = scratch.path("library");
+        let spaced = root.join(" Leading Pack");
+        fs::create_dir_all(&spaced).unwrap();
+        let wav = spaced.join("kick.wav");
+        fs::write(&wav, b"RIFF0000WAVEfmt ").unwrap();
+
+        let resolved = resolve_media_path(&root, " Leading Pack/kick.wav").expect("leading-space folder must resolve");
+        assert_eq!(resolved, wav.canonicalize().unwrap());
+        assert!(resolve_media_path(&root, "   ").is_err(), "whitespace-only path must still be rejected");
     }
 }

@@ -263,6 +263,15 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
         date_bucket: if state.query.date == DateFilter::Any { 0 } else { (now_ms / 60_000) as i64 },
     };
 
+    let root_changed = state.source.as_ref().is_some_and(|c| c.key.location != source_key.location || c.key.active_root != source_key.active_root);
+    if root_changed {
+        state.selected_key = None;
+        state.selected_keys.clear();
+        state.primary_index = None;
+        state.selection_anchor = None;
+        state.missing_pick = false;
+        state.visible_picks = 0;
+    }
     let source_wanted = state.source.as_ref().is_none_or(|c| c.key != source_key);
     if source_wanted && state.jobs.source.as_ref().is_none_or(|j| j.key != source_key) {
         let truncated = snap_index.as_ref().is_some_and(|i| i.truncated());

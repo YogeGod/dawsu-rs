@@ -188,7 +188,17 @@ pub(crate) fn trigger_preview(app: &mut Application, state: &Browser, root: Opti
     if let Some(root) = root {
         match resolve_media_path(root, &entry.rel_path) {
             Ok(path) => app.request_media_preview_file(entry.rel_path.clone(), entry.file_name.clone(), path, meta, auto_play),
-            Err(err) => app.set_error(Some(err)),
+            Err(err) => {
+                if !root.join(&entry.rel_path).exists() {
+                    let data_root = app.data_root().to_path_buf();
+                    let pool = state.services.pool(&data_root);
+                    pool.invalidate(root);
+                    pool.ensure_scan(root.to_path_buf());
+                    app.set_status(format!("{} is no longer on disk — refreshing folder…", entry.file_name));
+                } else {
+                    app.set_error(Some(err));
+                }
+            }
         }
     }
 }
