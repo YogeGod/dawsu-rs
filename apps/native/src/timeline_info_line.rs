@@ -1,0 +1,66 @@
+//! Compact Cubase-style Top Info Line above the timeline (`Time | Lane | Volume | Set | Sample`).
+//!
+//! Renders a single 24 px strip whenever 1+ hits are selected in Hitsounds/Drums mode so mappers
+//! can read and tweak hit volume without opening or scrolling the Left Inspector.
+
+use dawsu_application::{Application, view::SceneSnapshot};
+use eframe::egui::{self, RichText, Stroke};
+
+fn format_clock(ms: f64) -> String {
+    let clamped = ms.max(0.0).round() as u64;
+    let mins = clamped / 60_000;
+    let secs = (clamped % 60_000) / 1_000;
+    let frac = clamped % 1_000;
+    format!("{mins:02}:{secs:02}.{frac:03}")
+}
+
+/// Renders the compact Info Line strip when 1+ hits are selected.
+pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, drums_mode: bool) {
+    let Some(scene) = scene else { return };
+    let Some(sel) = scene.selection.as_ref().filter(|s| s.count > 0) else { return };
+    let p = crate::theme::palette();
+    let busy = app.is_busy() || app.is_stroke_open();
+
+    let active_row = app.active_lane();
+    let active_lane = scene.lanes.get(active_row);
+    let drum_name = drums_mode
+        .then(|| scene.drum_rows.as_ref()?.iter().find(|r| r.row == Some(active_row) || r.rows.contains(&active_row)).and_then(|r| r.name.as_deref()))
+        .flatten();
+    let lane_label = drum_name.map(str::to_owned).or_else(|| active_lane.map(|l| l.name.clone())).unwrap_or_else(|| "—".into());
+    let set_label = active_lane.and_then(|l| l.group).unwrap_or("—");
+    let sample_label = active_lane.and_then(|l| l.sample.as_deref()).unwrap_or("skin");
+
+    egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).inner_margin(egui::Margin::symmetric(8, 2)).show(ui, |ui| {
+        ui.set_min_height(20.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            // Time / count
+            let time_text = if sel.count == 1 { format_clock(sel.start) } else { format!("{} ({} hits)", format_clock(sel.start), sel.count) };
+            ui.label(RichText::new("Time").size(10.5).color(p.muted));
+            ui.label(RichText::new(time_text).size(11.0).monospace().color(p.text));
+            ui.separator();
+
+            // Lane
+            ui.label(RichText::new("Lane").size(10.5).color(p.muted));
+            ui.label(RichText::new(&lane_label).size(11.0).strong().color(p.text));
+            ui.separator();
+
+            // Editable Volume %
+            ui.label(RichText::new("Vol").size(10.5).color(p.muted));
+            let mut vol = sel.playback_summary.as_ref().and_then(|s| s.sounds.first()).map_or(100, |s| s.volume).clamp(0, 100);
+            let resp = ui.add_enabled(!busy, egui::DragValue::new(&mut vol).range(0..=100).speed(0.5).suffix("%"));
+            if resp.changed() {
+                app.selection_volume(vol, false);
+            }
+            ui.separator();
+
+            // Set & Sample
+            ui.label(RichText::new("Set").size(10.5).color(p.muted));
+            ui.label(RichText::new(set_label).size(11.0).color(p.secondary));
+            ui.separator();
+
+            ui.label(RichText::new("Sample").size(10.5).color(p.muted));
+            ui.add(egui::Label::new(RichText::new(sample_label).size(11.0).monospace().color(p.secondary)).truncate());
+        });
+    });
+}

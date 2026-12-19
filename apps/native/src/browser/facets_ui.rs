@@ -102,6 +102,8 @@ fn tag_items(ui: &mut egui::Ui, filters: &mut BrowserFilters, view: &FacetView<'
     if item(ui, "★ Favorites", view.counts.favorites, filters.favorites_only, None) {
         filters.favorites_only = !filters.favorites_only;
     }
+    ui.checkbox(&mut filters.show_generated_mixes, RichText::new("Show generated mixes").size(11.0))
+        .on_hover_text("Include dawsu-mix-* rendered files in the list");
     for name in view.tag_names {
         let n = view.counts.user_tags.get(name).copied().unwrap_or(0);
         if item(ui, name, n, filters.user_tags.contains(name), Some(tag_color(name))) {
@@ -305,6 +307,8 @@ pub(crate) fn docked_filters(ui: &mut egui::Ui, filters: &mut BrowserFilters, vi
                     if cell(ui, &format!("★ Favorites ({})", view.counts.favorites), w, filters.favorites_only, view.counts.favorites == 0, None).clicked() {
                         filters.favorites_only = !filters.favorites_only;
                     }
+                    ui.checkbox(&mut filters.show_generated_mixes, RichText::new("Show generated mixes").size(11.0))
+                        .on_hover_text("Include dawsu-mix-* rendered files in the list");
                     return;
                 }
                 let name = names[i - 1];
@@ -367,6 +371,9 @@ pub(crate) fn active_row(ui: &mut egui::Ui, filters: &mut BrowserFilters, facets
         }
         if filters.favorites_only && chip(ui, "★ Favorites ×", true).clicked() {
             remove = Some(Box::new(|f| f.favorites_only = false));
+        }
+        if filters.show_generated_mixes && chip(ui, "Generated mixes ×", true).clicked() {
+            remove = Some(Box::new(|f| f.show_generated_mixes = false));
         }
         if let Some(remove) = remove {
             remove(filters);

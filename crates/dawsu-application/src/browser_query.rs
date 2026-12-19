@@ -54,6 +54,8 @@ pub struct BrowserFilters {
     pub slot_index: SlotIndexFilter,
     pub user_tags: BTreeSet<String>,
     pub favorites_only: bool,
+    /// When false (default), hides dawsu!-generated `dawsu-mix-*` files from the browser list.
+    pub show_generated_mixes: bool,
 }
 
 impl BrowserFilters {
@@ -63,6 +65,7 @@ impl BrowserFilters {
             + usize::from(!self.slots.is_empty() || self.slot_index != SlotIndexFilter::Any)
             + usize::from(!self.user_tags.is_empty())
             + usize::from(self.favorites_only)
+            + usize::from(self.show_generated_mixes)
     }
 
     pub fn clear(&mut self) {
@@ -137,6 +140,9 @@ pub fn query_browser(
     let wanted_packs: Vec<bool> = facets.packs.iter().map(|p| filters.packs.contains(&p.folder)).collect();
     for row in &base.rows {
         let entry = &entries[row.entry_index];
+        if !filters.show_generated_mixes && entry.file_name.to_ascii_lowercase().starts_with("dawsu-mix-") {
+            continue;
+        }
         let Some(f) = facets.samples.get(row.entry_index) else { continue };
         let role = sample_role(facets, row.entry_index, entry, fingerprints);
         roles.insert(row.entry_index, role);

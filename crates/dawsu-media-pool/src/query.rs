@@ -382,19 +382,9 @@ pub fn top_folder(rel_path: &str) -> &str {
     rel_path.find(['/', '\\']).map_or("", |i| &rel_path[..i])
 }
 
-/// Case-insensitive file name order, also used to break similarity score ties.
+/// Case-insensitive natural file name order (`"clap2.wav"` < `"clap10.wav"`), also used to break similarity score ties.
 pub fn compare_names(a: &str, b: &str) -> Ordering {
-    let mut ac = a.chars().flat_map(char::to_lowercase);
-    let mut bc = b.chars().flat_map(char::to_lowercase);
-    loop {
-        match (ac.next(), bc.next()) {
-            (Some(x), Some(y)) if x != y => return x.cmp(&y),
-            (Some(_), None) => return Ordering::Greater,
-            (None, Some(_)) => return Ordering::Less,
-            (None, None) => return a.cmp(b),
-            _ => {}
-        }
-    }
+    dawsu_foundation::natural_cmp(a, b).then_with(|| a.cmp(b))
 }
 
 #[cfg(test)]

@@ -106,6 +106,7 @@ mod time_sig;
 mod timeline;
 mod timeline_dnd;
 mod timeline_guide;
+mod timeline_info_line;
 mod timeline_merges;
 mod timeline_paint;
 mod timeline_ux;

@@ -176,6 +176,9 @@ impl Native {
             }
             crate::perf_probe::probe_end!(strip_probe);
             crate::live_sync_ui::conflict_banner(ui, &mut self.app);
+            if !self.keys_mode {
+                crate::timeline_info_line::show(ui, &mut self.app, self.scene.as_ref(), self.drum_view.as_ref().is_some_and(|v| v.enabled));
+            }
             // Overlay Areas own pointer events. Clipping the entire timeline also cuts off the overview below them.
             // While stable plays, preview the held ruler locally. No intermediate
             // audio seeks, even if the pointer stays still beyond clock suppression.
