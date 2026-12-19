@@ -25,3 +25,37 @@ pub use path::display_path;
 pub use samples::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, Sound};
 pub use time::{NoteTicks, SongTime};
 pub use time_list::{TimeOrderedList, Timed};
+
+/// Case-insensitive natural string comparison (`"Map 2"` < `"Map 10"`).
+pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    let (mut ia, mut ib) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (ia.peek().copied(), ib.peek().copied()) {
+            (None, None) => return std::cmp::Ordering::Equal,
+            (None, Some(_)) => return std::cmp::Ordering::Less,
+            (Some(_), None) => return std::cmp::Ordering::Greater,
+            (Some(ca), Some(cb)) if ca.is_ascii_digit() && cb.is_ascii_digit() => {
+                let take_num = |it: &mut std::iter::Peekable<std::str::Chars<'_>>| -> u128 {
+                    let mut n = 0u128;
+                    while let Some(c) = it.peek().copied().filter(char::is_ascii_digit) {
+                        it.next();
+                        n = n.saturating_mul(10).saturating_add(u128::from(c as u8 - b'0'));
+                    }
+                    n
+                };
+                let ord = take_num(&mut ia).cmp(&take_num(&mut ib));
+                if ord != std::cmp::Ordering::Equal {
+                    return ord;
+                }
+            }
+            (Some(ca), Some(cb)) => {
+                ia.next();
+                ib.next();
+                let ord = ca.to_ascii_lowercase().cmp(&cb.to_ascii_lowercase());
+                if ord != std::cmp::Ordering::Equal {
+                    return ord;
+                }
+            }
+        }
+    }
+}

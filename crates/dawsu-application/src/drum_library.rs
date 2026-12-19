@@ -367,7 +367,7 @@ fn library_file(data_root: &Path, id: &str) -> Result<PathBuf, String> {
 }
 
 fn sort_library(maps: &mut [DrumMap]) {
-    maps.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()).then_with(|| a.id.cmp(&b.id)));
+    maps.sort_by(|a, b| dawsu_foundation::natural_cmp(&a.name, &b.name).then_with(|| a.id.cmp(&b.id)));
 }
 
 // ---------------------------------------------------------------- Row edit & export helpers

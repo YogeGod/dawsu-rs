@@ -25,6 +25,7 @@ pub enum Ask {
     Copy,
     MergeSettings,
     TrackColor { keys: Vec<String>, label: String, current: Option<String>, at: egui::Pos2 },
+    AssignDrumSlot { row_index: usize, set: dawsu_foundation::SampleSet, sound: dawsu_foundation::Hitsound, index: u32 },
 }
 
 /// One bookmark row (`bookmarkRows` in Tauri `lib/inspector.js`).
@@ -586,6 +587,33 @@ fn section(
                     if let Some(file) = scene.lanes.get(row.scene_row).and_then(|l| l.sample.clone()) {
                         egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 0, top: 0, bottom: 0 }).show(ui, |ui| {
                             ui.add(egui::Label::new(RichText::new(&file).size(12.0).color(p.muted)).truncate()).on_hover_text(&file);
+                        });
+                    }
+                    if drums
+                        && let Some(drum_rows) = scene.drum_rows.as_ref()
+                        && let Some(drum_row) = drum_rows.iter().find(|r| r.row == Some(row.scene_row) || r.rows.contains(&row.scene_row))
+                        && let Some(row_index) = drum_row.drum_row_index
+                    {
+                        let active_stem = scene.lanes.get(row.scene_row).and_then(|l| crate::drum_setup::drum_setup_slots::lane_slot_stem(&l.source_key));
+                        let slot_label = active_stem.as_deref().unwrap_or("Unassigned");
+                        field_row(ui, "osu! slot", 32.0, |ui| {
+                            let btn = ui
+                                .add(
+                                    egui::Button::new(RichText::new(format!("{slot_label} ▾")).size(11.0).color(p.text))
+                                        .fill(p.control)
+                                        .stroke(egui::Stroke::new(1.0, p.border))
+                                        .corner_radius(egui::CornerRadius::same(RADIUS_SMALL)),
+                                )
+                                .on_hover_text("Change this drum lane's osu! hitsound slot directly");
+                            egui::Popup::menu(&btn).show(|ui| {
+                                let empty = std::collections::HashMap::new();
+                                if let Some((set, sound, index)) =
+                                    crate::drum_setup::drum_setup_slots::osu_slot_grid(ui, ("inspector-slot", row_index), active_stem.as_deref(), &empty)
+                                {
+                                    asked = Some(Ask::AssignDrumSlot { row_index, set, sound, index });
+                                    ui.close();
+                                }
+                            });
                         });
                     }
                     field_row(ui, "Lane color", 32.0, |ui| {

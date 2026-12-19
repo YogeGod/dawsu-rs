@@ -14,8 +14,6 @@ use serde_json::json;
 /// Requests that the Track Header strip forwards up to `main.rs` so it stays decoupled from modals.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TrackHeaderAsk {
-    PlaceSoundSet,
-    SaveSoundSet,
     OpenDrumMap,
     /// Reset lane color on the lanes with these color keys; on a Drums view lane of a drum row it
     /// clears the instrument's color ([`crate::color_popover::set_lanes_color`]).
@@ -138,28 +136,6 @@ fn show_hitsounds_header(ui: &mut egui::Ui, app: &mut Application, scene: Option
     egui::Popup::menu(&presets_btn).show(|ui| {
         crate::theme::menu(ui);
         ui.set_min_width(188.0);
-        ui.label(RichText::new("Gain presets").small().strong());
-        for (label, gain) in [("Unity (100%)", 1.0f32), ("Boost (+3 dB)", 1.41f32), ("Soft (70%)", 0.70f32), ("Subtle (40%)", 0.40f32)] {
-            if ui.add_enabled(!busy && has_lane, egui::Button::new(label)).clicked()
-                && let Some(ref i) = info
-            {
-                dawsu_application::presentation::set_row_gain(app, i.scene_row, gain);
-                ui.close();
-            }
-        }
-        ui.separator();
-        if ui.add_enabled(!busy, egui::Button::new("Place sound set…")).clicked() {
-            ask = Some(TrackHeaderAsk::PlaceSoundSet);
-            ui.close();
-        }
-        if ui
-            .add_enabled(!busy && selection_count > 0, egui::Button::new("Save selection as sound set…"))
-            .on_disabled_hover_text("Select hits on the timeline first")
-            .clicked()
-        {
-            ask = Some(TrackHeaderAsk::SaveSoundSet);
-            ui.close();
-        }
         let active_lane = app.document().and_then(|d| d.composer.lanes.get(app.active_lane()).cloned());
         if ui
             .add_enabled(!busy && active_lane.is_some(), egui::Button::new("Edit sample…"))
@@ -182,6 +158,17 @@ fn show_hitsounds_header(ui: &mut egui::Ui, app: &mut Application, scene: Option
             }
             ui.close();
         }
+        ui.separator();
+        ui.label(RichText::new("Monitor gain (preview)").small().color(p.muted));
+        for (label, gain) in [("Unity (100%)", 1.0f32), ("Boost (+3 dB)", 1.41f32), ("Soft (70%)", 0.70f32), ("Subtle (40%)", 0.40f32)] {
+            if ui.add_enabled(!busy && has_lane, egui::Button::new(label)).clicked()
+                && let Some(ref i) = info
+            {
+                dawsu_application::presentation::set_row_gain(app, i.scene_row, gain);
+                ui.close();
+            }
+        }
+        let _ = selection_count;
         let has_colour = info.as_ref().is_some_and(|i| i.colour.is_some());
         if ui.add_enabled(!busy && has_colour, egui::Button::new("Reset lane color")).clicked() {
             if let Some(ref i) = info {

@@ -83,7 +83,7 @@ pub(crate) fn right_sound_table(
                 ui.spacing_mut().item_spacing.y = 3.0;
                 for (row, colour) in view.rows.iter().zip(&colours) {
                     let (row_rect, grip_rect, color_rect) =
-                        sound_row(ui, app, drums, row, view.rows.len(), &choices, (vst_live, vst_name.as_deref()), colour, state);
+                        sound_row(ui, app, drums, row, &view.rows, &choices, (vst_live, vst_name.as_deref()), colour, state);
                     state.setup_ui.row_rects.push(row_rect);
                     state.setup_ui.grip_rects.push(grip_rect);
                     state.setup_ui.color_rects.push(color_rect);
@@ -279,12 +279,13 @@ fn sound_row(
     app: &mut Application,
     drums: &mut DrumView,
     row: &DrumSetupRow,
-    row_count: usize,
+    all_rows: &[DrumSetupRow],
     choices: &[(String, String, Option<String>)],
     (vst_live, vst_name): (bool, Option<&str>),
     colour: &RowColour,
     state: &mut DrumUi,
 ) -> (Rect, Rect, Rect) {
+    let row_count = all_rows.len();
     let p = crate::theme::palette();
     let is_dragged = state.setup_ui.drag_from == Some(row.index);
     let is_selected = state.setup_ui.selected_rows.contains(&row.index);
@@ -429,7 +430,7 @@ fn sound_row(
                 sample_cell(ui, row, vst_live, vst_name);
 
                 // 11. osu! lane (Sample-Browser-style slot grid + lane list).
-                lane_cell(ui, app, drums, row, choices, &targets);
+                lane_cell(ui, app, drums, row, all_rows, choices, &targets);
 
                 // 12. Instrument color (saved with the drum map; hover-scroll or Ctrl+Alt+Scroll cycles).
                 color_rect = colour_cell(ui, app, drums, row, colour, &state.setup_ui.selected_rows);
@@ -624,20 +625,34 @@ fn lane_cell(
     app: &mut Application,
     drums: &mut DrumView,
     row: &DrumSetupRow,
+    all_rows: &[DrumSetupRow],
     choices: &[(String, String, Option<String>)],
     targets: &[usize],
 ) {
     let p = crate::theme::palette();
     let current = row.lane_key.as_ref().filter(|k| row.assigned && choices.iter().any(|(c, _, _)| c == *k));
     let shown = current.and_then(|k| choices.iter().find(|(c, _, _)| c == k)).map_or("Unassigned".to_string(), |(_, l, _)| l.clone());
-    let pill_accent = lane_pill_accent(row.lane_set.as_deref(), row.assigned, &p);
+    let active_stem = row.lane_key.as_deref().filter(|_| row.assigned).and_then(drum_setup_slots::lane_slot_stem);
+    let used_slots = drum_setup_slots::used_slots_map(all_rows, targets);
+    let collision_owner = active_stem.as_deref().and_then(|stem| used_slots.get(stem)).cloned();
+    let pill_accent = if collision_owner.is_some() { p.warning } else { lane_pill_accent(row.lane_set.as_deref(), row.assigned, &p) };
+    let display_text = match &collision_owner {
+        Some(_) => format!("⚠ {shown}"),
+        None => shown,
+    };
     ui.scope(|ui| {
         let w = &mut ui.visuals_mut().widgets;
         w.inactive.bg_stroke = Stroke::new(1.0, pill_accent);
         w.hovered.bg_stroke = Stroke::new(1.0, pill_accent);
         w.inactive.bg_fill = pill_accent.gamma_multiply(0.16);
-        egui::ComboBox::from_id_salt(("drum-lane", row.index))
-            .selected_text(RichText::new(shown).size(11.5).color(if row.assigned { p.text } else { p.muted }))
+        let resp = egui::ComboBox::from_id_salt(("drum-lane", row.index))
+            .selected_text(RichText::new(display_text).size(11.5).color(if collision_owner.is_some() {
+                p.warning
+            } else if row.assigned {
+                p.text
+            } else {
+                p.muted
+            }))
             .width(128.0)
             .truncate()
             .show_ui(ui, |ui| {
@@ -647,8 +662,7 @@ fn lane_cell(
                     }
                 }
                 ui.separator();
-                let active_stem = row.lane_key.as_deref().filter(|_| row.assigned).and_then(drum_setup_slots::lane_slot_stem);
-                if let Some((set, sound, index)) = drum_setup_slots::osu_slot_grid(ui, row.index, active_stem.as_deref()) {
+                if let Some((set, sound, index)) = drum_setup_slots::osu_slot_grid(ui, row.index, active_stem.as_deref(), &used_slots) {
                     let target = dawsu_application::drum_library::drum_osu_target(set, sound, index);
                     if let Some(key) = app.ensure_drum_target_lane(&target) {
                         for &idx in targets {
@@ -665,6 +679,9 @@ fn lane_cell(
                     }
                 }
             });
+        if let Some(owner) = collision_owner {
+            resp.response.on_hover_text(format!("Slot collision: also used by {owner}"));
+        }
     });
 }
 

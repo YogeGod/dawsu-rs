@@ -113,11 +113,23 @@ impl Native {
             Some(inspector::Ask::TrackColor { keys, label, current, at }) => {
                 self.color_popover.open_at(ctx, at, color_popover::ColorTarget::HitsoundTracks { keys, label, current })
             }
+            Some(inspector::Ask::AssignDrumSlot { row_index, set, sound, index }) => {
+                if let Some(map) = self.app.document().map(|d| d.path.clone()) {
+                    let target = dawsu_application::drum_library::drum_osu_target(set, sound, index);
+                    if let Some(key) = self.app.ensure_drum_target_lane(&target)
+                        && let Err(error) = self.drums.apply_action_and_sync(
+                            &mut self.app,
+                            &map,
+                            dawsu_application::drum_view::DrumMapAction::AssignRow { row_index, lane_key: Some(key) },
+                        )
+                    {
+                        self.app.set_error(Some(error));
+                    }
+                }
+            }
             None => {}
         }
         match zone_outcome.track_ask {
-            Some(inspector_track_header::TrackHeaderAsk::PlaceSoundSet) => self.sound_sets.open_place(&self.app),
-            Some(inspector_track_header::TrackHeaderAsk::SaveSoundSet) => self.sound_sets.open_save(),
             Some(inspector_track_header::TrackHeaderAsk::OpenDrumMap) => self.drum_ui.setup = true,
             Some(inspector_track_header::TrackHeaderAsk::ResetLaneColor(keys)) => {
                 color_popover::set_lanes_color(&mut self.app, &mut self.drums, self.scene.as_ref(), &keys, None)

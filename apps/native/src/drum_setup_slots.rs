@@ -21,12 +21,52 @@ pub(crate) fn lane_slot_stem(key: &str) -> Option<String> {
     Some(tail.rsplit_once('.').map_or(tail, |(stem, _)| stem).to_ascii_lowercase())
 }
 
+/// Builds a map of normalized osu! slot stem -> first drum row name using it, excluding `exclude_rows`.
+pub(crate) fn used_slots_map(rows: &[DrumSetupRow], exclude_rows: &[usize]) -> std::collections::HashMap<String, String> {
+    let mut map = std::collections::HashMap::new();
+    for r in rows {
+        if exclude_rows.contains(&r.index) || !r.assigned {
+            continue;
+        }
+        if let Some(stem) = r.lane_key.as_deref().and_then(lane_slot_stem) {
+            map.entry(stem).or_insert_with(|| r.name.clone());
+        }
+    }
+    map
+}
+
+/// Finds the first osu! slot `(set, sound, index)` whose normalized stem is not in `used_slots`.
+pub(crate) fn next_free_slot(used_slots: &std::collections::HashMap<String, String>) -> (SampleSet, Hitsound, u32) {
+    let indices = std::iter::once(0u32).chain(2..=99u32);
+    for index in indices {
+        let suffix = if index == 0 { String::new() } else { index.to_string() };
+        for (set, set_name) in SETS {
+            for (sound, _) in SOUNDS {
+                let full_sound = match sound {
+                    Hitsound::Normal => "hitnormal",
+                    Hitsound::Whistle => "hitwhistle",
+                    Hitsound::Finish => "hitfinish",
+                    Hitsound::Clap => "hitclap",
+                };
+                let stem = format!("{set_name}-{full_sound}{suffix}");
+                if !used_slots.contains_key(&stem) {
+                    return (set, sound, index);
+                }
+            }
+        }
+    }
+    (SampleSet::Drum, Hitsound::Normal, 2)
+}
+
 /// Renders the Sample Browser's `Slot (sample set × sound)` grid + quick custom-index row.
+/// Marks slots already used by other drum rows (`used_slots`: stem -> row name) with an amber
+/// indicator + collision tooltip, and offers a 1-click `Next free slot` button.
 /// Returns `Some((set, sound, index))` when the user clicks a slot cell.
 pub(crate) fn osu_slot_grid(
     ui: &mut egui::Ui,
     id_salt: impl std::hash::Hash + std::fmt::Debug,
     active_stem: Option<&str>,
+    used_slots: &std::collections::HashMap<String, String>,
 ) -> Option<(SampleSet, Hitsound, u32)> {
     let p = crate::theme::palette();
     let index_id = ui.make_persistent_id(("drum-osu-slot-index", id_salt));
@@ -36,7 +76,22 @@ pub(crate) fn osu_slot_grid(
     let cell_w = 54.0;
     let mut picked = None;
 
-    ui.label(RichText::new("Slot (sample set × sound)").size(10.5).color(p.muted));
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Slot (sample set × sound)").size(10.5).color(p.muted));
+        if !used_slots.is_empty()
+            && ui
+                .add(
+                    egui::Button::new(RichText::new("Next free").size(10.0).color(p.accent))
+                        .fill(p.control)
+                        .stroke(Stroke::new(1.0, p.accent.gamma_multiply(0.6)))
+                        .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL)),
+                )
+                .on_hover_text("Pick the next unused osu! hitsound slot")
+                .clicked()
+        {
+            picked = Some(next_free_slot(used_slots));
+        }
+    });
     ui.add_space(2.0);
     // Column headers: normal | whistle | finish | clap (mirroring browser/facets_ui.rs).
     ui.horizontal(|ui| {
@@ -61,9 +116,25 @@ pub(crate) fn osu_slot_grid(
                 };
                 let full_name = format!("{set_name}-{full_sound}{suffix}");
                 let on = active_stem.is_some_and(|s| s == full_name);
-                let cell_label = if index == 0 { short.to_string() } else { format!("{short}{index}") };
-                let (fill, ink, stroke) =
-                    if on { (p.accent, p.accent_ink, Stroke::new(1.0, p.accent)) } else { (p.control, p.text, Stroke::new(1.0, p.border)) };
+                let owner = used_slots.get(&full_name).map(String::as_str);
+                let cell_label = match (index == 0, owner.is_some() && !on) {
+                    (true, true) => format!("{short}·"),
+                    (true, false) => short.to_string(),
+                    (false, true) => format!("{short}{index}·"),
+                    (false, false) => format!("{short}{index}"),
+                };
+                let (fill, ink, stroke) = if on {
+                    (p.accent, p.accent_ink, Stroke::new(1.0, p.accent))
+                } else if owner.is_some() {
+                    (p.control, p.warning, Stroke::new(1.0, p.warning.gamma_multiply(0.75)))
+                } else {
+                    (p.control, p.text, Stroke::new(1.0, p.border))
+                };
+                let tip = match owner {
+                    Some(other) if !on => format!("{full_name} — already used by {other} (picking this will share the slot)"),
+                    Some(other) => format!("{full_name} — shared with {other}"),
+                    None => full_name.clone(),
+                };
                 let resp = ui.add_sized(
                     [cell_w, 20.0],
                     egui::Button::new(RichText::new(cell_label).size(10.5).color(ink))
@@ -72,7 +143,7 @@ pub(crate) fn osu_slot_grid(
                         .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL)),
                 );
                 resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &full_name));
-                if resp.on_hover_text(&full_name).clicked() {
+                if resp.on_hover_text(tip).clicked() {
                     picked = Some((set, sound, index));
                 }
             }
@@ -190,7 +261,8 @@ pub(crate) fn group_edit_bar(
                         ui.close();
                     }
                     ui.separator();
-                    if let Some((set, sound, index)) = osu_slot_grid(ui, "group-lane", None) {
+                    let used_slots = used_slots_map(&view.rows, &targets);
+                    if let Some((set, sound, index)) = osu_slot_grid(ui, "group-lane", None, &used_slots) {
                         let target = dawsu_application::drum_library::drum_osu_target(set, sound, index);
                         if let Some(key) = app.ensure_drum_target_lane(&target) {
                             for &idx in &targets {
