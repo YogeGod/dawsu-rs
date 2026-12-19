@@ -590,12 +590,12 @@ mod tests {
 
     #[test]
     fn resolve_media_path_preserves_leading_spaces_in_folder_names() {
-        let scratch = Scratch::new("media-pool-leading-space");
+        let scratch = dawsu_test_support::Scratch::new("media-pool-leading-space");
         let root = scratch.path("library");
         let spaced = root.join(" Leading Pack");
-        fs::create_dir_all(&spaced).unwrap();
+        std::fs::create_dir_all(&spaced).unwrap();
         let wav = spaced.join("kick.wav");
-        fs::write(&wav, b"RIFF0000WAVEfmt ").unwrap();
+        std::fs::write(&wav, b"RIFF0000WAVEfmt ").unwrap();
 
         let resolved = resolve_media_path(&root, " Leading Pack/kick.wav").expect("leading-space folder must resolve");
         assert_eq!(resolved, wav.canonicalize().unwrap());

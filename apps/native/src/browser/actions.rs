@@ -56,8 +56,8 @@ pub(crate) fn sync_primary(app: &mut Application, state: &mut Browser, root: Opt
         return;
     }
     app.cancel_media_preview();
-    if let Some(entry) = state.primary_index.and_then(|i| state.source.as_ref()?.entries.as_slice().get(i)) {
-        trigger_preview(app, state, root, entry, app.preferences().media_auto_play);
+    if let Some(entry) = state.primary_index.and_then(|i| state.source.as_ref()?.entries.as_slice().get(i)).cloned() {
+        trigger_preview(app, state, root, &entry, app.preferences().media_auto_play);
     }
 }
 
@@ -173,7 +173,7 @@ pub(crate) fn handle_table_event(
 }
 
 /// Starts the preview of `entry` (decoded in the background).
-pub(crate) fn trigger_preview(app: &mut Application, state: &Browser, root: Option<&Path>, entry: &MediaSampleEntry, auto_play: bool) {
+pub(crate) fn trigger_preview(app: &mut Application, state: &mut Browser, root: Option<&Path>, entry: &MediaSampleEntry, auto_play: bool) {
     let meta = Some(AudioFileMetadata {
         duration_ms: entry.duration_ms,
         sample_rate: entry.sample_rate,
