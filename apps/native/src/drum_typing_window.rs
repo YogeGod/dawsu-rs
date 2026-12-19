@@ -80,10 +80,10 @@ pub fn show(ctx: &egui::Context, app: &mut Application, lanes: &Lanes, drums_mod
                 let galley = ui.fonts_mut(|f| f.layout_job(job));
                 ui.painter().galley(egui::pos2(rect.center().x, rect.top() + 36.0), galley, if row.is_some() { Color32::WHITE } else { p.disabled });
 
-                let tip = row.map_or_else(|| format!("Key {key_label}: unassigned"), |r| format!("Key {key_label}: {} (click or press to play)", r.name));
-                if resp.on_hover_text(tip).clicked()
-                    && let Some(r) = row
-                {
+                let tip = row.map_or_else(|| format!("Key {key_label}: unassigned"), |r| format!("Key {key_label}: {} (press to play)", r.name));
+                let pad_pressed = resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed());
+                resp.on_hover_text(tip);
+                if pad_pressed && let Some(r) = row {
                     app.tap_lane(r.scene_row);
                 }
             }

@@ -323,11 +323,11 @@ impl Application {
         }) else {
             return false;
         };
+        self.audition_lane(&primary, volume as f32 / 100.0);
         if self.editor_view.active_lane != audition_row {
             self.editor_view.active_lane = audition_row;
             self.bump_view_revision();
         }
-        self.audition_lane(&primary, volume as f32 / 100.0);
         let tap = midi_record::RecordedTap { time_ms: pos_ms, lane: recorded_lane, volume };
         if armed {
             self.keysound.tap_recorded_hits.push(tap);
