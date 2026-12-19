@@ -220,6 +220,11 @@ fn source(plays: &Plays) -> LaneSource {
 pub(crate) fn identity(s: &Sample) -> SampleIdentity {
     let l = &s.lazer;
     if let Some(f) = &l.filename {
+        if let Some(standard) =
+            rules::read_sample_file_name(f).or_else(|| (!f.contains('.')).then(|| rules::read_sample_file_name(&format!("{f}.wav"))).flatten())
+        {
+            return standard;
+        }
         return SampleIdentity::File(f.clone());
     }
     let sound = match l.name.as_str() {

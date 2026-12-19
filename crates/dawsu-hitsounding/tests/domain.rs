@@ -538,6 +538,42 @@ fn a_slider_body_whistle_compiles_back_and_leaves_the_nodes_alone() {
     }
 }
 
+#[test]
+fn hitsounds_rs_explicit_canonical_filenames_merge_into_standard_lanes() {
+    let text = "\
+osu file format v14
+
+[General]
+Mode:0
+
+[Difficulty]
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,0,70,1,0
+
+[HitObjects]
+256,192,1000,1,0,0:0:0:80:drum-hitnormal.wav
+256,192,1500,1,0,0:0:0:80:drum-hitnormal
+256,192,2000,1,0,0:0:0:80:soft-hitclap2.wav
+256,192,2500,1,0,0:0:0:80:custom_fx.wav
+";
+    let file = read(text.as_bytes());
+    let folder = vec!["drum-hitnormal.wav".to_string(), "soft-hitclap2.wav".to_string(), "custom_fx.wav".to_string()];
+    let h = dec_with(&file, &folder);
+
+    let drum_norm = SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(1) };
+    let soft_clap2 = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(2) };
+    let custom = SampleIdentity::File("custom_fx.wav".into());
+
+    assert!(h.moments()[0].has_hit(&drum_norm), "drum-hitnormal.wav must merge into Standard drum-hitnormal index 1");
+    assert!(h.moments()[1].has_hit(&drum_norm), "extensionless drum-hitnormal must merge into Standard drum-hitnormal index 1");
+    assert!(h.moments()[2].has_hit(&soft_clap2), "soft-hitclap2.wav must merge into Standard soft-hitclap index 2");
+    assert!(h.moments()[3].has_hit(&custom), "genuinely custom filename stays SampleIdentity::File");
+    assert!(!h.lanes().iter().any(|l| matches!(&l.identity, SampleIdentity::File(n) if n.starts_with("drum-hitnormal") || n.starts_with("soft-hitclap2"))));
+}
+
 // ---------------------------------------------------------------- cancel, progress and saving
 
 #[test]
