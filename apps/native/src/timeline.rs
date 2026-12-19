@@ -792,6 +792,11 @@ pub enum Action {
         row: usize,
         drag: crate::browser::SampleDrag,
     },
+    /// A Browser sample let go on an unmapped Drum row (assigns the sample to that drum row).
+    DropDrumRowSample {
+        drum_row_index: usize,
+        drag: crate::browser::SampleDrag,
+    },
     /// A Browser library sample let go on empty timeline lane space to add as a new lane.
     DropNewLaneSample {
         drag: crate::browser::SampleDrag,

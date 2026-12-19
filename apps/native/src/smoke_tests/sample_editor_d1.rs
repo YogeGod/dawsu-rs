@@ -38,13 +38,47 @@ fn sample_editor_d1_opens_from_inspector_isolates_keys_bounces_and_undoes() {
     assert!(harness.query_by_label("Bounce & Replace lane").is_some(), "Bounce & Replace lane button should render");
     assert!(harness.query_by_label("osu! RC: OK").is_some() || harness.query_by_label("Trim & Cleanup").is_some());
 
-    // 2. Keyboard isolation: while Sample Editor is focused, Space must NOT start main beatmap playback,
-    // and Ctrl+Z must undo Sample Editor recipe changes (not main beatmap history).
+    // 2. Keyboard isolation (#308):
+    // - Before clicking Play in Sample Editor, Space must still start main beatmap playback.
+    harness.state_mut().app.set_simulated_playing_for_tests(Some(false));
     assert!(!harness.state().app.is_playing(), "main beatmap transport starts stopped");
-    harness.state_mut().sample_editor_ui.has_focus_or_hover = true;
     harness.key_press(egui::Key::Space);
     harness.run_steps(2);
-    assert!(!harness.state().app.is_playing(), "Space inside Sample Editor must not toggle main beatmap transport");
+    assert!(harness.state().app.is_playing(), "Space must still play main beatmap before Play is clicked in Sample Editor");
+    harness.key_press(egui::Key::Space);
+    harness.run_steps(2);
+    assert!(!harness.state().app.is_playing());
+
+    // - Clicking Play inside Sample Editor arms Space for Sample Editor (does not start main beatmap playback).
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Play").click();
+    harness.run_steps(2);
+    harness.key_press(egui::Key::Space);
+    harness.run_steps(2);
+    assert!(!harness.state().app.is_playing(), "Space after clicking Play in Sample Editor must not toggle main beatmap transport");
+
+    // - Clicking outside Sample Editor disarms it so Space returns to main beatmap playback.
+    let outside = egui::pos2(12.0, 12.0);
+    harness.input_mut().events.push(egui::Event::PointerMoved(outside));
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: outside,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run_steps(1);
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: outside,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run_steps(1);
+    harness.key_press(egui::Key::Space);
+    harness.run_steps(2);
+    assert!(harness.state().app.is_playing(), "clicking outside Sample Editor must return Space to main beatmap playback");
+    harness.key_press(egui::Key::Space);
+    harness.run_steps(2);
+    assert!(!harness.state().app.is_playing());
 
     // Edit recipe and verify Ctrl+Z undoes the recipe inside Sample Editor.
     harness.state_mut().app.sample_editor_set_recipe(SampleEditRecipe { gain_db: 4.0, fade_out_ms: 15.0, ..Default::default() }, true);

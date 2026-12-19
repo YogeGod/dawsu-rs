@@ -195,7 +195,19 @@ pub fn handle_browser_sample_drop(ui: &egui::Ui, geom: &LaneDropGeometry, lanes:
                     actions.push(Action::DropSamples { replace_row: Some(scene_row), drags: batch.items.clone() });
                 }
             }
-            DropTarget::ReplaceDrumRow { .. } => {}
+            DropTarget::ReplaceDrumRow { header_slot, drum_row_index, band } => {
+                let name = match lanes.header.get(header_slot) {
+                    Some(HeaderRow::Drum { name, .. }) if !name.is_empty() => name.as_str(),
+                    _ => "drum row",
+                };
+                paint_drop_band(ui, band, &format!("Assign to {name}"), p.accent);
+                if ui.input(|i| i.pointer.primary_released())
+                    && let Some(batch) = egui::DragAndDrop::take_payload::<SampleDragBatch>(ui.ctx())
+                    && let Some(first) = batch.items.first()
+                {
+                    actions.push(Action::DropDrumRowSample { drum_row_index, drag: first.clone() });
+                }
+            }
             DropTarget::AddNewLane { band } => {
                 paint_drop_band(ui, band, &format!("+ Add {count} new lanes"), p.accent);
                 if ui.input(|i| i.pointer.primary_released())
@@ -219,14 +231,25 @@ pub fn handle_browser_sample_drop(ui: &egui::Ui, geom: &LaneDropGeometry, lanes:
     let p = crate::theme::palette();
     match target {
         DropTarget::ReplaceRow { lane_idx, scene_row, band } => {
-            paint_drop_band(ui, band, &format!("Replace {}", lanes.rows[lane_idx].name), p.accent);
+            paint_drop_band(ui, band, &format!("Assign to {}", lanes.rows[lane_idx].name), p.accent);
             if ui.input(|i| i.pointer.primary_released())
                 && let Some(drag) = egui::DragAndDrop::take_payload::<SampleDrag>(ui.ctx())
             {
                 actions.push(Action::DropSample { row: scene_row, drag: (*drag).clone() });
             }
         }
-        DropTarget::ReplaceDrumRow { .. } => {}
+        DropTarget::ReplaceDrumRow { header_slot, drum_row_index, band } => {
+            let name = match lanes.header.get(header_slot) {
+                Some(HeaderRow::Drum { name, .. }) if !name.is_empty() => name.as_str(),
+                _ => "drum row",
+            };
+            paint_drop_band(ui, band, &format!("Assign to {name}"), p.accent);
+            if ui.input(|i| i.pointer.primary_released())
+                && let Some(drag) = egui::DragAndDrop::take_payload::<SampleDrag>(ui.ctx())
+            {
+                actions.push(Action::DropDrumRowSample { drum_row_index, drag: (*drag).clone() });
+            }
+        }
         DropTarget::AddNewLane { band } => {
             paint_drop_band(ui, band, "+ Add as new lane", p.accent);
             if ui.input(|i| i.pointer.primary_released())

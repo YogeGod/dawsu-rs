@@ -10,7 +10,7 @@ impl Application {
         self.doc_session.document.as_ref()
     }
     pub fn has_dirty_beatmap(&self) -> bool {
-        self.doc_session.document.as_ref().is_some_and(|d| d.composer.dirty())
+        self.doc_session.document.as_ref().is_some_and(|d| d.composer.dirty() || d.pending.has_overwrite())
     }
     pub fn has_dirty_keysounds(&self) -> bool {
         self.keysound.keysound_history.dirty

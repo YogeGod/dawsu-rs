@@ -199,6 +199,7 @@ pub(super) fn found_with_left_out_copies(
             path: PathBuf::new(),
             wav: bytes.clone(),
             reuse: false,
+            overwrite: false,
             index: None,
             notes: MixNotes::default(),
             default_copy: None,

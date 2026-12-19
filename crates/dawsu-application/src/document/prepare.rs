@@ -255,15 +255,19 @@ pub(crate) fn prepare_save(
     // The pending files the written difficulty plays go into the mapset with its mixes; the
     // project keeps the others the drawn hits still play.
     let mix_names: Vec<String> = mix_files.staged.iter().filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
-    let pending_writes: Vec<mixes::StagedMix> =
-        pending::used(&out, root, pending, &mix_names)?.into_iter().map(|(name, bytes)| mixes::StagedMix::pending(root, &name, bytes)).collect();
+    let pending_writes: Vec<mixes::StagedMix> = pending::used(&out, root, pending, &mix_names)?
+        .into_iter()
+        .map(|(name, bytes, overwrite)| mixes::StagedMix::pending_with_overwrite(root, &name, bytes, overwrite))
+        .collect();
     let pending_names: Vec<String> = pending_writes.iter().filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
+    let non_overwrite_pending_names: Vec<String> =
+        pending_writes.iter().filter(|mix| !mix.overwrite).filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
     let mut editor = pending::listing(root, pending)?;
     editor.extend(mix_names.iter().cloned());
     editor.sort();
     pending::check_written(&out, root, &[mix_names, pending_names.clone()].concat(), &editor, pending)?;
 
-    pending::check_indexes_free(root, path, &pending_names)?;
+    pending::check_indexes_free(root, path, &non_overwrite_pending_names)?;
     let pending_kept = pending::needed(hits, pending, &pending_names);
     if project.is_none()
         && let Some(file) = pending_kept.first()

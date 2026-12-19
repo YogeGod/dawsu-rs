@@ -99,7 +99,7 @@ fn editing_a_builtin_preset_persists_across_reopen_without_mutating_builtin() {
     let mut drums = DrumView::for_editor();
     drums.sync_on_document_open(&mut app);
     drums.apply_action_and_sync(&mut app, &map, DrumMapAction::LoadBuiltin { name: DEFAULT_OSU_KIT_NAME.into() }).unwrap();
-    assert_eq!(app.saved_drum_map(), (None, None), "unedited LoadBuiltin preserves drum_vst_routing invariant");
+    assert!(app.saved_drum_map().0.is_some(), "LoadBuiltin persists per-diff so sibling switches never clobber it");
 
     // Reorder row 0 -> 1 on the built-in kit: must promote to per-diff and persist.
     let first_before = drums.build_view(&app, true).unwrap().drum_view.rows[0].name.clone();
@@ -165,12 +165,22 @@ fn editing_builtin_row_does_not_bleed_into_sibling_difficulty() {
     // Edit Hard's built-in kit; this must promote Hard to per_diff without mutating mapsets.
     drums.apply_action_and_sync(&mut app, &hard_path, DrumMapAction::MoveRow { from_index: 0, to_index: 1 }).unwrap();
 
-    // Switch to sibling Insane difficulty: mapsets preset must remain untouched.
+    // Switch to sibling Insane difficulty: Hard's drum map must never bleed into Insane.
     open(&mut app, insane);
     drums.sync_on_document_open(&mut app);
+    assert!(drums.active_map(&app).is_none(), "sibling diff must not inherit Hard's drum map");
+    // Even if Insane explicitly loads the built-in kit, it gets the unmodified built-in order.
+    let insane_path = app.document().unwrap().path.clone();
+    drums.apply_action_and_sync(&mut app, &insane_path, DrumMapAction::LoadBuiltin { name: DEFAULT_OSU_KIT_NAME.into() }).unwrap();
     let sibling_rows = drums.build_view(&app, true).unwrap().drum_view.rows;
     assert_eq!(sibling_rows[0].name, first_name, "sibling diff must not inherit per-diff reorder");
     assert_eq!(sibling_rows[1].name, second_name);
+    // Switching back to Hard restores Hard's reordered drum map intact.
+    open(&mut app, hard_path);
+    drums.sync_on_document_open(&mut app);
+    let hard_rows = drums.build_view(&app, true).unwrap().drum_view.rows;
+    assert_eq!(hard_rows[0].name, second_name, "Hard must keep its own reordered drum map after visiting sibling");
+    assert_eq!(hard_rows[1].name, first_name);
 }
 
 #[test]
@@ -353,20 +363,18 @@ Version:Hard
     assert_eq!(view1.drum_view.rows[0].sample_label.as_deref(), Some("drum-hitnormal.wav"), "Drum setup sample_label should reflect the replaced sample");
     assert_eq!(drums.routed_midi_notes(&app).get(&first_id).copied(), Some(36), "VST MIDI routing must follow the replaced backing lane");
 
-    // Replacing a second time keeps Kick mapped and routed.
+    // Replacing a second time in Drums mode updates the same slot (`drum-hitnormal.wav`) in place
+    // instead of duplicating into `drum-hitnormal2.wav`.
     app.replace_lane_sample(&canonical, &first_id, &ext_kick_2).unwrap();
     drums.sync_on_document_open(&mut app);
     let second_id = app.document().unwrap().composer.lanes[app.active_lane()].clone();
-    assert_ne!(second_id, first_id);
+    assert_eq!(second_id, first_id, "second assign in Drums mode must reuse the drum row's osu! slot");
     let view2 = drums.build_view(&app, true).unwrap();
-    assert_eq!(view2.drum_view.rows[0].sample_label.as_deref(), Some("drum-hitnormal2.wav"));
+    assert_eq!(view2.drum_view.rows[0].sample_label.as_deref(), Some("drum-hitnormal.wav"));
     assert_eq!(drums.routed_midi_notes(&app).get(&second_id).copied(), Some(36));
+    assert!(app.document().unwrap().pending.get("drum-hitnormal2.wav").is_none(), "must not create duplicate drum-hitnormal2.wav");
 
-    // Two Undos restore the original skin lane and its routing.
-    app.command("undo");
-    drums.sync_on_document_open(&mut app);
-    assert_eq!(app.document().unwrap().composer.lanes[app.active_lane()], first_id);
-    assert_eq!(drums.routed_midi_notes(&app).get(&first_id).copied(), Some(36));
+    // Undo restores the original skin lane and its routing.
     app.command("undo");
     drums.sync_on_document_open(&mut app);
     assert_eq!(app.document().unwrap().composer.lanes[app.active_lane()], kick_skin);
@@ -384,4 +392,67 @@ Version:Hard
     let hits = app.document().unwrap().composer.hitsounds();
     assert!(hits.moments()[1].has_hit(&merged_id) && hits.moments()[2].has_hit(&merged_id), "both merged drum lanes must consolidate onto the replacement");
     assert_eq!(drums.routed_midi_notes(&app).get(&merged_id).copied(), Some(38), "merged drum row keeps its VST MIDI note after replacement");
+}
+
+#[test]
+fn drums_mode_assign_and_save_overwrites_slot_without_duplicating_files() {
+    let scratch = Scratch::new("drum-assign-save-no-dup");
+    let folder = scratch.path("mapset");
+    std::fs::create_dir_all(&folder).unwrap();
+    let ext_1 = scratch.path("kick_v1.wav");
+    let ext_2 = scratch.path("kick_v2.wav");
+    wav(&ext_1, 5000);
+    wav(&ext_2, 11_000);
+    let bytes_1 = std::fs::read(&ext_1).unwrap();
+    let bytes_2 = std::fs::read(&ext_2).unwrap();
+
+    let map_path = folder.join("Test - DrumSave (Me) [Hard].osu");
+    std::fs::write(&map_path, DRUM_TEST_MAP).unwrap();
+
+    let mut app = Application::headless_with_projects(scratch.path("data"));
+    open(&mut app, map_path);
+    let canonical = app.document().unwrap().path.clone();
+
+    let mut drums = DrumView::for_editor();
+    drums.sync_on_document_open(&mut app);
+    drums.apply_action_and_sync(&mut app, &canonical, DrumMapAction::NewMap).unwrap();
+    drums.apply_action_and_sync(&mut app, &canonical, DrumMapAction::AssignRow { row_index: 0, lane_key: Some("Skin|drum-hitnormal".into()) }).unwrap();
+
+    let kick_skin = skin(SampleSet::Drum, Hitsound::Normal);
+    let kick_row = app.document().unwrap().composer.lanes.iter().position(|l| l == &kick_skin).unwrap();
+    app.set_active_lane(kick_row);
+
+    // 1. Assign first sample and Save -> writes `drum-hitnormal.wav`.
+    app.replace_lane_sample(&canonical, &kick_skin, &ext_1).unwrap();
+    drums.sync_on_document_open(&mut app);
+    let active_after_1 = app.document().unwrap().composer.lanes[app.active_lane()].clone();
+    app.command("save");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while app.jobs.busy {
+        app.poll();
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(app.shell.error.is_none(), "save 1 failed: {:?}", app.shell.error);
+    assert_eq!(std::fs::read(folder.join("drum-hitnormal.wav")).unwrap(), bytes_1);
+
+    // 2. Assign second sample to the same drum lane and Save -> overwrites `drum-hitnormal.wav` in place!
+    app.replace_lane_sample(&canonical, &active_after_1, &ext_2).unwrap();
+    assert!(app.is_dirty(), "in-place slot replacement must mark beatmap dirty for Save");
+    app.command("save");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while app.jobs.busy {
+        app.poll();
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(app.shell.error.is_none(), "save 2 failed: {:?}", app.shell.error);
+    assert_eq!(std::fs::read(folder.join("drum-hitnormal.wav")).unwrap(), bytes_2);
+    let wavs: Vec<String> = std::fs::read_dir(&folder)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".wav"))
+        .collect();
+    assert_eq!(wavs, vec!["drum-hitnormal.wav"], "must have zero duplicate .wav files in mapset folder");
 }

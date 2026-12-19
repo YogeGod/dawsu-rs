@@ -21,6 +21,9 @@ pub(crate) struct PendingFile {
     pub sha256: String,
     /// Where the bytes are kept until a Save writes them.
     pub path: PathBuf,
+    /// True when this pending file intentionally replaces an existing mapset slot file in place
+    /// (e.g. assigning a new sample to a drum lane's osu! slot) instead of creating a new index.
+    pub overwrite: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -146,8 +149,60 @@ impl Pending {
             let _ = std::fs::remove_file(&claim);
             return Err(format!("Could not keep {name}: {error}"));
         }
-        let file = PendingFile { name: name.to_string(), sha256, path };
+        let file = PendingFile { name: name.to_string(), sha256, path, overwrite: false };
         Arc::make_mut(&mut self.files).insert(name.to_ascii_lowercase(), file.clone());
+        self.revision = next_revision();
+        Ok(file)
+    }
+
+    /// Returns true if any pending file is an intentional in-place slot replacement awaiting Save.
+    pub(crate) fn has_overwrite(&self) -> bool {
+        self.files.values().any(|file| file.overwrite)
+    }
+
+    /// Stages `bytes` directly under `name` (replacing any previous pending copy for `name` in
+    /// this window and marking it to replace an existing mapset file of the same name on Save).
+    pub(crate) fn replace_in_place(&mut self, name: &str, bytes: &[u8]) -> Result<PendingFile, String> {
+        bare_name(name)?;
+        let store = self.store.as_ref().ok_or("The open map has no data folder for new samples.")?;
+        let sha256 = sha256_hex(bytes);
+        let extension = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("wav").to_ascii_lowercase();
+        let path = store.samples.join(format!("{sha256}.{extension}"));
+        std::fs::create_dir_all(&store.claims).map_err(|e| format!("Could not keep {name}: {e}"))?;
+        let lower = name.to_ascii_lowercase();
+        let claim = store.claims.join(&lower);
+        let already_owned = self.files.contains_key(&lower);
+        if already_owned {
+            safe_write::write_new(&claim, sha256.as_bytes()).map_err(|e| format!("Could not update claim for {name}: {e}"))?;
+        } else {
+            match safe_write::create(&claim, sha256.as_bytes()) {
+                Ok(()) => {}
+                Err(_) if std::fs::read(&claim).is_ok_and(|owner| owner == sha256.as_bytes()) => {}
+                Err(_) => {
+                    safe_write::write_new(&claim, sha256.as_bytes()).map_err(|e| format!("Could not claim {name}: {e}"))?;
+                }
+            }
+        }
+        let kept = || std::fs::read(&path).is_ok_and(|stored| stored == bytes);
+        let _prune_lock = store.samples.parent().and_then(|root| removed_samples_lock(root).ok());
+        let stored = std::fs::create_dir_all(&store.samples).map_err(|e| e.to_string()).and_then(|()| {
+            if kept() {
+                touch(&path);
+                return Ok(());
+            }
+            match safe_write::create(&path, bytes) {
+                Err(_) if kept() => Ok(()),
+                result => result.map_err(|e| e.to_string()),
+            }
+        });
+        if let Err(error) = stored {
+            if !already_owned {
+                let _ = std::fs::remove_file(&claim);
+            }
+            return Err(format!("Could not keep {name}: {error}"));
+        }
+        let file = PendingFile { name: name.to_string(), sha256, path, overwrite: true };
+        Arc::make_mut(&mut self.files).insert(lower, file.clone());
         self.revision = next_revision();
         Ok(file)
     }
@@ -173,7 +228,7 @@ impl Pending {
             Ok(_) => return Err(format!("{name} is now claimed by another sample.")),
             Err(_) => safe_write::create(&claim, sha256.as_bytes()).map_err(|_| format!("{name} is now claimed by another sample."))?,
         }
-        let file = PendingFile { name: name.to_string(), sha256: sha256.to_string(), path };
+        let file = PendingFile { name: name.to_string(), sha256: sha256.to_string(), path, overwrite: false };
         Arc::make_mut(&mut self.files).insert(name.to_ascii_lowercase(), file.clone());
         self.revision = next_revision();
         Ok(file)
@@ -303,23 +358,39 @@ fn plays(file: &OsuFile, folder: &[String]) -> Vec<Plays> {
     object_samples(file, folder).into_iter().map(|sample| sample.plays).collect()
 }
 
-/// The pending files the written `file` plays, with their bytes. `planned` are the names the
-/// same Save writes besides them (its mixes).
-pub(crate) fn used(file: &OsuFile, root: &Path, pending: &Pending, planned: &[String]) -> Result<Vec<(String, Vec<u8>)>, String> {
+/// The pending files the written `file` plays (plus any explicit in-place slot replacements),
+/// with their bytes and overwrite flag. `planned` are the names the same Save writes besides them.
+pub(crate) fn used(file: &OsuFile, root: &Path, pending: &Pending, planned: &[String]) -> Result<Vec<(String, Vec<u8>, bool)>, String> {
     if pending.is_empty() {
         return Ok(Vec::new());
     }
     let mut folder = listing(root, pending)?;
     folder.extend(planned.iter().cloned());
     let names = played_names(file, &folder);
+    let mut seen = BTreeSet::new();
     let mut used = Vec::new();
     for name in names {
         let Some(file) = pending.get(&name) else { continue };
+        let lower = file.name.to_ascii_lowercase();
+        if !seen.insert(lower) {
+            continue;
+        }
         let bytes = std::fs::read(&file.path).map_err(|_| format!("The kept copy of {} is missing. Nothing was saved.", file.name))?;
         if sha256_hex(&bytes) != file.sha256 {
             return Err(format!("The kept copy of {} changed. Nothing was saved.", file.name));
         }
-        used.push((file.name.clone(), bytes));
+        used.push((file.name.clone(), bytes, file.overwrite));
+    }
+    for file in pending.files.values().filter(|f| f.overwrite) {
+        let lower = file.name.to_ascii_lowercase();
+        if !seen.insert(lower) {
+            continue;
+        }
+        let bytes = std::fs::read(&file.path).map_err(|_| format!("The kept copy of {} is missing. Nothing was saved.", file.name))?;
+        if sha256_hex(&bytes) != file.sha256 {
+            return Err(format!("The kept copy of {} changed. Nothing was saved.", file.name));
+        }
+        used.push((file.name.clone(), bytes, true));
     }
     Ok(used)
 }
@@ -652,148 +723,8 @@ impl Ledger {
     }
 }
 
-/// Every file under `folder`, any depth.
-fn files_under(folder: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let mut todo = vec![folder.to_path_buf()];
-    while let Some(folder) = todo.pop() {
-        let Ok(entries) = std::fs::read_dir(&folder) else { continue };
-        for entry in entries.filter_map(Result::ok) {
-            match entry.file_type() {
-                Ok(kind) if kind.is_dir() => todo.push(entry.path()),
-                Ok(kind) if kind.is_file() => out.push(entry.path()),
-                _ => {}
-            }
-        }
-    }
-    out
-}
-
-fn age(path: &Path) -> Option<std::time::Duration> {
-    std::fs::metadata(path).and_then(|m| m.modified()).ok()?.elapsed().ok()
-}
-
-/// Gives a file today's date.
-pub(crate) fn touch(path: &Path) {
-    if let Ok(file) = std::fs::File::options().write(true).open(path) {
-        let _ = file.set_modified(std::time::SystemTime::now());
-    }
-}
-
-/// Holds `removed-samples`' lock: keeping a file there and the size cap never overlap.
-pub(crate) fn removed_samples_lock(data_root: &Path) -> Result<std::fs::File, String> {
-    let folder = data_root.join("removed-samples");
-    std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    let path = data_root.join("removed-samples.lock");
-    let lock =
-        std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&path).map_err(|e| format!("Opening {}: {e}", path.display()))?;
-    lock.lock().map_err(|e| format!("Locking {}: {e}", path.display()))?;
-    Ok(lock)
-}
-
-/// Keeps `bytes` in `removed-samples` under their checksum, dated today, and returns where. A
-/// copy already there with the same bytes is reused and dated today, so the 30 days count from
-/// this removal. One with other bytes is damaged: it is renamed `.damaged-<stamp>`, never
-/// overwritten. The caller holds `removed_samples_lock`.
-pub(crate) fn keep_removed(data_root: &Path, name: &str, sha256: &str, bytes: &[u8]) -> Result<PathBuf, String> {
-    let extension = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("wav").to_ascii_lowercase();
-    let target = data_root.join("removed-samples").join(format!("{sha256}.{extension}"));
-    match std::fs::read(&target) {
-        Ok(kept) if kept == bytes => {
-            touch(&target);
-            return Ok(target);
-        }
-        Ok(_) => {
-            let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-            let damaged = target.with_extension(format!("{extension}.damaged-{stamp}"));
-            if damaged.exists() {
-                return Err(format!("{} is damaged and could not be kept aside.", target.display()));
-            }
-            safe_write::rename_waiting(&target, &damaged).map_err(|e| e.to_string())?;
-        }
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(format!("{}: {error}", target.display())),
-        Err(_) => {}
-    }
-    match safe_write::create(&target, bytes) {
-        Ok(()) => Ok(target),
-        Err(_) if std::fs::read(&target).is_ok_and(|kept| kept == bytes) => Ok(target),
-        Err(error) => Err(error.to_string()),
-    }
-}
-
-/// Moves the kept copies in `pending-samples` that no project, recovery copy (archived ones
-/// included), ledger, claim or sound set record names, and that are older than `min_age`, to
-/// `removed-samples`: a younger one may belong to a window still making its claim. A copy is
-/// removed from `pending-samples` only once `removed-samples` holds the same bytes. A record
-/// names a copy by its checksum anywhere in its text. Without a project folder nothing moves.
-/// Returns how many moved.
-pub(crate) fn prune_kept_copies(data_root: &Path, project_root: Option<&Path>, min_age: std::time::Duration) -> usize {
-    let Some(project_root) = project_root else { return 0 };
-    let Ok(_lock) = removed_samples_lock(data_root) else { return 0 };
-    let copies: Vec<PathBuf> = files_under(&data_root.join("pending-samples")).into_iter().filter(|path| age(path).is_some_and(|age| age >= min_age)).collect();
-    if copies.is_empty() {
-        return 0;
-    }
-    let mut named = String::new();
-    for folder in [
-        project_root.to_path_buf(),
-        data_root.join("recovery"),
-        data_root.join("created-samples"),
-        data_root.join("pending-names"),
-        data_root.join("sound-set-snapshots"),
-        data_root.join("kept-samples"),
-    ] {
-        for record in files_under(&folder) {
-            // A record that can't be read could name anything: nothing moves.
-            let Ok(bytes) = std::fs::read(&record) else { return 0 };
-            named.push_str(&String::from_utf8_lossy(&bytes).to_ascii_lowercase());
-            named.push('\n');
-        }
-    }
-    let mut moved = 0;
-    for copy in copies {
-        let Some(sha256) = copy.file_stem().map(|stem| stem.to_string_lossy().to_ascii_lowercase()) else { continue };
-        if sha256.len() != 64 || named.contains(&sha256) {
-            continue;
-        }
-        let Ok(bytes) = std::fs::read(&copy) else { continue };
-        let name = copy.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-        let Ok(target) = keep_removed(data_root, &name, &sha256, &bytes) else { continue };
-        if std::fs::read(&target).is_ok_and(|kept| kept == bytes) && std::fs::remove_file(&copy).is_ok() {
-            moved += 1;
-        }
-    }
-    moved
-}
-
-/// Keeps `removed-samples` within `max_age` and `max_bytes`, removing the oldest files first,
-/// under its lock. The only place dawsu! deletes a sample outright. Returns how many went.
-pub(crate) fn cap_removed_samples(data_root: &Path, max_age: std::time::Duration, max_bytes: u64) -> usize {
-    let Ok(_lock) = removed_samples_lock(data_root) else { return 0 };
-    let mut files: Vec<(std::time::Duration, u64, PathBuf)> = files_under(&data_root.join("removed-samples"))
-        .into_iter()
-        .filter_map(|path| {
-            let size = std::fs::metadata(&path).ok()?.len();
-            Some((age(&path).unwrap_or_default(), size, path))
-        })
-        .collect();
-    // Oldest first.
-    files.sort_by_key(|file| std::cmp::Reverse(file.0));
-    let mut total: u64 = files.iter().map(|(_, size, _)| size).sum();
-    let mut removed = 0;
-    for (age, size, path) in files {
-        if (age > max_age || total > max_bytes) && std::fs::remove_file(&path).is_ok() {
-            total -= size;
-            removed += 1;
-        }
-    }
-    removed
-}
-
-/// How long and how much `removed-samples` keeps.
-pub(crate) const REMOVED_SAMPLES_DAYS: u64 = 30;
-pub(crate) const REMOVED_SAMPLES_BYTES: u64 = 1024 * 1024 * 1024;
-/// A kept copy younger than this is never pruned.
-pub(crate) const PRUNE_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
-
 pub(crate) mod ownership;
+mod prune;
+pub(crate) use prune::{
+    PRUNE_MIN_AGE, REMOVED_SAMPLES_BYTES, REMOVED_SAMPLES_DAYS, cap_removed_samples, keep_removed, prune_kept_copies, removed_samples_lock, touch,
+};

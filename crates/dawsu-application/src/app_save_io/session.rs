@@ -395,6 +395,13 @@ impl Application {
             drum_stem_path: self.playback.drum_stem_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
             hit_colors: crate::colors::collect_project_hit_colors(document.composer.hitsounds()),
             wave_gain: crate::wave_gain::saved(self.editor_view.wave_gain),
+            lane_gains: self
+                .playback
+                .lane_gains
+                .iter()
+                .filter(|(_, gain)| gain.is_finite() && (**gain - 1.0).abs() >= 1e-4)
+                .map(|(lane, gain)| (project::lane_key(lane), gain.clamp(0.0, 2.0)))
+                .collect(),
         })
     }
 

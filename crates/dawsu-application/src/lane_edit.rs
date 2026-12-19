@@ -29,6 +29,26 @@ impl Application {
         Ok(lane)
     }
 
+    /// Stages `staged` directly into the canonical osu! filename for `target_lane` (e.g.
+    /// `drum-hitnormal.wav` for index 0/1 or `drum-hitfinish3.wav` for index 3), replacing any
+    /// previous staged/on-disk sample for that slot in place so Drums mode never duplicates files.
+    pub(super) fn stage_backing_in_slot(&mut self, target_lane: &SampleIdentity, staged: StagedSample) -> Result<SampleIdentity, String> {
+        let SampleIdentity::Standard { set, sound, index } = *target_lane else {
+            return self.stage_backing(target_lane, staged);
+        };
+        let target_index = if index.get() == 0 { dawsu_foundation::CustomIndex::new(1) } else { index };
+        let lane = SampleIdentity::Standard { set, sound, index: target_index };
+        let name = format!("{}.{}", crate::lane_name(&lane), staged.ext);
+        let d = self.doc_session.document.as_mut().ok_or("Open a difficulty first.")?;
+        let new_lane = !d.composer.lanes.contains(&lane);
+        d.pending.replace_in_place(&name, &staged.bytes)?;
+        self.register_samples(vec![(name, staged.clip)], false);
+        if new_lane {
+            self.doc_session.document.as_mut().expect("open document").composer.history.update_external(|hits| hits.set_lane_hidden(&lane, true));
+        }
+        Ok(lane)
+    }
+
     pub fn lane_add_candidates(&self) -> Vec<SampleIdentity> {
         let Some(document) = self.document() else {
             return Vec::new();

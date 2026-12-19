@@ -627,6 +627,44 @@ fn reopening_a_difficulty_restores_its_session_without_changing_the_map() {
 }
 
 #[test]
+fn mixer_lane_gains_persist_across_difficulty_switch_and_reopen() {
+    let fixture = Scratch::new("mixer-lane-gains-persist");
+    let map = fixture.path("hs.osu");
+    let other = fixture.path("other.osu");
+    let data = include_bytes!("../../../tests/project-fixture.osu");
+    std::fs::write(&map, data).unwrap();
+    std::fs::write(&other, data).unwrap();
+    let root = fixture.path("application-data");
+
+    let kick = SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Hit(Hitsound::Normal), index: dawsu_foundation::CustomIndex::new(0) };
+    let snare = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: dawsu_foundation::CustomIndex::new(2) };
+
+    let mut app = Application::headless();
+    app.doc_session.project_root = Some(root.clone());
+    open(&mut app, map.clone());
+    app.set_lane_gain(kick.clone(), 1.55);
+    app.set_lane_gain(snare.clone(), 0.42);
+
+    // Switching to another diff starts that diff at unity (1.0) without losing `hs.osu`'s faders.
+    open(&mut app, other);
+    assert_eq!(app.lane_gain(&kick), 1.0);
+    assert_eq!(app.lane_gain(&snare), 1.0);
+
+    // Switching back restores `hs.osu`'s exact faders.
+    open(&mut app, map.clone());
+    assert!((app.lane_gain(&kick) - 1.55).abs() < 1e-4, "expected 1.55, got {}", app.lane_gain(&kick));
+    assert!((app.lane_gain(&snare) - 0.42).abs() < 1e-4, "expected 0.42, got {}", app.lane_gain(&snare));
+
+    // Closing and reopening in a fresh Application instance also restores them.
+    app.save_session().unwrap();
+    let mut reopened = Application::headless();
+    reopened.doc_session.project_root = Some(root);
+    open(&mut reopened, map);
+    assert!((reopened.lane_gain(&kick) - 1.55).abs() < 1e-4, "expected 1.55, got {}", reopened.lane_gain(&kick));
+    assert!((reopened.lane_gain(&snare) - 0.42).abs() < 1e-4, "expected 0.42, got {}", reopened.lane_gain(&snare));
+}
+
+#[test]
 fn protect_hitnormals_is_saved_like_the_other_preferences() {
     let fixture = Scratch::new("protect-normals-preference");
     let data = fixture.path("data");

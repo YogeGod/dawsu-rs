@@ -554,6 +554,29 @@ impl Native {
                             self.app.set_error(Some(error));
                         }
                     }
+                    timeline::Action::DropDrumRowSample { drum_row_index, drag } => {
+                        if let Some(map) = self.app.document().map(|d| d.path.clone()) {
+                            match browser::drag_source(&self.app, &drag) {
+                                Ok(source) => {
+                                    let path = source.path;
+                                    match self.app.add_lane_from_file(&map, &path) {
+                                        Ok(identity) => {
+                                            let key = dawsu_application::presentation::scene_lane_key(&identity);
+                                            if let Err(error) = self.drums.apply_action_and_sync(
+                                                &mut self.app,
+                                                &map,
+                                                dawsu_application::drum_view::DrumMapAction::AssignRow { row_index: drum_row_index, lane_key: Some(key) },
+                                            ) {
+                                                self.app.set_error(Some(error));
+                                            }
+                                        }
+                                        Err(error) => self.app.set_error(Some(error)),
+                                    }
+                                }
+                                Err(error) => self.app.set_error(Some(error)),
+                            }
+                        }
+                    }
                     timeline::Action::DropNewLaneSample { drag } => {
                         // Same checks and "Start at hit" cut as a drop on a lane.
                         if let Some(map) = self.app.document().map(|d| d.path.clone())

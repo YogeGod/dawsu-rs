@@ -296,7 +296,7 @@ mod tests {
         let plan = WritePlan {
             label: "Test".into(),
             files: Vec::new(),
-            mixes: vec![mixes::StagedMix::pending(&dir, "new_mix.wav", vec![1, 2, 3])],
+            mixes: vec![mixes::StagedMix::pending_with_overwrite(&dir, "new_mix.wav", vec![1, 2, 3], false)],
             pending: Vec::new(),
             ledger: None,
             combinations: Vec::new(),

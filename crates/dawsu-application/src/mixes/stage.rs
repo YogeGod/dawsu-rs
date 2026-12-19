@@ -332,7 +332,7 @@ impl MixFiles {
             if self.staged.iter().any(|existing| existing.path == path && existing.wav == bytes) {
                 continue;
             }
-            self.staged.push(StagedMix { path, wav: bytes, reuse, index: Some(index), notes, default_copy: None });
+            self.staged.push(StagedMix { path, wav: bytes, reuse, overwrite: false, index: Some(index), notes, default_copy: None });
             kept.push(i);
         }
         kept
@@ -562,7 +562,7 @@ impl MixFiles {
                         let (index, reuse) = indexes.allocate(root, &mixed.bytes, format)?;
                         let identity = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(index) };
                         let path = root.join(format!("normal-hitnormal{index}.{}", mixed.extension));
-                        (identity, StagedMix { path, wav: mixed.bytes, reuse, index: Some(index), notes: mixed.notes, default_copy: None })
+                        (identity, StagedMix { path, wav: mixed.bytes, reuse, overwrite: false, index: Some(index), notes: mixed.notes, default_copy: None })
                     } else {
                         let (name, staged) = StagedMix::new_generated_ext(root, mixed.bytes, mixed.notes, mixed.extension, existing.iter(), &mut names)?;
                         (SampleIdentity::File(name), staged)

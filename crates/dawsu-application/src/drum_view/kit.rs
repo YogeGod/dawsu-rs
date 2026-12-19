@@ -18,7 +18,7 @@ impl DrumView {
         let lanes = visible_lanes(app);
         let mut preset = read_and_bind_builtin(DEFAULT_OSU_KIT_NAME, &lanes)?;
         defaults::take_sound_defaults(&mut preset, app);
-        self.mapsets.insert(folder, Kit { preset, enabled: false, auto_detected: false });
+        self.per_diff.insert(expected_map.to_path_buf(), Kit { preset, enabled: false, auto_detected: false });
         self.bump_revision();
         Ok(())
     }
@@ -135,9 +135,8 @@ impl DrumView {
     }
 
     pub(crate) fn load_imported(&mut self, app: &Application, expected_map: &Path, preset: DrumMap) -> Result<(), String> {
-        let folder = current_mapset(app, expected_map)?.to_path_buf();
-        self.per_diff.remove(expected_map);
-        self.mapsets.insert(folder, Kit { preset, enabled: true, auto_detected: false });
+        current_mapset(app, expected_map)?;
+        self.per_diff.insert(expected_map.to_path_buf(), Kit { preset, enabled: true, auto_detected: false });
         self.bump_revision();
         Ok(())
     }
@@ -169,12 +168,8 @@ impl DrumView {
         let should_create_virtual = matches!(path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(), Some("nka" | "drm"))
             && app.document().is_some_and(|d| d.starter_mode == Some(HsStarterMode::Vst3Kit) || visible_lanes(app).is_empty());
         self.load_imported(app, expected_map, preset)?;
-        if should_create_virtual {
-            let folder = current_mapset(app, expected_map)?.to_path_buf();
-            if let Some(mut kit) = self.mapsets.remove(&folder) {
-                app.ensure_vst_kit_lanes(&mut kit.preset, true);
-                self.per_diff.insert(expected_map.to_path_buf(), kit);
-            }
+        if should_create_virtual && let Some(kit) = self.per_diff.get_mut(expected_map) {
+            app.ensure_vst_kit_lanes(&mut kit.preset, true);
         }
         self.persist_per_diff(app);
         self.sync_app(app);
@@ -182,22 +177,20 @@ impl DrumView {
     }
 
     pub fn load_builtin(&mut self, app: &mut Application, expected_map: &Path, name: &str) -> Result<(), String> {
-        let folder = current_mapset(app, expected_map)?.to_path_buf();
+        current_mapset(app, expected_map)?;
         let mut preset = read_and_bind_builtin(name, &visible_lanes(app))?;
         defaults::take_sound_defaults(&mut preset, app);
-        self.per_diff.remove(expected_map);
-        self.mapsets.insert(folder, Kit { preset, enabled: true, auto_detected: false });
+        self.per_diff.insert(expected_map.to_path_buf(), Kit { preset, enabled: true, auto_detected: false });
         self.bump_revision();
         Ok(())
     }
 
     pub fn auto_detect_now(&mut self, app: &Application, expected_map: &Path) -> Result<(), String> {
-        let folder = current_mapset(app, expected_map)?.to_path_buf();
+        current_mapset(app, expected_map)?;
         let lanes = visible_lanes(app);
         let hit_counts = app.document().map(hit_counts_for).unwrap_or_default();
         let preset = crate::drum_classify::auto_detect_drum_map_with_counts(&lanes, |id| app.lane_clip(id), &hit_counts);
-        self.per_diff.remove(expected_map);
-        self.mapsets.insert(folder, Kit { preset, enabled: true, auto_detected: true });
+        self.per_diff.insert(expected_map.to_path_buf(), Kit { preset, enabled: true, auto_detected: true });
         self.bump_revision();
         Ok(())
     }
@@ -207,7 +200,7 @@ impl DrumView {
         self.auto_detect = on;
         if on {
             self.auto_detect_now(app, expected_map)?;
-        } else if self.mapsets.get(&folder).is_some_and(|kit| kit.auto_detected) {
+        } else if self.per_diff.get(expected_map).or_else(|| self.mapsets.get(&folder)).is_some_and(|kit| kit.auto_detected) {
             self.load_builtin(app, expected_map, BUILTIN_DRUM_MAPS[0].0)?;
         } else {
             self.bump_revision();
@@ -234,7 +227,7 @@ impl DrumView {
                 let lanes = visible_lanes(app);
                 let mut preset = read_and_bind_builtin(BUILTIN_DRUM_MAPS[0].0, &lanes)?;
                 defaults::with_sound_defaults(&mut preset, app);
-                self.mapsets.insert(folder, Kit { preset, enabled: true, auto_detected: false });
+                self.per_diff.insert(expected_map.to_path_buf(), Kit { preset, enabled: true, auto_detected: false });
                 self.bump_revision();
             }
         }

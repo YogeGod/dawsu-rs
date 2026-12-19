@@ -187,8 +187,8 @@ mod tests {
         assert_eq!(drums.apply_sound_defaults_to_other_difficulties(&app, false), Ok(0), "Replace off keeps the chosen Kick");
         assert_eq!(saved_lanes(&app, &insane)[0].as_deref(), Some("Skin|soft-hitwhistle"));
 
-        // Insane's drum map and the mapset-wide kit the other difficulties share.
-        assert_eq!(drums.apply_sound_defaults_to_other_difficulties(&app, true), Ok(2));
+        // Only Insane's per-diff drum map is updated (Hard is open and untouched, no shared mapset bleed).
+        assert_eq!(drums.apply_sound_defaults_to_other_difficulties(&app, true), Ok(1));
         assert_eq!(saved_lanes(&app, &insane)[0].as_deref(), Some("Skin|normal-hitnormal"), "the session file is rewritten");
         let backups = app.doc_session.project_root.as_deref().unwrap().join("backups");
         assert!(std::fs::read_dir(&backups).is_ok_and(|mut d| d.next().is_some()), "a backup first");

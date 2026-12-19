@@ -23,7 +23,8 @@ pub(crate) fn occupied_indexes(root: &Path, pending: &Pending) -> Result<BTreeSe
 
 pub(crate) struct PublishedMixes<'a> {
     staged: Vec<&'a StagedMix>,
-    created: Vec<usize>,
+    /// `(index_in_staged, previous_bytes_if_overwritten)` for rollback.
+    created: Vec<(usize, Option<Vec<u8>>)>,
     /// The ledger, the entries this publish added, and the earlier entries those replaced:
     /// a rollback drops its own and puts the earlier ones back.
     ledger: Option<(crate::pending::Ledger, Vec<String>, Vec<crate::pending::PendingSample>)>,
@@ -59,7 +60,7 @@ pub(crate) fn publish<'a>(
             return Err(format!("Sample index {index} is now used in this mapset. Review again before applying."));
         }
     }
-    let mut direct = staged.iter().filter(|mix| !mix.reuse && mix.index.is_none()).peekable();
+    let mut direct = staged.iter().filter(|mix| !mix.reuse && !mix.overwrite && mix.index.is_none()).peekable();
     if let Some(first) = direct.peek() {
         let root = first.path.parent().ok_or("Missing mapset folder")?;
         let reserved = reserved_mix_names(root, &[], &Pending::default())?;
@@ -88,11 +89,20 @@ pub(crate) fn publish<'a>(
             if !fs::read(&mix.path).is_ok_and(|bytes| bytes == mix.wav) {
                 return Err(publication.failed(format!("{} changed since sample review", mix.path.display())));
             }
+        } else if mix.overwrite && mix.path.exists() {
+            let previous = match fs::read(&mix.path) {
+                Ok(bytes) => bytes,
+                Err(error) => return Err(publication.failed(error.to_string())),
+            };
+            if let Err(error) = safe_write::write_new(&mix.path, &mix.wav) {
+                return Err(publication.failed(error.to_string()));
+            }
+            publication.created.push((index, Some(previous)));
         } else {
             if let Err(error) = safe_write::create(&mix.path, &mix.wav) {
                 return Err(publication.failed(error.to_string()));
             }
-            publication.created.push(index);
+            publication.created.push((index, None));
         }
     }
     Ok(publication)
@@ -114,10 +124,13 @@ impl PublishedMixes<'_> {
         // Files that stay because they couldn't be removed (a lock), unless confirmed changed:
         // their ledger entries stay, so a later cleanup tries again.
         let mut still_ours = Vec::new();
-        for index in self.created.drain(..).rev() {
+        for (index, previous) in self.created.drain(..).rev() {
             let mix = &self.staged[index];
             let result = match fs::read(&mix.path) {
-                Ok(bytes) if bytes == mix.wav => fs::remove_file(&mix.path),
+                Ok(bytes) if bytes == mix.wav => match previous {
+                    Some(prev) => safe_write::write_new(&mix.path, &prev).map_err(std::io::Error::other),
+                    None => fs::remove_file(&mix.path),
+                },
                 Err(error) => Err(error),
                 Ok(_) => {
                     kept.push(mix.path.display().to_string());

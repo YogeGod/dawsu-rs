@@ -30,13 +30,17 @@ pub struct SampleEditorUiState {
     pub(crate) dragging_eq_band: Option<usize>,
     pub(crate) undo_drag_snapshot: Option<SampleEditRecipe>,
     pub has_focus_or_hover: bool,
+    /// Armed only after clicking Play inside the Sample Editor; disarmed on any click outside it.
+    pub space_armed: bool,
 }
 
-/// Intercepts `Space`, `Ctrl+Z`, `Ctrl+Shift+Z`/`Ctrl+Y`, and `Escape` BEFORE main timeline chords
-/// whenever the Sample Editor window owns focus or is hovered. Returns `true` if editor chords should be suppressed.
+/// Intercepts `Space` (only once Play has been pressed in Sample Editor), `Ctrl+Z`,
+/// `Ctrl+Shift+Z`/`Ctrl+Y`, and `Escape` BEFORE main timeline chords whenever the Sample Editor
+/// window owns focus. Returns `true` if editor chords should be suppressed for this frame.
 pub fn handle_keyboard(ctx: &egui::Context, app: &mut Application, state: &mut SampleEditorUiState) -> bool {
     if !app.sample_editor_is_open() {
         state.has_focus_or_hover = false;
+        state.space_armed = false;
         return false;
     }
     if !state.has_focus_or_hover {
@@ -44,16 +48,20 @@ pub fn handle_keyboard(ctx: &egui::Context, app: &mut Application, state: &mut S
     }
 
     let wants_text = ctx.egui_wants_keyboard_input();
+    let plain_space_pressed = !wants_text && ctx.input(|i| i.key_pressed(egui::Key::Space) && i.modifiers == egui::Modifiers::NONE);
     if !wants_text {
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
+        if state.space_armed && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
             app.sample_editor_toggle_play();
+            return true;
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Z))
             || ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Y))
         {
             app.sample_editor_redo();
+            return true;
         } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)) {
             app.sample_editor_undo();
+            return true;
         }
     }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
@@ -62,15 +70,19 @@ pub fn handle_keyboard(ctx: &egui::Context, app: &mut Application, state: &mut S
         } else {
             app.close_sample_editor();
             state.has_focus_or_hover = false;
+            state.space_armed = false;
         }
+        return true;
     }
-    true
+    // When Space wasn't armed via Sample Editor's Play button, let Space pass through to main playback.
+    !(plain_space_pressed && !state.space_armed)
 }
 
 /// Renders the floating non-modal Sample Editor window when open.
 pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SampleEditorUiState) {
     let Some(snap) = app.sample_editor_snapshot() else {
         state.has_focus_or_hover = false;
+        state.space_armed = false;
         return;
     };
 
@@ -88,7 +100,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SampleEditor
         .collapsible(false)
         .open(&mut open)
         .show(ctx, |ui| {
-            show_toolbar(ui, app, &snap);
+            show_toolbar(ui, app, &snap, state);
             // Toolbar Undo, Redo or Reset changed the recipe: the controls below show it in this
             // frame, and the next frame repaints the toolbar from the new state too.
             let fresh = (app.sample_editor_revision() != snap.revision).then(|| app.sample_editor_snapshot()).flatten();
@@ -143,21 +155,32 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SampleEditor
             show_bounce_bar(ui, app, snap);
         });
 
-    let hovered = resp.as_ref().is_some_and(|r| r.response.hovered() || r.response.contains_pointer());
-    let focused_top = ctx.top_layer_id() == resp.as_ref().map(|r| r.response.layer_id);
-    state.has_focus_or_hover = open && (hovered || focused_top);
+    if let Some(inner) = resp.as_ref() {
+        let rect = inner.response.rect;
+        let click_pos = ctx.input(|i| {
+            (i.pointer.primary_pressed() || i.pointer.secondary_pressed()).then(|| i.pointer.interact_pos().or_else(|| i.pointer.hover_pos())).flatten()
+        });
+        if let Some(pos) = click_pos {
+            if rect.contains(pos) {
+                state.has_focus_or_hover = true;
+            } else {
+                state.has_focus_or_hover = false;
+                state.space_armed = false;
+            }
+        }
+    }
+    if !open {
+        state.has_focus_or_hover = false;
+        state.space_armed = false;
+        app.close_sample_editor();
+    }
 
     if snap.is_playing || snap.rendering || snap.vst3_loading || snap.bouncing {
         ctx.request_repaint_after(std::time::Duration::from_millis(16));
     }
-
-    if !open {
-        state.has_focus_or_hover = false;
-        app.close_sample_editor();
-    }
 }
 
-fn show_toolbar(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapshot) {
+fn show_toolbar(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapshot, state: &mut SampleEditorUiState) {
     let p = crate::theme::palette();
     ui.horizontal(|ui| {
         ui.label(RichText::new(&snap.target_label).strong().color(p.text));
@@ -165,6 +188,8 @@ fn show_toolbar(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSna
 
         let play_label = if snap.is_playing { "Stop" } else { "Play" };
         if ui.button(play_label).on_hover_text("Play or stop sample preview (Space)").clicked() {
+            state.has_focus_or_hover = true;
+            state.space_armed = true;
             app.sample_editor_toggle_play();
         }
         let mut looping = snap.looping;

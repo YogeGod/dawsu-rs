@@ -212,6 +212,30 @@ fn select_click_selects_and_ctrl_toggles_and_shift_adds() {
 }
 
 #[test]
+fn ctrl_marquee_deselects_selected_items_while_shift_marquee_adds() {
+    let mut f = Fake::new(&[(500.0, 0), (1000.0, 0), (1500.0, 1), (2000.0, 1)]);
+    let mut tb = tool(ToolKind::Select, &mut f);
+
+    // Select all 4 hits via plain marquee.
+    tb.down(&mut f, p(0.0, 0));
+    tb.moved(&mut f, p(2500.0, 1));
+    tb.up(&mut f, p(2500.0, 1));
+    assert_eq!(f.selection.items(), &HashSet::from([0, 1, 2, 3]));
+
+    // Ctrl+drag marquee over hits 0 and 1 deselects them, keeping 2 and 3 selected.
+    tb.down(&mut f, with(p(200.0, 0), |e| e.mods = Mods::CTRL));
+    tb.moved(&mut f, with(p(1200.0, 0), |e| e.mods = Mods::CTRL));
+    tb.up(&mut f, with(p(1200.0, 0), |e| e.mods = Mods::CTRL));
+    assert_eq!(f.selection.items(), &HashSet::from([2, 3]));
+
+    // Shift+drag marquee over hits 0 and 2 adds 0 without deselecting 2.
+    tb.down(&mut f, with(p(200.0, 0), |e| e.mods = Mods::SHIFT));
+    tb.moved(&mut f, with(p(1600.0, 1), |e| e.mods = Mods::SHIFT));
+    tb.up(&mut f, with(p(1600.0, 1), |e| e.mods = Mods::SHIFT));
+    assert_eq!(f.selection.items(), &HashSet::from([0, 1, 2, 3]));
+}
+
+#[test]
 fn select_drag_on_empty_space_selects_the_marquee_contents() {
     let mut f = Fake::new(&[(500.0, 0), (1000.0, 1), (2000.0, 1)]);
     let mut tb = tool(ToolKind::Select, &mut f);

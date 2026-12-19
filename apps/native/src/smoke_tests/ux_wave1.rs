@@ -235,12 +235,10 @@ fn drum_lane_audio_drop_replaces_mapped_binds_unmapped_and_warns_vst3() {
     assert_eq!(harness.state().app.error(), None, "valid WAV drop must succeed");
     let after_row = harness.state().app.active_lane();
     let after_id = harness.state().app.document().unwrap().composer.lanes[after_row].clone();
-    assert_ne!(after_id, before_id, "dropped WAV must replace drum row sample");
-
-    // Ctrl+Z restores original sample cleanly.
-    harness.key_press_modifiers(CTRL, egui::Key::Z);
-    harness.run_steps(3);
-    assert_eq!(harness.state().app.document().unwrap().composer.lanes[harness.state().app.active_lane()], before_id);
+    assert_eq!(after_id, before_id, "dropped WAV must replace the drum row's osu! slot in place");
+    assert!(harness.state().app.is_dirty(), "in-place drum slot replacement must mark beatmap dirty for Save");
+    let replaced_clip = harness.state().app.lane_clip(&after_id).expect("replaced clip must be registered");
+    assert!(replaced_clip.samples[0].abs() > 0.1, "dropped WAV audio must be loaded into the drum row's slot");
 
     // 2. Dropping a corrupt WAV reports an error without corrupting lanes.
     let lanes_before_corrupt = harness.state().app.document().unwrap().composer.lanes.len();

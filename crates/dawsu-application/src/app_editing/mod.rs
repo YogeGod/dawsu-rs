@@ -151,6 +151,34 @@ impl Application {
         if single && raw_ext != "flac" && file_path(&primary_lane).as_ref() == Some(&source) {
             return Ok(());
         }
+        let in_drums_mode = self.editor_view.drum_row_groups.is_some();
+        let logical_owned = logical.clone();
+        if in_drums_mode && matches!(logical_owned, SampleIdentity::Standard { .. }) {
+            let SampleIdentity::Standard { set, sound, index } = logical_owned else { unreachable!() };
+            let target_index = if index.get() == 0 { dawsu_foundation::CustomIndex::new(1) } else { index };
+            let target_lane = SampleIdentity::Standard { set, sound, index: target_index };
+            let target_file = format!("{}.{raw_ext}", crate::lane_name(&target_lane));
+            if single
+                && raw_ext != "flac"
+                && primary_lane == target_lane
+                && file_path(&target_lane).as_ref() == Some(&source)
+                && d.pending.get(&target_file).is_none()
+            {
+                return Ok(());
+            }
+            let (ext, bytes, clip) = crate::lane_edit::stage_sample_source(&source)?;
+            let replacement = self.stage_backing_in_slot(&target_lane, crate::lane_edit::StagedSample { ext, bytes, clip })?;
+            if member_lanes != [replacement.clone()] {
+                self.swap_member_lanes(&member_lanes, &replacement);
+            }
+            let composer = &self.doc_session.document.as_ref().expect("open document").composer;
+            self.editor_view.active_lane =
+                composer.lanes.iter().position(|lane| lane == &replacement).expect("the backing lane is registered before replacing hits");
+            self.shell.status = format!("Assigned {}", source.file_name().unwrap_or_default().to_string_lossy());
+            self.sync_audio();
+            self.bump_view_revision();
+            return Ok(());
+        }
         let existing = (raw_ext != "flac" && source.starts_with(root))
             .then(|| {
                 hits.lanes().iter().find(|candidate| {

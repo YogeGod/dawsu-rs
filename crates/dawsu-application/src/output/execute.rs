@@ -17,16 +17,18 @@ impl WritePlan {
         let mix_names: Vec<String> = self.mixes.iter().filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
         let mut used = std::collections::BTreeMap::new();
         for target in &self.files {
-            for (name, bytes) in crate::pending::used(&target.file, root, &source.pending, &mix_names)? {
-                used.entry(name.to_ascii_lowercase()).or_insert((name, bytes));
+            for (name, bytes, overwrite) in crate::pending::used(&target.file, root, &source.pending, &mix_names)? {
+                used.entry(name.to_ascii_lowercase()).or_insert((name, bytes, overwrite));
             }
         }
         self.ledger = source.pending.ledger();
         self.pending_snapshot = Some(source.pending.clone());
-        self.pending = used.into_values().map(|(name, bytes)| mixes::StagedMix::pending(root, &name, bytes)).collect();
+        self.pending = used.into_values().map(|(name, bytes, overwrite)| mixes::StagedMix::pending_with_overwrite(root, &name, bytes, overwrite)).collect();
         let pending_names = self.pending_names();
+        let non_overwrite_pending_names: Vec<String> =
+            self.pending.iter().filter(|mix| !mix.overwrite).filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
         let skip: Vec<&Path> = self.files.iter().map(|f| f.path.as_path()).collect();
-        crate::pending::check_indexes_free_except(root, &skip, &pending_names)?;
+        crate::pending::check_indexes_free_except(root, &skip, &non_overwrite_pending_names)?;
         let writes = [mix_names.clone(), pending_names].concat();
         let mut editor = crate::pending::listing(root, &source.pending)?;
         editor.extend(mix_names);

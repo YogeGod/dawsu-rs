@@ -334,7 +334,7 @@ fn table_and_preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&Sc
         preview(&mut bottom, app, scene, state, if wide && h > 540. { 72. } else { 33. });
         show_delete_confirm_bar(&mut bottom, app, state);
         let budget = (bottom.available_height() - 10.).max(80.);
-        if let Some(ev) = list(ui, app, state, place, budget, wide) {
+        if let Some(ev) = list(ui, app, scene, state, place, budget, wide) {
             actions::handle_table_event(app, scene, state, place.root.as_deref(), &place.root_key, ev);
         }
         ui.advance_cursor_after_rect(bottom.min_rect());
@@ -346,8 +346,39 @@ fn table_and_preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&Sc
     }
 }
 
+/// Maps each Mapset Folder sample's `rel_path` to its assigned Drum lane name while in Drums mode.
+fn drum_display_names(
+    scene: Option<&SceneSnapshot>,
+    state: &Browser,
+    lane_rows: &std::collections::HashMap<String, usize>,
+) -> std::collections::HashMap<String, String> {
+    let mut names = std::collections::HashMap::new();
+    if !matches!(state.location, MediaLocation::Mapset) || !state.editor_mode.is_drums() {
+        return names;
+    }
+    let Some(drum_rows) = scene.and_then(|s| s.drum_rows.as_ref()) else {
+        return names;
+    };
+    for (sample, &lane_row) in lane_rows {
+        if let Some(name) =
+            drum_rows.iter().find(|r| r.row == Some(lane_row) || r.rows.contains(&lane_row)).and_then(|r| r.name.as_deref()).filter(|n| !n.trim().is_empty())
+        {
+            names.insert(sample.clone(), name.to_owned());
+        }
+    }
+    names
+}
+
 /// The list (or its empty state) for either view. Returns the table's event.
-pub(crate) fn list(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser, place: &state::Place, budget: f32, wide: bool) -> Option<TableEvent> {
+pub(crate) fn list(
+    ui: &mut egui::Ui,
+    app: &mut Application,
+    scene: Option<&SceneSnapshot>,
+    state: &mut Browser,
+    place: &state::Place,
+    budget: f32,
+    wide: bool,
+) -> Option<TableEvent> {
     let p = crate::theme::palette();
     let Some(root) = place.root.as_deref() else {
         crate::browser_filters::show_empty_location(ui, app, &state.location, budget);
@@ -397,6 +428,7 @@ pub(crate) fn list(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser
     }
     let truncated = source.truncated;
     let budget = if truncated { budget - 18.0 } else { budget };
+    let display_names = drum_display_names(scene, state, &source.lane_rows);
     let view = if wide { &mut state.wide } else { &mut state.docked };
     let focused = if wide { &mut state.window_row_focused } else { &mut state.row_focused };
     let event = crate::browser_table::show(
@@ -417,7 +449,13 @@ pub(crate) fn list(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser
             viewport_h: &mut view.viewport_h,
             row_focused: focused,
             wide,
-            data: RowData { facets: &source.facets, tags: &cache.tags, roles: &cache.result.roles, thumbs: Some((&thumbs, root)) },
+            data: RowData {
+                facets: &source.facets,
+                tags: &cache.tags,
+                roles: &cache.result.roles,
+                thumbs: Some((&thumbs, root)),
+                display_names: &display_names,
+            },
         },
     );
     if thumbs.busy() {
@@ -467,7 +505,21 @@ pub(crate) fn preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&S
     let selected_count = state.visible_picks;
     let key = state.selected_key.as_deref();
     let file = key.and_then(|k| k.rsplit('/').next());
-    let short = selected.as_ref().and_then(|d| d.short.clone()).unwrap_or_else(|| file.unwrap_or("No sample").to_owned());
+    let selected_drum_label = key.and_then(|k| {
+        if !matches!(state.location, MediaLocation::Mapset) || !state.editor_mode.is_drums() {
+            return None;
+        }
+        let lane_row = state.source.as_ref()?.lane_rows.get(k).copied()?;
+        scene?
+            .drum_rows
+            .as_ref()?
+            .iter()
+            .find(|r| r.row == Some(lane_row) || r.rows.contains(&lane_row))
+            .and_then(|r| r.name.as_deref())
+            .filter(|n| !n.trim().is_empty())
+            .map(str::to_owned)
+    });
+    let short = selected_drum_label.or_else(|| selected.as_ref().and_then(|d| d.short.clone())).unwrap_or_else(|| file.unwrap_or("No sample").to_owned());
     let blocked = edit_block(app).or_else(|| {
         if state.editor_mode.is_keysounds() {
             Some("Switch to Hitsounds or Drums to assign.")

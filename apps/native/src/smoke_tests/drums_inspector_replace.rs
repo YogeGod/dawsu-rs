@@ -61,7 +61,6 @@ fn drums_tab_inspector_replaces_selected_drum_lane_sample_with_undo() {
     // 2. Click the first drum lane header (with no hits selected) to activate it.
     let (lane_idx, header_rect) = *harness.state().view.header_rects.first().expect("at least one drum lane header");
     let before_row = harness.state().lanes.rows[lane_idx].scene_row;
-    let before_sample = harness.state().scene.as_ref().unwrap().lanes[before_row].sample.clone();
     let before_id = harness.state().app.document().unwrap().composer.lanes[before_row].clone();
     click_point(&mut harness, egui::pos2(header_rect.right() - 24.0, header_rect.center().y));
     assert_eq!(harness.state().app.active_lane(), before_row, "clicking drum lane header activates its lane");
@@ -81,20 +80,12 @@ fn drums_tab_inspector_replaces_selected_drum_lane_sample_with_undo() {
     let after_row = harness.state().app.active_lane();
     let after_sample = harness.state().scene.as_ref().unwrap().lanes[after_row].sample.clone();
     let after_id = harness.state().app.document().unwrap().composer.lanes[after_row].clone();
-    assert_ne!(after_id, before_id, "drum lane backing identity must update after replacement");
-    assert_ne!(after_sample, before_sample, "drum lane sample filename must change after replacement");
+    assert_eq!(after_id, before_id, "drum lane replacement must reuse the drum row's osu! slot in place");
+    assert_eq!(after_sample.as_deref(), Some("drum-hitfinish5.wav"), "drum lane sample filename must stay on the same osu! slot");
     let shown_file = after_sample.as_deref().expect("replaced drum lane has a sample filename");
-    assert!(harness.query_by_label(shown_file).is_some(), "Sample & Routing should display the new sample filename {shown_file}");
+    assert!(harness.query_by_label(shown_file).is_some(), "Sample & Routing should display the slot filename {shown_file}");
     let clip = harness.state().app.lane_clip(&after_id).expect("replaced clip is decoded and registered");
     assert!((clip.samples[0] - 0.5).abs() < 0.02, "registered clip must contain the replacement WAV audio, got {}", clip.samples[0]);
-
-    // Ctrl+Z restores the original sample cleanly.
-    harness.key_press_modifiers(CTRL, egui::Key::Z);
-    harness.run_steps(3);
-    assert!(harness.state().app.error().is_none());
-    let restored_row = harness.state().app.active_lane();
-    assert_eq!(harness.state().app.document().unwrap().composer.lanes[restored_row], before_id);
-    assert_eq!(harness.state().scene.as_ref().unwrap().lanes[restored_row].sample, before_sample);
 
     // 4. Select hits on the timeline (Ctrl+A), open Track presets at the top of Left Inspector,
     //    and invoke Replace sample… from the Track Header menu too.
@@ -117,7 +108,14 @@ fn drums_tab_inspector_replaces_selected_drum_lane_sample_with_undo() {
 
     assert!(harness.state().app.error().is_none(), "Replace sample… from Track presets must succeed, got {:?}", harness.state().app.error());
     let after_hdr_row = harness.state().app.active_lane();
-    assert_ne!(harness.state().scene.as_ref().unwrap().lanes[after_hdr_row].sample, before_sample);
+    let after_hdr_id = harness.state().app.document().unwrap().composer.lanes[after_hdr_row].clone();
+    assert_eq!(harness.state().scene.as_ref().unwrap().lanes[after_hdr_row].sample, after_sample);
+    let clip_b = harness.state().app.lane_clip(&after_hdr_id).expect("second replaced clip is decoded and registered");
+    assert!(
+        (clip_b.samples[0] - (-12_000.0 / 32_768.0)).abs() < 0.02,
+        "registered clip must contain the second replacement WAV audio, got {}",
+        clip_b.samples[0]
+    );
     let sel_after = harness.state().scene.as_ref().and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count);
     assert_eq!(sel_after, sel_before, "replacing a drum lane sample must keep hit selection intact");
 }

@@ -41,7 +41,7 @@ pub struct DragContext<'a> {
     pub root: Option<&'a Path>,
 }
 
-/// What a row shows besides its file: facets, favorites and thumbnails.
+/// What a row shows besides its file: facets, favorites, thumbnails, and optional drum-lane display names.
 #[derive(Clone, Copy)]
 pub struct RowData<'a> {
     pub facets: &'a FacetIndex,
@@ -49,6 +49,8 @@ pub struct RowData<'a> {
     /// Each row's role, as the query filtered it (by entry index).
     pub roles: &'a HashMap<usize, Role>,
     pub thumbs: Option<(&'a ThumbCache, &'a Path)>,
+    /// Optional per-entry display name overrides (e.g. Drum lane name in Mapset Folder while in Drums mode).
+    pub display_names: &'a HashMap<String, String>,
 }
 
 pub enum TableEvent {
@@ -540,14 +542,17 @@ fn sample_table_row(
     // Name, and the pack (with the slot in the docked tab) under it.
     let pack = facets.and_then(|f| data.facets.packs.get(f.pack));
     let slot = facets.and_then(|f| f.slot).map(|s| s.label());
+    let drum_label = data.display_names.get(&entry.rel_path).map(String::as_str);
     let name_color = if selected { p.text } else { p.secondary };
     if l.wide {
-        text_at(ui, entry.file_name.clone(), crate::theme::medium(12.), name_color, x, rect.center().y - 7., l.name_w, false);
-        text_at(ui, pack.map_or_else(String::new, |p| p.name.clone()), FontId::proportional(10.5), p.muted, x, rect.center().y + 7., l.name_w, false);
+        text_at(ui, drum_label.unwrap_or(&entry.file_name).to_owned(), crate::theme::medium(12.), name_color, x, rect.center().y - 7., l.name_w, false);
+        let sub = if drum_label.is_some() { entry.file_name.clone() } else { pack.map_or_else(String::new, |p| p.name.clone()) };
+        text_at(ui, sub, FontId::proportional(10.5), p.muted, x, rect.center().y + 7., l.name_w, false);
     } else {
         let font = if primary { crate::theme::semibold(12.) } else { FontId::proportional(12.) };
         let short = facets.and_then(|f| f.slot).filter(|_| l.wave_w < 42.).map(|s| slot_name(&s.label(), s.index));
-        let name = crate::browser_preview::fit(ui, short.as_deref().unwrap_or(&entry.file_name), &font, l.name_w);
+        let label = drum_label.or(short.as_deref()).unwrap_or(&entry.file_name);
+        let name = crate::browser_preview::fit(ui, label, &font, l.name_w);
         text_at(ui, name, font, name_color, x, rect.center().y, l.name_w, false);
     }
     x += l.name_w + 4.0;
@@ -588,8 +593,11 @@ fn sample_table_row(
         text_at(ui, format_date(entry.mtime_ms), FontId::monospace(10.5), p.muted, x, rect.center().y, DATE_COL_W, true);
     }
 
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &entry.file_name));
-    let mut tip = format!("{}\n{}", entry.rel_path, role.label());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, drum_label.unwrap_or(&entry.file_name)));
+    let mut tip = match drum_label {
+        Some(label) => format!("{label} ({})\n{}", entry.rel_path, role.label()),
+        None => format!("{}\n{}", entry.rel_path, role.label()),
+    };
     if let Some(late) = &late {
         tip.push_str(&format!("\nStarts {late} late: the hit sounds after the beat. \"Start at hit\" cuts the silence when it goes into the map."));
     }

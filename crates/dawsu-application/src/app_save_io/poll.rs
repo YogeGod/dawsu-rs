@@ -298,6 +298,18 @@ impl Application {
                     }
                     self.doc_session.project = loaded.project;
                     let settings = self.doc_session.project.as_ref().map(|project| project.settings.clone()).unwrap_or_default();
+                    if preserve.is_none() {
+                        for (key, gain) in &settings.lane_gains {
+                            if gain.is_finite()
+                                && let Some(lane) = crate::project::lane_identity(key)
+                            {
+                                let clamped = gain.clamp(0.0, 2.0);
+                                if (clamped - 1.0).abs() >= 1e-4 {
+                                    self.playback.lane_gains.insert(lane, clamped);
+                                }
+                            }
+                        }
+                    }
                     let duration = self.duration_ms();
                     self.editor_view.locator_left = settings.locator_left.clamp(0.0, duration);
                     self.editor_view.locator_right = settings.locator_right.unwrap_or(duration).clamp(0.0, duration);

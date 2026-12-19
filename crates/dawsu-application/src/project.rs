@@ -138,6 +138,9 @@ pub(crate) struct SessionSettings {
     /// The Song row's vertical waveform zoom (0.25x to 8x). Older builds ignore the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wave_gain: Option<f32>,
+    /// Per-lane Mixer fader gains (`project::lane_key` -> linear gain in `0.0..=2.0`, omitting unity `1.0`). Older builds ignore the field.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub lane_gains: BTreeMap<String, f32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -194,6 +197,7 @@ impl Default for SessionSettings {
             export_index_schema: BTreeMap::new(),
             hit_colors: None,
             wave_gain: None,
+            lane_gains: BTreeMap::new(),
         }
     }
 }

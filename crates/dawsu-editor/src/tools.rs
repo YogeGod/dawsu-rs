@@ -245,6 +245,14 @@ impl ToolKind {
     }
 }
 
+/// How a marquee box updates the selection on release.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MarqueeMode {
+    Replace,
+    Add,
+    Toggle,
+}
+
 /// The open stroke: what the tool box is doing between Down and Up.
 #[derive(Debug, Clone, PartialEq)]
 enum Stroke<I> {
@@ -260,7 +268,7 @@ enum Stroke<I> {
     },
     Marquee {
         start: PointerInput,
-        additive: bool,
+        mode: MarqueeMode,
         insert_on_click: bool,
     },
     Pan {
@@ -480,12 +488,18 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
                     Some(Stroke::Move { start: e, anchor, applied_ms: 0.0, applied_rows: 0, moved: false, select_only, started_with_shift: e.mods.shift() });
             }
             None => {
-                let additive = e.mods.ctrl() || e.mods.shift();
-                if !additive {
+                let mode = if e.mods.ctrl() {
+                    MarqueeMode::Toggle
+                } else if e.mods.shift() {
+                    MarqueeMode::Add
+                } else {
+                    MarqueeMode::Replace
+                };
+                if mode == MarqueeMode::Replace {
                     target.selection().clear();
                 }
                 // The second press may still become a box selection. Only insert on release.
-                self.stroke = Some(Stroke::Marquee { start: e, additive, insert_on_click: double });
+                self.stroke = Some(Stroke::Marquee { start: e, mode, insert_on_click: double });
             }
         }
     }
@@ -596,7 +610,7 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
                     target.selection().replace([item]);
                 }
             }
-            Stroke::Marquee { start, additive, insert_on_click } => {
+            Stroke::Marquee { start, mode, insert_on_click } => {
                 target.show_preview(ToolPreview::None);
                 if insert_on_click && Self::same_click(target, start, e) {
                     target.begin("Draw");
@@ -606,12 +620,18 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
                 }
                 let (from, to) = ordered(start.time, e.time);
                 let inside = target.in_range(from, to, start.row.min(e.row), start.row.max(e.row));
-                if additive {
-                    for item in inside {
-                        target.selection().add(item);
+                match mode {
+                    MarqueeMode::Replace => target.selection().replace(inside),
+                    MarqueeMode::Add => {
+                        for item in inside {
+                            target.selection().add(item);
+                        }
                     }
-                } else {
-                    target.selection().replace(inside);
+                    MarqueeMode::Toggle => {
+                        for item in inside {
+                            target.selection().toggle(item);
+                        }
+                    }
                 }
             }
             Stroke::Pan { .. } => {}
@@ -646,8 +666,10 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
             return;
         };
         // Only strokes that changed the selection as a side effect put it back.
-        if matches!(stroke, Stroke::Move { .. } | Stroke::Paint(_) | Stroke::Wipe { .. } | Stroke::Erase { .. } | Stroke::Marquee { additive: false, .. })
-            && let Some(saved) = saved
+        if matches!(
+            stroke,
+            Stroke::Move { .. } | Stroke::Paint(_) | Stroke::Wipe { .. } | Stroke::Erase { .. } | Stroke::Marquee { mode: MarqueeMode::Replace, .. }
+        ) && let Some(saved) = saved
         {
             target.selection().restore(saved);
         }

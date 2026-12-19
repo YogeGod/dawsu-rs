@@ -372,7 +372,7 @@ fn the_written_file_check_refuses_a_pending_file_the_save_missed() {
     let out = compile_snapshot(document, document.composer.hitsounds(), false, false, &|| false).unwrap().0;
     let editor = pending::listing(&folder, &document.pending).unwrap();
     let used = pending::used(&out, &folder, &document.pending, &[]).unwrap();
-    assert_eq!(used.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["normal-hitnormal2.wav"]);
+    assert_eq!(used.iter().map(|(name, _, _)| name.as_str()).collect::<Vec<_>>(), ["normal-hitnormal2.wav"]);
     assert!(pending::check_written(&out, &folder, &["normal-hitnormal2.wav".into()], &editor, &document.pending).is_ok());
     let error = pending::check_written(&out, &folder, &[], &editor, &document.pending).unwrap_err();
     assert!(error.contains("normal-hitnormal2.wav"), "{error}");
