@@ -169,10 +169,12 @@ fn rebuild_checklist_modal_filters_pieces_preserves_midi_and_upserts_preset_in_p
     harness.run_steps(2);
     assert!(!harness.get_by_label("Rebuild drum map").accesskit_node().is_disabled());
 
-    // Uncheck Mini FX Left and Stick Click, then click "Rebuild drum map".
+    // Uncheck Mini FX Left and Stick Click, opt in to saving to library, then click "Rebuild drum map".
     harness.get_by_label("Mini FX Left").click();
     harness.run_steps(2);
     harness.get_by_label("Stick Click").click();
+    harness.run_steps(2);
+    harness.get_by_label("Save to Drum Maps presets").click();
     harness.run_steps(2);
     harness.get_by_label("Rebuild drum map").click();
     harness.run_steps(3);
@@ -224,10 +226,12 @@ fn rebuild_checklist_modal_filters_pieces_preserves_midi_and_upserts_preset_in_p
     assert_eq!(custom_presets[0].name, "Matt Garstka Signature Drums");
     let saved_id = custom_presets[0].id.clone();
 
-    // Re-open Rebuild modal -> in-place update hint appears; enabling chokes & rebuilding updates
-    // the SAME custom preset in place without duplicating it.
+    // Re-open Rebuild modal -> opt in to saving to library, verify in-place update hint appears;
+    // enabling chokes & rebuilding updates the SAME custom preset in place without duplicating it.
     harness.get_by_label("Rebuild from instrument").click();
     harness.run_steps(3);
+    harness.get_by_label("Save to Drum Maps presets").click();
+    harness.run_steps(2);
     assert!(
         harness.query_by_label("Updates existing custom preset \"Matt Garstka Signature Drums\" in place.").is_some(),
         "modal must warn that matching custom preset will be updated in place"

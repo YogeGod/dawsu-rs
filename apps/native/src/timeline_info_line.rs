@@ -14,10 +14,11 @@ fn format_clock(ms: f64) -> String {
     format!("{mins:02}:{secs:02}.{frac:03}")
 }
 
-/// Renders the compact Info Line strip when 1+ hits are selected.
+/// Renders the compact Info Line strip at a constant height so selecting/deselecting hits never
+/// shifts the timeline vertically under the pointer.
 pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, drums_mode: bool) {
     let Some(scene) = scene else { return };
-    let Some(sel) = scene.selection.as_ref().filter(|s| s.count > 0) else { return };
+    let sel = scene.selection.as_ref().filter(|s| s.count > 0);
     let p = crate::theme::palette();
     let busy = app.is_busy() || app.is_stroke_open();
 
@@ -35,9 +36,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             // Time / count
-            let time_text = if sel.count == 1 { format_clock(sel.start) } else { format!("{} ({} hits)", format_clock(sel.start), sel.count) };
             ui.label(RichText::new("Time").size(10.5).color(p.muted));
-            ui.label(RichText::new(time_text).size(11.0).monospace().color(p.text));
+            let time_text = match sel {
+                Some(s) if s.count == 1 => format_clock(s.start),
+                Some(s) => format!("{} ({} hits)", format_clock(s.start), s.count),
+                None => "—".to_owned(),
+            };
+            ui.label(RichText::new(time_text).size(11.0).monospace().color(if sel.is_some() { p.text } else { p.muted }));
             ui.separator();
 
             // Lane
@@ -47,10 +52,14 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
 
             // Editable Volume %
             ui.label(RichText::new("Vol").size(10.5).color(p.muted));
-            let mut vol = sel.playback_summary.as_ref().and_then(|s| s.sounds.first()).map_or(100, |s| s.volume).clamp(0, 100);
-            let resp = ui.add_enabled(!busy, egui::DragValue::new(&mut vol).range(0..=100).speed(0.5).suffix("%"));
-            if resp.changed() {
-                app.selection_volume(vol, false);
+            if let Some(sel) = sel {
+                let mut vol = sel.playback_summary.as_ref().and_then(|s| s.sounds.first()).map_or(100, |s| s.volume).clamp(0, 100);
+                let resp = ui.add_enabled(!busy, egui::DragValue::new(&mut vol).range(0..=100).speed(0.5).suffix("%"));
+                if resp.changed() {
+                    app.selection_volume(vol, false);
+                }
+            } else {
+                ui.label(RichText::new("—").size(11.0).color(p.muted));
             }
             ui.separator();
 

@@ -346,9 +346,9 @@ impl Panel {
     /// the edge never puts it off-screen).
     pub(crate) fn mascot_rect(&self, screen: egui::Rect) -> egui::Rect {
         let size = mascot::SIZE;
-        // Anchor bottom-left above the status bar so the mascot never covers the right-side
-        // Sample Browser's `Assign` / `Add or show lane` / `Edit…` buttons.
-        let default = egui::pos2(screen.left() + MARGIN, screen.bottom() - size.y - MARGIN - 28.0);
+        // Sit at bottom-right raised above the Sample Browser footer (`Edit…` / `Add or show lane`)
+        // so it never blocks bottom-right action buttons while staying out of the timeline canvas.
+        let default = screen.right_bottom() - size - vec2(MARGIN, MARGIN + 76.0);
         let at = self.mascot_at.unwrap_or(default);
         let max = (screen.right_bottom() - size).max(screen.min);
         egui::Rect::from_min_size(at.clamp(screen.min, max), size)

@@ -64,7 +64,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, lanes: &Lanes, drums_mod
 
                 // Keycap badge
                 let badge = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + 20.0), vec2(22.0, 20.0));
-                ui.painter().rect(badge, CornerRadius::same(3), p.chrome, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+                ui.painter().rect(badge, CornerRadius::same(crate::theme::RADIUS_SMALL), p.chrome, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
                 ui.painter().text(badge.center(), Align2::CENTER_CENTER, *key_label, FontId::monospace(11.5), if row.is_some() { p.text } else { p.muted });
 
                 // Mapped drum / lane label
