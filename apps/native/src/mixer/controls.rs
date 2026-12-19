@@ -372,6 +372,8 @@ pub(super) fn master(ui: &mut egui::Ui, r: Rect, app: &mut Application, mixer: &
     let w = r.width();
     let (fader, level) = if wide {
         label(ui, area(14., 6., 145., 23.), "Master", "Master output", 14.);
+        ui.interact(area(14., 6., 145., 23.), ui.scope_id().with("master-mon-tip"), egui::Sense::hover())
+            .on_hover_text("Monitoring only — never baked into saved/exported maps");
         let device = app.device_name();
         let dev = area(14., 29., w - 26., 20.);
         let mut job = egui::text::LayoutJob::simple_singleline(device.to_string(), FontId::proportional(12.), SOFT);
@@ -385,12 +387,16 @@ pub(super) fn master(ui: &mut egui::Ui, r: Rect, app: &mut Application, mixer: &
         (area(15., 59., 63., h - 108.), area(89., 83., 82., 22.))
     } else if shallow {
         label(ui, area(6., 2., 56., 21.), "Master", "Master output", 12.4);
+        ui.interact(area(6., 2., 56., 21.), ui.scope_id().with("master-mon-tip-s"), egui::Sense::hover())
+            .on_hover_text("Monitoring only — never baked into saved/exported maps");
         label(ui, area(w - 55., 2., 54., 21.), &peak_text(peak), "Peak", 10.);
         label(ui, area(6., h - 46., 30., 20.), "Level", "Level", 10.);
         stereo(&p, area(6., 23., w - 12., 9.), peaks, true);
         (area(6., 33., w - 12., h - 80.), area(38., h - 46., w - 44., 20.))
     } else {
         label(ui, area(12., 3., w - 18., 21.), "Master", "Master output", 14.);
+        ui.interact(area(12., 3., w - 18., 21.), ui.scope_id().with("master-mon-tip-c"), egui::Sense::hover())
+            .on_hover_text("Monitoring only — never baked into saved/exported maps");
         label(ui, area(5., h - 50., 31., 20.), "Level", "Level", 10.);
         label(ui, area(w - 46., 3., 46., 21.), &peak_text(peak), "Peak", 10.);
         (area(15., 26., 63., h - 79.), area(36., h - 50., w - 40., 20.))

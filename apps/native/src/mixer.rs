@@ -177,6 +177,10 @@ pub struct Mixer {
     pub(crate) compact: bool,
     pub(crate) compact_expanded: bool,
     pub(crate) keysounds: bool,
+    /// When enabled (or while holding Shift+Alt), dragging one selected lane's fader scales all
+    /// selected lanes together (Cubase-style Q-Link).
+    pub(crate) q_link: bool,
+    last_active_lane: Option<usize>,
     selection_token: Option<dawsu_application::ViewStateToken>,
     selected_rows: std::collections::BTreeSet<usize>,
     /// The spectrum panel beside the master strip.
@@ -415,6 +419,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                             .enumerate();
                         let first =
                             if shallow { rows.clone().find(|(_, row)| !row.hits_ms.is_empty() && mixer.selected_rows.contains(&row.scene_row)) } else { None };
+                        let active_lane = app.active_lane();
+                        let active_changed = mixer.last_active_lane != Some(active_lane);
+                        mixer.last_active_lane = Some(active_lane);
+                        let q_link_active = mixer.q_link || ui.input(|i| i.modifiers.shift && i.modifiers.alt);
                         for (index, row) in first.into_iter().chain(rows.filter(|(i, _)| Some(*i) != first.map(|(n, _)| n))) {
                             let number = index + 1;
                             if row.hits_ms.is_empty() {
@@ -425,12 +433,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                             let key = lane.and_then(|l| strip_fx_key(&l.fx_key, &l.colour_key, &l.source_key));
                             let quiet = row.muted || (any_solo && !row.solo);
                             let peak = if playing && !quiet { estimate_lane_peak(&row.hits_ms, &row.gains, playhead_ms, gain, bus_gain) } else { 0.0 };
-                            let selected = row.members.contains(&app.active_lane());
+                            let selected = row.members.contains(&active_lane);
                             let count = key.as_deref().map(|k| fx_count(mixer, k));
                             let icon = StripIcon::Lane(row.icon);
                             let editing_sample = app
                                 .sample_editor_target_lane()
                                 .is_some_and(|target| app.document().is_some_and(|doc| row.members.iter().any(|&m| doc.composer.lanes.get(m) == Some(target))));
+                            let strip_top_left = ui.next_widget_position();
                             for ask in strip(
                                 ui,
                                 row.scene_row,
@@ -448,7 +457,20 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                                 Some(editing_sample),
                             ) {
                                 match ask {
-                                    StripAsk::Gain(g) => dawsu_application::presentation::set_row_gain(app, row.scene_row, g as f32),
+                                    StripAsk::Gain(g) => {
+                                        dawsu_application::presentation::set_row_gain(app, row.scene_row, g as f32);
+                                        if q_link_active && mixer.selected_rows.len() > 1 && mixer.selected_rows.contains(&row.scene_row) {
+                                            let ratio = if gain > 1e-4 { g / gain } else { 1.0 };
+                                            for &other_row in &mixer.selected_rows {
+                                                if other_row == row.scene_row {
+                                                    continue;
+                                                }
+                                                let other_gain = scene.and_then(|s| s.lanes.get(other_row)).map_or(1.0, |l| l.gain);
+                                                let scaled = if gain > 1e-4 { (other_gain * ratio).clamp(0.0, 2.0) } else { g.clamp(0.0, 2.0) };
+                                                dawsu_application::presentation::set_row_gain(app, other_row, scaled as f32);
+                                            }
+                                        }
+                                    }
                                     StripAsk::CommitGain => {}
                                     StripAsk::Mute | StripAsk::Solo => {
                                         let lanes: Vec<_> = row.keys.iter().filter_map(|k| dawsu_application::presentation::lane_by_key(app, k).ok()).collect();
@@ -472,6 +494,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                                     }
                                     StripAsk::Select => app.set_active_lane(row.scene_row),
                                 }
+                            }
+                            if selected && active_changed {
+                                ui.scroll_to_rect(Rect::from_min_size(strip_top_left, strip_size), Some(egui::Align::Center));
                             }
                         }
                     });
