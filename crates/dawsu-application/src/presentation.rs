@@ -400,9 +400,43 @@ pub fn scene_lane_key(lane: &SampleIdentity) -> String {
 
 pub fn lane_by_key(app: &Application, key: &str) -> Result<SampleIdentity, String> {
     app.document()
-        .and_then(|document| document.composer.lanes.iter().find(|lane| scene_lane_key(lane) == key))
+        .and_then(|document| {
+            let hits = document.composer.hitsounds();
+            // Prefer an active backing lane whose logical slot matches `key` (after a sample
+            // replacement moved hits onto a numbered backing lane), then fall back to exact key.
+            document
+                .composer
+                .lanes
+                .iter()
+                .find(|lane| hits.lane_slot(lane).is_some_and(|slot| scene_lane_key(slot) == key))
+                .or_else(|| document.composer.lanes.iter().find(|lane| scene_lane_key(lane) == key))
+        })
         .cloned()
         .ok_or_else(|| "The lane changed. Choose a lane again.".into())
+}
+
+/// Mutes or solos the lanes at scene `rows` (including merged drum-row members) directly by row
+/// index so Mixer Mute/Solo always targets the real backing lanes that play audio (#301).
+pub fn mix_rows(app: &mut Application, rows: &[usize], operation: &str) {
+    let targets: Vec<SampleIdentity> = app
+        .document()
+        .map(|d| {
+            let mut unique = Vec::new();
+            for &row in rows {
+                let members: Vec<usize> = app.drum_row_groups().and_then(|g| g.members_for_row(row)).map(|s| s.to_vec()).unwrap_or_else(|| vec![row]);
+                for r in members {
+                    if let Some(lane) = d.composer.lanes.get(r)
+                        && !unique.contains(lane)
+                    {
+                        unique.push(lane.clone());
+                    }
+                }
+            }
+            unique
+        })
+        .unwrap_or_default();
+    let clicked = targets.first().cloned();
+    mix_lanes(app, targets, operation, clicked);
 }
 
 /// Sets the gain of the lane at scene `row` (a drum row's merged lanes together), on the sample each

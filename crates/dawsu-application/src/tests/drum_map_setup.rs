@@ -531,3 +531,39 @@ fn drums_mode_in_place_overwrite_undo_and_save_leaves_disk_untouched() {
     let backup = app.data_root().join("removed-samples").join(format!("{prev_sha}.wav"));
     assert!(backup.exists(), "overwritten previous sample must be backed up in removed-samples");
 }
+
+#[test]
+fn mixer_solo_targets_replaced_backing_lane() {
+    let scratch = Scratch::new("mixer-solo-replaced-backing");
+    let folder = scratch.path("mapset");
+    std::fs::create_dir_all(&folder).unwrap();
+    let ext_kick = scratch.path("kick_custom.wav");
+    wav(&ext_kick, 7000);
+    let map_path = folder.join("Test - MixerSolo (Me) [Hard].osu");
+    std::fs::write(&map_path, DRUM_TEST_MAP).unwrap();
+
+    let mut app = Application::headless_with_projects(scratch.path("data"));
+    open(&mut app, map_path);
+    let canonical = app.document().unwrap().path.clone();
+
+    let kick_skin = skin(SampleSet::Drum, Hitsound::Normal);
+    let kick_row = app.document().unwrap().composer.lanes.iter().position(|l| l == &kick_skin).unwrap();
+    app.set_active_lane(kick_row);
+    app.replace_lane_sample(&canonical, &kick_skin, &ext_kick).unwrap();
+
+    let backing_row = app.active_lane();
+    let backing_id = app.document().unwrap().composer.lanes[backing_row].clone();
+    assert_ne!(backing_id, kick_skin);
+
+    // 1. `lane_by_key` with the logical slot key must resolve to the active backing lane.
+    let logical_key = crate::presentation::scene_lane_key(&kick_skin);
+    assert_eq!(crate::presentation::lane_by_key(&app, &logical_key).unwrap(), backing_id);
+
+    // 2. `mix_rows` must solo the backing lane (and toggle off cleanly).
+    crate::presentation::mix_rows(&mut app, &[backing_row], "solo");
+    assert!(app.is_solo(&backing_id), "Mixer Solo must activate on the replaced backing lane");
+    assert!(!app.is_solo(&kick_skin), "Solo must not land on the hidden skin slot");
+
+    crate::presentation::mix_rows(&mut app, &[backing_row], "solo");
+    assert!(!app.is_solo(&backing_id));
+}

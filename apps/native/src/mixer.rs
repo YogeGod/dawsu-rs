@@ -494,13 +494,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                                         mixer.q_link_drag = None;
                                     }
                                     StripAsk::Mute | StripAsk::Solo => {
-                                        let lanes: Vec<_> = row.keys.iter().filter_map(|k| dawsu_application::presentation::lane_by_key(app, k).ok()).collect();
-                                        let clicked = lanes.first().cloned();
-                                        dawsu_application::presentation::mix_lanes(
+                                        dawsu_application::presentation::mix_rows(
                                             app,
-                                            lanes,
+                                            &row.members,
                                             if matches!(ask, StripAsk::Mute) { "mute" } else { "solo" },
-                                            clicked,
                                         );
                                     }
                                     StripAsk::Fx(button) => {
