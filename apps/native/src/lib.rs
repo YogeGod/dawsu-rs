@@ -27,6 +27,7 @@ mod dock;
 mod drum_rebuild_dialog;
 mod drum_setup;
 mod drum_setup_table;
+mod drum_typing_window;
 mod drum_vst;
 mod drums;
 mod edit_dialogs;
@@ -820,10 +821,11 @@ impl Native {
         // Arrow and page keys over the Mixer step its faders; the timeline does not get them.
         // Keys over a floating window (Export, a menu) belong to it,
         // not the timeline behind it; Space still plays.
-        let over_graph = ctx
-            .input(|i| i.pointer.hover_pos())
-            .and_then(|p| ctx.layer_id_at(p))
-            .is_some_and(|layer| layer.order != egui::Order::Background && !(self.keys_mode && layer.id == roll::piano_window_id()));
+        let over_graph = ctx.input(|i| i.pointer.hover_pos()).and_then(|p| ctx.layer_id_at(p)).is_some_and(|layer| {
+            layer.order != egui::Order::Background
+                && !(self.keys_mode && layer.id == roll::piano_window_id())
+                && !(self.musical_typing && !self.keys_mode && layer.id == drum_typing_window::window_id())
+        });
         let over_mixer = self.mixer.open && ctx.input(|i| i.pointer.hover_pos()).zip(self.mixer_rect).is_some_and(|(p, r)| r.contains(p));
         // Keep held Keysounds live voices and Tap Recording bars bounded to active Keysounds focus.
         let window_focused = ctx.input(|i| i.focused);
@@ -1577,6 +1579,9 @@ impl Native {
         if self.keys_mode {
             roll::chord_window(&ctx, &mut self.app, &mut self.roll);
             roll::piano_window(&ctx, &mut self.app, &mut self.roll);
+        } else if self.musical_typing && !showing_start && self.app.document().is_some() {
+            let drums_mode = self.drum_view.as_ref().is_some_and(|v| v.enabled);
+            drum_typing_window::show(&ctx, &mut self.app, &self.lanes, drums_mode, &mut self.musical_typing);
         }
         color_popover::show_popover(
             &ctx,

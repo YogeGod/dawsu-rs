@@ -42,7 +42,7 @@ impl RebuildDialogState {
         match drums.preview_rebuild_from_instrument(app, &map, plugin_name.as_deref(), true) {
             Ok(preview) => {
                 let preset_name = preview.suggested_preset_name.clone();
-                self.active = Some(ActiveRebuildDialog { preview, preset_name, save_to_library: true, expanded_groups: HashSet::new() });
+                self.active = Some(ActiveRebuildDialog { preview, preset_name, save_to_library: false, expanded_groups: HashSet::new() });
             }
             Err(error) => app.set_error(Some(format!("Rebuild Drum Map: {error}"))),
         }
