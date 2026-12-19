@@ -1196,6 +1196,7 @@ pub fn show(
                     crate::follow_ui::zoom_timeline(view, x, width, playhead_ms, (-f64::from(dy) * 0.0075).exp(), zoom_cap);
                 } else if pan {
                     view.start_ms -= f64::from(if horizontal { pan_px.x } else { pan_px.y }) * view.ms_per_px;
+                    actions.push(Action::TimelineInteract);
                 } else if seek {
                     actions.push(Action::Command(match (up, mods.shift) {
                         (true, false) => "seekBack",
@@ -1221,6 +1222,9 @@ pub fn show(
     } else if view.middle_panning && delta != egui::Vec2::ZERO {
         view.start_ms -= f64::from(delta.x) * view.ms_per_px;
         view.row_scroll -= delta.y;
+        if delta.x != 0.0 {
+            actions.push(Action::TimelineInteract);
+        }
     }
     crate::follow_ui::detect_timeline_canvas_press(ui, response.hovered(), rect, time_left, &mut actions);
     let roll_dragging = keys.as_ref().is_some_and(|k| k.roll.has_active_stroke());
@@ -2216,6 +2220,10 @@ pub fn show(
     {
         let alt = ui.input(|i| i.modifiers.alt);
         let eff = crate::timeline_ux::effective_tool(app.tool(), alt);
+        if eff == dawsu_editor::tools::ToolKind::Draw {
+            let snapped_ms = app.snap_playhead_ms(view.ms_of(hover.x - time_left), false);
+            crate::timeline_ux::paint_draw_snap_guide(&painter, main, time_left, time_left + view.x_of(snapped_ms), p);
+        }
         ui.ctx().set_cursor_icon(crate::timeline_ux::tool_cursor_icon(eff));
         crate::timeline_ux::paint_tool_cursor_badge(ui.ctx(), hover, eff, alt && app.tool() != dawsu_editor::tools::ToolKind::Draw, p);
     }

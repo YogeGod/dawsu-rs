@@ -467,7 +467,7 @@ fn helper_mascot_stays_where_dropped_and_is_restored_inside_the_window() {
     let mut h = helper_harness(root.clone(), egui::vec2(1600.0, 900.0));
     h.run_steps(2);
     let start = mascot_now(&h);
-    let (from, to) = (start.center(), start.center() - egui::vec2(700.0, 400.0));
+    let (from, to) = (start.center(), egui::pos2(800.0, 450.0));
     drag_mascot(&mut h, from, to);
     let dropped = mascot_now(&h);
     assert!((dropped.center() - to).length() < 12.0, "the mascot follows the pointer: {dropped:?}, pointer at {to:?}");

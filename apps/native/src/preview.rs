@@ -326,11 +326,13 @@ fn shown(answer: Result<MapPreviewResult, String>) -> Shown {
     })
 }
 
+type PreviewModelKey = (std::path::PathBuf, Option<std::path::PathBuf>, u64);
+
 /// What the preview holds: the model for the open difficulty, asked for again when the
-/// difficulty or its generation (load, Save, revert) changes.
+/// difficulty, its guide diff, or its generation (load, Save, revert) changes.
 #[derive(Default)]
 pub struct Preview {
-    model: Option<((std::path::PathBuf, u64), Shown)>,
+    model: Option<(PreviewModelKey, Shown)>,
     pub skin: crate::skin::Skin,
     sliders: slider_render::SliderRenderCache,
 }
@@ -352,7 +354,8 @@ pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &m
         ui.label(egui::RichText::new("Open a difficulty to see its objects").weak());
         return None;
     };
-    let key = (path, app.document_generation());
+    let guide_path = app.guide_active_path().map(|(_, p)| p.to_path_buf());
+    let key = (path, guide_path, app.document_generation());
     if preview.model.as_ref().is_none_or(|(k, _)| *k != key) {
         let shown = shown(dawsu_application::presentation::map_preview_data(app, &key.0));
         preview.model = Some((key, shown));
@@ -368,6 +371,10 @@ pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &m
             return None;
         }
     };
+    if model.objects.is_empty() {
+        ui.label(egui::RichText::new("No gameplay objects in this diff (pick a Guide diff to preview).").small().weak());
+        return None;
+    }
     let full = ui.available_width();
     let width = full.min(max_width);
     let (row, _) = ui.allocate_exact_size(egui::vec2(full, width * 0.75), egui::Sense::hover());
@@ -430,7 +437,8 @@ pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &m
                             border: skin_slider_border.unwrap_or(Color32::WHITE),
                             track: skin_slider_track.unwrap_or_else(|| slider_render::default_track_colour(combo_col)),
                         };
-                        preview.sliders.paint(&painter, model_key, index, rect, scale, &drawn_local, r, snaked, (total_len * scale) as f32, style, alpha);
+                        let slider_key = (model_key.1.as_ref().unwrap_or(&model_key.0).clone(), model_key.2);
+                        preview.sliders.paint(&painter, &slider_key, index, rect, scale, &drawn_local, r, snaked, (total_len * scale) as f32, style, alpha);
                         if snaked >= 0.999
                             && let Some(&tail_local) = drawn_local.last()
                         {

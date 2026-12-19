@@ -469,6 +469,17 @@ pub fn tool_icon_name(tool: ToolKind) -> &'static str {
     }
 }
 
+/// Paints a subtle vertical snap-aligned hairline across the timeline lanes and volume/velocity
+/// strip underneath whenever the Draw tool (or Alt+Draw) hovers the grid.
+pub fn paint_draw_snap_guide(painter: &egui::Painter, main: Rect, time_left: f32, snapped_x: f32, p: &Palette) {
+    if snapped_x < time_left || snapped_x > main.right() {
+        return;
+    }
+    let x = snapped_x.round() + 0.5;
+    let color = p.accent.gamma_multiply(0.45);
+    painter.vline(x, main.top()..=main.bottom(), Stroke::new(1.0, color));
+}
+
 /// Paints a crisp non-interactive floating tool icon badge beside the mouse pointer on the Tooltip
 /// layer for the effective active tool (including live `Alt` Draw/Drumstick override).
 pub fn paint_tool_cursor_badge(ctx: &egui::Context, pointer: Pos2, tool: ToolKind, alt_override: bool, p: &Palette) {

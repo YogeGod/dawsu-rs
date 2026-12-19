@@ -186,12 +186,13 @@ pub fn marks(spec: &Spec, start: f64, end: f64, zoom: f64, ruler: bool) -> Vec<M
             1
         };
         if spec.snap_grid && spec.beats == 1 && spec.divisor > 1 {
-            let step = beat / f64::from(spec.divisor);
-            if step * zoom >= 6.0 {
+            let eff_divisor = adaptive_divisor(spec.divisor, beat * zoom);
+            if eff_divisor > 1 {
+                let step = beat / f64::from(eff_divisor);
                 let mut tick = ((begin - origin) / step).ceil() as i64;
                 while tick < i64::MAX && origin + tick as f64 * step < until {
-                    if tick % i64::from(spec.divisor) != 0 {
-                        out.push(Mark { x: x_of(origin + tick as f64 * step), kind: Kind::Sub(reduced_divisor(tick, spec.divisor)), label: None });
+                    if tick % i64::from(eff_divisor) != 0 {
+                        out.push(Mark { x: x_of(origin + tick as f64 * step), kind: Kind::Sub(reduced_divisor(tick, eff_divisor)), label: None });
                     }
                     tick += 1;
                 }
@@ -252,13 +253,27 @@ pub fn lane_marks(spec: &Spec, start: f64, end: f64, zoom: f64) -> Vec<Mark> {
     if spec.objects_only { Vec::new() } else { marks(spec, start, end, zoom, false) }
 }
 
-/// Only reduce the editor's visual emphasis. The ruler, Overview and snap marks
-/// keep the original palette and timing, including when zoomed into a dense grid.
+/// Steps an even divisor down (16 -> 8 -> 4 -> 2, 12 -> 6 -> 3) until adjacent subdivision lines
+/// have at least 6 px of room instead of vanishing all at once when zooming out.
+fn adaptive_divisor(divisor: u32, beat_px: f64) -> u32 {
+    let mut d = divisor;
+    while d > 1 && beat_px / f64::from(d) < 6.0 {
+        if d.is_multiple_of(2) {
+            d /= 2;
+        } else {
+            return 1;
+        }
+    }
+    d
+}
+
+/// Only reduce the editor's visual emphasis, keeping bar lines clearly stronger than beats and
+/// subdivisions. The ruler, Overview and snap marks keep the original palette and timing.
 pub(crate) fn editor_palette(p: &crate::theme::Palette) -> crate::theme::Palette {
     crate::theme::Palette {
-        grid_sub: p.grid_sub.gamma_multiply(0.65),
-        grid_beat: p.grid_beat.gamma_multiply(0.82),
-        grid_bar: p.grid_bar.gamma_multiply(0.75),
+        grid_sub: p.grid_sub.gamma_multiply(0.50),
+        grid_beat: p.grid_beat.gamma_multiply(0.72),
+        grid_bar: p.grid_bar.gamma_multiply(0.95),
         ..*p
     }
 }

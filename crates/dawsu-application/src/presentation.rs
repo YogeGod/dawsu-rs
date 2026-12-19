@@ -58,9 +58,12 @@ pub fn gameplay_overlay(document: &Document) -> GameplayOverlay {
 /// Each object's combo number, combo index, and combo index with offsets (osu!lazer's
 /// `IHasComboInformation.UpdateComboInformation`), in file order, plus `[Colours]` overrides.
 pub fn combo_info(document: &Document) -> (Vec<(u32, usize, usize)>, Vec<String>) {
-    let objects = document.file.hit_objects_shared();
-    let map_colours: Vec<String> = document
-        .file
+    combo_info_for_file(&document.file)
+}
+
+fn combo_info_for_file(file: &dawsu_osu_format::OsuFile) -> (Vec<(u32, usize, usize)>, Vec<String>) {
+    let objects = file.hit_objects_shared();
+    let map_colours: Vec<String> = file
         .section_values("Colours")
         .into_iter()
         .filter(|(key, _)| key.strip_prefix("Combo").and_then(|n| n.parse::<u8>().ok()).is_some_and(|n| (1..=8).contains(&n)))
@@ -206,16 +209,24 @@ pub enum MapPreviewResult {
 }
 
 /// Typed Map Preview payload for the active standard difficulty (`map`).
+/// On Hitsounds diffs (or empty diffs), automatically follows the selected Reference Guide diff
+/// so Map Preview displays the real gameplay playfield instead of stacked `(256, 192)` HS circles.
 pub fn map_preview_data(app: &Application, map: &Path) -> Result<MapPreviewResult, String> {
     let document = app.document().ok_or("Open a difficulty first.")?;
     if document.path != map {
         return Err("The open difficulty changed.".into());
     }
     let key = app.document_generation();
-    let Some(field) = dawsu_hitsounding::playfield::playfield(&document.file) else {
+    let guide_file = (document.hs_mode || document.file.hit_objects_shared().is_empty())
+        .then(|| app.guide_active_path().map(|(_, p)| p))
+        .flatten()
+        .and_then(|guide_path| std::fs::read(guide_path).ok())
+        .map(|bytes| dawsu_osu_format::OsuFile::read(bytes).file);
+    let preview_file = guide_file.as_ref().unwrap_or(&document.file);
+    let Some(field) = dawsu_hitsounding::playfield::playfield(preview_file) else {
         return Ok(MapPreviewResult::Unsupported { path: document.path.clone(), key, unsupported: true });
     };
-    let (combos, map_colours) = combo_info(document);
+    let (combos, map_colours) = combo_info_for_file(preview_file);
     let colours: Vec<String> = if map_colours.is_empty() {
         ["#f17400", "#00f135", "#0052f1", "#f10000", "#e8eb00", "#5c00f1"].map(String::from).to_vec()
     } else {
@@ -224,7 +235,7 @@ pub fn map_preview_data(app: &Application, map: &Path) -> Result<MapPreviewResul
     let colour_of = |(_, combo, with_offsets): (u32, usize, usize)| {
         if map_colours.is_empty() { combo % colours.len() } else { with_offsets % colours.len() }
     };
-    let file_index: HashMap<_, _> = document.file.hit_objects_shared().iter().enumerate().map(|(index, object)| (object.line(), index)).collect();
+    let file_index: HashMap<_, _> = preview_file.hit_objects_shared().iter().enumerate().map(|(index, object)| (object.line(), index)).collect();
     let round = |value: f32| (f64::from(value) * 100.0).round() / 100.0;
     let objects = field
         .objects

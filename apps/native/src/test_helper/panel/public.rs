@@ -11,13 +11,15 @@ pub(crate) const TURN_OFF_LABEL: &str = "Turn off the helper";
 
 impl Panel {
     pub(super) fn show_public(&mut self, ctx: &egui::Context, mascot_rect: egui::Rect, palette: &theme::Palette) {
-        let above = mascot_rect.top() > ctx.content_rect().center().y;
-        let (pivot, anchor) = if above {
-            (Align2::RIGHT_BOTTOM, mascot_rect.right_top() - vec2(0.0, 6.0))
-        } else {
-            (Align2::RIGHT_TOP, mascot_rect.right_bottom() + vec2(0.0, 6.0))
-        };
         let screen = ctx.content_rect();
+        let above = mascot_rect.top() > screen.center().y;
+        let on_left = mascot_rect.center().x < screen.center().x;
+        let (pivot, anchor) = match (above, on_left) {
+            (true, true) => (Align2::LEFT_BOTTOM, mascot_rect.left_top() - vec2(0.0, 6.0)),
+            (true, false) => (Align2::RIGHT_BOTTOM, mascot_rect.right_top() - vec2(0.0, 6.0)),
+            (false, true) => (Align2::LEFT_TOP, mascot_rect.left_bottom() + vec2(0.0, 6.0)),
+            (false, false) => (Align2::RIGHT_TOP, mascot_rect.right_bottom() + vec2(0.0, 6.0)),
+        };
         let room = if above { anchor.y - screen.top() } else { screen.bottom() - anchor.y } - MARGIN;
         let page_height = (room - PUBLIC_CHROME).floor().clamp(CHAT_HEIGHT, PAGE_MAX);
         egui::Area::new(panel_area_id()).order(Order::Tooltip).pivot(pivot).fixed_pos(anchor).show(ctx, |ui| {

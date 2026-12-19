@@ -88,6 +88,28 @@ impl Application {
         diffs
     }
 
+    /// Active Reference Guide difficulty version label and path from [`SiblingObjectCache`].
+    pub fn guide_active_path(&self) -> Option<(&str, &Path)> {
+        let doc = self.doc_session.document.as_ref()?;
+        let cache = &self.jobs.async_jobs.shared_base_scan.sibling_cache;
+        match &self.doc_session.base_layer.guide.choice {
+            GuideChoice::Off => None,
+            GuideChoice::File(path) => {
+                cache.get(path).filter(|entry| !same_path(&entry.path, &doc.path)).map(|entry| (entry.version.as_str(), entry.path.as_path()))
+            }
+            GuideChoice::Auto => {
+                if !doc.hs_mode {
+                    return None;
+                }
+                let best =
+                    cache.entries.values().filter(|entry| !entry.is_hs && !same_path(&entry.path, &doc.path) && !entry.guide_objects.is_empty()).max_by(
+                        |a, b| a.guide_objects.len().cmp(&b.guide_objects.len()).then_with(|| b.version.cmp(&a.version)).then_with(|| b.path.cmp(&a.path)),
+                    )?;
+                Some((best.version.as_str(), best.path.as_path()))
+            }
+        }
+    }
+
     /// Active Reference Guide difficulty version label and sorted [`GuideObject`] slice from
     /// [`SiblingObjectCache`] (zero UI-thread `.osu` parsing or disk I/O).
     pub fn guide_objects(&self) -> Option<(&str, &[GuideObject])> {
