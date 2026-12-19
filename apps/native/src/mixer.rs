@@ -44,6 +44,12 @@ pub fn peak_text(peak: f64) -> String {
     if peak.is_finite() && peak > 0.001 { db_text(peak) } else { "−∞".into() }
 }
 
+/// Computes a Q-Linked peer lane's gain from its drag-start snapshot so hitting `0.0` or `2.0`
+/// mid-drag never collapses relative fader offsets.
+pub(crate) fn q_link_scaled_gain(anchor_start: f64, anchor_now: f64, other_start: f64) -> f64 {
+    if anchor_start > 1e-4 { (other_start * (anchor_now / anchor_start)).clamp(0.0, 2.0) } else { (other_start + (anchor_now - anchor_start)).clamp(0.0, 2.0) }
+}
+
 /// `faderPosition`: where a gain sits on the fader's travel (0 top, 1 bottom).
 pub fn fader_position(gain: f64) -> f64 {
     let db = to_db(gain);
@@ -180,6 +186,9 @@ pub struct Mixer {
     /// When enabled (or while holding Shift+Alt), dragging one selected lane's fader scales all
     /// selected lanes together (Cubase-style Q-Link).
     pub(crate) q_link: bool,
+    /// Drag-start snapshot `(anchor_row, anchor_start_gain, other_start_gains)` so Q-Link relative
+    /// offsets survive hitting `0.0` or `2.0` mid-drag.
+    q_link_drag: Option<(usize, f64, std::collections::BTreeMap<usize, f64>)>,
     last_active_lane: Option<usize>,
     selection_token: Option<dawsu_application::ViewStateToken>,
     selected_rows: std::collections::BTreeSet<usize>,
@@ -423,6 +432,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                         let active_changed = mixer.last_active_lane != Some(active_lane);
                         mixer.last_active_lane = Some(active_lane);
                         let q_link_active = mixer.q_link || ui.input(|i| i.modifiers.shift && i.modifiers.alt);
+                        if !ui.input(|i| i.pointer.any_down()) {
+                            mixer.q_link_drag = None;
+                        }
                         for (index, row) in first.into_iter().chain(rows.filter(|(i, _)| Some(*i) != first.map(|(n, _)| n))) {
                             let number = index + 1;
                             if row.hits_ms.is_empty() {
@@ -460,18 +472,27 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                                     StripAsk::Gain(g) => {
                                         dawsu_application::presentation::set_row_gain(app, row.scene_row, g as f32);
                                         if q_link_active && mixer.selected_rows.len() > 1 && mixer.selected_rows.contains(&row.scene_row) {
-                                            let ratio = if gain > 1e-4 { g / gain } else { 1.0 };
-                                            for &other_row in &mixer.selected_rows {
-                                                if other_row == row.scene_row {
-                                                    continue;
+                                            if mixer.q_link_drag.as_ref().is_none_or(|(anchor, _, _)| *anchor != row.scene_row) {
+                                                let mut starts = std::collections::BTreeMap::new();
+                                                for &other_row in &mixer.selected_rows {
+                                                    if other_row != row.scene_row {
+                                                        let other_gain = scene.and_then(|s| s.lanes.get(other_row)).map_or(1.0, |l| l.gain);
+                                                        starts.insert(other_row, other_gain);
+                                                    }
                                                 }
-                                                let other_gain = scene.and_then(|s| s.lanes.get(other_row)).map_or(1.0, |l| l.gain);
-                                                let scaled = if gain > 1e-4 { (other_gain * ratio).clamp(0.0, 2.0) } else { g.clamp(0.0, 2.0) };
-                                                dawsu_application::presentation::set_row_gain(app, other_row, scaled as f32);
+                                                mixer.q_link_drag = Some((row.scene_row, gain, starts));
+                                            }
+                                            if let Some((_, anchor_start, starts)) = mixer.q_link_drag.as_ref() {
+                                                for (&other_row, &other_start) in starts {
+                                                    let scaled = q_link_scaled_gain(*anchor_start, g, other_start);
+                                                    dawsu_application::presentation::set_row_gain(app, other_row, scaled as f32);
+                                                }
                                             }
                                         }
                                     }
-                                    StripAsk::CommitGain => {}
+                                    StripAsk::CommitGain => {
+                                        mixer.q_link_drag = None;
+                                    }
                                     StripAsk::Mute | StripAsk::Solo => {
                                         let lanes: Vec<_> = row.keys.iter().filter_map(|k| dawsu_application::presentation::lane_by_key(app, k).ok()).collect();
                                         let clicked = lanes.first().cloned();
@@ -565,6 +586,17 @@ mod tests {
         assert_eq!(key(Key::End, Modifiers::NONE), Some(1.0));
         assert_eq!(key(Key::ArrowUp, Modifiers::CTRL), None);
         assert_eq!(key(Key::A, Modifiers::NONE), None);
+    }
+
+    #[test]
+    fn q_link_scaled_gain_preserves_offsets_across_clamp() {
+        // Anchor starts at 1.0, peer starts at 0.5: dragging anchor to 0.0 then back to 1.0 restores 0.5.
+        assert_eq!(q_link_scaled_gain(1.0, 0.0, 0.5), 0.0);
+        assert_eq!(q_link_scaled_gain(1.0, 2.0, 0.5), 1.0);
+        assert_eq!(q_link_scaled_gain(1.0, 1.0, 0.5), 0.5);
+        // Peer clamped at 2.0 when anchor rises, then returns cleanly when anchor drops back.
+        assert_eq!(q_link_scaled_gain(1.0, 1.8, 1.5), 2.0);
+        assert_eq!(q_link_scaled_gain(1.0, 1.0, 1.5), 1.5);
     }
 
     #[test]

@@ -606,9 +606,21 @@ fn section(
                                 )
                                 .on_hover_text("Change this drum lane's osu! hitsound slot directly");
                             egui::Popup::menu(&btn).show(|ui| {
-                                let empty = std::collections::HashMap::new();
+                                let mut used_slots = std::collections::HashMap::new();
+                                for other in drum_rows {
+                                    if other.drum_row_index == Some(row_index) {
+                                        continue;
+                                    }
+                                    if let Some(other_scene_row) = other.row
+                                        && let Some(other_lane) = scene.lanes.get(other_scene_row)
+                                        && let Some(stem) = crate::drum_setup::drum_setup_slots::lane_slot_stem(&other_lane.source_key)
+                                    {
+                                        let owner = other.name.clone().unwrap_or_else(|| other_lane.name.clone());
+                                        used_slots.entry(stem).or_insert(owner);
+                                    }
+                                }
                                 if let Some((set, sound, index)) =
-                                    crate::drum_setup::drum_setup_slots::osu_slot_grid(ui, ("inspector-slot", row_index), active_stem.as_deref(), &empty)
+                                    crate::drum_setup::drum_setup_slots::osu_slot_grid(ui, ("inspector-slot", row_index), active_stem.as_deref(), &used_slots)
                                 {
                                     asked = Some(Ask::AssignDrumSlot { row_index, set, sound, index });
                                     ui.close();

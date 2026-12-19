@@ -208,23 +208,25 @@ pub enum MapPreviewResult {
     Supported(MapPreviewData),
 }
 
-/// Typed Map Preview payload for the active standard difficulty (`map`).
-/// On Hitsounds diffs (or empty diffs), automatically follows the selected Reference Guide diff
-/// so Map Preview displays the real gameplay playfield instead of stacked `(256, 192)` HS circles.
+/// Typed Map Preview payload for the active standard difficulty (`map`). Zero disk I/O.
 pub fn map_preview_data(app: &Application, map: &Path) -> Result<MapPreviewResult, String> {
     let document = app.document().ok_or("Open a difficulty first.")?;
     if document.path != map {
         return Err("The open difficulty changed.".into());
     }
-    let key = app.document_generation();
-    let guide_file = (document.hs_mode || document.file.hit_objects_shared().is_empty())
-        .then(|| app.guide_active_path().map(|(_, p)| p))
-        .flatten()
-        .and_then(|guide_path| std::fs::read(guide_path).ok())
-        .map(|bytes| dawsu_osu_format::OsuFile::read(bytes).file);
-    let preview_file = guide_file.as_ref().unwrap_or(&document.file);
+    Ok(map_preview_data_for_osu_file(&document.path, app.document_generation(), &document.file))
+}
+
+/// Reads and parses a sibling Guide `.osu` file off the UI thread and builds its [`MapPreviewResult`].
+pub fn load_guide_preview_from_disk(guide_path: &Path, key: u64) -> Result<MapPreviewResult, String> {
+    let bytes = std::fs::read(guide_path).map_err(|e| format!("Reading guide diff: {e}"))?;
+    let parsed = dawsu_osu_format::OsuFile::read(bytes);
+    Ok(map_preview_data_for_osu_file(guide_path, key, &parsed.file))
+}
+
+fn map_preview_data_for_osu_file(path: &Path, key: u64, preview_file: &dawsu_osu_format::OsuFile) -> MapPreviewResult {
     let Some(field) = dawsu_hitsounding::playfield::playfield(preview_file) else {
-        return Ok(MapPreviewResult::Unsupported { path: document.path.clone(), key, unsupported: true });
+        return MapPreviewResult::Unsupported { path: path.to_path_buf(), key, unsupported: true };
     };
     let (combos, map_colours) = combo_info_for_file(preview_file);
     let colours: Vec<String> = if map_colours.is_empty() {
@@ -271,15 +273,15 @@ pub fn map_preview_data(app: &Application, map: &Path) -> Result<MapPreviewResul
             }
         })
         .collect();
-    Ok(MapPreviewResult::Supported(MapPreviewData {
-        path: document.path.clone(),
+    MapPreviewResult::Supported(MapPreviewData {
+        path: path.to_path_buf(),
         key,
         radius: field.radius,
         preempt: field.preempt,
         fade_in: field.fade_in,
         colours,
         objects,
-    }))
+    })
 }
 
 pub fn musical_position_text(app: &Application, position: f64) -> Option<String> {

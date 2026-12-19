@@ -180,6 +180,23 @@ pub(super) fn header(ui: &mut egui::Ui, r: Rect, mixer: &mut Mixer, active: Opti
         return;
     }
     p.text(egui::pos2(r.right() - 43., r.center().y), Align2::RIGHT_CENTER, "Gain  /  dB", crate::theme::semibold(12.), SOFT);
+    if !mixer.keysounds && r.width() >= 370. {
+        let ql = Rect::from_min_size(egui::pos2(r.right() - 174., r.top() + 7.), egui::vec2(54., 24.));
+        let resp = ui.interact(ql, ui.scope_id().with("mixer-q-link"), egui::Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, mixer.q_link, "Q-Link"));
+        let (fill, stroke, ink) = if mixer.q_link {
+            (rgb(0x203643), Stroke::new(1., CYAN), CYAN)
+        } else if resp.hovered() {
+            (rgb(0x2b2d34), Stroke::new(1., rgb(0x494b53)), INK)
+        } else {
+            (rgb(0x222329), Stroke::new(1., rgb(0x3a3c44)), SOFT)
+        };
+        p.rect(ql, crate::theme::RADIUS_SMALL, fill, stroke, egui::StrokeKind::Inside);
+        p.text(ql.center(), Align2::CENTER_CENTER, "Q-Link", crate::theme::semibold(11.), ink);
+        if resp.on_hover_text("Q-Link (or hold Shift+Alt): move all selected lanes' faders together").clicked() {
+            mixer.q_link = !mixer.q_link;
+        }
+    }
     let room = r.width() - 310.;
     if room < 60. {
         return;

@@ -50,15 +50,26 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             ui.label(RichText::new(&lane_label).size(11.0).strong().color(p.text));
             ui.separator();
 
-            // Editable Volume %
+            // Editable Volume % (commit once on drag end / focus loss so a drag is 1 Undo step).
             ui.label(RichText::new("Vol").size(10.5).color(p.muted));
+            let draft_id = ui.make_persistent_id("timeline-info-line-vol-draft");
             if let Some(sel) = sel {
-                let mut vol = sel.playback_summary.as_ref().and_then(|s| s.sounds.first()).map_or(100, |s| s.volume).clamp(0, 100);
+                let current_vol = sel.playback_summary.as_ref().and_then(|s| s.sounds.first()).map_or(100, |s| s.volume).clamp(0, 100);
+                let mut vol = ui.data(|d| d.get_temp::<i32>(draft_id)).unwrap_or(current_vol);
                 let resp = ui.add_enabled(!busy, egui::DragValue::new(&mut vol).range(0..=100).speed(0.5).suffix("%"));
-                if resp.changed() {
-                    app.selection_volume(vol, false);
+                if resp.dragged() || resp.has_focus() {
+                    ui.data_mut(|d| d.insert_temp(draft_id, vol));
+                } else {
+                    ui.data_mut(|d| d.remove::<i32>(draft_id));
+                }
+                if resp.drag_stopped() || resp.lost_focus() {
+                    if vol != current_vol {
+                        app.selection_volume(vol, false);
+                    }
+                    ui.data_mut(|d| d.remove::<i32>(draft_id));
                 }
             } else {
+                ui.data_mut(|d| d.remove::<i32>(draft_id));
                 ui.label(RichText::new("—").size(11.0).color(p.muted));
             }
             ui.separator();

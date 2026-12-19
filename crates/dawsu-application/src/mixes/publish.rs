@@ -94,6 +94,14 @@ pub(crate) fn publish<'a>(
                 Ok(bytes) => bytes,
                 Err(error) => return Err(publication.failed(error.to_string())),
             };
+            if let Some((ledger, _, _)) = publication.ledger.as_ref()
+                && let Some(data_root) = ledger.data_root()
+                && let Some(file_name) = mix.path.file_name().and_then(|n| n.to_str())
+                && let Ok(_lock) = crate::pending::removed_samples_lock(data_root)
+            {
+                let prev_sha = dawsu_foundation::digest::sha256_hex(&previous);
+                let _ = crate::pending::keep_removed(data_root, file_name, &prev_sha, &previous);
+            }
             if let Err(error) = safe_write::write_new(&mix.path, &mix.wav) {
                 return Err(publication.failed(error.to_string()));
             }

@@ -140,6 +140,20 @@ fn the_result_names_each_row_by_the_role_the_filter_used() {
     assert_eq!(r.roles.get(&1), Some(&Role::Kick), "a filtered-out row keeps its role too");
 }
 
+#[test]
+fn hides_dawsu_mix_files_by_default_and_shows_when_toggled() {
+    let entries = vec![entry("drum-hitnormal.wav", 100.0), entry("dawsu-mix-abc123-1.wav", 120.0)];
+    let facets = build_facets(&entries, "Mapset");
+    let mut filters = BrowserFilters::default();
+    let hidden = query_browser(&entries, &facets, &MediaQuery::default(), &filters, &HashMap::new(), None, 0);
+    assert_eq!(hidden.rows.len(), 1);
+    assert_eq!(entries[hidden.rows[0].entry_index].file_name, "drum-hitnormal.wav");
+
+    filters.show_generated_mixes = true;
+    let shown = query_browser(&entries, &facets, &MediaQuery::default(), &filters, &HashMap::new(), None, 0);
+    assert_eq!(shown.rows.len(), 2);
+}
+
 /// Review M4: the browser builds the facets and folder tree after a rescan, and the query after
 /// every filter or search change, on worker threads. At the 8,000-file cap each still answers
 /// within a quarter second, so the list follows typing without a visible wait. Measured in release

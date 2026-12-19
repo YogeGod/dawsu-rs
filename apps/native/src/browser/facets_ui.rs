@@ -307,8 +307,6 @@ pub(crate) fn docked_filters(ui: &mut egui::Ui, filters: &mut BrowserFilters, vi
                     if cell(ui, &format!("★ Favorites ({})", view.counts.favorites), w, filters.favorites_only, view.counts.favorites == 0, None).clicked() {
                         filters.favorites_only = !filters.favorites_only;
                     }
-                    ui.checkbox(&mut filters.show_generated_mixes, RichText::new("Show generated mixes").size(11.0))
-                        .on_hover_text("Include dawsu-mix-* rendered files in the list");
                     return;
                 }
                 let name = names[i - 1];
@@ -317,6 +315,9 @@ pub(crate) fn docked_filters(ui: &mut egui::Ui, filters: &mut BrowserFilters, vi
                     toggle(&mut filters.user_tags, name);
                 }
             });
+            ui.add_space(4.0);
+            ui.checkbox(&mut filters.show_generated_mixes, RichText::new("Show generated mixes").size(11.0))
+                .on_hover_text("Include dawsu-mix-* rendered files in the list");
         }
     }
 }

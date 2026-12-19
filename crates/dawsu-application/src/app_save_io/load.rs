@@ -49,7 +49,8 @@ pub(crate) fn load(
     let mut warnings = dawsu_hitsounding::rules::compatibility_warnings(&document.file);
     // A recovery copy's pending files come back first, so every hit it restores finds its sound.
     if let Some(copy) = &recovery {
-        let names = restore_pending(&mut document, copy.pending(), &mut warnings);
+        let empty_overwrites = std::collections::BTreeSet::new();
+        let names = restore_pending(&mut document, copy.pending(), &empty_overwrites, &mut warnings);
         document.composer.history.update_external(|hits| hits.add_folder_samples(&names));
     }
     let mut project = project_root.and_then(|root| match project::Project::load(root, legacy_root, &document.path) {
@@ -70,7 +71,9 @@ pub(crate) fn load(
     };
     // The pending files the last Save left out come back before any hit that plays them.
     if let Some(kept) = project.as_ref().and_then(|p| p.settings.pending_samples.as_ref()) {
-        let names = restore_pending(&mut document, kept, &mut warnings);
+        let overwrites = project.as_ref().map(|p| &p.settings.pending_overwrites);
+        let empty = std::collections::BTreeSet::new();
+        let names = restore_pending(&mut document, kept, overwrites.unwrap_or(&empty), &mut warnings);
         let composer = &mut document.composer;
         composer.history.update_external(|hits| hits.add_folder_samples(&names));
         for lane in composer.history.document().lanes() {
@@ -323,10 +326,16 @@ pub(crate) fn recorded_pending(project_root: Option<&Path>, data_root: &Path, ma
 }
 
 /// Takes back listed pending files whose kept copies still match; names each one that can't be.
-fn restore_pending(document: &mut Document, list: &[pending::PendingSample], warnings: &mut Vec<String>) -> Vec<String> {
+fn restore_pending(
+    document: &mut Document,
+    list: &[pending::PendingSample],
+    overwrites: &std::collections::BTreeSet<String>,
+    warnings: &mut Vec<String>,
+) -> Vec<String> {
     let mut names = Vec::new();
     for file in list {
-        match document.pending.restore(&file.name, &file.sha256) {
+        let overwrite = overwrites.contains(&file.name.to_ascii_lowercase());
+        match document.pending.restore_with_overwrite(&file.name, &file.sha256, overwrite) {
             Ok(_) => names.push(file.name.clone()),
             Err(error) => warnings.push(format!("{error} Its lane plays the skin's sound.")),
         }

@@ -141,6 +141,9 @@ pub(crate) struct SessionSettings {
     /// Per-lane Mixer fader gains (`project::lane_key` -> linear gain in `0.0..=2.0`, omitting unity `1.0`). Older builds ignore the field.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub lane_gains: BTreeMap<String, f32>,
+    /// Lowercased filenames in `pending_samples` that intentionally overwrite an existing slot file in place on Save.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub pending_overwrites: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -198,6 +201,7 @@ impl Default for SessionSettings {
             hit_colors: None,
             wave_gain: None,
             lane_gains: BTreeMap::new(),
+            pending_overwrites: BTreeSet::new(),
         }
     }
 }

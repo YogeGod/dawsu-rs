@@ -59,7 +59,7 @@ impl Application {
             self.spawn_live_sync_disk_parse();
             return;
         }
-        if !document.composer.dirty() {
+        if !self.has_dirty_beatmap() {
             self.start_reload_from_disk("Reloaded changes from disk", false);
         } else {
             self.doc_session.external_osu_changed = true;

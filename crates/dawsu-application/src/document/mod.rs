@@ -24,6 +24,17 @@ pub(crate) use save::{PreparedSave, last_written, sample_digest};
 pub use save::{save_document, save_document_with_cleanup};
 pub use save_report::SaveReport;
 
+#[derive(Clone)]
+pub(crate) struct SlotOverwriteSnapshot {
+    pub(crate) name: String,
+    pub(crate) lane: dawsu_foundation::SampleIdentity,
+    pub(crate) pending: Option<crate::pending::PendingFile>,
+    pub(crate) clip: Option<Arc<dawsu_audio::AudioClip>>,
+}
+
+/// Undo/redo snapshots for in-place drum slot replacements (keyed by global history step).
+pub(crate) type SlotOverwriteHistory = std::collections::BTreeMap<u64, (SlotOverwriteSnapshot, SlotOverwriteSnapshot)>;
+
 pub(crate) const DIFFICULTY_CHANGED: &str = "The difficulty changed on disk. Your edits are kept. Reopen or save a separate copy.";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
@@ -66,6 +77,7 @@ pub struct Document {
     pub(crate) lane_layout: Option<LaneLayout>,
     pub(crate) deleted_samples: std::collections::BTreeMap<u64, Vec<crate::lane_bulk::DeletedSample>>,
     pub(crate) lane_order_history: std::collections::BTreeMap<u64, (crate::lane_edit::LayoutOrders, crate::lane_edit::LayoutOrders)>,
+    pub(crate) slot_overwrite_history: SlotOverwriteHistory,
     pub(crate) volume_line_envelope: Option<dawsu_hitsounding::volume_envelope::VolumeEnvelope>,
     pub(crate) time_signatures: Vec<EditorTimeSignature>,
     pub(crate) editor_bars: Vec<EditorBarSection>,
@@ -173,6 +185,7 @@ impl Document {
             lane_layout: None,
             deleted_samples: Default::default(),
             lane_order_history: std::collections::BTreeMap::new(),
+            slot_overwrite_history: std::collections::BTreeMap::new(),
             volume_line_envelope: None,
             time_signatures: Vec::new(),
             editor_bars: Vec::new(),

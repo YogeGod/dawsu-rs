@@ -333,6 +333,7 @@ type PreviewModelKey = (std::path::PathBuf, Option<std::path::PathBuf>, u64);
 #[derive(Default)]
 pub struct Preview {
     model: Option<(PreviewModelKey, Shown)>,
+    pending_guide: Option<(PreviewModelKey, std::sync::mpsc::Receiver<Shown>)>,
     pub skin: crate::skin::Skin,
     sliders: slider_render::SliderRenderCache,
 }
@@ -350,15 +351,43 @@ fn white(alpha: f64) -> Color32 {
 /// `max_width` caps the playfield (Tauri's Inspector frame is at most 176 px wide; its own window
 /// is not capped). The skin row follows it; returns the newly selected skin ID when changed.
 pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &mut Preview, max_width: f32) -> Option<String> {
-    let Some(path) = app.document().map(|d| d.path.clone()) else {
+    let Some(doc) = app.document() else {
         ui.label(egui::RichText::new("Open a difficulty to see its objects").weak());
         return None;
     };
-    let guide_path = app.guide_active_path().map(|(_, p)| p.to_path_buf());
-    let key = (path, guide_path, app.document_generation());
+    let path = doc.path.clone();
+    let use_guide = doc.hs_mode || doc.file.hit_objects_shared().is_empty();
+    let guide_path = use_guide.then(|| app.guide_active_path().map(|(_, p)| p.to_path_buf())).flatten();
+    let gen_id = app.document_generation();
+    let key = (path, guide_path.clone(), gen_id);
+    if let Some((pending_key, rx)) = &preview.pending_guide {
+        if *pending_key != key {
+            preview.pending_guide = None;
+        } else if let Ok(loaded) = rx.try_recv() {
+            preview.model = Some((key.clone(), loaded));
+            preview.pending_guide = None;
+        } else {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
+        }
+    }
     if preview.model.as_ref().is_none_or(|(k, _)| *k != key) {
-        let shown = shown(dawsu_application::presentation::map_preview_data(app, &key.0));
-        preview.model = Some((key, shown));
+        if let Some(gp) = guide_path {
+            if preview.pending_guide.as_ref().is_none_or(|(pk, _)| *pk != key) {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let ctx = ui.ctx().clone();
+                std::thread::spawn(move || {
+                    let res = shown(dawsu_application::presentation::load_guide_preview_from_disk(&gp, gen_id));
+                    let _ = tx.send(res);
+                    ctx.request_repaint();
+                });
+                preview.pending_guide = Some((key.clone(), rx));
+            }
+            ui.label(egui::RichText::new("Loading guide preview…").small().weak());
+            return None;
+        } else {
+            let shown = shown(dawsu_application::presentation::map_preview_data(app, &key.0));
+            preview.model = Some((key, shown));
+        }
     }
     let (model_key, model) = match &preview.model {
         Some((k, Ok(Some(model)))) => (k, model),

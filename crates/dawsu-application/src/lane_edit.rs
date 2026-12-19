@@ -322,6 +322,22 @@ impl Application {
         Ok(())
     }
 
+    fn apply_slot_overwrite_snapshot(&mut self, snap: crate::document::SlotOverwriteSnapshot) {
+        if let Some(doc) = self.doc_session.document.as_mut() {
+            match snap.pending {
+                Some(file) => doc.pending.adopt(file),
+                None => doc.pending.release(&snap.name),
+            }
+        }
+        match snap.clip {
+            Some(clip) => self.register_samples(vec![(snap.name, clip)], false),
+            None => {
+                self.playback.samples.remove(&snap.lane);
+            }
+        }
+        self.sync_audio();
+    }
+
     pub(crate) fn undo_with_layout(&mut self) -> Result<(), String> {
         let slot = self.active_lane_slot();
         let colors_before = self.snapshot_colors_for_history();
@@ -347,6 +363,9 @@ impl Application {
         }
         if let Some(key) = undo_key {
             self.apply_tick_override_undo(key);
+            if let Some((before, _)) = self.doc_session.document.as_ref().and_then(|d| d.slot_overwrite_history.get(&key)).cloned() {
+                self.apply_slot_overwrite_snapshot(before);
+            }
         }
         self.sync_colors_after_history_step(colors_before);
         self.restore_active_lane(slot);
@@ -383,6 +402,9 @@ impl Application {
         }
         if let Some(key) = redo_key {
             self.apply_tick_override_redo(key);
+            if let Some((_, after)) = self.doc_session.document.as_ref().and_then(|d| d.slot_overwrite_history.get(&key)).cloned() {
+                self.apply_slot_overwrite_snapshot(after);
+            }
         }
         self.sync_colors_after_history_step(colors_before);
         self.restore_active_lane(slot);

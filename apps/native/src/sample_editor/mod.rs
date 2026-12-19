@@ -32,6 +32,7 @@ pub struct SampleEditorUiState {
     pub has_focus_or_hover: bool,
     /// Armed only after clicking Play inside the Sample Editor; disarmed on any click outside it.
     pub space_armed: bool,
+    was_open: bool,
 }
 
 /// Intercepts `Space` (only once Play has been pressed in Sample Editor), `Ctrl+Z`,
@@ -41,6 +42,7 @@ pub fn handle_keyboard(ctx: &egui::Context, app: &mut Application, state: &mut S
     if !app.sample_editor_is_open() {
         state.has_focus_or_hover = false;
         state.space_armed = false;
+        state.was_open = false;
         return false;
     }
     if !state.has_focus_or_hover {
@@ -83,8 +85,14 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SampleEditor
     let Some(snap) = app.sample_editor_snapshot() else {
         state.has_focus_or_hover = false;
         state.space_armed = false;
+        state.was_open = false;
         return;
     };
+    if !state.was_open {
+        state.was_open = true;
+        state.has_focus_or_hover = true;
+        state.space_armed = false;
+    }
 
     let mut open = true;
     let window_id = egui::Id::unique("sample-editor-window");
@@ -161,9 +169,10 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SampleEditor
             (i.pointer.primary_pressed() || i.pointer.secondary_pressed()).then(|| i.pointer.interact_pos().or_else(|| i.pointer.hover_pos())).flatten()
         });
         if let Some(pos) = click_pos {
+            let on_popup = ctx.layer_id_at(pos).is_some_and(|l| l.order > egui::Order::Middle);
             if rect.contains(pos) {
                 state.has_focus_or_hover = true;
-            } else {
+            } else if !on_popup {
                 state.has_focus_or_hover = false;
                 state.space_armed = false;
             }
@@ -172,6 +181,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SampleEditor
     if !open {
         state.has_focus_or_hover = false;
         state.space_armed = false;
+        state.was_open = false;
         app.close_sample_editor();
     }
 

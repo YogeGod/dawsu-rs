@@ -209,7 +209,12 @@ impl Pending {
 
     /// Takes back a pending file a project listed, when its kept bytes still match. Its claim is
     /// kept or made again.
+    #[cfg(test)]
     pub(crate) fn restore(&mut self, name: &str, sha256: &str) -> Result<PendingFile, String> {
+        self.restore_with_overwrite(name, sha256, false)
+    }
+
+    pub(crate) fn restore_with_overwrite(&mut self, name: &str, sha256: &str, overwrite: bool) -> Result<PendingFile, String> {
         bare_name(name)?;
         if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(format!("The kept copy of {name} has no valid checksum."));
@@ -228,7 +233,7 @@ impl Pending {
             Ok(_) => return Err(format!("{name} is now claimed by another sample.")),
             Err(_) => safe_write::create(&claim, sha256.as_bytes()).map_err(|_| format!("{name} is now claimed by another sample."))?,
         }
-        let file = PendingFile { name: name.to_string(), sha256: sha256.to_string(), path, overwrite: false };
+        let file = PendingFile { name: name.to_string(), sha256: sha256.to_string(), path, overwrite };
         Arc::make_mut(&mut self.files).insert(name.to_ascii_lowercase(), file.clone());
         self.revision = next_revision();
         Ok(file)
@@ -616,6 +621,10 @@ struct LedgerFile {
 
 mod strict;
 impl Ledger {
+    pub(crate) fn data_root(&self) -> Option<&Path> {
+        self.path.parent().and_then(Path::parent)
+    }
+
     /// The listed files, read under the ledger's lock. A ledger that isn't there lists nothing;
     /// one that can't be read is an error. A corrupt one is kept aside (see `read`).
     pub(crate) fn entries(&self) -> Result<Vec<PendingSample>, String> {
