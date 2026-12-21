@@ -593,6 +593,7 @@ impl Native {
             perf_probe::probe!("app.poll");
             announce::poll(&mut self.app, &mut self.start.home);
         }
+        perf_probe::probe!(other_jobs = "other_jobs");
         tour_targets::begin_frame(&ctx);
         self.prefs.poll_updates(&ctx);
         let linking = self.osu_link_rx.is_some();
@@ -603,10 +604,14 @@ impl Native {
         self.roll.poll_background(&ctx, &mut self.app);
         let closing = closing::guard(&ctx, &mut self.app, &mut self.closing, &self.update_state, &mut self.prefs.update_armed);
         let path = self.app.document().map(|d| d.path.clone());
+        perf_probe::probe_end!(other_jobs);
         // Edits, undo and mutes change the view state: the lanes are read again when it does.
         // The scene (lanes, selection, snap, coverage) is built once per view state and shared.
         // A new map or an edit can change the drum rows (Tauri `sync_on_document_open` each tick).
-        self.drums.sync_on_document_open(&mut self.app);
+        {
+            perf_probe::probe!("drums.sync");
+            self.drums.sync_on_document_open(&mut self.app);
+        }
         let scene_token = self.app.view_state_token().without_transport();
         let scene_changed = self.token != Some(scene_token) || self.drum_rev != self.drums.revision();
         if scene_changed {
@@ -631,6 +636,7 @@ impl Native {
             };
             self.view.clear_cache();
         }
+        perf_probe::probe!(view_sync = "view_sync");
         hit_motion::update(&mut self.view, scene_changed.then_some(&self.lanes), &self.app, &ctx);
         // The difficulty tabs count matches at the Shared Base window's leniency, so both agree.
         let leniency = self.shared_base.leniency();
@@ -669,10 +675,9 @@ impl Native {
         }
         if path != self.rows_for {
             self.rows_for = path.clone();
-            // Open where the hits start, not at 0:00 (Pan's first object is at 0:29.582).
-            let first = self.lanes.rows.iter().filter_map(|r| r.hits_ms.first().copied()).fold(f64::INFINITY, f64::min);
             self.view = timeline::View {
-                start_ms: if first.is_finite() { first - 1000.0 } else { 0.0 },
+                start_ms: self.scene.as_ref().map_or(0.0, |scene| scene.view_start),
+                ms_per_px: self.app.zoom().recip(),
                 song_height: timeline_ux::clamp_song_height(self.app.preferences().song_bar_height),
                 sizes: self.view.sizes,
                 ..timeline::View::default()
@@ -704,6 +709,7 @@ impl Native {
             self.drum_ui.force_open_picker = true;
         }
         self.inspector.mode = inspector::InspectorMode::from_flags(self.keys_mode, self.drum_view.as_ref().is_some_and(|v| v.enabled));
+        self.browser.editor_mode = self.inspector.mode;
         // Hitsounds/Drums Musical Typing ends when Keysounds mode starts (it has its own).
         self.musical_typing &= !self.keys_mode;
         let other_modal = self.drum_ui.modal()
@@ -772,6 +778,8 @@ impl Native {
         {
             self.overview.screen = if editor { overview_screen::Screen::Overview } else { overview_screen::Screen::Editor };
         }
+        perf_probe::probe_end!(view_sync);
+        perf_probe::probe!(shortcuts = "shortcuts");
         let sample_editor_keys = !other_modal && !self.palette.is_open() && sample_editor::handle_keyboard(&ctx, &mut self.app, &mut self.sample_editor_ui);
         let keys_open = self.app.document().is_some()
             && !widget_escape
@@ -955,32 +963,7 @@ impl Native {
             // mutating shortcuts are suppressed while any stroke is open, while quasimode key-ups
             // still finalize cleanly.
             let stroke_active = self.view.vol_handles.is_active() || self.app.is_stroke_open();
-            let now = ctx.input(|i| i.time) * 1000.0;
-            let tool_keys = quasimode::build_tool_key_map(&self.app.shortcuts());
-            let key_events: Vec<(egui::Key, bool, bool, egui::Modifiers)> = ctx.input(|i| {
-                i.events
-                    .iter()
-                    .filter_map(|e| match e {
-                        // Key-ups always end a held key, wherever the pointer is (Tauri listens on the window).
-                        egui::Event::Key { key, pressed, repeat, modifiers, .. } if !over_graph || !*pressed => Some((*key, *pressed, *repeat, *modifiers)),
-                        _ => None,
-                    })
-                    .collect()
-            });
-            let mut host = quasimode::AppHost { app: &mut self.app, dragging: self.stroke || stroke_active };
-            let mut taken = Vec::new();
-            for (key, pressed, repeat, m) in key_events {
-                let Some(c) = quasimode::key_char(key) else { continue };
-                if !pressed {
-                    self.quasimode.key_up(&mut host, c, now);
-                } else if !stroke_active && self.quasimode.key_down(&mut host, &tool_keys, c, m.ctrl || m.command, m.shift, m.alt, repeat, now) {
-                    taken.push(key);
-                }
-            }
-            self.quasimode.tick(&mut host, now);
-            if self.quasimode.is_active() {
-                ctx.request_repaint_after(std::time::Duration::from_millis(30));
-            }
+            let taken = self.handle_tool_keys(&ctx, stroke_active, over_graph);
             if stroke_active {
                 if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                     self.view.vol_handles.cancel();
@@ -1119,6 +1102,8 @@ impl Native {
 
         // The header row as Tauri's (`header.rs`): mark, menus, map chip, transport, Export…, Save, panels.
         // On the Start screen (no open map or File › Start screen), show only brand + menus pill.
+        perf_probe::probe_end!(shortcuts);
+        perf_probe::probe!(menu_bar = "menu_bar");
         let showing_start = self.app.document().is_none() || self.start.home;
         let chrome_fill = theme::palette().chrome;
         let rules = {
@@ -1172,25 +1157,32 @@ impl Native {
                             chrome::divider(ui);
                             ui.add_space(12.0);
                         }
+                        perf_probe::probe!(segment = "menu_buttons");
                         let asked = top_bar::menus_row(ui, &mut self.app, menu_checks, (!showing_start).then(|| bar_rect.center().x));
+                        perf_probe::probe_end!(segment);
                         if !showing_start {
                             let mut flex_w = 0.;
                             if !narrow {
                                 ui.add_space(12.0);
                                 let (chip_max, search_mode) = top_bar::chip_and_search(ui, bar_rect.center().x, editor);
                                 let flex_left = ui.cursor().left();
+                                perf_probe::probe!(segment = "map_chip");
                                 header::map_chip(ui, &mut self.app, self.scene.as_ref(), chip_max);
+                                perf_probe::probe_end!(segment);
                                 open_palette_from_bar = top_bar::search_button(ui, search_mode);
                                 flex_w = ui.cursor().left() - flex_left;
                             }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                perf_probe::probe!(segment = "header_right");
                                 header_right = header::right(ui, &mut self.app, editor, editor && !self.keys_mode, header_level, selection_time.as_deref());
+                                perf_probe::probe_end!(segment);
                                 ui.add_space(8.0);
                                 // Transport centred on the window, clipped to the gap between map_chip and Export….
                                 let transport_slot = ui.available_rect_before_wrap();
                                 if transport_slot.width() > 40.0 {
                                     self.transport.read_only = !editor;
                                     top_bar::centered_in_slot(ui, transport_slot, bar_rect.center().x, |ui| {
+                                        perf_probe::probe!(segment = "transport");
                                         transport::show(
                                             ui,
                                             &mut self.app,
@@ -1199,6 +1191,7 @@ impl Native {
                                             self.playback_start,
                                             header_level.saturating_sub(3),
                                         );
+                                        perf_probe::probe_end!(segment);
                                     });
                                 }
                                 // After the transport is drawn, so its width is this pass's at this step.
@@ -1400,6 +1393,8 @@ impl Native {
         // The one summary-job request per frame: it runs only while the Overview shows (plan § 8.2 M3).
         let overview_visible = !showing_start && !self.overview.is_editor() && !self.keys_mode;
         self.app.request_mapset_overview(overview_visible, if overview_visible { self.start.songs_cache() } else { None });
+        perf_probe::probe_end!(menu_bar);
+        sample_editor::show(ui, &mut self.app, &mut self.sample_editor_ui);
         let mut picker_opened_by_editor = false;
         if showing_start {
             let _ = self.transport.take_jumped_ms();
@@ -1427,6 +1422,7 @@ impl Native {
             self.show_editor(ui, &ctx, &path, other_modal);
             picker_opened_by_editor = !picker_before && self.tool_picker.is_some();
         }
+        perf_probe::probe!(windows = "windows");
         let editing_text = ctx.text_edit_focused();
         ctx.data_mut(|d| d.insert_temp(text_focus, editing_text));
 
@@ -1456,6 +1452,8 @@ impl Native {
         if let Some(target) = deleted.filter(|t| path.as_ref() == Some(&t.map)) {
             self.remove_lane(&target.source_key);
         }
+        perf_probe::probe_end!(windows);
+        perf_probe::probe!(drum_windows = "drum_windows");
         drums::windows(&ctx, &mut self.app, &mut self.drums, self.drum_view.as_ref(), self.scene.as_ref(), &mut self.drum_ui);
         export::window(&ctx, &mut self.app, &mut self.export, self.scene.as_ref().map_or(0, |s| s.lane_order.len()));
         stems::window(&ctx, &mut self.app, &mut self.stem_window);
@@ -1491,7 +1489,6 @@ impl Native {
             self.generate.show(&ctx, &mut self.app);
             sound_sets::show(&ctx, &mut self.app, &mut self.sound_sets);
         }
-        sample_editor::show(&ctx, &mut self.app, &mut self.sample_editor_ui);
         // The map preview in its own OS window; closing it brings the preview back to the Inspector.
         if self.preview_window && self.map_preview {
             let mut builder = egui::ViewportBuilder::default().with_title("Map preview").with_inner_size([560.0, 440.0]);
@@ -1528,10 +1525,12 @@ impl Native {
         let lane_names = shared_base::unique_lane_names(self.scene.iter().flat_map(|s| s.lanes.iter().map(|l| l.name.clone())));
         self.shared_base.show(&ctx, &mut self.app, &lane_names);
         let draw = dawsu_editor::tools::ToolKind::Draw.command().id;
-        let draw_key = self.app.shortcuts().into_iter().find(|(id, _, _)| *id == draw).and_then(|s| s.2.first().cloned());
+        let draw_key = self.app.keymap().keys_of(&draw).first().map(ToString::to_string);
         if let Some(transition) = quick_start::show(&ctx, &self.app, self.start.home, draw_key.as_deref(), &mut self.quick) {
             self.apply_tour_transition(&ctx, transition);
         }
+        perf_probe::probe_end!(drum_windows);
+        perf_probe::probe!(overlays = "overlays");
         bounce::keys_window(&ctx, &mut self.app, &mut self.roll, &mut self.key_bounce);
         let app_requested_picker = self.app.take_tool_picker_request();
         if app_requested_picker {
@@ -1604,6 +1603,8 @@ impl Native {
         );
         palette::show(&ctx, &mut self.app, &mut self.palette);
         self.debug_drawer.show(&ctx);
+        perf_probe::probe_end!(overlays);
+        perf_probe::probe!("finish");
         self.finish_frame(&ctx, prev_mode);
     }
 }

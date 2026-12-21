@@ -74,6 +74,9 @@ pub(crate) fn compact(
                         }
                     });
                 });
+                if ui.add_enabled_ui(!app.is_busy(), new_hs_button).inner {
+                    ask = Some(Ask::NewHs);
+                }
                 if ui.ctx().content_rect().width() >= crate::ribbon::STACK_WIDTH {
                     let reserve = if scene.selection.is_some() { 162. } else { 0. };
                     for path in scene.difficulties.iter().filter(|path| **path != scene.path) {
@@ -175,7 +178,19 @@ pub(crate) fn compact(
     (ask, mixer)
 }
 
+fn new_hs_button(ui: &mut egui::Ui) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(24., 24.), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "New HS difficulty"));
+    let p = crate::theme::palette();
+    if response.hovered() {
+        ui.painter().rect_filled(rect, crate::theme::RADIUS_SMALL, p.hover);
+    }
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "+", FontId::proportional(18.), p.accent);
+    response.on_hover_text("Choose a name and starter for a new hitsound difficulty").clicked()
+}
+
 pub enum Ask {
+    NewHs,
     Open(PathBuf),
     Studio,
     Capture,
@@ -237,6 +252,9 @@ pub fn show(ui: &mut egui::Ui, scene: &SceneSnapshot, busy: bool, base_on: bool,
                 let (sep, _) = ui.allocate_exact_size(vec2(1.0, 14.0), Sense::hover());
                 ui.painter().rect_filled(sep, 0.0, p.border);
                 ui.add_space(2.0);
+                if new_hs_button(ui) {
+                    ask = Some(Ask::NewHs);
+                }
                 let buttons_w = if base_on { 286.0 } else { 176.0 };
                 let tabs_w = (ui.available_width() - buttons_w).max(60.0);
                 ui.allocate_ui_with_layout(vec2(tabs_w, 32.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {

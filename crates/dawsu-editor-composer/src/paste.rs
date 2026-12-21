@@ -33,7 +33,7 @@ impl Composer {
             .into_iter()
             .map(|k| {
                 let m = &self.hitsounds().moments()[k.moment];
-                (m.time(), (k.lane.clone(), m.hit_volume(&k.lane), m.hit_color(&k.lane).map(str::to_owned)))
+                (m.time(), (k.lane.clone(), m.hit_volume(&k.lane), m.hit_color(&k.lane).map(str::to_owned), m.strike(&k.lane).cloned()))
             })
             .collect();
         self.clipboard.copy(items);
@@ -51,7 +51,8 @@ impl Composer {
         let mut skipped = 0;
         self.apply("Paste hits", |h| {
             let mut items = Vec::new();
-            for (time, (lane, v, color)) in clipboard {
+            let mut strikes = Vec::new();
+            for (time, (lane, v, color, strike)) in clipboard {
                 let moment = destination_at(h, time.ms(), v, 5.0);
                 // Decide the skip before placing: in default mode the smart-swap would otherwise
                 // rewrite the existing hit's color and volume.
@@ -60,8 +61,9 @@ impl Composer {
                     continue;
                 }
                 items.push((moment, lane, v, color));
+                strikes.push(strike);
             }
-            let placed = default_mode::put_back(h, &items, default_mode);
+            let placed = default_mode::put_back_recorded(h, &items, default_mode, strikes);
             added = items.iter().zip(placed).filter_map(|((moment, ..), lane)| Some(HitKey { moment: moment.0, lane: lane? })).collect();
             // Count only hits that exist after the paste, so the report and the selection match.
             added.retain(|key| h.moment(MomentId(key.moment)).has_hit(&key.lane));

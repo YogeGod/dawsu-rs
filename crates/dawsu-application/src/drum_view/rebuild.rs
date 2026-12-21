@@ -5,7 +5,7 @@
 //! 2. Live Cradle/GGD Lua snapshot extracted from `get_plugin_state` (`drum_vst_state_b64`).
 //! 3. Bundled fallback instrument preset (`match_instrument_kit`).
 
-use super::{BuiltKitSummary, DrumView, Kit, current_mapset, visible_lanes};
+use super::{BuiltKitSummary, DrumView, Kit, RebuildMode, current_mapset, visible_lanes};
 use crate::{Application, HsStarterMode, drum_library};
 use dawsu_hitsounding::drums::{
     Articulation, DrumKind, DrumMap, DrumRow, carry_row_colors, classify_articulation, is_hihat_row, kit_from_note_names, label, match_instrument_kit,
@@ -15,12 +15,20 @@ use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
+/// Only assignments made here in this session may follow a changed default.
+#[derive(Default, Clone)]
+pub(super) struct GeneratedLanes {
+    choices: BTreeMap<String, String>,
+    pub(super) rows: HashMap<String, (String, String)>,
+}
+
 const MAX_KIT_ROWS: usize = 4096;
 
 /// Where a rebuild kit preview's articulations came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RebuildKitSource {
+    Confirmed,
     /// Live VST3 `IUnitInfo::getProgramPitchName` (`NOTENAMES`).
     PluginNotes,
     /// Live Cradle/GGD Lua snapshot parsed from VST3 component state (`get_plugin_state`).
@@ -32,6 +40,7 @@ pub enum RebuildKitSource {
 impl RebuildKitSource {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Confirmed => "confirmed",
             Self::PluginNotes => "plugin_notes",
             Self::CradleState => "cradle_state",
             Self::Preset => "preset",
@@ -162,6 +171,12 @@ impl DrumView {
         let plugin_name =
             plugin_name_override.map(str::trim).filter(|s| !s.is_empty()).or_else(|| app.drum_vst_plugin_name()).unwrap_or("Drum VST3").to_string();
 
+        let fresh_state = if refresh_live { app.drum_vst_state_b64().ok() } else { app.cached_drum_vst_state_b64().map(str::to_owned) };
+        if fresh_state.is_some()
+            && let Some(map) = super::confirmed::load(app)
+        {
+            return Ok(super::confirmed::checklist(map, plugin_name));
+        }
         // Tier 1: Live VST3 `NOTENAMES`.
         let note_names: Vec<(u8, String)> = if refresh_live {
             app.drum_vst_note_names().unwrap_or_else(|_| app.cached_drum_vst_note_names().to_vec())
@@ -182,11 +197,7 @@ impl DrumView {
         }
 
         // Tier 2: Live Cradle/GGD VST3 component state snapshot.
-        let state_b64: Option<String> = if refresh_live {
-            app.drum_vst_state_b64().ok().or_else(|| app.cached_drum_vst_state_b64().map(str::to_owned))
-        } else {
-            app.cached_drum_vst_state_b64().map(str::to_owned)
-        };
+        let state_b64 = fresh_state.or_else(|| app.cached_drum_vst_state_b64().map(str::to_owned));
         if let Some(b64) = state_b64.as_deref()
             && let Some(cradle) = parse_cradle_state_b64(b64)
             && !cradle.groups.is_empty()
@@ -259,6 +270,24 @@ impl DrumView {
         save_to_library: bool,
         create_virtual_lanes: Option<bool>,
     ) -> Result<BuiltKitSummary, String> {
+        self.rebuild_with_mode(app, expected_map, preview, preset_name, save_to_library, create_virtual_lanes, RebuildMode::Merge)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn rebuild_with_mode(
+        &mut self,
+        app: &mut Application,
+        expected_map: &Path,
+        preview: &RebuildKitPreview,
+        preset_name: &str,
+        save_to_library: bool,
+        create_virtual_lanes: Option<bool>,
+        mode: RebuildMode,
+    ) -> Result<BuiltKitSummary, String> {
+        if app.is_stroke_open() {
+            return Err("Finish the edit before rebuilding.".into());
+        }
+        let prior = app.document().and_then(|d| self.kit_for(d)).cloned();
         current_mapset(app, expected_map)?;
         self.library.ensure_loaded(app.data_root());
 
@@ -285,10 +314,21 @@ impl DrumView {
         };
         used.insert(map_id.clone());
 
+        let confirmed =
+            if preview.source == RebuildKitSource::Confirmed { Some(super::confirmed::load(app).ok_or("This preset changed. Reopen Rebuild.")?) } else { None };
         let mut rows = Vec::with_capacity(selected.len());
         for item in selected {
             let row_name = drum_library::truncate_utf16(item.display_name.trim(), 128);
             if row_name.is_empty() {
+                continue;
+            }
+            if let Some(map) = &confirmed {
+                let row = map
+                    .rows
+                    .get(item.id)
+                    .filter(|r| r.name == item.display_name && r.midi_note == Some(item.midi_note))
+                    .ok_or("The confirmed mapping changed. Reopen Rebuild.")?;
+                rows.push(row.clone());
                 continue;
             }
             let row_id = self.library.next_guid(&used);
@@ -304,6 +344,8 @@ impl DrumView {
                 midi_note: Some(item.midi_note.min(127)),
                 input_note: None,
                 midi_channel: None,
+                strength: None,
+                input_velocity: None,
                 snap_divisor: None,
                 muted: false,
             });
@@ -314,15 +356,38 @@ impl DrumView {
 
         let mut preset = DrumMap { id: map_id, name: final_name, rows, audio: Vec::new() };
         preset.validate().map_err(|e| e.to_string())?;
+        let should_create_lanes = create_virtual_lanes
+            .unwrap_or_else(|| app.document().is_some_and(|d| d.starter_mode == Some(HsStarterMode::Vst3Kit) || visible_lanes(app).is_empty()));
+        let mut generated = self.generated_lanes.get(expected_map).cloned().unwrap_or_default();
+        let refresh_defaults = should_create_lanes && generated.choices != app.shell.preferences.drum_sound_defaults;
         if let Some(before) = self.map_before(app) {
+            // The first detected layout is only a guess, not a confirmed kit.
+            if !app.document().and_then(|doc| self.kit_for(doc)).is_some_and(|kit| kit.auto_detected) {
+                merge_existing_rows(app, &before, &mut preset, preview, (refresh_defaults && mode == RebuildMode::Merge).then_some(&generated), mode)?;
+            }
+            if !save_to_library && before.name == preset.name {
+                preset.id.clone_from(&before.id);
+                if preset == before && self.active_map(app).is_some() {
+                    return Ok(BuiltKitSummary { source: preview.source.as_str(), kit_name: preset.name, row_count: preset.rows.len() });
+                }
+            }
+            preset.validate().map_err(|e| e.to_string())?;
             let old = self.remember_colors(expected_map, &before);
             carry_row_colors(&old, &mut preset);
         }
 
-        let should_create_lanes = create_virtual_lanes
-            .unwrap_or_else(|| app.document().is_some_and(|d| d.starter_mode == Some(HsStarterMode::Vst3Kit) || visible_lanes(app).is_empty()));
         if should_create_lanes {
-            app.ensure_vst_kit_lanes(&mut preset, true);
+            let new: HashSet<_> = preset.rows.iter().filter(|r| r.lane.is_none()).map(|r| r.id.clone()).collect();
+            app.reroute_drum_rows(&mut preset, "Rebuild drum map", |row, _| row.lane.is_none() && row.midi_note.is_some());
+            generated.choices.clone_from(&app.shell.preferences.drum_sound_defaults);
+            generated.rows = preset
+                .rows
+                .iter()
+                .filter_map(|row| {
+                    let key = (row.name.clone(), row.lane.clone()?);
+                    (new.contains(&row.id) || generated.rows.get(&row.id) == Some(&key)).then(|| (row.id.clone(), key))
+                })
+                .collect();
         }
 
         if save_to_library {
@@ -331,7 +396,10 @@ impl DrumView {
 
         let kit_name = preset.name.clone();
         let row_count = preset.rows.len();
-        self.per_diff.insert(expected_map.to_path_buf(), Kit { preset, enabled: true, auto_detected: false });
+        self.generated_lanes.insert(expected_map.to_path_buf(), generated);
+        let next = Kit { preset, enabled: true, auto_detected: false };
+        app.record_kit_step(prior, next.clone());
+        self.per_diff.insert(expected_map.to_path_buf(), next);
         self.persist_per_diff(app);
         self.sync_app(app);
         self.bump_revision();
@@ -351,15 +419,85 @@ impl DrumView {
         refresh_notes: bool,
     ) -> Result<BuiltKitSummary, String> {
         let mut preview = self.preview_rebuild_from_instrument(app, expected_map, plugin_name_override, refresh_notes)?;
+        if refresh_notes && preview.source == RebuildKitSource::Preset && preview.source_label == "General MIDI" {
+            return Err("No kit names were reported. Load a named preset or use Drum Map Setup to import a map or assign notes.".into());
+        }
         if include_chokes {
             preview.set_chokes(true);
         }
         let kit_name = match preview.source {
             RebuildKitSource::Preset => preview.source_label.clone(),
-            RebuildKitSource::PluginNotes | RebuildKitSource::CradleState => preview.suggested_preset_name.clone(),
+            RebuildKitSource::Confirmed | RebuildKitSource::PluginNotes | RebuildKitSource::CradleState => preview.suggested_preset_name.clone(),
         };
         self.build_from_rebuild_selection(app, expected_map, &preview, &kit_name, false, create_virtual_lanes)
     }
+}
+
+/// Keep the mapper's ordering and assignments. A unique pitch can identify
+/// a renamed row within the same kit, but never choose between two aliases.
+fn merge_existing_rows(
+    app: &Application,
+    before: &DrumMap,
+    next: &mut DrumMap,
+    preview: &RebuildKitPreview,
+    refresh: Option<&GeneratedLanes>,
+    mode: RebuildMode,
+) -> Result<(), String> {
+    let Some(doc) = app.document() else { return Ok(()) };
+    let hits = doc.composer.hitsounds();
+    let occupied: HashSet<_> = hits.moments().iter().flat_map(|m| m.hits()).collect();
+    let matches = |a: &DrumRow, b: &DrumRow| a.midi_note == b.midi_note && a.name.eq_ignore_ascii_case(&b.name);
+    let same_kit = before.name.eq_ignore_ascii_case(&next.name) || before.rows.iter().any(|a| next.rows.iter().any(|b| matches(a, b)));
+    let mut merged = Vec::new();
+    let mut consumed = HashSet::new();
+    for row in &before.rows {
+        let occupied_row = || {
+            row.lane
+                .as_deref()
+                .and_then(|key| crate::drum_view_snapshot::resolve_row_lane_index(hits.lanes(), hits, key))
+                .is_some_and(|i| occupied.contains(&hits.lanes()[i].identity))
+        };
+        let candidates: Vec<_> = next.rows.iter().enumerate().filter(|(_, r)| r.midi_note == row.midi_note).collect();
+        let exact: Vec<_> = candidates.iter().filter(|(_, r)| matches(row, r)).collect();
+        let found = match exact.as_slice() {
+            [(index, _)] => Some(*index),
+            [] if mode == RebuildMode::Merge
+                && same_kit
+                && candidates.len() == 1
+                && before.rows.iter().filter(|r| r.midi_note == row.midi_note).count() == 1 =>
+            {
+                Some(candidates[0].0)
+            }
+            [] => None,
+            _ => return Err(format!("Multiple articulations match {}. Select just one before rebuilding.", row.name)),
+        };
+        if let Some(index) = found {
+            if !consumed.insert(index) {
+                return Err(format!("Multiple rows match {}. Resolve the duplicate mapping before rebuilding.", row.name));
+            }
+            let mut kept = row.clone();
+            if let Some((name, key)) = refresh.and_then(|g| g.rows.get(&row.id))
+                && name == &row.name
+                && Some(key) == row.lane.as_ref()
+                && !occupied_row()
+            {
+                kept.lane = None;
+            }
+            merged.push(kept);
+        } else {
+            let unchecked = preview
+                .groups
+                .iter()
+                .flat_map(|g| &g.items)
+                .any(|item| !item.included && Some(item.midi_note) == row.midi_note && item.display_name.eq_ignore_ascii_case(&row.name));
+            if occupied_row() || mode == RebuildMode::Append || (mode == RebuildMode::Merge && !unchecked) {
+                merged.push(row.clone());
+            }
+        }
+    }
+    merged.extend(next.rows.drain(..).enumerate().filter_map(|(i, row)| (!consumed.contains(&i)).then_some(row)));
+    next.rows = merged;
+    Ok(())
 }
 
 fn groups_from_note_names(note_names: &[(u8, String)]) -> Vec<RebuildKitGroup> {

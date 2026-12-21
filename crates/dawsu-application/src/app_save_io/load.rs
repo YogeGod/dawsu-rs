@@ -49,17 +49,32 @@ pub(crate) fn load(
     let mut warnings = dawsu_hitsounding::rules::compatibility_warnings(&document.file);
     // A recovery copy's pending files come back first, so every hit it restores finds its sound.
     if let Some(copy) = &recovery {
-        let empty_overwrites = std::collections::BTreeSet::new();
-        let names = restore_pending(&mut document, copy.pending(), &empty_overwrites, &mut warnings);
+        let overwrites = copy.verified_overwrites(&mapset)?;
+        let names = restore_pending(&mut document, copy.pending(), &overwrites, &mut warnings);
+        if overwrites.iter().any(|name| !document.pending.get(name).is_some_and(|f| f.overwrite)) {
+            return Err("A replacement sample could not be recovered. Check its kept copy and other open sessions.".into());
+        }
+        for name in overwrites {
+            let mut file = document.pending.get(&name).unwrap().clone();
+            file.recovered_before = copy.replacement_guard(&file.name);
+            document.pending.adopt(file);
+        }
         document.composer.history.update_external(|hits| hits.add_folder_samples(&names));
     }
     let mut project = project_root.and_then(|root| match project::Project::load(root, legacy_root, &document.path) {
         Ok(project) => Some(project),
         Err(error) => {
+            document.project_save_block =
+                Some(format!("Save paused because the editor project could not be read. {error}. Restore the project and reopen this difficulty."));
             warnings.push(format!("Session settings unavailable: {error}. The existing project file was kept."));
             None
         }
     });
+    if document.owned_hs_circles.is_empty()
+        && let Some(ownership) = project.as_ref().and_then(|p| p.settings.hs_circle_ownership.as_ref())
+    {
+        document.owned_hs_circles = ownership.verified_lines(&document.compile_base);
+    }
     // A recovery copy is matched against the decoded difficulty. It already holds the
     // loose hits from the project, and its row order and HS mode win over the project's.
     let recovered_view = match &mut recovery {
@@ -86,6 +101,11 @@ pub(crate) fn load(
         && let Some(gain_rec) = project.as_ref().and_then(|p| p.settings.gain_recovery.as_ref())
         && let Err(error) = gain_recovery::restore(&mut document, gain_rec, defaults)
     {
+        if gain_rec.has_collisions() || gain_rec.has_authored_for(document.file.original_bytes()) {
+            let message = format!("Save paused to protect editable hits. {error}. Restore the original samples and reopen this difficulty.");
+            warnings.push(message.clone());
+            document.project_save_block = Some(message);
+        }
         warnings.push(format!("Editable hit gains could not be restored: {error}"));
     }
     // What was last written: what the opened file holds, with its restored gains. Loose hits and
@@ -94,7 +114,14 @@ pub(crate) fn load(
         document.written = document.composer.hitsounds().clone();
     }
     if recovery.is_none()
-        && let Some(saved) = project.as_ref().and_then(|p| p.settings.unanchored.as_deref())
+        && let Some(saved) = project.as_ref().and_then(|p| {
+            p.settings
+                .gain_recovery
+                .as_ref()
+                .filter(|record| record.has_collisions())
+                .and_then(|record| record.split_loose(document.file.original_bytes()))
+                .or(p.settings.unanchored.as_deref())
+        })
     {
         restore_project_hits(&mut document.composer, saved)?;
     }
@@ -127,16 +154,37 @@ pub(crate) fn load(
         }
         document.bookmark_override = true;
     }
-    if let Some(hidden) = project.as_ref().and_then(|p| p.settings.hidden_lanes.as_ref()) {
-        document.composer.history.update_external(|hits| {
-            hits.restore_hidden_lanes(hidden.iter().filter_map(|key| project::lane_identity(key)));
-        });
-    }
     document.lane_layout = project.as_ref().and_then(|p| p.settings.lane_layout.clone());
+    let hidden = project.as_ref().and_then(|p| p.settings.hidden_lanes.as_ref());
+    if hidden.is_some() || !document.recovered_outputs.is_empty() {
+        // Keep verified output-only files in Add Lane. Preserve explicit layout
+        // choices and bindings. restore_hidden_lanes also protects every occupied slot.
+        let mut hide: Vec<_> = hidden.into_iter().flatten().filter_map(|key| project::lane_identity(key)).collect();
+        let hits = document.composer.hitsounds();
+        let bound: BTreeSet<_> = hits.lane_slots().flat_map(|(source, slot)| [source, slot]).collect();
+        for lane in &document.recovered_outputs {
+            let key = project::lane_key(lane);
+            if !bound.contains(lane)
+                && !key.starts_with("Skin|")
+                && !document
+                    .lane_layout
+                    .as_ref()
+                    .is_some_and(|layout| layout.lane_names.contains_key(&key) || layout.lane_colours.contains_key(&key) || layout.lane_order.contains(&key))
+            {
+                hide.push(lane.clone());
+            }
+        }
+        document.composer.history.update_external(|hits| hits.restore_hidden_lanes(hide.iter().cloned()));
+    }
     crate::colors::restore_colors_on_open(&mut document, project.as_ref().map(|p| &p.settings));
     // With no saved choice, a diff named as Generate names it ("Hitsounds", "Hitsounds 2") is a
     // Hitsounds diff, so a fresh install opens it as one.
-    let saved_hs = project.as_ref().and_then(|p| p.settings.hs_mode);
+    if project.as_ref().and_then(|p| p.settings.gain_recovery.as_ref()).is_some_and(|r| r.has_collisions()) {
+        warnings.push(crate::gain_recovery::DOWNGRADE_WARNING.to_owned());
+    }
+    let saved_hs = project.as_ref().and_then(|p| {
+        if p.settings.gain_recovery.as_ref().is_some_and(|r| r.split_for(document.file.original_bytes())) { Some(true) } else { p.settings.hs_mode }
+    });
     document.hs_mode = saved_hs.unwrap_or_else(|| {
         let version = document.version();
         let name = dawsu_hitsounding::generate::HITSOUNDS_VERSION;
@@ -174,11 +222,6 @@ pub(crate) fn load(
                 hits.restore_hidden_lanes(to_hide.iter().cloned());
             });
         }
-    }
-    if document.owned_hs_circles.is_empty()
-        && let Some(ownership) = project.as_ref().and_then(|p| p.settings.hs_circle_ownership.as_ref())
-    {
-        document.owned_hs_circles = ownership.verified_lines(&document.compile_base);
     }
     if let Some(signatures) = project.as_ref().and_then(|p| p.settings.time_signatures.clone()) {
         document.update_time_signatures(signatures);
@@ -234,6 +277,17 @@ pub(crate) fn load(
         },
         None => None,
     };
+    // Check paths and hash audio on the open worker. A saved empty choice can mean Clear.
+    let stem_path = project.as_ref().and_then(|p| p.settings.drum_stem_path.as_deref()).map(PathBuf::from).filter(|p| p.is_file());
+    #[cfg(feature = "stem-separation")]
+    let stem_path = stem_path.or_else(|| {
+        if project.as_ref().is_some_and(|p| p.has_saved_file) || !dawsu_stems::stems_dir(data_root).is_dir() {
+            return None;
+        }
+        let hash = dawsu_stems::file_sha256_hex(song_path.as_deref()?).ok()?;
+        let cached = dawsu_stems::stem_cache_path(data_root, &hash);
+        cached.is_file().then_some(cached)
+    });
     // Read-only osu! Ranking Criteria checks on the mapset's hitsound files; MP3 and over-48 kHz
     // files are named in the open warnings. Every difficulty's song audio is skipped.
     let (root, files, song) = (folder.to_path_buf(), document.files.clone(), document.file.value("General", "AudioFilename"));
@@ -303,7 +357,19 @@ pub(crate) fn load(
             }
         };
     let undo_legacy = crate::original_snapshot::undo_legacy(data_root, &mapset);
-    Ok(Loaded { snapshot_ready, undo_legacy, document, project, song_path, samples, warnings, recovery, outgoing_keep: None, extra_imported: Vec::new() })
+    Ok(Loaded {
+        snapshot_ready,
+        undo_legacy,
+        document,
+        project,
+        song_path,
+        stem_path,
+        samples,
+        warnings,
+        recovery,
+        outgoing_keep: None,
+        extra_imported: Vec::new(),
+    })
 }
 
 /// The pending files a record still lists for this mapset: the project of any of its
@@ -334,6 +400,9 @@ fn restore_pending(
 ) -> Vec<String> {
     let mut names = Vec::new();
     for file in list {
+        if document.pending.get(&file.name).is_some() {
+            continue;
+        }
         let overwrite = overwrites.contains(&file.name.to_ascii_lowercase());
         match document.pending.restore_with_overwrite(&file.name, &file.sha256, overwrite) {
             Ok(_) => names.push(file.name.clone()),

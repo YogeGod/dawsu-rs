@@ -72,8 +72,9 @@ impl Composer {
                 // Snap mode Objects quantizes to the closest object, the grid modes to the grid.
                 let target = Snap { on: true, mode: self.snap_mode, spacing: self.spacing }.time(&self.tempo, &self.object_times, time);
                 let time_shift = (target.ms() - time.ms()) * strength;
-                let moved = (moment.place() == Place::NoObject && time_shift.abs() > 1e-6)
-                    .then(|| (time.ms() + time_shift, moment.hit_volume(&key.lane), moment.hit_color(&key.lane).map(str::to_owned)));
+                let moved = (moment.place() == Place::NoObject && time_shift.abs() > 1e-6).then(|| {
+                    (time.ms() + time_shift, moment.hit_volume(&key.lane), (moment.hit_color(&key.lane).map(str::to_owned), moment.strike(&key.lane).cloned()))
+                });
                 Some((key, moved))
             })
             .collect();
@@ -91,7 +92,7 @@ impl Composer {
             let mut touched = BTreeSet::new();
             for (key, moved) in &mut values {
                 if let Some((time, volume, color)) = moved {
-                    key.moment = destinations.place(hits, *time, key.lane.clone(), *volume, color.as_deref(), 0.0).0;
+                    key.moment = destinations.place(hits, *time, key.lane.clone(), *volume, color, 0.0).0;
                     touched.insert((key.moment, *volume));
                 }
             }
@@ -136,7 +137,9 @@ impl Composer {
             .into_iter()
             .filter_map(|key| {
                 let moment = self.hitsounds().moments().get(key.moment)?;
-                moment.has_hit(&key.lane).then(|| (moment.time().ms(), moment.hit_volume(&key.lane), moment.hit_color(&key.lane).map(str::to_owned), key))
+                moment.has_hit(&key.lane).then(|| {
+                    (moment.time().ms(), moment.hit_volume(&key.lane), (moment.hit_color(&key.lane).map(str::to_owned), moment.strike(&key.lane).cloned()), key)
+                })
             })
             .collect();
         if originals.iter().enumerate().any(|(i, a)| originals[..i].iter().any(|b| b.3.lane == a.3.lane)) {
@@ -154,7 +157,7 @@ impl Composer {
             let mut destinations = Destinations::new(hits);
             let mut touched = BTreeSet::new();
             for (_, volume, color, key) in &originals {
-                let moment = destinations.place(hits, target, key.lane.clone(), *volume, color.as_deref(), 5.0).0;
+                let moment = destinations.place(hits, target, key.lane.clone(), *volume, color, 5.0).0;
                 touched.insert((moment, *volume));
                 selected.push(HitKey { moment, lane: key.lane.clone() });
             }
@@ -308,7 +311,9 @@ impl Composer {
             .iter()
             .filter_map(|key| {
                 let moment = self.hitsounds().moments().get(key.moment)?;
-                moment.has_hit(&key.lane).then(|| (key, moment.time().ms(), moment.hit_volume(&key.lane), moment.hit_color(&key.lane).map(str::to_owned)))
+                moment.has_hit(&key.lane).then(|| {
+                    (key, moment.time().ms(), moment.hit_volume(&key.lane), (moment.hit_color(&key.lane).map(str::to_owned), moment.strike(&key.lane).cloned()))
+                })
             })
             .collect();
         if originals.is_empty() || shifts.iter().all(|shift| shift.abs() < 1e-6) {
@@ -327,7 +332,7 @@ impl Composer {
             for shift in shifts {
                 for (key, time, volume, color) in &originals {
                     let lane = key.lane.clone();
-                    let moment = destinations.place(hits, (time + shift).max(0.0), lane.clone(), *volume, color.as_deref(), 5.0).0;
+                    let moment = destinations.place(hits, (time + shift).max(0.0), lane.clone(), *volume, color, 5.0).0;
                     touched.insert((moment, *volume));
                     selected.push(HitKey { moment, lane });
                 }
@@ -559,7 +564,15 @@ impl Destinations {
         Self { exact, objects }
     }
 
-    fn place(&mut self, hits: &mut Hitsounds, time: f64, lane: SampleIdentity, volume: i32, color: Option<&str>, tolerance: f64) -> MomentId {
+    fn place(
+        &mut self,
+        hits: &mut Hitsounds,
+        time: f64,
+        lane: SampleIdentity,
+        volume: i32,
+        style: &(Option<String>, Option<dawsu_hitsounding::model::DrumStrike>),
+        tolerance: f64,
+    ) -> MomentId {
         let key = EditTime(time);
         let id = self
             .exact
@@ -576,7 +589,12 @@ impl Destinations {
                 self.exact.insert(key, id);
                 id
             });
-        hits.add_hit_with_volume_and_color(id, lane, volume, color);
+        if !hits.moment(id).has_hit(&lane) {
+            hits.add_hit_with_volume_and_color(id, lane.clone(), volume, style.0.as_deref());
+            if let Some(strike) = &style.1 {
+                hits.set_strike(id, &lane, strike.clone());
+            }
+        }
         id
     }
 }

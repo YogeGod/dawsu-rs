@@ -7,6 +7,7 @@ use dawsu_editor::tools::ToolTarget;
 use dawsu_editor_composer::{BatchHit, BatchOptions, Composer, Policy};
 use dawsu_foundation::{SampleIdentity, SongTime};
 use dawsu_hitsounding::drums::{DrumMap, render_notes};
+use dawsu_hitsounding::model::DrumStrike;
 use dawsu_keysounding::{KeysoundNote, KeysoundProject};
 use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
@@ -31,6 +32,7 @@ pub struct RecordedTap {
     pub time_ms: f64,
     pub lane: SampleIdentity,
     pub volume: i32,
+    pub strike: Option<DrumStrike>,
 }
 
 /// Summary returned after capturing buffered retrospective MIDI notes / taps.
@@ -48,6 +50,7 @@ pub struct MidiListener {
     pub port_index: Option<usize>,
     pub port_name: Option<String>,
     pub last_error: Option<String>,
+    pub(crate) wake: Option<dawsu_live_sync::WakeCallback>,
     router: Option<MidiInputRouter>,
     rx: Option<mpsc::Receiver<TimestampedMidiEvent>>,
 }
@@ -55,6 +58,17 @@ pub struct MidiListener {
 impl MidiListener {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    fn input_callback(&self, tx: mpsc::Sender<TimestampedMidiEvent>) -> impl Fn(TimestampedMidiEvent) + Send + use<> {
+        let wake = self.wake.clone();
+        move |event| {
+            if tx.send(event).is_ok()
+                && let Some(wake) = &wake
+            {
+                wake();
+            }
+        }
     }
 
     pub fn is_connected(&self) -> bool {
@@ -80,7 +94,7 @@ impl MidiListener {
             }
             let mut router = MidiInputRouter::new();
             let (tx, rx) = mpsc::channel();
-            router.connect_port_timestamped_channel(&name, tx)?;
+            router.connect_port_timestamped(&name, self.input_callback(tx))?;
             self.router = Some(router);
             self.rx = Some(rx);
             self.port_index = Some(idx);
@@ -133,6 +147,7 @@ impl MidiListener {
 #[derive(Debug, Default)]
 pub struct RetrospectiveRing {
     midi: VecDeque<RecordedMidiNote>,
+    pub(crate) lanes: VecDeque<Option<SampleIdentity>>,
     taps: VecDeque<RecordedTap>,
 }
 
@@ -140,6 +155,7 @@ impl RetrospectiveRing {
     pub fn push_midi_note_on(&mut self, note: RecordedMidiNote) {
         if self.midi.len() >= RETROSPECTIVE_RING_CAPACITY {
             self.midi.pop_front();
+            self.lanes.pop_front();
         }
         self.midi.push_back(note);
     }
@@ -167,10 +183,12 @@ impl RetrospectiveRing {
 
     pub fn clear(&mut self) {
         self.midi.clear();
+        self.lanes.clear();
         self.taps.clear();
     }
 
     pub fn take_all(&mut self) -> (Vec<RecordedMidiNote>, Vec<RecordedTap>) {
+        self.lanes.clear();
         (self.midi.drain(..).collect(), self.taps.drain(..).collect())
     }
 }
@@ -202,6 +220,7 @@ pub struct MidiRecorder {
     pub listener: MidiListener,
     pub retrospective: RetrospectiveRing,
     recorded: Vec<RecordedMidiNote>,
+    pub(crate) lanes: Vec<Option<SampleIdentity>>,
     last_clock: Option<(Instant, f64, bool, f64)>,
 }
 
@@ -220,8 +239,25 @@ impl MidiRecorder {
             listener: MidiListener::new(),
             retrospective: RetrospectiveRing::default(),
             recorded: Vec::new(),
+            lanes: Vec::new(),
             last_clock: None,
         }
+    }
+
+    // Pin only resolved drum rows. An ambiguous input remains selectable on retry.
+    pub(crate) fn pin_rows(&mut self, routes: Option<&routing::Routes>, selected: Option<&SampleIdentity>) {
+        let resolve = |note: &RecordedMidiNote| {
+            let routes = routes.filter(|r| r.has_input(note.pitch))?;
+            routes.resolve(note, selected).ok().flatten().map(|(lane, _)| lane)
+        };
+        let ring = &mut self.retrospective;
+        ring.lanes.extend(ring.midi.iter().skip(ring.lanes.len()).map(resolve));
+        self.lanes.extend(self.recorded.iter().skip(self.lanes.len()).map(resolve));
+    }
+
+    pub(crate) fn retry(&mut self, notes: Vec<RecordedMidiNote>) {
+        self.recorded = notes;
+        self.armed = true;
     }
 
     /// Selects a persistent hardware MIDI port without arming recording.
@@ -235,6 +271,7 @@ impl MidiRecorder {
     /// Arms MIDI recording, keeping or opening the persistent MIDI input listener cleanly.
     pub fn arm(&mut self, port_index: Option<usize>) -> Result<Option<String>, String> {
         self.recorded.clear();
+        self.lanes.clear();
         self.last_clock = None;
         let name = if port_index.is_some() || !self.listener.is_connected() { self.listener.select_port(port_index)? } else { self.listener.port_name.clone() };
         self.port_index = self.listener.port_index;
@@ -268,7 +305,7 @@ impl MidiRecorder {
         std::mem::take(&mut self.recorded)
     }
 
-    /// Drains live MIDI input events at `1.0×` playback speed.
+    /// Drains live MIDI input events at `1.0Ã—` playback speed.
     pub fn poll(&mut self, position_ms: f64, playing: bool) -> Vec<MidiInputEvent> {
         self.poll_with_clock(position_ms, playing, 1.0, Instant::now())
     }
@@ -415,21 +452,49 @@ fn map_pitch_to_lane(pitch: u8, note_to_lane: &HashMap<u8, SampleIdentity>) -> O
     note_to_lane.get(&pitch).cloned()
 }
 
+pub(crate) mod routing;
+
 /// Commits recorded MIDI notes into `composer` as a single `"Record MIDI"` undo step.
 pub fn commit_to_composer(notes: &[RecordedMidiNote], composer: &mut Composer, drum_map: Option<&DrumMap>, snap_divisor: Option<u32>) -> Result<usize, String> {
+    record_notes(notes, composer, drum_map, snap_divisor, None)
+}
+
+pub(crate) fn record_notes(
+    notes: &[RecordedMidiNote],
+    composer: &mut Composer,
+    drum_map: Option<&DrumMap>,
+    snap_divisor: Option<u32>,
+    selected: Option<usize>,
+) -> Result<usize, String> {
     if notes.is_empty() {
         return Ok(0);
     }
-    let note_to_lane = build_pitch_to_lane_map(composer, drum_map);
+    let routes = routing::Routes::new(composer, drum_map);
+    record_notes_routed(notes, composer, &routes, snap_divisor, selected, &[])
+}
+
+pub(crate) fn record_notes_routed(
+    notes: &[RecordedMidiNote],
+    composer: &mut Composer,
+    routes: &routing::Routes,
+    snap_divisor: Option<u32>,
+    selected: Option<usize>,
+    lanes: &[Option<SampleIdentity>],
+) -> Result<usize, String> {
+    let selected = selected.and_then(|i| composer.lanes.get(i));
+    let mut strikes = Vec::new();
+    let mut volumes = Vec::new();
 
     let mut hits = Vec::with_capacity(notes.len());
-    for note in notes {
-        let Some(lane) = map_pitch_to_lane(note.pitch, &note_to_lane) else {
-            continue;
-        };
-        let time_ms = quantize_ms(composer, note.time_ms, snap_divisor);
+    for (i, note) in notes.iter().enumerate() {
+        let selected = lanes.get(i).and_then(Option::as_ref).or(selected);
+        let Some((lane, strike)) = routes.resolve(note, selected)? else { continue };
+        strikes.push(strike);
+        volumes.push(Some(routing::volume(note)));
+        let divisor = snap_divisor.map(|d| routes.grids.get(&lane).copied().unwrap_or(d));
+        let time_ms = quantize_ms(composer, note.time_ms, divisor);
         let strength = (f64::from(note.velocity) / 127.0).clamp(0.05, 1.0);
-        let grid = snap_divisor.filter(|d| *d > 0).map(|d| composer.grid_line(time_ms, d).0);
+        let grid = divisor.filter(|d| *d > 0).map(|d| composer.grid_line(time_ms, d).0);
         hits.push(BatchHit { time: time_ms, lane, strength, grid });
     }
     if hits.is_empty() {
@@ -437,22 +502,25 @@ pub fn commit_to_composer(notes: &[RecordedMidiNote], composer: &mut Composer, d
     }
     let options =
         BatchOptions { object_ms: 0.0, dedupe_ms: 2.0, shift_ms: 0.0, range: None, policy: Policy::Classic { filter_grid: false, include_unmatched: true } };
-    let report = composer.add_batch("Record MIDI", &hits, &options).map_err(|refusal| format!("Record MIDI failed: {refusal:?}"))?;
+    let report =
+        composer.add_batch_with_strikes("Record MIDI", &hits, &options, &volumes, &strikes).map_err(|refusal| format!("Record MIDI failed: {refusal:?}"))?;
     Ok(report.counts.added)
 }
 
-fn push_dedup_planned(planned: &mut Vec<(f64, SampleIdentity, i32)>, composer: &Composer, time_ms: f64, lane: &SampleIdentity, volume: i32) {
+type PlannedHit = (f64, SampleIdentity, i32, Option<DrumStrike>);
+
+fn push_dedup_planned(planned: &mut Vec<PlannedHit>, composer: &Composer, time_ms: f64, lane: &SampleIdentity, volume: i32, strike: Option<DrumStrike>) {
     if composer.hitsounds().lane(lane).is_none() {
         return;
     }
-    let duplicate = planned.iter().any(|(t, l, _)| l == lane && (*t - time_ms).abs() <= 2.0)
+    let duplicate = planned.iter().any(|(t, l, ..)| l == lane && (*t - time_ms).abs() <= 2.0)
         || composer.hitsounds().moments().iter().any(|m| (m.time().ms() - time_ms).abs() <= 0.5 && m.has_hit(lane));
     if !duplicate {
-        planned.push((time_ms, lane.clone(), volume));
+        planned.push((time_ms, lane.clone(), volume, strike));
     }
 }
 
-fn insert_planned_hits(action_label: &'static str, composer: &mut Composer, planned: &[(f64, SampleIdentity, i32)]) -> Result<usize, String> {
+fn insert_planned_hits(action_label: &'static str, composer: &mut Composer, planned: &[PlannedHit]) -> Result<usize, String> {
     if planned.is_empty() {
         return Ok(0);
     }
@@ -461,7 +529,7 @@ fn insert_planned_hits(action_label: &'static str, composer: &mut Composer, plan
     }
     let mut added_keys = Vec::with_capacity(planned.len());
     let _ = composer.history.apply(action_label, true, |h| {
-        for (time_ms, lane, vol) in planned {
+        for (time_ms, lane, vol, strike) in planned {
             let existing = h
                 .moments()
                 .iter()
@@ -475,6 +543,9 @@ fn insert_planned_hits(action_label: &'static str, composer: &mut Composer, plan
             };
             if !h.moment(id).has_hit(lane) {
                 h.add_hit_with_volume(id, lane.clone(), *vol);
+                if let Some(strike) = strike {
+                    h.set_strike(id, lane, strike.clone());
+                }
                 added_keys.push(dawsu_editor_composer::HitKey { moment: id.0, lane: lane.clone() });
             }
         }
@@ -490,16 +561,30 @@ fn insert_planned_hits(action_label: &'static str, composer: &mut Composer, plan
 /// respecting the composer's active snap mode (Grid, Grid relative, Objects, or Snap off)
 /// and preserving each tap's recorded volume.
 pub fn commit_taps_to_composer(taps: &[RecordedTap], composer: &mut Composer) -> Result<usize, String> {
+    record_taps(taps, composer, None)
+}
+
+pub(crate) fn record_taps(taps: &[RecordedTap], composer: &mut Composer, routes: Option<&routing::Routes>) -> Result<usize, String> {
     if taps.is_empty() {
         return Ok(0);
     }
     let mut planned = Vec::with_capacity(taps.len());
     for tap in taps {
         let raw_time = tap.time_ms.max(0.0);
-        let time_ms = if composer.snap_enabled { composer.snap(SongTime::from_ms(raw_time)).ms().max(0.0) } else { raw_time };
-        push_dedup_planned(&mut planned, composer, time_ms, &tap.lane, tap.volume.clamp(1, 100));
+        let time_ms = capture_time(composer, raw_time, None, routes, &tap.lane);
+        push_dedup_planned(&mut planned, composer, time_ms, &tap.lane, tap.volume.clamp(1, 100), tap.strike.clone());
     }
     insert_planned_hits("Record taps", composer, &planned)
+}
+
+fn capture_time(composer: &Composer, raw: f64, grid: Option<u32>, routes: Option<&routing::Routes>, lane: &SampleIdentity) -> f64 {
+    if grid.is_none() && !composer.snap_enabled {
+        return raw;
+    }
+    match routes.and_then(|r| r.grids.get(lane)).copied().or(grid) {
+        Some(d) => quantize_ms(composer, raw, Some(d)),
+        None => composer.snap(SongTime::from_ms(raw)).ms().max(0.0),
+    }
 }
 
 /// Commits buffered retrospective MIDI notes and keyboard taps together into `composer` as
@@ -511,36 +596,48 @@ pub fn commit_retrospective_to_composer(
     drum_map: Option<&DrumMap>,
     snap_divisor: Option<u32>,
 ) -> Result<usize, String> {
+    record_retrospective(notes, taps, composer, drum_map, snap_divisor, None)
+}
+
+pub(crate) fn record_retrospective(
+    notes: &[RecordedMidiNote],
+    taps: &[RecordedTap],
+    composer: &mut Composer,
+    drum_map: Option<&DrumMap>,
+    snap_divisor: Option<u32>,
+    selected: Option<usize>,
+) -> Result<usize, String> {
     if notes.is_empty() && taps.is_empty() {
         return Ok(0);
     }
-    let note_to_lane = build_pitch_to_lane_map(composer, drum_map);
+    let routes = routing::Routes::new(composer, drum_map);
+    record_retrospective_routed(notes, taps, composer, &routes, snap_divisor, selected, &[])
+}
+
+pub(crate) fn record_retrospective_routed(
+    notes: &[RecordedMidiNote],
+    taps: &[RecordedTap],
+    composer: &mut Composer,
+    routes: &routing::Routes,
+    snap_divisor: Option<u32>,
+    selected: Option<usize>,
+    lanes: &[Option<SampleIdentity>],
+) -> Result<usize, String> {
+    let selected = selected.and_then(|i| composer.lanes.get(i));
     let mut planned = Vec::with_capacity(notes.len() + taps.len());
-    for note in notes {
-        let Some(lane) = map_pitch_to_lane(note.pitch, &note_to_lane) else {
+    for (i, note) in notes.iter().enumerate() {
+        let selected = lanes.get(i).and_then(Option::as_ref).or(selected);
+        let Some((lane, strike)) = routes.resolve(note, selected)? else {
             continue;
         };
         let raw_ms = note.time_ms.max(0.0);
-        let time_ms = if snap_divisor.is_some() {
-            quantize_ms(composer, raw_ms, snap_divisor)
-        } else if composer.snap_enabled {
-            composer.snap(SongTime::from_ms(raw_ms)).ms().max(0.0)
-        } else {
-            raw_ms
-        };
-        let vol = ((f64::from(note.velocity) / 127.0) * 100.0).round().clamp(5.0, 100.0) as i32;
-        push_dedup_planned(&mut planned, composer, time_ms, &lane, vol);
+        let time_ms = capture_time(composer, raw_ms, snap_divisor, Some(routes), &lane);
+        push_dedup_planned(&mut planned, composer, time_ms, &lane, routing::volume(note), Some(strike));
     }
     for tap in taps {
         let raw_ms = tap.time_ms.max(0.0);
-        let time_ms = if snap_divisor.is_some() {
-            quantize_ms(composer, raw_ms, snap_divisor)
-        } else if composer.snap_enabled {
-            composer.snap(SongTime::from_ms(raw_ms)).ms().max(0.0)
-        } else {
-            raw_ms
-        };
-        push_dedup_planned(&mut planned, composer, time_ms, &tap.lane, tap.volume.clamp(1, 100));
+        let time_ms = capture_time(composer, raw_ms, snap_divisor, Some(routes), &tap.lane);
+        push_dedup_planned(&mut planned, composer, time_ms, &tap.lane, tap.volume.clamp(1, 100), tap.strike.clone());
     }
     insert_planned_hits("Capture retrospective", composer, &planned)
 }
@@ -610,6 +707,28 @@ mod tests {
     }
 
     #[test]
+    fn hardware_input_queues_before_waking_the_editor_without_waiting_for_a_poll() {
+        let mut app = crate::Application::headless();
+        let (tx, rx) = mpsc::channel();
+        let (wake, ready) = mpsc::channel();
+        app.set_live_sync_wake(std::sync::Arc::new(move || {
+            wake.send(()).unwrap();
+        }));
+        let callback = app.keysound.midi_recorder.listener.input_callback(tx);
+        for event in [MidiInputEvent::NoteOn { channel: 9, pitch: 36, velocity: 68 }, MidiInputEvent::NoteOff { channel: 9, pitch: 36 }] {
+            let received_at = Instant::now();
+            callback(TimestampedMidiEvent { received_at, event });
+            assert_eq!(ready.try_recv(), Ok(()), "the next frame should be requested immediately");
+            let queued = rx.try_recv().unwrap();
+            assert_eq!(queued.received_at, received_at);
+            assert_eq!(queued.event, event);
+        }
+        drop(rx);
+        callback(TimestampedMidiEvent { received_at: Instant::now(), event: MidiInputEvent::NoteOff { channel: 9, pitch: 36 } });
+        assert!(ready.try_recv().is_err());
+    }
+
+    #[test]
     fn poll_preserves_distinct_capture_timestamps_and_disarm_drains_tail() {
         use std::time::Duration;
 
@@ -662,10 +781,10 @@ mod tests {
         let lane_b = composer.lanes[1].clone();
         let before = composer.hitsounds().moments().len();
         let taps = vec![
-            RecordedTap { time_ms: 1122.0, lane: lane_a.clone(), volume: 80 },
+            RecordedTap { strike: None, time_ms: 1122.0, lane: lane_a.clone(), volume: 80 },
             // Duplicate within 2 ms of the snapped 1125 ms tap on the same lane -> deduplicated.
-            RecordedTap { time_ms: 1126.0, lane: lane_a.clone(), volume: 80 },
-            RecordedTap { time_ms: 1495.0, lane: lane_b.clone(), volume: 65 },
+            RecordedTap { strike: None, time_ms: 1126.0, lane: lane_a.clone(), volume: 80 },
+            RecordedTap { strike: None, time_ms: 1495.0, lane: lane_b.clone(), volume: 65 },
         ];
         let added = commit_taps_to_composer(&taps, &mut composer).unwrap();
         assert_eq!(added, 2);
@@ -746,7 +865,7 @@ mod tests {
 
         let before = composer.hitsounds().moments().len();
         let notes = vec![RecordedMidiNote { time_ms: 1122.0, pitch: 36, velocity: 100, channel: 9, duration_ms: Some(150.0) }];
-        let taps = vec![RecordedTap { time_ms: 1498.0, lane: composer.lanes[1].clone(), volume: 75 }];
+        let taps = vec![RecordedTap { strike: None, time_ms: 1498.0, lane: composer.lanes[1].clone(), volume: 75 }];
         let committed = commit_retrospective_to_composer(&notes, &taps, &mut composer, None, None).unwrap();
         assert_eq!(committed, 2);
         assert_eq!(composer.hitsounds().moments().len(), before + 2);
@@ -781,7 +900,7 @@ mod tests {
         assert_eq!(times(&composer), [1000.0, 1270.0], "Record MIDI lands on the closest object, no new moment");
 
         let mut composer = fresh();
-        let tap = vec![RecordedTap { time_ms: 1180.0, lane: composer.lanes[1].clone(), volume: 75 }];
+        let tap = vec![RecordedTap { strike: None, time_ms: 1180.0, lane: composer.lanes[1].clone(), volume: 75 }];
         assert_eq!(commit_retrospective_to_composer(&note, &tap, &mut composer, None, Some(4)).unwrap(), 2);
         assert_eq!(times(&composer), [1000.0, 1270.0], "a captured note and tap land on the closest object, no new moment");
     }

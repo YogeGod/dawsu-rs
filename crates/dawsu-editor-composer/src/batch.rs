@@ -302,6 +302,18 @@ impl Composer {
         options: &BatchOptions,
         volumes: &[Option<i32>],
     ) -> Result<BatchReport, BatchRefusal> {
+        self.add_batch_with_strikes(label, hits, options, volumes, &[])
+    }
+
+    /// Keep input strength and row on the exact hits accepted by the batch planner.
+    pub fn add_batch_with_strikes(
+        &mut self,
+        label: &str,
+        hits: &[BatchHit],
+        options: &BatchOptions,
+        volumes: &[Option<i32>],
+        strikes: &[dawsu_hitsounding::model::DrumStrike],
+    ) -> Result<BatchReport, BatchRefusal> {
         if self.history.is_transaction_open() {
             return Err(BatchRefusal::StepOpen);
         }
@@ -324,6 +336,9 @@ impl Composer {
                 h.add_hit(id, hits[*index].lane.clone());
                 if let Some(Some(gain)) = volumes.get(*index) {
                     h.set_hit_volume(id, &hits[*index].lane, (*gain).clamp(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR, 100));
+                }
+                if let Some(strike) = strikes.get(*index) {
+                    h.set_strike(id, &hits[*index].lane, strike.clone());
                 }
                 added.push(HitKey { moment: id.0, lane: hits[*index].lane.clone() });
             }

@@ -23,6 +23,8 @@
 mod box_tool;
 mod bubble;
 #[cfg(feature = "test-helper")]
+mod build_label;
+#[cfg(feature = "test-helper")]
 mod checklist_ui;
 #[cfg(feature = "test-helper")]
 mod clip;
@@ -64,10 +66,6 @@ use dawsu_application::HelperPreferences;
 use eframe::egui;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
-
-/// The main window's title in a test build (owner decision).
-#[cfg(feature = "test-helper")]
-pub(crate) const TITLE: &str = "dawsu! TEST";
 
 /// The commit this test build was made from: `DAWSU_BUILD_COMMIT` as `tools/make-test-build.ps1`
 /// sets it (`<sha>` or `<sha>-dirty`), or `unknown` (see `apps/native/build.rs`).
@@ -375,7 +373,7 @@ fn lock(shared: &Mutex<Helper>) -> MutexGuard<'_, Helper> {
 pub(crate) struct HelperPlugin {
     shared: Arc<Mutex<Helper>>,
     #[cfg(feature = "test-helper")]
-    title_sent: bool,
+    pending_title: Option<&'static str>,
     /// The viewport of each pass between `input_hook` and `output_hook` (immediate viewports nest).
     #[cfg(feature = "test-helper")]
     passes: Vec<egui::ViewportId>,
@@ -406,7 +404,7 @@ impl HelperPlugin {
         HelperPlugin {
             shared: Arc::new(Mutex::new(helper)),
             #[cfg(feature = "test-helper")]
-            title_sent: false,
+            pending_title: Some(build_label::title()),
             #[cfg(feature = "test-helper")]
             passes: Vec::new(),
         }
@@ -443,9 +441,8 @@ impl egui::Plugin for HelperPlugin {
             return;
         }
         // Sent on the first pass: commands queued in `setup` before it are not guaranteed.
-        if !self.title_sent {
-            self.title_sent = true;
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(TITLE.into()));
+        if let Some(title) = self.pending_title.take() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title.into()));
             // Mockup tokens (S7): here, not in `setup`, so `pixels_per_point` is the window's. The
             // worker writes the file (fsync and retries stay off the egui thread).
             if let Ok(json) = tokens::json(ui.ctx())

@@ -67,6 +67,31 @@ fn timeline_x_for_ms(native: &crate::Native, ms: f64) -> f32 {
 }
 
 #[test]
+fn ruler_menu_uses_clicked_time_and_leaves_playhead_alone_until_seek() {
+    let scratch = Scratch::new("ruler-menu");
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, write_tempo_shift_map(&scratch, 1000));
+    h.state_mut().app.set_snap_options(true, 1, 4, SnapMode::Grid);
+    for (time, label) in [(1148., "Set left locator"), (1800., "Set right locator"), (1800., "Enable loop"), (1560., "Seek here")] {
+        let pos = Pos2::new(timeline_x_for_ms(h.state(), time), h.state().view.drop_geom.timeline.top() + 30.);
+        h.input_mut().events.push(Event::PointerMoved(pos));
+        for pressed in [true, false] {
+            h.input_mut().events.push(Event::PointerButton { pos, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE });
+            h.step();
+        }
+        h.run_steps(2);
+        assert!(h.state().tool_picker.is_none());
+        assert_eq!(h.state().app.position_ms(), 0.);
+        h.get_by_label(label).click();
+        h.run_steps(3);
+    }
+    assert_eq!(h.state().app.locator_left(), 1125.);
+    assert_eq!(h.state().app.locator_right(), 1750.);
+    assert!(h.state().app.cycle_enabled());
+    assert_eq!(h.state().app.position_ms(), 1500.);
+}
+
+#[test]
 fn ruler_click_and_drag_snap_unless_ctrl_held() {
     let scratch = Scratch::new("fix04-ruler-snap");
     let map = write_tempo_shift_map(&scratch, 1000);
@@ -440,4 +465,43 @@ fn osu_preset_follow_and_center_stay_locked_through_editing_zoom_and_seek() {
     });
     harness.run_steps(2);
     assert_centered(&harness, "after Alt+Wheel zoom during playback in osu! preset");
+}
+
+#[test]
+fn difficulty_plus_reviews_hs_without_writing_a_map() {
+    let scratch = Scratch::new("hs-shortcut");
+    let map = write_tempo_shift_map(&scratch, 5000);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, map.clone());
+    harness.run_steps(2);
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "New HS difficulty").click();
+    harness.run_steps(3);
+    assert!(harness.state().app.output_review().is_none());
+    harness.get_by_label("Drum VST3 kit").click();
+    harness.run_steps(2);
+    harness.get_by_label("Choose an instrument to preview its kit.");
+    assert!(harness.state().app.output_review().is_none());
+    harness.get_by_label("Custom samples").click();
+    harness.run_steps(2);
+    harness.get_by_label("Review output").click();
+    super::step_until(&mut harness, Duration::from_secs(10), |n| n.app.output_review().is_some() || n.app.error().is_some());
+    assert!(harness.state().app.output_review().is_some(), "{:?}", harness.state().app.error());
+    assert_eq!(fs::read_dir(map.parent().unwrap()).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|ext| ext == "osu")).count(), 1);
+}
+
+#[test]
+fn daw_plain_wheel_pans_when_lanes_fit_without_seeking() {
+    let scratch = Scratch::new("daw-wheel-fit");
+    let mut harness = super::build_harness_with_size(&scratch, egui::vec2(1440., 1600.));
+    open_copied_map(&mut harness, write_tempo_shift_map(&scratch, 5000));
+    harness.state_mut().view.ms_per_px = 2.;
+    harness.state_mut().app.set_row_height(20.);
+    harness.run_steps(3);
+    let native = harness.state();
+    let lane = native.view.header_rects[0].1;
+    let before = native.view.start_ms;
+    let playhead = native.app.visual_position_ms();
+    super::scroll_at(&mut harness, lane.right_center() + egui::vec2(80., 0.), -80.);
+    assert!(harness.state().view.start_ms > before);
+    assert_eq!(harness.state().app.visual_position_ms(), playhead);
 }

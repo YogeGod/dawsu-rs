@@ -1,0 +1,64 @@
+//! Serialize a checkpoint off the UI thread, including replacement file digests.
+use super::*;
+use dawsu_foundation::safe_write;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Serialize)]
+struct CheckpointDataRef<'a> {
+    source: &'a PathBuf,
+    digest: &'a str,
+    files: &'a [String],
+    last_save: Option<&'a LastSave>,
+    working: Working,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    pending: &'a [crate::pending::PendingSample],
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    replacements: std::collections::BTreeMap<String, Option<String>>,
+}
+
+impl Checkpoint {
+    pub(crate) fn write(&self, root: &Path) -> Result<RecoveryOffer, String> {
+        self.write_with(root, || Ok(()))
+    }
+
+    /// As [`Self::write`]; `before_create` runs right before the file is created and can stop it.
+    pub(crate) fn write_with(&self, root: &Path, before_create: impl FnOnce() -> Result<(), String>) -> Result<RecoveryOffer, String> {
+        let created_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|error| error.to_string())?.as_millis() as u64;
+        let id = format!(
+            "{} - {} - {created_ms}-{}-{}.json",
+            filename_part(&self.mapset),
+            filename_part(&self.difficulty),
+            std::process::id(),
+            NEXT_COPY.fetch_add(1, Ordering::Relaxed)
+        );
+        let checkpoint = CheckpointDataRef {
+            source: &self.source,
+            digest: &self.digest,
+            files: &self.files,
+            last_save: self.last_save.as_deref(),
+            working: self.working.to_working(),
+            pending: &self.pending,
+            replacements: self
+                .replacements
+                .iter()
+                .map(|file| {
+                    let name = &file.name;
+                    let folder = self.source.parent().ok_or("Missing mapset folder")?;
+                    let prior = match &file.recovered_before {
+                        Some(expected) => expected.clone(),
+                        None => crate::pending::slot_digest(folder, name)?,
+                    };
+                    Ok::<_, String>((name.clone(), prior))
+                })
+                .collect::<Result<_, _>>()?,
+        };
+        let record =
+            Record { version: VERSION, offer: RecoveryOffer { id, mapset: self.mapset.clone(), difficulty: self.difficulty.clone(), created_ms }, checkpoint };
+        let directory = root.join("recovery");
+        fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+        let bytes = serde_json::to_vec(&record).map_err(|error| error.to_string())?;
+        before_create()?;
+        safe_write::create(&directory.join(&record.offer.id), &bytes).map_err(|error| error.to_string())?;
+        Ok(record.offer)
+    }
+}

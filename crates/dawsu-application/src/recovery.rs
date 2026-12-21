@@ -1,11 +1,12 @@
 //! Working hits and lanes that can be reopened without compiling or writing the difficulty.
 
 mod capture;
+mod write;
 
 use super::{Document, compile_snapshot};
 use crate::tick_sounds::{TickChange, tick_changes};
 use dawsu_editor::EditHistory;
-use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, SongTime, Sound, digest::sha256_hex, safe_write};
+use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, SongTime, Sound, digest::sha256_hex};
 use dawsu_hitsounding::{Hitsounds, MomentId};
 use serde::{Deserialize, Serialize, de};
 use std::{
@@ -17,7 +18,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 const VERSION: u32 = 1;
@@ -89,6 +90,7 @@ pub(super) struct Checkpoint {
     last_save: Option<Arc<LastSave>>,
     working: WorkingSnapshot,
     pending: Vec<crate::pending::PendingSample>,
+    replacements: Vec<crate::pending::PendingFile>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -113,17 +115,8 @@ pub(super) struct CheckpointData {
     /// copies from earlier builds have none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pending: Vec<crate::pending::PendingSample>,
-}
-
-#[derive(Serialize)]
-struct CheckpointDataRef<'a> {
-    source: &'a PathBuf,
-    digest: &'a str,
-    files: &'a [String],
-    last_save: Option<&'a LastSave>,
-    working: Working,
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    pending: &'a [crate::pending::PendingSample],
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    replacements: std::collections::BTreeMap<String, Option<String>>,
 }
 
 pub(crate) type DiskOrder = Arc<std::collections::HashMap<dawsu_hitsounding::Place, usize>>;
@@ -223,6 +216,8 @@ struct WorkingMoment {
     /// Per-hit volumes aligned with `hits`, omitted when every hit matches `volume`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     hit_volumes: Vec<i32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    strikes: Vec<Option<dawsu_hitsounding::model::DrumStrike>>,
 }
 
 // Serde adapters keep the recovery file's representation private to Application.
@@ -289,6 +284,10 @@ impl From<IndexValue> for CustomIndex {
     }
 }
 
+fn replacements(document: &Document) -> Vec<crate::pending::PendingFile> {
+    document.pending.files().filter(|f| f.overwrite).cloned().collect()
+}
+
 fn pending_list(document: &Document) -> Vec<crate::pending::PendingSample> {
     document.pending.files().map(|file| crate::pending::PendingSample { name: file.name.clone(), sha256: file.sha256.clone() }).collect()
 }
@@ -308,6 +307,7 @@ impl Checkpoint {
             last_save: None,
             working: WorkingSnapshot::capture(document),
             pending: pending_list(document),
+            replacements: replacements(document),
         }
     }
 
@@ -357,6 +357,7 @@ impl Checkpoint {
         }
         if self.pending_revision != document.pending.revision() {
             self.pending = pending_list(document);
+            self.replacements = replacements(document);
             self.pending_revision = document.pending.revision();
         }
         let history = &document.composer.history;
@@ -368,38 +369,6 @@ impl Checkpoint {
 
     pub(super) fn autosave_key(&self) -> AutosaveKey {
         (self.revision, self.pending_revision, self.working.hs_mode)
-    }
-
-    pub(super) fn write(&self, root: &Path) -> Result<RecoveryOffer, String> {
-        self.write_with(root, || Ok(()))
-    }
-
-    /// As [`Self::write`]; `before_create` runs right before the file is created and can stop it.
-    pub(super) fn write_with(&self, root: &Path, before_create: impl FnOnce() -> Result<(), String>) -> Result<RecoveryOffer, String> {
-        let created_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|error| error.to_string())?.as_millis() as u64;
-        let id = format!(
-            "{} - {} - {created_ms}-{}-{}.json",
-            filename_part(&self.mapset),
-            filename_part(&self.difficulty),
-            std::process::id(),
-            NEXT_COPY.fetch_add(1, Ordering::Relaxed)
-        );
-        let checkpoint = CheckpointDataRef {
-            source: &self.source,
-            digest: &self.digest,
-            files: &self.files,
-            last_save: self.last_save.as_deref(),
-            working: self.working.to_working(),
-            pending: &self.pending,
-        };
-        let record =
-            Record { version: VERSION, offer: RecoveryOffer { id, mapset: self.mapset.clone(), difficulty: self.difficulty.clone(), created_ms }, checkpoint };
-        let directory = root.join("recovery");
-        fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
-        let bytes = serde_json::to_vec(&record).map_err(|error| error.to_string())?;
-        before_create()?;
-        safe_write::create(&directory.join(&record.offer.id), &bytes).map_err(|error| error.to_string())?;
-        Ok(record.offer)
     }
 }
 
@@ -427,7 +396,7 @@ impl WorkingSnapshot {
 }
 
 impl WorkingHits {
-    fn apply(&self, mut base: Hitsounds, cancel: &AtomicBool) -> Result<Hitsounds, String> {
+    fn apply(&self, mut base: Hitsounds, document: &Document, cancel: &AtomicBool) -> Result<Hitsounds, String> {
         for body in &self.bodies {
             body.restore(&mut base)?;
         }
@@ -446,10 +415,13 @@ impl WorkingHits {
             let id = if index < anchored {
                 let id = MomentId(index);
                 let current = base.moment(id);
-                if current.time().ms().to_bits() != saved.time_bits {
+                if current.time().ms().to_bits() != saved.time_bits
+                    && !(matches!(current.place(), dawsu_hitsounding::Place::Circle(object) if document.owned_hs_circles.contains(&object.line()))
+                        && base.restore_hs_circle_time(id, SongTime::from_ms(time_ms), &document.compile_base))
+                {
                     return Err("The recovery copy's moments do not match the difficulty.".into());
                 }
-                let previous: Vec<_> = current.hits().cloned().collect();
+                let previous: Vec<_> = base.moment(id).hits().cloned().collect();
                 for lane in previous {
                     base.remove_hit(id, &lane);
                 }
@@ -460,6 +432,11 @@ impl WorkingHits {
             };
             for (hit_index, Sample(lane)) in saved.hits.iter().enumerate() {
                 base.add_hit(id, lane.clone());
+                if let Some(Some(strike)) = saved.strikes.get(hit_index)
+                    && !base.set_strike(id, lane, strike.clone())
+                {
+                    return Err("Invalid drum strength in the recovery copy.".into());
+                }
                 if let Some(&vol) = saved.hit_volumes.get(hit_index)
                     && vol != saved.volume
                 {
@@ -514,6 +491,24 @@ impl RecoveryCopy {
         &self.checkpoint.files
     }
 
+    pub(super) fn replacement_guard(&self, name: &str) -> Option<Option<String>> {
+        self.checkpoint.replacements.get(name).cloned()
+    }
+
+    pub(super) fn verified_overwrites(&self, folder: &Path) -> Result<std::collections::BTreeSet<String>, String> {
+        let mut names = std::collections::BTreeSet::new();
+        for file in self.pending() {
+            if let Some(before) = self.checkpoint.replacements.get(&file.name) {
+                let now = crate::pending::slot_digest(folder, &file.name)?;
+                if &now != before && now.as_ref() != Some(&file.sha256) {
+                    return Err(format!("{} changed since autosave. Recovery kept the newer file.", file.name));
+                }
+                names.insert(file.name.to_ascii_lowercase());
+            }
+        }
+        Ok(names)
+    }
+
     pub(super) fn pending(&self) -> &[crate::pending::PendingSample] {
         &self.checkpoint.pending
     }
@@ -535,17 +530,17 @@ impl RecoveryCopy {
     pub(super) fn apply(&mut self, document: &mut Document, loose_hits_saved_in_project: bool, cancel: &AtomicBool) -> Result<(), String> {
         let working = &self.checkpoint.working;
         let base = document.composer.hitsounds();
-        let restored = working.hits.apply(base.clone(), cancel)?;
+        if let Some(ownership) = self.checkpoint.last_save.as_ref().and_then(|save| save.ownership.as_ref()) {
+            document.owned_hs_circles = ownership.verified_lines(&document.compile_base);
+            if document.owned_hs_circles.is_empty() {
+                return Err("The recovered hitsound circles do not match the original difficulty.".into());
+            }
+        }
+        let restored = working.hits.apply(base.clone(), document, cancel)?;
         let (opened, saved_ticks) = (document.compile_base.clone(), self.checkpoint.last_save.as_ref().map_or(&[][..], |save| &save.ticks));
         let saved = if let Some(last_save) = &self.checkpoint.last_save {
             let reproduce_err = || -> Result<(), String> { Err("The recovery copy could not reproduce the last saved difficulty.".into()) };
-            if let Some(ownership) = &last_save.ownership {
-                document.owned_hs_circles = ownership.verified_lines(&document.compile_base);
-                if document.owned_hs_circles.is_empty() {
-                    return Err("The recovered hitsound circles do not match the original difficulty.".into());
-                }
-            }
-            let hits = last_save.hits.apply(base.clone(), cancel)?;
+            let hits = last_save.hits.apply(base.clone(), document, cancel)?;
             crate::tick_sounds::replay(&mut document.compile_base, &last_save.ticks);
             let (mut file, problems) = compile_snapshot(document, &hits, last_save.hs_mode, loose_hits_saved_in_project, &|| cancel.load(Ordering::Relaxed))?;
             // Save places mixes on green lines in both modes.
@@ -621,7 +616,7 @@ impl RecoveryCopy {
             // The hits the copy's last Save wrote are what a part Save leaves out goes back to.
             document.written = super::last_written(&hits, last_save.hs_mode);
             match &last_save.drawn {
-                Some(drawn) => drawn.apply(base.clone(), cancel)?,
+                Some(drawn) => drawn.apply(base.clone(), document, cancel)?,
                 None => hits,
             }
         } else {
@@ -812,6 +807,7 @@ mod tests {
                                 volume: m.volume,
                                 hits: m.hits.iter().map(|s| Sample(s.0.clone())).collect(),
                                 hit_volumes: m.hit_volumes.clone(),
+                                strikes: m.strikes.clone(),
                             })
                             .collect(),
                         placements: save
@@ -850,6 +846,7 @@ mod tests {
                                 volume: m.volume,
                                 hits: m.hits.iter().map(|s| Sample(s.0.clone())).collect(),
                                 hit_volumes: m.hit_volumes.clone(),
+                                strikes: m.strikes.clone(),
                             })
                             .collect(),
                         placements: d
@@ -897,6 +894,7 @@ mod tests {
                     ticks: tick_changes(document),
                 },
                 pending: pending_list(document),
+                replacements: Default::default(),
             },
         };
         serde_json::to_vec(&eager).unwrap()

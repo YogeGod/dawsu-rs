@@ -17,6 +17,32 @@ impl Application {
             self.jobs.async_jobs.audio_disconnected = true;
             self.bump_view_revision();
         }
+        // Drain timestamped taps before maintenance and disk-job completions.
+        let clock_snap = self.clock_snapshot();
+        let midi_events = self.keysound.midi_recorder.poll_with_snapshot(
+            clock_snap,
+            self.position_ms(),
+            self.is_playing(),
+            self.playback.playback_speed,
+            std::time::Instant::now(),
+        );
+        let routes = self
+            .editor_view
+            .drum_inputs
+            .as_ref()
+            .filter(|(generation, _)| self.editor_view.drum_row_groups.is_some() && *generation == self.document_generation())
+            .map(|(_, routes)| routes);
+        let selected = self.doc_session.document.as_ref().and_then(|d| d.composer.lanes.get(self.editor_view.active_lane));
+        self.keysound.midi_recorder.pin_rows(routes, selected);
+        if let Some(err) = self.keysound.midi_recorder.listener.last_error.take() {
+            self.shell.status = err;
+            self.bump_view_revision();
+        }
+        if !self.jobs.busy {
+            for ev in midi_events {
+                self.monitor_live_midi_event(&ev);
+            }
+        }
         let stroke_open = self.is_stroke_open();
         if !stroke_open {
             // Edits made outside the refreshing entry points still reach the recovery checkpoint.
@@ -34,23 +60,6 @@ impl Application {
         self.keysound.keysound_live.drain_retired();
         let _ = self.collect_retired_audio();
         self.poll_keysound_live_assets();
-        let clock_snap = self.clock_snapshot();
-        let midi_events = self.keysound.midi_recorder.poll_with_snapshot(
-            clock_snap,
-            self.position_ms(),
-            self.is_playing(),
-            self.playback.playback_speed,
-            std::time::Instant::now(),
-        );
-        if let Some(err) = self.keysound.midi_recorder.listener.last_error.take() {
-            self.shell.status = err;
-            self.bump_view_revision();
-        }
-        if !self.jobs.busy {
-            for ev in midi_events {
-                self.monitor_live_midi_event(&ev);
-            }
-        }
         // Before main's job: its arms can return early.
         self.poll_export();
         let song_result = match self.jobs.song_job.as_ref().map(|r| r.try_recv()) {
@@ -199,6 +208,9 @@ impl Application {
                         (Some(copy), Some(checkpoint)) => Some(copy.resume(checkpoint, &mut self.editor_view.tick_overrides, self.doc_session.opens + 1)),
                         _ => None,
                     };
+                    // An external edit can reorder the sample lanes. Preserve the
+                    // logical slot, not the outgoing document's row number.
+                    let reload_slot = preserve.as_ref().and_then(|_| self.active_lane_slot());
                     self.doc_session.document = Some(loaded.document);
                     self.close_sample_editor();
                     self.doc_session.base_layer.guide.on_mapset_open(path.parent().map(Path::to_path_buf));
@@ -245,7 +257,8 @@ impl Application {
                         self.playback.song = None;
                         self.playback.waveform.clear();
                         self.playback.song_wave_levels = None;
-                        self.playback.drum_stem_generation = self.doc_session.document_generation;
+                        // Stem loads and clears advance independently of document switches.
+                        self.playback.drum_stem_generation += 1;
                         self.playback.drum_stem_cancel.store(true, Ordering::Relaxed);
                         self.playback.drum_stem_job = None;
                         self.playback.drum_stem_loading = false;
@@ -281,9 +294,8 @@ impl Application {
                         self.playback.hitsounds_solo = false;
                         self.playback.lane_gains.clear();
                         self.editor_view.active_lane = 0;
-                        self.restore_active_lane(None);
                     } else {
-                        self.restore_active_lane(None);
+                        self.restore_active_lane(reload_slot);
                         self.reconcile_selection_after_reload();
                     }
                     let keep_mixer_fx = preserve.is_some() && !self.plugins.mixer_fx.session().is_empty();
@@ -299,6 +311,13 @@ impl Application {
                     self.doc_session.project = loaded.project;
                     let settings = self.doc_session.project.as_ref().map(|project| project.settings.clone()).unwrap_or_default();
                     if preserve.is_none() {
+                        self.restore_active_lane(settings.active_slot.as_deref().and_then(crate::project::lane_identity));
+                        if let Some(id) = settings.active_tool.as_deref()
+                            && let Some(tool) = dawsu_editor::tools::ToolKind::ALL.into_iter().find(|t| t.command().id == id)
+                            && tool != self.tool()
+                        {
+                            self.set_tool(tool);
+                        }
                         for (key, gain) in &settings.lane_gains {
                             if gain.is_finite()
                                 && let Some(lane) = crate::project::lane_identity(key)
@@ -311,22 +330,35 @@ impl Application {
                         }
                     }
                     let duration = self.duration_ms();
+                    // Until decoding finishes, duration only reflects the last
+                    // object (two seconds on an empty hitsound difficulty).
+                    let view_limit = if !keep_song && loaded.song_path.is_some() { duration.max(600_000.) * 10. } else { duration };
                     self.editor_view.locator_left = settings.locator_left.clamp(0.0, duration);
                     self.editor_view.locator_right = settings.locator_right.unwrap_or(duration).clamp(0.0, duration);
                     self.editor_view.cycle = settings.cycle && self.editor_view.locator_left != self.editor_view.locator_right;
                     self.editor_view.song_offset = if self.doc_session.project.is_some() { settings.song_offset } else { DEFAULT_SONG_OFFSET_MS };
                     if let Some(keep_view) = &preserve {
-                        self.editor_view.zoom = keep_view.zoom.clamp(MIN_ZOOM, 3.0);
+                        self.editor_view.zoom = keep_view.zoom.clamp(MIN_ZOOM, 20.0);
                         self.editor_view.row_height = keep_view.row_height.clamp(20.0, 65.0);
-                        self.set_view_start(keep_view.view_start.clamp(0.0, duration));
+                        self.set_view_start(keep_view.view_start.clamp(-1000.0, view_limit));
                         self.playback.playback_speed = keep_view.playback_speed;
                         if !keep_view.was_playing {
                             self.set_playback_position(keep_view.position_ms.clamp(0.0, duration));
                         }
                     } else {
-                        self.editor_view.zoom = settings.zoom.unwrap_or(0.12).clamp(MIN_ZOOM, 3.0);
+                        self.editor_view.zoom = settings.zoom.unwrap_or(0.2).clamp(MIN_ZOOM, 20.0);
                         self.editor_view.row_height = settings.row_height.unwrap_or(30.0).clamp(20.0, 65.0);
-                        self.set_view_start(settings.view_start.clamp(0.0, duration));
+                        // Only a new timeline starts one second before its first hit.
+                        let start = if settings.zoom.is_none() && settings.view_start == 0.0 {
+                            self.document()
+                                .and_then(|d| {
+                                    d.composer.hitsounds().moments().iter().filter(|m| m.hits().next().is_some()).map(|m| m.time().ms()).min_by(f64::total_cmp)
+                                })
+                                .map_or(0.0, |time| time - 1000.0)
+                        } else {
+                            settings.view_start
+                        };
+                        self.set_view_start(start.clamp(-1000.0, view_limit));
                         self.editor_view.wave_gain = crate::wave_gain::clamp(settings.wave_gain.unwrap_or(1.0));
                         self.set_playback_position(0.0);
                     }
@@ -370,12 +402,11 @@ impl Application {
                         }
                         self.spawn_song_decode(song_path);
                     }
-                    if let Some(stem_path_str) = settings.drum_stem_path.clone() {
-                        let stem_path = PathBuf::from(&stem_path_str);
-                        if stem_path.exists() {
-                            self.playback.drum_stem_path = Some(stem_path.clone());
-                            self.spawn_drum_stem_decode(stem_path, false);
-                        }
+                    if let Some(stem_path) = loaded.stem_path
+                        && self.playback.drum_stem_path.as_ref() != Some(&stem_path)
+                    {
+                        self.playback.drum_stem_path = Some(stem_path.clone());
+                        self.spawn_drum_stem_decode(stem_path, false);
                     }
                     self.shell.status = match vst_status_note {
                         Some(note) => format!("{base_status} ({note})"),
@@ -641,6 +672,9 @@ impl Application {
                             } else {
                                 let plural = |n: usize| if n == 1 { "" } else { "s" };
                                 let mut parts = Vec::new();
+                                if self.doc_session.project.as_ref().and_then(|p| p.settings.gain_recovery.as_ref()).is_some_and(|r| r.has_collisions()) {
+                                    parts.push(crate::gain_recovery::DOWNGRADE_WARNING.to_owned());
+                                }
                                 if left_out > 0 {
                                     parts.push(format!("{left_out} part{} left out.", plural(left_out)));
                                 }
@@ -688,12 +722,10 @@ impl Application {
         self.poll_sample_folder();
         self.poll_osu_watch();
         self.poll_live_sync();
-        if !self.is_stroke_open()
-            && self.doc_session.document.as_ref().is_some_and(|d| {
-                d.composer.history.version() != self.playback.cached_version || d.composer.listen_version != self.playback.cached_listen_version
-            })
-        {
-            self.sync_audio();
+        // While paused, audition requests below still play immediately. Build
+        // the song schedule once at playback start, using the latest edit.
+        if self.is_playing() {
+            self.sync_edited_schedule();
         }
         let requests = self.doc_session.document.as_mut().map(|d| std::mem::take(&mut d.composer.audition_requests)).unwrap_or_default();
         if self.shell.preferences.audition {

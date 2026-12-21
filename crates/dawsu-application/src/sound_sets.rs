@@ -259,6 +259,9 @@ impl Application {
         self.save_export.sound_set_prompts.clear();
         self.save_export.sound_set_check_pending = false;
         let Some(document) = self.doc_session.document.as_ref() else { return };
+        if document.project_save_block.is_some() {
+            return;
+        }
         let hits = document.composer.hitsounds();
         let accepted = self.doc_session.project.as_ref().map(|p| &p.accepted_versions);
         let data_root = &self.shell.data_root;
@@ -299,6 +302,9 @@ impl Application {
     /// the document, so only a newer one asks again, and writes no mapset file.
     pub fn answer_sound_set_prompt(&mut self, set_id: &str, update: bool) -> Result<(), String> {
         let Some(index) = self.save_export.sound_set_prompts.iter().position(|p| p.set_id == set_id) else { return Ok(()) };
+        if let Some(problem) = self.document().and_then(|d| d.project_save_block.as_ref()) {
+            return Err(problem.clone());
+        }
         if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current operation before updating a sound set.".into());
         }
@@ -1750,15 +1756,24 @@ Mode:0
         // A copied sample changed (its kept copy in dawsu!'s data folder): gain recovery can't put
         // the sounds back, so neither can the link.
         let clap = reopened.document().unwrap().pending.get("drum-hitclap2.wav").unwrap().path.clone();
+        let original = std::fs::read(&clap).unwrap();
         std::fs::write(&clap, wav(1)).unwrap();
         let mut changed = reopen(&f);
         assert!(links(&changed).is_empty());
         assert!(changed.shell.warnings.iter().any(|w| w.contains("Link not restored")), "{:?}", changed.shell.warnings);
-        // The next Save keeps the link it could not restore (M3).
-        save(&mut changed, &f);
+        // The next Save must preserve the link and its source recovery record together.
+        let before = project_bytes(&f);
+        changed.save_with_backups(f.scratch.path("backups"));
+        wait(&mut changed);
+        assert!(changed.shell.error.as_deref().is_some_and(|e| e.contains("protect editable hits")));
+        assert_eq!(project_bytes(&f), before);
         let record = serde_json::to_value(changed.doc_session.project.as_ref().unwrap().settings.sound_sets.as_ref().unwrap()).unwrap();
         assert_eq!(record["current"]["placements"].as_array().map(Vec::len), Some(1), "{record}");
         assert!(reopen(&f).shell.warnings.iter().any(|w| w.contains("Link not restored")), "still named on the next open");
+        std::fs::write(&clap, original).unwrap();
+        let recovered = reopen(&f);
+        assert_eq!(links(&recovered), links(&reopened));
+        assert_eq!(sounds_at(&recovered, 0), sounds_at(&reopened, 0));
     }
 
     #[test]
@@ -2013,6 +2028,23 @@ Mode:0
         assert_eq!(sounds_at(&reopened, 0).iter().map(|s| s.1).collect::<Vec<_>>(), [80, 80]);
         let digest = sha256_hex(&std::fs::read(library_set(&f)).unwrap());
         assert_eq!(reopened.document().unwrap().composer.hitsounds().placements()[0].set_digest, digest);
+    }
+
+    #[test]
+    fn blocked_project_cannot_keep_a_library_update_from_the_fallback_view() {
+        let f = placed_then_changed("blocked-update", Some(louder()));
+        let mut app = reopen(&f);
+        assert!(prompt(&mut app).is_some());
+        let before = project_bytes(&f);
+        app.doc_session.document.as_mut().unwrap().project_save_block = Some("Restore the missing sample".into());
+        let result = app.answer_sound_set_prompt(SET_ID, false);
+        assert_eq!(project_bytes(&f), before);
+        assert!(result.is_err());
+        app.ask_about_set_versions();
+        assert_eq!(prompt(&mut app), None);
+        assert!(app.session_settings(None, None, None, None).is_none());
+        assert_eq!(project_bytes(&f), before);
+        assert!(prompt(&mut reopen(&f)).is_some());
     }
 
     #[test]

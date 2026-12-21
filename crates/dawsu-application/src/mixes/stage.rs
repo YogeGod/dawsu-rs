@@ -332,7 +332,7 @@ impl MixFiles {
             if self.staged.iter().any(|existing| existing.path == path && existing.wav == bytes) {
                 continue;
             }
-            self.staged.push(StagedMix { path, wav: bytes, reuse, overwrite: false, index: Some(index), notes, default_copy: None });
+            self.staged.push(StagedMix { path, wav: bytes, reuse, overwrite_digest: None, index: Some(index), notes, default_copy: None });
             kept.push(i);
         }
         kept
@@ -410,6 +410,23 @@ impl MixFiles {
                 _ => None,
             })
             .unwrap_or_else(|| resolve_timing_set(expected, assets.folder_files, &mut roles.sections, place));
+        // Save can encode a solo addition at its own index. Only reuse the
+        // existing file if the object's implicit normal still resolves to skin.
+        if skip_same_slot_skin
+            && matches!(place, Place::Circle(_))
+            && let [(lane @ SampleIdentity::Standard { sound: Sound::Hit(role), index, .. }, volume)] = layers
+            && *role != Hitsound::Normal
+            && let Ok(n @ 2..) = i32::try_from(index.get())
+            && let Some(LaneSource::File(name)) = assets.source.lane(lane).map(|l| &l.source)
+            && dawsu_hitsounding::rules::read_sample_file_name(name).as_ref() == Some(lane)
+            && dawsu_hitsounding::rules::standard_plays_skin(&assets.folder_index, object_normal, Hitsound::Normal, n)
+            && target.lane(lane).is_some_and(|l| matches!(&l.source, LaneSource::File(actual) if actual == name))
+        {
+            indexes.reserve_index(index.get());
+            replace_moment(target, moment, merge.hits(index.get(), object_normal));
+            target.set_volume(moment, *volume);
+            return Ok(());
+        }
         let cache_key = (layers, (!merge.has_hitnormal()).then_some(object_normal));
         let (index, volume) = match roles.by_layers.get(&cache_key) {
             Some(found) => *found,
@@ -562,7 +579,10 @@ impl MixFiles {
                         let (index, reuse) = indexes.allocate(root, &mixed.bytes, format)?;
                         let identity = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(index) };
                         let path = root.join(format!("normal-hitnormal{index}.{}", mixed.extension));
-                        (identity, StagedMix { path, wav: mixed.bytes, reuse, overwrite: false, index: Some(index), notes: mixed.notes, default_copy: None })
+                        (
+                            identity,
+                            StagedMix { path, wav: mixed.bytes, reuse, overwrite_digest: None, index: Some(index), notes: mixed.notes, default_copy: None },
+                        )
                     } else {
                         let (name, staged) = StagedMix::new_generated_ext(root, mixed.bytes, mixed.notes, mixed.extension, existing.iter(), &mut names)?;
                         (SampleIdentity::File(name), staged)

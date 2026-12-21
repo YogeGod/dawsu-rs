@@ -33,6 +33,22 @@ pub fn hs_group_time(file: &OsuFile, time: SongTime) -> i64 {
     (time.ms() - offset_for(file.format_version())).round_ties_even() as i64
 }
 
+impl crate::Hitsounds {
+    /// Restore sub-millisecond timing only within the verified circle's file millisecond.
+    pub fn restore_hs_circle_time(&mut self, id: MomentId, time: SongTime, file: &OsuFile) -> bool {
+        let Some(moment) = self.moments.get_mut(id.0) else { return false };
+        if !matches!(moment.place(), Place::Circle(_))
+            || !time.ms().is_finite()
+            || (time.ms() - moment.time().ms()).abs() > 0.5
+            || hs_group_time(file, time) != hs_group_time(file, moment.time())
+        {
+            return false;
+        }
+        moment.time = time;
+        true
+    }
+}
+
 /// The moments with hits and no object that HS mode gives one circle each, by that circle's file
 /// time. [`compile_hs`] creates the circles in this order.
 pub fn hs_groups(file: &OsuFile, hitsounds: &Hitsounds) -> BTreeMap<i64, Vec<MomentId>> {

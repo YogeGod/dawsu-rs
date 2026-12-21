@@ -22,6 +22,15 @@ mod overview_playback;
 mod pointer_drag;
 mod problem_cursor;
 mod project_workflow;
+
+// Only armed in the isolated save-interruption child process.
+static STOP_SAVE_AT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+pub(crate) fn interrupt_save(point: &str) {
+    if STOP_SAVE_AT.get().is_some_and(|target| target == point) {
+        std::process::exit(73);
+    }
+}
 mod ruler_gesture;
 mod samples_and_stems;
 mod scene_snapshot_perf;

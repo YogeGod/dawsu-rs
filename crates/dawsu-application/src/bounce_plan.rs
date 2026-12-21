@@ -196,27 +196,77 @@ pub struct DrumBounceName {
 pub(crate) fn plan_osu_named_drum_export(
     hits: &[crate::vst3::Vst3DrumHit],
     lanes: &[dawsu_foundation::SampleIdentity],
+    strikes: &[Option<&dawsu_hitsounding::model::DrumStrike>],
     mode: crate::vst3::VelocityExportMode,
     taken: &mut std::collections::BTreeSet<String>,
     occupied: &std::collections::HashSet<dawsu_foundation::SampleIdentity>,
 ) -> Result<(crate::vst3::Vst3DrumExportPlan, Vec<DrumBounceName>), String> {
     use dawsu_foundation::{CustomIndex, SampleIdentity};
-    // One group for all non-osu lanes (`None`, planned as before), one per osu! lane, so two rows
-    // on one MIDI pitch never share a file.
-    let mut groups: Vec<(Option<SampleIdentity>, Vec<usize>)> = Vec::new();
-    for i in 0..hits.len() {
-        let key = lanes.get(i).filter(|lane| matches!(lane, SampleIdentity::Standard { .. })).cloned();
-        match groups.iter_mut().find(|(k, _)| *k == key) {
-            Some((_, indices)) => indices.push(i),
-            None => groups.push((key, vec![i])),
+    // A hit can still own a custom filename when the sample is missing or
+    // the hit was added after the last Save. Rendering there would merge hits.
+    taken.extend(occupied.iter().filter_map(|lane| match lane {
+        SampleIdentity::File(name) => Some(name.to_ascii_lowercase()),
+        SampleIdentity::Standard { .. } => None,
+    }));
+    // Legacy hits retain volume-based planning. Recorded hits share a layer
+    // only within their own row and pitch, independently of osu! loudness.
+    let mut groups = std::collections::BTreeMap::new();
+    let mut by_row = std::collections::BTreeMap::new();
+    let interval = match mode {
+        crate::vst3::VelocityExportMode::ExactPerVolume => 0,
+        crate::vst3::VelocityExportMode::Tiered { max_interval } => max_interval,
+    };
+    for (i, hit) in hits.iter().enumerate() {
+        let lane = lanes.get(i);
+        if let Some(strike) = strikes.get(i).copied().flatten() {
+            by_row.entry((lane, strike.row_id.as_deref(), hit.pitch)).or_insert_with(Vec::new).push((strike.velocity, i));
+        } else {
+            let slot = lane.filter(|lane| matches!(lane, SampleIdentity::Standard { .. })).cloned();
+            groups.entry((slot, None)).or_insert_with(Vec::new).push(i);
         }
     }
-    groups.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut plan = crate::vst3::Vst3DrumExportPlan { mode, jobs: Vec::new(), assignments: Vec::new(), saved_files_vs_exact: 0 };
+    let mut saved = 0;
+    for ((lane, row, pitch), mut notes) in by_row {
+        notes.sort_unstable();
+        let mut rest = notes.as_slice();
+        while let Some(&(low, _)) = rest.first() {
+            let end = rest.partition_point(|(v, _)| *v - low <= interval);
+            let (tier, next) = rest.split_at(end);
+            let sum: usize = tier.iter().map(|(v, _)| usize::from(*v)).sum();
+            let velocity = ((sum + end / 2) / end) as u8;
+            saved += tier.windows(2).filter(|pair| pair[0].0 != pair[1].0).count();
+            groups.insert((lane.cloned(), Some((row, pitch, velocity))), tier.iter().map(|(_, i)| *i).collect());
+            rest = next;
+        }
+    }
+    let mut plan = crate::vst3::Vst3DrumExportPlan { mode, jobs: Vec::new(), assignments: Vec::new(), saved_files_vs_exact: saved };
     let mut names = Vec::new();
-    for (lane, indices) in groups {
-        let group_hits: Vec<_> = indices.iter().map(|&i| hits[i].clone()).collect();
+    for ((lane, strike), indices) in groups {
+        let mut group_hits: Vec<_> = indices.iter().map(|&i| hits[i].clone()).collect();
+        if let Some((_, _, velocity)) = strike {
+            for hit in &mut group_hits {
+                // One render per pitch in this exact-strength group.
+                hit.volume = 100;
+                hit.name = format!("{}-midi-{velocity}", hit.name);
+            }
+        }
         let mut part = crate::vst3::plan_vst3_drum_export(&group_hits, mode);
+        if let Some((_, _, velocity)) = strike {
+            for job in &mut part.jobs {
+                job.midi_velocity = velocity;
+                job.min_volume = 100;
+                job.max_volume = 0;
+            }
+            for assignment in &mut part.assignments {
+                let volume = hits[indices[assignment.hit_index]].volume;
+                assignment.midi_velocity = velocity;
+                assignment.original_volume = volume;
+                assignment.tier_volume = volume;
+                let job = &mut part.jobs[assignment.job_index];
+                job.min_volume = job.min_volume.min(volume);
+                job.max_volume = job.max_volume.max(volume);
+            }
+        }
         if let Some(own @ SampleIdentity::Standard { set, sound, index }) = &lane {
             let label = crate::lane_name(&SampleIdentity::Standard { set: *set, sound: *sound, index: CustomIndex::new(0) });
             let mut next = index.get().max(1);
@@ -310,6 +360,7 @@ pub fn encode_wav16_stereo(stereo: &[f32], sample_rate: u32) -> Vec<u8> {
 // Declared here, not in lib.rs, so the VST3 kit pack maker sits next to the bounce it shares.
 #[path = "vst3_pack.rs"]
 pub mod vst3_pack;
+pub use crate::async_jobs::DrumConversionReview;
 
 #[cfg(test)]
 mod tests {
@@ -376,6 +427,22 @@ mod tests {
     }
 
     #[test]
+    fn tiered_strikes_group_by_strength_without_changing_hit_volume() {
+        use crate::vst3::VelocityExportMode;
+        use dawsu_foundation::{Hitsound, SampleSet};
+        let hits = [hit(38, 20, "Snare"), hit(38, 90, "Snare"), hit(38, 20, "Snare")];
+        let lane = osu_lane(SampleSet::Drum, Hitsound::Clap, 1);
+        let lanes = vec![lane; 3];
+        let strengths = [68, 69, 115].map(|velocity| dawsu_hitsounding::model::DrumStrike { velocity, row_id: Some("snare".into()) });
+        let strikes = strengths.each_ref().map(Some);
+        let plan = |mode| plan_osu_named_drum_export(&hits, &lanes, &strikes, mode, &mut Default::default(), &Default::default()).unwrap().0;
+        assert_eq!(plan(VelocityExportMode::ExactPerVolume).jobs.len(), 3);
+        let grouped = plan(VelocityExportMode::Tiered { max_interval: 20 });
+        assert_eq!(grouped.jobs.len(), 2);
+        assert_eq!(grouped.assignments.iter().map(|a| (a.midi_velocity, a.original_volume)).collect::<Vec<_>>(), [(69, 20), (69, 90), (115, 20)]);
+    }
+
+    #[test]
     fn osu_lane_rows_are_bounced_into_files_named_after_their_hitsound() {
         use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet};
         use std::collections::{BTreeSet, HashSet};
@@ -390,7 +457,7 @@ mod tests {
         // Notes already on normal-hitwhistle5 (no file yet) keep that index for themselves.
         let occupied: HashSet<SampleIdentity> = lanes.iter().cloned().chain([osu_lane(SampleSet::Normal, Hitsound::Whistle, 5)]).collect();
         let mode = crate::vst3::VelocityExportMode::Tiered { max_interval: 20 };
-        let (plan, names) = plan_osu_named_drum_export(&hits, &lanes, mode, &mut taken, &occupied).unwrap();
+        let (plan, names) = plan_osu_named_drum_export(&hits, &lanes, &[], mode, &mut taken, &occupied).unwrap();
 
         let files: Vec<&str> = plan.assignments.iter().map(|a| a.filename.as_str()).collect();
         assert_eq!(files, ["drum-hitnormal.wav", "drum-hitnormal3.wav", "soft-hitclap.wav", "normal-hitwhistle4.wav", "vst-hat-v50.wav"]);
@@ -408,7 +475,7 @@ mod tests {
         // A second layer for the tom on index 4 skips the index 5 notes already use.
         let hits = [hit(45, 20, "Tom"), hit(45, 90, "Tom")];
         let lanes = [tom.clone(), tom.clone()];
-        let (plan, names) = plan_osu_named_drum_export(&hits, &lanes, mode, &mut BTreeSet::new(), &occupied).unwrap();
+        let (plan, names) = plan_osu_named_drum_export(&hits, &lanes, &[], mode, &mut BTreeSet::new(), &occupied).unwrap();
         assert_eq!(plan.jobs.iter().map(|j| j.filename.as_str()).collect::<Vec<_>>(), ["normal-hitwhistle4.wav", "normal-hitwhistle6.wav"]);
         assert_eq!(names[1].skipped, ["normal-hitwhistle5.wav"]);
         assert_eq!(drum_bounce_layer_summary(&plan), "normal-hitwhistle4.wav (volume 20), normal-hitwhistle6.wav (volume 90)");

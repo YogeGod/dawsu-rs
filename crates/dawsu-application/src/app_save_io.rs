@@ -16,6 +16,7 @@ mod open;
 mod osz_export;
 mod poll;
 mod save;
+pub(crate) use save::loose_rows;
 mod session;
 
 #[cfg(test)]

@@ -426,19 +426,26 @@ fn hs_save_mix_reopens_without_duplicate_project_hits() {
     };
     let mut reopened = Application::headless();
     restart(&mut reopened);
-    let document = reopened.document().unwrap();
-    let hits = document.composer.hitsounds();
-    assert_eq!(project_hits(document).len(), 0);
-    let [moment] = hits.moments().iter().filter(|moment| moment.time().ms() >= 10_000.0).collect::<Vec<_>>()[..] else {
-        panic!("expected exactly one saved circle");
+    let check = |app: &Application| {
+        let moments = app.document().unwrap().composer.hitsounds().moments();
+        let hits = moments
+            .iter()
+            .filter(|m| m.time().ms() >= 10_000.)
+            .flat_map(|m| m.hits().map(move |lane| (m.time().ms(), lane.clone(), m.hit_volume(lane))))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            hits,
+            [(10000., SampleIdentity::File("normal-hitnormal2.wav".into()), 80), (10000.25, SampleIdentity::File("soft-hitclap3.wav".into()), 40)]
+        );
     };
-    // Both sample files play as the hitnormal, so Save mixes them into one hitnormal file at
-    // the louder one's volume.
-    let [SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index }] = moment.hits().collect::<Vec<_>>()[..] else {
-        panic!("expected one hitnormal");
-    };
-    assert_eq!(moment.volume(), 80);
-    let mix = dawsu_audio::decode(&folder.join(format!("normal-hitnormal{}.wav", index.get()))).unwrap();
+    check(&reopened);
+    let wave = std::fs::read_dir(&folder)
+        .unwrap()
+        .flatten()
+        .map(|f| f.path())
+        .find(|p| p.file_name().unwrap().to_string_lossy().starts_with("normal-hitnormal") && !p.ends_with("normal-hitnormal2.wav"))
+        .unwrap();
+    let mix = dawsu_audio::decode(&wave).unwrap();
     // Two frames of sound, padded with silence to 25 ms (osu! ranking, 2026-12-10).
     assert_eq!(mix.samples.len(), 2 * 1200);
     for (actual, expected) in mix.samples.iter().zip([0.25, 0.25, 0.125, 0.125]) {
@@ -447,6 +454,9 @@ fn hs_save_mix_reopens_without_duplicate_project_hits() {
     assert!(mix.samples[4..].iter().all(|s| *s == 0.0));
     save(&mut app);
     save(&mut reopened);
+    let mut again = Application::headless();
+    restart(&mut again);
+    check(&again);
     assert_eq!(std::fs::read(&map).unwrap(), saved);
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 4);
 }

@@ -726,7 +726,8 @@ fn map_editor(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, vi
                     && let Some(vst) = app.drum_vst()
                     && let Some(note) = row.midi_note
                 {
-                    vst.preview(note, 110);
+                    let strength = drums.active_map(app).and_then(|map| map.rows.get(row.index)).and_then(|r| r.strength).unwrap_or(100);
+                    vst.preview(note, strength);
                 }
                 egui::ComboBox::from_id_salt(("drum-choke", row.index)).selected_text(format_choke_group(row.choke_group)).show_ui(ui, |ui| {
                     for group in [None, Some(1), Some(2)] {

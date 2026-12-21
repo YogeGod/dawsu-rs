@@ -12,7 +12,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod source_backup;
+
 const VERSION: u32 = 1;
+const SOURCE_MOMENTS_VERSION: u32 = 2;
+
+fn file_version(settings: &SessionSettings) -> u32 {
+    if settings.gain_recovery.as_ref().is_some_and(|r| r.has_collisions()) { SOURCE_MOMENTS_VERSION } else { VERSION }
+}
 const MAX_PROJECT_BYTES: u64 = 192 * 1024 * 1024;
 const MAX_LEGACY_BYTES: u64 = 192 * 1024 * 1024;
 
@@ -75,6 +82,10 @@ pub(crate) struct SessionSettings {
     pub cycle: bool,
     pub zoom: Option<f64>,
     pub row_height: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_slot: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_tool: Option<String>,
     pub view_start: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bookmarks: Option<Vec<ProjectBookmark>>,
@@ -175,6 +186,8 @@ impl Default for SessionSettings {
             cycle: false,
             zoom: None,
             row_height: None,
+            active_slot: None,
+            active_tool: None,
             view_start: 0.0,
             bookmarks: None,
             unanchored: None,
@@ -408,7 +421,7 @@ impl Project {
         let offset_saved_before = offset_marker(&path).exists();
         let (settings, has_saved_file) = if let Some(bytes) = &expected {
             let data: FileData = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-            if data.version != VERSION {
+            if data.version != file_version(&data.settings) {
                 return Err(format!("Unsupported session file version {}", data.version));
             }
             let mut settings = data.settings;
@@ -465,12 +478,18 @@ impl Project {
         Ok(())
     }
 
-    pub fn save(&mut self, mut settings: SessionSettings) -> Result<(), String> {
+    pub fn save(&mut self, settings: SessionSettings) -> Result<(), String> {
+        self.save_and_finish(settings, || Ok(()))
+    }
+
+    /// The starter's map and session form one operation. Delay the offset
+    /// marker until the map is recorded, and keep any concurrent session edit.
+    pub(super) fn save_and_finish(&mut self, mut settings: SessionSettings, finish: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
         settings.song_offset_v2 = Some(true);
         if self.settings == settings {
-            return Ok(());
+            return finish();
         }
-        let bytes = serde_json::to_vec_pretty(&FileData { version: VERSION, settings: settings.clone() }).map_err(|e| e.to_string())?;
+        let bytes = serde_json::to_vec_pretty(&FileData { version: file_version(&settings), settings: settings.clone() }).map_err(|e| e.to_string())?;
         if bytes.len() as u64 > MAX_PROJECT_BYTES {
             return Err("Session exceeds the supported size limit".into());
         }
@@ -485,6 +504,17 @@ impl Project {
             }
         } else {
             safe_write::create(&self.path, &bytes).map_err(|e| e.to_string())?;
+        }
+        if let Err(error) = finish() {
+            let backup = BackupPolicy::new(folder.join("backups"), 5);
+            let restored = match &self.expected {
+                Some(old) => matches!(safe_write::replace(&self.path, &bytes, old, &backup), Ok(WriteOutcome::Saved { .. })),
+                None => {
+                    crate::original_snapshot::recovery_set::optional(&self.path).is_ok_and(|v| v.as_ref() == Some(&bytes))
+                        && fs::remove_file(&self.path).is_ok()
+                }
+            };
+            return Err(if restored { error } else { format!("{error} Could not safely restore {}. Check the session before retrying.", self.path.display()) });
         }
         self.expected = Some(bytes);
         self.has_saved_file = true;

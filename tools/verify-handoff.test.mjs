@@ -357,11 +357,15 @@ const hasPwsh = process.platform === "win32" && spawnSync("pwsh", ["-NoProfile",
 
 // With `nativeExe` (bytes), the fake cargo "builds" fine and the release folder already holds that
 // dawsu-native.exe and a dawsu-helper.exe that is not a real program.
-function makeTestBuild(extraArgs, targetDir, { nativeExe } = {}) {
+function makeTestBuild(extraArgs, targetDir, { nativeExe, history = 0, lastNumber } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "dawsu-make-test-build-"));
   const cargo = join(dir, "fake-cargo.cmd");
-  writeFileSync(cargo, `@echo %* >> "%~dp0cargo-calls.txt"\r\n@exit /b ${nativeExe ? 0 : 1}\r\n`);
+  writeFileSync(cargo, `@echo [%DAWSU_TEST_BUILD_NUMBER%] %* >> "%~dp0cargo-calls.txt"\r\n@exit /b ${nativeExe ? 0 : 1}\r\n`);
   const data = join(dir, "data");
+  const counter = join(data, "build-number.txt");
+  if (history || lastNumber !== undefined) mkdirSync(data);
+  if (history) writeFileSync(join(data, "builds.json"), JSON.stringify({ builds: Array(history).fill({}) }));
+  if (lastNumber !== undefined) writeFileSync(counter, String(lastNumber));
   const out = join(dir, "out");
   const target = targetDir ?? join(dir, "target");
   if (nativeExe) {
@@ -379,6 +383,7 @@ function makeTestBuild(extraArgs, targetDir, { nativeExe } = {}) {
     cargoCalled: existsSync(join(dir, "cargo-calls.txt")),
     cargoCalls: existsSync(join(dir, "cargo-calls.txt")) ? readFileSync(join(dir, "cargo-calls.txt"), "utf8").trim().split(/\r?\n/) : [],
     buildsJson: existsSync(join(data, "builds.json")),
+    number: existsSync(counter) ? readFileSync(counter, "utf8").trim() : undefined,
     checklistJson: existsSync(join(data, "checklist.json")),
     copied: existsSync(join(out, "dawsu-native.exe")) || existsSync(join(out, "dawsu-helper.exe")),
   };
@@ -392,8 +397,25 @@ test("make-test-build.ps1 writes no builds.json entry when the build fails", { s
   assert.ok(run.cargoCalled, `positive control: the script reached the build\n${run.output}`);
   assert.match(run.output, /The app build failed/);
   assert.equal(run.cargoCalls.length, 1, `the script stops at the first failed build\n${run.cargoCalls.join("\n")}`);
+  assert.match(run.cargoCalls[0], /^\[1\] build -p dawsu-native/);
+  assert.equal(run.number, undefined, "a failed compile does not use a number");
   assert.ok(!run.buildsJson && !run.checklistJson, "no list and no builds.json after a failed build");
   assert.ok(!run.copied, "nothing copied after a failed build");
+});
+
+test("make-test-build.ps1 numbers the app independently of the checklist history", { skip: !hasPwsh && "needs Windows and pwsh" }, () => {
+  // The fake CLI fails after the application has been copied. That exe must keep its own number.
+  const nativeExe = fakeExe(true);
+  const first = makeTestBuild([], undefined, { nativeExe, history: 24 });
+  assert.match(first.cargoCalls[0], /^\[25\] build -p dawsu-native/);
+  assert.equal(first.number, "25", first.output);
+  const next = makeTestBuild([], undefined, { nativeExe, history: 24, lastNumber: 25 });
+  assert.match(next.cargoCalls[0], /^\[26\] build -p dawsu-native/);
+  assert.equal(next.number, "26", next.output);
+  const checklist = makeTestBuild(["-ChecklistOnly"], undefined, { nativeExe, lastNumber: 26 });
+  assert.equal(checklist.number, "26");
+  const corrupt = makeTestBuild([], undefined, { nativeExe, lastNumber: "?" });
+  assert.ok(!corrupt.cargoCalled && !corrupt.copied, "never reset a damaged counter and reuse numbers");
 });
 
 test("make-test-build.ps1 refuses the inspection feature and a target folder inside <repo>\\target", { skip: !hasPwsh && "needs Windows and pwsh" }, () => {
@@ -717,6 +739,7 @@ test("make-test-build.ps1 stops before the copy when the app has no test-build m
   const plain = makeTestBuild([], undefined, { nativeExe: fakeExe(false) });
   assert.notEqual(plain.status, 0, plain.output);
   assert.match(plain.output, /has no test-build marker/);
+  assert.equal(plain.number, undefined);
   assert.equal(plain.cargoCalls.length, 2, `both builds ran first\n${plain.cargoCalls.join("\n")}`);
   assert.ok(!plain.copied && !plain.buildsJson && !plain.checklistJson, "nothing copied, no list, no builds.json");
   // Positive control: a marked exe gets past the check and is copied (the fake dawsu-helper.exe then fails).

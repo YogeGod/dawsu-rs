@@ -7,7 +7,7 @@
 use crate::drums::format_midi_note_label;
 use dawsu_application::{
     Application,
-    drum_view::{DrumView, RebuildKitPreview, RebuildKitSource},
+    drum_view::{DrumView, RebuildChanges, RebuildKitPreview, RebuildKitSource, RebuildMode},
 };
 use eframe::egui::{self, CornerRadius, RichText, Stroke};
 use std::collections::HashSet;
@@ -18,10 +18,20 @@ pub struct RebuildDialogState {
 }
 
 struct ActiveRebuildDialog {
+    generation: u64,
+    instrument: Option<String>,
+    preset_state: Option<String>,
+    notes: Vec<(u8, String)>,
     preview: RebuildKitPreview,
     preset_name: String,
     save_to_library: bool,
+    remember: bool,
     expanded_groups: HashSet<usize>,
+    mode: RebuildMode,
+    changes: RebuildChanges,
+    selection: Vec<bool>,
+    confirmed: bool,
+    history: u64,
 }
 
 impl RebuildDialogState {
@@ -42,7 +52,22 @@ impl RebuildDialogState {
         match drums.preview_rebuild_from_instrument(app, &map, plugin_name.as_deref(), true) {
             Ok(preview) => {
                 let preset_name = preview.suggested_preset_name.clone();
-                self.active = Some(ActiveRebuildDialog { preview, preset_name, save_to_library: false, expanded_groups: HashSet::new() });
+                self.active = Some(ActiveRebuildDialog {
+                    generation: app.document_generation(),
+                    instrument: app.drum_vst_attached_id().map(str::to_owned),
+                    preset_state: app.cached_drum_vst_state_b64().map(str::to_owned),
+                    notes: app.cached_drum_vst_note_names().to_vec(),
+                    preview,
+                    preset_name,
+                    save_to_library: false,
+                    remember: false,
+                    expanded_groups: HashSet::new(),
+                    mode: RebuildMode::Merge,
+                    changes: Default::default(),
+                    selection: Vec::new(),
+                    confirmed: false,
+                    history: app.document().unwrap().composer.history.version(),
+                });
             }
             Err(error) => app.set_error(Some(format!("Rebuild Drum Map: {error}"))),
         }
@@ -56,11 +81,13 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
     };
     let mut open = true;
     let mut commit = false;
+    let mut reset = false;
+    let mut needs_confirmation = false;
 
     let screen = ctx.content_rect();
     let width = 560.0f32.min((screen.width() - 32.0).max(360.0));
     let max_height = 700.0f32.min((screen.height() - 36.0).max(360.0));
-    let scroll_h = (max_height - 255.0).clamp(180.0, 440.0);
+    let scroll_h = (max_height - 345.0).clamp(120.0, 360.0);
 
     let mut spec = crate::chrome::ModalSpec::new("drum-rebuild-dialog", "Rebuild from Instrument", width);
     spec.max_height = max_height;
@@ -71,6 +98,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
 
             // Detected source banner.
             let (source_text, source_color) = match dialog.preview.source {
+                RebuildKitSource::Confirmed => (format!("Confirmed mapping · {}", dialog.preview.source_label), p.accent),
                 RebuildKitSource::PluginNotes => (format!("Detected live from {} (VST3 note names)", dialog.preview.source_label), p.accent),
                 RebuildKitSource::CradleState => (format!("Detected live from {}", dialog.preview.source_label), p.accent),
                 RebuildKitSource::Preset => {
@@ -86,6 +114,11 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
             });
             ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut dialog.save_to_library, "Save to Drum Maps presets");
+                if dialog.preview.source == RebuildKitSource::Confirmed {
+                    reset = ui.button("Forget mapping").clicked();
+                } else if drums.can_remember_instrument(app) {
+                    ui.checkbox(&mut dialog.remember, "Remember for this preset");
+                }
                 if dialog.save_to_library {
                     if let Some(existing) = drums.existing_custom_preset_name(app, &dialog.preset_name) {
                         ui.label(RichText::new(format!("Updates existing custom preset \"{existing}\" in place.")).size(11.5).color(p.warning));
@@ -97,6 +130,17 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
 
             ui.separator();
 
+            ui.horizontal_wrapped(|ui| {
+                for (mode, label, hint) in [
+                    (RebuildMode::Merge, "Merge", "Keep matching rows and custom assignments. Add new sounds."),
+                    (RebuildMode::Append, "Append", "Keep every current row and add selected new sounds."),
+                    (RebuildMode::Replace, "Replace", "Remove unmatched empty rows. Rows with hits stay in place."),
+                ] {
+                    if ui.selectable_value(&mut dialog.mode, mode, label).on_hover_text(hint).changed() {
+                        dialog.confirmed = false;
+                    }
+                }
+            });
             // Quick selection buttons + choke / misc. snare toggles.
             ui.horizontal_wrapped(|ui| {
                 if ui.button("All").clicked() {
@@ -226,13 +270,54 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
                         }
                     });
                 });
+            let selection: Vec<_> = dialog.preview.groups.iter().flat_map(|group| &group.items).map(|item| item.included).collect();
+            if selection != dialog.selection {
+                dialog.changes = drums.review_rebuild(app, &dialog.preview);
+                dialog.selection = selection;
+                dialog.confirmed = false;
+            }
+            let changes = &dialog.changes;
+            let summary = format!(
+                "{} new · {} matched · {} unmatched · {} ambiguous",
+                changes.added.len(),
+                changes.matched.len(),
+                changes.missing.len() + changes.occupied.len(),
+                changes.ambiguous.len()
+            );
+            ui.label(summary).on_hover_ui(|ui| {
+                for (title, names) in [
+                    ("New", &changes.added),
+                    ("Matched", &changes.matched),
+                    ("Unmatched", &changes.missing),
+                    ("Kept with hits", &changes.occupied),
+                    ("Shared MIDI notes", &changes.ambiguous),
+                ] {
+                    if !names.is_empty() {
+                        ui.strong(title);
+                        ui.label(names.join(", "));
+                    }
+                }
+            });
+            needs_confirmation = dialog.mode == RebuildMode::Replace
+                || !changes.ambiguous.is_empty()
+                || (dialog.preview.source == RebuildKitSource::Preset && dialog.preview.source_label == "General MIDI");
+            if needs_confirmation {
+                let text = if dialog.mode == RebuildMode::Replace {
+                    "Remove unmatched empty rows and keep rows with hits"
+                } else if !changes.ambiguous.is_empty() {
+                    "I checked the rows that share a MIDI note"
+                } else {
+                    "Use General MIDI as a starting map"
+                };
+                ui.checkbox(&mut dialog.confirmed, text);
+            }
         });
 
         let selected_count = dialog.preview.selected_count();
         let mut close_now = false;
         m.footer(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if crate::chrome::primary_button(ui, "Rebuild drum map", selected_count > 0).clicked() {
+                if crate::chrome::primary_button(ui, "Rebuild drum map", selected_count > 0 && (!needs_confirmation || dialog.confirmed)).clicked() {
                     commit = true;
                     close_now = true;
                 }
@@ -246,10 +331,31 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
         }
     });
 
-    if commit {
+    if commit || reset {
+        if app.document_generation() != dialog.generation
+            || app.document().is_none_or(|d| d.composer.history.version() != dialog.history)
+            || app.drum_vst_attached_id() != dialog.instrument.as_deref()
+            || app.cached_drum_vst_state_b64() != dialog.preset_state.as_deref()
+            || app.cached_drum_vst_note_names() != dialog.notes
+        {
+            app.set_error(Some("The difficulty or instrument changed. Reopen Rebuild to review the current kit.".into()));
+            return;
+        }
+        if reset {
+            match drums.reset_instrument_mapping(app) {
+                Ok(()) => state.open(app, drums),
+                Err(error) => app.set_error(Some(error)),
+            }
+            return;
+        }
         if let Some(map) = app.document().map(|d| d.path.clone()) {
-            match drums.build_from_rebuild_selection(app, &map, &dialog.preview, &dialog.preset_name, dialog.save_to_library, Some(true)) {
+            match drums.rebuild_with_mode(app, &map, &dialog.preview, &dialog.preset_name, dialog.save_to_library, Some(true), dialog.mode) {
                 Ok(summary) => {
+                    if dialog.remember
+                        && let Err(error) = drums.remember_instrument_mapping(app)
+                    {
+                        app.set_error(Some(format!("Kit rebuilt. Could not remember mapping. {error}")));
+                    }
                     crate::toasts::show(crate::toasts::Input {
                         tone: "success",
                         title: format!("Rebuilt {} drum map", summary.kit_name),

@@ -127,6 +127,7 @@ pub fn transient_colors() -> [Color32; 3] {
 /// never shifts, blinks, or changes a transient line's position or color.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SongTransient {
+    pub strength: f32,
     /// Index into the song's `WaveBin` array (fixed in song time).
     pub bin: usize,
     /// Signed correction from this bin’s centre to the fine waveform attack.
@@ -206,7 +207,14 @@ pub fn detect_bin_transients(bins: &[WaveBin]) -> Vec<SongTransient> {
             let raw_drum = track_band.unwrap_or_else(|| dominant_drum(peak_bands));
             let drum = refine_transient_drum(raw_drum, band_flux, peak_bands);
             // Look ahead for the drum colour only. The line belongs at the attack.
-            out.push(SongTransient { bin: i, correction_ms: 0., drum, color: palette[drum] });
+            out.push(SongTransient { strength: cur_amp, bin: i, correction_ms: 0., drum, color: palette[drum] });
+            // Distinct low and high attacks with a quiet middle can be a kick plus hats.
+            // Keep a broadband snare as a single estimate.
+            let weaker = band_flux[0].min(band_flux[2]);
+            if drum != 1 && weaker >= BAND_FLUX_DELTA && weaker >= band_flux[0].max(band_flux[2]) * 0.65 && band_flux[1] < weaker * 0.4 {
+                let other = 2 - drum;
+                out.push(SongTransient { strength: cur_amp, bin: i, correction_ms: 0., drum: other, color: palette[other] });
+            }
             i = peak + TRANSIENT_COOLDOWN_COLS;
         } else {
             i += 1;
@@ -475,9 +483,23 @@ pub struct WaveMipmap {
     levels: Vec<Vec<MipBin>>,
     /// Song-time-locked discrete drum transients sorted by `bin`.
     pub transients: Vec<SongTransient>,
+    pub stem_guides: Option<std::sync::Arc<(f64, Vec<SongTransient>)>>,
 }
 
 impl WaveMipmap {
+    pub fn guide_lines(&self, duration_ms: f64) -> (f64, &[SongTransient]) {
+        match self.stem_guides.as_deref() {
+            Some((scale, hits)) => (*scale, hits),
+            None => (duration_ms / self.len.max(1) as f64, &self.transients),
+        }
+    }
+
+    pub fn stem_lines(bins: &[WaveBin], levels: &dawsu_application::WaveLevels) -> (f64, Vec<SongTransient>) {
+        let mut guide = Self { len: bins.len(), transients: detect_bin_transients(bins), ..Self::default() };
+        guide.refine_attacks(levels);
+        (levels.duration_ms / bins.len().max(1) as f64, guide.transients)
+    }
+
     /// Resolve each coarse spectral candidate once, using the waveform already decoded by the
     /// worker. Compare 2 ms of rising energy to the preceding 5 ms, independent of screen zoom.
     pub fn refine_attacks(&mut self, levels: &dawsu_application::WaveLevels) {
@@ -524,7 +546,7 @@ impl WaveMipmap {
         let len = bins.len();
         let transients = detect_bin_transients(bins);
         if len < 4 {
-            return Self { len, levels: Vec::new(), transients };
+            return Self { len, levels: Vec::new(), transients, stem_guides: None };
         }
         let mut levels: Vec<Vec<MipBin>> = Vec::new();
         // Level 0: pairs of raw bins (stride = 2).
@@ -555,7 +577,7 @@ impl WaveMipmap {
         if !prev.is_empty() {
             levels.push(prev);
         }
-        Self { len, levels, transients }
+        Self { len, levels, transients, stem_guides: None }
     }
 
     /// Computes the exact waveform column for raw bin range `a..b` using the highest
@@ -874,6 +896,14 @@ mod tests {
         assert_ne!(points_fingerprint(&a), points_fingerprint(&b));
         assert_ne!(points_fingerprint(&a), points_fingerprint(&c));
         assert_ne!(points_fingerprint(&a), points_fingerprint(&a[..1]));
+    }
+
+    #[test]
+    fn simultaneous_low_and_high_attacks_share_the_exact_time() {
+        let mut bins = vec![bin(0., 0., 0., 0.); 25];
+        bins[10] = bin(0.95, 0.92, 0.10, 0.90);
+        let hits = detect_bin_transients(&bins);
+        assert_eq!(hits.iter().map(|t| (t.bin, t.drum)).collect::<Vec<_>>(), [(10, 0), (10, 2)]);
     }
 
     #[test]

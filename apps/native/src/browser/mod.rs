@@ -175,6 +175,7 @@ pub(crate) struct ListView {
 #[derive(Default)]
 pub struct Browser {
     pub location: MediaLocation,
+    pub(crate) all_mapset_files: bool,
     pub(crate) editor_mode: crate::inspector::InspectorMode,
     pub query: MediaQuery,
     /// Pack, role, slot, tag and favorite filters.
@@ -278,6 +279,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         if state.window_open {
             window::show_popout_strip(ui, state);
         }
+        kit_switch(ui, state, scene);
         entry_ui::show(ui, app, state, place.root.as_deref());
         crate::browser_filters::show_search_bar(ui, &mut state.query.search, false);
         if state.filters_open {
@@ -346,7 +348,23 @@ fn table_and_preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&Sc
     }
 }
 
-/// Maps each Mapset Folder sample's `rel_path` to its assigned Drum lane name while in Drums mode.
+fn kit_switch(ui: &mut egui::Ui, state: &mut Browser, scene: Option<&SceneSnapshot>) {
+    if !matches!(state.location, MediaLocation::Mapset) || !state.editor_mode.is_drums() || scene.is_none_or(|s| s.drum_rows.is_none()) {
+        return;
+    }
+    let old = state.all_mapset_files;
+    ui.horizontal_wrapped(|ui| {
+        ui.selectable_value(&mut state.all_mapset_files, false, "Active kit");
+        ui.selectable_value(&mut state.all_mapset_files, true, "All files");
+    });
+    if old != state.all_mapset_files {
+        state.switch_location(MediaLocation::Mapset);
+        ui.ctx().request_repaint();
+    }
+}
+
+/// Only a kit row's actual playback lane is its sample. Merged aliases and unused
+/// folder copies stay in All files without being labelled as other articulations.
 fn drum_display_names(
     scene: Option<&SceneSnapshot>,
     state: &Browser,
@@ -356,13 +374,12 @@ fn drum_display_names(
     if !matches!(state.location, MediaLocation::Mapset) || !state.editor_mode.is_drums() {
         return names;
     }
-    let Some(drum_rows) = scene.and_then(|s| s.drum_rows.as_ref()) else {
-        return names;
-    };
-    for (sample, &lane_row) in lane_rows {
-        if let Some(name) =
-            drum_rows.iter().find(|r| r.row == Some(lane_row) || r.rows.contains(&lane_row)).and_then(|r| r.name.as_deref()).filter(|n| !n.trim().is_empty())
-        {
+    let Some(scene) = scene else { return names };
+    for row in scene.drum_rows.iter().flatten().filter(|r| r.drum_row_index.is_some()) {
+        let Some(index) = row.row else { continue };
+        let Some(sample) = scene.lanes.get(index).and_then(|l| l.sample.as_ref()) else { continue };
+        let Some(name) = row.name.as_deref().filter(|s| !s.trim().is_empty()) else { continue };
+        if lane_rows.contains_key(sample) {
             names.insert(sample.clone(), name.to_owned());
         }
     }
@@ -401,6 +418,8 @@ pub(crate) fn list(
                 format!("Indexing samples… ({})", place.scanned_count)
             } else if place.fp_scanning {
                 "Analyzing audio similarity…".into()
+            } else if entries.is_empty() && source.kit_only {
+                "No linked kit samples. Relink in Drum Map Setup or choose All files.".into()
             } else if entries.is_empty() {
                 "No audio samples in this folder.".into()
             } else {
@@ -409,7 +428,7 @@ pub(crate) fn list(
             ui.label(RichText::new(msg).size(11.5).color(p.muted));
             let filtered = state.query.active_filter_count() > 0 || !state.query.search.trim().is_empty() || state.filters.active_count() > 0;
             clear = !place.scanning && !place.fp_scanning && !entries.is_empty() && filtered && ui.button("Clear filters").clicked();
-            if !place.scanning && !place.fp_scanning && entries.is_empty() {
+            if !source.kit_only && !place.scanning && !place.fp_scanning && entries.is_empty() {
                 add_folder = ui
                     .button("+ Add sample folder…")
                     .on_hover_text("Add a folder from your PC (e.g. your hitsound pack library) to browse and preview samples")
@@ -428,7 +447,7 @@ pub(crate) fn list(
     }
     let truncated = source.truncated;
     let budget = if truncated { budget - 18.0 } else { budget };
-    let display_names = drum_display_names(scene, state, &source.lane_rows);
+    let display_names = &source.names;
     let view = if wide { &mut state.wide } else { &mut state.docked };
     let focused = if wide { &mut state.window_row_focused } else { &mut state.row_focused };
     let event = crate::browser_table::show(
@@ -454,7 +473,11 @@ pub(crate) fn list(
                 tags: &cache.tags,
                 roles: &cache.result.roles,
                 thumbs: Some((&thumbs, root)),
-                display_names: &display_names,
+                active_sample: scene
+                    .filter(|_| matches!(state.location, MediaLocation::Mapset))
+                    .and_then(|s| s.lanes.get(app.active_lane()))
+                    .and_then(|lane| lane.sample.as_deref()),
+                display_names,
             },
         },
     );
@@ -466,7 +489,7 @@ pub(crate) fn list(
     }
     if truncated {
         ui.label(
-            RichText::new(format!("Showing the first {MAX_MEDIA_POOL_FILES} files. Add a pack folder as its own folder (+ Add Folder…) to see all of it."))
+            RichText::new(format!("Showing {MAX_MEDIA_POOL_FILES} files across packs. Add a pack folder as its own folder (+ Add Folder…) to see all of it."))
                 .size(10.0)
                 .color(p.warning),
         );
@@ -505,20 +528,7 @@ pub(crate) fn preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&S
     let selected_count = state.visible_picks;
     let key = state.selected_key.as_deref();
     let file = key.and_then(|k| k.rsplit('/').next());
-    let selected_drum_label = key.and_then(|k| {
-        if !matches!(state.location, MediaLocation::Mapset) || !state.editor_mode.is_drums() {
-            return None;
-        }
-        let lane_row = state.source.as_ref()?.lane_rows.get(k).copied()?;
-        scene?
-            .drum_rows
-            .as_ref()?
-            .iter()
-            .find(|r| r.row == Some(lane_row) || r.rows.contains(&lane_row))
-            .and_then(|r| r.name.as_deref())
-            .filter(|n| !n.trim().is_empty())
-            .map(str::to_owned)
-    });
+    let selected_drum_label = key.and_then(|k| state.source.as_ref()?.names.get(k).cloned());
     let short = selected_drum_label.or_else(|| selected.as_ref().and_then(|d| d.short.clone())).unwrap_or_else(|| file.unwrap_or("No sample").to_owned());
     let blocked = edit_block(app).or_else(|| {
         if state.editor_mode.is_keysounds() {
@@ -550,7 +560,11 @@ pub(crate) fn preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&S
         tags_ready.then(|| state.query_cache.as_ref().zip(state.selected_key.as_ref()).is_some_and(|(c, k)| c.tags.get(k).is_some_and(|t| t.favorite)));
     let mut notes = Vec::new();
     if let Some(d) = &selected {
-        notes.push((d.pack_line.clone(), p.muted));
+        if let Some(name) = file.filter(|_| state.source.as_ref().is_some_and(|s| s.kit_only)) {
+            notes.push((name.to_owned(), p.muted));
+        } else {
+            notes.push((d.pack_line.clone(), p.muted));
+        }
         notes.push((d.role.label().to_string(), wave_paint::role_color(d.role)));
         if let Some(n) = &d.role_note {
             notes.push((n.clone(), p.warning));

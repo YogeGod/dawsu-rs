@@ -50,6 +50,7 @@ pub struct RowData<'a> {
     pub roles: &'a HashMap<usize, Role>,
     pub thumbs: Option<(&'a ThumbCache, &'a Path)>,
     /// Optional per-entry display name overrides (e.g. Drum lane name in Mapset Folder while in Drums mode).
+    pub active_sample: Option<&'a str>,
     pub display_names: &'a HashMap<String, String>,
 }
 
@@ -488,6 +489,9 @@ fn sample_table_row(
         ui.painter().rect_filled(row_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.hover);
     }
 
+    if data.active_sample.is_some_and(|name| name.eq_ignore_ascii_case(&entry.rel_path)) {
+        ui.painter().rect_stroke(row_rect, crate::theme::RADIUS_SMALL, Stroke::new(1.5, p.accent), egui::StrokeKind::Inside);
+    }
     let facets = data.facets.samples.get(row.entry_index);
     let role = match data.roles.get(&row.entry_index) {
         Some(&role) => role,

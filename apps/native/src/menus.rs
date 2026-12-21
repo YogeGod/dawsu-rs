@@ -386,14 +386,14 @@ pub fn bar_width(ui: &egui::Ui) -> f32 {
 /// Renders the menu bar.
 pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<Ask> {
     let mut ask = None;
-    let keys: std::collections::HashMap<String, String> =
-        app.shortcuts().into_iter().filter_map(|(id, _, keys)| keys.into_iter().next().map(|k| (id.to_string(), k))).collect();
-    let has_map = app.document().is_some();
-    let diff_label = app.document().and_then(|d| d.path.file_name()).map(|n| n.to_string_lossy().into_owned());
-    let hints = HintContext { has_map, diff_label: diff_label.as_deref(), rules: &checks.rules };
     for (title, rows) in MENUS {
         ui.menu_button(egui::RichText::new(title).size(13.0), |ui| {
             crate::theme::menu(ui);
+            let keys: std::collections::HashMap<String, String> =
+                app.shortcuts().into_iter().filter_map(|(id, _, keys)| keys.into_iter().next().map(|k| (id.to_string(), k))).collect();
+            let has_map = app.document().is_some();
+            let diff_label = app.document().and_then(|d| d.path.file_name()).map(|n| n.to_string_lossy().into_owned());
+            let hints = HintContext { has_map, diff_label: diff_label.as_deref(), rules: &checks.rules };
             render_rows(ui, rows, app, checks, &keys, &hints, has_map, &mut ask);
             #[cfg(feature = "beta-helper")]
             if title == "Help" && crate::debug_drawer::test_helper::settings::help_menu(ui, app) {

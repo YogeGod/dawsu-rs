@@ -262,7 +262,25 @@ impl Application {
         groups: Option<&crate::drum_view::DrumRowGroups>,
     ) -> Result<SampleIdentity, String> {
         let member_lanes = self.lane_members(lane_row, groups)?;
-        let replacement = self.stage_backing(&member_lanes[0], staged)?;
+        let doc = self.document().ok_or("Open a difficulty first.")?;
+        let primary = &member_lanes[0];
+        let model = doc.composer.hitsounds();
+        if member_lanes.len() == 1
+            && let Some(dawsu_hitsounding::LaneSource::File(name)) = model.lane(primary).map(|lane| &lane.source)
+        {
+            let same = if let Some(file) = doc.pending.get(name) {
+                file.sha256 == dawsu_foundation::digest::sha256_hex(&staged.bytes)
+            } else {
+                doc.path.parent().and_then(|root| crate::safe_child(root, name).ok()).is_some_and(|path| {
+                    std::fs::metadata(&path).is_ok_and(|m| m.len() == staged.bytes.len() as u64) && std::fs::read(path).is_ok_and(|bytes| bytes == staged.bytes)
+                })
+            };
+            if same {
+                return Ok(primary.clone());
+            }
+        }
+        let logical = model.lane_slot(primary).unwrap_or(primary).clone();
+        let replacement = self.stage_backing_with_policy(&logical, staged, true)?;
         self.swap_member_lanes(&member_lanes, &replacement);
         Ok(replacement)
     }

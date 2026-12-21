@@ -9,7 +9,8 @@ Plan 2026-12-11-gui-test-helper, section 3.6. In this order:
      still runs (the copy would fail).
   2. Builds dawsu-native (profile testbuild, --features test-helper) and the dawsu-helper CLI into
      -TargetDir, never <repo>\target\release, so a package script can never pick up a test exe.
-     DAWSU_BUILD_COMMIT is the build id the app shows: <short sha>, or <short sha>-dirty.
+     DAWSU_BUILD_COMMIT stays the checklist and profile key (<short sha> or <short sha>-dirty).
+     The title also shows a local build number and time, even when two builds share that key.
   3. Checks that dawsu-native.exe holds the test-build marker (plan 3.9 item 4), then copies
      dawsu-native.exe and dawsu-helper.exe to -OutDir.
   4. Runs `dawsu-helper checklist build`, which writes checklist.json and only then appends the
@@ -39,7 +40,24 @@ function Get-FullPath([string]$Path) {
     [System.IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
 }
 
+# Seed once from the existing checklist history. It can skip identical builds and drop
+# old entries, so using its length on subsequent builds would eventually repeat numbers.
+function Get-NextTestBuildNumber([string]$CounterPath) {
+    if (Test-Path -LiteralPath $CounterPath) {
+        $last = [IO.File]::ReadAllText($CounterPath).Trim()
+        if ($last -notmatch '^[1-9][0-9]*$') { throw "Invalid test build number in $CounterPath." }
+        return [int]$last + 1
+    }
+    $history = Join-Path $DataDir 'builds.json'
+    if (Test-Path -LiteralPath $history) {
+        $record = Get-Content -LiteralPath $history -Raw | ConvertFrom-Json
+        return $record.builds.Count + 1
+    }
+    return 1
+}
+
 $Repo = Get-FullPath $Repo
+$DataDir = Get-FullPath $DataDir
 $OutDir = Get-FullPath $OutDir
 $TargetDir = Get-FullPath $TargetDir
 
@@ -70,42 +88,64 @@ $buildId = if (($status -join '').Trim()) { "$($short.Trim())-dirty" } else { $s
 # 2. Build.
 $features = @('test-helper') + $extra
 $oldCommit = $env:DAWSU_BUILD_COMMIT
-$env:DAWSU_BUILD_COMMIT = $buildId
+$oldBuildTime = $env:DAWSU_TEST_BUILD_TIME
+$oldBuildNumber = $env:DAWSU_TEST_BUILD_NUMBER
+$numberLock = $null
+$buildTime = [DateTimeOffset]::Now.ToString('yyyy-MM-dd HH:mm:ss zzz', [Globalization.CultureInfo]::InvariantCulture)
 Push-Location -LiteralPath $Repo
 try {
+    $env:DAWSU_BUILD_COMMIT = $buildId
     if (-not $ChecklistOnly) {
+        # All output folders in this helper profile share a sequence. Hold the lock
+        # through the copy so concurrent packagers cannot publish the same number.
+        [void][IO.Directory]::CreateDirectory($DataDir)
+        $counterPath = Join-Path $DataDir 'build-number.txt'
+        try {
+            $numberLock = [IO.FileStream]::new("$counterPath.lock", [IO.FileMode]::OpenOrCreate,
+                [IO.FileAccess]::Write, [IO.FileShare]::None, 4096, [IO.FileOptions]::DeleteOnClose)
+        }
+        catch [IO.IOException] {
+            throw "Cannot reserve a test build number. If another build is running, let it finish first. $($_.Exception.Message)"
+        }
+        $buildNumber = Get-NextTestBuildNumber $counterPath
+        $env:DAWSU_TEST_BUILD_NUMBER = "$buildNumber"
+        $env:DAWSU_TEST_BUILD_TIME = $buildTime
+        Write-Host "Building dawsu! TEST #$buildNumber - $buildTime - $buildId"
         & $Cargo build -p dawsu-native --profile testbuild --locked --features ($features -join ',') --target-dir $TargetDir
         if ($LASTEXITCODE -ne 0) { throw "The app build failed (exit $LASTEXITCODE). builds.json is not changed." }
     }
     # A dependency's [[bin]] is not built by `-p dawsu-native`.
     & $Cargo build -p dawsu-test-helper --profile testbuild --locked --bin dawsu-helper --target-dir $TargetDir
     if ($LASTEXITCODE -ne 0) { throw "The dawsu-helper build failed (exit $LASTEXITCODE). builds.json is not changed." }
+
+    # 2b. Only a marked test app can be copied. Release packages reject this marker.
+    $release = Join-Path $TargetDir 'testbuild'
+    if (-not $ChecklistOnly) {
+        $exe = Join-Path $release 'dawsu-native.exe'
+        $bytes = [System.IO.File]::ReadAllBytes($exe)
+        $text = [System.Text.Encoding]::GetEncoding(28591).GetString($bytes)
+        if ($text.IndexOf('DAWSU_TEST_HELPER_MARKER', [System.StringComparison]::Ordinal) -lt 0) {
+            throw "$exe has no test-build marker (DAWSU_TEST_HELPER_MARKER). Nothing is copied and builds.json is not changed."
+        }
+    }
+
+    # 3. Reserve the number just before publishing the app. A later checklist failure
+    # must never cause a number already embedded in a copied exe to be reused.
+    New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+    if (-not $ChecklistOnly) {
+        $temp = "$counterPath.$([Guid]::NewGuid().ToString('N')).tmp"
+        [IO.File]::WriteAllText($temp, "$buildNumber")
+        [IO.File]::Move($temp, $counterPath, $true)
+        Copy-Item -LiteralPath $exe -Destination (Join-Path $OutDir 'dawsu-native.exe') -Force
+    }
+    Copy-Item -LiteralPath (Join-Path $release 'dawsu-helper.exe') -Destination (Join-Path $OutDir 'dawsu-helper.exe') -Force
 }
 finally {
+    if ($null -ne $numberLock) { $numberLock.Dispose() }
     Pop-Location
     $env:DAWSU_BUILD_COMMIT = $oldCommit
-}
-
-# [profile.testbuild] in Cargo.toml: no LTO, 16 codegen units, incremental. Release packages
-# use target\release; a test build never writes there.
-$release = Join-Path $TargetDir 'testbuild'
-
-# 2b. The test exe must carry the marker that every release package script refuses (plan 3.9
-# item 4, crates/dawsu-test-helper/src/marker.rs). Without it a test exe could pass as a release.
-if (-not $ChecklistOnly) {
-    $exe = Join-Path $release 'dawsu-native.exe'
-    $bytes = [System.IO.File]::ReadAllBytes($exe)
-    $text = [System.Text.Encoding]::GetEncoding(28591).GetString($bytes)
-    if ($text.IndexOf('DAWSU_TEST_HELPER_MARKER', [System.StringComparison]::Ordinal) -lt 0) {
-        throw "$exe has no test-build marker (DAWSU_TEST_HELPER_MARKER). Nothing is copied and builds.json is not changed."
-    }
-}
-
-# 3. Copy.
-$names = if ($ChecklistOnly) { @('dawsu-helper.exe') } else { @('dawsu-native.exe', 'dawsu-helper.exe') }
-New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-foreach ($name in $names) {
-    Copy-Item -LiteralPath (Join-Path $release $name) -Destination (Join-Path $OutDir $name) -Force
+    $env:DAWSU_TEST_BUILD_TIME = $oldBuildTime
+    $env:DAWSU_TEST_BUILD_NUMBER = $oldBuildNumber
 }
 
 # 4. The list, then builds.json (both written by dawsu-helper, only after the build and the copy).
@@ -119,4 +159,9 @@ else {
 & (Join-Path $OutDir 'dawsu-helper.exe') @helperArgs
 if ($LASTEXITCODE -ne 0) { throw "dawsu-helper checklist build failed (exit $LASTEXITCODE)." }
 
-Write-Host "Test build $buildId is in $OutDir."
+if ($ChecklistOnly) {
+    Write-Host "Checklist for $buildId is in $DataDir."
+}
+else {
+    Write-Host "dawsu! TEST #$buildNumber - $buildTime - $buildId is in $OutDir."
+}

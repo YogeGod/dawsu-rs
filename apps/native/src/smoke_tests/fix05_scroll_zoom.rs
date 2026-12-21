@@ -174,6 +174,32 @@ fn shift_wheel_notch_pans_a_viewport_proportional_step() {
 }
 
 #[test]
+fn wheel_view_survives_switch_and_cold_open_without_a_pointer_edit() {
+    let (scratch, mut h) = opened("wheel-restore");
+    let map = h.state().app.document().unwrap().path.clone();
+    let sibling = map.with_file_name("Sibling.osu");
+    std::fs::copy(&map, &sibling).unwrap();
+    let pt = lanes_pt(h.state());
+    wheel(&mut h, pt, MouseWheelUnit::Line, vec2(0., 1.), Modifiers::CTRL.plus(Modifiers::COMMAND));
+    wheel(&mut h, pt, MouseWheelUnit::Line, vec2(0., -1.), Modifiers::SHIFT);
+    let expected = (h.state().view.start_ms, h.state().view.ms_per_px);
+    assert!(expected.0 > 2000. && expected.1 < 4., "{expected:?}");
+    open_copied_map(&mut h, sibling);
+    assert_ne!(h.state().view.start_ms, expected.0);
+    let check = |h: &Harness<'_, crate::Native>| {
+        let view = &h.state().view;
+        assert!((view.start_ms - expected.0).abs() < 1e-6, "{} != {}", view.start_ms, expected.0);
+        assert!((view.ms_per_px - expected.1).abs() < 1e-6);
+    };
+    open_copied_map(&mut h, map.clone());
+    check(&h);
+    drop(h);
+    let mut cold = build_harness(&scratch);
+    open_copied_map(&mut cold, map);
+    check(&cold);
+}
+
+#[test]
 fn trackpad_horizontal_delta_pans_one_to_one() {
     let (_s, mut harness) = opened("fix05-trackpad");
     let pt = lanes_pt(harness.state());
@@ -309,6 +335,10 @@ fn time_zoom_slider_stops_at_the_song_end_cap() {
 #[test]
 fn diagonal_trackpad_swipe_pans_on_its_dominant_axis() {
     let (_s, mut harness) = opened("fix05-trackpad-jitter");
+    // Make the lanes overflow. When they fit, vertical wheel input now pans time.
+    harness.set_size(vec2(1600., 520.));
+    harness.state_mut().app.set_row_height(65.);
+    harness.run_steps(3);
     let pt = lanes_pt(harness.state());
     let before = harness.state().view.start_ms;
     // A mostly-horizontal swipe with a little vertical jitter pans by its x only.
@@ -319,6 +349,7 @@ fn diagonal_trackpad_swipe_pans_on_its_dominant_axis() {
     let start_before = harness.state().view.start_ms;
     harness.state_mut().view.row_scroll = 40.0;
     harness.run_steps(1);
+    assert_eq!(harness.state().view.row_scroll, 40., "fixture must have vertical scroll room");
     wheel(&mut harness, pt, MouseWheelUnit::Point, vec2(2.0, 30.0), Modifiers::NONE);
     assert_eq!(harness.state().view.start_ms, start_before, "a mostly-vertical scroll must not pan the time");
     assert!(harness.state().view.row_scroll < 40.0, "a mostly-vertical scroll must scroll the lanes, row_scroll={}", harness.state().view.row_scroll);

@@ -137,6 +137,17 @@ pub(crate) fn write(
         for f in &plan.files {
             original_snapshot::record_map(data, &f.path, f.expected.is_none())?;
         }
+        if let Some((root, settings)) = &plan.starter {
+            let path = plan.files[0].path.canonicalize().map_err(err)?;
+            let mut session = crate::project::Project::load(root, None, &path)?;
+            if session.has_saved_file {
+                return Err("A project already uses this name. Choose a different difficulty name.".into());
+            }
+            if cancel() {
+                return Err("Creation cancelled.".into());
+            }
+            session.save((**settings).clone())?;
+        }
         match direct {
             Some((payload, _)) => commit(data, payload),
             None => Ok(None),
@@ -153,7 +164,11 @@ pub(crate) fn save(
 ) -> Result<crate::SaveReport, String> {
     let path = plan.path.clone();
     let folder = path.parent().ok_or("Missing mapset folder")?;
-    let _guard = original_snapshot::writer(data, folder)?;
+    let (_guard, marker) = original_snapshot::acquire_for_save(data, folder, true)?;
+    let interrupted = optional(&marker)?;
+    if interrupted.is_none() {
+        original_snapshot::capture_locked(data, folder)?;
+    }
     let mut journal = Journal::new(data)?;
     journal.folder(data, folder)?;
     if let Some(current) = project.as_ref() {
@@ -162,9 +177,17 @@ pub(crate) fn save(
     }
     let written = journal.samples(plan.ledger.as_ref(), plan.mix_files.staged.iter().chain(&plan.pending_writes))?;
     journal.track(&path, Some(sha256_hex(&plan.out.to_bytes())))?;
-    journal.arm()?;
+    if interrupted.is_some() {
+        plan.check_current(project.as_ref(), cancel)?;
+    }
+    let retry = journal.arm_save(&plan, interrupted.as_deref())?;
     let previous = project.clone();
-    let saved = journal.applied(plan.apply(project.as_mut(), cancel))?;
+    let applied = plan.apply_with_checkpoint(project.as_mut(), cancel, &|current, published| {
+        if let Some(retry) = &retry {
+            retry.checkpoint(current, published);
+        }
+    });
+    let saved = journal.applied(applied)?;
     let metadata = retire_direct(data, folder, &written).and_then(|()| original_snapshot::record_map(data, &path, false));
     let result = journal.finish(metadata, project.as_ref());
     if result.is_err() && previous.as_ref().is_some_and(|p| p.check_current().is_ok()) {

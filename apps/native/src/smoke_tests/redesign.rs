@@ -97,7 +97,7 @@ fn placing_a_hit_pops_briefly_then_stops_repainting() {
     h.run_steps(12);
     assert!(!h.state().view.motion.is_active(), "the pop ends and no animation keeps the frame loop busy");
     let settled = diamond_half_width(&h, at).expect("the placed diamond is painted");
-    assert!(mid_pop < settled - 0.5, "the diamond paints smaller mid-pop ({mid_pop} px) than settled ({settled} px)");
+    assert!(mid_pop >= settled, "the diamond should never paint smaller mid-pop ({mid_pop} px) than settled ({settled} px)");
 }
 
 #[test]

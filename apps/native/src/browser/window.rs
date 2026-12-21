@@ -64,6 +64,7 @@ pub fn show_wide(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
                 }
             });
         });
+        super::kit_switch(ui, state, scene);
         let ctrl_f = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F));
 
         // Two fixed columns from explicit rects, so wide content never pushes the right side out.

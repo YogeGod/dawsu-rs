@@ -185,6 +185,7 @@ impl Application {
                 bookmark_step: None,
                 editor_volume_line: volume_line::EditorVolumeLineHistory::default(),
                 prev_volume_line_mode: None,
+                drum_inputs: None,
                 drum_row_groups: None,
                 drum_move_stroke: None,
                 sample_editor: Default::default(),

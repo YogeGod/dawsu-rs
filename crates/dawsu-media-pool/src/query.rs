@@ -305,11 +305,42 @@ fn glob_match_chars(pat: &[char], text: &[char]) -> bool {
     p == pat.len()
 }
 
+// Match abbreviations as whole words so "SD" never expands part of a kit name.
+fn drum_words(text: &str) -> String {
+    text.to_lowercase().replace("hi-hat", "hihat").replace("hi hat", "hihat").replace("bass drum", "kick")
+}
+
+fn drum_alias(word: &str) -> &str {
+    match word {
+        "bd" | "bassdrum" => "kick",
+        "sd" | "snr" => "snare",
+        "hh" | "hat" | "hats" | "hihats" => "hihat",
+        "rimshot" => "rim",
+        _ => word,
+    }
+}
+
+fn matches_drum_words(terms: &[String], path: &str) -> bool {
+    if terms.is_empty() {
+        return false;
+    }
+    let path = drum_words(path);
+    terms.iter().all(|term| path.split(|c: char| !c.is_alphanumeric()).any(|word| drum_alias(word) == *term))
+}
+
 /// Returns matching entries in source order so the caller can refine them with sample analysis.
 pub fn matching_media_entries<'a>(entries: &'a [MediaSampleEntry], query: &MediaQuery, now_ms: i128) -> impl Iterator<Item = (usize, &'a MediaSampleEntry)> {
     let search = query.search.trim();
     let match_rel_path = search.contains('/') || search.contains('\\');
     let normalized_search = if match_rel_path { search.replace('\\', "/") } else { search.to_string() };
+    let words = drum_words(search);
+    let mut terms: Vec<_> = words.split_whitespace().map(|word| drum_alias(word).to_owned()).collect();
+    if match_rel_path
+        || search.contains(['*', '?'])
+        || !terms.iter().any(|t| matches!(t.as_str(), "kick" | "snare" | "hihat" | "rim" | "ride" | "crash" | "tom"))
+    {
+        terms.clear();
+    }
     let folder = query.folder.as_deref().map(|f| f.trim_matches(['/', '\\']).replace('\\', "/")).filter(|f| !f.is_empty());
     entries.iter().enumerate().filter_map(move |(idx, entry)| {
         if let Some(folder) = folder.as_deref()
@@ -330,7 +361,10 @@ pub fn matching_media_entries<'a>(entries: &'a [MediaSampleEntry], query: &Media
                 entry.rel_path.as_str()
             } else if !normalized_search.contains('*') && !normalized_search.contains('?') {
                 // Plain substring matches either filename or folder path.
-                if wildcard_match(&normalized_search, &entry.file_name) || wildcard_match(&normalized_search, &entry.rel_path) {
+                if wildcard_match(&normalized_search, &entry.file_name)
+                    || wildcard_match(&normalized_search, &entry.rel_path)
+                    || matches_drum_words(&terms, &entry.rel_path)
+                {
                     ""
                 } else {
                     return None;
@@ -431,6 +465,27 @@ mod tests {
             channels: 1,
             codec: crate::AudioCodec::Wav,
         }
+    }
+
+    #[test]
+    fn drum_aliases_match_across_kit_and_articulation_without_expanding_globs() {
+        let entries = [
+            dated("Studio/BD_R.wav", 0),
+            dated("Studio/HH-Closed-Tip.wav", 0),
+            dated("Studio/SD_Rim.wav", 0),
+            dated("Other/kick.wav", 0),
+            dated("Studio/shh.wav", 0),
+        ];
+        let search = |s: &str| {
+            let q = MediaQuery { search: s.into(), ..Default::default() };
+            matching_media_entries(&entries, &q, 0).map(|(i, _)| i).collect::<Vec<_>>()
+        };
+        assert_eq!(search("studio kick"), [0]);
+        assert_eq!(search("studio hi-hat tip"), [1]);
+        assert_eq!(search("snare rim"), [2]);
+        assert_eq!(search("bd"), [0, 3]);
+        assert_eq!(search("*kick*"), [3]);
+        assert!(search("Studio/kick").is_empty());
     }
 
     #[test]

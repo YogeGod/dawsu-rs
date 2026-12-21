@@ -94,6 +94,7 @@ pub struct WritePlan {
     pub targets: Vec<TargetCounts>,
     /// Copy's per-moment outcomes per target path, in target order. Empty for Generate.
     pub(crate) moments: Vec<(PathBuf, Vec<dawsu_hitsounding::copy::MomentReport>)>,
+    pub(crate) starter: Option<(PathBuf, Box<crate::project::SessionSettings>)>,
     /// The target difficulties whose per-difficulty project should start with HS mode on.
     pub(crate) hs_mode_targets: Vec<PathBuf>,
     /// Non-blocking osu! Ranking Criteria & playback warnings for newly staged mixes.
@@ -306,6 +307,7 @@ mod tests {
             details: Vec::new(),
             targets: Vec::new(),
             moments: Vec::new(),
+            starter: None,
             hs_mode_targets: Vec::new(),
             sample_warnings: Vec::new(),
             export_index_schema: Default::default(),

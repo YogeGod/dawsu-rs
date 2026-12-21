@@ -139,6 +139,10 @@ impl DrumVstLiveHandle {
         }
     }
 
+    pub(crate) fn choke_snapshot(&self) -> [u8; 128] {
+        std::array::from_fn(|i| self.choke_groups[i].load(Ordering::Relaxed))
+    }
+
     pub fn set_routed_notes(&mut self, notes: HashMap<SampleIdentity, u8>) {
         self.routed_notes = notes;
     }
@@ -235,9 +239,9 @@ impl DrumVstLiveSource {
         let effective_release = if gid != 0 {
             let mut i = 0;
             while i < self.active_releases.len() {
-                let (active_note, _) = self.active_releases[i];
+                let (active_note, deadline) = self.active_releases[i];
                 if active_note != note && self.choke_groups[(active_note & 0x7F) as usize].load(Ordering::Relaxed) == gid {
-                    self.push_event(offset, NOTE_OFF_CH10, active_note, 0);
+                    self.push_event(offset.min(deadline), NOTE_OFF_CH10, active_note, 0);
                     self.active_releases.swap_remove(i);
                 } else {
                     i += 1;
@@ -249,8 +253,9 @@ impl DrumVstLiveSource {
         };
         // Retrigger on an active note: emit Note Off right before Note On at the same offset.
         if let Some(existing) = self.active_releases.iter_mut().find(|(n, _)| *n == note) {
+            let deadline = existing.1;
             existing.1 = offset + effective_release;
-            self.push_event(offset, NOTE_OFF_CH10, note, 0);
+            self.push_event(offset.min(deadline), NOTE_OFF_CH10, note, 0);
         } else if self.active_releases.len() < self.active_releases.capacity() {
             self.active_releases.push((note, offset + effective_release));
         }
@@ -305,19 +310,6 @@ impl LiveAudioSource for DrumVstLiveSource {
             self.midi_state.flush_channel(9, 0, &mut self.events, MAX_EVENTS);
         }
 
-        // Advance pending Note Offs due inside this block.
-        let mut i = 0;
-        while i < self.active_releases.len() {
-            let (note, rem) = self.active_releases[i];
-            if rem < frames {
-                self.push_event(rem, NOTE_OFF_CH10, note, 0);
-                self.active_releases.swap_remove(i);
-            } else {
-                self.active_releases[i].1 = rem - frames;
-                i += 1;
-            }
-        }
-
         // Live preview / audition hits (work both while playing and while stopped).
         while let Some((note, velocity)) = self.preview_rx.try_pop() {
             self.trigger_note(0, note, velocity, release_frames, sample_rate);
@@ -365,6 +357,20 @@ impl LiveAudioSource for DrumVstLiveSource {
         } else {
             self.last_block_end_ms = None;
             self.fired_until = None;
+        }
+
+        // Deadlines are relative to this block's start, including new triggers.
+        // Resolve retriggers and chokes before emitting any remaining releases.
+        let mut i = 0;
+        while i < self.active_releases.len() {
+            let (note, rem) = self.active_releases[i];
+            if rem < frames {
+                self.push_event(rem, NOTE_OFF_CH10, note, 0);
+                self.active_releases.swap_remove(i);
+            } else {
+                self.active_releases[i].1 = rem - frames;
+                i += 1;
+            }
         }
 
         // Enforce 1.5 ms same-pitch Note-Off before Note-On gap and stable offset ordering
@@ -423,6 +429,46 @@ mod tests {
             right.fill(self.fill_value);
             true
         }
+    }
+
+    #[test]
+    fn preview_release_counts_the_trigger_block_and_retrigger_supersedes_it() {
+        for (frames, retrigger) in [(512, false), (128, false), (512, true)] {
+            let (proc, calls) = RecordingProcessor::new(0.0);
+            let (handle, mut source) = DrumVstLiveHandle::new("mock".into(), "kit".into(), "kit.vst3".into(), None, true, Box::new(proc));
+            handle.preview(36, 69);
+            let mut l = vec![0.; frames];
+            let mut r = vec![0.; frames];
+            for block in 0..(11000 / frames) {
+                if retrigger && block == 9 {
+                    handle.preview(36, 68);
+                }
+                source.process_block(&mut l, &mut r, 48000, false);
+            }
+            let mut offs = Vec::new();
+            for (i, events) in calls.lock().unwrap().iter().enumerate() {
+                for e in events.iter().filter(|e| e.status == NOTE_OFF_CH10 && e.data1 == 36) {
+                    offs.push(i * frames + e.offset as usize);
+                }
+            }
+            assert_eq!(offs, if retrigger { vec![4608, 9408] } else { vec![4800] });
+        }
+    }
+
+    #[test]
+    fn closed_hat_cuts_the_preview_at_the_scheduled_frame() {
+        let (proc, calls) = RecordingProcessor::new(0.0);
+        let (handle, mut source) = DrumVstLiveHandle::new("mock".into(), "kit".into(), "kit.vst3".into(), None, true, Box::new(proc));
+        handle.set_choke_groups(HashMap::from([(46, 1), (42, 1)]));
+        handle.set_schedule(vec![DrumMidiCue { at_ms: 125., note: 42, velocity: 100 }]);
+        handle.preview(46, 69);
+        for i in 0..15 {
+            source.process_timeline_block(&mut [0.; 480], &mut [0.; 480], 48000, true, i as f64 * 10., 1.);
+        }
+        let calls = calls.lock().unwrap();
+        assert!(calls[..12].iter().flatten().all(|e| e.status != NOTE_OFF_CH10 || e.data1 != 46));
+        assert!(calls[12].iter().any(|e| e.offset == 240 && e.status == NOTE_OFF_CH10 && e.data1 == 46));
+        assert!(calls[12].iter().any(|e| e.offset == 240 && e.status == NOTE_ON_CH10 && e.data1 == 42));
     }
 
     #[test]

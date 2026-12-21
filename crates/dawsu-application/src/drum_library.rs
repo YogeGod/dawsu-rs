@@ -36,7 +36,6 @@ pub struct DrumMapListItem {
 #[derive(Default)]
 pub(crate) struct DrumMapLibrary {
     loaded_root: Option<PathBuf>,
-    loaded_pack_dir: Option<PathBuf>,
     /// The [`LIBRARY_GENERATION`] the maps were read at.
     loaded_generation: u64,
     maps: Vec<DrumMap>,
@@ -52,20 +51,21 @@ impl DrumMapLibrary {
     /// Lazily loads `<data_root>/drum-maps/*.dawsudrum` and installed/community pack `.dawsudrum`
     /// maps once per `data_root` (zero per-frame disk I/O), and again after "Apply to all drum maps".
     pub(crate) fn ensure_loaded(&mut self, data_root: &Path) {
-        let dir = self.loaded_pack_dir.clone().or_else(|| default_pack_drum_maps_dir(data_root));
-        self.ensure_loaded_with_packs(data_root, dir.as_deref());
+        self.ensure_discovered(data_root, default_pack_drum_maps_dir);
     }
 
-    pub(crate) fn ensure_loaded_with_packs(&mut self, data_root: &Path, pack_dir: Option<&Path>) {
+    fn ensure_discovered(&mut self, data_root: &Path, discover: impl FnOnce(&Path) -> Option<PathBuf>) {
         let generation = LIBRARY_GENERATION.load(std::sync::atomic::Ordering::Relaxed);
         if self.loaded_root.as_deref() == Some(data_root) && self.loaded_generation == generation {
             return;
         }
+        // An empty discovery is cached too. Probing the filesystem before the
+        // generation check used to repeat the search on every pointer frame.
+        let pack_dir = discover(data_root);
         self.loaded_root = Some(data_root.to_path_buf());
-        self.loaded_pack_dir = pack_dir.map(Path::to_path_buf);
         self.loaded_generation = generation;
         self.maps.clear();
-        self.pack_maps = crate::media_pool::load_pack_drum_maps(pack_dir);
+        self.pack_maps = crate::media_pool::load_pack_drum_maps(pack_dir.as_deref());
         let dir = library_dir(data_root);
         let Ok(entries) = fs::read_dir(&dir) else {
             return;
@@ -239,6 +239,8 @@ impl DrumMapLibrary {
                 choke_group: s.choke_group,
                 input_note: Some(s.note),
                 midi_channel: Some(10),
+                strength: None,
+                input_velocity: None,
                 snap_divisor: s.snap_divisor,
                 muted: false,
             });
@@ -388,6 +390,8 @@ pub(crate) fn add_row(preset: &mut DrumMap, library: &mut DrumMapLibrary) -> Res
         choke_group: None,
         input_note: Some(next_note),
         midi_channel: Some(10),
+        strength: None,
+        input_velocity: None,
         snap_divisor: Some(4),
         muted: false,
     });
@@ -546,23 +550,10 @@ pub(crate) fn bind_preset_lanes(preset: &mut DrumMap, lanes: &[Lane]) {
         let Some(key) = row.lane.as_deref() else {
             continue;
         };
-        if lane_for_key(key, lanes).is_some() {
-            continue;
-        }
-        let Some(file) = key.strip_prefix("BeatmapFile|") else {
-            continue;
-        };
-        let stem = file.rsplit(['/', '\\']).next().unwrap_or(file).split('.').next().unwrap_or(file).to_ascii_lowercase();
-        let skin_target = format!("Skin|{stem}");
-        if let Some(idx) = lane_for_key(&skin_target, lanes) {
-            row.lane = Some(lane_key(&lanes[idx]));
-            continue;
-        }
-        if let Some(matched) = lanes.iter().find(|lane| {
-            let name = crate::lane_name(&lane.identity).to_ascii_lowercase();
-            name == stem || name.strip_prefix(&stem).is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
-        }) {
-            row.lane = Some(lane_key(matched));
+        // A missing file is not a request for a skin sound or a higher index.
+        // Keep the unresolved key so Setup can offer an explicit relink.
+        if let Some(index) = lane_for_key(key, lanes) {
+            row.lane = Some(lane_key(&lanes[index]));
         }
     }
 }
@@ -709,7 +700,7 @@ impl crate::Application {
     /// Gives the rows `pick` names their default osu! hitsound lanes and moves their notes in one
     /// Undo step called `step`. All notes are lifted before any is put down, so two rows that
     /// swap hitsounds keep their own notes. Emptied `vst-drum-*` lanes are hidden.
-    fn reroute_drum_rows(&mut self, kit: &mut DrumMap, step: &str, pick: impl Fn(&DrumRow, &dyn Fn(&str) -> bool) -> bool) {
+    pub(crate) fn reroute_drum_rows(&mut self, kit: &mut DrumMap, step: &str, pick: impl Fn(&DrumRow, &dyn Fn(&str) -> bool) -> bool) {
         let Some(doc) = self.doc_session.document.as_ref() else {
             return;
         };
@@ -817,6 +808,22 @@ mod osu_target_tests {
             assert!(std::time::Instant::now() < deadline, "job timed out");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn missing_numbered_sample_never_binds_to_a_longer_index_or_skin() {
+        use dawsu_hitsounding::{Lane, LaneSource};
+        let scratch = Scratch::new("missing-ghost");
+        let mut kit = super::DrumMapLibrary::default().create_new(&scratch.path("data"), &Default::default()).unwrap();
+        let key = "BeatmapFile|drum-hitnormal3.wav";
+        kit.rows[0].lane = Some(key.into());
+        let lane = |index, source| Lane { identity: super::drum_osu_target(SampleSet::Drum, Hitsound::Normal, index), source };
+        let lanes = [lane(36, LaneSource::File("drum-hitnormal36.wav".into())), lane(25, LaneSource::File("drum-hitnormal25.wav".into()))];
+        super::bind_preset_lanes(&mut kit, &lanes);
+        assert_eq!(kit.rows[0].lane.as_deref(), Some(key));
+        super::bind_preset_lanes(&mut kit, &[lane(3, LaneSource::Skin)]);
+        assert_eq!(kit.rows[0].lane.as_deref(), Some(key));
+        assert_eq!(dawsu_hitsounding::drums::lane_for_key(key, &lanes), None);
     }
 
     fn drum_hitnormal() -> SampleIdentity {
@@ -981,6 +988,22 @@ mod osu_target_tests {
         assert_eq!(row_lane(&drums, &app, "Snare").as_deref(), Some("Skin|soft-hitclap"), "other rows keep the owner's table");
     }
 
+    #[test]
+    fn changed_default_never_retargets_occupied_or_manually_confirmed_rows() {
+        for occupied in [true, false] {
+            let scratch = Scratch::new("rebuild-keep-kick");
+            let (mut app, mut drums, hs, kick) = vst_kit(&scratch);
+            if occupied {
+                note(&mut app, &drum_hitnormal(), 1000.);
+            } else {
+                drums.assign_row(&app, &hs, kick, Some("Skin|drum-hitnormal")).unwrap();
+            }
+            app.set_drum_sound_default("kick", "normal-hitnormal").unwrap();
+            drums.build_from_instrument(&mut app, &hs, Some("GGD P5"), false, Some(true), false).unwrap();
+            assert_eq!(row_lane(&drums, &app, "Kick").as_deref(), Some("Skin|drum-hitnormal"));
+        }
+    }
+
     /// Puts one note on `lane` at `ms`.
     fn note(app: &mut Application, lane: &SampleIdentity, ms: f64) {
         let doc = app.doc_session.document.as_mut().unwrap();
@@ -1045,6 +1068,8 @@ mod osu_target_tests {
             choke_group: None,
             input_note: None,
             midi_channel: None,
+            strength: None,
+            input_velocity: None,
             snap_divisor: None,
             muted: false,
             kind: dawsu_hitsounding::drums::DrumKind::from_name(name),
@@ -1094,6 +1119,8 @@ mod osu_target_tests {
                 choke_group: None,
                 input_note: None,
                 midi_channel: None,
+                strength: None,
+                input_velocity: None,
                 snap_divisor: None,
                 muted: false,
                 kind: dawsu_hitsounding::drums::DrumKind::Kick,
@@ -1137,6 +1164,8 @@ mod osu_target_tests {
             choke_group: None,
             input_note: None,
             midi_channel: None,
+            strength: None,
+            input_velocity: None,
             snap_divisor: None,
             muted: false,
             kind,
@@ -1177,6 +1206,8 @@ mod osu_target_tests {
                 choke_group: None,
                 input_note: None,
                 midi_channel: None,
+                strength: None,
+                input_velocity: None,
                 snap_divisor: None,
                 muted: false,
                 kind: DrumKind::Kick,
@@ -1202,7 +1233,7 @@ mod osu_target_tests {
         }
 
         let mut lib = super::DrumMapLibrary::default();
-        lib.ensure_loaded_with_packs(&data_root, Some(&pack_dir));
+        lib.ensure_discovered(&data_root, |_| Some(pack_dir.clone()));
 
         // 1. Human-named installed map loads and is selectable by id.
         let loaded = lib.get(installed_id).expect("installed pack drum map must load");
@@ -1254,6 +1285,26 @@ mod osu_target_tests {
     }
 
     #[test]
+    fn missing_pack_is_not_rediscovered_during_mouse_frames() {
+        let scratch = Scratch::new("cached-empty-pack");
+        let mut library = super::DrumMapLibrary::default();
+        let data = scratch.path("data");
+        let mut calls = 0;
+        for _ in 0..120 {
+            library.ensure_discovered(&data, |_| {
+                calls += 1;
+                None
+            });
+        }
+        assert_eq!(calls, 1);
+        library.ensure_discovered(&scratch.path("another"), |_| {
+            calls += 1;
+            None
+        });
+        assert_eq!(calls, 2);
+    }
+
+    #[test]
     fn sample_packs_pointer_discovers_custom_drum_maps_folder() {
         use dawsu_hitsounding::drums::{DrumKind, DrumMap, DrumRow, write_dawsudrum};
         let scratch = Scratch::new("drum-library-pointer-maps");
@@ -1276,6 +1327,8 @@ mod osu_target_tests {
                 choke_group: None,
                 input_note: None,
                 midi_channel: None,
+                strength: None,
+                input_velocity: None,
                 snap_divisor: None,
                 muted: false,
                 kind: DrumKind::Kick,

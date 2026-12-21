@@ -64,6 +64,9 @@ pub(crate) struct LiveSyncHandle {
     pub(crate) connected_v2: bool,
     pub(crate) connected_precise: bool,
     pub(crate) active_source: TelemetrySource,
+    // The top bar reads this every frame. Resolving the profile path here
+    // would synchronously open the data directory even with Live Sync off.
+    direct_allowed: bool,
     pub(crate) direct_signatures_missing: bool,
     pub(crate) pending_conflicts: Vec<SyncConflict>,
     pub(crate) last_orphaned_count: usize,
@@ -120,6 +123,7 @@ impl Default for LiveSyncHandle {
             connected_v2: false,
             connected_precise: false,
             active_source: if cfg!(windows) { TelemetrySource::Direct } else { TelemetrySource::Tosu },
+            direct_allowed: false,
             direct_signatures_missing: false,
             pending_conflicts: Vec::new(),
             last_orphaned_count: 0,
@@ -199,6 +203,7 @@ impl LiveSyncHandle {
         if enable_direct {
             handle.trace = diagnostics::Trace::for_test_profile();
         }
+        handle.direct_allowed = enable_direct;
         handle.active_port = prefs.live_sync_port;
         handle.active_source = if enable_direct && cfg!(windows) { TelemetrySource::Direct } else { TelemetrySource::Tosu };
         if prefs.live_sync_enabled {
@@ -322,7 +327,7 @@ impl Application {
             connected_v2: self.plugins.live_sync.connected_v2,
             connected_precise: self.plugins.live_sync.connected_precise,
             active_source: self.plugins.live_sync.active_source,
-            direct_reader_available: cfg!(windows) && !self.is_isolated_live_sync_root() && !self.plugins.live_sync.direct_signatures_missing,
+            direct_reader_available: cfg!(windows) && self.plugins.live_sync.direct_allowed && !self.plugins.live_sync.direct_signatures_missing,
             delivery_status: self.delivery_status(),
             pending_conflict_count: self.dispute_count(),
             conflict_times_ms: self.plugins.live_sync.pending_conflicts.iter().map(|c| c.time_ms).collect(),
@@ -359,8 +364,9 @@ impl Application {
     }
 
     /// Registers an immediate UI wake callback (e.g. `egui::Context::request_repaint`) invoked by
-    /// the Live Sync telemetry worker threads on every incoming frame.
+    /// Live Sync telemetry and the MIDI listener. Register before selecting a MIDI port.
     pub fn set_live_sync_wake(&mut self, wake: WakeCallback) {
+        self.keysound.midi_recorder.listener.wake = Some(wake.clone());
         self.plugins.live_sync.wake = Some(wake);
         if self.shell.preferences.live_sync_enabled && self.plugins.live_sync.source.is_some() {
             let port = if self.plugins.live_sync.active_port != 0 { self.plugins.live_sync.active_port } else { dawsu_live_sync::DEFAULT_TOSU_PORT };
@@ -502,6 +508,7 @@ impl Application {
             self.jobs.pending_play_on_song = true;
             return;
         }
+        self.sync_edited_schedule();
         if let Some(sim) = &mut self.playback.simulated_playing {
             *sim = true;
         }
@@ -798,6 +805,17 @@ impl Application {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn header_uses_the_source_capability_chosen_at_startup() {
+        let mut app = Application::headless();
+        assert!(!app.live_sync_view().direct_reader_available);
+        let prefs = Preferences { live_sync_enabled: false, ..Default::default() };
+        app.plugins.live_sync = LiveSyncHandle::from_preferences(&prefs, true);
+        assert_eq!(app.live_sync_view().direct_reader_available, cfg!(windows));
+        app.plugins.live_sync.direct_signatures_missing = true;
+        assert!(!app.live_sync_view().direct_reader_available);
+    }
 
     #[test]
     fn visual_follow_holds_the_local_drag_through_stale_ticks_and_resumes_on_landing() {

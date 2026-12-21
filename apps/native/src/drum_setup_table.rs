@@ -586,14 +586,58 @@ fn audition_cell(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView,
         egui::StrokeKind::Inside,
     );
     ui.painter().text(ar.center(), Align2::CENTER_CENTER, "▶", FontId::proportional(10.5), if can_aud { p.accent } else { p.disabled });
-    if a_resp
-        .on_hover_text(if vst_live {
-            "Audition MIDI note on live Drum VST3"
-        } else if row.assigned {
-            "Audition mapped osu! hitsound lane"
-        } else {
-            "Assign a lane or enable a Drum VST3 to audition"
-        })
+    if let Some(vst) = app.drum_vst().filter(|v| vst_live && v.is_enabled())
+        && let Some(note) = row.midi_note
+    {
+        let current = drums.active_map(app).and_then(|map| map.rows.get(row.index));
+        let id = ui.scope_id().with(("preview-strength", app.document_generation(), current.map(|r| &r.id), &row.lane_key));
+        let default = current.and_then(|r| r.strength).unwrap_or(100);
+        let mut velocity: u8 = ui.ctx().data(|d| d.get_temp(id)).unwrap_or(default);
+        let bounds = id.with("input");
+        let mut range: [u8; 2] = ui.ctx().data(|d| d.get_temp(bounds)).unwrap_or_else(|| current.and_then(|r| r.input_velocity).unwrap_or([1, 127]));
+        let mut save = None;
+        a_resp.context_menu(|ui| {
+            ui.label(format!("{} · MIDI {note}", row.name));
+            if ui.add(egui::Slider::new(&mut velocity, 1..=127).text("Preview velocity")).changed() {
+                ui.ctx().data_mut(|d| d.insert_temp(id, velocity));
+            }
+            if ui.button(format!("Preview at {velocity}")).clicked() {
+                vst.preview(note, velocity);
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label("Input velocity");
+                ui.add(egui::DragValue::new(&mut range[0]).range(1..=127));
+                ui.label("to");
+                ui.add(egui::DragValue::new(&mut range[1]).range(1..=127));
+            });
+            ui.ctx().data_mut(|d| d.insert_temp(bounds, range));
+            ui.small("MIDI input keeps the strength you play. Hit volume stays separate.");
+            if ui.add_enabled(range[0] <= range[1], egui::Button::new("Use for this row")).clicked() {
+                save = Some((Some(velocity), (range != [1, 127]).then_some(range)));
+                ui.close();
+            }
+            if ui.button("Reset strength and range").clicked() {
+                save = Some((None, None));
+                ui.close();
+            }
+        });
+        if a_resp.on_hover_text(format!("Play MIDI {note} at velocity {velocity}. Right-click for strength and input range.")).clicked() {
+            vst.preview(note, velocity);
+        }
+        if let Some((strength, input)) = save
+            && let Some(map) = app.document().map(|d| d.path.clone())
+        {
+            ui.ctx().data_mut(|d| {
+                d.remove::<u8>(id);
+                d.remove::<[u8; 2]>(bounds);
+            });
+            if let Err(error) = drums.set_row_dynamics(app, &map, row.index, strength, input) {
+                app.set_error(Some(error));
+            }
+        }
+    } else if a_resp
+        .on_hover_text(if row.assigned { "Audition mapped osu! hitsound lane" } else { "Assign a lane or enable a Drum VST3 to audition" })
         .clicked()
     {
         drums.audition_row(app, row.index);
@@ -631,12 +675,14 @@ fn lane_cell(
 ) {
     let p = crate::theme::palette();
     let current = row.lane_key.as_ref().filter(|k| row.assigned && choices.iter().any(|(c, _, _)| c == *k));
+    let missing = row.lane_key.as_deref().and_then(|k| k.strip_prefix("BeatmapFile|")).filter(|_| !row.assigned);
     let shown = current.and_then(|k| choices.iter().find(|(c, _, _)| c == k)).map_or("Unassigned".to_string(), |(_, l, _)| l.clone());
     let active_stem = row.lane_key.as_deref().filter(|_| row.assigned).and_then(drum_setup_slots::lane_slot_stem);
     let used_slots = drum_setup_slots::used_slots_map(all_rows, targets);
     let collision_owner = active_stem.as_deref().and_then(|stem| used_slots.get(stem)).cloned();
     let pill_accent = if collision_owner.is_some() { p.warning } else { lane_pill_accent(row.lane_set.as_deref(), row.assigned, &p) };
     let display_text = match &collision_owner {
+        _ if missing.is_some() => "Missing · Relink…".into(),
         Some(_) => format!("⚠ {shown}"),
         None => shown,
     };
@@ -679,7 +725,9 @@ fn lane_cell(
                     }
                 }
             });
-        if let Some(owner) = collision_owner {
+        if let Some(file) = missing {
+            resp.response.on_hover_text(format!("{file} is missing. Choose a lane to relink this row."));
+        } else if let Some(owner) = collision_owner {
             resp.response.on_hover_text(format!("Slot collision: also used by {owner}"));
         }
     });

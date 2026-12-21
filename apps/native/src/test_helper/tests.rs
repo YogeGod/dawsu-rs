@@ -57,9 +57,27 @@ fn the_title_is_set_on_the_first_root_pass_and_only_once() {
     let ctx = context_with_helper(scratch.path("test-helper"), false);
     let first = run(&ctx, root_input());
     let commands = &first.viewport_output[&ViewportId::ROOT].commands;
-    // Only the developer's test builds say "dawsu! TEST"; a public beta keeps the app's title.
-    let titled = commands.contains(&ViewportCommand::Title(TITLE.into()));
-    assert_eq!(titled, cfg!(feature = "test-helper"), "first ROOT pass sets the title in test builds only: {commands:?}");
+    let titles: Vec<_> = commands
+        .iter()
+        .filter_map(|c| match c {
+            ViewportCommand::Title(s) => Some(s.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(titles.len(), 1);
+    let title = titles[0];
+    if let Some(number) = option_env!("DAWSU_TEST_BUILD_NUMBER") {
+        assert!(title.starts_with(&format!("dawsu! TEST #{number} · ")), "{title}");
+    } else {
+        assert!(title.starts_with("dawsu! TEST · "));
+    }
+    assert!(title.contains(env!("CARGO_PKG_VERSION")));
+    if build_id() != "unknown" {
+        assert!(title.contains(build_id()));
+    }
+    if let Some(stamp) = option_env!("DAWSU_TEST_BUILD_TIME") {
+        assert!(title.contains(stamp));
+    }
     let second = run(&ctx, root_input());
     assert!(!second.viewport_output[&ViewportId::ROOT].commands.iter().any(|c| matches!(c, ViewportCommand::Title(_))));
     ctx.on_exit();
@@ -391,6 +409,20 @@ fn helper_harness_opened_early(root: PathBuf, size: egui::Vec2) -> egui_kittest:
             ui.label("app");
             end_frame(ui.ctx());
         })
+}
+
+#[test]
+fn clicking_the_helper_build_label_copies_the_window_title() {
+    let scratch = Scratch::new("helper-copy-build");
+    let mut h = helper_harness_opened_early(scratch.path("test-helper"), egui::vec2(1024.0, 640.0));
+    h.run_steps(5);
+    if let Some(number) = option_env!("DAWSU_TEST_BUILD_NUMBER") {
+        h.get_by_label(&format!("Copy build details for #{number}")).click();
+    } else {
+        h.get_by_label_contains("Copy build details for").click();
+    }
+    h.step();
+    assert!(h.output().platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::CopyText(text) if text == build_label::title())));
 }
 
 /// T9 review: a change made before the saved layout is read (here: the panel opened) never

@@ -168,6 +168,9 @@ pub(crate) fn prepare_save(
     } else {
         Vec::new()
     };
+    if !hs && project.and_then(|p| p.settings.gain_recovery.as_ref()).is_some_and(|r| r.split_for(&expected)) {
+        return Err("Keep Hitsounds mode on to save separate hits within the same millisecond.".into());
+    }
     if project.is_none() && !hits.placements().is_empty() {
         return Err("Sound set links need a writable editor project to save safely.".into());
     }
@@ -251,17 +254,22 @@ pub(crate) fn prepare_save(
     } else {
         0
     };
+    // Every project record below must describe the exact bytes that Save publishes.
+    if let Some(div) = beat_divisor_override {
+        out.set_value("Editor", "BeatDivisor", &div.to_string()).map_err(|error| refusals::line(&error))?;
+    }
+    let bytes = out.to_bytes();
     let written = effective.clone();
     // The pending files the written difficulty plays go into the mapset with its mixes; the
     // project keeps the others the drawn hits still play.
     let mix_names: Vec<String> = mix_files.staged.iter().filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
     let pending_writes: Vec<mixes::StagedMix> = pending::used(&out, root, pending, &mix_names)?
         .into_iter()
-        .map(|(name, bytes, overwrite)| mixes::StagedMix::pending_with_overwrite(root, &name, bytes, overwrite))
-        .collect();
+        .map(|(name, bytes, overwrite)| mixes::StagedMix::checked_pending(root, pending, &name, bytes, overwrite))
+        .collect::<Result<_, String>>()?;
     let pending_names: Vec<String> = pending_writes.iter().filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
     let non_overwrite_pending_names: Vec<String> =
-        pending_writes.iter().filter(|mix| !mix.overwrite).filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
+        pending_writes.iter().filter(|mix| mix.overwrite_digest.is_none()).filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
     let mut editor = pending::listing(root, pending)?;
     editor.extend(mix_names.iter().cloned());
     editor.sort();
@@ -274,31 +282,37 @@ pub(crate) fn prepare_save(
     {
         return Err(pending::left_out_without_project(&file.name));
     }
-    // A sound set placement's moment needs gain recovery only when this Save mixes it.
-    let mixed = if hits.placements().is_empty() {
+    // A rendered mix cannot identify its editable source lanes, even at equal gain.
+    let mut mixed = if project.is_none() || mix_files.staged.is_empty() {
         gain_recovery::Locations::new()
     } else {
         gain_recovery::mixed_locations(&out, root, pending, &mix_files.staged, cancel)?
     };
+    if let Some(record) = project.and_then(|p| p.settings.gain_recovery.as_ref()) {
+        mixed.extend(record.retained_mixes(&expected, &file, &effective));
+    }
     let hs_circles = if hs { Some((&file, &circles)) } else { None };
-    let recovery = gain_recovery::Captured::read_with_hs(&effective, root, pending, defaults, &mixed, hs_circles)?;
+    let revision_input = gain_recovery::RevisionInput { hits: &effective, file: &out, root, pending, defaults, staged: &mix_files.staged, hs_circles };
+    let remapped = if project.is_some() && hs && !owned.is_empty() {
+        gain_recovery::Captured::remapped_circles(&revision_input, &owned, &editor, cancel)?
+    } else {
+        gain_recovery::Remapped::new()
+    };
+    let recovery = gain_recovery::Captured::read_with_hs(&effective, root, pending, defaults, &mixed, hs_circles, &remapped)?;
     if cancel() {
         return Err("Save cancelled before writing".into());
     }
     if project.is_none() && recovery.needs_recovery() {
         return Err(gain_recovery_without_project(&effective, pending));
     }
-    let recovery_revision =
-        if recovery.needs_recovery()
-            || project.and_then(|project| project.settings.gain_recovery.as_ref()).is_some_and(|record| record.has_authored_for(&expected))
-        {
-            Some(recovery.revision(
-                &gain_recovery::RevisionInput { hits: &effective, file: &out, root, pending, defaults, staged: &mix_files.staged, hs_circles },
-                cancel,
-            )?)
-        } else {
-            None
-        };
+    let mut source_audio = std::collections::BTreeMap::new();
+    let recovery_revision = if recovery.needs_recovery()
+        || project.and_then(|project| project.settings.gain_recovery.as_ref()).is_some_and(|record| record.has_authored_for(&expected))
+    {
+        Some(recovery.revision(&revision_input, cancel, &mut source_audio)?)
+    } else {
+        None
+    };
     // The left-out parts go to the project: a record for the written file, and loose hits for an
     // HS group that never became a circle. An old record with parts is replaced, even by an empty one.
     let (unwritten, loose) = match project {
@@ -316,15 +330,23 @@ pub(crate) fn prepare_save(
         let replaces = project.settings.sound_sets.as_ref().is_some_and(|old| !old.is_empty());
         (!record.is_empty() || replaces).then_some(record)
     });
-    if let Some(div) = beat_divisor_override {
-        let _ = out.set_value("Editor", "BeatDivisor", &div.to_string());
+    let digest = dawsu_foundation::digest::sha256_hex(&bytes);
+    if recovery_revision.as_ref().is_some_and(|r| r.map_digest != digest)
+        || unwritten.as_ref().is_some_and(|r| r.map_digest != digest)
+        || sound_sets.as_ref().is_some_and(|r| r.map_digest != digest)
+    {
+        return Err("Save stopped because the project records do not match the final difficulty.".into());
     }
-    let bytes = out.to_bytes();
     let verify_expected = build_verify_expected(&file, &effective, hs, &circles, &removed_circles, final_mix_target.as_ref(), &editor)?;
     dawsu_hitsounding::verify_compiled_osu(&bytes, &verify_expected, &editor).map_err(|mismatch| mismatch.to_string())?;
     let ownership = project::HsCircleOwnership::capture(&out, &bytes, &owned);
     let map_changed = bytes != expected;
     // With the map unchanged, a revision the project already holds is not written again.
+    let mut recovery_revision = recovery_revision;
+    if let Some(record) = recovery_revision.as_mut().filter(|r| r.split()) {
+        record.split_loose = Some(crate::app_save_io::loose_rows(&loose));
+        record.split_ownership = Some(ownership.clone().ok_or("Cannot verify ownership of the combined hitsound circle")?);
+    }
     let recovery_revision = recovery_revision.filter(|revision| {
         map_changed || !project.and_then(|project| project.settings.gain_recovery.as_ref()).is_some_and(|record| record.is_current(&expected, revision))
     });
@@ -336,6 +358,8 @@ pub(crate) fn prepare_save(
         cleaned_greenlines,
         added_greenlines,
         mix_files,
+        source_audio,
+        hidden_outputs: Vec::new(),
         recovery_revision,
         ownership,
         inputs,

@@ -106,6 +106,8 @@ pub(crate) fn auto_detect_drum_map_with_counts(
                     choke_group: None,
                     input_note: None,
                     midi_channel: None,
+                    strength: None,
+                    input_velocity: None,
                     snap_divisor: None,
                     muted: false,
                 });
@@ -127,6 +129,8 @@ pub(crate) fn auto_detect_drum_map_with_counts(
                 choke_group: None,
                 input_note: None,
                 midi_channel: None,
+                strength: None,
+                input_velocity: None,
                 snap_divisor: None,
                 muted: false,
             });

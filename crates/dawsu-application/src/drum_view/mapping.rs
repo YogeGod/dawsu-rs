@@ -50,6 +50,10 @@ impl DrumView {
             kit.preset.rows[row_index].lane = previous;
             return Err(error.to_string());
         }
+        let id = kit.preset.rows[row_index].id.clone();
+        if let Some(generated) = self.generated_lanes.get_mut(expected_map) {
+            generated.rows.remove(&id);
+        }
         self.bump_revision();
         Ok(())
     }
@@ -92,6 +96,29 @@ impl DrumView {
         }
         self.persist_edit(app, expected_map);
         app.set_drum_vst_choke_groups(self.choke_groups(app));
+        Ok(())
+    }
+
+    /// Update the selected row without changing its lane, snap or osu! hit volume.
+    pub fn set_row_dynamics(
+        &mut self,
+        app: &mut Application,
+        expected_map: &Path,
+        row_index: usize,
+        strength: Option<u8>,
+        input_velocity: Option<[u8; 2]>,
+    ) -> Result<(), String> {
+        let folder = current_mapset(app, expected_map)?.to_path_buf();
+        if strength.is_some_and(|v| !(1..=127).contains(&v)) || input_velocity.is_some_and(|[lo, hi]| lo == 0 || hi > 127 || lo > hi) {
+            return Err("Choose a MIDI strength and ordered input range between 1 and 127.".into());
+        }
+        self.promote_to_per_diff(expected_map, &folder);
+        let row = self.per_diff.get_mut(expected_map).and_then(|kit| kit.preset.rows.get_mut(row_index)).ok_or("That drum row does not exist.")?;
+        row.strength = strength;
+        row.input_velocity = input_velocity;
+        self.persist_edit(app, expected_map);
+        self.sync_app(app);
+        self.bump_revision();
         Ok(())
     }
 
@@ -354,6 +381,9 @@ impl DrumView {
         };
         self.carry_colors(app, expected_map, before.as_ref());
         if edited {
+            if is_row_edit && let Some(kit) = self.per_diff.get_mut(expected_map) {
+                kit.auto_detected = false;
+            }
             self.persist_edit(app, expected_map);
         } else {
             self.persist_per_diff(app);

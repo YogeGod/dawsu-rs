@@ -17,6 +17,15 @@ pub(crate) fn lock(data: &Path, folder: &Path) -> Result<std::fs::File, String> 
 }
 
 fn acquire(data: &Path, folder: &Path, wait: bool) -> Result<std::fs::File, String> {
+    let (file, marker) = acquire_for_save(data, folder, wait)?;
+    if marker.try_exists().map_err(err)? {
+        return Err(format!("Interrupted mapset change. Recover from {} before writing.", marker.display()));
+    }
+    Ok(file)
+}
+
+// Only Save can validate a previous Save journal. Other writers use acquire.
+pub(crate) fn acquire_for_save(data: &Path, folder: &Path, wait: bool) -> Result<(std::fs::File, PathBuf), String> {
     let dir = data.join("mapset-locks");
     std::fs::create_dir_all(&dir).map_err(err)?;
     let path = dir.join(mapset_key(&folder.canonicalize().map_err(err)?));
@@ -26,10 +35,7 @@ fn acquire(data: &Path, folder: &Path, wait: bool) -> Result<std::fs::File, Stri
     } else {
         file.try_lock().map_err(err)?;
     }
-    if path.with_extension("journal").try_exists().map_err(err)? {
-        return Err(format!("Interrupted mapset change. Recover from {} before writing.", path.with_extension("journal").display()));
-    }
-    Ok(file)
+    Ok((file, path.with_extension("journal")))
 }
 pub(crate) fn try_writer(data: &Path, folder: &Path) -> Result<std::fs::File, String> {
     let guard = acquire(data, folder, false)?;
@@ -235,7 +241,7 @@ pub(crate) fn capture_once(data_root: &Path, mapset_folder: &Path) -> Result<boo
     let _guard = lock(data_root, mapset_folder)?;
     capture_locked(data_root, mapset_folder)
 }
-fn capture_locked(data: &Path, folder: &Path) -> Result<bool, String> {
+pub(crate) fn capture_locked(data: &Path, folder: &Path) -> Result<bool, String> {
     let dir = snapshot_dir(data, folder);
     if dir.join(META_FILE).try_exists().map_err(err)? {
         verified_meta(&dir, &osu_entries(&dir)?)?;

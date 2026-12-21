@@ -4,10 +4,14 @@ use std::time::{Duration, Instant};
 
 mod cleanup_guards;
 mod cleanup_sweep;
+mod collision;
+mod drum_round_trip;
 mod editor_session;
 mod generate_and_lanes;
+mod ordinary_lane_restart;
 mod pending_files;
 mod publish;
+mod satellites_clean;
 mod save_left_out;
 mod save_recovery;
 mod starter_and_gain_recovery;

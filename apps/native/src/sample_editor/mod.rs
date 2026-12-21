@@ -33,6 +33,7 @@ pub struct SampleEditorUiState {
     /// Armed only after clicking Play inside the Sample Editor; disarmed on any click outside it.
     pub space_armed: bool,
     was_open: bool,
+    pub(crate) docked: bool,
 }
 
 /// Intercepts `Space` (only once Play has been pressed in Sample Editor), `Ctrl+Z`,
@@ -80,8 +81,8 @@ pub fn handle_keyboard(ctx: &egui::Context, app: &mut Application, state: &mut S
     !(plain_space_pressed && !state.space_armed)
 }
 
-/// Renders the floating non-modal Sample Editor window when open.
-pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SampleEditorUiState) {
+/// Choose one surface for the whole frame, even when the user switches mid-click.
+pub fn show(parent: &mut egui::Ui, app: &mut Application, state: &mut SampleEditorUiState) {
     let Some(snap) = app.sample_editor_snapshot() else {
         state.has_focus_or_hover = false;
         state.space_armed = false;
@@ -94,77 +95,102 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SampleEditor
         state.space_armed = false;
     }
 
+    let ctx = &parent.ctx().clone();
     let mut open = true;
     let window_id = egui::Id::unique("sample-editor-window");
     let screen = ctx.content_rect().size();
     let max_w = (screen.x - 24.0).max(620.0);
     let max_h = (screen.y - 24.0).max(420.0);
-    let resp = egui::Window::new("Sample Editor")
-        .id(window_id)
-        .default_size([960.0_f32.min(max_w), 620.0_f32.min(max_h)])
-        .min_size([620.0, 420.0])
-        .max_size([max_w, max_h])
-        .resizable(true)
-        .collapsible(false)
-        .open(&mut open)
-        .show(ctx, |ui| {
-            show_toolbar(ui, app, &snap, state);
-            // Toolbar Undo, Redo or Reset changed the recipe: the controls below show it in this
-            // frame, and the next frame repaints the toolbar from the new state too.
-            let fresh = (app.sample_editor_revision() != snap.revision).then(|| app.sample_editor_snapshot()).flatten();
-            if fresh.is_some() {
-                ctx.request_repaint();
-            }
-            let snap = fresh.as_ref().unwrap_or(&snap);
-            ui.add_space(6.0);
+    let mut content = |ui: &mut egui::Ui, height: f32, state: &mut SampleEditorUiState| {
+        show_toolbar(ui, app, &snap, state);
+        // Toolbar Undo, Redo or Reset changed the recipe: the controls below show it in this
+        // frame, and the next frame repaints the toolbar from the new state too.
+        let fresh = (app.sample_editor_revision() != snap.revision).then(|| app.sample_editor_snapshot()).flatten();
+        if fresh.is_some() {
+            ctx.request_repaint();
+        }
+        let snap = fresh.as_ref().unwrap_or(&snap);
+        ui.add_space(6.0);
 
-            // Keep the bottom health + bounce footer pinned in view even at 125%-150% DPI.
-            let body_max_h = (max_h - 148.0).max(200.0);
-            egui::ScrollArea::vertical().id_salt("sample-editor-body").max_height(body_max_h).auto_shrink([false, true]).show(ui, |ui| {
-                // Middle workspace: Left VST3 Inserts rack + Center Tabbed Strip/EQ/Fades/Layer B
-                ui.horizontal_top(|ui| {
-                    inserts::show(ui, app, snap);
-                    ui.add_space(8.0);
-                    let right_w = ui.available_width().max(520.0);
-                    ui.vertical(|ui| {
-                        ui.set_width(right_w);
-                        show_tab_bar(ui, snap, state);
-                        ui.add_space(4.0);
-                        match state.tab {
-                            SampleEditorTab::ChannelStrip => channel_strip::show(ui, app, snap, state),
-                            SampleEditorTab::Equalizer => eq_ui::show(ui, app, snap, state),
-                            SampleEditorTab::FadesTrim => fades_trim::show(ui, app, snap, state),
-                            SampleEditorTab::LayerB => layer_ui::show(ui, app, snap, state),
-                        }
-                    });
+        // Keep the bottom health + bounce footer pinned in view even at 125%-150% DPI.
+        let body_max_h = (height - 148.0).max(75.0);
+        egui::ScrollArea::vertical().id_salt("sample-editor-body").max_height(body_max_h).auto_shrink([false, true]).show(ui, |ui| {
+            // Middle workspace: Left VST3 Inserts rack + Center Tabbed Strip/EQ/Fades/Layer B
+            ui.horizontal_top(|ui| {
+                inserts::show(ui, app, snap);
+                ui.add_space(8.0);
+                let right_w = ui.available_width().max(520.0);
+                ui.vertical(|ui| {
+                    ui.set_width(right_w);
+                    show_tab_bar(ui, snap, state);
+                    ui.add_space(4.0);
+                    match state.tab {
+                        SampleEditorTab::ChannelStrip => channel_strip::show(ui, app, snap, state),
+                        SampleEditorTab::Equalizer => eq_ui::show(ui, app, snap, state),
+                        SampleEditorTab::FadesTrim => fades_trim::show(ui, app, snap, state),
+                        SampleEditorTab::LayerB => layer_ui::show(ui, app, snap, state),
+                    }
                 });
-
-                ui.add_space(6.0);
-                ui.separator();
-                ui.add_space(4.0);
-
-                // Bottom Waveform Analyser (visible across all tabs)
-                show_waveform_header(ui, app, snap);
-                ui.add_space(3.0);
-                waveform::show(ui, app, snap, state);
             });
 
             ui.add_space(6.0);
-            show_health_strip(ui, snap);
-            if let Some(err) = &snap.error {
-                ui.add_space(4.0);
-                ui.label(RichText::new(err).color(crate::theme::palette().error));
-            }
-            if let Some(target) = &snap.pending_silent_bounce {
-                ui.add_space(4.0);
-                show_silent_confirm_banner(ui, app, target.clone());
-            }
-            ui.add_space(6.0);
-            show_bounce_bar(ui, app, snap);
+            ui.separator();
+            ui.add_space(4.0);
+
+            // Bottom Waveform Analyser (visible across all tabs)
+            show_waveform_header(ui, app, snap);
+            ui.add_space(3.0);
+            waveform::show(ui, app, snap, state);
         });
 
-    if let Some(inner) = resp.as_ref() {
-        let rect = inner.response.rect;
+        ui.add_space(6.0);
+        show_health_strip(ui, snap);
+        if let Some(err) = &snap.error {
+            ui.add_space(4.0);
+            ui.label(RichText::new(err).color(crate::theme::palette().error));
+        }
+        if let Some(target) = &snap.pending_silent_bounce {
+            ui.add_space(4.0);
+            show_silent_confirm_banner(ui, app, target.clone());
+        }
+        ui.add_space(6.0);
+        show_bounce_bar(ui, app, snap);
+    };
+    let rect = if state.docked {
+        let limit = (parent.available_height() * 0.6).max(120.);
+        let panel = egui::Panel::bottom("sample-editor-dock").resizable(true).size_range(230_f32.min(limit)..=limit).default_size(360_f32.min(limit)).show(
+            parent,
+            |ui| {
+                ui.horizontal(|ui| {
+                    ui.strong("Sample Editor");
+                    if ui.button("Float sample editor").clicked() {
+                        state.docked = false;
+                    }
+                    if ui.button("Close sample editor").clicked() {
+                        open = false;
+                    }
+                });
+                let height = ui.available_height();
+                egui::ScrollArea::both().id_salt("sample-editor-dock-scroll").auto_shrink([false, false]).show(ui, |ui| {
+                    ui.set_min_width(800.);
+                    content(ui, height, state);
+                });
+            },
+        );
+        Some(panel.response.rect)
+    } else {
+        egui::Window::new("Sample Editor")
+            .id(window_id)
+            .default_size([960.0_f32.min(max_w), 620.0_f32.min(max_h)])
+            .min_size([620.0, 420.0])
+            .max_size([max_w, max_h])
+            .resizable(true)
+            .collapsible(false)
+            .open(&mut open)
+            .show(ctx, |ui| content(ui, max_h, state))
+            .map(|r| r.response.rect)
+    };
+    if let Some(rect) = rect {
         let click_pos = ctx.input(|i| {
             (i.pointer.primary_pressed() || i.pointer.secondary_pressed()).then(|| i.pointer.interact_pos().or_else(|| i.pointer.hover_pos())).flatten()
         });
@@ -192,8 +218,12 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SampleEditor
 
 fn show_toolbar(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapshot, state: &mut SampleEditorUiState) {
     let p = crate::theme::palette();
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(&snap.target_label).strong().color(p.text));
+    ui.horizontal_wrapped(|ui| {
+        if !state.docked && ui.button("Dock sample editor").clicked() {
+            state.docked = true;
+        }
+        let current = app.document().and_then(|d| d.composer.lanes.get(app.active_lane())).is_some_and(|lane| Some(lane) == app.sample_editor_target_lane());
+        ui.label(RichText::new(&snap.target_label).strong().color(if current { p.accent } else { p.text }));
         ui.separator();
 
         let play_label = if snap.is_playing { "Stop" } else { "Play" };
@@ -446,7 +476,7 @@ mod tests {
             .build_ui_state(
                 |ui, (app, ui_state): &mut State| {
                     app.poll();
-                    show(&ui.ctx().clone(), app, ui_state);
+                    show(ui, app, ui_state);
                 },
                 (app, SampleEditorUiState { tab: SampleEditorTab::FadesTrim, ..Default::default() }),
             );

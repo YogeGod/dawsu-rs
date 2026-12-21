@@ -21,7 +21,7 @@ pub(crate) struct Unwritten {
 /// The left-out parts of one written file, by that file's digest.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Record {
-    map_digest: String,
+    pub(super) map_digest: String,
     moments: Vec<MomentRecord>,
     #[serde(default)]
     bodies: Vec<BodyRecord>,

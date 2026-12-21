@@ -31,7 +31,7 @@ impl DrumView {
         let Some(row) = kit.preset.rows.get(row_index) else { return };
         if let Some(vst) = app.drum_vst().filter(|v| v.is_enabled()) {
             let note = row.midi_note.or_else(|| default_note(&row.name)).unwrap_or(36).min(127);
-            vst.preview(note, 100);
+            vst.preview(note, row.strength.unwrap_or(100));
             return;
         }
         let lanes = visible_lanes(app);
@@ -53,6 +53,17 @@ impl DrumView {
     /// and bumps [`DrumView::revision`].
     pub fn sync_on_document_open(&mut self, app: &mut Application) -> bool {
         self.library.ensure_loaded(app.data_root());
+        if let Some((path, kit)) = app.doc_session.document.as_mut().and_then(|d| d.restored_kit.take().map(|kit| (d.path.clone(), kit))) {
+            self.generated_lanes.remove(&path);
+            if let Some(kit) = kit {
+                self.per_diff.insert(path, kit);
+            } else {
+                self.per_diff.remove(&path);
+            }
+            self.sync_app(app);
+            self.bump_revision();
+            return true;
+        }
         let generation = app.document_generation();
         let history_version = app.document().map_or(0, |doc| doc.composer.history.version());
         let attached_vst = app.drum_vst_attached_id().map(str::to_owned);

@@ -81,6 +81,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, lanes: &Lanes, drums_mod
                 ui.painter().galley(egui::pos2(rect.center().x, rect.top() + 36.0), galley, if row.is_some() { Color32::WHITE } else { p.disabled });
 
                 let tip = row.map_or_else(|| format!("Key {key_label}: unassigned"), |r| format!("Key {key_label}: {} (press to play)", r.name));
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, row.is_some(), &tip));
                 let pad_pressed = resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed());
                 resp.on_hover_text(tip);
                 if pad_pressed && let Some(r) = row {

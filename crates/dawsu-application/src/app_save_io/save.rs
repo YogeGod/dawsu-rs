@@ -179,6 +179,11 @@ impl Application {
         let Some(d) = &self.doc_session.document else {
             return;
         };
+        if let Some(problem) = &d.project_save_block {
+            self.shell.error = Some(problem.clone());
+            self.bump_view_revision();
+            return;
+        }
         let keysound = (review && self.has_dirty_keysounds()).then(|| {
             let path = self
                 .keysound
@@ -197,6 +202,7 @@ impl Application {
         let document_generation = self.doc_session.document_generation;
         let hs = d.hs_mode;
         let owned = d.owned_hs_circles.clone();
+        let recovered_outputs = d.recovered_outputs.clone();
         let project = self.doc_session.project.clone();
         let settings = project.as_ref().and_then(|_| {
             let saved_hits = if hs { Vec::new() } else { project_hits(d) };
@@ -245,11 +251,29 @@ impl Application {
                 &mut diagnostics,
                 &mut |done, total| progress.report(done, total),
             )
-            .map(|plan| {
+            .map(|mut plan| {
                 // The Save check lists what mastering could not fix; Save still goes through.
                 diagnostics.extend(crate::mix_notes::problems(&plan.mix_files.staged, &plan.out, &path));
                 let settings = settings.map(|mut settings| {
                     settings.hs_circle_ownership = plan.ownership.clone();
+                    // A sibling may still reserve a retired mix. Carry its hidden
+                    // state past replacement of the recovery record, without
+                    // hiding any lane the mapper has made visible.
+                    if plan.recovery_revision.is_some() {
+                        for lane in recovered_outputs.iter().filter(|lane| hits.is_lane_hidden(lane)) {
+                            let key = project::lane_key(lane);
+                            plan.hidden_outputs.push(key.clone());
+                            settings.hidden_lanes.get_or_insert_with(Default::default).insert(key);
+                        }
+                    }
+                    // Bulk edits can occupy a previously hidden slot. Match
+                    // restore_hidden_lanes on the first Save, not the next one.
+                    if let Some(hidden) = &mut settings.hidden_lanes {
+                        for lane in hits.moments().iter().flat_map(|m| m.hits()).filter(|lane| hits.is_lane_hidden(lane)) {
+                            let slot = hits.lane_slot(lane).unwrap_or(lane);
+                            hidden.remove(&project::lane_key(slot));
+                        }
+                    }
                     // In HS mode every written loose hit is a circle; a group left out before it
                     // ever was one stays a loose hit in the project.
                     if hs {
@@ -442,6 +466,16 @@ impl Application {
         self.shell.status = "Writing reviewed output…".into();
         self.bump_view_revision();
         let project_root = self.doc_session.project_root.clone();
+        if plan.starter.is_some() {
+            let generation = self.document_generation();
+            let data = self.shell.data_root.clone();
+            std::thread::spawn(move || {
+                let result =
+                    crate::export::transaction::write(&data, &plan, &backups, &|| cancel.load(Ordering::Relaxed), None).map(|_| plan.files[0].path.clone());
+                let _ = send.send(JobResult::Created(generation, cancel, result));
+            });
+            return;
+        }
         let published = crate::export::published::names(&plan); // The folder watch never takes these in as an edit.
         self.save_export.export.publishing = published.clone();
         let data = self.shell.data_root.clone();
@@ -467,7 +501,7 @@ impl Application {
 
 /// Project rows for loose moments, one group each. Each row names its moment's volume, so a row is
 /// never taken for a hit the file already holds.
-fn loose_rows(states: &[roll_back::MomentState]) -> Vec<project::ProjectHit> {
+pub(crate) fn loose_rows(states: &[roll_back::MomentState]) -> Vec<project::ProjectHit> {
     states
         .iter()
         .enumerate()

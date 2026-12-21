@@ -4,8 +4,11 @@
 //! allocations) and all visible waveform peak/RMS/clip bars into a single `egui::Mesh`
 //! driven by power-of-2 `WaveMipmap` LOD queries.
 
+#[path = "drum_guides.rs"]
+pub(crate) mod drum_guides;
 use crate::wave::WaveMipmap;
 use dawsu_application::WaveBin;
+use drum_guides::Guides;
 use eframe::egui::{self, Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, epaint::Vertex};
 
 /// Appends an axis-aligned solid rectangle (4 vertices, 6 indices) to `mesh`.
@@ -166,7 +169,7 @@ pub fn paint_waveform_lod_gain(
     if !mesh.vertices.is_empty() {
         clipped.add(Shape::mesh(mesh));
     }
-    paint_song_transients(&clipped, song_row, time_left, width, start_ms, ms_per_px, duration_ms, offset_ms, bins.len(), &mipmap.transients, gain);
+    paint_song_transients(&clipped, song_row, time_left, width, start_ms, ms_per_px, duration_ms, offset_ms, mipmap, gain);
 }
 
 /// The timeline's cached band mipmap: the bins' address, length and fingerprint, and the mipmap.
@@ -204,7 +207,8 @@ pub fn paint_song_row_wave(
         }
         *slot = Some((key.0, key.1, key.2, mipmap));
     }
-    if let Some((_, _, _, mipmap)) = slot.as_ref() {
+    if let Some((_, _, _, mipmap)) = slot.as_mut() {
+        drum_guides::sync_stem(app, painter, song_row, mipmap);
         let levels = app.active_wave_levels();
         paint_song_wave(
             painter,
@@ -298,7 +302,7 @@ pub fn paint_song_wave(
     if !detail {
         markers.multiply_opacity(0.25);
     }
-    paint_song_transients(&markers, song_row, time_left, width, start_ms, ms_per_px, duration_ms, offset_ms, bins.len(), &mipmap.transients, gain);
+    paint_song_transients(&markers, song_row, time_left, width, start_ms, ms_per_px, duration_ms, offset_ms, mipmap, gain);
     if !caps.vertices.is_empty() {
         painter.add(Shape::mesh(caps));
     }
@@ -317,11 +321,11 @@ fn paint_song_transients(
     ms_per_px: f64,
     duration_ms: f64,
     offset_ms: f64,
-    bin_count: usize,
-    transients: &[crate::wave::SongTransient],
+    mipmap: &WaveMipmap,
     gain: f32,
 ) {
-    if transients.is_empty() || bin_count == 0 || duration_ms <= 0.0 || ms_per_px <= 0.0 || width <= 0.0 {
+    let (ms_per_bin, transients) = mipmap.guide_lines(duration_ms);
+    if transients.is_empty() || duration_ms <= 0.0 || ms_per_px <= 0.0 || width <= 0.0 {
         return;
     }
     let min_y = song_row.top() + 1.0;
@@ -337,7 +341,6 @@ fn paint_song_transients(
     if bottom - top < 1.0 {
         return;
     }
-    let ms_per_bin = duration_ms / bin_count as f64;
     // Start 48 px left of the viewport so the 5 px declutter spacing settles before `time_left`.
     let scan_start_ms = (start_ms - offset_ms) - 48.0 * ms_per_px;
     let scan_end_ms = (start_ms - offset_ms) + (f64::from(width) + 4.0) * ms_per_px;
@@ -354,21 +357,28 @@ fn paint_song_transients(
     mesh.indices.reserve(visible.len().saturating_mul(18));
     let shadow = Color32::from_black_alpha(150);
     let min_gap_px = crate::wave::TRANSIENT_COOLDOWN_COLS as f32;
-    let mut last_x = f32::NEG_INFINITY;
+    let mut last_x = [f32::NEG_INFINITY; 3];
     let right_limit = time_left + width + 3.0;
-    for t in visible {
-        let t_ms = at(t);
-        let x = time_left + ((t_ms + offset_ms - start_ms) / ms_per_px) as f32;
-        if x - last_x < min_gap_px {
-            continue;
+    let guides = Guides::read(painter.ctx());
+    for group in visible.chunk_by(|a, b| a.bin == b.bin) {
+        for t in group {
+            if !guides.accepts(t) {
+                continue;
+            }
+            let t_ms = at(t);
+            let x = time_left + ((t_ms + offset_ms - start_ms) / ms_per_px) as f32;
+            if x - last_x[t.drum] < min_gap_px {
+                continue;
+            }
+            last_x[t.drum] = x;
+            if x < time_left - 3.0 || x > right_limit {
+                continue;
+            }
+            let (top, bottom) = guides.span(group, t.drum, top, bottom);
+            let half = guides.width * 0.5;
+            push_quad(&mut mesh, Rect::from_min_max(Pos2::new(x - half - 1., top), Pos2::new(x + half + 1., bottom)), shadow);
+            push_quad(&mut mesh, Rect::from_min_max(Pos2::new(x - half, top), Pos2::new(x + half, bottom)), t.color);
         }
-        last_x = x;
-        if x < time_left - 3.0 || x > right_limit {
-            continue;
-        }
-        push_quad(&mut mesh, Rect::from_min_max(Pos2::new(x - 2.0, top), Pos2::new(x - 1.0, bottom)), shadow);
-        push_quad(&mut mesh, Rect::from_min_max(Pos2::new(x - 1.0, top), Pos2::new(x + 1.0, bottom)), t.color);
-        push_quad(&mut mesh, Rect::from_min_max(Pos2::new(x + 1.0, top), Pos2::new(x + 2.0, bottom)), shadow);
     }
     if !mesh.vertices.is_empty() {
         painter.with_clip_rect(song_row).add(Shape::mesh(mesh));
@@ -408,7 +418,7 @@ fn wave_gain_strip(song_row: Rect) -> Option<Rect> {
 /// Width of the strip's right end with the `-`, value and `+` buttons.
 const GAIN_BUTTONS_W: f32 = 76.0;
 
-/// The strip's right end with the zoom buttons: the only part that takes clicks.
+/// The strip's right end with the zoom buttons.
 fn wave_gain_buttons(song_row: Rect) -> Option<Rect> {
     wave_gain_strip(song_row).map(|strip| Rect::from_min_max(Pos2::new(strip.right() - GAIN_BUTTONS_W, strip.top()), strip.max))
 }
@@ -423,8 +433,16 @@ fn legend_items(strip: Rect) -> [(&'static str, &'static str, Color32, Rect); 3]
     })
 }
 
+#[cfg(test)]
+fn transient_solo(ctx: &egui::Context) -> Option<usize> {
+    let guides = Guides::read(ctx);
+    let mut bands = (0..3).filter(|&b| guides.visible(b));
+    let first = bands.next()?;
+    bands.next().is_none().then_some(first)
+}
+
 /// The drum color legend (Kick, Snare, Hats) as a crisp translucent overlay pill at the top-right
-/// of the Song row, painted ON TOP OF the full-height waveform. Takes no clicks.
+/// of the Song row, painted ON TOP OF the full-height waveform.
 pub(crate) fn paint_drum_legend(painter: &Painter, song_row: Rect) {
     let Some(strip) = wave_gain_strip(song_row) else { return };
     let p = crate::theme::palette();
@@ -435,32 +453,35 @@ pub(crate) fn paint_drum_legend(painter: &Painter, song_row: Rect) {
         Stroke::new(1.0, p.border.gamma_multiply(0.75)),
         egui::StrokeKind::Inside,
     );
-    for (name, _, colour, text) in legend_items(strip) {
+    let guides = Guides::read(painter.ctx());
+    for (drum, (name, _, colour, text)) in legend_items(strip).into_iter().enumerate() {
+        let dim = !guides.visible(drum);
+        let colour = if dim { colour.gamma_multiply(0.35) } else { colour };
         let key = Rect::from_center_size(Pos2::new(text.left() - 7.0, strip.center().y), egui::vec2(8.0, 8.0));
         painter.rect_filled(key, crate::theme::RADIUS_MARK, colour);
-        painter.text(text.left_center(), egui::Align2::LEFT_CENTER, name, egui::FontId::proportional(11.0), p.text);
+        painter.text(text.left_center(), egui::Align2::LEFT_CENTER, name, egui::FontId::proportional(11.0), if dim { p.secondary } else { p.text });
     }
 }
 
-/// Whether the pointer is on the Song row's zoom buttons, so the row's own press (scrub the
-/// playhead, click an object) leaves it to them. The legend beside them takes no clicks.
+/// Whether the pointer is on the Song row's legend or zoom buttons, so the row's own press (scrub the
+/// playhead, click an object) leaves it to them.
 pub fn over_wave_gain_control(ui: &egui::Ui, song_row: Rect) -> bool {
-    wave_gain_buttons(song_row).is_some_and(|at| ui.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos())).is_some_and(|p| at.contains(p)))
+    wave_gain_strip(song_row).is_some_and(|at| ui.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos())).is_some_and(|p| at.contains(p)))
 }
 
 /// The vertical zoom control at the Song row's top right: `-`, the zoom (click: back to 1x) and
 /// `+`; `-` is off at 0.25x and `+` at 8x. The legend names beside it (painted by
-/// `paint_drum_legend`) get their hover text here and take no clicks. Returns the new zoom when a
+/// `paint_drum_legend`) toggle a single band of markers. Returns the new zoom when a
 /// button asks for one.
 pub fn wave_gain_control(ui: &mut egui::Ui, song_row: Rect, gain: f32) -> Option<f32> {
     use dawsu_application::wave_gain::{MAX, MIN, label, stepped};
     let p = crate::theme::palette();
     let (strip, buttons) = (wave_gain_strip(song_row)?, wave_gain_buttons(song_row)?);
-    for (name, band, _, text) in legend_items(strip) {
+    for (drum, (name, band, _, text)) in legend_items(strip).into_iter().enumerate() {
         let id = ui.scope_id().with(("song-wave-legend", name));
-        let legend = ui.interact(text, id, egui::Sense::hover());
-        legend.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, name));
-        legend.on_hover_text(format!("{name}: the {band} band is the loudest here"));
+        let legend = ui.interact(text.with_min_x(text.left() - 11.), id, egui::Sense::click());
+        legend.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+        Guides::read(ui.ctx()).controls(legend, drum, name, band);
     }
     ui.painter().rect_filled(buttons, crate::theme::RADIUS_PANEL, p.canvas.gamma_multiply(0.85));
     let h = strip.height();
@@ -850,9 +871,34 @@ mod tests {
         assert_eq!(steady_lines.len(), 0, "steady tone must draw 0 false transient lines");
     }
 
-    /// Only the zoom buttons block the Song row's own clicks.
     #[test]
-    fn only_the_zoom_buttons_take_the_song_rows_clicks() {
+    fn legend_solos_switch_and_reset() {
+        let row = Rect::from_min_size(Pos2::ZERO, egui::vec2(500., 80.));
+        let mut harness = egui_kittest::Harness::builder().with_size(row.size()).build_ui_state(
+            move |ui, solo: &mut Option<usize>| {
+                wave_gain_control(ui, row, 1.);
+                *solo = transient_solo(ui.ctx());
+            },
+            None,
+        );
+        harness.run();
+        for (name, expected) in [("Kick", Some(0)), ("Snare", Some(1)), ("Hats", Some(2)), ("Hats", None)] {
+            harness.get_by_label(name).click();
+            harness.run();
+            assert_eq!(*harness.state(), expected);
+        }
+        harness.get_by_label("Kick").click();
+        harness.run();
+        harness.get_by_label("Snare").click_modifiers(egui::Modifiers::CTRL);
+        harness.run();
+        assert_eq!(*harness.state(), None, "combined bands must not solo Snare");
+        harness.get_by_label("Kick").click_modifiers(egui::Modifiers::CTRL);
+        harness.run();
+        assert_eq!(*harness.state(), Some(1));
+    }
+
+    #[test]
+    fn legend_and_zoom_buttons_take_the_song_rows_clicks() {
         let row = Rect::from_min_size(Pos2::new(0.0, 0.0), egui::vec2(500.0, 80.0));
         let strip = wave_gain_strip(row).expect("strip");
         let buttons = wave_gain_buttons(row).expect("buttons");
@@ -871,7 +917,7 @@ mod tests {
             over
         };
         assert!(probe(buttons.center()), "the buttons take the press");
-        assert!(!probe(legend_items(strip)[0].3.center()), "the Kick legend does not");
+        assert!(probe(legend_items(strip)[0].3.center()), "the Kick legend must not seek");
     }
 
     /// A 2 s mono 16-bit WAV of a loud 1 kHz tone at 22.05 kHz.

@@ -143,6 +143,82 @@ mod drum_stem_monitor {
         app
     }
 
+    #[cfg(feature = "stem-separation")]
+    #[test]
+    fn delayed_guide_decode_cannot_replace_the_song_after_switch_or_clear() {
+        let scratch = Scratch::new("late-guide");
+        let mut app = headless_with_projects(scratch.path("data"));
+        let open_song = |app: &mut Application, name: &str| {
+            let folder = scratch.path(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            let map = folder.join("Map.osu");
+            std::fs::write(folder.join("song.wav"), test_wav(48000, if name == "first" { 440. } else { 880. })).unwrap();
+            std::fs::write(&map, b"osu file format v14\n[General]\nMode:0\nAudioFilename: song.wav\n[TimingPoints]\n0,500,4,1,1,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n").unwrap();
+            app.request_open(map);
+            wait_open(app);
+            wait_audio(app);
+        };
+        let stem = scratch.path("stem.wav");
+        std::fs::write(&stem, test_wav(48000, 90.)).unwrap();
+        open_song(&mut app, "first");
+        for switch in [true, false] {
+            app.load_drum_stem(stem.clone());
+            // Hold the real worker response until after the document transition.
+            let late = app.playback.drum_stem_job.take().unwrap().recv_timeout(Duration::from_secs(10)).unwrap();
+            assert!(matches!(late, JobResult::DrumStemReady { clip: Some(_), .. }));
+            if switch {
+                open_song(&mut app, "second");
+            } else {
+                app.clear_drum_stem();
+            }
+            let song = app.active_song_clip().unwrap();
+            app.apply_drum_stem_job_result(late);
+            assert!(!app.has_drum_stem(), "stale stem accepted after switch={switch}");
+            assert!(app.drum_guide_waveform().is_none());
+            assert!(std::sync::Arc::ptr_eq(&song, &app.active_song_clip().unwrap()));
+        }
+    }
+
+    #[test]
+    fn sibling_difficulty_restores_only_the_matching_separated_stem() {
+        let scratch = Scratch::new("sibling-stem");
+        let root = scratch.path("data");
+        let song = scratch.path("song.wav");
+        std::fs::write(&song, test_wav(48000, 2000.0)).unwrap();
+        let stem = dawsu_stems::stem_cache_path(&root, &dawsu_stems::file_sha256_hex(&song).unwrap());
+        std::fs::create_dir_all(stem.parent().unwrap()).unwrap();
+        std::fs::write(&stem, test_wav(48000, 90.0)).unwrap();
+        let map = scratch.path("Sibling.osu");
+        std::fs::write(
+            &map,
+            b"osu file format v14\n[General]\nMode:0\nAudioFilename: song.wav\n[TimingPoints]\n0,500,4,1,1,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
+        )
+        .unwrap();
+        let mut app = headless_with_projects(root.clone());
+        app.request_open(map.clone());
+        wait_open(&mut app);
+        wait_audio(&mut app);
+        assert_eq!(app.drum_stem_path(), Some(stem.as_path()));
+        assert!(app.has_drum_stem());
+        assert!(!app.is_monitoring_stem());
+        app.clear_drum_stem();
+        app.close_document();
+        app.request_open(map.clone());
+        wait_open(&mut app);
+        wait_audio(&mut app);
+        assert!(!app.has_drum_stem(), "explicit Clear survives reopen");
+        app.close_document();
+        let other_map = scratch.path("Other.osu");
+        std::fs::copy(&map, &other_map).unwrap();
+        std::fs::write(&song, test_wav(48000, 400.0)).unwrap();
+        let mut other = headless_with_projects(root);
+        other.request_open(other_map);
+        wait_open(&mut other);
+        wait_audio(&mut other);
+        assert!(!other.has_drum_stem());
+        assert!(other.drum_guide_waveform().is_none());
+    }
+
     #[test]
     fn drum_stem_decodes_async_swaps_clip_and_coloured_waveform_and_persists_in_session() {
         let scratch = Scratch::new("drum-stem-monitor");
@@ -191,6 +267,10 @@ mod drum_stem_monitor {
         assert!(!app.is_monitoring_stem());
         assert!(Arc::ptr_eq(&app.active_song_clip().unwrap(), &song_clip));
         assert_eq!(app.active_waveform().len(), song_wf_len);
+        let (guides, levels) = app.drum_guide_waveform().expect("drum guides remain available over the original song");
+        assert!(guides.len() > song_wf_len);
+        assert!(levels.duration_ms > 1900.);
+        assert!(Arc::ptr_eq(&app.active_song_clip().unwrap(), &song_clip));
         assert!(app.waveform_revision() > rev_stem);
 
         // Toggle via command catalogue ("toggleStemMonitor").

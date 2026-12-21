@@ -122,25 +122,87 @@ impl Application {
         drum_map: Option<&dawsu_hitsounding::drums::DrumMap>,
         snap_divisor: Option<u32>,
         retrospective: bool,
+        mut lanes: Vec<Option<dawsu_foundation::SampleIdentity>>,
     ) -> Result<midi_record::RetrospectiveCaptureStatus, String> {
+        let routes = self
+            .editor_view
+            .drum_inputs
+            .as_ref()
+            .filter(|(generation, _)| drum_map.is_none() && self.editor_view.drum_row_groups.is_some() && *generation == self.document_generation())
+            .map(|(_, routes)| routes);
+        let explicit = drum_map.and_then(|map| self.document().map(|doc| midi_record::routing::Routes::new(&doc.composer, Some(map))));
+        let routes = routes.or(explicit.as_ref());
+        let selected = Some(self.editor_view.active_lane);
+        // A take can contain several ambiguous pitches. Keep each choice even
+        // when a later pitch still needs a different row before we can commit.
+        if let (Some(routes), Some(doc)) = (routes, self.document()) {
+            let active = doc.composer.lanes.get(self.editor_view.active_lane);
+            lanes.resize(notes.len(), None);
+            for (note, lane) in notes.iter().zip(&mut lanes) {
+                if lane.is_none() && routes.has_input(note.pitch) {
+                    *lane = routes.resolve(note, active).ok().flatten().map(|(lane, _)| lane);
+                }
+            }
+        }
         let mut committed_hits = 0usize;
         let mut committed_keysounds = 0usize;
         if retrospective {
             if (!notes.is_empty() || !taps.is_empty())
                 && let Some(doc) = self.doc_session.document.as_mut()
             {
-                committed_hits = midi_record::commit_retrospective_to_composer(&notes, &taps, &mut doc.composer, drum_map, snap_divisor)?;
+                let result = match routes {
+                    Some(routes) => midi_record::record_retrospective_routed(&notes, &taps, &mut doc.composer, routes, snap_divisor, selected, &lanes),
+                    None => midi_record::record_retrospective(&notes, &taps, &mut doc.composer, drum_map, snap_divisor, selected),
+                };
+                committed_hits = match result {
+                    Ok(count) => count,
+                    Err(error) => {
+                        // Routing is checked before any hits are committed. Allow a retry
+                        // after the mapper selects the intended row for a shared note.
+                        let ring = &mut self.keysound.midi_recorder.retrospective;
+                        for note in notes {
+                            ring.push_midi_note_on(note);
+                        }
+                        ring.lanes.extend(lanes);
+                        for tap in taps {
+                            ring.push_tap(tap);
+                        }
+                        return Err(error);
+                    }
+                };
             }
         } else {
             if !notes.is_empty()
                 && let Some(doc) = self.doc_session.document.as_mut()
             {
-                committed_hits += midi_record::commit_to_composer(&notes, &mut doc.composer, drum_map, snap_divisor)?;
+                let result = match routes {
+                    Some(routes) => midi_record::record_notes_routed(&notes, &mut doc.composer, routes, snap_divisor, selected, &lanes),
+                    None => midi_record::record_notes(&notes, &mut doc.composer, drum_map, snap_divisor, selected),
+                };
+                match result {
+                    Ok(count) => committed_hits += count,
+                    Err(error) => {
+                        self.keysound.midi_recorder.retry(notes);
+                        self.keysound.midi_recorder.lanes = lanes;
+                        self.keysound.tap_recorded_hits = taps;
+                        self.keysound.tap_recording_armed = true;
+                        self.bump_view_revision();
+                        return Err(error);
+                    }
+                }
             }
             if !taps.is_empty()
                 && let Some(doc) = self.doc_session.document.as_mut()
             {
-                committed_hits += midi_record::commit_taps_to_composer(&taps, &mut doc.composer)?;
+                match midi_record::record_taps(&taps, &mut doc.composer, routes) {
+                    Ok(count) => committed_hits += count,
+                    Err(error) => {
+                        self.keysound.tap_recorded_hits = taps;
+                        self.keysound.tap_recording_armed = true;
+                        self.bump_view_revision();
+                        return Err(error);
+                    }
+                }
             }
         }
 
@@ -183,14 +245,35 @@ impl Application {
             }
             return;
         }
-        if let dawsu_audio_instruments::MidiInputEvent::NoteOn { pitch, velocity, .. } = *ev
+        if let dawsu_audio_instruments::MidiInputEvent::NoteOn { channel, pitch, velocity } = *ev
             && velocity > 0
         {
-            self.monitor_live_midi_note(pitch, velocity);
+            self.monitor_live_midi_note(channel, pitch, velocity);
         }
     }
 
-    pub(super) fn monitor_live_midi_note(&self, pitch: u8, velocity: u8) {
+    fn monitor_live_midi_note(&self, channel: u8, pitch: u8, velocity: u8) {
+        if let Some((generation, routes)) = &self.editor_view.drum_inputs
+            && *generation == self.document_generation()
+            && self.editor_view.drum_row_groups.is_some()
+            && let Some(doc) = self.document()
+            && routes.has_input(pitch)
+        {
+            let input = midi_record::RecordedMidiNote { time_ms: 0., pitch, velocity, channel, duration_ms: None };
+            let selected = doc.composer.lanes.get(self.editor_view.active_lane);
+            let Ok(Some((lane, _))) = routes.resolve(&input, selected) else { return };
+            if self.is_muted(&lane) || (!self.playback.solo.is_empty() && !self.is_solo(&lane)) {
+                return;
+            }
+            if let Some(vst) = &self.plugins.drum_vst
+                && let Some(note) = vst.routed_note_for(&lane)
+            {
+                vst.preview(note, velocity);
+            } else {
+                self.audition_lane(&lane, f32::from(velocity) / 127.);
+            }
+            return;
+        }
         if let Some(vst) = &self.plugins.drum_vst
             && vst.is_enabled()
         {
@@ -226,13 +309,14 @@ impl Application {
         if self.jobs.busy {
             return Err("Wait for the current job before capturing retrospective taps.".into());
         }
+        let lanes = std::mem::take(&mut self.keysound.midi_recorder.retrospective.lanes);
         let (notes, taps) = self.keysound.midi_recorder.take_retrospective();
         if notes.is_empty() && taps.is_empty() {
             self.shell.status = "Nothing recent in retrospective buffer.".into();
             self.bump_view_revision();
             return Ok(midi_record::RetrospectiveCaptureStatus { committed_hits: 0, committed_keysounds: 0 });
         }
-        let summary = self.commit_captured_midi_and_taps(notes, taps, drum_map, snap_divisor, true)?;
+        let summary = self.commit_captured_midi_and_taps(notes, taps, drum_map, snap_divisor, true, Vec::from(lanes))?;
         let total = summary.committed_hits.max(summary.committed_keysounds);
         self.shell.status = if total > 0 {
             format!("Captured {total} retrospective hit{}. Press Ctrl+Z to undo.", if total == 1 { "" } else { "s" })
@@ -261,7 +345,8 @@ impl Application {
             };
             self.keysound.tap_recording_armed = false;
             let taps = std::mem::take(&mut self.keysound.tap_recorded_hits);
-            let summary = self.commit_captured_midi_and_taps(notes, taps, drum_map, snap_divisor, false)?;
+            let lanes = std::mem::take(&mut self.keysound.midi_recorder.lanes);
+            let summary = self.commit_captured_midi_and_taps(notes, taps, drum_map, snap_divisor, false, lanes)?;
             let committed = summary.committed_hits.max(summary.committed_keysounds);
             self.shell.status = if committed > 0 { format!("Recorded {committed} hits.") } else { "Recording stopped.".into() };
             self.bump_view_revision();
@@ -272,7 +357,7 @@ impl Application {
         self.keysound.tap_recorded_hits.clear();
         self.shell.status = match &port_name {
             Some(name) => format!("MIDI recording armed ({name}). Press Space to play and record."),
-            None => "Tap recording armed. Press Space and tap A–; (Esc or Stop to finish).".into(),
+            None => "Tap recording armed. Press Space and tap AÃ¢â‚¬â€œ; (Esc or Stop to finish).".into(),
         };
         self.bump_view_revision();
         Ok(midi_record::MidiRecordStatus { armed: true, port_name, buffered_notes: 0, committed_notes: 0 })
@@ -328,7 +413,14 @@ impl Application {
             self.editor_view.active_lane = audition_row;
             self.bump_view_revision();
         }
-        let tap = midi_record::RecordedTap { time_ms: pos_ms, lane: recorded_lane, volume };
+        let strike = self
+            .editor_view
+            .drum_inputs
+            .as_ref()
+            .filter(|(generation, _)| *generation == self.document_generation() && self.editor_view.drum_row_groups.is_some())
+            .and_then(|(_, routes)| routes.defaults.get(&primary))
+            .cloned();
+        let tap = midi_record::RecordedTap { time_ms: pos_ms, lane: recorded_lane, volume, strike };
         if armed {
             self.keysound.tap_recorded_hits.push(tap);
             self.bump_view_revision();
@@ -345,7 +437,7 @@ impl Application {
             return;
         }
         let taps = std::mem::take(&mut self.keysound.tap_recorded_hits);
-        match self.commit_captured_midi_and_taps(Vec::new(), taps, None, None, false) {
+        match self.commit_captured_midi_and_taps(Vec::new(), taps, None, None, false, Vec::new()) {
             Ok(summary) => {
                 let n = summary.committed_hits;
                 self.shell.status =
@@ -368,7 +460,8 @@ impl Application {
                 Vec::new()
             };
             let taps = std::mem::take(&mut self.keysound.tap_recorded_hits);
-            let summary = self.commit_captured_midi_and_taps(notes, taps, None, None, false)?;
+            let lanes = std::mem::take(&mut self.keysound.midi_recorder.lanes);
+            let summary = self.commit_captured_midi_and_taps(notes, taps, None, None, false, lanes)?;
             let committed = summary.committed_hits.max(summary.committed_keysounds);
             self.shell.status = if committed > 0 {
                 format!("Recorded {committed} tap{}. Press Ctrl+Z to undo.", if committed == 1 { "" } else { "s" })
@@ -380,7 +473,7 @@ impl Application {
         }
         self.keysound.tap_recording_armed = true;
         self.keysound.tap_recorded_hits.clear();
-        self.shell.status = "Tap recording armed. Press Space and tap A–; (Esc or Stop to finish).".into();
+        self.shell.status = "Tap recording armed. Press Space and tap AÃ¢â‚¬â€œ; (Esc or Stop to finish).".into();
         self.bump_view_revision();
         Ok(midi_record::TapRecordStatus { armed: true, buffered_taps: 0, committed_taps: 0 })
     }

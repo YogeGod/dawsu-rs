@@ -202,6 +202,12 @@ impl Application {
         if self.playback.monitor_stem && self.playback.drum_stem.is_some() { self.playback.drum_stem.clone() } else { self.playback.song.clone() }
     }
 
+    /// Shared, read-only analysis input independent of which track is audible.
+    /// No stem is returned until both its spectral and fine levels are ready.
+    pub fn drum_guide_waveform(&self) -> Option<(Arc<Vec<WaveBin>>, Arc<WaveLevels>)> {
+        Some((self.playback.drum_stem_waveform.clone()?, self.playback.drum_stem_wave_levels.clone()?))
+    }
+
     pub fn active_waveform(&self) -> &[WaveBin] {
         if self.playback.monitor_stem
             && let Some(wf) = self.playback.drum_stem_waveform.as_deref()
@@ -419,6 +425,7 @@ impl Application {
             self.bump_view_revision();
             return;
         }
+        self.sync_edited_schedule();
         if let Some(sim) = &mut self.playback.simulated_playing {
             *sim = true;
         }
@@ -507,7 +514,14 @@ impl Application {
         {
             let audible = !self.playback.muted.contains(lane) && (self.playback.solo.is_empty() || self.playback.solo.contains(lane));
             if audible {
-                vst.preview(note, drum_vst::gain_to_midi_velocity(gain * self.lane_gain(lane)));
+                let velocity = self
+                    .editor_view
+                    .drum_inputs
+                    .as_ref()
+                    .filter(|(generation, _)| *generation == self.document_generation() && self.editor_view.drum_row_groups.is_some())
+                    .and_then(|(_, routes)| routes.defaults.get(lane))
+                    .map_or_else(|| drum_vst::gain_to_midi_velocity(gain * self.lane_gain(lane)), |strike| strike.velocity);
+                vst.preview(note, velocity);
             }
             return;
         }
@@ -673,6 +687,16 @@ impl Application {
         let composer = &d.composer;
         cue_schedule::build_cues(self, composer.hitsounds(), &composer.listen_muted, |id| self.playback_clip(composer.hitsounds(), id))
     }
+    pub(crate) fn sync_edited_schedule(&mut self) {
+        if !self.is_stroke_open()
+            && self.doc_session.document.as_ref().is_some_and(|d| {
+                d.composer.history.version() != self.playback.cached_version || d.composer.listen_version != self.playback.cached_listen_version
+            })
+        {
+            self.sync_audio();
+        }
+    }
+
     pub(crate) fn sync_audio(&mut self) {
         if let Some(d) = &self.doc_session.document {
             self.playback.cached_version = d.composer.history.version();

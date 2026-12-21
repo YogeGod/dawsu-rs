@@ -34,7 +34,10 @@ pub(crate) fn primary_sort_key(lane: &Lane, hit_count: usize, slice_order: usize
 
 fn clip_signature(clip: &AudioClip) -> (u32, usize, usize, u64) {
     let mut hash: u64 = 0xcbf29ce484222325;
-    for &s in &clip.samples {
+    // Only choose a candidate bucket here. Full PCM equality below still
+    // decides membership, including differences between the sampled frames.
+    let stride = clip.samples.len().div_ceil(32).max(1);
+    for &s in clip.samples.iter().step_by(stride) {
         let bits = if s == 0.0 { 0u32 } else { s.to_bits() };
         for b in bits.to_le_bytes() {
             hash ^= u64::from(b);
@@ -138,4 +141,23 @@ pub(crate) fn group_lanes_by_sound(
         .collect();
 
     (resolved_groups, group_of)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matching_bucket_does_not_merge_clips_with_different_unsampled_audio() {
+        let clip = |sample| {
+            let mut samples = vec![0.25; 128];
+            samples[9] = sample;
+            Arc::new(AudioClip { samples, channels: 1, sample_rate: 48000 })
+        };
+        let a = clip(0.5);
+        let b = clip(0.75);
+        assert_eq!(clip_signature(&a), clip_signature(&b));
+        assert!(!clips_exact_eq(&a, &b));
+        assert!(clips_exact_eq(&a, &clip(0.5)));
+    }
 }

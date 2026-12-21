@@ -616,11 +616,14 @@ fn design_c_panel_shortcuts_share_the_difficulty_row() {
     for width in [960., 601.] {
         h.set_size(egui::vec2(width + 16., 948.));
         h.run_steps(8);
-        let top = h.state().view.drop_geom.timeline.top();
-        let mut edge = 0.;
+        let difficulty = h.get_by_role_and_label(Button, "Switch difficulty").rect();
+        let mut edge = difficulty.right();
         for name in ["Left Inspector", "Side Panel", "Difficulty panel", "Volume and Mixer"] {
             let r = h.get_by_role_and_label(Button, name).rect();
-            assert!(r.top() >= top - 39. && r.bottom() <= top && r.left() >= edge && r.width() >= 66., "{name} {r:?} top {top}");
+            assert!(
+                difficulty.y_range().contains(r.top()) && difficulty.y_range().contains(r.bottom()) && r.left() >= edge && r.width() >= 66.,
+                "{name} {r:?} difficulty {difficulty:?}"
+            );
             edge = r.right();
         }
         h.get_by_role_and_label(Button, "Difficulty panel").click();

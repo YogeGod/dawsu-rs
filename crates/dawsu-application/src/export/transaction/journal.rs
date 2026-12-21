@@ -1,6 +1,7 @@
 //! Write-ahead evidence for reviewed output and Save. The caller holds all mapset
 //! locks until publication, bookkeeping and any guarded rollback are finished.
 use super::*;
+mod retry;
 use crate::{mixes::StagedMix, project::Project};
 
 #[derive(Serialize)]
@@ -135,6 +136,7 @@ impl Journal {
     fn release(&mut self) -> Result<(), String> {
         for marker in &self.markers {
             fs::remove_file(marker).map_err(|e| format!("Could not clear {}: {e}", marker.display()))?;
+            let _ = fs::remove_file(marker.with_extension("retry"));
         }
         self.armed = false;
         Ok(())

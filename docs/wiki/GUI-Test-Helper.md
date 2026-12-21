@@ -35,7 +35,9 @@ Nothing leaves the PC before a click on a send button. Sent reports are public o
 
 1. Close any test build that is open.
 2. In the repo folder, run `pwsh tools/make-test-build.ps1`.
-3. Start `E:\dev-caches\dawsu-test-build\dawsu-native.exe`. The title bar says **dawsu! TEST**.
+3. Start `E:\dev-caches\dawsu-test-build\dawsu-native.exe`. The title bar starts with the build number, for example **dawsu! TEST #25**. Click the number beside the helper's name to copy the full title, including the local build time, Git revision and app version.
+
+Each new test build gets the next number, even if the code is unchanged. Reopening it or copying it into a playtest keeps its number. The first number follows the local helper's recorded build count. Checklist refreshes leave the counter alone. A `-dirty` suffix means the working folder had uncommitted changes when the build started.
 
 The script:
 

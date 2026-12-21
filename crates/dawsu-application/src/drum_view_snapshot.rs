@@ -396,7 +396,9 @@ pub(crate) fn build_decorated_view(ctx: ViewBuildContext<'_>, app: &Application,
                 let Some(&row) = rows.get(&lane.identity) else {
                     continue;
                 };
-                if shown_rows.contains(&row) {
+                if shown_rows.contains(&row)
+                    || (document.recovered_outputs.contains(&lane.identity) && !hit_counts.contains_key(&lane.identity) && !explicit_rows.contains(&row))
+                {
                     continue;
                 }
                 let members: Vec<usize> = row_to_group

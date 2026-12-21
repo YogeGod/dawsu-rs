@@ -23,10 +23,13 @@ impl WritePlan {
         }
         self.ledger = source.pending.ledger();
         self.pending_snapshot = Some(source.pending.clone());
-        self.pending = used.into_values().map(|(name, bytes, overwrite)| mixes::StagedMix::pending_with_overwrite(root, &name, bytes, overwrite)).collect();
+        self.pending = used
+            .into_values()
+            .map(|(name, bytes, overwrite)| mixes::StagedMix::checked_pending(root, &source.pending, &name, bytes, overwrite))
+            .collect::<Result<_, _>>()?;
         let pending_names = self.pending_names();
         let non_overwrite_pending_names: Vec<String> =
-            self.pending.iter().filter(|mix| !mix.overwrite).filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
+            self.pending.iter().filter(|mix| mix.overwrite_digest.is_none()).filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
         let skip: Vec<&Path> = self.files.iter().map(|f| f.path.as_path()).collect();
         crate::pending::check_indexes_free_except(root, &skip, &non_overwrite_pending_names)?;
         let writes = [mix_names.clone(), pending_names].concat();
@@ -286,6 +289,7 @@ pub(super) fn copy_after(
         details: Vec::new(),
         targets: Vec::new(),
         moments: Vec::new(),
+        starter: None,
         hs_mode_targets: Vec::new(),
         sample_warnings: Vec::new(),
         export_index_schema: Some(source.export_index_schema.clone()),

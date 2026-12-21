@@ -83,7 +83,10 @@ fn drums_tab_inspector_replaces_selected_drum_lane_sample_with_undo() {
     assert_eq!(after_id, before_id, "drum lane replacement must reuse the drum row's osu! slot in place");
     assert_eq!(after_sample.as_deref(), Some("drum-hitfinish5.wav"), "drum lane sample filename must stay on the same osu! slot");
     let shown_file = after_sample.as_deref().expect("replaced drum lane has a sample filename");
-    assert!(harness.query_by_label(shown_file).is_some(), "Sample & Routing should display the slot filename {shown_file}");
+    assert!(
+        harness.query_all_by_label(shown_file).any(|n| n.rect().right() <= header_rect.left()),
+        "Sample & Routing should display the slot filename {shown_file}"
+    );
     let clip = harness.state().app.lane_clip(&after_id).expect("replaced clip is decoded and registered");
     assert!((clip.samples[0] - 0.5).abs() < 0.02, "registered clip must contain the replacement WAV audio, got {}", clip.samples[0]);
 

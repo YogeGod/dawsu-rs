@@ -208,6 +208,7 @@ pub(crate) fn generate_report_for_version(
                 details: vec![details.into()],
                 targets: Vec::new(),
                 moments: Vec::new(),
+                starter: None,
                 hs_mode_targets: vec![target.clone()],
                 sample_warnings: Vec::new(),
                 export_index_schema: (!mixes.index_schema.is_empty()).then_some(mixes.index_schema), // Empty: no index work, keep the mapset's.
@@ -244,6 +245,7 @@ pub fn new_diff(source: &Source, name: &str) -> Result<WritePlan, String> {
                 include_slider_audio: false,
                 files: vec![PlannedFile::new(target_path.clone(), file, None, VerifyExpectation::NewEmptyDiff, false, Some(&source.file), None)],
                 details: vec!["All gameplay objects are removed in the new difficulty; the source stays unchanged.".into()],
+                starter: None,
                 hs_mode_targets: vec![target_path],
                 sample_warnings: Vec::new(),
                 export_index_schema: Default::default(),
@@ -350,6 +352,7 @@ pub(crate) fn export_report(
         details,
         targets: plan.targets,
         moments: plan.moments,
+        starter: None,
         hs_mode_targets: base.hs_mode_targets,
         sample_warnings: Vec::new(),
         export_index_schema: merged_schema,

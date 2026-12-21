@@ -25,6 +25,8 @@ fn row(id: u32, name: &str, lane: Option<&str>, note: Option<u8>) -> DrumRow {
         choke_group: None,
         input_note: None,
         midi_channel: None,
+        strength: None,
+        input_velocity: None,
         snap_divisor: None,
         muted: false,
         kind: DrumKind::from_name(name),
@@ -41,6 +43,9 @@ fn refused<T: std::fmt::Debug>(r: Result<T, DrumFileRefusal>) -> DrumFileRefusal
 }
 
 // ---------------------------------------------------------------- Task 2: the .dawsudrum file
+
+#[path = "drums/dynamics.rs"]
+mod dynamics;
 
 #[test]
 fn midi_assignments_round_trip_and_legacy_defaults_can_be_cleared() {

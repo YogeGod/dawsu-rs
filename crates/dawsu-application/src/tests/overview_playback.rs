@@ -543,6 +543,7 @@ fn pending_override_is_not_reused_for_closed_diff() {
         sha256: "test".into(),
         path: kept,
         overwrite: false,
+        recovered_before: None,
     });
     app.set_overview_solo(None).unwrap();
     app.jobs.async_jobs.mapset_overview.playback.closed = None;

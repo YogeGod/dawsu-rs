@@ -26,21 +26,30 @@ pub(super) fn create(document: &Document, defaults: &Path, lane: &SampleIdentity
     let clip = decode(&source)?;
     let bytes = std::fs::read(&source).map_err(|error| format!("Reading {default_name}: {error}"))?;
 
-    let name = create_backing(document, &family, "wav", &bytes, false)?;
+    let name = create_backing(document, &family, "wav", &bytes, false, false)?;
     Ok((name, bytes, clip))
 }
 
 /// The name a new sample file for `lane` takes. Nothing is written: the caller keeps the bytes as
 /// a pending file, which claims the name. Names on disk, names any difficulty or storyboard uses
 /// and pending names are all taken.
-pub(super) fn create_backing(document: &Document, lane: &SampleIdentity, extension: &str, bytes: &[u8], allow_index_one: bool) -> Result<String, String> {
+pub(super) fn create_backing(
+    document: &Document,
+    lane: &SampleIdentity,
+    extension: &str,
+    bytes: &[u8],
+    allow_index_one: bool,
+    drum: bool,
+) -> Result<String, String> {
     let root = document.path.parent().ok_or("The map folder is unavailable.")?;
     let files = crate::pending::listing(root, &document.pending)?;
     let (mut indexes, mut references) = reservations(root, &files)?;
-    indexes.extend(document.pending.taken_indexes());
+    if !drum {
+        indexes.extend(document.pending.taken_indexes());
+    }
     references.extend(document.pending.taken_names());
     let name = match *lane {
-        SampleIdentity::Standard { set, sound, .. } => next_numbered(document, &files, &indexes, &references, set, sound, extension, allow_index_one)?,
+        SampleIdentity::Standard { set, sound, .. } => next_numbered(document, &files, &indexes, &references, set, sound, extension, allow_index_one, drum)?,
         SampleIdentity::File(_) => {
             let hash = dawsu_foundation::digest::sha256_hex(bytes);
             (1..=u32::MAX)
@@ -112,6 +121,7 @@ fn next_numbered(
     sound: dawsu_foundation::Sound,
     extension: &str,
     allow_index_one: bool,
+    drum: bool,
 ) -> Result<String, String> {
     let stem = lane_name(&SampleIdentity::Standard { set, sound, index: CustomIndex::new(0) });
     if allow_index_one && !reserved.contains(&1) {
@@ -125,6 +135,20 @@ fn next_numbered(
     }
     let file_lanes = files.iter().filter_map(|name| named_sample(name));
     let lanes = document.composer.lanes.iter().cloned().chain(file_lanes);
+    if drum {
+        // Other families may use the same number. Sibling maps reserve the whole index.
+        let mut taken = reserved.clone();
+        for identity in lanes.chain(references.iter().filter_map(|name| named_sample(name))) {
+            if let SampleIdentity::Standard { set: s, sound: h, index } = identity
+                && s == set
+                && h == sound
+            {
+                taken.insert(index.get());
+            }
+        }
+        let index = (2..=i32::MAX as u32).find(|n| !taken.contains(n)).ok_or("No safe drum sample index is available.")?;
+        return Ok(format!("{stem}{index}.{extension}"));
+    }
     let mut family_highest = 1;
     let mut file_highest = 1;
     for lane in lanes {

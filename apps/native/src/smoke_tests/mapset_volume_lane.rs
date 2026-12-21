@@ -233,15 +233,15 @@ fn double_click_toggles_ramp_step() {
     let (mut harness, hard) = open(&scratch, 4);
     unfold(&mut harness, "Hard");
     let added = add_point(&mut harness, &hard);
-    assert_eq!(added.curve, CurveKind::Linear, "a new point is a Ramp");
+    assert_eq!(added.curve, CurveKind::Step, "a new point holds its volume");
     let at = point_pos(&harness, "Hard", added);
     // Straight after the click that added it, as a mapper does.
     click_at(&mut harness, at, 2);
     let points = curve(&harness, &hard);
     assert_eq!(points.len(), 1, "a double-click on a point adds none: {points:?}");
-    assert_eq!(points[0].curve, CurveKind::Step, "a double-click switches it to Step");
+    assert_eq!(points[0].curve, CurveKind::Linear, "a double-click switches it to Ramp");
     click_at(&mut harness, at, 2);
-    assert_eq!(curve(&harness, &hard)[0].curve, CurveKind::Linear, "and back to Ramp");
+    assert_eq!(curve(&harness, &hard)[0].curve, CurveKind::Step, "and back to Step");
     assert_eq!(harness.state().overview.screen, Screen::Overview, "the double-click opened nothing");
     // Two quick clicks on two empty spots add two points (no switch).
     let (a, b) = (lane_at(&harness, "Hard", 0.6, 40.0), lane_at(&harness, "Hard", 0.85, 70.0));

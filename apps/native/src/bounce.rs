@@ -8,7 +8,7 @@
 //! Cancel button until the answer comes back. A preview stands for the settings it was rendered
 //! with: changing one disables Commit until "Render preview" runs again.
 
-use dawsu_application::bounce_plan::BounceAudioFormat;
+use dawsu_application::bounce_plan::{BounceAudioFormat, DrumConversionReview};
 use dawsu_application::drum_view::DrumView;
 use dawsu_application::{Application, VelocityExportMode};
 use eframe::egui::{self, RichText};
@@ -71,9 +71,15 @@ fn sample_bank<'a>(ui: &mut egui::Ui, samples: &'a [Value]) -> Option<&'a Value>
                 }
                 ui.vertical(|ui| {
                     ui.label(RichText::new(name).strong());
+                    if sample["reused"] == true {
+                        ui.small("Reusing identical audio");
+                    }
                     let peak = sample["peakDbfs"].as_f64().map_or_else(|| "—".into(), |d| format!("{} dBFS", crate::colour::fixed(d, 1)));
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(format!("{} ms · {peak}", sample["durationMs"].as_u64().unwrap_or(0))).small().color(p.secondary));
+                        if sample["truncated"] == true {
+                            ui.colored_label(p.warning, "Tail cut at render limit");
+                        }
                         if sample["silent"].as_bool() == Some(true) {
                             ui.label(RichText::new("Silent render").small().color(p.warning));
                         }
@@ -197,6 +203,9 @@ pub struct KitBounce {
     job: Option<(Job, bool)>,
     /// The settings `samples` were rendered with; Commit waits while they differ from the shown ones.
     previewed: Option<KitSettings>,
+    planned: Option<KitSettings>,
+    checking: Option<std::sync::mpsc::Receiver<Result<DrumConversionReview, String>>>,
+    review: Option<DrumConversionReview>,
     /// Cancel was pressed on the running render.
     cancelling: bool,
 }
@@ -214,17 +223,53 @@ impl Default for KitBounce {
             bounced: 0.0,
             job: None,
             previewed: None,
+            planned: None,
+            checking: None,
+            review: None,
             cancelling: false,
         }
     }
 }
 
 impl KitBounce {
-    /// Opens the dialog and renders its preview, as Tauri's `openBounce` does.
+    /// Check destinations first. Rendering starts only on explicit request.
     pub fn show(&mut self) {
         self.open = true;
         self.cancelling = false;
-        self.job = Some((Job::Render, false));
+        self.job = None;
+        self.planned = None;
+        self.checking = None;
+        self.review = None;
+        self.samples.clear();
+        self.previewed = None;
+        self.base = 0.;
+        self.bounced = 0.;
+    }
+
+    fn poll_plan(&mut self, app: &mut Application, drums: &mut DrumView, ctx: &egui::Context) {
+        if self.planned != Some(self.settings()) {
+            drums.sync_app(app);
+            self.review = None;
+            self.planned = Some(self.settings());
+            self.checking = match app.review_drum_conversion(self.mode(), self.audio_format(), self.normalize, self.auto_trim) {
+                Ok(rx) => Some(rx),
+                Err(message) => {
+                    tell_bounce_error("Check drum files", message, false);
+                    None
+                }
+            };
+        }
+        let Some(rx) = &self.checking else { return };
+        match rx.try_recv() {
+            Ok(Ok(review)) => self.review = Some(review),
+            Ok(Err(message)) => tell_bounce_error("Check drum files", message, false),
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(40));
+                return;
+            }
+            Err(_) => tell_bounce_error("Check drum files", "The folder check stopped.".into(), false),
+        }
+        self.checking = None;
     }
 
     fn settings(&self) -> KitSettings {
@@ -247,20 +292,23 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
     if !state.open {
         return;
     }
+    if state.job.is_none() && state.previewed != Some(state.settings()) {
+        state.poll_plan(app, drums, ctx);
+    }
     match state.job {
         Some((job, false)) => {
             drums.sync_app(app);
-            match app.spawn_drum_vst_bounce(state.mode(), state.audio_format(), state.normalize, state.auto_trim, job == Job::Render) {
+            let start = match job {
+                Job::Render => state.review.take().ok_or_else(|| "Check the file list again.".to_owned()).and_then(|review| app.preview_reviewed_drums(review)),
+                Job::Commit => app.spawn_drum_vst_bounce(state.mode(), state.audio_format(), state.normalize, state.auto_trim, false),
+            };
+            match start {
                 Ok(()) => {
                     state.job = Some((job, true));
                     ctx.request_repaint_after(std::time::Duration::from_millis(50));
                 }
                 Err(error) => {
-                    state.job = None;
-                    if job == Job::Render {
-                        state.samples.clear();
-                        state.previewed = None;
-                    }
+                    state.show();
                     tell_bounce_error(kit_error_title(job), error, false);
                 }
             }
@@ -276,9 +324,9 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
                         state.bounced = res["bouncedBytes"].as_f64().unwrap_or(0.0);
                         state.previewed = Some(state.settings());
                     }
-                    Ok(dawsu_application::DrumVstBounceOutcome::Rendered { plan, outputs }) => {
+                    Ok(dawsu_application::DrumVstBounceOutcome::Rendered { .. }) => {
+                        let text = app.status().split(" Files: ").next().unwrap_or_default().to_owned();
                         drums.sync_app(app);
-                        let text = format!("Bounced VST3 drums: staged {} samples across {} hits.", outputs.len(), plan.assignments.len());
                         // A toast as for the keysounds Commit (Q-REV-1), and the status line keeps it.
                         crate::toasts::show(crate::toasts::Input {
                             tone: "success",
@@ -292,9 +340,8 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
                     }
                     Err(error) => {
                         // A cancelled render keeps the preview it would have replaced.
-                        if job == Job::Render && !cancelled {
-                            state.samples.clear();
-                            state.previewed = None;
+                        if job == Job::Commit || !cancelled {
+                            state.show();
                         }
                         tell_bounce_error(kit_error_title(job), error, cancelled);
                     }
@@ -319,10 +366,10 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
                     ui.horizontal(|ui| {
                         ui.label("Velocity mode");
                         egui::ComboBox::from_id_salt("bounce-kit-mode")
-                            .selected_text(if state.exact { "Exact per volume" } else { "Smart 3-Tier (Ghost / Mid / Hard)" })
+                            .selected_text(if state.exact { "Exact strengths" } else { "Group nearby strengths" })
                             .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut state.exact, false, "Smart 3-Tier (Ghost / Mid / Hard)");
-                                ui.selectable_value(&mut state.exact, true, "Exact per volume");
+                                ui.selectable_value(&mut state.exact, false, "Group nearby strengths");
+                                ui.selectable_value(&mut state.exact, true, "Exact strengths");
                             });
                     });
                 });
@@ -334,12 +381,48 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
             if stale {
                 stale_note(ui);
             }
-            gauge(ui, state.base, state.bounced, app.bancho_osz_limit_bytes(), true);
-            if let Some(sample) = sample_bank(ui, &state.samples)
-                && let Some(vst) = app.drum_vst()
+            if state.checking.is_some() {
+                ui.label("Checking sample names and other difficulties…");
+            } else if let Some(review) = &state.review
+                && state.planned == Some(state.settings())
+                && state.previewed != Some(state.settings())
             {
-                let note = sample["pitch"].as_u64().unwrap_or(36).min(127) as u8;
-                vst.preview(note, sample["velocity"].as_u64().unwrap_or(100).clamp(1, 127) as u8);
+                let rows = review.rows();
+                if rows.is_empty() {
+                    ui.label("No hits on mapped drum rows. Use Make hitsound pack to export the full kit.");
+                } else {
+                    ui.strong(format!("{} · {} files · other difficulties unchanged", app.drum_vst_plugin_name().unwrap_or("Drums"), rows.len()));
+                    ui.small(format!("Up to {:.2} MB total as untrimmed stereo WAV. Preview calculates the final size.", review.max_wav_bytes() as f64 / 1e6));
+                    egui::ScrollArea::vertical().max_height(240.).show(ui, |ui| {
+                        for row in rows {
+                            ui.separator();
+                            ui.strong(format!("{} → {}", row["instrument"].as_str().unwrap_or_default(), row["filename"].as_str().unwrap_or_default()));
+                            ui.small(format!(
+                                "{} · MIDI {} · strength {}–{} → {} · {} hits",
+                                row["slot"].as_str().unwrap_or_default(),
+                                row["pitch"],
+                                row["low"],
+                                row["high"],
+                                row["velocity"],
+                                row["usageCount"]
+                            ));
+                            if let Some(siblings) = row["siblings"].as_array().filter(|v| !v.is_empty()) {
+                                ui.small(format!("Slots reserved by {}", siblings.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")));
+                            }
+                            if let Some(skipped) = row["skipped"].as_array().filter(|v| !v.is_empty()) {
+                                ui.small(format!("Already in use: {}", skipped.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")));
+                            }
+                        }
+                    });
+                }
+            } else {
+                gauge(ui, state.base, state.bounced, app.bancho_osz_limit_bytes(), true);
+                if let Some(sample) = ui.add_enabled_ui(!busy && !stale, |ui| sample_bank(ui, &state.samples)).inner
+                    && let Some(name) = sample["filename"].as_str()
+                    && let Err(error) = app.audition_drum_take(name)
+                {
+                    app.set_error(Some(error));
+                }
             }
         });
         let mut close_now = false;
@@ -347,7 +430,21 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
             let n = state.samples.len();
             let label = format!("Commit {n} {} to [Hitsounds] →", if n == 1 { "Sample" } else { "Samples" });
             let can_commit = n > 0 && state.previewed == Some(state.settings());
+            let can_render = state.planned == Some(state.settings()) && state.review.as_ref().is_some_and(|r| !r.rows().is_empty());
+            if !busy && !can_render && !can_commit {
+                if crate::chrome::secondary_button(ui, "Check files again", state.checking.is_none()).clicked() {
+                    state.planned = None;
+                }
+                if crate::chrome::secondary_button(ui, "Close", true).clicked() {
+                    close_now = true;
+                }
+                return;
+            }
             match footer(ui, app, busy, &mut state.cancelling, &label, can_commit, None) {
+                Some(Ask::Render) if !can_render => {
+                    state.previewed = None;
+                    state.planned = None;
+                }
                 Some(Ask::Render) => state.job = Some((Job::Render, false)),
                 Some(Ask::Commit) => state.job = Some((Job::Commit, false)),
                 Some(Ask::Close) => close_now = true,
@@ -852,8 +949,22 @@ mod tests {
         assert!(!disabled(&harness, label), "a fresh preview can be committed");
         harness.state_mut().kit_bounce.format = "wav16";
         harness.run_steps(2);
-        assert!(disabled(&harness, label), "the preview was rendered as Ogg Vorbis");
+        assert!(harness.query_by_label(label).is_none() || disabled(&harness, label), "the preview was rendered as Ogg Vorbis");
         assert!(harness.query_by_label_contains("render the preview again").is_some(), "the dialog says why Commit is off");
+    }
+
+    #[test]
+    fn rejected_kit_commit_requires_a_new_preview() {
+        let scratch = Scratch::new("bounce-kit-rejected");
+        let mut harness = harness_with_keysounds_diff(&scratch);
+        let state = &mut harness.state_mut().kit_bounce;
+        state.show();
+        state.samples = two_samples();
+        state.previewed = Some(state.settings());
+        state.job = Some((Job::Commit, false));
+        harness.run_steps(3);
+        assert!(harness.state().kit_bounce.previewed.is_none());
+        assert!(harness.state().kit_bounce.samples.is_empty());
     }
 
     #[test]

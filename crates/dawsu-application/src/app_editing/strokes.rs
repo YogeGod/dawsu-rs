@@ -89,6 +89,30 @@ impl Application {
         }
         let slot = self.active_lane_slot();
         let colors_before = self.snapshot_colors_for_history();
+        // The composer's bulk jump cannot restore staged files or instrument layouts.
+        if let Some(doc) = self.document() {
+            let history = &doc.composer.history;
+            let from = history.position();
+            let to = position.min(history.steps().len());
+            let start = history.evicted().saturating_add(from.min(to) as u64);
+            let end = history.evicted().saturating_add(from.max(to) as u64);
+            let crosses = |key: &u64| *key > start && *key <= end;
+            if doc.drum_history.keys().any(crosses) || doc.kit_steps.keys().any(crosses) || doc.slot_overwrite_history.keys().any(crosses) {
+                for _ in 0..from.abs_diff(to) {
+                    let result = if from > to { self.undo_with_layout() } else { self.redo_with_layout() };
+                    if let Err(err) = result {
+                        self.set_error(Some(err));
+                        break;
+                    }
+                }
+                self.sync_document_volume_line();
+                self.resync_shared_base_track_snapshot();
+                self.refresh_recovery_edit();
+                self.sync_audio();
+                self.bump_view_revision();
+                return;
+            }
+        }
         let mut jump = None;
         if let Some(document) = self.doc_session.document.as_mut() {
             let from = document.composer.history.position();

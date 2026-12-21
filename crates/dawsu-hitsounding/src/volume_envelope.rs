@@ -21,10 +21,15 @@ pub const LEVEL_MIN_VOLUME: u32 = 6;
 #[serde(rename_all = "snake_case")]
 pub enum CurveKind {
     /// Linearly interpolate volume from this point to the next point (ramp).
-    #[default]
     Linear,
     /// Hold this point's volume flat until the next point (step).
+    #[default]
     Step,
+}
+
+// Saved points predating the curve field used linear interpolation.
+fn legacy_curve() -> CurveKind {
+    CurveKind::Linear
 }
 
 /// One control node on the master volume envelope.
@@ -34,7 +39,7 @@ pub struct VolumePoint {
     pub time_ms: i64,
     /// Volume percentage clamped to `5..=100`.
     pub volume: u32,
-    #[serde(default)]
+    #[serde(default = "legacy_curve")]
     pub curve: CurveKind,
 }
 

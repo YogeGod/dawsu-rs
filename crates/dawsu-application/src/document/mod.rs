@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 mod coverage;
+mod drum_history;
 mod prepare;
 mod save;
 mod save_report;
@@ -77,6 +78,13 @@ pub struct Document {
     pub(crate) lane_layout: Option<LaneLayout>,
     pub(crate) deleted_samples: std::collections::BTreeMap<u64, Vec<crate::lane_bulk::DeletedSample>>,
     pub(crate) lane_order_history: std::collections::BTreeMap<u64, (crate::lane_edit::LayoutOrders, crate::lane_edit::LayoutOrders)>,
+    pub(crate) kit_steps: crate::drum_view::KitSteps,
+    pub(crate) restored_kit: Option<Option<crate::drum_view::Kit>>,
+    pub(crate) drum_history: drum_history::DrumHistory,
+    /// Save must not replace unavailable editor data with flattened playback samples.
+    pub(crate) project_save_block: Option<String>,
+    /// Verified compiled voices replaced by authored hits on this open.
+    pub(crate) recovered_outputs: BTreeSet<dawsu_foundation::SampleIdentity>,
     pub(crate) slot_overwrite_history: SlotOverwriteHistory,
     pub(crate) volume_line_envelope: Option<dawsu_hitsounding::volume_envelope::VolumeEnvelope>,
     pub(crate) time_signatures: Vec<EditorTimeSignature>,
@@ -185,6 +193,11 @@ impl Document {
             lane_layout: None,
             deleted_samples: Default::default(),
             lane_order_history: std::collections::BTreeMap::new(),
+            kit_steps: Default::default(),
+            restored_kit: None,
+            drum_history: Default::default(),
+            project_save_block: None,
+            recovered_outputs: Default::default(),
             slot_overwrite_history: std::collections::BTreeMap::new(),
             volume_line_envelope: None,
             time_signatures: Vec::new(),

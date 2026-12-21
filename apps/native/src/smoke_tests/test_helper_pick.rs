@@ -256,8 +256,23 @@ pub(super) fn drag(h: &mut Harness<'_, Native>, from: egui::Pos2, to: egui::Pos2
 fn helper_box_tool_swallows_its_drag_over_the_timeline() {
     let scratch = Scratch::new("helper-box");
     let (mut h, _root) = editor_with_map(&scratch);
-    let timeline = h.state().view.drop_geom.timeline;
-    let (from, to) = (timeline.center() - egui::vec2(60.0, 20.0), timeline.center() + egui::vec2(60.0, 30.0));
+    // Drag across a visible hit, independent of the height of the timeline chrome.
+    h.state_mut().app.set_tool(dawsu_editor::tools::ToolKind::Select);
+    h.run_steps(2);
+    let native = h.state();
+    let geom = &native.view.drop_geom;
+    let hit = native
+        .view
+        .header_rects
+        .iter()
+        .find_map(|(row, rect)| {
+            native.lanes.rows[*row].hits_ms.iter().find_map(|ms| {
+                let x = geom.time_left + native.view.x_of(*ms);
+                (x > geom.time_left + 40. && x < geom.timeline.right() - 40.).then_some(egui::pos2(x, rect.center().y))
+            })
+        })
+        .expect("fixture has a visible hit");
+    let (from, to) = (hit - egui::vec2(32., 9.), hit + egui::vec2(32., 9.));
     let (hits, selected) = (total_hits(h.state()), selection_count(h.state()));
     with_helper(&h, |p| p.tools.boxes.arm());
     drag(&mut h, from, to);

@@ -15,9 +15,10 @@ pub use crate::drums_kits::{
     DRUM_FAMILY_SOUNDS, DrumFamily, GGD_HEADER, INSTRUMENT_KIT_PRESETS, default_osu_lanes, drum_family, general_midi_kit, ggd_invasion, ggd_kit,
     ggd_matt_garstka, ggd_p5, instrument_kit_by_name, match_instrument_kit,
 };
-use crate::model::{Hitsounds, Lane, LaneSource, MomentId};
-use crate::rules::{played_volume, read_sample_file_name, set_word, sound_word};
-use dawsu_foundation::{Hitsound, SampleIdentity, SongTime, Sound};
+pub use crate::drums_render::{RenderHit, drum_render_plan, render_keys};
+use crate::model::{Lane, LaneSource};
+use crate::rules::{read_sample_file_name, set_word, sound_word};
+use dawsu_foundation::{Hitsound, SampleIdentity, Sound};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
@@ -53,6 +54,10 @@ pub struct DrumRow {
     pub input_note: Option<u8>,
     /// Optional MIDI channel (`1..=16`); `None` displays GM drum channel `10`.
     pub midi_channel: Option<u8>,
+    /// Fixed strike for taps, drawing and audition. None preserves legacy dynamics.
+    pub strength: Option<u8>,
+    /// Inclusive input velocity limits. None accepts all non-zero velocities.
+    pub input_velocity: Option<[u8; 2]>,
     /// Optional per-row snap divisor (`1`, `2`, `3`, `4`, `6`, `8`, `12`, `16`, `32`); `None` follows map snap.
     pub snap_divisor: Option<u32>,
     /// Row-level mute state (synced with mapped osu! lanes when assigned).
@@ -177,6 +182,9 @@ impl DrumMap {
             }
             if r.midi_channel.is_some_and(|ch| !(1..=16).contains(&ch)) {
                 return Err(invalid(format!("row \"{}\" has a MIDI channel outside 1-16", r.name)));
+            }
+            if r.strength.is_some_and(|v| !(1..=127).contains(&v)) || r.input_velocity.is_some_and(|[lo, hi]| lo == 0 || hi > 127 || lo > hi) {
+                return Err(invalid(format!("Invalid MIDI strength or input range for {}.", r.name)));
             }
             if r.snap_divisor.is_some_and(|d| !VALID_SNAP_DIVISORS.contains(&d)) {
                 return Err(invalid(format!("row \"{}\" has an unsupported snap divisor", r.name)));
@@ -434,6 +442,8 @@ pub fn default_drum_maps(new_id: &mut dyn FnMut() -> String) -> DrumMaps {
                 choke_group: None,
                 input_note: None,
                 midi_channel: None,
+                strength: None,
+                input_velocity: None,
                 snap_divisor: None,
                 muted: false,
                 kind: DrumKind::from_name(n),
@@ -669,6 +679,8 @@ pub fn drum_map_from_kit(name: &str, kit: &[Articulation], include_chokes: bool,
                 midi_note: Some(row.note),
                 input_note: None,
                 midi_channel: None,
+                strength: None,
+                input_velocity: None,
                 snap_divisor: None,
                 muted: false,
             }
@@ -748,37 +760,4 @@ pub fn render_notes(map: Option<&DrumMap>, lanes: &[Lane]) -> BTreeMap<SampleIde
         };
     }
     notes
-}
-
-/// One hit to render: which moment and lane, at which time, with which note and velocity.
-#[derive(Debug, Clone, PartialEq)]
-pub struct RenderHit {
-    pub moment: MomentId,
-    pub time: SongTime,
-    pub lane: SampleIdentity,
-    pub note: u8,
-    pub velocity: u8,
-}
-
-/// Every hit on a lane with a note, in moment order, for the instrument engine. The velocity is
-/// the hit's played volume (the rules object, R5) scaled to 0-127, rounded half to even as the old
-/// app's `Math.Round`; times are the moments' own. The old app's floor was stable's 8; the played
-/// volume's floor here is lazer's 5.
-pub fn drum_render_plan(hitsounds: &Hitsounds, notes: &BTreeMap<SampleIdentity, u8>) -> Vec<RenderHit> {
-    let mut plan = Vec::new();
-    for (i, m) in hitsounds.moments().iter().enumerate() {
-        let velocity = (f64::from(played_volume(m.volume())) * 127.0 / 100.0).round_ties_even().clamp(0.0, 127.0) as u8;
-        for lane in m.hits() {
-            if let Some(&note) = notes.get(lane) {
-                plan.push(RenderHit { moment: MomentId(i), time: m.time(), lane: lane.clone(), note, velocity });
-            }
-        }
-    }
-    plan
-}
-
-/// The distinct (note, velocity) pairs a plan needs rendered, by note then velocity.
-pub fn render_keys(plan: &[RenderHit]) -> Vec<(u8, u8)> {
-    let keys: std::collections::BTreeSet<(u8, u8)> = plan.iter().map(|p| (p.note, p.velocity)).collect();
-    keys.into_iter().collect()
 }

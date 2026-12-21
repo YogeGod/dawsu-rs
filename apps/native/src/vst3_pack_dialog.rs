@@ -16,6 +16,8 @@ use eframe::egui::{self, RichText};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+#[path = "vst3_pack_review.rs"]
+mod review;
 #[path = "vst3_pack_editor.rs"]
 mod vst3_pack_editor;
 
@@ -33,10 +35,10 @@ pub struct PackDialog {
     pub sample_settings: BTreeMap<String, PackSampleSettings>,
     /// Pack-level normalization mode and target sample-peak ceiling.
     pub export_settings: PackExportSettings,
+    exporting: bool,
     preview_cache: PreviewCache,
     preview_error: Option<(String, String)>,
-    /// The picked folder and the pack files already in it, waiting for Replace all or Cancel.
-    ask_replace: Option<(PathBuf, Vec<String>)>,
+    review: Option<review::Review>,
     error: Option<String>,
 }
 
@@ -50,9 +52,10 @@ impl PackDialog {
             selected_row,
             sample_settings: BTreeMap::new(),
             export_settings: PackExportSettings::default(),
+            exporting: false,
             preview_cache: PreviewCache::default(),
             preview_error: None,
-            ask_replace: None,
+            review: None,
             error: None,
         }
     }
@@ -62,12 +65,36 @@ impl PackDialog {
         vst3_pack::plan_pack_with_settings(&self.rows, &self.sample_settings)
     }
 
-    /// Copies `settings` to every output file currently in the pack plan.
+    fn audition_pcm(&mut self, file_name: &str) -> Option<&[f32]> {
+        let plan = self.live_plan();
+        let file = plan.iter().find(|f| f.file_name == file_name)?;
+        let (clip, false) = self.preview_cache.shaped_for(file, &plan, self.export_settings)? else { return None };
+        (!clip.silent).then_some(clip.pcm_stereo.as_slice())
+    }
+
+    fn add_take(&mut self) {
+        let Some(mut row) = self.selected_row.and_then(|i| self.rows.get(i)).cloned() else { return };
+        let Some(SampleIdentity::Standard { set, sound, .. }) = row.target else { return };
+        let Some(target) = (1..=99)
+            .map(|n| SampleIdentity::Standard { set, sound, index: CustomIndex::new(n) })
+            .find(|candidate| !self.rows.iter().any(|other| other.target.as_ref() == Some(candidate)))
+        else {
+            self.error = Some("All 99 indices for this sound are in use.".into());
+            return;
+        };
+        row.target = Some(target);
+        self.selected_row = Some(self.rows.len());
+        self.rows.push(row);
+        self.error = None;
+    }
+
+    /// Copy trim and fades without changing the sound of other rows through FX.
     pub fn apply_trim_to_all(&mut self, settings: PackSampleSettings) {
         let clamped = settings.clamped();
         let file_names: Vec<String> = self.live_plan().into_iter().map(|f| f.file_name).collect();
         for name in file_names {
-            self.sample_settings.insert(name, clamped);
+            let target = self.sample_settings.entry(name).or_default();
+            *target = PackSampleSettings { eq_db: target.eq_db, compressor: target.compressor, ..clamped };
         }
     }
 
@@ -266,7 +293,18 @@ fn body_contents(ui: &mut egui::Ui, dialog: &mut PackDialog, can_vst: bool, rend
                 .and_then(|r| r.target.as_ref().and_then(vst3_pack::target_file_name));
 
             ui.add_space(6.0);
-            ui.label(RichText::new("Output files").size(11.0).strong().color(p.muted));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Output files").size(11.0).strong().color(p.muted));
+                if ui
+                    .add_enabled(active_file_name.is_some(), egui::Button::new("Add take").small())
+                    .on_hover_text(
+                        "Copy this row to a free file. Keep its velocity for another take or change it for a new velocity layer. Choose Skip to leave it out.",
+                    )
+                    .clicked()
+                {
+                    dialog.add_take();
+                }
+            });
             egui::ScrollArea::vertical().id_salt("vst3-pack-plan-scroll").max_height(104.0).auto_shrink([false, true]).show(ui, |ui| {
                 if live_plan.is_empty() {
                     ui.label(RichText::new("No output files selected yet.").size(11.0).color(p.muted));
@@ -375,20 +413,46 @@ fn body_contents(ui: &mut egui::Ui, dialog: &mut PackDialog, can_vst: bool, rend
 pub fn show(ctx: &egui::Context, app: &mut Application, drums: &DrumView, slot: &mut Option<PackDialog>) -> Option<Result<String, String>> {
     let dialog = slot.as_mut()?;
 
+    if let Some(review) = dialog.review.take() {
+        review.show(ctx, app, dialog);
+        return None;
+    }
+    if dialog.exporting {
+        if !app.sample_preset_job_running() {
+            *slot = None;
+            return None;
+        }
+        let (label, can_cancel) = app.vst3_pack_progress().unwrap_or_else(|| ("Refreshing sample presets…".into(), false));
+        let mut open = true;
+        let mut cancel = false;
+        let spec = crate::chrome::ModalSpec::new("vst3-pack-export", "Making hitsound pack", 380.);
+        crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+            m.body(|ui| {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(label);
+                });
+            });
+            m.footer(|ui| {
+                cancel = crate::chrome::secondary_button(ui, "Cancel export", can_cancel).clicked();
+            });
+        });
+        if can_cancel && (cancel || !open) {
+            app.cancel_vst3_pack();
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        return None;
+    }
     if let Some(outcome) = app.poll_vst3_pack_preview() {
         match outcome.result {
             Ok(render) => {
                 dialog.preview_error = None;
                 let file_name = render.file_name.clone();
                 dialog.preview_cache.insert(render.file_name, render.render_signature, render.raw_layers);
-                if outcome.auto_play {
-                    let live_plan = dialog.live_plan();
-                    if let Some(file) = live_plan.iter().find(|f| f.file_name == file_name)
-                        && let Some((shaped, _)) = dialog.preview_cache.shaped_for(file, &live_plan, dialog.export_settings)
-                        && !shaped.silent
-                    {
-                        app.play_preview_clip(&shaped.pcm_stereo, PACK_SAMPLE_RATE);
-                    }
+                if outcome.auto_play
+                    && let Some(pcm) = dialog.audition_pcm(&file_name)
+                {
+                    app.play_preview_clip(pcm, PACK_SAMPLE_RATE);
                 }
             }
             Err(err) => {
@@ -400,7 +464,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &DrumView, slot: 
         ctx.request_repaint_after(std::time::Duration::from_millis(50));
     }
 
-    let running = app.sample_preset_job_running();
+    let running = app.sample_preset_job_running() || app.vst3_pack_preview_running();
     let rendering_file = app.vst3_pack_preview_file().map(str::to_owned);
     let mut open = true;
     let mut close = false;
@@ -423,14 +487,8 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &DrumView, slot: 
                 match act {
                     EditorAction::ListenEdited => {
                         dialog.preview_error = None;
-                        if dialog.preview_cache.has_fresh(&file) {
-                            let live_plan = dialog.live_plan();
-                            if let Some((shaped, _)) = dialog.preview_cache.shaped_for(&file, &live_plan, dialog.export_settings)
-                                && !shaped.silent
-                            {
-                                app.play_preview_clip(&shaped.pcm_stereo, PACK_SAMPLE_RATE);
-                            }
-                        } else if let Err(err) = app.request_vst3_pack_preview(file.clone(), dialog.export_settings, true) {
+                        // The worker verifies kit state and reuses the frozen raw take.
+                        if let Err(err) = app.request_vst3_pack_preview(file.clone(), dialog.export_settings, true) {
                             dialog.preview_error = Some((file.file_name, err));
                         }
                     }
@@ -444,28 +502,6 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &DrumView, slot: 
                 }
             }
 
-            let live_plan = dialog.live_plan();
-            if let Some((folder, existing)) = dialog.ask_replace.clone() {
-                ui.separator();
-                ui.label(format!("These files are already in {}:", dawsu_foundation::display_path(&folder)));
-                ui.add(egui::Label::new(RichText::new(existing.join(", ")).size(11.0)).wrap());
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(!running, egui::Button::new("Replace all"))
-                        .on_disabled_hover_text("Wait for the current sample preset job to finish")
-                        .clicked()
-                    {
-                        dialog.ask_replace = None;
-                        match start(app, dialog, folder, live_plan.clone(), true) {
-                            Ok(()) => close = true,
-                            Err(e) => dialog.error = Some(e),
-                        }
-                    }
-                    if ui.button("Keep existing").clicked() {
-                        dialog.ask_replace = None;
-                    }
-                });
-            }
             if let Some(error) = &dialog.error {
                 ui.add_space(4.0);
                 ui.add(egui::Label::new(RichText::new(error).size(11.0).color(p.error)).wrap());
@@ -489,15 +525,12 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &DrumView, slot: 
                 if make.clicked()
                     && let Some(folder) = rfd::FileDialog::new().set_title("Folder for the hitsound pack").pick_folder()
                 {
-                    let existing = vst3_pack::existing_files(&folder, &live_plan);
-                    if existing.is_empty() {
-                        match start(app, dialog, folder, live_plan, false) {
-                            Ok(()) => close = true,
-                            Err(e) => dialog.error = Some(e),
-                        }
-                    } else {
-                        dialog.ask_replace = Some((folder, existing));
+                    dialog.error = None;
+                    match review::Review::begin(app, dialog.request(folder)) {
+                        Ok(review) => dialog.review = Some(review),
+                        Err(error) => dialog.error = Some(error),
                     }
+                    ctx.request_repaint();
                 }
                 let plain =
                     crate::chrome::secondary_button(ui, "Save without sounds", true).on_hover_text("Save the drum map as it is (it needs the VST3 to play)");
@@ -525,15 +558,17 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &DrumView, slot: 
             m.close();
         }
     });
-    if close || !open {
+    if !dialog.exporting && (close || !open) {
         app.cancel_vst3_pack_preview();
         *slot = None;
     }
     status
 }
 
-fn start(app: &mut Application, dialog: &PackDialog, folder: PathBuf, files: Vec<PackFile>, replace: bool) -> Result<(), String> {
-    app.start_vst3_pack(PackRequest { preset_name: dialog.name.trim().to_owned(), folder, files, replace, export_settings: dialog.export_settings })
+impl PackDialog {
+    fn request(&self, folder: PathBuf) -> PackRequest {
+        PackRequest { preset_name: self.name.trim().to_owned(), folder, files: self.live_plan(), replace: false, export_settings: self.export_settings }
+    }
 }
 
 #[cfg(test)]
@@ -553,6 +588,47 @@ mod tests {
             velocity: 100,
             gain_db: 0.0,
         }
+    }
+
+    #[test]
+    fn late_preview_plays_only_for_the_requested_velocity_and_routing() {
+        let mut dialog = PackDialog::new("Kit", vec![sample_row("Kick", 36, SampleSet::Drum, Hitsound::Normal, 1)]);
+        let file = &dialog.live_plan()[0];
+        let name = &file.file_name;
+        dialog.seed_preview_cache(name, file.render_signature(), vec![vec![0.4; 8820]]);
+        assert!(dialog.audition_pcm(name).is_some());
+        dialog.rows[0].velocity = 45;
+        assert!(dialog.audition_pcm(name).is_none());
+        dialog.rows[0].velocity = 100;
+        dialog.rows[0].note = Some(38);
+        assert!(dialog.audition_pcm(name).is_none());
+        dialog.rows[0].note = Some(36);
+        dialog.rows[0].gain_db = -3.;
+        assert!(dialog.audition_pcm(name).is_some());
+    }
+
+    #[test]
+    fn alternate_take_uses_a_free_slot_without_changing_the_original() {
+        let mut dialog = PackDialog::new("Kit", vec![sample_row("Kick", 36, SampleSet::Drum, Hitsound::Normal, 1)]);
+        dialog.add_take();
+        assert_eq!(dialog.selected_row, Some(1));
+        dialog.rows[1].velocity = 45;
+        let files = dialog.live_plan();
+        assert_eq!(files[0].layers[0].velocity, 100);
+        assert_eq!(files[1].layers[0].velocity, 45);
+        assert_eq!(files[1].file_name, "drum-hitnormal2.wav");
+    }
+
+    #[test]
+    fn replacement_review_keeps_the_selected_layers_and_preset() {
+        let mut dialog = PackDialog::new("Reviewed", vec![sample_row("Kick", 36, SampleSet::Drum, Hitsound::Normal, 1)]);
+        let request = dialog.request(PathBuf::from("pack"));
+        dialog.rows[0].velocity = 42;
+        dialog.name = "Edited".into();
+        assert_eq!(request.preset_name, "Reviewed");
+        assert_eq!(request.files[0].layers[0].velocity, 100);
+        assert_ne!(request.files, dialog.live_plan());
+        assert!(!request.replace);
     }
 
     fn grid_harness() -> Harness<'static, (Vec<PackRow>, Option<usize>)> {
@@ -635,6 +711,8 @@ mod tests {
             s.max_length_ms = 800;
             s.fade_in_ms = 5;
             s.fade_out_ms = 45;
+            s.eq_db[1] = 3;
+            s.compressor = true;
         }
         harness.run_steps(2);
         harness.get_by_label("Apply trim & fade to all").click();
@@ -648,6 +726,9 @@ mod tests {
             assert_eq!(file.settings.max_length_ms, 800);
             assert_eq!(file.settings.fade_in_ms, 5);
             assert_eq!(file.settings.fade_out_ms, 45);
+            let clap = file.file_name == "drum-hitclap.wav";
+            assert_eq!(file.settings.compressor, clap);
+            assert_eq!(file.settings.eq_db[1], if clap { 3 } else { 0 });
         }
 
         // Switching back to Sub Kick (layered onto drum-hitnormal.wav) sees the propagated settings

@@ -25,6 +25,9 @@ impl Span {
 impl Drop for Span {
     fn drop(&mut self) {
         let took = self.1.elapsed();
+        if took >= Duration::from_millis(16) && std::env::var_os("DAWSU_TRIAL").is_some() {
+            eprintln!("slow span {} {:.2} ms", self.0, took.as_secs_f64() * 1000.);
+        }
         TOTALS.with(|t| {
             let mut t = t.borrow_mut();
             match t.iter_mut().find(|e| e.0 == self.0) {

@@ -224,6 +224,8 @@ pub(crate) fn read_pack_preset(id: &str) -> Result<DrumMap, String> {
             input_note: None,
             midi_channel: None,
             choke_group: None,
+            strength: None,
+            input_velocity: None,
             snap_divisor: None,
             muted: false,
             color: None,

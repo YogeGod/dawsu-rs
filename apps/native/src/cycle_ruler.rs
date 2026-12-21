@@ -204,13 +204,50 @@ pub fn update_cycle_band(
     top: f32,
     actions: &mut Vec<Action>,
 ) {
-    if blocked && view.cycle_drag.is_none() {
-        return;
-    }
     let (pos, pressed, released, down, bypass) = ui.input(|i| {
         let ctrl_press = i.events.iter().any(|e| matches!(e, egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: true, modifiers, .. } if modifiers.ctrl || modifiers.command));
         (i.pointer.interact_pos(), i.pointer.primary_pressed(), i.pointer.primary_released(), i.pointer.primary_down(), i.modifiers.ctrl || i.modifiers.command || ctrl_press)
     });
+    let id = ui.make_persistent_id(("ruler-menu", app.document_generation()));
+    if hovered
+        && !blocked
+        && view.cycle_drag.is_none()
+        && !view.ruler_scrubbing
+        && ui.input(|i| i.pointer.secondary_clicked())
+        && let Some(p) = pos
+        && Rect::from_min_max(Pos2::new(time_left, top), Pos2::new(main_right, top + crate::timeline::RULER_H)).contains(p)
+        && pointer_on_background(ui.ctx(), p)
+    {
+        ui.data_mut(|d| d.insert_temp(id, (p, view.ms_of(p.x - time_left), bypass)));
+        egui::Popup::open_id(ui.ctx(), id);
+    }
+    if egui::Popup::is_id_open(ui.ctx(), id)
+        && let Some((point, time, bypass)) = ui.data(|d| d.get_temp::<(Pos2, f64, bool)>(id))
+    {
+        egui::Popup::new(id, ui.ctx().clone(), point, ui.layer_id()).kind(egui::PopupKind::Menu).open_memory(None).show(|ui| {
+            crate::theme::menu(ui);
+            let toggle = if app.cycle_enabled() { "Disable loop" } else { "Enable loop" };
+            for (label, gesture) in [
+                ("Set left locator", RulerGesture::Left),
+                ("Set right locator", RulerGesture::Right),
+                (toggle, RulerGesture::Toggle),
+                ("Seek here", RulerGesture::Seek),
+            ] {
+                if ui.button(label).clicked() {
+                    if gesture == RulerGesture::Seek {
+                        actions.push(Action::Seek(app.snap_playhead_ms(time, bypass)));
+                    } else {
+                        actions.push(Action::Ruler { gesture, from: time, to: time, bypass });
+                    }
+                    ui.close();
+                }
+            }
+        });
+        return;
+    }
+    if blocked && view.cycle_drag.is_none() {
+        return;
+    }
     if pressed
         && hovered
         && let Some(p) = pos

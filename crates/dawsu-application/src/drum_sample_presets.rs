@@ -127,7 +127,47 @@ pub(crate) fn save_preset(data_root: &Path, name: &str, rows: &[DrumRow], audio:
         return Err("No custom samples to save.".into());
     }
     let hash = content_hash(&audio);
-    let id = guid_from_hex(&hash);
+    let preset_rows: Vec<DrumRow> = audio
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            let source = rows.iter().find(|r| r.lane.as_deref() == Some(&a.lane)).or_else(|| rows.iter().find(|r| r.slot.as_deref() == Some(&a.slot)));
+            let name = row_name(source, a);
+            DrumRow {
+                id: guid_from_hex(&sha256_hex(format!("{hash}:{i}").as_bytes())),
+                kind: dawsu_hitsounding::drums::DrumKind::from_name(&name),
+                color: source.and_then(|r| r.color.clone()),
+                name,
+                lane: None,
+                slot: Some(a.slot.clone()),
+                midi_note: source.and_then(|r| r.midi_note),
+                choke_group: source.and_then(|r| r.choke_group),
+                input_note: source.and_then(|r| r.input_note),
+                midi_channel: source.and_then(|r| r.midi_channel),
+                strength: source.and_then(|r| r.strength),
+                input_velocity: source.and_then(|r| r.input_velocity),
+                snap_divisor: source.and_then(|r| r.snap_divisor),
+                muted: false,
+            }
+        })
+        .collect();
+    // Keep existing audio-only identities when possible. An older preset
+    // missing the requested routing must not silently win a new export.
+    let mut id = guid_from_hex(&hash);
+    if preset_rows.iter().any(|r| r.midi_note.is_some() || r.input_note.is_some())
+        && let Ok(previous) = read_preset(data_root, &id)
+    {
+        let routes = |rows: &[DrumRow]| {
+            let mut keys: Vec<_> = rows.iter().map(|r| (r.slot.clone(), r.midi_note, r.input_note, r.midi_channel, r.choke_group)).collect();
+            keys.sort();
+            keys
+        };
+        let wanted = routes(&preset_rows);
+        if routes(&previous.rows) != wanted {
+            let key = serde_json::to_vec(&(&hash, wanted)).map_err(|e| e.to_string())?;
+            id = guid_from_hex(&sha256_hex(&key));
+        }
+    }
     let path = preset_file(data_root, &id)?;
     let existing = list(data_root);
     if existing.iter().any(|p| p.id == id) {
@@ -138,45 +178,19 @@ pub(crate) fn save_preset(data_root: &Path, name: &str, rows: &[DrumRow], audio:
     }
     let taken: HashSet<String> = existing.iter().map(|p| p.name.to_ascii_lowercase()).collect();
     let name = unique_name_in(&taken, &truncate_utf16(name.trim(), 128), "Sample preset");
-    let preset_rows = audio
-        .iter()
-        .enumerate()
-        .map(|(i, a)| {
-            let name = row_name(rows, a);
-            DrumRow {
-                id: guid_from_hex(&sha256_hex(format!("{hash}:{i}").as_bytes())),
-                kind: dawsu_hitsounding::drums::DrumKind::from_name(&name),
-                color: None,
-                name,
-                lane: None,
-                slot: Some(a.slot.clone()),
-                midi_note: None,
-                choke_group: None,
-                input_note: None,
-                midi_channel: None,
-                snap_divisor: None,
-                muted: false,
-            }
-        })
-        .collect();
     let preset = DrumMap { id: id.clone(), name, rows: preset_rows, audio };
     let json = write_dawsudrum(&preset).map_err(|e| e.to_string())?;
     fs::create_dir_all(presets_dir(data_root)).map_err(|e| format!("Creating sample presets folder: {e}"))?;
-    safe_write::write_new(&path, json.as_bytes()).map_err(|e| format!("Saving sample preset: {e}"))?;
+    safe_write::create(&path, json.as_bytes()).map_err(|e| format!("Saving sample preset: {e}"))?;
     Ok((id, true))
 }
 
-fn row_name(rows: &[DrumRow], audio: &DrumAudio) -> String {
-    rows.iter()
-        .find(|r| r.lane.as_deref() == Some(audio.lane.as_str()))
-        .or_else(|| rows.iter().find(|r| r.slot.as_deref() == Some(audio.slot.as_str())))
-        .map(|r| r.name.clone())
-        .filter(|n| is_valid_drum_name(n))
-        .unwrap_or_else(|| {
-            let tail = audio.slot.rsplit('|').next().unwrap_or(&audio.slot);
-            let name = truncate_utf16(tail.trim(), 128);
-            if name.is_empty() { "Sample".into() } else { name }
-        })
+fn row_name(source: Option<&DrumRow>, audio: &DrumAudio) -> String {
+    source.map(|r| r.name.clone()).filter(|n| is_valid_drum_name(n)).unwrap_or_else(|| {
+        let tail = audio.slot.rsplit('|').next().unwrap_or(&audio.slot);
+        let name = truncate_utf16(tail.trim(), 128);
+        if name.is_empty() { "Sample".into() } else { name }
+    })
 }
 
 /// Reads a whole preset, audio included.
@@ -274,6 +288,8 @@ pub(crate) fn save_kit_as_preset(data_root: &Path, defaults: &Path, name: &str, 
             choke_group: None,
             input_note: None,
             midi_channel: None,
+            strength: None,
+            input_velocity: None,
             snap_divisor: None,
             muted: false,
         });
@@ -370,6 +386,8 @@ mod tests {
             choke_group: None,
             input_note: None,
             midi_channel: None,
+            strength: None,
+            input_velocity: None,
             snap_divisor: None,
             muted: false,
             kind: dawsu_hitsounding::drums::DrumKind::from_name(name),

@@ -461,6 +461,9 @@ pub fn default_osu_lanes_with(names: &[&str], taken: &std::collections::HashSet<
     let mut used = taken.clone();
     let mut out: Vec<Option<SampleIdentity>> = vec![None; names.len()];
     for (i, name) in names.iter().enumerate() {
+        if pins[i].is_some() {
+            continue;
+        }
         let slots = table.slots(families[i]);
         let wanted = preferred_slot(families[i], name, toms.first() == Some(&i), toms.last() == Some(&i));
         if let Some(lane) = wanted.and_then(|slot| slots.get(slot)).map(|&s| target(s, 0)).filter(|lane| !used.contains(lane)) {
@@ -468,8 +471,11 @@ pub fn default_osu_lanes_with(names: &[&str], taken: &std::collections::HashSet<
             out[i] = Some(lane);
         }
     }
-    for i in 0..names.len() {
-        if let Some(lane) = pins[i].filter(|_| out[i].is_none()).map(|s| target(s, 0)).filter(|lane| !used.contains(lane)) {
+    // A pin selects a sound family for every articulation, even when its
+    // unnumbered slot is busy. Automatic pieces can use the remaining slots.
+    for (i, pin) in pins.iter().enumerate() {
+        if let Some(sound) = pin {
+            let lane = std::iter::once(0).chain(2..).map(|index| target(*sound, index)).find(|id| !used.contains(id)).expect("custom indexes never run out");
             used.insert(lane.clone());
             out[i] = Some(lane);
         }
@@ -478,7 +484,7 @@ pub fn default_osu_lanes_with(names: &[&str], taken: &std::collections::HashSet<
         if out[i].is_some() {
             continue;
         }
-        let slots: Vec<(SampleSet, Hitsound)> = pins[i].into_iter().chain(table.slots(families[i])).collect();
+        let slots = table.slots(families[i]);
         let lane = std::iter::once(0)
             .chain(2..)
             .flat_map(|index| slots.iter().map(move |&s| target(s, index)))
@@ -649,6 +655,16 @@ mod tests {
     }
 
     #[test]
+    fn pinned_articulations_keep_the_family_even_when_the_first_slot_is_taken() {
+        let table = DrumSoundTable::with_choices(&choices(&[("ride", "soft-hitwhistle"), ("ride-bell", "soft-hitwhistle"), ("china", "soft-hitfinish")]));
+        let got = default_osu_lanes_with(&["Ride Bow", "Ride Bell", "Ride Crash", "Crash Left", "China"], &HashSet::new(), &table);
+        for (i, index) in [0, 2, 3].into_iter().enumerate() {
+            assert_eq!(got[i], lane(SampleSet::Soft, Hitsound::Whistle, index));
+        }
+        assert_eq!(got[4], lane(SampleSet::Soft, Hitsound::Finish, 2));
+    }
+
+    #[test]
     fn the_users_defaults_change_what_rows_get() {
         let names = ["Kick", "Snare", "Ride", "China"];
         let table = DrumSoundTable::with_choices(&choices(&[("kick", "normal-hitnormal"), ("ride", "drum-hitwhistle")]));
@@ -677,6 +693,8 @@ mod tests {
             choke_group: None,
             input_note: None,
             midi_channel: None,
+            strength: None,
+            input_velocity: None,
             snap_divisor: None,
             muted: false,
             kind: crate::drums::DrumKind::from_name(name),

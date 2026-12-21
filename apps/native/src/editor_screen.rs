@@ -147,6 +147,7 @@ impl Native {
             if let Some(scene) = self.scene.as_ref() {
                 let ask = if panel_row { compact_ask } else { strip::show(ui, scene, self.app.is_busy(), self.app.shared_base_enabled(), &self.strip_matched) };
                 match ask {
+                    Some(strip::Ask::NewHs) => self.inspector.open_hs_starter(&self.app),
                     Some(strip::Ask::Open(path)) => self.app.request_open(path),
                     Some(strip::Ask::Studio) => self.shared_base.show_window(),
                     // Tauri `captureBase`: ask first when a Base is already there, else capture and say how many moments.
@@ -254,6 +255,9 @@ impl Native {
                 }
             } else if (self.view.start_ms - prev_start_ms).abs() > 1e-6 && !osu_center_lock {
                 self.follow.suspend_if_playing(self.app.transport_playing());
+            }
+            if zoomed || (self.view.start_ms - prev_start_ms).abs() > 1e-6 {
+                self.app.set_viewport(self.view.start_ms, self.view.ms_per_px.recip(), self.app.row_height());
             }
             self.mixer_rect = self.view.mixer_rect;
             crate::perf_probe::probe!(diag_probe = "editor.mixer+diagnostics");

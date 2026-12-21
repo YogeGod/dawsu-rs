@@ -8,7 +8,7 @@ use dawsu_application::browser_query::{BrowserFilters, BrowserResult, FileTags, 
 use dawsu_application::desktop_services::SampleFingerprintCache;
 use dawsu_application::media_facets::{FacetIndex, build_facets};
 use dawsu_application::media_pool::{AudioCodec, MediaLocation, MediaPoolCache, MediaPoolIndex, MediaSampleEntry, resolve_location_root};
-use dawsu_application::media_pool_query::{DateFilter, MediaQuery};
+use dawsu_application::media_pool_query::{DateFilter, MediaQuery, SortColumn, SortDirection};
 use dawsu_application::media_pool_wave::{FolderNode, ThumbCache, folder_tree, normalize_root_key};
 use dawsu_application::sample_fingerprint::SampleFingerprintIndex;
 use dawsu_application::sample_tags::SampleTagStore;
@@ -24,6 +24,15 @@ pub(crate) enum CachedEntries {
     Owned(Arc<Vec<MediaSampleEntry>>),
 }
 
+fn kit_order(result: &mut BrowserResult, query: &MediaQuery, kit_only: bool) {
+    if kit_only && query.sort_column == SortColumn::Name && query.similar_to.is_none() {
+        result.rows.sort_unstable_by_key(|row| row.entry_index);
+        if query.sort_direction == SortDirection::Desc {
+            result.rows.reverse();
+        }
+    }
+}
+
 impl CachedEntries {
     pub(crate) fn as_slice(&self) -> &[MediaSampleEntry] {
         match self {
@@ -35,6 +44,8 @@ impl CachedEntries {
 
 #[derive(Clone, PartialEq)]
 struct SourceKey {
+    kit_only: bool,
+    drums: bool,
     location: MediaLocation,
     active_root: Option<PathBuf>,
     index_ptr: usize,
@@ -43,6 +54,9 @@ struct SourceKey {
 
 /// The place's entries with their facets and folder tree.
 pub(crate) struct SourceCache {
+    pub(crate) kit_only: bool,
+    pub(crate) names: HashMap<String, String>,
+    searchable: CachedEntries,
     key: SourceKey,
     pub(crate) entries: CachedEntries,
     pub(crate) lane_rows: HashMap<String, usize>,
@@ -72,6 +86,8 @@ pub(crate) struct QueryCache {
 /// The same worker also runs the query over the new entries, so the new source and its rows land
 /// together: shown rows always index the shown entries.
 pub(crate) struct SourceJob {
+    names: HashMap<String, String>,
+    searchable: CachedEntries,
     key: SourceKey,
     entries: CachedEntries,
     lane_rows: HashMap<String, usize>,
@@ -246,7 +262,10 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
         None
     };
 
+    let drums = matches!(state.location, MediaLocation::Mapset) && state.editor_mode.is_drums() && scene.is_some_and(|s| s.drum_rows.is_some());
     let source_key = SourceKey {
+        drums,
+        kit_only: drums && !state.all_mapset_files,
         location: state.location.clone(),
         active_root: place.root.clone(),
         index_ptr: snap_index.as_ref().map_or(0, |arc| Arc::as_ptr(arc) as usize),
@@ -275,7 +294,7 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
     let source_wanted = state.source.as_ref().is_none_or(|c| c.key != source_key);
     if source_wanted && state.jobs.source.as_ref().is_none_or(|j| j.key != source_key) {
         let truncated = snap_index.as_ref().is_some_and(|i| i.truncated());
-        let (entries, lane_rows) = match (&state.location, snap_index) {
+        let (mut entries, mut lane_rows) = match (&state.location, snap_index) {
             (MediaLocation::Mapset, idx) => {
                 let (merged, lanes) = build_location_entries(app, scene, &state.location, idx.as_deref().map_or(&[], MediaPoolIndex::entries));
                 (CachedEntries::Owned(Arc::new(merged)), lanes)
@@ -288,29 +307,59 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
             }
             (_, None) => (CachedEntries::Owned(Arc::default()), HashMap::new()),
         };
+        let names = super::drum_display_names(scene, state, &lane_rows);
+        let searchable = if source_key.kit_only {
+            if let CachedEntries::Owned(files) = &mut entries {
+                let order: HashMap<_, _> =
+                    scene.into_iter().flat_map(|s| s.drum_rows.iter().flatten()).filter_map(|row| Some((row.row?, row.drum_row_index?))).collect();
+                let files = Arc::make_mut(files);
+                files.retain(|entry| names.contains_key(&entry.rel_path));
+                files.sort_by_key(|entry| order.get(&lane_rows[&entry.rel_path]).copied().unwrap_or(usize::MAX));
+            }
+            lane_rows.retain(|file, _| names.contains_key(file));
+            let mut search = entries.as_slice().to_vec();
+            for entry in &mut search {
+                entry.file_name = format!("{} · {}", names[&entry.rel_path], entry.file_name);
+            }
+            CachedEntries::Owned(Arc::new(search))
+        } else {
+            entries.clone()
+        };
         let root_name = place.root.as_deref().and_then(Path::file_name).and_then(|n| n.to_str()).unwrap_or("").to_string();
         let tag_map = Arc::new(tags.files_for_root(&place.root_key));
         let (work, job_tags, fp, mut query, filters) = (entries.clone(), tag_map.clone(), fp_index.clone(), state.query.clone(), state.filters.clone());
+        let search = searchable.clone();
         let rx = spawn_job("dawsu-browser-facets", move || {
             let (facets, tree) = (build_facets(work.as_slice(), &root_name), folder_tree(work.as_slice()));
             // A folder that is gone after a rescan sends the view back to the place's root.
             if query.folder.as_deref().is_some_and(|f| tree.find(f).is_none()) {
                 query.folder = None;
             }
-            let result = query_browser(work.as_slice(), &facets, &query, &filters, &job_tags, fp.as_deref(), now_ms);
+            let result = query_browser(search.as_slice(), &facets, &query, &filters, &job_tags, fp.as_deref(), now_ms);
             (facets, tree, result)
         });
-        let job = SourceJob { key: source_key, entries, lane_rows, truncated, query_key: query_key.clone(), fp: fp_index.clone(), tags: tag_map, rx };
+        let job = SourceJob {
+            names,
+            searchable,
+            key: source_key,
+            entries,
+            lane_rows,
+            truncated,
+            query_key: query_key.clone(),
+            fp: fp_index.clone(),
+            tags: tag_map,
+            rx,
+        };
         state.jobs.source = Some(job);
     }
     if let Some(job) = &state.jobs.source
         && let Some(built) = answer(&job.rx, wait)
     {
         let job = state.jobs.source.take().expect("checked above");
-        let (facets, tree, result) = built.unwrap_or_else(|| {
+        let (facets, tree, mut result) = built.unwrap_or_else(|| {
             let root_name = place.root.as_deref().and_then(Path::file_name).and_then(|n| n.to_str()).unwrap_or("");
             let (facets, tree) = (build_facets(job.entries.as_slice(), root_name), folder_tree(job.entries.as_slice()));
-            let result = query_browser(job.entries.as_slice(), &facets, &job.query_key.query, &job.query_key.filters, &job.tags, job.fp.as_deref(), now_ms);
+            let result = query_browser(job.searchable.as_slice(), &facets, &job.query_key.query, &job.query_key.filters, &job.tags, job.fp.as_deref(), now_ms);
             (facets, tree, result)
         });
         if let Some(folder) = state.query.folder.as_deref()
@@ -319,7 +368,18 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
             state.query.folder = None;
         }
         let (facets, tree) = (Arc::new(facets), Arc::new(tree));
-        state.source = Some(SourceCache { key: job.key, entries: job.entries, lane_rows: job.lane_rows, facets, tree, truncated: job.truncated });
+        kit_order(&mut result, &job.query_key.query, job.key.kit_only);
+        state.source = Some(SourceCache {
+            kit_only: job.key.kit_only,
+            names: job.names,
+            searchable: job.searchable,
+            key: job.key,
+            entries: job.entries,
+            lane_rows: job.lane_rows,
+            facets,
+            tree,
+            truncated: job.truncated,
+        });
         state.source_gen = state.source_gen.wrapping_add(1);
         // The rows for the new entries land with them; a query still running on the old ones is dropped.
         state.query_cache = Some(QueryCache { key: QueryKey { source_gen: state.source_gen, ..job.query_key }, _fp_hold: job.fp, result, tags: job.tags });
@@ -338,7 +398,7 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
     {
         let tag_map = Arc::new(tags.files_for_root(&place.root_key));
         let (entries, facets, query, filters, job_tags, fp) =
-            (source.entries.clone(), source.facets.clone(), state.query.clone(), state.filters.clone(), tag_map.clone(), fp_index.clone());
+            (source.searchable.clone(), source.facets.clone(), state.query.clone(), state.filters.clone(), tag_map.clone(), fp_index.clone());
         let rx = spawn_job("dawsu-browser-query", move || query_browser(entries.as_slice(), &facets, &query, &filters, &job_tags, fp.as_deref(), now_ms));
         state.jobs.query = Some(QueryJob { key: query_key.clone(), fp: fp_index, tags: tag_map, rx });
     }
@@ -348,10 +408,11 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
         let job = state.jobs.query.take().expect("checked above");
         // Only an answer for the shown entries and the current query counts.
         if job.key == query_key {
-            let result = result.unwrap_or_else(|| {
+            let mut result = result.unwrap_or_else(|| {
                 let source = state.source.as_ref().expect("a query job needs a source");
-                query_browser(source.entries.as_slice(), &source.facets, &state.query, &state.filters, &job.tags, job.fp.as_deref(), now_ms)
+                query_browser(source.searchable.as_slice(), &source.facets, &state.query, &state.filters, &job.tags, job.fp.as_deref(), now_ms)
             });
+            kit_order(&mut result, &job.key.query, state.source.as_ref().is_some_and(|s| s.kit_only));
             state.query_cache = Some(QueryCache { key: job.key, _fp_hold: job.fp, result, tags: job.tags });
             super::actions::sync_primary(app, state, place.root.as_deref());
             #[cfg(test)]
@@ -408,4 +469,96 @@ fn build_location_entries(
         }
     }
     (entries, lane_rows)
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "private drum kit fixture on a disposable copy"]
+fn garstka_browser_rows_match_their_actual_samples() {
+    use crate::smoke_tests::{build_harness, open_copied_map, palette_lock, settle_jobs};
+    use dawsu_foundation::digest::sha256_hex;
+    let _guard = palette_lock();
+    let seed = PathBuf::from(std::env::var_os("DAWSU_KIT_SEED").unwrap());
+    let scratch = dawsu_test_support::Scratch::new("garstka-browser");
+    let folder = scratch.path("map");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut map = None;
+    for entry in std::fs::read_dir(seed.join("map")).unwrap() {
+        let entry = entry.unwrap();
+        let dst = folder.join(entry.file_name());
+        std::fs::copy(entry.path(), &dst).unwrap();
+        if dst.to_string_lossy().ends_with("[HS - Matt Garstka].osu") {
+            map = Some(dst.canonicalize().unwrap());
+        }
+    }
+    let map = map.unwrap();
+    let key = sha256_hex(dawsu_foundation::display_path(&map).to_lowercase().as_bytes());
+    let projects = scratch.path("data/projects");
+    std::fs::create_dir_all(&projects).unwrap();
+    std::fs::copy(seed.join("project.json"), projects.join(format!("{key}.json"))).unwrap();
+    std::fs::copy(folder.join("drum-hitnormal2.wav"), folder.join("drum-hitnormal36.wav")).unwrap();
+    let mut h = build_harness(&scratch);
+    h.state_mut().app.update_preferences(|p| {
+        p.show_browser = true;
+        p.right_zone_tab = "media".into();
+        p.sample_browser_hint_seen = true;
+    });
+    open_copied_map(&mut h, map);
+    settle_jobs(&mut h, "kit");
+    let n = h.state_mut();
+    let scene = n.scene.as_ref().unwrap();
+    assert!(scene.drum_rows.is_some());
+    let ctx = eframe::egui::Context::default();
+    assert!(n.inspector.mode.is_drums(), "the saved drum project must open in Drums mode");
+    let mut browser = std::mem::take(&mut n.browser);
+    assert!(browser.editor_mode.is_drums(), "Media must inherit the active drum view");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let place = refresh(&ctx, &mut n.app, Some(scene), &mut browser);
+        if !place.scanning {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let keys = super::actions::visible_keys(&browser);
+    assert_eq!(keys.len(), 28, "{keys:?}");
+    let lanes = &browser.source.as_ref().unwrap().lane_rows;
+    let names = super::drum_display_names(Some(scene), &browser, lanes);
+    let mut audio = std::collections::BTreeSet::new();
+    for line in std::fs::read_to_string(seed.join("kit.csv")).unwrap().lines().skip(1) {
+        let cols = line.split(',').collect::<Vec<_>>();
+        let name = cols[2];
+        assert!(keys.iter().any(|k| k == name));
+        assert_eq!(names[name], cols[0]);
+        let wave = std::fs::read(folder.join(name)).unwrap();
+        assert_eq!(sha256_hex(&wave), cols[3]);
+        let row = scene.drum_rows.as_ref().unwrap().iter().find(|r| r.row == Some(lanes[name])).unwrap();
+        assert_eq!(row.midi_note, Some(cols[1].parse().unwrap()));
+        let id = &n.app.document().unwrap().composer.lanes[lanes[name]];
+        let clip = n.app.lane_clip(id).unwrap();
+        assert_eq!(clip.samples.len() * 2, wave.len() - 44);
+        assert!(
+            wave[44..]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .zip(clip.samples.iter())
+                .all(|(pair, sample)| { (i16::from_le_bytes([pair[0], pair[1]]) as f32 / 32768. - sample).abs() < 0.00004 }),
+            "{name} must audition the named WAV"
+        );
+        let pcm: Vec<_> = clip.samples.iter().flat_map(|x| x.to_le_bytes()).collect();
+        assert!(clip.samples.iter().any(|s| s.abs() > 0.001) && audio.insert(sha256_hex(&pcm)), "{name}");
+    }
+    browser.query.search = "Ride Bow".into();
+    refresh(&ctx, &mut n.app, Some(scene), &mut browser);
+    let list = std::fs::read_to_string(seed.join("kit.csv")).unwrap();
+    let expected: Vec<_> = list.lines().skip(1).map(|row| row.split(',').nth(2).unwrap()).collect();
+    let ride = list.lines().find(|line| line.starts_with("Ride Bow,")).unwrap().split(',').nth(2).unwrap();
+    assert_eq!(super::actions::visible_keys(&browser), [ride]);
+    assert_eq!(keys, expected, "kit list must follow the drum map");
+    browser.query.search.clear();
+    browser.all_mapset_files = true;
+    refresh(&ctx, &mut n.app, Some(scene), &mut browser);
+    assert!(super::actions::visible_keys(&browser).iter().any(|k| k == "drum-hitnormal36.wav"));
 }

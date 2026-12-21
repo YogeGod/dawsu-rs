@@ -1,8 +1,12 @@
 mod colors;
+mod confirmed;
 mod defaults;
 mod kit;
+mod layout_history;
 mod mapping;
 mod rebuild;
+pub(crate) use layout_history::KitSteps;
+pub use layout_history::{RebuildChanges, RebuildMode};
 
 use crate::drum_library::DrumMapLibrary;
 pub use crate::drum_library::DrumMapListItem;
@@ -76,6 +80,7 @@ pub struct DrumView {
     pub(super) auto_detect: bool,
     pub(super) hide_unassigned: bool,
     pub(super) revision: u64,
+    generated_lanes: HashMap<PathBuf, rebuild::GeneratedLanes>,
     pub(super) color_memory: colors::ColorMemory,
 }
 
@@ -93,6 +98,7 @@ impl Default for DrumView {
             auto_detect: true,
             hide_unassigned: false,
             revision: 0,
+            generated_lanes: HashMap::new(),
             color_memory: Default::default(),
         }
     }
@@ -113,6 +119,7 @@ impl DrumView {
             auto_detect: true,
             hide_unassigned: true,
             revision: 0,
+            generated_lanes: HashMap::new(),
             color_memory: HashMap::new(),
         }
     }
@@ -135,6 +142,9 @@ impl DrumView {
 
     /// Syncs Drum VST3 routing and choke groups from the active kit onto `app`.
     pub fn sync_vst(&self, app: &mut Application) {
+        if app.drum_vst_attached_id().is_none() {
+            return;
+        }
         app.set_drum_vst_routing(self.routed_midi_notes(app));
         app.set_drum_vst_choke_groups(self.choke_groups(app));
     }
@@ -148,6 +158,10 @@ impl DrumView {
             None
         };
         app.set_drum_row_groups(groups);
+        app.editor_view.drum_inputs = self
+            .active_map(app)
+            .zip(app.document())
+            .map(|(map, doc)| (app.document_generation(), crate::midi_record::routing::Routes::new(&doc.composer, Some(map))));
         if let Some(doc) = app.document() {
             self.last_generation = app.document_generation();
             self.last_history_version = doc.composer.history.version();

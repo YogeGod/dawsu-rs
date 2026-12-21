@@ -27,6 +27,9 @@ impl Panel {
                 ui.set_width(PANEL_WIDTH);
                 ui.horizontal(|ui| {
                     floral::header(ui);
+                    #[cfg(feature = "test-helper")]
+                    super::super::build_label::show(ui, palette.muted);
+                    #[cfg(not(feature = "test-helper"))]
                     ui.label(RichText::new(env!("CARGO_PKG_VERSION")).small().color(palette.muted))
                         .on_hover_text(format!("Build {}", super::super::build_id()));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

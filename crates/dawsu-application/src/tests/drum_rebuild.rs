@@ -170,6 +170,17 @@ fn three_tier_source_priority_prefers_notenames_then_cradle_then_preset() {
     assert_eq!(preview.groups[0].items[0].midi_note, 24);
     assert_eq!(preview.selected_count(), 28);
 
+    drums.build_from_rebuild_selection(&mut app, &hs, &preview, "Confirmed kit", false, Some(true)).unwrap();
+    drums.remember_instrument_mapping(&app).unwrap();
+    let mut other = DrumView::for_editor();
+    let remembered = other.preview_rebuild_from_instrument(&mut app, &hs, None, false).unwrap();
+    assert_eq!(remembered.suggested_preset_name, "Confirmed kit");
+    app.set_drum_vst_state_b64_for_test(Some(wrapped_b64(GARSTKA_LUA)));
+    assert_eq!(other.preview_rebuild_from_instrument(&mut app, &hs, None, false).unwrap().source, RebuildKitSource::CradleState);
+    app.set_drum_vst_state_b64_for_test(Some(wrapped_b64(&custom_lua)));
+    other.reset_instrument_mapping(&app).unwrap();
+    assert_eq!(other.preview_rebuild_from_instrument(&mut app, &hs, None, false).unwrap().source, RebuildKitSource::CradleState);
+
     // Tier 1: non-empty live VST3 NOTENAMES takes top priority over Cradle state.
     let (mut handle_notes, _src2) =
         DrumVstLiveHandle::new("vst-notes".into(), "Custom Live Kit".into(), "Custom.vst3".into(), None, true, Box::new(SilentProcessor));
@@ -251,6 +262,17 @@ fn rebuild_selection_saves_new_preset_upserts_same_name_in_place_and_supports_sk
     let s1 = drums.build_from_rebuild_selection(&mut app, &hs, &preview, "My Garstka Kit", true, Some(true)).unwrap();
     assert_eq!(s1.row_count, 28);
     let first_id = drums.active_map(&app).unwrap().id.clone();
+    use crate::drum_view::DrumMapAction;
+    drums.apply_action_and_sync(&mut app, &hs, DrumMapAction::RenameRow { row_index: 0, name: "My right kick".into() }).unwrap();
+    drums.set_row_choke_group_and_sync(&mut app, &hs, 0, Some(4)).unwrap();
+    drums.move_row(&app, &hs, 0, 1).unwrap();
+    let edited = drums.active_map(&app).unwrap().clone();
+    let revision = drums.revision();
+    drums.build_from_rebuild_selection(&mut app, &hs, &preview, "My Garstka Kit", false, Some(true)).unwrap();
+    let current = drums.active_map(&app).unwrap();
+    assert_eq!(current.rows[1].name, edited.rows[1].name);
+    assert_eq!(current, &edited);
+    assert_eq!(drums.revision(), revision);
     let snap1 = drums.build_view(&app, false).unwrap().drum_view;
     let custom1: Vec<_> = snap1.maps.iter().filter(|m| !m.builtin).collect();
     assert_eq!(custom1.len(), 1);
@@ -286,6 +308,13 @@ fn rebuild_selection_saves_new_preset_upserts_same_name_in_place_and_supports_sk
     preview.set_chokes(true);
     let s3 = drums.build_from_rebuild_selection(&mut app, &hs, &preview, "Unsaved Scratch Kit", false, Some(true)).unwrap();
     assert_eq!(s3.row_count, 32); // 26 + 6 chokes
+    let rebuilt = drums.active_map(&app).unwrap().clone();
+    app.undo_with_layout().unwrap();
+    drums.sync_on_document_open(&mut app);
+    assert_eq!(drums.active_map(&app).unwrap().rows.len(), 26);
+    app.redo_with_layout().unwrap();
+    drums.sync_on_document_open(&mut app);
+    assert_eq!(drums.active_map(&app).unwrap(), &rebuilt);
     let snap3 = drums.build_view(&app, false).unwrap().drum_view;
     assert_eq!(snap3.maps.iter().filter(|m| !m.builtin && m.name == "My Garstka Kit").count(), 1, "existing saved custom preset remains intact");
     assert!(
@@ -293,4 +322,214 @@ fn rebuild_selection_saves_new_preset_upserts_same_name_in_place_and_supports_sk
         "skip-save must not write a new preset file to DrumMapLibrary"
     );
     assert_eq!(drums.existing_custom_preset_name(&app, "Unsaved Scratch Kit"), None);
+}
+
+#[test]
+fn midi_monitor_plays_the_mapped_drum_at_original_velocity_on_the_next_block() {
+    use crate::drum_view::DrumMapAction;
+    use dawsu_audio::LiveAudioSource;
+    use dawsu_audio_instruments::{MidiInputEvent, ShmEvent, midi_in::TimestampedMidiEvent};
+    struct Probe(std::sync::mpsc::Sender<ShmEvent>);
+    impl DrumBlockProcessor for Probe {
+        fn process_block(&mut self, _: f64, events: &[ShmEvent], _: &mut [f32], _: &mut [f32]) -> bool {
+            for event in events.iter().filter(|e| e.status == crate::drum_vst::NOTE_ON_CH10) {
+                self.0.send(*event).unwrap();
+            }
+            true
+        }
+    }
+    let scratch = Scratch::new("monitor-route");
+    let (mut app, mut drums, hs) = open_vst_diff(&scratch);
+    let (tx, notes) = std::sync::mpsc::channel();
+    let (handle, mut source) = DrumVstLiveHandle::new("test".into(), "GGD P5".into(), "test.vst3".into(), None, true, Box::new(Probe(tx)));
+    app.install_drum_vst_for_test(handle);
+    drums.build_from_instrument(&mut app, &hs, Some("GGD P5"), false, Some(true), false).unwrap();
+    let kick = drums.active_map(&app).unwrap().rows.iter().position(|r| r.midi_note == Some(36)).unwrap();
+    drums.apply_action_and_sync(&mut app, &hs, DrumMapAction::SetInputNote { row_index: kick, note: Some(118) }).unwrap();
+    drums.set_row_dynamics(&mut app, &hs, kick, Some(91), Some([50, 80])).unwrap();
+    drums.audition_row(&app, kick);
+    source.process_timeline_block(&mut [0.; 512], &mut [0.; 512], 44100, false, 0., 1.);
+    assert_eq!(notes.try_recv().unwrap().data2, 91);
+    // Let the audition release so the first MIDI hit is not a same-pitch retrigger.
+    for _ in 0..10 {
+        source.process_timeline_block(&mut [0.; 512], &mut [0.; 512], 44100, false, 0., 1.);
+    }
+    let (send, rx) = std::sync::mpsc::channel();
+    app.keysound.midi_recorder.listener.attach_test_receiver(rx);
+    send.send(TimestampedMidiEvent { received_at: Instant::now(), event: MidiInputEvent::NoteOn { channel: 9, pitch: 118, velocity: 85 } }).unwrap();
+    send.send(TimestampedMidiEvent { received_at: Instant::now(), event: MidiInputEvent::NoteOn { channel: 9, pitch: 118, velocity: 69 } }).unwrap();
+    app.poll();
+    source.process_timeline_block(&mut [0.; 512], &mut [0.; 512], 44100, false, 0., 1.);
+    let note = notes.try_recv().unwrap();
+    assert_eq!((note.data1, note.data2, note.offset), (36, 69, 0));
+    assert!(notes.try_recv().is_err());
+    send.send(TimestampedMidiEvent { received_at: Instant::now(), event: MidiInputEvent::NoteOn { channel: 9, pitch: 118, velocity: 62 } }).unwrap();
+    app.poll();
+    source.process_timeline_block(&mut [0.; 512], &mut [0.; 512], 44100, false, 0., 1.);
+    let retrigger = notes.try_recv().unwrap();
+    assert_eq!((retrigger.data1, retrigger.data2, retrigger.offset), (36, 62, 1));
+    assert!(notes.try_recv().is_err());
+}
+
+#[test]
+fn named_starter_uses_the_preview_kit_and_leaves_the_source_alone() {
+    let scratch = Scratch::new("named-preview-kit");
+    let (mut app, _, hs) = open_vst_diff(&scratch);
+    let bytes = std::fs::read(&hs).unwrap();
+    let mut preview = Application::headless();
+    preview.request_open(hs.clone());
+    super::wait(&mut preview);
+    let (handle, _src) =
+        DrumVstLiveHandle::new("test".into(), "Matt Garstka Signature Drums".into(), "Test.vst3".into(), None, true, Box::new(SilentProcessor));
+    preview.install_drum_vst_for_test(handle);
+    preview.set_drum_vst_state_b64_for_test(Some(wrapped_b64(GARSTKA_LUA)));
+    let mut drums = DrumView::for_editor();
+    drums.build_from_instrument(&mut preview, &hs, None, false, Some(true), false).unwrap();
+    app.review_hs_starter("HS Kit".into(), HsStarterMode::Vst3Kit, Some(&preview));
+    super::wait(&mut app);
+    assert!(app.drum_vst().is_none());
+    let path = app.output_review().expect("kit review").files[0].path.clone();
+    assert!(!path.exists());
+    drop(preview);
+    app.apply_output();
+    super::wait(&mut app);
+    assert!(app.error().is_none(), "{:?}", app.error());
+    let doc = app.document().unwrap();
+    assert_eq!(doc.path, path.canonicalize().unwrap());
+    assert_eq!(doc.starter_mode, Some(HsStarterMode::Vst3Kit));
+    assert!(doc.composer.hitsounds().moments().is_empty());
+    let map = dawsu_hitsounding::drums::read_dawsudrum(app.saved_drum_map().0.expect("restored map")).unwrap();
+    assert_eq!(map.rows.len(), 28);
+    assert!(map.rows.iter().any(|r| r.midi_note == Some(36)));
+    assert_eq!(std::fs::read(&hs).unwrap(), bytes);
+}
+
+#[test]
+fn named_starter_refuses_missing_kit_and_a_conflicting_project() {
+    let scratch = Scratch::new("named-conflict");
+    let (mut app, _, hs) = open_vst_diff(&scratch);
+    app.review_hs_starter("HS Fresh".into(), HsStarterMode::Vst3Kit, None);
+    super::wait(&mut app);
+    assert!(app.output_review().is_none());
+    assert!(app.error().is_some());
+    app.review_hs_starter("HS Fresh".into(), HsStarterMode::Default12, None);
+    super::wait(&mut app);
+    let target = app.output_review().unwrap().files[0].path.clone();
+    let root = scratch.path("data/projects");
+    let mut prior = crate::project::Project::load(&root, None, &target).unwrap();
+    prior.save(Default::default()).unwrap();
+    app.apply_output();
+    super::wait(&mut app);
+    assert!(app.error().is_some(), "existing project must be protected");
+    assert!(!target.exists());
+    assert!(hs.exists());
+}
+
+#[test]
+fn drum_rows_use_their_own_grid() {
+    use crate::{PointerPhase, drum_view::DrumMapAction};
+    use dawsu_editor::tools::{PointerInput, ToolKind};
+    let scratch = Scratch::new("local-drum-grid");
+    let (mut app, mut drums, hs) = open_vst_diff(&scratch);
+    let (handle, _source) = DrumVstLiveHandle::new("test".into(), "GGD P5".into(), "test.vst3".into(), None, true, Box::new(SilentProcessor));
+    app.install_drum_vst_for_test(handle);
+    drums.build_from_instrument(&mut app, &hs, Some("GGD P5"), false, Some(true), false).unwrap();
+    app.set_normal_protection(false);
+    app.set_tool(ToolKind::Draw);
+    app.set_snap(true, 2);
+    let global = app.document().unwrap().composer.spacing;
+    for (row_index, divisor) in [4, 8, 6].into_iter().enumerate() {
+        drums.apply_action_and_sync(&mut app, &hs, DrumMapAction::SetSnapDivisor { row_index, divisor: Some(divisor) }).unwrap();
+        let rows = drums.build_view(&app, true).unwrap().drum_rows.unwrap();
+        let row = rows.iter().find(|r| r.drum_row_index == Some(row_index)).unwrap().row.unwrap();
+        let lane = app.document().unwrap().composer.lanes[row].clone();
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            app.pointer(phase, PointerInput::at(1090., row as i32));
+        }
+        let c = &app.document().unwrap().composer;
+        assert_eq!(c.spacing, global);
+        let hit = c.hitsounds().moments().iter().find(|m| m.has_hit(&lane)).unwrap();
+        let wanted = 1000. + 500. / f64::from(divisor);
+        assert!((hit.time().ms() - wanted).abs() < 0.51, "1/{divisor} wanted {wanted}, got {}", hit.time().ms());
+
+        use crate::midi_record::{self, RecordedMidiNote, RecordedTap};
+        let routes = &app.editor_view.drum_inputs.as_ref().unwrap().1;
+        let pitch = rows.iter().find(|r| r.drum_row_index == Some(row_index)).unwrap().midi_note.unwrap();
+        let c = &mut app.doc_session.document.as_mut().unwrap().composer;
+        let note = RecordedMidiNote { time_ms: 2090., pitch, channel: 9, velocity: 72, duration_ms: None };
+        let tap = |time_ms| RecordedTap { time_ms, lane: lane.clone(), volume: 74, strike: None };
+        assert_eq!(midi_record::record_notes_routed(&[note], c, routes, Some(2), Some(row), &[]).unwrap(), 1);
+        assert_eq!(midi_record::record_taps(&[tap(3090.)], c, Some(routes)).unwrap(), 1);
+        assert_eq!(midi_record::record_retrospective_routed(&[], &[tap(4090.)], c, routes, Some(2), None, &[]).unwrap(), 1);
+        c.snap_enabled = false;
+        assert_eq!(midi_record::record_taps(&[tap(5090.)], c, Some(routes)).unwrap(), 1);
+        c.snap_enabled = true;
+        for t in [wanted + 1000., wanted + 2000., wanted + 3000., 5090.] {
+            assert!(c.hitsounds().moments().iter().any(|m| m.has_hit(&lane) && (m.time().ms() - t).abs() < 0.51), "missing {lane:?} at {t}");
+        }
+    }
+}
+
+#[test]
+fn same_drum_output_for_draw_typing_and_midi_preserves_strength_and_release() {
+    use crate::{
+        PointerPhase,
+        drum_view::DrumMapAction,
+        drum_vst::{NOTE_OFF_CH10, NOTE_ON_CH10},
+    };
+    use dawsu_audio::LiveAudioSource;
+    use dawsu_audio_instruments::{MidiInputEvent, ShmEvent, midi_in::TimestampedMidiEvent};
+    use dawsu_editor::tools::{PointerInput, ToolKind};
+    struct Probe(std::sync::mpsc::Sender<ShmEvent>);
+    impl DrumBlockProcessor for Probe {
+        fn process_block(&mut self, _: f64, events: &[ShmEvent], _: &mut [f32], _: &mut [f32]) -> bool {
+            for event in events.iter().filter(|e| matches!(e.status, NOTE_ON_CH10 | NOTE_OFF_CH10)) {
+                self.0.send(*event).unwrap();
+            }
+            true
+        }
+    }
+    let scratch = Scratch::new("compare-drum-inputs");
+    let (mut app, mut drums, hs) = open_vst_diff(&scratch);
+    let (tx, notes) = std::sync::mpsc::channel();
+    let (handle, mut source) = DrumVstLiveHandle::new("test".into(), "GGD P5".into(), "test.vst3".into(), None, true, Box::new(Probe(tx)));
+    app.install_drum_vst_for_test(handle);
+    drums.build_from_instrument(&mut app, &hs, Some("GGD P5"), false, Some(true), false).unwrap();
+    let kick = drums.active_map(&app).unwrap().rows.iter().position(|r| r.midi_note == Some(36)).unwrap();
+    drums.apply_action_and_sync(&mut app, &hs, DrumMapAction::SetInputNote { row_index: kick, note: Some(118) }).unwrap();
+    drums.set_row_dynamics(&mut app, &hs, kick, Some(91), None).unwrap();
+    let row = drums.build_view(&app, true).unwrap().drum_rows.unwrap().into_iter().find(|r| r.drum_row_index == Some(kick)).unwrap().row.unwrap();
+    let mut check = |path: &str, velocity: u8| {
+        let mut got = Vec::new();
+        for block in 0..20 {
+            source.process_timeline_block(&mut [0.; 512], &mut [0.; 512], 48000, false, 0., 1.);
+            got.extend(notes.try_iter().map(|e| (block * 512 + e.offset as usize, e.status, e.data1, e.data2)));
+        }
+        assert_eq!(got, [(0, NOTE_ON_CH10, 36, velocity), (4800, NOTE_OFF_CH10, 36, 0)], "{path}");
+    };
+    app.set_normal_protection(false);
+    app.set_insert_volume_match(false);
+    app.set_insert_volume(37);
+    app.set_tool(ToolKind::Draw);
+    app.update_preferences(|p| p.audition = true);
+    app.pointer(PointerPhase::Down, PointerInput::at(1500., row as i32));
+    app.poll();
+    check("draw press", 91);
+    app.pointer(PointerPhase::Up, PointerInput::at(1500., row as i32));
+    app.poll();
+    drums.audition_row(&app, kick);
+    check("drum row audition", 91);
+    // Both the Alt+K keyboard handler and its clickable pad dispatch tap_lane.
+    assert!(app.tap_lane(row));
+    check("musical typing", 91);
+    let (send, rx) = std::sync::mpsc::channel();
+    app.keysound.midi_recorder.listener.attach_test_receiver(rx);
+    send.send(TimestampedMidiEvent { received_at: Instant::now(), event: MidiInputEvent::NoteOn { channel: 9, pitch: 118, velocity: 69 } }).unwrap();
+    app.poll();
+    check("MIDI", 69);
+    let c = &app.document().unwrap().composer;
+    let lane = &c.lanes[row];
+    let hit = c.hitsounds().moments().iter().find(|m| m.has_hit(lane)).unwrap();
+    assert_eq!(hit.hit_volume(lane), 37);
+    assert_eq!(hit.strike(lane).unwrap().velocity, 91);
 }

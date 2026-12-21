@@ -1,6 +1,6 @@
 //! In-editor continuous volume line mode (`Per-note` | `Line` toggle in the bottom Volume lane).
 //!
-//! Derives a faithful piecewise `VolumeEnvelope` (`Step` plateaus and `Linear` ramps) from the
+//! Derives a stepped `VolumeEnvelope` from the
 //! open difficulty's current moment volumes, and applies edited envelopes back across moments in
 //! one Undo step using uniform moment volumes (`Hitsounds::set_volume`) so sibling sounds at each
 //! timestamp share one volume and never trigger `VolumesDiffer` WAV mixes.
@@ -11,8 +11,6 @@ use dawsu_hitsounding::{Hitsounds, MomentId};
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::hash::{Hash, Hasher};
-
-const MAX_DERIVED_POINTS: usize = 64;
 
 /// Tracks exact `VolumeEnvelope` control points across `EditHistory` Undo/Redo steps for the open
 /// difficulty without losing user-placed nodes (including nodes between hits) or resurrecting
@@ -86,7 +84,7 @@ fn volume_fingerprint(hits: &Hitsounds) -> u64 {
     h.finish()
 }
 
-/// Derives a simplified continuous `VolumeEnvelope` from all non-empty moments of `hits`.
+/// Derives a stepped `VolumeEnvelope` from all non-empty moments of `hits`.
 pub fn derive_volume_line(hits: &Hitsounds) -> VolumeEnvelope {
     let mut samples: Vec<(i64, u32)> = hits
         .moments()
@@ -108,93 +106,16 @@ pub fn derive_volume_line(hits: &Hitsounds) -> VolumeEnvelope {
             deduped.push((t, v));
         }
     }
-    if deduped.len() == 1 {
-        return VolumeEnvelope::new(vec![VolumePoint { time_ms: deduped[0].0, volume: deduped[0].1, curve: CurveKind::Step }]);
-    }
-
-    // Keep plateau corners (start and end of constant-volume runs) plus any varying points, then
-    // simplify linearly within increasing tolerances until point count <= MAX_DERIVED_POINTS.
-    let mut simplified = simplify_samples(&deduped, 1.5);
-    let mut tol = 3.0;
-    while simplified.len() > MAX_DERIVED_POINTS && tol <= 25.0 {
-        simplified = simplify_samples(&deduped, tol);
-        tol *= 1.6;
-    }
-    if simplified.len() > MAX_DERIVED_POINTS {
-        let step = (simplified.len() / (MAX_DERIVED_POINTS - 1)).max(2);
-        let mut capped: Vec<(i64, u32)> = simplified.iter().step_by(step).copied().collect();
-        if let Some(&last) = simplified.last()
-            && capped.last().copied() != Some(last)
-        {
-            capped.push(last);
+    // Keep both ends of a plateau so a mapper can start a ramp at its last hit.
+    // Dropping even a collinear volume change would extend the previous hold over it.
+    let mut points = Vec::new();
+    for (i, &(time_ms, volume)) in deduped.iter().enumerate() {
+        if i > 0 && i + 1 < deduped.len() && deduped[i - 1].1 == volume && deduped[i + 1].1 == volume {
+            continue;
         }
-        simplified = capped;
+        points.push(VolumePoint { time_ms, volume, curve: CurveKind::Step });
     }
-
-    let points: Vec<VolumePoint> = simplified
-        .iter()
-        .enumerate()
-        .map(|(i, &(time_ms, volume))| {
-            let curve = match simplified.get(i + 1) {
-                Some(&(_, next_vol)) if next_vol == volume => CurveKind::Step,
-                Some(_) => CurveKind::Linear,
-                None => CurveKind::Step,
-            };
-            VolumePoint { time_ms, volume, curve }
-        })
-        .collect();
     VolumeEnvelope::new(points)
-}
-
-fn simplify_samples(samples: &[(i64, u32)], tol: f64) -> Vec<(i64, u32)> {
-    // Preserve plateau corners before running Ramer-Douglas-Peucker so flat holds stay flat.
-    let mut corners = vec![false; samples.len()];
-    corners[0] = true;
-    corners[samples.len() - 1] = true;
-    for i in 1..(samples.len() - 1) {
-        let prev = samples[i - 1].1;
-        let cur = samples[i].1;
-        let next = samples[i + 1].1;
-        if (prev == cur && cur != next) || (prev != cur && cur == next) {
-            corners[i] = true;
-        }
-    }
-    let mut keep = corners;
-    let mut start = 0usize;
-    for i in 1..samples.len() {
-        if keep[i] {
-            if i > start + 1 {
-                rdp_mark(&samples[start..=i], tol, &mut keep[start..=i]);
-            }
-            start = i;
-        }
-    }
-    samples.iter().enumerate().filter_map(|(i, pt)| keep[i].then_some(*pt)).collect()
-}
-
-fn rdp_mark(slice: &[(i64, u32)], tol: f64, keep: &mut [bool]) {
-    if slice.len() <= 2 {
-        return;
-    }
-    let (t0, v0) = (slice[0].0 as f64, f64::from(slice[0].1));
-    let (t1, v1) = (slice[slice.len() - 1].0 as f64, f64::from(slice[slice.len() - 1].1));
-    let span = (t1 - t0).max(1.0);
-    let mut max_err = 0.0f64;
-    let mut max_idx = 0usize;
-    for (i, &(t, v)) in slice.iter().enumerate().skip(1).take(slice.len() - 2) {
-        let k = ((t as f64) - t0) / span;
-        let interp = v0 + (v1 - v0) * k;
-        let err = (f64::from(v) - interp).abs();
-        if err > max_err {
-            max_err = err;
-            max_idx = i;
-        }
-    }
-    if max_err > tol && max_idx > 0 && max_idx < slice.len() - 1 {
-        keep[max_idx] = true;
-        rdp_mark(&slice[..=max_idx], tol, &mut keep[..=max_idx]);
-        rdp_mark(&slice[max_idx..], tol, &mut keep[max_idx..]);
-    }
 }
 
 impl Application {
@@ -374,7 +295,39 @@ mod tests {
     }
 
     #[test]
-    fn derive_volume_line_preserves_plateaus_and_ramps() {
+    fn new_volume_points_hold_until_explicitly_toggled() {
+        let mut env = VolumeEnvelope::default();
+        for (time_ms, volume) in [(0, 80), (1000, 20)] {
+            env.upsert(VolumePoint { time_ms, volume, curve: CurveKind::default() });
+        }
+        assert_eq!(env.at(500.0), 80.0);
+        assert_eq!(env.toggle_curve_at(0), Some(CurveKind::Linear));
+        assert_eq!(env.at(500.0), 50.0);
+        let legacy: VolumePoint = serde_json::from_str(r#"{"timeMs":0,"volume":80}"#).unwrap();
+        assert_eq!(legacy.curve, CurveKind::Linear);
+    }
+
+    #[test]
+    fn derived_steps_keep_changes_beyond_the_old_64_point_limit() {
+        use std::fmt::Write;
+        let scratch = Scratch::new("volume-line-many-steps");
+        let mut timing = String::from("0,500,4,1,0,100,1,0\r\n");
+        let mut objects = String::new();
+        for i in 1..=80 {
+            let time = i * 100;
+            let volume = 100 - i;
+            writeln!(timing, "{time},-100,4,1,0,{volume},0,0").unwrap();
+            writeln!(objects, "256,192,{time},1,0,0:0:0:0:").unwrap();
+        }
+        let (app, _) = open_map(&scratch, &timing, &objects);
+        let env = app.editor_volume_line();
+        for i in 1..=80 {
+            assert_eq!(env.at(f64::from(i * 100 + 50)), f64::from(100 - i));
+        }
+    }
+
+    #[test]
+    fn derive_volume_line_holds_until_each_volume_change() {
         let scratch = Scratch::new("volume-line-derive");
         let (app, _) = open_map(
             &scratch,
@@ -383,6 +336,9 @@ mod tests {
         );
         let env = app.editor_volume_line();
         assert!((env.at(1000.0) - 80.0).abs() <= 1.0, "{env:?}");
+        assert!(env.points.iter().all(|p| p.curve == CurveKind::Step), "{env:?}");
+        assert_eq!(env.at(2999.0), 80.0);
+        assert_eq!(env.at(3999.0), 50.0);
         assert!((env.at(1500.0) - 80.0).abs() <= 1.0, "{env:?}");
         assert!((env.at(2000.0) - 80.0).abs() <= 1.0, "{env:?}");
         assert!((env.at(3000.0) - 50.0).abs() <= 1.0, "{env:?}");

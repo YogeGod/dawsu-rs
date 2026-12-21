@@ -45,6 +45,10 @@ struct RowJson {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     midi_channel: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    strength: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    input_velocity: Option<[u8; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     snap_divisor: Option<i64>,
     #[serde(default, skip_serializing_if = "is_false")]
     muted: bool,
@@ -125,6 +129,8 @@ pub fn read_dawsudrum(text: &str) -> Result<DrumMap, DrumFileRefusal> {
                 choke_group: r.choke_group,
                 input_note,
                 midi_channel,
+                strength: r.strength,
+                input_velocity: r.input_velocity,
                 snap_divisor,
                 muted: r.muted,
             })
@@ -166,6 +172,8 @@ pub fn write_dawsudrum(map: &DrumMap) -> Result<String, DrumFileRefusal> {
                         choke_group: r.choke_group,
                         input_note: r.input_note.map(i64::from),
                         midi_channel: r.midi_channel.map(i64::from),
+                        strength: r.strength,
+                        input_velocity: r.input_velocity,
                         snap_divisor: r.snap_divisor.map(i64::from),
                         muted: r.muted,
                         kind: (r.kind != DrumKind::from_name(&r.name)).then(|| r.kind.as_str().to_owned()),
@@ -266,6 +274,8 @@ pub fn read_drm(text: &str, fallback_name: &str, new_id: &mut dyn FnMut() -> Str
             choke_group: None,
             input_note,
             midi_channel,
+            strength: None,
+            input_velocity: None,
             snap_divisor: None,
             muted: false,
         });

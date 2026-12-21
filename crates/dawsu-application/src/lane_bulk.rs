@@ -297,7 +297,7 @@ impl Application {
                     if !matched_lanes.is_empty() {
                         disk_undo.push(DeletedSample {
                             target: canonical.clone(),
-                            backup: crate::pending::PendingFile { name: norm.clone(), sha256, path: backup, overwrite: false },
+                            backup: crate::pending::PendingFile { name: norm.clone(), sha256, path: backup, overwrite: false, recovered_before: None },
                             was_ledgered: false,
                             direct: None,
                             data: self.shell.data_root.clone(),

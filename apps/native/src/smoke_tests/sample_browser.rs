@@ -232,15 +232,17 @@ fn the_docked_tab_pops_out_keeps_the_docked_list_and_brings_it_back() {
     }
     harness.get_by_label("Slot filter").click();
     harness.run_steps(2);
-    let cells: Vec<egui::Rect> =
-        ["normal-hitnormal", "normal-hitclap", "soft-hitnormal", "drum-hitwhistle"].iter().map(|n| harness.get_by_label(n).rect()).collect();
+    let cells: Vec<egui::Rect> = ["normal-hitnormal", "normal-hitclap", "soft-hitnormal", "drum-hitwhistle"]
+        .iter()
+        .map(|n| harness.get_by_role_and_label(egui::accesskit::Role::Button, n).rect())
+        .collect();
     assert!(
         cells.iter().all(|r| (r.width() - cells[0].width()).abs() < 0.5 && (r.height() - cells[0].height()).abs() < 0.5),
         "every slot button is the same size: {cells:?}"
     );
     assert!((cells[0].left() - cells[2].left()).abs() < 0.5, "the grid's columns line up");
     // The active-filter chip names the slot as the grid does.
-    harness.get_by_label("soft-hitclap").click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "soft-hitclap").click();
     harness.run_steps(2);
     harness.get_by_label("soft-hitclap ×").click();
     harness.run_steps(2);

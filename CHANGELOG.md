@@ -6,6 +6,23 @@
 
 Nothing yet.
 
+## 2.4.0-beta.1 (2026-12-21)
+
+### Drums and editing
+
+- Start a Hitsounds difficulty with a kit, preview changes to drum rows and play named pads with Alt+K.
+- Keep MIDI strength separate from hit volume. Preview conversion samples and check pack filenames before exporting WAVs.
+- Pan without moving the playhead, preview a guide difficulty and adjust selected mixer faders together with Q-Link.
+
+### Save and reopen
+
+- Fixed hits returning on the wrong lanes, duplicate drum rows after saving and removed sound-set links returning in recovery copies.
+- When separate hits round to one osu! circle, dawsu! keeps their exact times in the editor project. Keep the project and its backups with your work. Use a copy if you go back to an older version.
+
+### Known limitation
+
+- Long cymbal tails can reach the export length limit. Check the truncation warning before exporting.
+
 ## 2.3.0-beta.1 (2026-12-17)
 
 ### Added

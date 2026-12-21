@@ -60,7 +60,7 @@ pub(crate) fn publish<'a>(
             return Err(format!("Sample index {index} is now used in this mapset. Review again before applying."));
         }
     }
-    let mut direct = staged.iter().filter(|mix| !mix.reuse && !mix.overwrite && mix.index.is_none()).peekable();
+    let mut direct = staged.iter().filter(|mix| !mix.reuse && mix.overwrite_digest.is_none() && mix.index.is_none()).peekable();
     if let Some(first) = direct.peek() {
         let root = first.path.parent().ok_or("Missing mapset folder")?;
         let reserved = reserved_mix_names(root, &[], &Pending::default())?;
@@ -70,12 +70,19 @@ pub(crate) fn publish<'a>(
     }
     let ledger = match ledger {
         Some(ledger) => {
-            let entries: Vec<crate::pending::PendingSample> = staged
+            let overwrites: HashMap<_, _> = staged.iter().filter_map(|mix| Some((mix.path.file_name()?.to_str()?, mix.overwrite_digest.as_ref()?))).collect();
+            let mut entries: Vec<crate::pending::PendingSample> = staged
                 .iter()
                 .filter(|mix| !mix.reuse)
                 .filter_map(|mix| Some(crate::pending::PendingSample { name: mix.path.file_name()?.to_str()?.to_owned(), sha256: mix.digest() }))
                 .collect();
-            let replaced = ledger.add(&entries)?;
+            // The ledger grants permission to sweep a file. Replacing an
+            // existing sample must never transfer that permission to us.
+            let replaced = ledger.add_filtered(&mut entries, |file, prior| {
+                overwrites
+                    .get(file.name.as_str())
+                    .is_none_or(|digest| prior.iter().any(|old| old.name.eq_ignore_ascii_case(&file.name) && &old.sha256 == *digest))
+            })?;
             Some((ledger.clone(), entries.into_iter().map(|entry| entry.name).collect(), replaced))
         }
         None => None,
@@ -89,22 +96,26 @@ pub(crate) fn publish<'a>(
             if !fs::read(&mix.path).is_ok_and(|bytes| bytes == mix.wav) {
                 return Err(publication.failed(format!("{} changed since sample review", mix.path.display())));
             }
-        } else if mix.overwrite && mix.path.exists() {
-            let previous = match fs::read(&mix.path) {
-                Ok(bytes) => bytes,
-                Err(error) => return Err(publication.failed(error.to_string())),
+        } else if let Some(expected) = &mix.overwrite_digest {
+            let backup = || -> Result<Vec<u8>, String> {
+                let root = publication.ledger.as_ref().and_then(|(ledger, _, _)| ledger.data_root()).ok_or("Missing sample backup folder")?;
+                let name = mix.path.file_name().and_then(|n| n.to_str()).ok_or("Invalid sample name")?;
+                let _lock = crate::pending::removed_samples_lock(root)?;
+                let previous = fs::read(&mix.path).map_err(|error| error.to_string())?;
+                if dawsu_foundation::digest::sha256_hex(&previous) != *expected {
+                    return Err(format!("{name} changed since sample review"));
+                }
+                crate::pending::keep_removed(root, name, expected, &previous)?;
+                if cancel() || !fs::read(&mix.path).is_ok_and(|bytes| bytes == previous) {
+                    return Err(format!("Replacement cancelled or {name} changed during backup"));
+                }
+                safe_write::write_new(&mix.path, &mix.wav).map_err(|error| error.to_string())?;
+                Ok(previous)
             };
-            if let Some((ledger, _, _)) = publication.ledger.as_ref()
-                && let Some(data_root) = ledger.data_root()
-                && let Some(file_name) = mix.path.file_name().and_then(|n| n.to_str())
-                && let Ok(_lock) = crate::pending::removed_samples_lock(data_root)
-            {
-                let prev_sha = dawsu_foundation::digest::sha256_hex(&previous);
-                let _ = crate::pending::keep_removed(data_root, file_name, &prev_sha, &previous);
-            }
-            if let Err(error) = safe_write::write_new(&mix.path, &mix.wav) {
-                return Err(publication.failed(error.to_string()));
-            }
+            let previous = match backup() {
+                Ok(previous) => previous,
+                Err(error) => return Err(publication.failed(error)),
+            };
             publication.created.push((index, Some(previous)));
         } else {
             if let Err(error) = safe_write::create(&mix.path, &mix.wav) {
@@ -177,6 +188,12 @@ impl Drop for PublishedMixes<'_> {
 pub(crate) fn reserved_mix_names(root: &Path, staged: &[StagedMix], pending: &Pending) -> Result<BTreeSet<String>, String> {
     let files = listing(root, pending)?;
     let (_, mut names) = crate::layers::reservations(root, &files)?;
+    reserve_folder_names(root, pending, &mut names)?;
+    names.extend(staged.iter().filter_map(|mix| mix.path.file_name().map(|name| name.to_string_lossy().to_ascii_lowercase())));
+    Ok(names)
+}
+
+pub(crate) fn reserve_folder_names(root: &Path, pending: &Pending, names: &mut BTreeSet<String>) -> Result<(), String> {
     names.extend(pending.taken_names());
 
     // Directory entries also claim names, including case-only variants on case-sensitive systems.
@@ -184,6 +201,5 @@ pub(crate) fn reserved_mix_names(root: &Path, staged: &[StagedMix], pending: &Pe
         let entry = entry.map_err(|error| error.to_string())?;
         names.insert(entry.file_name().to_string_lossy().to_ascii_lowercase());
     }
-    names.extend(staged.iter().filter_map(|mix| mix.path.file_name().map(|name| name.to_string_lossy().to_ascii_lowercase())));
-    Ok(names)
+    Ok(())
 }

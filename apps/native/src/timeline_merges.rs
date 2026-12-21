@@ -411,7 +411,9 @@ SliderTickRate:1
             pressed: false,
             modifiers: egui::Modifiers::NONE,
         });
-        harness.run_steps(2);
+        // Let the Coverage disclosure finish opening before clicking its
+        // second row. AccessKit exposes the label while it is still clipped.
+        harness.run_steps(15);
         harness.get_by_label("Sets merged (2)").click();
         harness.run_steps(2);
         assert_eq!(harness.state().inspector.coverage_filter, crate::coverage::Filter::SetsMerged);

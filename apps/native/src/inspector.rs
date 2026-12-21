@@ -74,11 +74,9 @@ struct BookmarkModal {
     error: Option<String>,
 }
 
-struct NewDifficultyModal {
-    path: PathBuf,
-    name: String,
-    focus_needed: bool,
-}
+#[path = "new_difficulty.rs"]
+mod new_difficulty;
+use new_difficulty::NewDifficultyModal;
 
 struct MergeSettingsModal {
     map: PathBuf,
@@ -121,15 +119,6 @@ impl Inspector {
     /// True while one of the Inspector's own modals (Bookmark, New difficulty, Merge settings) is open.
     pub fn modal(&self) -> bool {
         self.bookmark_modal.is_some() || self.new_diff_modal.is_some() || self.merge_modal.is_some()
-    }
-
-    /// Opens the "New difficulty" modal (Tauri `openNewDifficulty`), matching `Map > New hitsound difficulty…`.
-    pub fn open_new_difficulty(&mut self, app: &Application) {
-        if app.is_busy() {
-            return;
-        }
-        let Some(path) = app.document().map(|d| d.path.clone()) else { return };
-        self.new_diff_modal = Some(NewDifficultyModal { path, name: String::new(), focus_needed: true });
     }
 
     /// Opens the "Merge settings" modal (Tauri `openMergeSettings`), seeded from the open difficulty's settings.
@@ -221,54 +210,6 @@ impl Inspector {
             }
         } else if open && !cancel {
             self.bookmark_modal = Some(modal);
-        }
-    }
-
-    fn show_new_difficulty_modal(&mut self, ctx: &egui::Context, app: &mut Application) {
-        if let Some(modal) = self.new_diff_modal.as_ref()
-            && app.document().map(|d| &d.path) != Some(&modal.path)
-        {
-            self.new_diff_modal = None;
-        }
-        let Some(mut modal) = self.new_diff_modal.take() else { return };
-        let busy = app.is_busy();
-        let can_submit = !busy && !modal.name.trim().is_empty();
-        let mut open = true;
-        let (mut submit, mut cancel) = (false, false);
-        let spec = crate::chrome::ModalSpec::new("inspector-new-diff", "New difficulty", 380.0);
-        crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
-            m.body(|ui| {
-                ui.horizontal(|ui| {
-                    ui.label("Name");
-                    let resp = ui.add(egui::TextEdit::singleline(&mut modal.name).desired_width(ui.available_width()).hint_text("Difficulty name"));
-                    if modal.focus_needed {
-                        resp.request_focus();
-                        modal.focus_needed = false;
-                    }
-                    if can_submit && resp.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
-                        submit = true;
-                    }
-                });
-            });
-            m.footer(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let tip = if busy { "Wait for the current task to finish" } else { "Enter a difficulty name" };
-                    if crate::chrome::primary_button(ui, "Review output", can_submit).on_disabled_hover_text(tip).clicked() {
-                        submit = true;
-                    }
-                    if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
-                        cancel = true;
-                    }
-                });
-            });
-        });
-        if submit {
-            let trimmed = modal.name.trim().to_string();
-            if !trimmed.is_empty() && app.document().is_some_and(|d| d.path == modal.path) {
-                app.new_diff(trimmed);
-            }
-        } else if open && !cancel {
-            self.new_diff_modal = Some(modal);
         }
     }
 
@@ -642,12 +583,24 @@ fn section(
                     });
                     let busy = app.is_busy() || app.is_stroke_open();
                     let lane = app.document().and_then(|d| d.composer.lanes.get(active).cloned());
+                    let missing = lane.as_ref().is_some_and(|id| {
+                        let custom = match id {
+                            dawsu_foundation::SampleIdentity::File(_) => true,
+                            dawsu_foundation::SampleIdentity::Standard { index, .. } => index.get() > 1,
+                        };
+                        custom
+                            && app
+                                .document()
+                                .and_then(|doc| doc.composer.hitsounds().lane(id))
+                                .is_some_and(|l| matches!(l.source, dawsu_hitsounding::LaneSource::Skin))
+                    });
+                    let relink = missing && button(ui, !busy && row.can_replace, "Relink missing sample…").clicked();
                     if button(ui, !busy && lane.is_some(), "Edit sample…").clicked()
                         && let Err(err) = app.open_sample_editor_for_lane(active)
                     {
                         app.set_error(Some(err));
                     }
-                    if button(ui, !busy && row.can_replace && lane.is_some(), "Replace sample…").clicked()
+                    if (button(ui, !busy && row.can_replace && lane.is_some(), "Replace sample…").clicked() || relink)
                         && let (Some(lane), Some(map)) = (lane, path.clone())
                     {
                         let files = crate::inspector_track_header::pick_sample_files();

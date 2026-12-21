@@ -87,6 +87,8 @@ pub(crate) struct PreparedSave {
     pub(crate) cleaned_greenlines: usize,
     pub(crate) added_greenlines: usize,
     pub(crate) mix_files: mixes::MixFiles,
+    pub(crate) source_audio: std::collections::BTreeMap<PathBuf, String>,
+    pub(crate) hidden_outputs: Vec<String>,
     pub(crate) recovery_revision: Option<gain_recovery::Revision>,
     pub(crate) ownership: Option<project::HsCircleOwnership>,
     pub(crate) inputs: Vec<(PathBuf, String)>,
@@ -139,14 +141,23 @@ impl PreparedSave {
         Ok(())
     }
 
-    pub(crate) fn apply(mut self, mut project: Option<&mut project::Project>, cancel: &dyn Fn() -> bool) -> Result<SaveReport, String> {
+    pub(crate) fn apply(self, project: Option<&mut project::Project>, cancel: &dyn Fn() -> bool) -> Result<SaveReport, String> {
+        self.apply_with_checkpoint(project, cancel, &|_, _| {})
+    }
+
+    pub(crate) fn apply_with_checkpoint(
+        mut self,
+        mut project: Option<&mut project::Project>,
+        cancel: &dyn Fn() -> bool,
+        checkpoint: &dyn Fn(Option<&project::Project>, bool),
+    ) -> Result<SaveReport, String> {
         self.check_current(project.as_deref(), cancel)?;
         let needs_recovery_write = self.recovery_revision.is_some();
-        // Gain recovery and the left-out parts are staged in one project write before the `.osu`
-        // write and promoted in one write after it. With the map bytes unchanged there is nothing
-        // to wait for, so the left-out record is written as current straight away.
-        let promote_unwritten = self.unwritten.is_some() && self.map_changed;
-        let promote_links = self.sound_sets.is_some() && self.map_changed;
+        // The same map can encode two different authored states. Keep the
+        // related records together until recovery promotion commits the edit.
+        let promote_records = self.map_changed || needs_recovery_write;
+        let promote_unwritten = self.unwritten.is_some() && promote_records;
+        let promote_links = self.sound_sets.is_some() && promote_records;
         // The pending files this Save leaves out are listed before the `.osu` is written, so a
         // crash in between can't lose them. The list after the write is exact again.
         let list_pending = !self.pending_kept.is_empty() && project.is_some();
@@ -163,11 +174,19 @@ impl PreparedSave {
                 }
             }
             if let Some(revision) = self.recovery_revision {
+                if revision.split() || settings.gain_recovery.as_ref().is_some_and(|r| r.has_collisions()) {
+                    project.keep_source_pair(&self.expected, &Default::default(), None)?;
+                }
+                // On interruption the new map may already select the staged
+                // revision before the UI writes the remaining session settings.
+                if !self.hidden_outputs.is_empty() {
+                    settings.hidden_lanes.get_or_insert_with(Default::default).extend(self.hidden_outputs);
+                }
                 settings.gain_recovery.get_or_insert_with(Default::default).stage(&self.expected, revision);
             }
             if let Some(record) = self.unwritten {
                 let unwritten = settings.unwritten.get_or_insert_with(Default::default);
-                if self.map_changed {
+                if promote_unwritten {
                     unwritten.stage(&self.expected, record);
                 } else {
                     unwritten.set_current(record);
@@ -175,13 +194,18 @@ impl PreparedSave {
             }
             if let Some(record) = self.sound_sets {
                 let links = settings.sound_sets.get_or_insert_with(Default::default);
-                if self.map_changed {
+                if promote_links {
                     links.stage(&self.expected, record);
                 } else {
                     links.set_current(record);
                 }
             }
+            #[cfg(test)]
+            crate::tests::interrupt_save("before-stage");
             project.save(settings)?;
+            checkpoint(Some(project), false);
+            #[cfg(test)]
+            crate::tests::interrupt_save("after-stage");
         }
 
         // One all-or-nothing write: the mixes, then the pending files the difficulty plays.
@@ -189,7 +213,12 @@ impl PreparedSave {
         let published_pending: Vec<String> = self.pending_writes.iter().filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
         let mut writes = std::mem::take(&mut self.mix_files.staged);
         writes.append(&mut self.pending_writes);
+        #[cfg(test)]
+        crate::tests::interrupt_save("before-samples");
         let publication = mixes::publish(&writes, self.ledger.as_ref(), cancel)?;
+        checkpoint(project.as_deref(), true);
+        #[cfg(test)]
+        crate::tests::interrupt_save("after-samples");
         if staged && let Err(error) = project.as_ref().expect("a staged record has a project").check_current() {
             return Err(publication.failed(error));
         }
@@ -200,26 +229,60 @@ impl PreparedSave {
         if let Err(mismatch) = dawsu_hitsounding::verify_compiled_osu(&out_bytes, &self.verify_expected, &self.verify_folder_files) {
             return Err(publication.failed(mismatch.to_string()));
         }
+        // A byte-identical map cannot distinguish old and new project-only edits.
+        // Archive the same promoted records we commit after publishing the map.
+        let promoted = if needs_recovery_write || promote_unwritten || promote_links {
+            let project = project.as_ref().expect("a staged record has a project");
+            let mut settings = project.settings.clone();
+            if needs_recovery_write {
+                // An unchanged resave after a restart must still recognize
+                // the circles that carry these editable source voices.
+                settings.hs_circle_ownership = self.ownership.clone();
+                let recovery = settings.gain_recovery.as_mut().expect("recovery was staged");
+                recovery.promote(&out_bytes);
+                if recovery.split_for(&out_bytes) {
+                    settings.hs_mode = Some(true);
+                    settings.unanchored = Some(crate::app_save_io::loose_rows(&self.loose));
+                }
+            }
+            if promote_unwritten {
+                settings.unwritten.as_mut().expect("the left-out parts were staged").promote(&out_bytes);
+            }
+            if promote_links {
+                settings.sound_sets.as_mut().expect("the sound set links were staged").promote(&out_bytes);
+            }
+            if needs_recovery_write
+                && settings.gain_recovery.as_ref().is_some_and(|r| r.split_for(&out_bytes))
+                && let Err(error) = project.keep_source_pair(&out_bytes, &self.source_audio, Some(&settings))
+            {
+                return Err(publication.failed(error));
+            }
+            Some(settings)
+        } else {
+            None
+        };
         match self.out.save_over_expected(&self.path, &self.expected, &BackupPolicy::new(self.backups, 20)) {
             Ok(outcome @ (SaveOutcome::Saved { .. } | SaveOutcome::NothingToSave)) => {
-                publication.keep();
-                let bytes = self.out.to_bytes();
-                let gain_recovery_warning = if needs_recovery_write || promote_unwritten || promote_links {
+                let gain_recovery_warning = if let Some(settings) = promoted {
                     let project = project.expect("a staged record has a project");
-                    let mut settings = project.settings.clone();
-                    if needs_recovery_write {
-                        settings.gain_recovery.as_mut().expect("recovery was staged").promote(&bytes);
+                    #[cfg(test)]
+                    crate::tests::interrupt_save("before-commit");
+                    match project.save(settings) {
+                        // No changed map on disk to commit this revision. Roll back
+                        // sample writes and keep the unsaved recovery copy for retry.
+                        Err(error) if !self.map_changed => return Err(publication.failed(format!("Could not save edited hits. Retry Save. {error}"))),
+                        Ok(()) => {
+                            checkpoint(Some(project), true);
+                            None
+                        }
+                        Err(error) => Some(error),
                     }
-                    if promote_unwritten {
-                        settings.unwritten.as_mut().expect("the left-out parts were staged").promote(&bytes);
-                    }
-                    if promote_links {
-                        settings.sound_sets.as_mut().expect("the sound set links were staged").promote(&bytes);
-                    }
-                    project.save(settings).err()
                 } else {
                     None
                 };
+                #[cfg(test)]
+                crate::tests::interrupt_save("after-commit");
+                publication.keep();
                 let unfinished_record = unfinished_record(needs_recovery_write, promote_unwritten, promote_links);
                 Ok(SaveReport {
                     wrote_beatmap: matches!(outcome, SaveOutcome::Saved { .. }),

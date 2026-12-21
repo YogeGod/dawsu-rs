@@ -101,7 +101,14 @@ impl Composer {
                 };
                 items.push((index.destination(h, (t + applied_delta).max(0.0), *v), lane, *v, color.clone()));
             }
-            let placed = default_mode::put_back(h, &items, default_mode);
+            let strikes = values.iter().zip(&items).map(|((key, ..), (_, lane, ..))| {
+                let mut strike = base_hits.moments()[key.moment].strike(&key.lane)?.clone();
+                if lane != &key.lane {
+                    strike.row_id = None;
+                }
+                Some(strike)
+            });
+            let placed = default_mode::put_back_recorded(h, &items, default_mode, strikes);
             new.extend(items.iter().zip(placed).filter_map(|((moment, ..), lane)| Some(HitKey { moment: moment.0, lane: lane? })));
             Ok::<_, Infallible>(())
         });

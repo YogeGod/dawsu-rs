@@ -24,6 +24,8 @@ pub(crate) struct PendingFile {
     /// True when this pending file intentionally replaces an existing mapset slot file in place
     /// (e.g. assigning a new sample to a drum lane's osu! slot) instead of creating a new index.
     pub overwrite: bool,
+    /// Outer None means no recovery guard. Inner None means the slot was absent.
+    pub recovered_before: Option<Option<String>>,
 }
 
 #[derive(Clone, Debug)]
@@ -149,7 +151,7 @@ impl Pending {
             let _ = std::fs::remove_file(&claim);
             return Err(format!("Could not keep {name}: {error}"));
         }
-        let file = PendingFile { name: name.to_string(), sha256, path, overwrite: false };
+        let file = PendingFile { name: name.to_string(), sha256, path, overwrite: false, recovered_before: None };
         Arc::make_mut(&mut self.files).insert(name.to_ascii_lowercase(), file.clone());
         self.revision = next_revision();
         Ok(file)
@@ -171,20 +173,8 @@ impl Pending {
         std::fs::create_dir_all(&store.claims).map_err(|e| format!("Could not keep {name}: {e}"))?;
         let lower = name.to_ascii_lowercase();
         let claim = store.claims.join(&lower);
-        let already_owned = self.files.contains_key(&lower);
-        if already_owned {
-            safe_write::write_new(&claim, sha256.as_bytes()).map_err(|e| format!("Could not update claim for {name}: {e}"))?;
-        } else {
-            match safe_write::create(&claim, sha256.as_bytes()) {
-                Ok(()) => {}
-                Err(_) if std::fs::read(&claim).is_ok_and(|owner| owner == sha256.as_bytes()) => {}
-                Err(_) => {
-                    safe_write::write_new(&claim, sha256.as_bytes()).map_err(|e| format!("Could not claim {name}: {e}"))?;
-                }
-            }
-        }
         let kept = || std::fs::read(&path).is_ok_and(|stored| stored == bytes);
-        let _prune_lock = store.samples.parent().and_then(|root| removed_samples_lock(root).ok());
+        let _prune_lock = removed_samples_lock(store.samples.parent().ok_or("Missing sample folder")?)?;
         let stored = std::fs::create_dir_all(&store.samples).map_err(|e| e.to_string()).and_then(|()| {
             if kept() {
                 touch(&path);
@@ -195,13 +185,19 @@ impl Pending {
                 result => result.map_err(|e| e.to_string()),
             }
         });
-        if let Err(error) = stored {
-            if !already_owned {
-                let _ = std::fs::remove_file(&claim);
+        stored.map_err(|error| format!("Could not keep {name}: {error}"))?;
+        // Never relinquish the prior claim until the replacement bytes are safe.
+        match std::fs::read(&claim) {
+            Ok(owner) if self.files.get(&lower).is_some_and(|prior| owner == prior.sha256.as_bytes()) => {
+                safe_write::write_new(&claim, sha256.as_bytes()).map_err(|e| format!("Could not update claim for {name}: {e}"))?;
             }
-            return Err(format!("Could not keep {name}: {error}"));
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                safe_write::create(&claim, sha256.as_bytes()).map_err(|e| format!("Could not claim {name}: {e}"))?;
+            }
+            _ => return Err(format!("{name} is claimed by another sample.")),
         }
-        let file = PendingFile { name: name.to_string(), sha256, path, overwrite: true };
+        let file =
+            PendingFile { name: name.to_string(), sha256, path, overwrite: true, recovered_before: self.get(name).and_then(|f| f.recovered_before.clone()) };
         Arc::make_mut(&mut self.files).insert(lower, file.clone());
         self.revision = next_revision();
         Ok(file)
@@ -233,10 +229,21 @@ impl Pending {
             Ok(_) => return Err(format!("{name} is now claimed by another sample.")),
             Err(_) => safe_write::create(&claim, sha256.as_bytes()).map_err(|_| format!("{name} is now claimed by another sample."))?,
         }
-        let file = PendingFile { name: name.to_string(), sha256: sha256.to_string(), path, overwrite };
+        let file = PendingFile { name: name.to_string(), sha256: sha256.to_string(), path, overwrite, recovered_before: None };
         Arc::make_mut(&mut self.files).insert(name.to_ascii_lowercase(), file.clone());
         self.revision = next_revision();
         Ok(file)
+    }
+
+    /// Reclaim an undo/redo snapshot before moving the history cursor.
+    pub(crate) fn reclaim_slot(&mut self, file: &PendingFile) -> Result<(), String> {
+        let bytes = std::fs::read(&file.path).map_err(|error| error.to_string())?;
+        if sha256_hex(&bytes) != file.sha256 {
+            return Err(format!("The kept copy of {} changed.", file.name));
+        }
+        self.replace_in_place(&file.name, &bytes)?;
+        self.adopt(file.clone());
+        Ok(())
     }
 
     /// Takes in a pending file a cleanup job kept, with its claim already made.
@@ -254,13 +261,24 @@ impl Pending {
 
     /// Drops a pending file and its claim: a Save wrote it into the mapset, or keeping it failed.
     pub(crate) fn release(&mut self, name: &str) {
-        if Arc::make_mut(&mut self.files).remove(&name.to_ascii_lowercase()).is_some() {
+        if let Some(file) = Arc::make_mut(&mut self.files).remove(&name.to_ascii_lowercase()) {
             self.revision = next_revision();
             if let Some(store) = &self.store {
-                let _ = std::fs::remove_file(store.claims.join(name.to_ascii_lowercase()));
+                let claim = store.claims.join(name.to_ascii_lowercase());
+                if std::fs::read(&claim).is_ok_and(|owner| owner == file.sha256.as_bytes()) {
+                    let _ = std::fs::remove_file(claim);
+                }
             }
         }
     }
+}
+
+pub(crate) fn slot_digest(root: &Path, name: &str) -> Result<Option<String>, String> {
+    bare_name(name)?;
+    if !Path::new(name).extension().is_some_and(|ext| ["wav", "mp3", "ogg"].iter().any(|e| ext.eq_ignore_ascii_case(e))) {
+        return Err(format!("{name:?} is not a mapset sample."));
+    }
+    Ok(crate::original_snapshot::recovery_set::optional(&root.join(name))?.as_deref().map(sha256_hex))
 }
 
 /// A pending file's name is one file in the mapset folder itself: no folder, drive, `.osu`
@@ -701,13 +719,22 @@ impl Ledger {
 
     /// Lists files before they are created. Returns the entries it replaced, by name.
     pub(crate) fn add(&self, files: &[PendingSample]) -> Result<Vec<PendingSample>, String> {
+        self.add_filtered(&mut files.to_vec(), |_, _| true)
+    }
+
+    pub(crate) fn add_filtered(
+        &self,
+        files: &mut Vec<PendingSample>,
+        include: impl Fn(&PendingSample, &[PendingSample]) -> bool,
+    ) -> Result<Vec<PendingSample>, String> {
         let mut replaced = Vec::new();
         if files.is_empty() {
             return Ok(replaced);
         }
         self.update(|entries| {
+            files.retain(|file| include(file, entries));
             let mut added: Vec<&str> = Vec::new();
-            for file in files {
+            for file in files.iter() {
                 if let Some(at) = entries.iter().position(|entry| entry.name.eq_ignore_ascii_case(&file.name)) {
                     let earlier = entries.remove(at);
                     // A name listed twice in one call replaces only its own first entry.

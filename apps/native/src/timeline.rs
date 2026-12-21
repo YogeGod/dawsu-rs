@@ -104,7 +104,7 @@ pub(crate) struct RenderCache {
     volume_bars: Option<(dawsu_application::ViewStateToken, usize, Vec<VolumeBar>)>,
     overview_dots: Option<(dawsu_application::ViewStateToken, usize, u64, Vec<OverviewDot>)>,
     overview_bins: Option<(u64, usize, u64, u64, Vec<OverviewBin>)>,
-    wave_mipmap: Option<(usize, usize, u64, crate::wave::WaveMipmap)>,
+    pub(crate) wave_mipmap: crate::timeline_paint::WaveMipmapSlot,
     set_merges: Option<(dawsu_application::ViewStateToken, bool, crate::timeline_merges::SetMergeOverlay)>,
 }
 
@@ -1098,6 +1098,8 @@ pub fn show(
     let slider_drawer_rect = Rect::from_min_max(Pos2::new(rect.left(), song_row.bottom()), Pos2::new(main.right(), song_row.bottom() + slider_drawer_h));
     let lanes = Rect::from_min_max(Pos2::new(time_left, slider_drawer_rect.bottom() + guide_h), main.max);
     crate::tour_targets::record_timeline(ui.ctx(), rect, time_left, song_top, song_row, slider_drawer_rect, lanes, volume_lane, overview);
+    let max_scroll =
+        ((lanes_data.header.len() + usize::from(lanes_data.hidden_skin > 0 && !app.default_hitsound_mode())) as f32 * ROW_H - lanes.height()).max(0.0);
     let width = main.right() - time_left;
     let zoom_cap = View::zoom_out_cap(song.duration_ms, width);
     if let Some(g) = crate::timeline_paint::take_wave_gain_wheel(ui, song_row, app.wave_gain()) {
@@ -1194,7 +1196,7 @@ pub fn show(
                 } else if zoom_time {
                     let x = ui.input(|i| i.pointer.hover_pos()).map_or(0.0, |p| p.x - time_left);
                     crate::follow_ui::zoom_timeline(view, x, width, playhead_ms, (-f64::from(dy) * 0.0075).exp(), zoom_cap);
-                } else if pan {
+                } else if pan || (!osu && keys.is_none() && mods.is_none() && max_scroll == 0.0) {
                     view.start_ms -= f64::from(if horizontal { pan_px.x } else { pan_px.y }) * view.ms_per_px;
                     actions.push(Action::TimelineInteract);
                 } else if seek {
@@ -1273,8 +1275,6 @@ pub fn show(
     }
 
     // The lanes scroll when they are taller than their space; rows are laid out from `rows_top`.
-    let max_scroll =
-        ((lanes_data.header.len() + usize::from(lanes_data.hidden_skin > 0 && !app.default_hitsound_mode())) as f32 * ROW_H - lanes.height()).max(0.0);
     view.row_scroll = view.row_scroll.clamp(0.0, max_scroll);
     let rows_top = lanes.top() - view.row_scroll;
     // The rows in view: the first and last slot. A row partly scrolled off is drawn, clipped to the
@@ -1504,12 +1504,12 @@ pub fn show(
                     actions.push(pointer(dawsu_application::PointerPhase::Up, clicks, right));
                 }
             } else if view.pressing && (released || !any_down) {
-                let up = pointer(dawsu_application::PointerPhase::Up, 1, right);
-                view.pressing = false;
-                view.volume_stroke = false;
-                view.press_right = false;
-                view.press_at = None;
-                actions.push(up);
+                // A fast stroke can reach its final cell in the release frame.
+                if released && moved && !in_vol_stroke && lanes.contains(pos) && pos.x >= time_left {
+                    actions.push(pointer(dawsu_application::PointerPhase::Move, 1, right));
+                }
+                actions.push(pointer(dawsu_application::PointerPhase::Up, 1, right));
+                (view.pressing, view.volume_stroke, view.press_right, view.press_at) = (false, false, false, None);
             } else if view.pressing && moved {
                 actions.push(pointer(dawsu_application::PointerPhase::Move, 1, right));
             }
@@ -1547,7 +1547,13 @@ pub fn show(
         view.lane_reorder = None;
         view.folder_drag = None;
     }
-    view.clamp_start(song.duration_ms, width);
+    // An empty HS difficulty has no useful end until the song is decoded.
+    // Preserve its saved viewport, then clamp to the actual song length.
+    if app.is_song_loading() {
+        view.start_ms = view.start_ms.clamp(MIN_START_MS, song.duration_ms.max(600_000.) * 10.);
+    } else {
+        view.clamp_start(song.duration_ms, width);
+    }
 
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, p.canvas);
@@ -1952,6 +1958,9 @@ pub fn show(
         );
     }
     let lanes_painter = painter.with_clip_rect(lanes);
+    if keys.is_none() {
+        view.motion.drag_source.paint(&mut diamond_batch, view, lanes_data, time_left, rows_top, ROW_H);
+    }
     diamond_batch.finish(&lanes_painter);
     crate::timeline_merges::paint_hit_underlines(&lanes_painter, &merge_underlines);
     for (x, mid, top, vol) in custom_vol_bars {
@@ -2229,7 +2238,10 @@ pub fn show(
     }
 
     if wave_controls {
-        if ui.input(|i| i.pointer.hover_pos().is_some_and(|p| song_row.contains(p))) {
+        crate::timeline_paint::drum_guides::overlay(ui, app, view, &view.cache.wave_mipmap, song_row, lanes, song.duration_ms);
+        if crate::timeline_paint::drum_guides::Guides::read(ui.ctx()) != Default::default()
+            || ui.input(|i| i.pointer.hover_pos().is_some_and(|p| song_row.contains(p)))
+        {
             crate::timeline_paint::paint_drum_legend(&painter, song_row);
         }
         if let Some(g) = crate::timeline_paint::wave_gain_control(ui, song_row, app.wave_gain()) {
@@ -2429,6 +2441,21 @@ mod tests {
         let (lane_idx, header_rect) = view.header_rects[0];
         let grid_pos = Pos2::new(header_rect.right() + view.x_of(1020.0), header_rect.center().y);
         let header_pos = header_rect.center();
+
+        // No intermediate frame between starting the erase and releasing on the next hit.
+        let end = Pos2::new(header_rect.right() + view.x_of(2020.0), grid_pos.y);
+        for (pos, pressed) in [(grid_pos, true), (end, false)] {
+            let events = vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: egui::Modifiers::NONE },
+            ];
+            let actions = run_frame(&app, &mut view, &mut skin, events);
+            apply_pointers(&mut app, &actions);
+        }
+        assert!(!app.is_stroke_open());
+        assert!(super::lanes(&app).rows.is_empty(), "release frame missed the second hit");
+        app.command("undo");
+        assert_eq!(super::lanes(&app).rows[0].hits_ms, [1000.0, 2000.0]);
 
         let actions = run_frame(
             &app,

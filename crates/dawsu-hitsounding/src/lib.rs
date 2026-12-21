@@ -15,6 +15,7 @@ mod drums_cradle;
 mod drums_io;
 mod drums_kind;
 mod drums_kits;
+mod drums_render;
 pub mod error;
 pub mod generate;
 mod green_line_text;

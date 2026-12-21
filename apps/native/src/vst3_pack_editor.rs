@@ -113,11 +113,7 @@ impl PreviewCache {
             let sig = file.render_signature();
             file.file_name.hash(&mut hasher);
             sig.hash(&mut hasher);
-            file.settings.auto_trim_silence.hash(&mut hasher);
-            file.settings.start_offset_ms.hash(&mut hasher);
-            file.settings.max_length_ms.hash(&mut hasher);
-            file.settings.fade_in_ms.hash(&mut hasher);
-            file.settings.fade_out_ms.hash(&mut hasher);
+            file.settings.hash(&mut hasher);
             for l in &file.layers {
                 l.gain_db.to_bits().hash(&mut hasher);
             }
@@ -166,11 +162,7 @@ fn whole_kit_context_hash(live_plan: &[PackFile], raw: &[RawCacheEntry]) -> u64 
         if let Some(entry) = raw.iter().find(|e| e.file_name == plan_file.file_name) {
             plan_file.file_name.hash(&mut hasher);
             entry.render_signature.hash(&mut hasher);
-            plan_file.settings.auto_trim_silence.hash(&mut hasher);
-            plan_file.settings.start_offset_ms.hash(&mut hasher);
-            plan_file.settings.max_length_ms.hash(&mut hasher);
-            plan_file.settings.fade_in_ms.hash(&mut hasher);
-            plan_file.settings.fade_out_ms.hash(&mut hasher);
+            plan_file.settings.hash(&mut hasher);
             for l in &plan_file.layers {
                 l.gain_db.to_bits().hash(&mut hasher);
             }
@@ -383,13 +375,20 @@ pub fn show_editor(ui: &mut egui::Ui, ctx: EditorContext<'_>) -> Option<EditorAc
                 ui.end_row();
             });
 
+            ui.collapsing("EQ and compression", |ui| {
+                ui.small("Applied to this file’s preview and exported WAV before normalization.");
+                for (band, gain) in ["100 Hz", "500 Hz", "2.5 kHz", "8 kHz"].into_iter().zip(&mut settings.eq_db) {
+                    ui.add(egui::Slider::new(gain, -12..=12).text(band).suffix(" dB"));
+                }
+                ui.checkbox(&mut settings.compressor, "Compressor (−12 dB, 4:1)");
+            });
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 if ui.button("Apply trim & fade to all").on_hover_text("Copy these trim, length, and fade settings to every output file in this pack").clicked()
                 {
                     action = Some(EditorAction::ApplyTrimToAll);
                 }
-                if ui.button("Reset defaults").on_hover_text("Reset this output file's trim and fade settings to defaults").clicked() {
+                if ui.button("Reset defaults").on_hover_text("Reset trim, fades, EQ and compression for this file").clicked() {
                     *settings = PackSampleSettings::default();
                 }
             });

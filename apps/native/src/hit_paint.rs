@@ -32,7 +32,7 @@ pub fn column_marks(
     ms_per_px: f64,
     problem: impl Fn(f64) -> bool,
 ) -> Vec<Mark> {
-    column_marks_with_merges(hits_ms, volumes, selected, rgb, range, ms_per_px, problem, |_| false)
+    column_marks_with_merges(hits_ms, volumes, selected, rgb, range, ms_per_px, problem, |_| false, false)
 }
 
 #[expect(clippy::too_many_arguments, reason = "column aggregation inputs from timeline row slices")]
@@ -45,10 +45,14 @@ pub fn column_marks_with_merges(
     ms_per_px: f64,
     problem: impl Fn(f64) -> bool,
     merged: impl Fn(f64) -> bool,
+    hide_selected: bool,
 ) -> Vec<Mark> {
     let column = |ms: f64| (ms / ms_per_px.max(f64::EPSILON)).floor() as i64;
     let mut marks: Vec<(i64, Mark)> = Vec::new();
     for i in range {
+        if hide_selected && selected.get(i) == Some(&true) {
+            continue;
+        }
         let ms = hits_ms[i];
         let hit = Mark {
             ms,
@@ -176,6 +180,7 @@ pub fn paint_row_hits(
         view.ms_per_px,
         |ms| problem_times.contains(&(ms.round() as i64)),
         |ms| merge_times.is_some_and(|set| set.contains(&(ms.round() as i64))),
+        view.motion.drum_drag.is_some(),
     );
     let mode = crate::event_color::note_colors();
     // A selected hit being dragged glides the last snap step (`hit_motion`, 0 when idle).
@@ -183,7 +188,7 @@ pub fn paint_row_hits(
     let xs: Vec<f32> = marks.iter().map(|m| time_left + view.x_of(if m.selected { m.ms - follow_ms } else { m.ms })).collect();
     for (i, mark) in marks.into_iter().enumerate() {
         let x = xs[i];
-        // A just-placed hit pops: a slight scale-up from 70 % and a fade-in over 120 ms.
+        // Placement feedback never hides or shrinks the first frame.
         let (radius, height, pop_alpha) = match view.motion.pop(row.scene_row, mark.ms) {
             Some((scale, alpha)) => (radius * scale, height * scale, alpha),
             None => (radius, height, 1.0),
@@ -220,6 +225,50 @@ pub fn paint_row_hits(
         if mark.merged {
             let (y0, y1) = merge_underline_y_range(top, row_h, mid, height);
             merge_underlines.push((x, radius.max(4.0), y0, y1));
+        }
+    }
+}
+
+/// Index selected hits once per scene revision. During a drum drag only their
+/// destinations move. Folders and empty headers do not count as playable rows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct DragSource {
+    rows: Vec<usize>,
+    selected: Vec<(usize, usize, usize)>,
+}
+
+impl DragSource {
+    pub(crate) fn update(&mut self, lanes: &crate::timeline::Lanes) {
+        self.rows.clear();
+        self.selected.clear();
+        for (header, entry) in lanes.header.iter().enumerate() {
+            if let crate::lanes::HeaderRow::Lane(index) = *entry {
+                let coord = self.rows.len();
+                self.rows.push(header);
+                for (hit, selected) in lanes.rows[index].selected.iter().enumerate() {
+                    if *selected {
+                        self.selected.push((coord, index, hit));
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn paint(&self, batch: &mut DiamondBatch, view: &crate::timeline::View, lanes: &crate::timeline::Lanes, left: f32, top: f32, row_h: f32) {
+        let Some((delta, shift)) = view.motion.drum_drag else { return };
+        let (radius, height) = diamond_size(view.ms_per_px, row_h);
+        let mode = crate::event_color::note_colors();
+        let stroke = mark_strokes(true, false).0;
+        for &(coord, index, hit) in &self.selected {
+            let Some(row) = lanes.rows.get(index) else { continue };
+            let Some(ms) = row.hits_ms.get(hit) else { continue };
+            let dest = coord.saturating_add_signed(shift as isize).min(self.rows.len() - 1);
+            let x = left + view.x_of((ms + delta).max(0.));
+            let y = top + (self.rows[dest] as f32 + 0.5) * row_h;
+            let vol = row.volumes.get(hit).copied().flatten();
+            let rgb = row.hit_colors.get(hit).copied().flatten();
+            let (fill, _) = crate::event_color::resolve_hitsound_fill(mode, row.muted, vol, row.colour.as_deref(), rgb);
+            batch.push(x, y, radius, height, fill, stroke);
         }
     }
 }

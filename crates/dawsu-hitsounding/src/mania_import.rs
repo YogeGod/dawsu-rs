@@ -84,11 +84,7 @@ pub fn parse_mania_hitsounds(file: &OsuFile) -> Result<Vec<ImportedManiaHit>, St
 
 fn legacy_to_identity(sample: &LegacySample) -> SampleIdentity {
     if let Some(filename) = &sample.filename {
-        if let Some(standard) = crate::rules::read_sample_file_name(filename)
-            .or_else(|| (!filename.contains('.')).then(|| crate::rules::read_sample_file_name(&format!("{filename}.wav"))).flatten())
-        {
-            return standard;
-        }
+        // A named sample selects an exact file, even when its stem is a standard slot.
         return SampleIdentity::File(filename.clone());
     }
     let sound = match sample.name.as_str() {

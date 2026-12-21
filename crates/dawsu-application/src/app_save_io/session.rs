@@ -345,6 +345,11 @@ impl Application {
         saved_drum_vst: Option<Option<project::DrumVstSession>>,
     ) -> Option<project::SessionSettings> {
         let document = self.doc_session.document.as_ref()?;
+        // Every session writer, including sound-set Keep, must leave the
+        // last good project alone when only the compiled voices are available.
+        if document.project_save_block.is_some() {
+            return None;
+        }
         Some(project::SessionSettings {
             unanchored: saved_hits.or_else(|| self.doc_session.project.as_ref().and_then(|p| p.settings.unanchored.clone())),
             song_offset: self.editor_view.song_offset,
@@ -354,13 +359,24 @@ impl Application {
             cycle: self.editor_view.cycle,
             zoom: Some(self.editor_view.zoom),
             row_height: Some(self.editor_view.row_height),
+            active_slot: self.active_lane_slot().as_ref().map(project::lane_key),
+            active_tool: Some(self.tool().command().id),
             view_start: document.composer.view_start,
             bookmarks: document
                 .bookmark_override
                 .then(|| document.bookmarks.items().iter().map(|mark| project::ProjectBookmark { time: mark.time.ms(), label: mark.label.clone() }).collect()),
             lane_layout: document.lane_layout.clone(),
             hidden_lanes: {
-                let items: std::collections::BTreeSet<_> = document.composer.hitsounds().hidden_lanes().map(project::lane_key).collect();
+                // Recovered output rows are suppressed on open. Do not turn
+                // that into a user layout edit or create a backup on every Save.
+                let saved = self.doc_session.project.as_ref().and_then(|p| p.settings.hidden_lanes.as_ref());
+                let items: BTreeSet<_> = document
+                    .composer
+                    .hitsounds()
+                    .hidden_lanes()
+                    .filter(|lane| !document.recovered_outputs.contains(lane) || saved.is_some_and(|s| s.contains(&project::lane_key(lane))))
+                    .map(project::lane_key)
+                    .collect();
                 (!items.is_empty() || self.doc_session.project.as_ref().is_some_and(|p| p.has_saved_file || p.settings.hidden_lanes.is_some())).then_some(items)
             },
             hs_mode: Some(document.hs_mode),

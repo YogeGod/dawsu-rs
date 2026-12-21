@@ -30,7 +30,7 @@ use dawsu_hitsounding::{Compiled, Decompiled, Place, ProblemKind, compile, decom
 pub use dawsu_export::MixFormat;
 pub(crate) use dawsu_export::mix_index::{mix_place, name_is_reserved, replace_moment_with_volume};
 pub(crate) use dawsu_export::mixdown::MIX_PREFIX as PREFIX;
-pub(crate) use publish::{occupied_indexes, publish, reserved_mix_names};
+pub(crate) use publish::{occupied_indexes, publish, reserve_folder_names, reserved_mix_names};
 #[cfg(test)]
 pub(crate) use stage::stage_in_file;
 pub(crate) use stage::stage_in_file_with_options;
@@ -77,7 +77,7 @@ pub(crate) struct StagedMix {
     pub(crate) path: PathBuf,
     pub(crate) wav: Vec<u8>,
     pub(super) reuse: bool,
-    pub(crate) overwrite: bool,
+    pub(crate) overwrite_digest: Option<String>,
     pub(crate) index: Option<u32>,
     /// What mastering did to the file, or could not fix (`rc_master`), for the warning lines.
     notes: MixNotes,
@@ -115,7 +115,7 @@ impl StagedMix {
             Some(name) => name.clone(),
             None => reserve_name(&format!("{PREFIX}{}-", sha256_hex(&wav)), ext, names)?,
         };
-        let mix = Self { path: root.join(&name), wav, reuse: reusable.is_some(), overwrite: false, index: None, notes, default_copy: None };
+        let mix = Self { path: root.join(&name), wav, reuse: reusable.is_some(), overwrite_digest: None, index: None, notes, default_copy: None };
         Ok((name, mix))
     }
 
@@ -130,16 +130,31 @@ impl StagedMix {
     pub(crate) fn indexed_bytes(root: &Path, name: &str, index: u32, bytes: Vec<u8>) -> Self {
         let path = root.join(name);
         let reuse = fs::read(&path).is_ok_and(|on_disk| on_disk == bytes);
-        Self { path, wav: bytes, reuse, overwrite: false, index: Some(index), notes: MixNotes::default(), default_copy: None }
+        Self { path, wav: bytes, reuse, overwrite_digest: None, index: Some(index), notes: MixNotes::default(), default_copy: None }
     }
 
     /// A pending file a Save writes as it is, checked by its name when published. With
     /// `overwrite = true`, allows an intentional in-place replacement of an existing mapset slot
     /// file (e.g. assigning a sample to a drum lane).
+    /// Recovered replacements are authorized against the file from the
+    /// autosave. Neither Save nor a target copy may adopt a newer file.
+    pub(crate) fn checked_pending(root: &Path, pending: &Pending, name: &str, bytes: Vec<u8>, overwrite: bool) -> Result<Self, String> {
+        let mix = Self::pending_with_overwrite(root, name, bytes, overwrite);
+        if !mix.is_reused()
+            && let Some(before) = pending.get(name).and_then(|file| file.recovered_before.as_ref())
+            && &mix.overwrite_digest != before
+        {
+            return Err(format!("{name} changed since autosave. Kept the newer file."));
+        }
+        Ok(mix)
+    }
+
     pub(crate) fn pending_with_overwrite(root: &Path, name: &str, bytes: Vec<u8>, overwrite: bool) -> Self {
         let path = root.join(name);
-        let reuse = fs::read(&path).is_ok_and(|on_disk| on_disk == bytes);
-        Self { path, wav: bytes, reuse, overwrite, index: None, notes: MixNotes::default(), default_copy: None }
+        let previous = fs::read(&path).ok();
+        let reuse = previous.as_ref() == Some(&bytes);
+        let overwrite_digest = previous.filter(|_| overwrite).map(|data| sha256_hex(&data));
+        Self { path, wav: bytes, reuse, overwrite_digest, index: None, notes: MixNotes::default(), default_copy: None }
     }
 
     pub(crate) fn clip(&self) -> AudioClip {
@@ -304,8 +319,8 @@ mod tests {
         let first = scratch.path("first.wav");
         let second = scratch.path("second.wav");
         let staged = [
-            StagedMix { path: first.clone(), wav: vec![1], reuse: false, overwrite: false, index: None, notes: MixNotes::default(), default_copy: None },
-            StagedMix { path: second.clone(), wav: vec![2], reuse: false, overwrite: false, index: None, notes: MixNotes::default(), default_copy: None },
+            StagedMix { path: first.clone(), wav: vec![1], reuse: false, overwrite_digest: None, index: None, notes: MixNotes::default(), default_copy: None },
+            StagedMix { path: second.clone(), wav: vec![2], reuse: false, overwrite_digest: None, index: None, notes: MixNotes::default(), default_copy: None },
         ];
         let result = publish(&staged, None, &|| {
             if !first.exists() {
@@ -351,7 +366,7 @@ mod tests {
                 path: root.join("dawsu-mix-a-1.wav"),
                 wav: vec![1],
                 reuse: false,
-                overwrite: false,
+                overwrite_digest: None,
                 index: None,
                 notes: MixNotes::default(),
                 default_copy: None,
@@ -360,7 +375,7 @@ mod tests {
                 path: root.join("dawsu-mix-b-1.wav"),
                 wav: vec![2],
                 reuse: false,
-                overwrite: false,
+                overwrite_digest: None,
                 index: None,
                 notes: MixNotes::default(),
                 default_copy: None,
@@ -405,8 +420,24 @@ mod tests {
         // then fails on its second file.
         ledger.add(&[crate::pending::PendingSample { name: "c.wav".into(), sha256: sha256_hex(&[7]) }]).unwrap();
         let staged = [
-            StagedMix { path: root.join("c.wav"), wav: vec![3], reuse: false, overwrite: false, index: None, notes: MixNotes::default(), default_copy: None },
-            StagedMix { path: root.join("c.wav"), wav: vec![3], reuse: false, overwrite: false, index: None, notes: MixNotes::default(), default_copy: None },
+            StagedMix {
+                path: root.join("c.wav"),
+                wav: vec![3],
+                reuse: false,
+                overwrite_digest: None,
+                index: None,
+                notes: MixNotes::default(),
+                default_copy: None,
+            },
+            StagedMix {
+                path: root.join("c.wav"),
+                wav: vec![3],
+                reuse: false,
+                overwrite_digest: None,
+                index: None,
+                notes: MixNotes::default(),
+                default_copy: None,
+            },
         ];
         assert!(publish(&staged, Some(&ledger), &|| false).is_err());
         let entries: Vec<_> = ledger.entries().unwrap().into_iter().map(|entry| (entry.name, entry.sha256)).collect();
@@ -422,7 +453,7 @@ mod tests {
             path: path.clone(),
             wav: vec![wav],
             reuse,
-            overwrite: false,
+            overwrite_digest: None,
             index: Some(2),
             notes: MixNotes::default(),
             default_copy: None,
@@ -442,7 +473,7 @@ mod tests {
                 false
             })
             .unwrap();
-        let staged = StagedMix { path: PathBuf::new(), wav, reuse: false, overwrite: false, index: None, notes: MixNotes::default(), default_copy: None };
+        let staged = StagedMix { path: PathBuf::new(), wav, reuse: false, overwrite_digest: None, index: None, notes: MixNotes::default(), default_copy: None };
         let preview = staged.clip();
         assert_eq!(preview.samples, [0.125, 0.125]);
         assert_eq!(preview.channels, dawsu_export::mixdown::MIX_CHANNELS);

@@ -237,6 +237,32 @@ pub fn place_hit(hits: &mut Hitsounds, id: MomentId, lane: SampleIdentity, volum
 /// not placed). In Default mode a skin lane goes through the smart-swap; a hit on another lane
 /// (custom index 2+, a map file) keeps its lane, volume and color instead of being dropped, and is
 /// placed after the skin lanes so the smart-swap cannot strip it.
+pub fn put_back_recorded(
+    hits: &mut Hitsounds,
+    items: &[(MomentId, SampleIdentity, i32, Option<String>)],
+    default_mode: bool,
+    strikes: impl IntoIterator<Item = Option<dawsu_hitsounding::model::DrumStrike>>,
+) -> Vec<Option<SampleIdentity>> {
+    let pending: Vec<_> = items
+        .iter()
+        .zip(strikes)
+        .enumerate()
+        .filter_map(|(i, ((id, lane, ..), strike))| {
+            let strike = strike?;
+            (!hits.moment(*id).has_hit(lane)).then_some((i, *id, strike))
+        })
+        .collect();
+    let placed = put_back(hits, items, default_mode);
+    for (i, id, strike) in pending {
+        if let Some(lane) = &placed[i]
+            && hits.moment(id).strike(lane).is_none()
+        {
+            hits.set_strike(id, lane, strike);
+        }
+    }
+    placed
+}
+
 pub fn put_back(hits: &mut Hitsounds, items: &[(MomentId, SampleIdentity, i32, Option<String>)], default_mode: bool) -> Vec<Option<SampleIdentity>> {
     let skin: Vec<bool> = items.iter().map(|(_, lane, ..)| !default_mode || is_default_skin_lane(hits, lane)).collect();
     let mut placed = vec![None; items.len()];

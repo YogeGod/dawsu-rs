@@ -374,7 +374,7 @@ pub(crate) fn show(
         } else {
             lanes.last_click = None;
             let time_ms = snap(m.ms_at(at.x), exact).round() as i64;
-            act = Some(Act::Edit(diff.path.clone(), CurveEdit::Add { time_ms, volume: axis.volume_at(at.y), curve: CurveKind::Linear }));
+            act = Some(Act::Edit(diff.path.clone(), CurveEdit::Add { time_ms, volume: axis.volume_at(at.y), curve: CurveKind::default() }));
         }
     } else if response.secondary_clicked()
         && let Some(pt) = at.and_then(|at| point_near(points, at, &m, &axis))

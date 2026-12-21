@@ -20,13 +20,31 @@ fn reserve(data: &Path, path: &Path, cancel: &AtomicBool) -> Result<std::fs::Fil
     }
     Ok(guard)
 }
-fn create_file(data: &Path, target: &Path, bytes: &[u8], cancel: &AtomicBool, configure: impl FnOnce(&Path) -> Result<(), String>) -> Result<PathBuf, String> {
+fn create_file(
+    data: &Path,
+    target: &Path,
+    bytes: &[u8],
+    cancel: &AtomicBool,
+    configure: impl FnOnce(&Path) -> Result<Option<(project::Project, project::SessionSettings)>, String>,
+) -> Result<PathBuf, String> {
     if cancel.load(Ordering::Relaxed) {
         return Err("Creation cancelled.".into());
     }
     dawsu_foundation::safe_write::create(target, bytes).map_err(|e| format!("Writing {}: {e}", target.display()))?;
     let canonical = target.canonicalize().unwrap_or_else(|_| target.to_owned());
-    let result = configure(&canonical).and_then(|_| crate::original_snapshot::record_map(data, target, true));
+    let record = || {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Creation cancelled.".into());
+        }
+        if crate::original_snapshot::recovery_set::optional(target)?.as_deref() != Some(bytes) {
+            return Err("The new difficulty changed during creation. Its newer contents were kept.".into());
+        }
+        crate::original_snapshot::record_map(data, target, true)
+    };
+    let result = configure(&canonical).and_then(|project| match project {
+        Some((mut project, settings)) => project.save_and_finish(settings, record),
+        None => record(),
+    });
     if let Err(e) = result {
         if std::fs::read(target).ok().as_deref() == Some(bytes) {
             std::fs::remove_file(target).map_err(|reason| format!("{e}. Rollback failed: {reason}"))?;
@@ -36,7 +54,85 @@ fn create_file(data: &Path, target: &Path, bytes: &[u8], cancel: &AtomicBool, co
     Ok(canonical)
 }
 
+fn configure_starter(
+    planned: &dawsu_osu_format::OsuFile,
+    folder_files: &[String],
+    starter_mode: Option<project::HsStarterMode>,
+    settings: &mut project::SessionSettings,
+) {
+    settings.hs_mode = Some(true);
+    if let Some(mode) = starter_mode {
+        settings.starter_mode = Some(mode);
+        if let dawsu_hitsounding::Decompiled::Done(hits) = dawsu_hitsounding::decompile(planned, folder_files, &|| false, &mut |_, _| {}) {
+            match mode {
+                project::HsStarterMode::CustomOnly | project::HsStarterMode::Vst3Kit => {
+                    let all_hidden: std::collections::BTreeSet<String> = hits.lanes().iter().map(|lane| project::lane_key(&lane.identity)).collect();
+                    settings.hidden_lanes = Some(all_hidden);
+                    settings.lane_layout = Some(project::LaneLayout { plain_list: true, ..Default::default() });
+                    let mut choices = settings.export_choices.take().unwrap_or_default();
+                    choices.addition_only_normal = dawsu_hitsounding::index_packing::AdditionOnlyNormal::Silent;
+                    settings.export_choices = Some(choices);
+                }
+                project::HsStarterMode::Default12 => {
+                    let non_skin_hidden: std::collections::BTreeSet<String> = hits
+                        .lanes()
+                        .iter()
+                        .filter(|lane| {
+                            !matches!(
+                                lane.identity,
+                                SampleIdentity::Standard {
+                                    sound: dawsu_foundation::Sound::Hit(_),
+                                    index,
+                                    ..
+                                } if index.get() == 0
+                            )
+                        })
+                        .map(|lane| project::lane_key(&lane.identity))
+                        .collect();
+                    settings.hidden_lanes = Some(non_skin_hidden);
+                }
+            }
+        }
+    }
+}
+
 impl Application {
+    /// Review a named blank difficulty, optionally carrying the active kit but never its hits.
+    pub fn review_hs_starter(&mut self, name: String, mode: project::HsStarterMode, preview: Option<&Application>) {
+        let root = self.doc_session.project_root.clone();
+        let selected = preview.unwrap_or(self);
+        let mapping = selected.saved_drum_map().0.map(str::to_owned);
+        let instrument = selected.plugins.drum_vst.as_ref().map(|v| project::DrumVstSession {
+            plugin_path: v.plugin_path.clone(),
+            plugin_uid: v.plugin_uid.clone(),
+            enabled: v.is_enabled(),
+            state_b64: selected.plugins.drum_vst_state_b64.clone(),
+        });
+        self.review_job(move |source, cancel, _, _| {
+            let root = root.ok_or("Project storage unavailable. No difficulty was created.")?;
+            let mut plan = crate::output::new_diff(&source, &name)?;
+            let mut settings = project::SessionSettings::default();
+            configure_starter(&plan.files[0].file, &source.folder_files, Some(mode), &mut settings);
+            if mode == project::HsStarterMode::Vst3Kit {
+                let raw = mapping.ok_or("Load and review a drum kit before creating the difficulty.")?;
+                let mut kit = dawsu_hitsounding::drums::read_dawsudrum(&raw).map_err(|e| e.to_string())?;
+                if !kit.rows.iter().any(|row| row.midi_note.is_some()) {
+                    return Err("Assign a MIDI note to at least one row before using the kit.".into());
+                }
+                kit.audio.clear();
+                settings.drum_vst = Some(instrument.ok_or("Load the drum instrument before using the kit.")?);
+                settings.drum_map_json = Some(dawsu_hitsounding::drums::write_dawsudrum(&kit).map_err(|e| e.to_string())?);
+                settings.drum_view_enabled = Some(true);
+                plan.details.push(format!("Use {} with {} drum rows.", kit.name, kit.rows.len()));
+            }
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Creation cancelled.".into());
+            }
+            plan.starter = Some((root, Box::new(settings)));
+            Ok(plan)
+        });
+    }
+
     /// Creates a new byte-preserving `[Hitsounds]` difficulty cloned from `sibling_path` (keeping
     /// CRLF, BOM, non-UTF-8 lines, timing points, and bookmarks) and optionally seeds its
     /// [`project::Project`] for a beginner starter path (`CustomOnly` or `Default12`).
@@ -143,47 +239,12 @@ impl Application {
         create_file(data, &target, &planned.to_bytes(), cancel, |canonical_target| {
             if let Some(project_root) = project_root {
                 let folder_files = pending::sample_folder(&folder);
-                let mut proj = project::Project::load(project_root, None, canonical_target)?;
+                let proj = project::Project::load(project_root, None, canonical_target)?;
                 let mut settings = proj.settings.clone();
-                settings.hs_mode = Some(true);
-                if let Some(mode) = starter_mode {
-                    settings.starter_mode = Some(mode);
-                    if let dawsu_hitsounding::Decompiled::Done(hits) = dawsu_hitsounding::decompile(&planned, &folder_files, &|| false, &mut |_, _| {}) {
-                        match mode {
-                            project::HsStarterMode::CustomOnly | project::HsStarterMode::Vst3Kit => {
-                                let all_hidden: std::collections::BTreeSet<String> =
-                                    hits.lanes().iter().map(|lane| project::lane_key(&lane.identity)).collect();
-                                settings.hidden_lanes = Some(all_hidden);
-                                settings.lane_layout = Some(project::LaneLayout { plain_list: true, ..Default::default() });
-                                let mut choices = settings.export_choices.unwrap_or_default();
-                                choices.addition_only_normal = dawsu_hitsounding::index_packing::AdditionOnlyNormal::Silent;
-                                settings.export_choices = Some(choices);
-                            }
-                            project::HsStarterMode::Default12 => {
-                                let non_skin_hidden: std::collections::BTreeSet<String> = hits
-                                    .lanes()
-                                    .iter()
-                                    .filter(|lane| {
-                                        !matches!(
-                                            lane.identity,
-                                            SampleIdentity::Standard {
-                                                sound: dawsu_foundation::Sound::Hit(_),
-                                                index,
-                                                ..
-                                            } if index.get() == 0
-                                        )
-                                    })
-                                    .map(|lane| project::lane_key(&lane.identity))
-                                    .collect();
-                                settings.hidden_lanes = Some(non_skin_hidden);
-                            }
-                        }
-                    }
-                }
-                proj.save(settings)?;
+                configure_starter(&planned, &folder_files, starter_mode, &mut settings);
+                return Ok(Some((proj, settings)));
             }
-
-            Ok(())
+            Ok(None)
         })
     }
 
@@ -286,12 +347,12 @@ impl Application {
         let target = folder.join(&file_name);
         create_file(data, &target, &planned.to_bytes(), cancel, |canonical_target| {
             if let Some(project_root) = project_root {
-                let mut proj = project::Project::load(project_root, None, canonical_target)?;
+                let proj = project::Project::load(project_root, None, canonical_target)?;
                 let mut settings = proj.settings.clone();
                 settings.hs_mode = Some(true);
-                proj.save(settings)?;
+                return Ok(Some((proj, settings)));
             }
-            Ok(())
+            Ok(None)
         })
     }
 }
@@ -372,6 +433,87 @@ mod tests {
             assert!(app.doc_session.document.is_some());
             assert_eq!(names(&folder).difference(&before).count(), 1);
         }
+    }
+
+    #[test]
+    fn failed_snapshot_does_not_leave_starter_settings_for_the_next_attempt() {
+        for existing in [false, true] {
+            let scratch = Scratch::new("hs-late-failure");
+            let folder = ranked_copy(&scratch);
+            let target = folder.join("Trial.osu");
+            let projects = scratch.path("projects");
+            let data = scratch.path("blocked");
+            std::fs::write(&data, b"not a directory").unwrap();
+            let cancel = super::AtomicBool::new(false);
+            let mut session = PathBuf::new();
+            let mut before = None;
+            let result = super::create_file(&data, &target, b"trial", &cancel, |path| {
+                let mut proj = project::Project::load(&projects, None, path)?;
+                session = proj.path().to_owned();
+                if existing {
+                    let mut old = proj.settings.clone();
+                    old.zoom = Some(0.7);
+                    proj.save(old)?;
+                    before = Some(std::fs::read(&session).unwrap());
+                }
+                let mut settings = proj.settings.clone();
+                settings.starter_mode = Some(project::HsStarterMode::Vst3Kit);
+                Ok(Some((proj, settings)))
+            });
+            assert!(result.is_err());
+            assert!(!target.exists());
+            assert_eq!(std::fs::read(&session).ok().as_ref().map(Vec::len), before.as_ref().map(Vec::len));
+            assert_eq!(std::fs::read(&session).ok(), before);
+            assert_eq!(session.with_extension("offset-v2").exists(), existing);
+            let good = scratch.path("retry-data");
+            let _guard = crate::original_snapshot::writer(&good, &folder).unwrap();
+            super::create_file(&good, &target, b"retry", &cancel, |path| {
+                let proj = project::Project::load(&projects, None, path)?;
+                let mut settings = proj.settings.clone();
+                assert!(settings.starter_mode.is_none());
+                settings.starter_mode = Some(project::HsStarterMode::Default12);
+                Ok(Some((proj, settings)))
+            })
+            .unwrap();
+            let saved = project::Project::load(&projects, None, &target.canonicalize().unwrap()).unwrap();
+            assert_eq!(saved.settings.starter_mode, Some(project::HsStarterMode::Default12));
+        }
+    }
+
+    #[test]
+    fn cancelling_configured_starter_preserves_concurrent_changes() {
+        let scratch = Scratch::new("hs-late-cancel");
+        let folder = ranked_copy(&scratch);
+        let target = folder.join("Trial.osu");
+        let projects = scratch.path("projects");
+        let data = scratch.path("data");
+        let cancel = super::AtomicBool::new(false);
+        let mut session = PathBuf::new();
+        let err = super::create_file(&data, &target, b"trial", &cancel, |path| {
+            let proj = project::Project::load(&projects, None, path)?;
+            session = proj.path().to_owned();
+            let mut settings = proj.settings.clone();
+            settings.starter_mode = Some(project::HsStarterMode::Vst3Kit);
+            std::fs::write(path, b"external map").unwrap();
+            cancel.store(true, super::Ordering::Relaxed);
+            Ok(Some((proj, settings)))
+        })
+        .unwrap_err();
+        assert!(err.contains("cancelled"));
+        assert!(!session.exists());
+        assert_eq!(std::fs::read(&target).unwrap(), b"external map");
+
+        let mut proj = project::Project::load(&projects, None, &target.canonicalize().unwrap()).unwrap();
+        let mut settings = proj.settings.clone();
+        settings.starter_mode = Some(project::HsStarterMode::CustomOnly);
+        let error = proj
+            .save_and_finish(settings, || {
+                std::fs::write(&session, b"external settings").unwrap();
+                Err("snapshot failed".into())
+            })
+            .unwrap_err();
+        assert!(error.contains("Could not safely restore"));
+        assert_eq!(std::fs::read(session).unwrap(), b"external settings");
     }
 
     #[test]

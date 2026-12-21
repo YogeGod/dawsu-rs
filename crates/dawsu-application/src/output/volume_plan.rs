@@ -44,6 +44,7 @@ impl WritePlan {
             details,
             targets: Vec::new(),
             moments: Vec::new(),
+            starter: None,
             hs_mode_targets: Vec::new(),
             sample_warnings: Vec::new(),
             export_index_schema: Default::default(),

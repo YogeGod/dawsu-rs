@@ -68,6 +68,10 @@ pub enum Place {
     NoObject,
 }
 
+mod lane_slots;
+mod strike;
+pub use strike::DrumStrike;
+
 /// A moment: one time, a default volume and the lanes sounding there.
 ///
 /// Backed by copy-on-write `Arc<MomentData>` so cloning a full `Hitsounds` document
@@ -83,6 +87,7 @@ pub struct MomentData {
     pub(crate) hits: BTreeSet<SampleIdentity>,
     pub(crate) hit_volumes: BTreeMap<SampleIdentity, i32>,
     pub(crate) hit_colors: BTreeMap<SampleIdentity, String>,
+    pub(crate) strikes: BTreeMap<SampleIdentity, DrumStrike>,
     pub(crate) baseline: Option<MomentBaseline>,
 }
 
@@ -121,7 +126,16 @@ pub(crate) struct MomentBaseline {
 
 impl Moment {
     pub(crate) fn new(time: SongTime, place: Place, volume: i32, hits: BTreeSet<SampleIdentity>) -> Self {
-        Self(std::sync::Arc::new(MomentData { time, place, volume, hits, hit_volumes: BTreeMap::new(), hit_colors: BTreeMap::new(), baseline: None }))
+        Self(std::sync::Arc::new(MomentData {
+            time,
+            place,
+            volume,
+            hits,
+            hit_volumes: BTreeMap::new(),
+            hit_colors: BTreeMap::new(),
+            strikes: BTreeMap::new(),
+            baseline: None,
+        }))
     }
 
     #[cfg(test)]
@@ -335,42 +349,6 @@ impl Hitsounds {
     pub fn restore_hidden_lanes(&mut self, lanes: impl IntoIterator<Item = SampleIdentity>) {
         let occupied: BTreeSet<_> = self.moments.iter().flat_map(Moment::hits).map(|lane| self.visibility_key(lane)).collect();
         self.hidden_lanes = lanes.into_iter().map(|lane| self.visibility_key(&lane)).filter(|slot| !occupied.contains(slot)).collect();
-    }
-
-    /// Bindings from a sample's backing lane to its original logical slot.
-    pub fn lane_slots(&self) -> impl Iterator<Item = (&SampleIdentity, &SampleIdentity)> {
-        self.lane_slots.iter()
-    }
-
-    pub fn bind_lane_slot(&mut self, source: SampleIdentity, slot: SampleIdentity) {
-        if source != slot && self.lane(&source).is_some() {
-            self.ensure_lane(&slot);
-            self.lane_slots.insert(source, slot);
-        }
-    }
-
-    /// Moves every editable hit without changing its position or gain.
-    pub fn replace_lane(&mut self, source: &SampleIdentity, replacement: SampleIdentity) {
-        if source == &replacement {
-            return;
-        }
-        let slot = self.lane_slots.remove(source).unwrap_or_else(|| source.clone());
-        self.bind_lane_slot(replacement.clone(), slot);
-        for moment in &mut self.moments {
-            if !moment.has_hit(source) {
-                continue;
-            }
-            if moment.hits.remove(source) {
-                let gain = moment.hit_volumes.remove(source).unwrap_or(moment.volume);
-                let color = moment.hit_colors.remove(source);
-                if moment.hits.insert(replacement.clone()) {
-                    moment.set_hit_volume(&replacement, gain);
-                    if let Some(hex) = color {
-                        moment.hit_colors.insert(replacement.clone(), hex);
-                    }
-                }
-            }
-        }
     }
 
     /// The sound set placements, in the order they were made.
@@ -605,6 +583,7 @@ impl Hitsounds {
         self.moments[moment.0].hits.remove(lane);
         self.moments[moment.0].hit_volumes.remove(lane);
         self.moments[moment.0].hit_colors.remove(lane);
+        self.moments[moment.0].strikes.remove(lane);
     }
 
     /// Changes one existing hit's stored volume.

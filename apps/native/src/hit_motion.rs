@@ -1,7 +1,6 @@
 //! Placement pop and drag follow for timeline hit diamonds (app redesign).
 //!
-//! - **Pop:** a hit placed by the pointer grows from 70 % to full size with a slight overshoot
-//!   and fades in over [`POP_SECS`] (120 ms).
+//! - **Pop:** a hit appears at full size and opacity on the first frame, then pulses briefly.
 //! - **Follow:** while a Select drag moves the selection, the selected diamonds glide the last
 //!   snap step over [`FOLLOW_SECS`] (90 ms) instead of jumping.
 //!
@@ -49,6 +48,8 @@ pub struct HitMotion {
     prev_len: usize,
     /// The pointer stroke was open last frame (a click's Up can land in the frame it changed).
     was_stroke: bool,
+    pub(crate) drum_drag: Option<(f64, i32)>,
+    pub(crate) drag_source: crate::hit_paint::DragSource,
 }
 
 /// Once per frame, before the timeline paints: on a scene change (`lanes`) diffs the new rows,
@@ -59,9 +60,11 @@ pub fn update(view: &mut crate::timeline::View, lanes: Option<&crate::timeline::
     let stroke = app.is_stroke_open();
     let motion = &mut view.motion;
     if let Some(lanes) = lanes {
-        let animate = !reduced && (stroke || motion.was_stroke);
+        let animate = !reduced && motion.drum_drag.is_none() && (stroke || motion.was_stroke);
+        motion.drag_source.update(lanes);
         motion.observe(lanes.rows.iter().map(|r| (r.scene_row, r.hits_ms.as_slice(), r.selected.as_slice())), now, animate);
     }
+    motion.drum_drag = app.drum_drag_preview();
     motion.was_stroke = stroke;
     motion.tick(now, reduced);
 }
@@ -69,13 +72,6 @@ pub fn update(view: &mut crate::timeline::View, lanes: Option<&crate::timeline::
 /// Ease-out cubic on `t` in `[0, 1]`.
 fn ease_out(t: f64) -> f64 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
-}
-
-/// Ease-out with a slight (about 4 %) overshoot.
-fn ease_out_back(t: f64) -> f64 {
-    const C1: f64 = 0.9;
-    let u = t.clamp(0.0, 1.0) - 1.0;
-    1.0 + (C1 + 1.0) * u * u * u + C1 * u * u
 }
 
 impl HitMotion {
@@ -201,9 +197,7 @@ impl HitMotion {
     pub fn pop(&self, row: usize, ms: f64) -> Option<(f32, f32)> {
         let pop = self.pops[..self.len].iter().find(|p| p.row == row && (p.ms - ms).abs() <= SAME_MS)?;
         let t = ((self.now - pop.t0) / POP_SECS).clamp(0.0, 1.0);
-        let scale = 0.7 + 0.3 * ease_out_back(t);
-        let alpha = (0.35 + t * 1.6).min(1.0);
-        Some((scale as f32, alpha as f32))
+        Some(((1. + 0.2 * t * (1. - t)) as f32, 1.))
     }
 
     /// How far behind their real time the selected diamonds draw now, in ms (0 when idle).
@@ -256,7 +250,7 @@ mod tests {
         m.observe(rows(&after), 1.0, true);
         assert!(m.tick(1.0, false), "the new hit pops");
         let (scale, alpha) = m.pop(0, 300.0).expect("pop at 300 ms");
-        assert!(scale < 0.75 && alpha < 0.4, "starts small and faint: {scale} {alpha}");
+        assert!(scale >= 1. && alpha == 1., "full size and visible on first paint: {scale} {alpha}");
         assert_eq!(m.pop(0, 100.0), None, "untouched hits do not pop");
         assert!(m.tick(1.06, false));
         let (mid, _) = m.pop(0, 300.0).unwrap();

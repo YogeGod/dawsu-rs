@@ -76,7 +76,8 @@ impl WorkingHits {
                     let volume = moment.volume();
                     let volumes: Vec<i32> = moment.hits().map(|lane| moment.hit_volume(lane)).collect();
                     let hit_volumes = if volumes.iter().any(|&v| v != volume) { volumes } else { Vec::new() };
-                    WorkingMoment { time_bits: moment.time().ms().to_bits(), volume, hits: moment.hits().cloned().map(Sample).collect(), hit_volumes }
+                    let strikes = if moment.has_strikes() { moment.hits().map(|lane| moment.strike(lane).cloned()).collect() } else { Vec::new() };
+                    WorkingMoment { strikes, time_bits: moment.time().ms().to_bits(), volume, hits: moment.hits().cloned().map(Sample).collect(), hit_volumes }
                 })
                 .collect(),
             placements: hits

@@ -161,6 +161,14 @@ fn rebuild_checklist_modal_filters_pieces_preserves_midi_and_upserts_preset_in_p
     harness.get_by_label("Collapse Kicks").click();
     harness.run_steps(2);
 
+    for mode in ["Merge", "Append", "Replace"] {
+        harness.get_by_label(mode).click();
+        harness.run_steps(2);
+    }
+    assert!(harness.get_by_label("Rebuild drum map").accesskit_node().is_disabled());
+    harness.get_by_label("Merge").click();
+    harness.run_steps(2);
+
     // Clicking None disables "Rebuild drum map"; Defaults restores the 28 main hits.
     harness.query_all_by_label("None").last().expect("Rebuild modal None button").click();
     harness.run_steps(2);
@@ -170,10 +178,15 @@ fn rebuild_checklist_modal_filters_pieces_preserves_midi_and_upserts_preset_in_p
     assert!(!harness.get_by_label("Rebuild drum map").accesskit_node().is_disabled());
 
     // Uncheck Mini FX Left and Stick Click, opt in to saving to library, then click "Rebuild drum map".
+    harness.get_by_label("Mini FX Left").scroll_to_me();
+    harness.run_steps(12);
     harness.get_by_label("Mini FX Left").click();
     harness.run_steps(2);
+    harness.get_by_label("Stick Click").scroll_to_me();
+    harness.run_steps(12);
     harness.get_by_label("Stick Click").click();
     harness.run_steps(2);
+    assert!(harness.query_by_label_contains("26 of ").is_some());
     harness.get_by_label("Save to Drum Maps presets").click();
     harness.run_steps(2);
     harness.get_by_label("Rebuild drum map").click();
@@ -260,4 +273,15 @@ fn rebuild_checklist_modal_filters_pieces_preserves_midi_and_upserts_preset_in_p
     harness.get_by_label("Cancel").click();
     harness.run_steps(2);
     assert!(!harness.state().drum_ui.rebuild.is_open(), "Cancel must close Rebuild modal");
+    {
+        let n = harness.state_mut();
+        n.drum_ui.rebuild.open(&mut n.app, &mut n.drums);
+    }
+    harness.run_steps(3);
+    let before = harness.state().drums.active_map(&harness.state().app).unwrap().clone();
+    harness.state_mut().app.set_drum_vst_state_b64_for_test(Some("different-preset".into()));
+    harness.get_by_label("Rebuild drum map").click();
+    harness.run_steps(2);
+    assert!(harness.state().app.error().is_some_and(|s| s.contains("changed")));
+    assert_eq!(harness.state().drums.active_map(&harness.state().app), Some(&before));
 }

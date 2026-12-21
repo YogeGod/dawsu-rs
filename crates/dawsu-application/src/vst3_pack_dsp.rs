@@ -53,7 +53,7 @@ impl PackLayer {
 }
 
 /// Envelope and trim parameters shared across all layers targeting the same output file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PackSampleSettings {
     /// Trim leading silence below `-60 dBFS` before applying `start_offset_ms`.
     pub auto_trim_silence: bool,
@@ -65,11 +65,23 @@ pub struct PackSampleSettings {
     pub fade_in_ms: u32,
     /// Linear fade-out duration (`0..=1_000` ms, default `10`).
     pub fade_out_ms: u32,
+    /// Sample Editor bands in dB. All zero bypasses EQ.
+    pub eq_db: [i8; 4],
+    /// Print the Sample Editor compressor at its default settings.
+    pub compressor: bool,
 }
 
 impl Default for PackSampleSettings {
     fn default() -> Self {
-        Self { auto_trim_silence: false, start_offset_ms: 0, max_length_ms: DEFAULT_MAX_LENGTH_MS, fade_in_ms: 0, fade_out_ms: DEFAULT_FADE_OUT_MS }
+        Self {
+            auto_trim_silence: false,
+            start_offset_ms: 0,
+            max_length_ms: DEFAULT_MAX_LENGTH_MS,
+            fade_in_ms: 0,
+            fade_out_ms: DEFAULT_FADE_OUT_MS,
+            eq_db: [0; 4],
+            compressor: false,
+        }
     }
 }
 
@@ -77,6 +89,8 @@ impl PackSampleSettings {
     /// Returns a copy with all fields clamped to their valid DSP ranges.
     pub fn clamped(self) -> Self {
         Self {
+            eq_db: self.eq_db.map(|gain| gain.clamp(-12, 12)),
+            compressor: self.compressor,
             auto_trim_silence: self.auto_trim_silence,
             start_offset_ms: self.start_offset_ms.min(START_OFFSET_MAX_MS),
             max_length_ms: self.max_length_ms.clamp(MAX_LENGTH_MIN_MS, MAX_LENGTH_MAX_MS),
@@ -221,12 +235,16 @@ pub fn mix_layers(raw_layers: &[Vec<f32>], gains_linear: &[f32]) -> Vec<f32> {
 /// Applies auto-trim leading silence, start offset, max length cap, fade-in, and fade-out to an
 /// interleaved stereo clip in place.
 pub fn apply_envelope_and_trim(clip: &mut Vec<f32>, sample_rate: u32, settings: PackSampleSettings) {
+    trim_and_fade(clip, sample_rate, settings);
+}
+
+fn trim_and_fade(clip: &mut Vec<f32>, sample_rate: u32, settings: PackSampleSettings) -> bool {
     sanitize_stereo(clip);
     let s = settings.clamped();
     let rate = f64::from(sample_rate.max(1));
     let total_frames = clip.len() / 2;
     if total_frames == 0 {
-        return;
+        return false;
     }
 
     if s.auto_trim_silence
@@ -246,8 +264,23 @@ pub fn apply_envelope_and_trim(clip: &mut Vec<f32>, sample_rate: u32, settings: 
     }
 
     let max_frames = ((f64::from(s.max_length_ms) / 1000.0) * rate).round() as usize;
+    // Inspect the discarded signal before the end fade masks the cut.
+    let cut = clip.get(max_frames * 2..).is_some_and(|tail| tail.iter().any(|v| v.abs() >= AUTO_TRIM_LEADING_THRESHOLD));
     if max_frames < clip.len() / 2 {
         clip.truncate(max_frames * 2);
+    }
+
+    if !clip.is_empty() && (s.eq_db != [0; 4] || s.compressor) {
+        let mut recipe = dawsu_sample_editor::SampleEditRecipe { eq_enabled: s.eq_db != [0; 4], comp_enabled: s.compressor, ..Default::default() };
+        if recipe.eq_enabled {
+            for (band, gain) in recipe.eq_bands.iter_mut().zip(s.eq_db) {
+                band.gain_db = f32::from(gain);
+            }
+            dawsu_sample_editor::eq::apply_filters_and_eq(clip, 2, sample_rate, &recipe);
+        }
+        if recipe.comp_enabled {
+            dawsu_sample_editor::dynamics::apply_compressor(clip, 2, sample_rate, &recipe);
+        }
     }
 
     if s.fade_in_ms > 0 {
@@ -279,11 +312,22 @@ pub fn apply_envelope_and_trim(clip: &mut Vec<f32>, sample_rate: u32, settings: 
     }
 
     sanitize_stereo(clip);
+    cut
 }
 
 /// Mixes raw per-layer stereo clips, applies per-file trim/envelope, and applies pack-level
 /// normalization according to `export_settings`.
 pub fn shape_pack_clips(files: &[super::PackFile], raw_layer_clips: &[Vec<Vec<f32>>], sample_rate: u32, export_settings: PackExportSettings) -> ShapedPack {
+    shape_with_tail_report(files, raw_layer_clips, sample_rate, export_settings, |_| {})
+}
+
+pub(super) fn shape_with_tail_report(
+    files: &[super::PackFile],
+    raw_layer_clips: &[Vec<Vec<f32>>],
+    sample_rate: u32,
+    export_settings: PackExportSettings,
+    mut report_cut: impl FnMut(usize),
+) -> ShapedPack {
     let target_dbfs = clamp_target_peak_dbfs(export_settings.target_peak_dbfs);
     let mut clips = Vec::with_capacity(files.len());
     let mut silent_indices = Vec::new();
@@ -301,7 +345,9 @@ pub fn shape_pack_clips(files: &[super::PackFile], raw_layer_clips: &[Vec<Vec<f3
                 let max_gain_db = file.layers.iter().map(|l| clamp_gain_db(l.gain_db)).fold(f32::NEG_INFINITY, f32::max);
                 let rel_gains: Vec<f32> = file.layers.iter().map(|l| db_to_linear(clamp_gain_db(l.gain_db) - max_gain_db)).collect();
                 let mut clip = mix_layers(layers_pcm, &rel_gains);
-                apply_envelope_and_trim(&mut clip, sample_rate, file.settings);
+                if trim_and_fade(&mut clip, sample_rate, file.settings) {
+                    report_cut(idx);
+                }
                 let peak = clip_peak(&clip);
                 if clip.is_empty() || peak < SILENT_PEAK_THRESHOLD {
                     sanitize_and_clamp(&mut clip);
@@ -321,7 +367,9 @@ pub fn shape_pack_clips(files: &[super::PackFile], raw_layer_clips: &[Vec<Vec<f3
                 let layers_pcm = raw_layer_clips.get(idx).map(Vec::as_slice).unwrap_or(&[]);
                 let gains: Vec<f32> = file.layers.iter().map(|l| db_to_linear(clamp_gain_db(l.gain_db))).collect();
                 let mut clip = mix_layers(layers_pcm, &gains);
-                apply_envelope_and_trim(&mut clip, sample_rate, file.settings);
+                if trim_and_fade(&mut clip, sample_rate, file.settings) {
+                    report_cut(idx);
+                }
                 clips.push(clip);
             }
             let report = bounce_plan::uniform_batch_normalize(&mut clips, target_dbfs);
@@ -337,7 +385,9 @@ pub fn shape_pack_clips(files: &[super::PackFile], raw_layer_clips: &[Vec<Vec<f3
                 let layers_pcm = raw_layer_clips.get(idx).map(Vec::as_slice).unwrap_or(&[]);
                 let gains: Vec<f32> = file.layers.iter().map(|l| db_to_linear(clamp_gain_db(l.gain_db))).collect();
                 let mut clip = mix_layers(layers_pcm, &gains);
-                apply_envelope_and_trim(&mut clip, sample_rate, file.settings);
+                if trim_and_fade(&mut clip, sample_rate, file.settings) {
+                    report_cut(idx);
+                }
                 sanitize_and_clamp(&mut clip);
                 if clip.is_empty() || clip_peak(&clip) < SILENT_PEAK_THRESHOLD {
                     silent_indices.push(idx);
@@ -495,6 +545,37 @@ mod tests {
     }
 
     #[test]
+    fn pack_fx_match_one_sample_editor_pass_and_leave_dry_audio_untouched() {
+        let dry = constant_stereo(4800, 0.7);
+        let mut expected = dry.clone();
+        let mut recipe = dawsu_sample_editor::SampleEditRecipe { eq_enabled: true, comp_enabled: true, ..Default::default() };
+        recipe.eq_bands[0].gain_db = -6.;
+        dawsu_sample_editor::eq::apply_filters_and_eq(&mut expected, 2, 48000, &recipe);
+        dawsu_sample_editor::dynamics::apply_compressor(&mut expected, 2, 48000, &recipe);
+        let mut settings = PackSampleSettings { fade_out_ms: 0, ..Default::default() };
+        let mut preview = dry.clone();
+        apply_envelope_and_trim(&mut preview, 48000, settings);
+        assert_eq!(dry, preview);
+        settings.eq_db[0] = -6;
+        settings.compressor = true;
+        apply_envelope_and_trim(&mut preview, 48000, settings);
+        assert!(preview == expected && preview != dry);
+        let file = make_file("kit.wav", vec![layer(36, 0.)], settings);
+        let export = PackExportSettings { normalize_mode: PackNormalizeMode::Off, ..Default::default() };
+        let output = shape_pack_clips(&[file], &[vec![dry]], 48000, export);
+        assert!(output.clips[0] == expected);
+    }
+
+    #[test]
+    fn tail_warning_ignores_silence_after_a_natural_decay() {
+        let settings = PackSampleSettings { max_length_ms: 100, ..Default::default() };
+        let mut clip = vec![0.00001; 600];
+        clip[..180].fill(0.5);
+        assert!(!trim_and_fade(&mut clip, 1000, settings));
+        assert_eq!(clip.len(), 200);
+    }
+
+    #[test]
     fn envelope_and_trim_apply_exact_auto_trim_offset_length_and_fades() {
         let rate = 1_000; // 1 frame == 1 ms
         // 40 ms leading near-silence (0.0001 < -60 dBFS) + 200 ms tone at 0.8.
@@ -505,7 +586,8 @@ mod tests {
         for _ in 0..200 {
             clip.extend_from_slice(&[0.8, -0.8]);
         }
-        let settings = PackSampleSettings { auto_trim_silence: true, start_offset_ms: 20, max_length_ms: 100, fade_in_ms: 10, fade_out_ms: 20 };
+        let settings =
+            PackSampleSettings { auto_trim_silence: true, start_offset_ms: 20, max_length_ms: 100, fade_in_ms: 10, fade_out_ms: 20, ..Default::default() };
         apply_envelope_and_trim(&mut clip, rate, settings);
         // 40 ms auto-trimmed -> 200 ms left -> 20 ms offset -> 180 ms left -> capped to 100 ms.
         assert_eq!(clip.len(), 100 * 2, "exact 100 frames after auto-trim, offset, and max length");

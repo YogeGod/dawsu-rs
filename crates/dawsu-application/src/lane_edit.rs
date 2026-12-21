@@ -11,12 +11,17 @@ impl Application {
     /// Claims a mapset name for `staged` beside `primary_lane`, keeps its bytes pending and
     /// registers its clip. Returns the new lane.
     pub(super) fn stage_backing(&mut self, primary_lane: &SampleIdentity, staged: StagedSample) -> Result<SampleIdentity, String> {
+        self.stage_backing_with_policy(primary_lane, staged, false)
+    }
+
+    pub(super) fn stage_backing_with_policy(&mut self, primary_lane: &SampleIdentity, staged: StagedSample, drum: bool) -> Result<SampleIdentity, String> {
         let d = self.doc_session.document.as_mut().ok_or("Open a difficulty first.")?;
-        let allow_index_one = matches!(
-            primary_lane,
-            SampleIdentity::Standard { index, .. } if index.get() == 0
-        );
-        let name = crate::layers::create_backing(d, primary_lane, &staged.ext, &staged.bytes, allow_index_one)?;
+        let allow_index_one = !drum
+            && matches!(
+                primary_lane,
+                SampleIdentity::Standard { index, .. } if index.get() == 0
+            );
+        let name = crate::layers::create_backing(d, primary_lane, &staged.ext, &staged.bytes, allow_index_one, drum)?;
         let lane = read_sample_file_name(&name).unwrap_or_else(|| SampleIdentity::File(name.clone()));
         // Keep the staged audio available for redo, but never expose its private backing
         // as a separate row. Once bound it inherits the logical slot's visibility.
@@ -323,11 +328,10 @@ impl Application {
     }
 
     fn apply_slot_overwrite_snapshot(&mut self, snap: crate::document::SlotOverwriteSnapshot) {
-        if let Some(doc) = self.doc_session.document.as_mut() {
-            match snap.pending {
-                Some(file) => doc.pending.adopt(file),
-                None => doc.pending.release(&snap.name),
-            }
+        if snap.pending.is_none()
+            && let Some(doc) = self.doc_session.document.as_mut()
+        {
+            doc.pending.release(&snap.name);
         }
         match snap.clip {
             Some(clip) => self.register_samples(vec![(snap.name, clip)], false),
@@ -349,6 +353,15 @@ impl Application {
             let before_key = doc.composer.history.evicted().saturating_add(before_pos as u64);
             let is_reorder = before_pos > 0 && doc.composer.history.steps().get(before_pos - 1).copied().is_some_and(is_layout_step);
             doc.restore_deleted_samples_before_undo(before_pos.saturating_sub(1))?;
+            if doc.composer.history.can_undo()
+                && let Some((before, _)) = doc.slot_overwrite_history.get(&before_key)
+                && let Some(file) = &before.pending
+            {
+                doc.pending.reclaim_slot(file)?;
+            }
+            if before_pos > 0 && doc.composer.history.steps()[before_pos - 1] != "Render VST3 drums" {
+                doc.drum_history.remove(&before_key);
+            }
             doc.composer.undo();
             if doc.composer.history.position() < before_pos {
                 undo_key = Some(before_key);
@@ -362,6 +375,8 @@ impl Application {
             }
         }
         if let Some(key) = undo_key {
+            self.restore_kit_step(key, false);
+            self.sync_render_history(key, false);
             self.apply_tick_override_undo(key);
             if let Some((before, _)) = self.doc_session.document.as_ref().and_then(|d| d.slot_overwrite_history.get(&key)).cloned() {
                 self.apply_slot_overwrite_snapshot(before);
@@ -385,6 +400,18 @@ impl Application {
         {
             let doc = self.doc_session.document.as_mut().ok_or("Open a difficulty first")?;
             let before_pos = doc.composer.history.position();
+            let next_key = doc.composer.history.evicted().saturating_add(before_pos as u64 + 1);
+            if doc.composer.history.can_redo()
+                && let Some((_, after)) = doc.slot_overwrite_history.get(&next_key)
+                && let Some(file) = &after.pending
+            {
+                doc.pending.reclaim_slot(file)?;
+            }
+            if doc.composer.history.can_redo() && doc.composer.history.steps()[before_pos] == "Render VST3 drums" {
+                doc.restore_render(next_key)?;
+            } else {
+                doc.drum_history.remove(&next_key);
+            }
             doc.composer.redo();
             let after_pos = doc.composer.history.position();
             if after_pos > before_pos {
@@ -401,6 +428,8 @@ impl Application {
             }
         }
         if let Some(key) = redo_key {
+            self.restore_kit_step(key, true);
+            self.sync_render_history(key, true);
             self.apply_tick_override_redo(key);
             if let Some((_, after)) = self.doc_session.document.as_ref().and_then(|d| d.slot_overwrite_history.get(&key)).cloned() {
                 self.apply_slot_overwrite_snapshot(after);
@@ -522,7 +551,7 @@ impl Application {
             .map(str::to_ascii_lowercase)
             .filter(|e| matches!(e.as_str(), "wav" | "ogg" | "mp3"))
             .unwrap_or_else(|| "wav".to_string());
-        let variant_name = super::layers::create_backing(doc, &source_identity, &ext, &bytes, false)?;
+        let variant_name = super::layers::create_backing(doc, &source_identity, &ext, &bytes, false, false)?;
         let variant_identity = read_sample_file_name(&variant_name).unwrap_or_else(|| SampleIdentity::File(variant_name.clone()));
         self.doc_session.document.as_mut().expect("open map was just validated").pending.add(&variant_name, &bytes)?;
         self.register_samples(vec![(variant_name.clone(), clip)], false);

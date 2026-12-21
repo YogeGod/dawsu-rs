@@ -516,7 +516,7 @@ impl SharedBase {
                                 {
                                     let time_ms = (((pos.x - inner.left()) / inner.width().max(1.0)) as f64 * duration).round() as i64;
                                     let vol = (((inner.bottom() - pos.y) / inner.height().max(1.0)) * 100.0).round().clamp(5.0, 100.0) as u32;
-                                    points.push(VolumePoint { time_ms, volume: vol, curve: CurveKind::Linear });
+                                    points.push(VolumePoint { time_ms, volume: vol, curve: CurveKind::default() });
                                     changed = true;
                                 }
                                 resp.on_hover_text("Click on the graph to add a volume curve point");
@@ -552,7 +552,7 @@ impl SharedBase {
                                 ui.add(egui::TextEdit::singleline(&mut self.point_volume).desired_width(48.0));
                                 if crate::chrome::primary_button(ui, "Add point at the playhead", !busy).clicked() {
                                     let volume = self.point_volume.trim().parse::<u32>().unwrap_or(100).clamp(5, 100);
-                                    points.push(VolumePoint { time_ms: app.position_ms().round() as i64, volume, curve: CurveKind::Linear });
+                                    points.push(VolumePoint { time_ms: app.position_ms().round() as i64, volume, curve: CurveKind::default() });
                                     changed = true;
                                 }
                                 if crate::chrome::secondary_button(ui, "Clear curve", !busy && !points.is_empty()).clicked() {

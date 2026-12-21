@@ -417,7 +417,7 @@ fn recovery_copy_with_project_gain_recovery_preserves_working_edits_without_warn
 }
 
 #[test]
-fn hs_mode_gain_recovery_aggregates_multiple_no_object_moments_in_same_group() {
+fn hs_mode_gain_recovery_preserves_distinct_times_in_same_group() {
     let fixture = Scratch::new("hs-gain-recovery-group");
     let path = fixture.path("map (HS).osu");
     let map = b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,1,100,1,0\n[HitObjects]\n256,192,0,1,0,1:1:1:100:\n";
@@ -460,18 +460,14 @@ fn hs_mode_gain_recovery_aggregates_multiple_no_object_moments_in_same_group() {
     reopened.playback.audio = None;
     reopened.doc_session.project_root = Some(sessions);
     open(&mut reopened, path.clone());
-    assert!(reopened.warnings().is_empty(), "unexpected warnings on reopen: {:?}", reopened.warnings());
-    let created = reopened
-        .document()
-        .unwrap()
-        .composer
-        .hitsounds()
-        .moments()
-        .iter()
-        .find(|m| matches!(m.place(), dawsu_hitsounding::Place::Circle(_)) && (m.time().ms() - 1000.0).abs() < 1.0)
-        .expect("synthesized HS circle should exist at 1000 ms");
-    assert!(created.has_hit(&normal) && created.has_hit(&whistle) && created.has_hit(&clap));
-    assert_eq!((created.hit_volume(&normal), created.hit_volume(&whistle), created.hit_volume(&clap)), (35, 50, 70));
+    assert_eq!(reopened.warnings(), &[crate::gain_recovery::DOWNGRADE_WARNING]);
+    let hits = reopened.document().unwrap().composer.hitsounds();
+    let sources: Vec<_> = hits.moments().iter().filter(|m| m.time().ms() >= 1000. && m.hits().next().is_some()).collect();
+    assert_eq!(sources.len(), 2);
+    assert_eq!((sources[0].time().ms(), sources[1].time().ms()), (1000., 1000.2));
+    assert_eq!((sources[0].hits().count(), sources[1].hits().count()), (2, 1));
+    assert!(sources[0].has_hit(&clap) && sources[0].has_hit(&whistle) && sources[1].has_hit(&normal));
+    assert_eq!((sources[1].hit_volume(&normal), sources[0].hit_volume(&whistle), sources[0].hit_volume(&clap)), (35, 50, 70));
 
     reopened.save_with_backups(fixture.path("backups2"));
     wait(&mut reopened);
@@ -551,7 +547,7 @@ fn same_session_recovery_copy_after_mixed_save_restores_working_edits_and_undo()
 }
 
 #[test]
-fn hs_mode_gain_recovery_skips_duplicate_lane_group_without_reopen_warning() {
+fn hs_mode_gain_recovery_keeps_each_occurrence_of_repeated_lane() {
     let fixture = Scratch::new("hs-gain-recovery-dup-lane");
     let path = fixture.path("map (HS).osu");
     let map = b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,1,100,1,0\n[HitObjects]\n256,192,0,1,0,1:1:1:100:\n";
@@ -592,7 +588,14 @@ fn hs_mode_gain_recovery_skips_duplicate_lane_group_without_reopen_warning() {
     reopened.playback.audio = None;
     reopened.doc_session.project_root = Some(sessions);
     open(&mut reopened, path);
-    assert!(reopened.warnings().is_empty(), "unexpected warnings on reopen: {:?}", reopened.warnings());
+    assert_eq!(reopened.warnings(), &[crate::gain_recovery::DOWNGRADE_WARNING]);
+    let hits = reopened.document().unwrap().composer.hitsounds();
+    let sources: Vec<_> = hits.moments().iter().filter(|m| m.time().ms() >= 1000. && m.hits().next().is_some()).collect();
+    assert_eq!(sources.len(), 2);
+    assert_eq!((sources[0].time().ms(), sources[1].time().ms()), (1000., 1000.2));
+    assert_eq!((sources[0].hits().count(), sources[1].hits().count()), (2, 1));
+    assert!(sources[0].has_hit(&clap) && sources[0].has_hit(&normal) && sources[1].has_hit(&normal));
+    assert_eq!((sources[0].hit_volume(&normal), sources[0].hit_volume(&clap), sources[1].hit_volume(&normal)), (35, 70, 90));
 }
 
 #[test]

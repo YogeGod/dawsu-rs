@@ -95,13 +95,17 @@ fn shared_base_window_captures_applies_edits_rules_and_volume_and_clears() {
     assert!(has(&harness, "No lane rules for this difficulty"));
     assert!(has(&harness, "Add rule"));
 
-    // Volume tab: add a point, flip it to Step and back, delete it, add two and clear the curve.
+    // Volume tab: add a point, flip it to Ramp and back, delete it, add two and clear the curve.
     click_last(&mut harness, "Volume");
     assert!(has(&harness, "No volume curve: 100% everywhere"));
     click_last(&mut harness, "Add point at the playhead");
     assert_eq!(harness.state().app.shared_base_volume_envelope(None).points.len(), 1);
-    click_last(&mut harness, "Ramp");
+    let curve = |h: &egui_kittest::Harness<'_, crate::Native>| h.state().app.shared_base_volume_envelope(None).points[0].curve;
+    assert_eq!(curve(&harness), dawsu_application::CurveKind::Step);
     click_last(&mut harness, "Step");
+    assert_eq!(curve(&harness), dawsu_application::CurveKind::Linear);
+    click_last(&mut harness, "Ramp");
+    assert_eq!(curve(&harness), dawsu_application::CurveKind::Step);
     click_last(&mut harness, "Delete");
     assert!(harness.state().app.shared_base_volume_envelope(None).points.is_empty());
     click_last(&mut harness, "Add point at the playhead");

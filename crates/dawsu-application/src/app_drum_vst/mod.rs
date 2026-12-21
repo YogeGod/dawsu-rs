@@ -2,7 +2,7 @@ mod bounce;
 mod live;
 
 pub use bounce::DrumVstBounceOutcome;
-pub(crate) use bounce::{DrumVstProcessedSample, build_drum_vst_preview_json, decode_and_process_drum_outputs};
+pub(crate) use bounce::{DrumVstProcessedSample, build_drum_vst_preview_json, decode_and_process_drum_outputs, reuse_matching_slots};
 
 /// Filename prefix for editable virtual VST3 drum kit lanes (not written to disk until Bounce).
 pub const VST_DRUM_LANE_PREFIX: &str = "vst-drum-";
@@ -77,6 +77,95 @@ mod tests {
         });
     }
 
+    #[test]
+    fn render_avoids_a_custom_hit_even_when_its_sample_is_missing() {
+        let scratch = Scratch::new("occupied-missing-sample");
+        let (mut app, _) = open_map(&scratch);
+        let lane = SampleIdentity::File("vst-drum-036-kick.wav".into());
+        hits_on(&mut app, &lane);
+        attach_mock(&mut app, HashMap::from([(lane, 36)]));
+        let mode = VelocityExportMode::ExactPerVolume;
+        let name = app.plan_drum_vst_render(mode).unwrap().jobs[0].filename.clone();
+        let other = SampleIdentity::File(name.clone());
+        app.doc_session.document.as_mut().unwrap().composer.apply("Add missing sample", |hits| {
+            hits.add_hit_with_volume(MomentId(0), other.clone(), 42);
+        });
+        let (plan, _) = app.render_drum_vst_to_wavs_with(mode, |_, _, plan, dir| fake_render(plan, dir)).unwrap();
+        assert_ne!(plan.jobs[0].filename, name);
+        let first = app.document().unwrap().composer.hitsounds().moment(MomentId(0));
+        assert_eq!(first.hits().count(), 2);
+        assert_eq!(first.hit_volume(&other), 42);
+    }
+
+    #[test]
+    fn recorded_strength_survives_preview_conversion_and_undo() {
+        let scratch = Scratch::new("recorded-strength");
+        let (mut app, _) = open_map(&scratch);
+        let lane = SampleIdentity::File("vst-drum-036-kick.wav".into());
+        hits_on(&mut app, &lane);
+        attach_mock(&mut app, HashMap::from([(lane.clone(), 36)]));
+        app.doc_session.document.as_mut().unwrap().composer.apply("Capture strengths", |hits| {
+            for (index, velocity) in [68, 69].into_iter().enumerate() {
+                assert!(hits.set_strike(MomentId(index), &lane, dawsu_hitsounding::model::DrumStrike { velocity, row_id: Some("kick".into()) }));
+            }
+        });
+        let original = dawsu_editor_composer::HitKey { moment: 1, lane: lane.clone() };
+        app.doc_session.document.as_mut().unwrap().composer.selected.replace([original.clone()]);
+        let mode = VelocityExportMode::ExactPerVolume;
+        let check = |plan: &Vst3DrumExportPlan| {
+            assert_eq!(plan.jobs.len(), 2);
+            assert_eq!(plan.assignments.iter().map(|a| (a.pitch, a.midi_velocity, a.original_volume)).collect::<Vec<_>>(), [(36, 68, 73), (36, 69, 73)]);
+        };
+        let preview = app
+            .preview_drum_vst_render_with(mode, bounce_plan::BounceAudioFormat::Wav16, false, |_, _, plan, dir| {
+                check(plan);
+                fake_render(plan, dir)
+            })
+            .unwrap();
+        assert_eq!(preview["samples"].as_array().unwrap().len(), 2);
+        app.render_drum_vst_to_wavs_with(mode, |_, _, plan, dir| {
+            check(plan);
+            fake_render(plan, dir)
+        })
+        .unwrap();
+        let names: Vec<_> = app.document().unwrap().pending.files().map(|file| file.name.clone()).collect();
+        assert_eq!(names.len(), 2);
+        let converted = app.document().unwrap().composer.selected.primary().cloned().unwrap();
+        assert_ne!(original, converted);
+        for undo in [true, false] {
+            if undo {
+                app.undo_with_layout().unwrap();
+            } else {
+                let path = app.document().unwrap().path.parent().unwrap().join(&names[1]);
+                std::fs::write(&path, b"someone else").unwrap();
+                assert!(app.redo_with_layout().is_err());
+                assert_eq!(std::fs::read(&path).unwrap(), b"someone else");
+                assert!(app.document().unwrap().pending.is_empty());
+                std::fs::remove_file(path).unwrap();
+                app.redo_with_layout().unwrap();
+            }
+            for name in &names {
+                assert_eq!(app.document().unwrap().pending.get(name).is_some(), !undo, "pending {name}");
+                assert_eq!(app.playback.samples.contains_key(&SampleIdentity::File(name.clone())), !undo, "playback {name}");
+            }
+            let composer = &app.document().unwrap().composer;
+            assert_eq!(composer.selected.primary(), Some(if undo { &original } else { &converted }));
+            assert_eq!(app.drum_vst().unwrap().routed_note_for(&lane), Some(36));
+            for (index, velocity) in [68, 69].into_iter().enumerate() {
+                let moment = composer.hitsounds().moment(MomentId(index));
+                let target = moment.hits().next().unwrap();
+                assert_eq!(target == &lane, undo);
+                assert_eq!(moment.hit_volume(target), 73);
+                assert_eq!(moment.strike(target).unwrap().velocity, velocity);
+            }
+        }
+        let end = app.document().unwrap().composer.history.position();
+        app.go_to_history(end - 1);
+        assert!(app.document().unwrap().pending.is_empty());
+        app.go_to_history(end);
+        assert_eq!(app.document().unwrap().pending.files().count(), 2);
+    }
+
     fn fake_render(plan: &Vst3DrumExportPlan, dir: &Path) -> Result<Vec<BounceOutput>, String> {
         vst3::execute_vst3_drum_export_with(plan, dir, 44_100, |_events, raw_path, _opts| {
             let mut raw = Vec::new();
@@ -99,6 +188,8 @@ mod tests {
             choke_group: None,
             input_note: None,
             midi_channel: None,
+            strength: None,
+            input_velocity: None,
             snap_divisor: None,
             muted: false,
             kind: dawsu_hitsounding::drums::DrumKind::from_name(name),
@@ -419,6 +510,7 @@ mod tests {
 
         // Preview JSON falls back to defaults for samples without a plan job and flags silence.
         let silent = DrumVstProcessedSample {
+            reused: false,
             name: "quiet.wav".into(),
             bytes: vec![0; 10],
             clip: Arc::new(AudioClip { samples: vec![0.0; 88_200], channels: 2, sample_rate: 44_100 }),
@@ -511,8 +603,9 @@ mod osu_name_tests {
         let mode = VelocityExportMode::Tiered { max_interval: 20 };
         let (plan, _) = app
             .render_drum_vst_to_wavs_with(mode, |_, _, plan, dir| {
-                vst3::execute_vst3_drum_export_with(plan, dir, 44_100, |_events, raw_path, _opts| {
-                    let raw: Vec<u8> = [0.5_f32, -0.5, 0.25, -0.25].iter().flat_map(|s| s.to_le_bytes()).collect();
+                vst3::execute_vst3_drum_export_with(plan, dir, 44_100, |events, raw_path, _opts| {
+                    let note = events.iter().find(|e| e.status & 0xf0 == 0x90).unwrap();
+                    let raw: Vec<u8> = [f32::from(note.data1) / 128., f32::from(note.data2) / 128., 0.25, -0.25].iter().flat_map(|s| s.to_le_bytes()).collect();
                     std::fs::write(raw_path, raw).unwrap();
                     Ok(false)
                 })
@@ -581,5 +674,113 @@ mod osu_name_tests {
         save(&mut app, scratch.path("backups"));
         assert_eq!(std::fs::read(mapset.join("drum-hitnormal.wav")).unwrap(), existing);
         assert!(mapset.join("drum-hitnormal2.wav").is_file() && mapset.join("drum-hitnormal3.wav").is_file());
+    }
+
+    #[test]
+    fn layered_conversion_keeps_a_free_snare_when_the_matching_index_is_taken_or_used_solo() {
+        for solo in [true, false] {
+            let scratch = Scratch::new("occupied-layer");
+            let mut existing: Vec<(&str, &[u8])> = vec![("drum-hitnormal.wav", b"kick")];
+            if !solo {
+                existing.push(("soft-hitclap2.ogg", b"taken"));
+            }
+            let (mut app, _) = kick_and_snare(&scratch, true, &existing);
+            if solo {
+                app.doc_session.document.as_mut().unwrap().composer.apply("Solo snare", |h| {
+                    h.remove_hit(MomentId(1), &lane(SampleSet::Drum, Hitsound::Normal, 0));
+                    h.add_hit_with_volume(MomentId(1), lane(SampleSet::Soft, Hitsound::Clap, 0), 40);
+                });
+            }
+            let plan = app.plan_drum_vst_render(VelocityExportMode::Tiered { max_interval: 20 }).unwrap();
+            assert!(plan.jobs.iter().any(|j| j.filename == "soft-hitclap.wav"), "{plan:?}");
+        }
+    }
+
+    #[test]
+    fn occupied_conversion_review_matches_staged_files_and_protects_sibling_slots() {
+        use crate::bounce_plan::BounceAudioFormat;
+        use std::collections::BTreeMap;
+        let scratch = Scratch::new("occupied-conversion-review");
+        let sibling = b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,3:0:2:0:\n";
+        let original = b"occupied";
+        let (mut app, root) = kick_and_snare(&scratch, true, &[("drum-hitnormal.wav", original), ("Sibling.osu", sibling)]);
+        let mode = VelocityExportMode::Tiered { max_interval: 20 };
+        let review =
+            || app.review_drum_conversion(mode, BounceAudioFormat::Wav16, false, false).unwrap().recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+        let checked = review();
+        assert_eq!(checked.rows(), review().rows());
+        assert_eq!(checked.rows().len(), 3);
+        assert!(app.document().unwrap().pending.is_empty());
+        assert!(checked.rows().iter().all(|r| r["filename"] != "drum-hitnormal2.wav"), "sibling slot claimed: {:?}", checked.rows());
+        assert!(checked.rows().iter().any(|r| r["siblings"][0] == "Sibling.osu"));
+        let plan = bounce(&mut app);
+        let staged: BTreeMap<_, _> = app.document().unwrap().pending.files().map(|f| (f.name.clone(), std::fs::read(&f.path).unwrap())).collect();
+        assert_eq!(staged.len(), checked.rows().len());
+        assert_eq!(staged.values().collect::<std::collections::BTreeSet<_>>().len(), 3);
+        assert!(staged.contains_key("soft-hitclap3.wav"));
+        for (row, job) in checked.rows().iter().zip(&plan.jobs) {
+            assert_eq!(row["filename"], job.filename);
+            assert_eq!(row["pitch"], job.pitch);
+            assert_eq!(row["velocity"], job.midi_velocity);
+            assert_eq!(row["usageCount"], job.hit_count);
+            assert!(staged.contains_key(&job.filename));
+            assert!(!root.join(&job.filename).exists());
+        }
+        save(&mut app, scratch.path("backups"));
+        assert_eq!(std::fs::read(root.join("drum-hitnormal.wav")).unwrap(), original);
+        assert_eq!(std::fs::read(root.join("Sibling.osu")).unwrap(), sibling);
+        assert!(!root.join("drum-hitnormal2.wav").exists());
+        let wavs = || {
+            std::fs::read_dir(&root)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .filter(|p| p.extension().is_some_and(|ext| ext == "wav"))
+                .map(|p| (p.file_name().unwrap().to_string_lossy().into_owned(), std::fs::read(&p).unwrap()))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let first = wavs();
+        assert_eq!(first.len(), 4);
+        let map = root.join("Map.osu");
+        let saved = std::fs::read(&map).unwrap();
+        save(&mut app, scratch.path("backups"));
+        assert_eq!(wavs(), first);
+        assert_eq!(std::fs::read(&map).unwrap(), saved);
+        let mut reopened = open(&scratch, &map);
+        let mut routes = HashMap::new();
+        for hit in &plan.assignments {
+            let slot = dawsu_hitsounding::rules::read_sample_file_name(&hit.filename).unwrap();
+            let moment = reopened.document().unwrap().composer.hitsounds().moments().iter().find(|m| m.time().ms() == hit.time_ms).unwrap();
+            assert!(moment.has_hit(&slot), "{slot:?} at {}", hit.time_ms);
+            assert_eq!(moment.hit_volume(&slot), i32::from(hit.original_volume));
+            routes.insert(slot, hit.pitch);
+        }
+        let (mut handle, _source) =
+            drum_vst::DrumVstLiveHandle::new("vst-mock".into(), "Mock Kit".into(), "mock.vst3".into(), None, true, Box::new(NullProcessor));
+        handle.set_routed_notes(routes);
+        reopened.plugins.drum_vst = Some(handle);
+        let repeated = bounce(&mut reopened);
+        let files =
+            |plan: &Vst3DrumExportPlan| plan.jobs.iter().map(|j| (j.pitch, j.midi_velocity, j.filename.clone())).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(files(&repeated), files(&plan));
+        assert!(reopened.document().unwrap().pending.is_empty());
+        save(&mut reopened, scratch.path("backups"));
+        assert_eq!(wavs(), first);
+        assert_eq!(std::fs::read(root.join("Sibling.osu")).unwrap(), sibling);
+        assert_eq!(std::fs::read(&map).unwrap(), saved);
+        // Same length, different audio on the independent kick layer.
+        let changed = root.join("drum-hitnormal4.wav");
+        let mut replacement = first["drum-hitnormal4.wav"].clone();
+        *replacement.last_mut().unwrap() ^= 1;
+        std::fs::write(&changed, &replacement).unwrap();
+        let revised = bounce(&mut reopened);
+        assert_eq!(reopened.document().unwrap().pending.files().count(), 1);
+        assert_eq!(files(&revised).intersection(&files(&plan)).count(), 2);
+        assert_eq!(std::fs::read(&changed).unwrap(), replacement);
+        for (name, bytes) in staged {
+            if name == "drum-hitnormal4.wav" {
+                continue;
+            }
+            assert_eq!(std::fs::read(root.join(&name)).unwrap_or_else(|e| panic!("{name}: {e}")), bytes);
+        }
     }
 }

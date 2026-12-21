@@ -2,6 +2,12 @@
 //! for long-running sidecar, bounce, sound-set, and mixer FX operations.
 
 mod activity;
+mod drum_review;
+mod drum_revision;
+mod drum_take;
+pub use drum_review::DrumConversionReview;
+use drum_revision::DrumRevision;
+use drum_take::DrumTake;
 mod keysounds;
 use crate::app_drum_vst::{DrumVstBounceOutcome, DrumVstProcessedSample, build_drum_vst_preview_json, decode_and_process_drum_outputs};
 use crate::bounce_plan::BounceAudioFormat;
@@ -16,12 +22,14 @@ use crate::vst3::{
     BounceOutput, PluginRole, VelocityExportMode, Vst3Blacklist, Vst3DrumExportPlan, Vst3Error, Vst3ScanReport, run_offline_drum_export,
     scan_dirs_with_blacklist,
 };
-use crate::{Application, DrumVstSource, pending};
+use crate::{Application, DrumVstSource};
 use dawsu_audio_instruments::SampleInstrument;
 use dawsu_audio_instruments::host::{HostSession, ProcessTransport};
 use dawsu_keysounding::generate::{GeneratePlan, plan_generate_keysounds};
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 
 pub(crate) mod vst3_remember;
@@ -30,11 +38,12 @@ type DrumVstBounceWorkerOutput = Result<DrumVstBounceWorkerDone, String>;
 
 enum DrumVstBounceWorkerDone {
     Preview {
-        generation: u64,
+        revision: Box<DrumRevision>,
         payload: Value,
+        take: Option<Box<DrumTake>>,
     },
     Rendered {
-        generation: u64,
+        revision: Box<DrumRevision>,
         plan: Vst3DrumExportPlan,
         outputs: Vec<BounceOutput>,
         hit_sources: Vec<DrumVstSource>,
@@ -86,6 +95,7 @@ pub(crate) struct AsyncJobsState {
     vst3_scan: Option<mpsc::Receiver<Vst3ScanResult>>,
     vst3_scan_result: Option<Result<Vst3ScanReport, Vst3Error>>,
     drum_vst_bounce: Option<mpsc::Receiver<DrumVstBounceWorkerOutput>>,
+    drum_take: Option<Box<DrumTake>>,
     drum_vst_bounce_result: Option<Result<DrumVstBounceOutcome, String>>,
     keysounds_vst3_load: Option<mpsc::Receiver<KeysoundsVst3WorkerOutput>>,
     keysounds_vst3_load_result: Option<Result<Value, String>>,
@@ -200,87 +210,6 @@ impl Application {
             blocked: Vec::new(),
             sidecar_available: self.plugins.vst3.is_sidecar_available(),
         }))
-    }
-
-    pub fn spawn_drum_vst_bounce(
-        &mut self,
-        mode: VelocityExportMode,
-        format: BounceAudioFormat,
-        normalize: bool,
-        auto_trim: bool,
-        preview_only: bool,
-    ) -> Result<(), String> {
-        self.jobs.async_jobs.refuse_second_bounce()?;
-        if !preview_only && (self.jobs.busy || self.is_stroke_open()) {
-            return Err("Finish the current operation before rendering drums.".into());
-        }
-        let (mut plan, hit_sources) = self.plan_drum_vst_render_with_sources(mode)?;
-        let mapset_root = self.doc_session.document.as_ref().and_then(|d| d.path.parent().map(Path::to_path_buf)).ok_or("Map folder unavailable.")?;
-        if plan.jobs.is_empty() {
-            if !preview_only {
-                return Err("No hits found on mapped VST3 drum lanes.".into());
-            }
-            let base_bytes = mapset_disk_bytes_pub(&mapset_root);
-            self.jobs.async_jobs.drum_vst_bounce_result = Some(Ok(DrumVstBounceOutcome::Preview(json!({
-                "baseBytes": base_bytes,
-                "bouncedBytes": 0u64,
-                "samples": [],
-            }))));
-            self.bump_view_revision();
-            return Ok(());
-        }
-        let instance_id = self.plugins.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or("Load a Drum VST3 instrument first.")?;
-        let (plugin_path, plugin_uid) =
-            self.plugins.vst3.instance_info(&instance_id).ok_or_else(|| format!("VST3 plug-in instance '{instance_id}' is not loaded."))?;
-        let state_b64 = self.plugins.vst3.get_plugin_state(&instance_id).ok();
-        let host_exe = self.plugins.vst3.host_executable().map_err(|e| e.to_string())?;
-        let shm_name = self.plugins.vst3.next_shm_name();
-        let generation = self.doc_session.document_generation;
-        let base_bytes = if preview_only { mapset_disk_bytes_pub(&mapset_root) } else { 0 };
-        let work_dir = if preview_only {
-            self.shell.data_root.join("renders").join(format!("preview-{}", std::process::id()))
-        } else {
-            self.shell.data_root.join("renders").join(pending::mapset_key(&mapset_root))
-        };
-        self.keysound.bounce_cancel.reset();
-        let cancel = self.keysound.bounce_cancel.clone();
-        let warnings = self.plugins.vst3.warnings().clone();
-        let (send, recv) = mpsc::channel();
-        self.jobs.async_jobs.drum_vst_bounce = Some(recv);
-        self.jobs.async_jobs.drum_vst_bounce_result = None;
-        self.bump_view_revision();
-
-        std::thread::spawn(move || {
-            let outcome = (|| -> Result<DrumVstBounceWorkerDone, String> {
-                let mut outputs = run_offline_drum_export(
-                    host_exe,
-                    shm_name,
-                    plugin_path,
-                    plugin_uid,
-                    state_b64,
-                    &plan,
-                    &work_dir,
-                    44_100,
-                    auto_trim,
-                    Some(&cancel),
-                    &warnings,
-                )
-                .map_err(|e| e.to_string())?;
-                let remove_dir = preview_only.then_some(work_dir.as_path());
-                let staged_samples = decode_and_process_drum_outputs(&mut outputs, &mut plan, format, normalize, remove_dir, Some(&cancel))?;
-                if cancel.is_cancelled() {
-                    return Err("Render cancelled.".into());
-                }
-                if preview_only {
-                    let payload = build_drum_vst_preview_json(&plan, base_bytes, &staged_samples);
-                    Ok(DrumVstBounceWorkerDone::Preview { generation, payload })
-                } else {
-                    Ok(DrumVstBounceWorkerDone::Rendered { generation, plan, outputs, hit_sources, staged_samples })
-                }
-            })();
-            let _ = send.send(outcome);
-        });
-        Ok(())
     }
 
     pub fn take_drum_vst_bounce_result(&mut self) -> Option<Result<DrumVstBounceOutcome, String>> {
@@ -455,20 +384,21 @@ impl Application {
 
         if let Some(msg) = try_take_channel(&mut self.jobs.async_jobs.drum_vst_bounce) {
             self.jobs.async_jobs.drum_vst_bounce_result = Some(match msg {
-                Ok(Ok(DrumVstBounceWorkerDone::Preview { generation, payload })) => {
+                Ok(Ok(DrumVstBounceWorkerDone::Preview { revision, payload, take })) => {
                     if self.keysound.bounce_cancel.is_cancelled() {
                         Err("Render cancelled.".into())
-                    } else if generation != self.doc_session.document_generation || self.doc_session.document.is_none() {
-                        Err("Difficulty changed while previewing Drum VST3.".into())
+                    } else if DrumRevision::capture(self).as_deref() != Some(&revision) {
+                        Err("The difficulty or drum kit changed. Preview again.".into())
                     } else {
+                        self.jobs.async_jobs.drum_take = take;
                         Ok(DrumVstBounceOutcome::Preview(payload))
                     }
                 }
-                Ok(Ok(DrumVstBounceWorkerDone::Rendered { generation, plan, outputs, hit_sources, staged_samples })) => {
+                Ok(Ok(DrumVstBounceWorkerDone::Rendered { revision, plan, outputs, hit_sources, staged_samples })) => {
                     if self.keysound.bounce_cancel.is_cancelled() {
                         Err("Render cancelled.".into())
-                    } else if generation != self.doc_session.document_generation || self.doc_session.document.is_none() {
-                        Err("Difficulty changed while rendering Drum VST3.".into())
+                    } else if DrumRevision::capture(self).as_deref() != Some(&revision) {
+                        Err("The difficulty or drum kit changed. Render again.".into())
                     } else if self.jobs.busy || self.is_stroke_open() {
                         Err("Finish the current operation before committing rendered drums.".into())
                     } else {
@@ -658,6 +588,144 @@ Version: Normal
             std::thread::sleep(Duration::from_millis(5));
         }
         panic!("timed out polling async job");
+    }
+
+    #[test]
+    fn cached_drum_take_commits_without_reopening_the_instrument() {
+        check_cached_take(false);
+    }
+
+    #[test]
+    fn cached_drum_take_rejects_replaced_audio_after_preview() {
+        check_cached_take(true);
+    }
+
+    fn check_cached_take(replace: bool) {
+        struct Silent;
+        impl crate::drum_vst::DrumBlockProcessor for Silent {
+            fn process_block(&mut self, _: f64, _: &[crate::drum_vst::ShmEvent], _: &mut [f32], _: &mut [f32]) -> bool {
+                true
+            }
+        }
+        let scratch = Scratch::new("late-preview");
+        let path = scratch.path("map.osu");
+        let existing = scratch.path("normal-hitnormal3.wav");
+        let pcm = vec![0.31; 2048];
+        let bytes = crate::bounce_plan::encode_wav16_stereo(&pcm, 44100);
+        if replace {
+            std::fs::write(&existing, &bytes).unwrap();
+            std::fs::write(&path, MINIMAL_MAP.replace("0:0:0:0:", "1:0:3:0:")).unwrap();
+        } else {
+            std::fs::write(&path, MINIMAL_MAP).unwrap();
+        }
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(path);
+        poll_until(&mut app, |app| !app.jobs.busy);
+        let lane = app.document().unwrap().composer.hitsounds().moment(dawsu_hitsounding::MomentId(0)).hits().next().unwrap().clone();
+        let (mut kit, _source) = crate::drum_vst::DrumVstLiveHandle::new("id".into(), "kit".into(), "kit.vst3".into(), None, true, Box::new(Silent));
+        kit.set_routed_notes([(lane.clone(), 36)].into());
+        app.plugins.drum_vst = Some(kit);
+        let mode = VelocityExportMode::ExactPerVolume;
+        let format = BounceAudioFormat::Wav16;
+        let review = app.review_drum_conversion(mode, BounceAudioFormat::OggVorbis, true, true).unwrap().recv().unwrap().unwrap();
+        assert_eq!(review.rows().len(), 1);
+        assert_eq!(review.max_wav_bytes(), 1_920_044);
+        assert!(review.rows()[0]["filename"].as_str().unwrap().ends_with(".ogg"));
+        assert_eq!(review.rows()[0]["pitch"], 36);
+        app.plugins.drum_vst.as_ref().unwrap().set_choke_groups([(36, 2)].into());
+        assert!(app.preview_reviewed_drums(review).unwrap_err().contains("changed"));
+        let (plan, hit_sources) = app.plan_drum_vst_render_with_sources(mode).unwrap();
+        assert_eq!(plan.jobs.len(), 1);
+        let name = plan.jobs[0].filename.clone();
+        let mut staged_samples = vec![DrumVstProcessedSample {
+            reused: false,
+            name: name.clone(),
+            bytes: bytes.clone(),
+            clip: Arc::new(dawsu_audio::AudioClip { samples: pcm, channels: 2, sample_rate: 44100 }),
+        }];
+        let mut outputs = vec![BounceOutput { path: scratch.path(&name), frames: 1024, sample_rate: 44100, peak: 0.31, truncated: false }];
+        let revision = DrumRevision::capture(&app).unwrap();
+        let (send, recv) = mpsc::channel();
+        app.jobs.async_jobs.drum_vst_bounce = Some(recv);
+        let original = plan.clone();
+        let mut plan = plan;
+        let inputs = app.drum_render_inputs().unwrap();
+        crate::app_drum_vst::reuse_matching_slots(&inputs.root, &inputs.pending, &hit_sources, &mut plan, &mut outputs, &mut staged_samples).unwrap();
+        let name = plan.jobs[0].filename.clone();
+        let payload = build_drum_vst_preview_json(&plan, 0, &staged_samples);
+        assert_eq!(payload["samples"][0]["reused"], replace);
+        if replace {
+            assert_eq!(payload["bouncedBytes"], 0);
+            let mut changed = bytes.clone();
+            *changed.last_mut().unwrap() ^= 1;
+            std::fs::write(&existing, changed).unwrap();
+        }
+        let take = Box::new(DrumTake {
+            revision: revision.clone(),
+            state: None,
+            settings: (mode, format, true, true),
+            original,
+            plan,
+            outputs,
+            hit_sources,
+            staged_samples,
+        });
+        send.send(Ok(DrumVstBounceWorkerDone::Preview { revision, payload, take: Some(take) })).unwrap();
+        app.poll_async_jobs();
+        assert!(app.take_drum_vst_bounce_result().unwrap().is_ok());
+        assert_eq!(app.drum_take_clip(&name).unwrap().samples[0], 0.31);
+        assert!(app.spawn_drum_vst_bounce(mode, format, false, true, false).is_err());
+        app.spawn_drum_vst_bounce(mode, format, true, true, false).unwrap();
+        poll_until(&mut app, |app| app.jobs.async_jobs.drum_vst_bounce_result.is_some());
+        if replace {
+            assert!(app.take_drum_vst_bounce_result().unwrap().unwrap_err().contains("normal-hitnormal3.wav changed"));
+            assert!(app.document().unwrap().pending.is_empty());
+            assert_ne!(std::fs::read(existing).unwrap(), bytes);
+            return;
+        }
+        assert!(matches!(app.take_drum_vst_bounce_result(), Some(Ok(DrumVstBounceOutcome::Rendered { .. }))));
+        assert_eq!(std::fs::read(&app.document().unwrap().pending.get(&name).unwrap().path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn delayed_drum_preview_rejects_edits_and_rerouting_on_same_map() {
+        struct Silent;
+        impl crate::drum_vst::DrumBlockProcessor for Silent {
+            fn process_block(&mut self, _: f64, _: &[crate::drum_vst::ShmEvent], _: &mut [f32], _: &mut [f32]) -> bool {
+                true
+            }
+        }
+        let scratch = Scratch::new("late-preview");
+        let path = scratch.path("map.osu");
+        std::fs::write(&path, MINIMAL_MAP).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(path);
+        poll_until(&mut app, |app| !app.jobs.busy);
+        let lane = app.document().unwrap().composer.lanes[0].clone();
+        let (mut kit, _source) = crate::drum_vst::DrumVstLiveHandle::new("id".into(), "kit".into(), "kit.vst3".into(), None, true, Box::new(Silent));
+        kit.set_routed_notes([(lane.clone(), 36)].into());
+        app.plugins.drum_vst = Some(kit);
+        for case in ["unchanged", "edit", "routing", "mute", "choke", "kit"] {
+            let revision = DrumRevision::capture(&app).unwrap();
+            let (send, receive) = mpsc::channel();
+            app.jobs.async_jobs.drum_vst_bounce = Some(receive);
+            let kit = app.plugins.drum_vst.as_mut().unwrap();
+            match case {
+                "edit" => {
+                    app.doc_session.document.as_mut().unwrap().composer.apply("gain", |hits| {
+                        hits.set_volume(dawsu_hitsounding::MomentId(0), 40);
+                    });
+                }
+                "routing" => kit.set_routed_notes([(lane.clone(), 38)].into()),
+                "mute" => kit.set_lane_vst_muted(&lane, true),
+                "choke" => kit.set_choke_groups([(38, 1)].into()),
+                "kit" => app.doc_session.document.as_mut().unwrap().drum_map_json = Some("{}".into()),
+                _ => {}
+            }
+            send.send(Ok(DrumVstBounceWorkerDone::Preview { revision, payload: json!({}), take: None })).unwrap();
+            app.poll_async_jobs();
+            assert_eq!(app.take_drum_vst_bounce_result().unwrap().is_ok(), case == "unchanged", "{case}");
+        }
     }
 
     #[test]

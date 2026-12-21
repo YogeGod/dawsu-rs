@@ -244,7 +244,7 @@ impl Application {
     pub fn set_viewport(&mut self, start_ms: f64, zoom: f64, row_height: f32) {
         let bound = self.duration_ms().max(600_000.0) * 10.0;
         self.set_view_start(start_ms.clamp(-bound, bound));
-        self.editor_view.zoom = zoom.clamp(MIN_ZOOM, 3.0);
+        self.editor_view.zoom = zoom.clamp(MIN_ZOOM, 20.0);
         self.editor_view.row_height = row_height.clamp(20.0, 65.0);
         self.bump_view_revision();
     }

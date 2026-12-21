@@ -358,6 +358,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn compact_drum_backing_skips_sibling_reservations_and_reuses_the_current_take() {
+        use dawsu_foundation::{Hitsound, SampleSet};
+        let scratch = Scratch::new("compact-apply");
+        let dir = scratch.path("map");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Test - Drums (Me) [Hard].osu");
+        fs::write(&path, MAP).unwrap();
+        fs::write(dir.join("drum-hitnormal36.wav"), wav(128, 1200)).unwrap();
+        fs::write(dir.join("sibling.osu"), MAP.replace("1:1:1:0:", "1:1:3:0:")).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(path);
+        wait(&mut app, |a| !a.jobs.busy);
+        let target = |index| crate::drum_library::drum_osu_target(SampleSet::Drum, Hitsound::Normal, index);
+        let staged = |level| crate::lane_edit::stage_sample_bytes("wav", wav(128, level)).unwrap();
+        let row = app.document().unwrap().composer.lanes.iter().position(|l| *l == target(0)).unwrap();
+        let first = app.replace_lane_with_staged(row, staged(2300), None).unwrap();
+        assert_eq!(first, target(2));
+        let current = app.document().unwrap().composer.lanes.iter().position(|l| *l == first).unwrap();
+        assert_eq!(app.replace_lane_with_staged(current, staged(2300), None).unwrap(), first);
+        assert_eq!(app.replace_lane_with_staged(current, staged(3200), None).unwrap(), target(4));
+        assert_eq!(fs::read(dir.join("drum-hitnormal36.wav")).unwrap(), wav(128, 1200));
+    }
+
     /// PR #249 review: Drum Map Setup applies from Hitsounds mode, where the app keeps no drum row
     /// groups. An alias row (two lanes on one sample) must still replace every merged lane.
     #[test]

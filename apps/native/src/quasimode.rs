@@ -36,12 +36,12 @@ fn single_plain_key(label: &str) -> Option<char> {
 }
 
 /// `buildToolKeyMap` from the editor's shortcuts (`(command, about, keys)`): each tool's plain
-/// one-key shortcuts, 4 left out (it is the dual key).
+/// one-key shortcuts. Only an unchanged 4 / Erase binding has dual behavior.
 pub fn build_tool_key_map(shortcuts: &[(&str, &str, Vec<String>)]) -> Vec<(char, ToolKind)> {
     let mut map: Vec<(char, ToolKind)> = Vec::new();
     for (command, _, keys) in shortcuts {
         let Some(tool) = tool_of(command) else { continue };
-        for key in keys.iter().filter_map(|k| single_plain_key(k)).filter(|k| *k != MORE_TOOLS_KEY) {
+        for key in keys.iter().filter_map(|k| single_plain_key(k)) {
             map.retain(|(k, _)| *k != key);
             map.push((key, tool));
         }
@@ -272,7 +272,51 @@ impl Quasimode<ToolKind> {
         repeat: bool,
         now: f64,
     ) -> bool {
-        self.key_down_with_dual(host, map, Some((MORE_TOOLS_KEY, ToolKind::Erase)), key, ctrl, shift, alt, repeat, now)
+        let dual = (MORE_TOOLS_KEY, ToolKind::Erase);
+        self.key_down_with_dual(host, map, map.contains(&dual).then_some(dual), key, ctrl, shift, alt, repeat, now)
+    }
+}
+
+impl crate::Native {
+    pub(crate) fn handle_tool_keys(&mut self, ctx: &eframe::egui::Context, stroke_active: bool, over_graph: bool) -> Vec<eframe::egui::Key> {
+        use crate::input;
+        use eframe::egui;
+        let now = ctx.input(|i| i.time) * 1000.0;
+        let key_events: Vec<(egui::Key, bool, bool, egui::Modifiers)> = ctx.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    // Key-ups always end a held key, wherever the pointer is (Tauri listens on the window).
+                    egui::Event::Key { key, pressed, repeat, modifiers, .. } if !over_graph || !*pressed => Some((*key, *pressed, *repeat, *modifiers)),
+                    _ => None,
+                })
+                .collect()
+        });
+        let typing = self.musical_typing || self.app.tap_recording_armed();
+        let tool_keys =
+            if !stroke_active && key_events.iter().any(|(key, pressed, repeat, m)| *pressed && !*repeat && input::tap_slot(*key, *m, typing).is_none()) {
+                build_tool_key_map(&self.app.shortcuts())
+            } else {
+                Vec::new()
+            };
+        let mut host = AppHost { app: &mut self.app, dragging: self.stroke || stroke_active };
+        let mut taken = Vec::new();
+        for (key, pressed, repeat, m) in key_events {
+            let Some(c) = key_char(key) else { continue };
+            if !pressed {
+                self.quasimode.key_up(&mut host, c, now);
+            } else if !stroke_active
+                && input::tap_slot(key, m, typing).is_none()
+                && self.quasimode.key_down(&mut host, &tool_keys, c, m.ctrl || m.command, m.shift, m.alt, repeat, now)
+            {
+                taken.push(key);
+            }
+        }
+        self.quasimode.tick(&mut host, now);
+        if self.quasimode.is_active() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(30));
+        }
+        taken
     }
 }
 
@@ -316,7 +360,7 @@ mod tests {
     #[test]
     fn the_key_map_follows_the_shortcuts() {
         use ToolKind::*;
-        assert_eq!(daw(), [('1', Select), ('2', Grab), ('3', Draw), ('5', Mute), ('6', Ramp)]);
+        assert_eq!(daw(), [('1', Select), ('2', Grab), ('3', Draw), ('4', Erase), ('5', Mute), ('6', Ramp)]);
         let s = |id, k: &str| (id, "", vec![k.to_string()]);
         let custom = build_tool_key_map(&[s("toolSelect", "Q"), s("toolDraw", "W"), s("toolErase", "E"), s("toolRange", "R"), s("toolRamp", "Ctrl+R")]);
         assert_eq!(custom, [('q', Select), ('w', Draw), ('e', Erase), ('r', Range)]);

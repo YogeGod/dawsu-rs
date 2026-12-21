@@ -539,39 +539,32 @@ fn a_slider_body_whistle_compiles_back_and_leaves_the_nodes_alone() {
 }
 
 #[test]
-fn hitsounds_rs_explicit_canonical_filenames_merge_into_standard_lanes() {
-    let text = "\
-osu file format v14
-
-[General]
-Mode:0
-
-[Difficulty]
-SliderMultiplier:1.4
-SliderTickRate:1
-
-[TimingPoints]
-0,500,4,2,0,70,1,0
-
-[HitObjects]
-256,192,1000,1,0,0:0:0:80:drum-hitnormal.wav
-256,192,1500,1,0,0:0:0:80:drum-hitnormal
-256,192,2000,1,0,0:0:0:80:soft-hitclap2.wav
-256,192,2500,1,0,0:0:0:80:custom_fx.wav
-";
+fn explicit_canonical_filenames_retain_the_selected_format_on_edit_and_import() {
+    let text = "osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,2,0,70,1,0\n[HitObjects]\n\\
+        128,192,1000,1,0,0:0:0:80:drum-hitnormal.wav\n\\
+        256,192,1000,1,0,0:0:0:80:drum-hitnormal.ogg\n\\
+        256,192,1500,1,0,0:0:0:80:soft-hitclap2.wav\n";
+    let folder: Vec<String> = ["drum-hitnormal.wav", "drum-hitnormal.ogg", "soft-hitclap2.wav"].into_iter().map(String::from).collect();
     let file = read(text.as_bytes());
-    let folder = vec!["drum-hitnormal.wav".to_string(), "soft-hitclap2.wav".to_string(), "custom_fx.wav".to_string()];
-    let h = dec_with(&file, &folder);
-
-    let drum_norm = SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(1) };
-    let soft_clap2 = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(2) };
-    let custom = SampleIdentity::File("custom_fx.wav".into());
-
-    assert!(h.moments()[0].has_hit(&drum_norm), "drum-hitnormal.wav must merge into Standard drum-hitnormal index 1");
-    assert!(h.moments()[1].has_hit(&drum_norm), "extensionless drum-hitnormal must merge into Standard drum-hitnormal index 1");
-    assert!(h.moments()[2].has_hit(&soft_clap2), "soft-hitclap2.wav must merge into Standard soft-hitclap index 2");
-    assert!(h.moments()[3].has_hit(&custom), "genuinely custom filename stays SampleIdentity::File");
-    assert!(!h.lanes().iter().any(|l| matches!(&l.identity, SampleIdentity::File(n) if n.starts_with("drum-hitnormal") || n.starts_with("soft-hitclap2"))));
+    let mut hits = dec_with(&file, &folder);
+    let verify = |hits: &Hitsounds| {
+        for (index, name) in folder.iter().enumerate() {
+            let lane = SampleIdentity::File(name.clone());
+            assert!(hits.moment(MomentId(index)).has_hit(&lane), "{name}");
+            assert_eq!(hits.lane(&lane).unwrap().source, LaneSource::File(name.clone()));
+        }
+    };
+    verify(&hits);
+    for index in 0..3 {
+        hits.set_volume(MomentId(index), 67);
+    }
+    let (saved, problems) = comp(&file, &hits, Placement::GreenLines);
+    assert!(problems.is_empty(), "{problems:?}");
+    verify(&dec_with(&reopen(&saved), &folder));
+    let mania = dawsu_hitsounding::mania_import::parse_mania_hitsounds_bytes(text.replace("Mode:0", "Mode:3").as_bytes()).unwrap();
+    for name in folder {
+        assert!(mania.iter().any(|hit| hit.lane == SampleIdentity::File(name.clone())), "{name}");
+    }
 }
 
 // ---------------------------------------------------------------- cancel, progress and saving

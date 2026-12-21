@@ -69,7 +69,11 @@ fn build(
                     if let Some(note) = routed_vst_note(lane) {
                         let lane_gain = gain_of(lane);
                         let hit_gain = m.hit_volume(lane).clamp(5, 100) as f32 / 100.0;
-                        midi_cues.push(drum_vst::DrumMidiCue { at_ms: m.time().ms(), note, velocity: drum_vst::gain_to_midi_velocity(hit_gain * lane_gain) });
+                        midi_cues.push(drum_vst::DrumMidiCue {
+                            at_ms: m.time().ms(),
+                            note,
+                            velocity: m.strike(lane).map_or_else(|| drum_vst::gain_to_midi_velocity(hit_gain * lane_gain), |strike| strike.velocity),
+                        });
                     }
                 }
             }
@@ -333,6 +337,10 @@ mod tests {
         hits.set_hit_volume(dawsu_hitsounding::MomentId(at), &whistle(), 1);
         assert_eq!(velocity(&app, &hits), drum_vst::gain_to_midi_velocity(0.025));
         assert!(drum_vst::gain_to_midi_velocity(0.025) > drum_vst::gain_to_midi_velocity(0.005));
+        assert!(hits.set_strike(dawsu_hitsounding::MomentId(at), &whistle(), dawsu_hitsounding::model::DrumStrike { velocity: 68, row_id: None }));
+        assert_eq!(velocity(&app, &hits), 68);
+        app.set_lane_gain(whistle(), 1.);
+        assert_eq!(velocity(&app, &hits), 68);
     }
 
     /// IDEA-9 review: the Export preview sounds like the file Export writes. It ignores the

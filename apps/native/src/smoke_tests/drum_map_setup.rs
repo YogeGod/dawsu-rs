@@ -414,6 +414,8 @@ fn seed_smoke_preset(scratch: &Scratch) -> (String, String) {
                 choke_group: None,
                 input_note: None,
                 midi_channel: None,
+                strength: None,
+                input_velocity: None,
                 snap_divisor: None,
                 muted: false,
                 kind: dawsu_hitsounding::drums::DrumKind::Other,
@@ -597,6 +599,35 @@ fn harness_with_a_drum_vst_kit<'a>(scratch: &Scratch, file_name: &str) -> egui_k
 /// The index of the Kick row in the drum view.
 fn kick_row(harness: &egui_kittest::Harness<'_, crate::Native>) -> usize {
     harness.state().drum_view.as_ref().unwrap().rows.iter().find(|r| r.name.eq_ignore_ascii_case("kick")).expect("a Kick row").index
+}
+
+#[test]
+fn kick_audition_velocity_is_separate_from_song_edits() {
+    let scratch = Scratch::new("kittest-drum-strength");
+    let mut h = harness_with_a_drum_vst_kit(&scratch, "dawsu! - Strength (Tests) [Test].osu");
+    let version = h.state().app.document().unwrap().composer.history.version();
+    let pos = h.get_by_label("Audition Kick").rect().center();
+    h.event(egui::Event::PointerMoved(pos));
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: egui::Modifiers::NONE });
+        h.step();
+    }
+    h.run_steps(3);
+    h.get_by_label("Preview at 100").click();
+    h.run_steps(2);
+    h.event(egui::Event::PointerMoved(pos));
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: egui::Modifiers::NONE });
+        h.step();
+    }
+    h.run_steps(3);
+    h.get_by_label("Use for this row").click();
+    h.run_steps(2);
+    let json = h.state().app.saved_drum_map().0.unwrap();
+    let map = dawsu_hitsounding::drums::read_dawsudrum(json).unwrap();
+    assert_eq!(map.rows[kick_row(&h)].strength, Some(100));
+    h.run_steps(2);
+    assert_eq!(h.state().app.document().unwrap().composer.history.version(), version);
 }
 
 /// R-DRUM-OSU-SOUND: with a Drum VST3 kit live, the osu! lane picker still offers every osu!

@@ -53,7 +53,7 @@ pub struct Composer {
     pub listen_muted: Vec<HitKey>,
     pub listen_version: u64,
     pub preview: ToolPreview,
-    clipboard: Clipboard<(SampleIdentity, i32, Option<String>)>,
+    clipboard: Clipboard<ClipboardHit>,
     move_stroke: Option<MoveStroke>,
     move_selection: move_selection::MoveSelection,
     /// Lanes an edit added only to give its new hits a row; undo drops them again while they
@@ -61,6 +61,7 @@ pub struct Composer {
     edit_lanes: Vec<SampleIdentity>,
 }
 
+type ClipboardHit = (SampleIdentity, i32, Option<String>, Option<dawsu_hitsounding::model::DrumStrike>);
 type MoveStroke = (drag_index::DragIndex, Hitsounds, Vec<(HitKey, f64, i32, Option<String>)>, f64, i32);
 
 /// Collapses per-hit volume overrides back into the moment's shared volume once every hit on
@@ -223,6 +224,16 @@ impl Composer {
         let default_mode = self.default_hitsound_mode;
         let mut moved = Vec::new();
         self.apply("Move hits", |h| {
+            let strikes = keys
+                .iter()
+                .map(|(key, ..)| {
+                    let mut strike = h.moments()[key.moment].strike(&key.lane)?.clone();
+                    if destination.as_ref().is_some_and(|lane| lane != &key.lane) {
+                        strike.row_id = None;
+                    }
+                    Some(strike)
+                })
+                .collect::<Vec<_>>();
             let values: Vec<_> = keys
                 .iter()
                 .map(|(k, _, time)| {
@@ -237,7 +248,7 @@ impl Composer {
                 .into_iter()
                 .map(|(key, time, volume, color)| (destination_at(h, time, volume, tolerance), destination.clone().unwrap_or(key.lane), volume, color))
                 .collect();
-            let placed = default_mode::put_back(h, &items, default_mode);
+            let placed = default_mode::put_back_recorded(h, &items, default_mode, strikes);
             moved.extend(items.iter().zip(placed).filter_map(|((moment, ..), lane)| Some(HitKey { moment: moment.0, lane: lane? })));
         });
         if let Some(lane) = destination
@@ -994,6 +1005,35 @@ mod tests {
         assert!(indexed < linear / 2);
         assert_eq!(actual, expected);
         assert_eq!(h.moments().len(), reference.moments().len());
+    }
+
+    #[test]
+    fn recorded_drum_edit_keeps_strength_on_copy_move_drag_and_quantize() {
+        let lane = lane_normal();
+        let mut c = empty_composer();
+        c.add(1000., lane.clone(), 42, 0.);
+        let strike = dawsu_hitsounding::model::DrumStrike { velocity: 68, row_id: Some("kick".into()) };
+        c.apply("Record", |h| {
+            assert!(h.set_strike(MomentId(0), &lane, strike.clone()));
+        });
+        let check = |c: &Composer| {
+            let key = c.selected.primary().unwrap();
+            let moment = c.hitsounds().moment(MomentId(key.moment));
+            assert_eq!(moment.strike(&lane), Some(&strike));
+            assert_eq!(moment.hit_volume(&lane), 42);
+        };
+        c.copy();
+        assert_eq!(c.paste(1520.).added, 1);
+        check(&c);
+        c.move_selected(100., None, 0.);
+        check(&c);
+        let keys = c.selected_keys_in_order();
+        c.begin("Drag");
+        c.move_by_in_view(&keys, 50., 0, None);
+        c.commit();
+        check(&c);
+        c.quantize();
+        check(&c);
     }
 
     #[test]

@@ -621,6 +621,8 @@ mod tests {
                     choke_group: None,
                     input_note: None,
                     midi_channel: None,
+                    strength: None,
+                    input_velocity: None,
                     snap_divisor: None,
                     muted: false,
                     kind: dawsu_hitsounding::drums::DrumKind::Other,

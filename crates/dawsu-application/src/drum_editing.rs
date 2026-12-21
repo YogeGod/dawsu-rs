@@ -140,6 +140,8 @@ pub(crate) fn choose_member_lane(
 }
 
 pub(crate) struct DrumGroupContext {
+    pub(crate) defaults: Option<crate::midi_record::routing::Defaults>,
+    pub(crate) preview_move: bool,
     coord_lanes: Vec<Vec<SampleIdentity>>,
     all_group_lanes: Vec<Vec<SampleIdentity>>,
     group_of_identity: HashMap<SampleIdentity, usize>,
@@ -192,7 +194,7 @@ impl DrumGroupContext {
             }
         }
 
-        Self { coord_lanes, all_group_lanes, group_of_identity, coord_of_group, row_to_coord }
+        Self { defaults: None, preview_move: false, coord_lanes, all_group_lanes, group_of_identity, coord_of_group, row_to_coord }
     }
 
     pub(crate) fn translate_pointer(&self, mut input: PointerInput) -> PointerInput {
@@ -341,6 +343,11 @@ impl ToolTarget for DrumRowTarget<'_> {
         let _ = self.composer.history.edit(true, |h| {
             let id = existing.unwrap_or_else(|| h.add_moment(at, volume));
             if let Some(placed) = dawsu_editor_composer::default_mode::place_hit(h, id, chosen.clone(), volume, None, default_mode) {
+                if let Some(strike) =
+                    self.ctx.defaults.as_ref().and_then(|defaults| defaults.get(&placed).or_else(|| lanes.first().and_then(|lane| defaults.get(lane))))
+                {
+                    h.set_strike(id, &placed, strike.clone());
+                }
                 placed_key = Some(HitKey { moment: id.0, lane: placed });
             }
             Ok::<_, Infallible>(())
@@ -383,7 +390,7 @@ impl ToolTarget for DrumRowTarget<'_> {
     }
 
     fn move_by(&mut self, items: &[HitKey], delta: f64, rows: i32) {
-        if items.is_empty() || self.ctx.coord_lanes.is_empty() {
+        if self.ctx.preview_move || items.is_empty() || self.ctx.coord_lanes.is_empty() {
             return;
         }
         let primary = self.composer.selected.primary().cloned();
@@ -458,7 +465,15 @@ impl ToolTarget for DrumRowTarget<'_> {
                 items.push((moment, lane, v, color));
             }
             // put_back keeps a hit on a lane outside the default skin (index 2+, a map file).
-            let placed = dawsu_editor_composer::default_mode::put_back(h, &items, default_mode);
+            let strikes = slots.iter().zip(&items).map(|(&slot, (_, lane, ..))| {
+                let key = &values[slot].0;
+                let mut strike = base_hits.moments()[key.moment].strike(&key.lane)?.clone();
+                if lane != &key.lane {
+                    strike.row_id = None;
+                }
+                Some(strike)
+            });
+            let placed = dawsu_editor_composer::default_mode::put_back_recorded(h, &items, default_mode, strikes);
             for ((slot, (moment, ..)), lane) in slots.into_iter().zip(&items).zip(placed) {
                 keys[slot] = lane.map(|lane| HitKey { moment: moment.0, lane });
             }

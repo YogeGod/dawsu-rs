@@ -1,4 +1,4 @@
-//! A drag can replace every selected moment ID. Keep the two sides of just those
+//! A drag or drum conversion can replace selected hit keys. Keep the two sides of those
 //! gestures, without adding selection changes to the document's undo history.
 use super::{EditHistory, HitKey, Hitsounds, Selection};
 use std::collections::BTreeMap;
@@ -7,13 +7,13 @@ type Picks = (Vec<HitKey>, Option<HitKey>);
 
 #[derive(Default)]
 pub(super) struct MoveSelection {
-    start: Option<Picks>,
-    moves: BTreeMap<u64, (Picks, Picks)>,
+    start: Option<(String, Picks)>,
+    moves: BTreeMap<u64, (String, Picks, Picks)>,
 }
 
 impl MoveSelection {
     pub fn begin(&mut self, label: &str, selected: &Selection<HitKey>) {
-        self.start = (label == "Move").then(|| selected.snapshot());
+        self.start = matches!(label, "Move" | "Render VST3 drums").then(|| (label.to_owned(), selected.snapshot()));
     }
 
     pub fn cancel(&mut self) {
@@ -31,19 +31,19 @@ impl MoveSelection {
         // A new edit discards redo. Positions include evicted steps so an old move
         // can't be mistaken for another after the undo stack fills up.
         self.moves.retain(|&step, _| step >= history.evicted() && step < previous);
-        if let Some(before) = start
+        if let Some((label, before)) = start
             && !before.0.is_empty()
             && !selected.is_empty()
         {
-            self.moves.insert(previous, (before, selected.snapshot()));
+            self.moves.insert(previous, (label, before, selected.snapshot()));
         }
     }
 
     pub fn follow(&self, history: &EditHistory<Hitsounds>, selected: &mut Selection<HitKey>, redo: bool) {
         let index = history.position() - usize::from(redo);
-        let Some((before, after)) = self.moves.get(&(history.evicted() + index as u64)) else { return };
+        let Some((label, before, after)) = self.moves.get(&(history.evicted() + index as u64)) else { return };
         // Non-tool edits can also replace a redo branch at this position.
-        if history.steps()[index] != "Move" {
+        if history.steps()[index] != label {
             return;
         }
         let (from, to) = if redo { (before, after) } else { (after, before) };

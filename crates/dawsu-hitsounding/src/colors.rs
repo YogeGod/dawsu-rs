@@ -87,6 +87,10 @@ impl Moment {
     }
 
     pub(crate) fn retain_hit_colors(&mut self) {
+        if self.strikes.keys().any(|lane| !self.has_hit(lane)) {
+            let data = std::sync::Arc::make_mut(&mut self.0);
+            data.strikes.retain(|lane, _| data.hits.contains(lane));
+        }
         if !self.hit_colors.is_empty() {
             let hits = &self.0.hits;
             if self.0.hit_colors.keys().any(|k| !hits.contains(k)) {

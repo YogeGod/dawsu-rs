@@ -41,6 +41,52 @@ pub struct MediaPoolIndex {
     truncated: bool,
 }
 
+#[derive(Default)]
+struct PackFiles {
+    dirs: Vec<(PathBuf, String)>,
+    files: Vec<(PathBuf, String, String)>,
+}
+
+impl PackFiles {
+    fn next(&mut self) -> Option<(PathBuf, String, String)> {
+        while self.files.is_empty() {
+            let (dir, rel) = self.dirs.pop()?;
+            self.read_dir(dir, rel);
+        }
+        self.files.pop()
+    }
+
+    fn read_dir(&mut self, dir: PathBuf, rel_dir: String) {
+        let Ok(read_dir) = std::fs::read_dir(&dir) else {
+            return;
+        };
+        let mut subdirs = Vec::new();
+        let mut files = Vec::new();
+        for item in read_dir.flatten() {
+            // Never use `DirEntry::metadata()` on Windows NTFS ($I30 cache can be stale).
+            // `file_type()` also does not follow symlinks, preventing symlink loops.
+            let Ok(ft) = item.file_type() else { continue };
+            let Ok(name) = item.file_name().into_string() else {
+                continue;
+            };
+            if name.starts_with('.') || name.contains('\\') {
+                continue;
+            }
+            let rel = if rel_dir.is_empty() { name.clone() } else { format!("{rel_dir}/{name}") };
+            if ft.is_dir() {
+                subdirs.push((item.path(), rel));
+            } else if ft.is_file() && AudioCodec::from_path(Path::new(&name)).is_some() {
+                files.push((item.path(), rel, name));
+            }
+        }
+        subdirs.sort_by(|a, b| b.1.cmp(&a.1));
+        self.dirs.extend(subdirs);
+        files.sort_by(|a, b| b.1.cmp(&a.1));
+
+        self.files = files;
+    }
+}
+
 impl MediaPoolIndex {
     pub fn from_entries(root: PathBuf, mut entries: Vec<MediaSampleEntry>) -> Self {
         entries.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
@@ -101,72 +147,49 @@ impl MediaPoolIndex {
 
         let mut next_entries = Vec::new();
         let mut truncated = false;
-        let mut stack: Vec<(PathBuf, String)> = vec![(root.to_path_buf(), String::new())];
-        while let Some((dir, rel_dir)) = stack.pop() {
-            let Ok(read_dir) = std::fs::read_dir(&dir) else {
+        // Round-robin across top-level packs, including loose files in the root.
+        let mut loose = PackFiles::default();
+        loose.read_dir(root.to_path_buf(), String::new());
+        let mut packs = std::collections::VecDeque::new();
+        while let Some(dir) = loose.dirs.pop() {
+            packs.push_back(PackFiles { dirs: vec![dir], files: Vec::new() });
+        }
+        packs.push_back(loose);
+        while let Some(mut pack) = packs.pop_front() {
+            let Some((path, rel_path, file_name)) = pack.next() else { continue };
+            if next_entries.len() >= max_files {
+                truncated = true;
+                break;
+            }
+            packs.push_back(pack);
+            let Ok(meta) = std::fs::metadata(&path) else {
                 continue;
             };
-            let mut subdirs = Vec::new();
-            let mut files = Vec::new();
-            for item in read_dir.flatten() {
-                // Never use `DirEntry::metadata()` on Windows NTFS ($I30 cache can be stale).
-                // `file_type()` also does not follow symlinks, preventing symlink loops.
-                let Ok(ft) = item.file_type() else { continue };
-                let Ok(name) = item.file_name().into_string() else {
-                    continue;
-                };
-                if name.starts_with('.') || name.contains('\\') {
-                    continue;
-                }
-                let rel = if rel_dir.is_empty() { name.clone() } else { format!("{rel_dir}/{name}") };
-                if ft.is_dir() {
-                    subdirs.push((item.path(), rel));
-                } else if ft.is_file() && AudioCodec::from_path(Path::new(&name)).is_some() {
-                    files.push((item.path(), rel, name));
-                }
+            if !meta.is_file() {
+                continue;
             }
-            subdirs.sort_by(|a, b| b.1.cmp(&a.1));
-            stack.extend(subdirs);
-            files.sort_by(|a, b| a.1.cmp(&b.1));
-
-            for (path, rel_path, file_name) in files {
-                if next_entries.len() >= max_files {
-                    truncated = true;
-                    break;
-                }
-                let Ok(meta) = std::fs::metadata(&path) else {
-                    continue;
-                };
-                if !meta.is_file() {
-                    continue;
-                }
-                let size_bytes = meta.len();
-                let mtime_ms = meta.modified().ok().map_or(0, system_time_to_ms);
-                if let Some(cached) = existing.get(&rel_path)
-                    && cached.size_bytes == size_bytes
-                    && cached.mtime_ms == mtime_ms
-                {
-                    next_entries.push(cached.clone());
-                } else if let Ok(audio) = dawsu_audio::probe_metadata(&path) {
-                    next_entries.push(MediaSampleEntry {
-                        rel_path,
-                        file_name,
-                        size_bytes,
-                        mtime_ms,
-                        duration_ms: audio.duration_ms,
-                        sample_rate: audio.sample_rate,
-                        bit_depth: audio.bit_depth,
-                        channels: audio.channels,
-                        codec: audio.codec,
-                    });
-                }
-                if let Some(counter) = progress {
-                    counter.store(next_entries.len(), Ordering::Relaxed);
-                }
+            let size_bytes = meta.len();
+            let mtime_ms = meta.modified().ok().map_or(0, system_time_to_ms);
+            if let Some(cached) = existing.get(&rel_path)
+                && cached.size_bytes == size_bytes
+                && cached.mtime_ms == mtime_ms
+            {
+                next_entries.push(cached.clone());
+            } else if let Ok(audio) = dawsu_audio::probe_metadata(&path) {
+                next_entries.push(MediaSampleEntry {
+                    rel_path,
+                    file_name,
+                    size_bytes,
+                    mtime_ms,
+                    duration_ms: audio.duration_ms,
+                    sample_rate: audio.sample_rate,
+                    bit_depth: audio.bit_depth,
+                    channels: audio.channels,
+                    codec: audio.codec,
+                });
             }
-            if next_entries.len() >= max_files {
-                truncated |= !stack.is_empty();
-                break;
+            if let Some(counter) = progress {
+                counter.store(next_entries.len(), Ordering::Relaxed);
             }
         }
 
@@ -441,6 +464,22 @@ mod tests {
         bytes.extend_from_slice(&data_len.to_le_bytes());
         bytes.resize(44 + data_len as usize, 0);
         std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn large_pack_cannot_hide_other_packs_at_the_limit() {
+        let scratch = dawsu_test_support::Scratch::new("media-pack-share");
+        let lib = scratch.path("library");
+        for name in ["A/deep/a.wav", "A/deep/b.wav", "A/deep/c.wav", "B/b.wav", "C/kits/c.wav"] {
+            std::fs::create_dir_all(lib.join(name).parent().unwrap()).unwrap();
+            write_wav(&lib.join(name), 44_100, 1, 100);
+        }
+        let index = MediaPoolIndex::scan_with_cache(&lib, &scratch.path("cache"), 4, None).unwrap();
+        assert_eq!(index.len(), 4);
+        assert!(index.truncated());
+        for path in ["A/deep/a.wav", "A/deep/b.wav", "B/b.wav", "C/kits/c.wav"] {
+            assert!(index.entry(path).is_some(), "missing {path}");
+        }
     }
 
     #[test]

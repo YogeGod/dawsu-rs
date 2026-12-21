@@ -12,7 +12,7 @@ fn sample_editor_d1_opens_from_inspector_isolates_keys_bounces_and_undoes() {
     let (map, _) = copy_synthetic_multi_diff(&scratch);
     // Write a real custom normal-hitclap.wav so a playable mapset WAV lane is guaranteed present.
     let wav = dawsu_application::sample_checks::encode_pcm16_wav(&vec![0.4; 4410], 44_100, 1).unwrap();
-    fs::write(map.parent().unwrap().join("normal-hitclap.wav"), wav).unwrap();
+    fs::write(map.parent().unwrap().join("normal-hitclap.wav"), &wav).unwrap();
 
     let mut harness = build_harness_with_size(&scratch, egui::vec2(1440.0, 900.0));
     harness.state_mut().app.request_open(map);
@@ -79,6 +79,29 @@ fn sample_editor_d1_opens_from_inspector_isolates_keys_bounces_and_undoes() {
     harness.key_press(egui::Key::Space);
     harness.run_steps(2);
     assert!(!harness.state().app.is_playing());
+
+    // Keep the same editor session through a dock, resize, retarget and detach.
+    harness.get_by_label("Dock sample editor").click();
+    harness.run_steps(4);
+    harness.set_size(egui::vec2(1024., 720.));
+    harness.run_steps(3);
+    assert!(harness.get_by_label("Float sample editor").rect().top() > 200.);
+    let other = scratch.path("other.wav");
+    fs::write(&other, wav).unwrap();
+    harness.state_mut().app.open_sample_editor_for_file(&other).unwrap();
+    settle_jobs(&mut harness, "retarget dock");
+    assert!(harness.state().app.sample_editor_snapshot().unwrap().target_label.contains("other"));
+    harness.get_by_label("Close sample editor").click();
+    harness.run_steps(2);
+    assert!(!harness.state().app.sample_editor_is_open());
+    harness.set_size(egui::vec2(1440., 900.));
+    harness.state_mut().app.open_sample_editor_for_lane(playable_row).unwrap();
+    settle_jobs(&mut harness, "reopen dock");
+    harness.get_by_label("Float sample editor").click();
+    harness.run_steps(3);
+    harness.get_by_label("Dock sample editor").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().app.sample_editor_target_lane(), Some(&original_lane));
 
     // Edit recipe and verify Ctrl+Z undoes the recipe inside Sample Editor.
     harness.state_mut().app.sample_editor_set_recipe(SampleEditRecipe { gain_db: 4.0, fade_out_ms: 15.0, ..Default::default() }, true);

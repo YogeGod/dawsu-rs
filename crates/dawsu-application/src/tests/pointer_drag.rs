@@ -64,3 +64,76 @@ fn moving_multiple_hits_between_lanes_respects_visual_order_in_samples_and_drums
         "Drums view navDown should move selected hits to the next visible drum group"
     );
 }
+
+#[test]
+fn drum_drag_previews_without_editing_until_release_and_cancels_cleanly() {
+    use dawsu_editor::tools::PointerInput;
+    let scratch = Scratch::new("defer-drum-drag");
+    let map = scratch.path("map.osu");
+    std::fs::write(&map, b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n").unwrap();
+    let mut app = Application::headless();
+    open(&mut app, map);
+    app.set_snap(true, 4);
+    let doc = app.doc_session.document.as_mut().unwrap();
+    let lane = doc.composer.lanes[3].clone();
+    let dest = doc.composer.lanes[1].clone();
+    doc.composer.add(1000., lane.clone(), 80, 5.);
+    doc.composer.selected.replace([HitKey { moment: 0, lane: lane.clone() }]);
+    app.set_drum_row_groups(Some(crate::drum_view::DrumRowGroups {
+        groups: vec![vec![3], vec![1, 2]],
+        group_of_lane: std::collections::HashMap::from([(3, 0), (1, 1), (2, 1)]),
+    }));
+    let point = |app: &mut Application, phase, ms, row| app.pointer_in_view(phase, PointerInput::at(ms, row), None, Some(&[3, 1]));
+    let before = app.document().unwrap().composer.history.position();
+    for finish in [PointerPhase::Cancel, PointerPhase::Up] {
+        point(&mut app, PointerPhase::Down, 1000., 3);
+        let version = app.document().unwrap().composer.history.version();
+        for ms in [1110., 1210., 1265.] {
+            point(&mut app, PointerPhase::Move, ms, 1);
+            let c = &app.document().unwrap().composer;
+            assert_eq!(c.history.version(), version, "a preview must not edit history");
+            assert!(c.hitsounds().moments()[0].has_hit(&lane));
+        }
+        assert_eq!(app.drum_drag_preview(), Some((250., 1)));
+        point(&mut app, finish, 1265., 1);
+        assert!(app.drum_drag_preview().is_none());
+        let c = &mut app.doc_session.document.as_mut().unwrap().composer;
+        if matches!(finish, PointerPhase::Up) {
+            assert_eq!(c.history.position(), before + 1);
+            assert!(c.hitsounds().moments().iter().any(|m| m.time().ms() == 1250. && m.has_hit(&dest)));
+            c.undo();
+        }
+        assert_eq!(c.history.position(), before);
+        assert!(c.hitsounds().moments()[0].has_hit(&lane));
+    }
+}
+
+#[test]
+fn paused_edits_coalesce_until_play_and_live_edits_refresh() {
+    let scratch = Scratch::new("deferred-edit-audio");
+    let map = scratch.path("map.osu");
+    std::fs::write(&map, b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n").unwrap();
+    let mut app = Application::headless();
+    open(&mut app, map);
+    app.playback.simulated_playing = Some(false);
+    let initial = app.playback.cached_version;
+    let edit = |app: &mut Application, volume| {
+        let doc = app.doc_session.document.as_mut().unwrap();
+        doc.composer.apply("Change gain", |hits| {
+            hits.set_volume(dawsu_hitsounding::MomentId(0), volume);
+        });
+        doc.composer.history.version()
+    };
+    for gain in [80, 60, 40] {
+        assert_ne!(edit(&mut app, gain), initial);
+        app.poll();
+        assert_eq!(app.playback.cached_version, initial);
+    }
+    let final_edit = edit(&mut app, 30);
+    app.play_from(0.);
+    assert!(app.is_playing());
+    assert_eq!(app.playback.cached_version, final_edit);
+    let live_edit = edit(&mut app, 20);
+    app.poll();
+    assert_eq!(app.playback.cached_version, live_edit);
+}
