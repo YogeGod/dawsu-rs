@@ -164,7 +164,7 @@ impl Application {
         Some(result.map_err(|error| format!("{}: {error}", font.name)).map(|()| DownloadedSoundFont {
             name: font.name,
             path: font.instrument(&self.shell.data_root),
-            track: Some(job.track).filter(|_| same_map),
+            track: same_map.then_some(job.track),
         }))
     }
 }

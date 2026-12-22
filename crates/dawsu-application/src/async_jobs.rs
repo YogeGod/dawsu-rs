@@ -44,7 +44,7 @@ enum DrumVstBounceWorkerDone {
     },
     Rendered {
         revision: Box<DrumRevision>,
-        plan: Vst3DrumExportPlan,
+        plan: Box<Vst3DrumExportPlan>,
         outputs: Vec<BounceOutput>,
         hit_sources: Vec<DrumVstSource>,
         staged_samples: Vec<DrumVstProcessedSample>,
@@ -406,7 +406,7 @@ impl Application {
                     } else if self.jobs.busy || self.is_stroke_open() {
                         Err("Finish the current operation before committing rendered drums.".into())
                     } else {
-                        self.finish_rendered_drum_vst_samples(plan, outputs, hit_sources, staged_samples)
+                        self.finish_rendered_drum_vst_samples(*plan, outputs, hit_sources, staged_samples)
                             .map(|(plan, outputs)| DrumVstBounceOutcome::Rendered { plan, outputs })
                     }
                 }
