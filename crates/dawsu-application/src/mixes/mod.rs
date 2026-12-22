@@ -11,7 +11,7 @@ use dawsu_audio::AudioClip;
 use dawsu_export::mix_index::{IndexedMixes, has_contents, reserve_name};
 use dawsu_export::mixdown::{RenderedMix, decode_staged_clip, render_tick_sample as export_render_tick_sample};
 use dawsu_export::rc_master::MixNotes;
-use dawsu_foundation::{SampleIdentity, SampleSet, digest::sha256_hex};
+use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, Sound, digest::sha256_hex};
 use dawsu_hitsounding::{Hitsounds, Lane, MomentId, Placement, SaveProblem};
 use dawsu_osu_format::{FolderIndex, OsuFile};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -24,7 +24,7 @@ use crate::ExportSettings;
 #[cfg(test)]
 use dawsu_audio::ScheduledSound;
 #[cfg(test)]
-use dawsu_foundation::{CustomIndex, Hitsound, Sound};
+use dawsu_foundation::CustomIndex;
 #[cfg(test)]
 use dawsu_hitsounding::{Compiled, Decompiled, Place, ProblemKind, compile, decompile};
 
@@ -86,9 +86,20 @@ pub(crate) struct StagedMix {
     pub(crate) default_copy: Option<crate::default_copies::Mark>,
 }
 
+/// Checks new blank hitnormals against the mapset as it is on disk now.
+pub(crate) fn check_blanks(root: &Path, blanks: &[StagedMix]) -> Result<(), String> {
+    silent::check_shared(root, &blanks.iter().collect::<Vec<_>>())
+}
+
 impl StagedMix {
     pub(crate) fn is_reused(&self) -> bool {
         self.reuse
+    }
+
+    /// Whether this is the blank that silences a hitnormal. Other difficulties may use its index.
+    pub(crate) fn is_blank_hitnormal(&self) -> bool {
+        let lane = self.path.file_name().and_then(|name| name.to_str()).and_then(dawsu_hitsounding::rules::read_sample_file_name);
+        self.wav == crate::STANDARD_SILENT_WAV && matches!(lane, Some(SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. }))
     }
 
     pub(crate) fn digest(&self) -> String {

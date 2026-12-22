@@ -177,8 +177,14 @@ fn resolve_in(sample: &LegacySample, folder: &FolderIndex) -> Sample {
 /// Returns true when the standard `(set, role)` at custom sample `index` resolves to the
 /// player's skin rather than any beatmap file in `folder`.
 pub fn standard_plays_skin(folder: &FolderIndex, set: SampleSet, role: Hitsound, index: i32) -> bool {
+    standard_plays(folder, set, role, index).is_none()
+}
+
+/// The beatmap file in `folder` that the standard `(set, role)` at custom sample `index` plays;
+/// `None` for the player's skin.
+pub fn standard_plays(folder: &FolderIndex, set: SampleSet, role: Hitsound, index: i32) -> Option<String> {
     let sample = LegacySample::legacy(sound_word(Sound::Hit(role)), Some(set_word(set)), 100, false, index, false);
-    beatmap_file(&sample, |name| folder.find(name)).is_none()
+    beatmap_file(&sample, |name| folder.find(name))
 }
 
 /// Returns true when `folder` contains a bare hitsound file (e.g. `hitclap.wav`, `.mp3`, `.ogg`,

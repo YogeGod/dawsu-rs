@@ -15,8 +15,8 @@ pub(super) struct Blanks {
 impl Blanks {
     pub(super) fn read(assets: &Assets, target: &Hitsounds, staged: &[StagedMix]) -> Result<Self, String> {
         let mut reserved = reserved_names(assets.root, assets.folder_files)?;
-        // Include unsaved edits already compiled on this pass.
-        for lane in target.moments().iter().flat_map(|m| m.hits()) {
+        // Include unsaved edits: those compiled on this pass, and those for the other targets.
+        for lane in target.moments().iter().chain(assets.source.moments()).flat_map(|m| m.hits()) {
             if let SampleIdentity::Standard { set, sound: Sound::Hit(Hitsound::Normal), index } = lane
                 && let Some(name) = rules::sample_file_name(*set, Sound::Hit(Hitsound::Normal), *index)
             {
@@ -45,13 +45,16 @@ impl Blanks {
             }
             if let Some(m) = staged.clone().find(|m| m.path.file_stem().is_some_and(|s| s.to_str().is_some_and(|s| s.eq_ignore_ascii_case(stem)))) {
                 if is_blank_wav(&m.wav) {
-                    return Some((set, name, m.wav.clone()));
+                    // The name as it is on disk, also when it has capitals.
+                    return Some((set, m.path.file_name()?.to_str()?.to_owned(), m.wav.clone()));
                 }
                 continue;
             }
             if self.existing.contains(&name) {
                 let actual = assets.folder_files.iter().find(|n| n.eq_ignore_ascii_case(&name))?;
-                if let Ok(path) = crate::safe_child(assets.root, actual)
+                // osu! may find another file for it first, such as one in the Gameplay folder.
+                if rules::standard_plays(&assets.folder_index, set, Hitsound::Normal, index as i32).is_some_and(|played| played == *actual)
+                    && let Ok(path) = crate::safe_child(assets.root, actual)
                     && std::fs::metadata(&path).is_ok_and(|m| m.len() == 44)
                     && let Ok(bytes) = std::fs::read(path)
                     && is_blank_wav(&bytes)
@@ -97,12 +100,19 @@ fn reserved_names(root: &std::path::Path, listing: &[String]) -> Result<BTreeSet
 /// Recheck at publish, including difficulties added or changed since preview.
 pub(super) fn check_shared(root: &std::path::Path, mixes: &[&StagedMix]) -> Result<(), String> {
     let listing = crate::pending::listing(root, &crate::pending::Pending::default())?;
+    let folder = dawsu_osu_format::FolderIndex::new(&listing);
     let mut reserved = reserved_names(root, &listing)?;
     reserved.extend(listing.iter().map(|n| n.to_ascii_lowercase()));
     for mix in mixes {
         let name = mix.path.file_name().and_then(|n| n.to_str()).ok_or("Missing sample name")?;
+        let plays_skin = match rules::read_sample_file_name(name) {
+            Some(SampleIdentity::Standard { set, sound: Sound::Hit(Hitsound::Normal), index }) => {
+                rules::standard_plays_skin(&folder, set, Hitsound::Normal, index.get() as i32)
+            }
+            _ => false,
+        };
         if mix.wav != STANDARD_SILENT_WAV
-            || !matches!(rules::read_sample_file_name(name), Some(SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. }))
+            || !plays_skin
             || reserved.contains("*")
             || reserved.contains(name.trim_end_matches(".wav"))
             || name_is_reserved(name, &reserved)

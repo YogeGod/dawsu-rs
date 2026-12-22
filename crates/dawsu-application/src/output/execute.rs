@@ -111,6 +111,9 @@ pub(super) fn build_verification_input<'a>(
     } else {
         Vec::new()
     };
+    // A new blank may share its index with other difficulties, as the publish allows it.
+    let blanks: Vec<mixes::StagedMix> = mixes.iter().filter(|mix| include_mix_indexes && !mix.is_reused() && mix.is_blank_hitnormal()).cloned().collect();
+    newly_created_mix_names.retain(|name| !blanks.iter().any(|blank| blank.path.file_name().is_some_and(|file| file == name.as_str())));
     newly_created_mix_names.extend(pending_names.iter().cloned());
     let staged_validity_error = dawsu_export::verify::validate_staged_samples(mixes.iter().chain(pending).map(|mix| (mix.path.as_path(), mix.wav_bytes())));
     let planned_write_names = [mix_names.clone(), pending_names].concat();
@@ -150,7 +153,8 @@ pub(super) fn build_verification_input<'a>(
             };
             let skip: Vec<&Path> = skip_paths.iter().map(PathBuf::as_path).collect();
             let index_res = if is_hitsound_only { Ok(()) } else { crate::pending::check_indexes_free_except(root, &skip, &newly_created_mix_names) };
-            staged_res.and(written_res).and(index_res)
+            let blank_res = if is_hitsound_only || blanks.is_empty() { Ok(()) } else { mixes::check_blanks(root, &blanks) };
+            staged_res.and(written_res).and(index_res).and(blank_res)
         }),
     }
 }
@@ -177,7 +181,7 @@ pub(crate) fn copy_report(
         false,
         mixes::MixFormat::Wav16,
         crate::export_manifest::SingleSampleFormat::default(),
-        dawsu_hitsounding::index_packing::AdditionOnlyNormal::Difficulty,
+        options.addition_only_normal,
         cancel,
         diagnostics,
         progress,

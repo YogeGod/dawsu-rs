@@ -14,7 +14,7 @@
 - **Make pack…** saves into a new folder named after the pack in your sample library folder. **Other folder…** still lets you pick one.
 - Sounds dawsu! makes no longer get half a millisecond of silence before the hit, which Mapset Verifier listed as a 1 ms delay. This covers Save, kit packs, drum renders, keysounds and **Start at hit**. The hit itself is never changed.
 - Songs now play 25 ms earlier by default, so the music lines up with the hitsounds as in osu!. The default was 0 ms since 2.0.0-beta.2. Maps saved at 0 ms move to -25 ms one time; any other offset you set stays.
-- A custom clap, whistle or finish without a hitnormal now keeps its own file and index. Save and Export put a blank hitnormal next to it, so osu! plays only your sound and nothing gets mixed. dawsu! reuses a blank file that is already in the mapset and never deletes one it did not make. In Export this is **Hits without a hitnormal**. Mapsets with export settings from before keep their choice; pick **Silent** there to get this.
+- A custom clap, whistle or finish without a hitnormal now keeps its own file and index. Save, Export and Copy Hitsounds put a blank hitnormal next to it, so osu! plays only your sound and nothing gets mixed. dawsu! reuses a blank file that is already in the mapset and never deletes one it did not make. In Export this is **Hits without a hitnormal**. Mapsets with export settings from before keep their choice; pick **Silent** there to get this.
 - **Edit > Remove unused sounds…** lists the lanes without hits and the audio files that no difficulty or storyboard plays, and removes the ones you tick. dawsu! copies the files to its own folder first.
 
 ## 2.4.0-beta.1 (2026-12-21)

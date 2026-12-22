@@ -41,11 +41,11 @@ struct AuthoredMoment {
 impl AuthoredMoment {
     /// Whether the hit plays the `recorded` sounds `now`. One it plays from its own file, not
     /// through a mix, may have new audio under the same name: it is still the hit the mapper drew.
-    /// After an `interrupted` save the new audio can belong to hits this record does not have.
-    fn same_sounds(&self, now: &[Voice], recorded: &[Voice], interrupted: bool) -> bool {
+    /// `files` are the lanes whose sound may be new.
+    fn same_sounds(&self, now: &[Voice], recorded: &[Voice], files: &std::collections::BTreeSet<String>) -> bool {
         let same = |a: &Voice, b: &Voice| (&a.lane, a.volume, &a.digest) == (&b.lane, b.volume, &b.digest);
         let unmixed = |voice: &Voice| [&self.sources, &self.output].iter().all(|voices| voices.iter().any(|v| same(v, voice)));
-        let replaced = |now: &Voice, then: &Voice| !interrupted && unmixed(then) && *now == Voice { digest: now.digest.clone(), ..then.clone() };
+        let replaced = |now: &Voice, then: &Voice| files.contains(&then.lane) && unmixed(then) && *now == Voice { digest: now.digest.clone(), ..then.clone() };
         now.len() == recorded.len() && now.iter().zip(recorded).all(|(now, then)| now == then || replaced(now, then))
     }
 }
@@ -491,11 +491,17 @@ pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &P
     if revision.moments.is_empty() {
         return Ok(());
     }
-    // A finished save leaves no pending record.
-    let interrupted = recovery.pending.is_some();
     let objects = document.file.hit_objects();
     let root = document.path.parent().ok_or("Missing mapset folder")?;
     let original = document.composer.hitsounds();
+    // Only a file that is there can be a new version. After an interrupted save, which leaves a
+    // pending record, new audio can belong to hits this record does not have.
+    let files: std::collections::BTreeSet<_> = original
+        .lanes()
+        .iter()
+        .filter(|lane| recovery.pending.is_none() && matches!(lane.source, dawsu_hitsounding::LaneSource::File(_)))
+        .map(|lane| lane_key(&lane.identity))
+        .collect();
     let by_location: BTreeMap<_, _> =
         original.moments().iter().enumerate().filter_map(|(index, moment)| Some((location(moment.place())?, MomentId(index)))).collect();
     let mut restored = original.clone();
@@ -515,7 +521,7 @@ pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &P
         let id = *by_location.get(&(object.line(), saved.node)).ok_or("Saved hit point is missing")?;
         let moment = original.moment(id);
         let output = output_assets.voices(original, moment)?;
-        if moment.time().ms().to_bits() != saved.time_bits || !saved.same_sounds(&output, &saved.output, interrupted) {
+        if moment.time().ms().to_bits() != saved.time_bits || !saved.same_sounds(&output, &saved.output, &files) {
             if saved.sources.iter().any(|source| output.iter().any(|played| played.lane == source.lane && played.digest != source.digest)) {
                 return Err("An original sample changed".into());
             }
@@ -563,7 +569,7 @@ pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &P
             }
         }
         let sources = restore_voices(&mut restored, id, saved.default_volume, &saved.sources, &mut source_assets)?;
-        if !saved.same_sounds(&sources, &saved.sources, interrupted) {
+        if !saved.same_sounds(&sources, &saved.sources, &files) {
             return Err("An original sample changed".into());
         }
     }
