@@ -35,11 +35,11 @@ struct Command {
 pub(super) fn shortcuts(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
     let osu = app.preferences().key_preset == "osu!";
     ui.horizontal(|ui| {
-        if ui.add(egui::Button::selectable(osu, "osu!")).clicked() {
-            pick_preset(app, "osu!");
-        }
-        if ui.add(egui::Button::selectable(!osu, "DAW-like")).clicked() {
-            pick_preset(app, "DAW");
+        for (chosen, label, preset) in [(osu, "osu!", "osu!"), (!osu, "DAW-like", "DAW")] {
+            if ui.add(egui::Button::selectable(chosen, label)).clicked() {
+                state.shortcut_edit.taken = None;
+                pick_preset(app, preset);
+            }
         }
         let search = ui.add(egui::TextEdit::singleline(&mut state.query).hint_text("Search commands or keys").desired_width(220.0));
         ui.ctx().accesskit_node_builder(search.id, |b| b.set_label("Search commands or keys"));
@@ -136,7 +136,13 @@ fn keys(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs, command: &C
                 app.remove_shortcut(&command.id, *key);
             }
         }
-        if let Some(key) = state.shortcut_edit.taken.as_ref().filter(|(id, _)| *id == command.id).map(|(_, key)| *key) {
+        let mut asked = state.shortcut_edit.taken.as_ref().filter(|(id, _)| *id == command.id).map(|(_, key)| *key);
+        if asked.is_some_and(|key| !commands.iter().any(|other| other.keys.contains(&key))) {
+            // The other command lost the key in the meantime: nothing is left to ask.
+            state.shortcut_edit.taken = None;
+            asked = None;
+        }
+        if let Some(key) = asked {
             let others: Vec<&str> = commands.iter().filter(|other| other.keys.contains(&key)).map(|other| other.label.as_str()).collect();
             ui.label(RichText::new(format!("{key} belongs to {}.", others.join(" and "))).color(crate::theme::palette().secondary));
             if ui.button("Use it here").clicked() {

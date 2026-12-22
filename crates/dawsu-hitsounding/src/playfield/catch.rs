@@ -22,8 +22,9 @@ const WIDTH: f32 = 512.0;
 const RNG_SEED: i32 = 1337;
 /// `SliderEventGenerator.TAIL_LENIENCY`.
 const TAIL_LENIENCY: f64 = -36.0;
-/// A stream or shower of hours would make millions of drops: no more than this many are made.
-const MOST: usize = 100_000;
+/// Streams and showers of hours would make millions of drops: no more are added to a difficulty
+/// that has this many objects. More than two hours of drops without a gap.
+const MOST: usize = 200_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CatchKind {
@@ -118,14 +119,15 @@ fn juice_stream(answer: &ObjectAnswer, slider: &SliderAnswer, path: &SliderGeome
         events.push((Some(part.kind), part.time, progress));
     }
 
+    let already = objects.len();
     let place = |progress: f64| x + path.position_at(progress).x;
     let mut add = |kind, time, x: f32, sounds| objects.push(CatchObject { line: answer.line, kind, time, x: x.clamp(0.0, WIDTH), sounds });
-    let mut made = 0;
+    let mut made = already;
     let mut last: Option<(f64, f64)> = None;
     for (kind, time, progress) in events {
         if let Some((from, from_progress)) = last {
             let since = time.trunc() - from.trunc();
-            if since > 80.0 {
+            if since > 80.0 && since.is_finite() {
                 let mut between = since;
                 while between > 100.0 {
                     between /= 2.0;
@@ -157,15 +159,15 @@ fn juice_stream(answer: &ObjectAnswer, slider: &SliderAnswer, path: &SliderGeome
 fn banana_shower(answer: &ObjectAnswer, rng: &mut LegacyRandom, objects: &mut Vec<CatchObject>) {
     let end = answer.end_time.unwrap_or(answer.start_time);
     let mut spacing = (end - answer.start_time) as f32;
+    if !spacing.is_finite() || spacing <= 0.0 {
+        return;
+    }
     while spacing > 100.0 {
         spacing /= 2.0;
     }
-    if spacing <= 0.0 {
-        return;
-    }
     let first = objects.len();
     let mut time = answer.start_time.trunc() as f32;
-    while time <= end.trunc() as f32 && objects.len() - first < MOST {
+    while time <= end.trunc() as f32 && objects.len() < MOST {
         let x = (rng.next_double() * f64::from(WIDTH)) as f32;
         // osu!stable took a random banana, rotation and colour here.
         for _ in 0..3 {

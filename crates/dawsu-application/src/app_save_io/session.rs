@@ -417,6 +417,7 @@ impl Application {
                 .lane_gains
                 .iter()
                 .filter(|(_, gain)| gain.is_finite() && (**gain - 1.0).abs() >= 1e-4)
+                .filter(|(sound, _)| !self.is_for_undo_only(document.composer.hitsounds(), sound))
                 .map(|(lane, gain)| (project::lane_key(lane), gain.clamp(0.0, 2.0)))
                 .collect(),
             pending_overwrites: document.pending.files().filter(|f| f.overwrite).map(|f| f.name.to_ascii_lowercase()).collect(),

@@ -193,6 +193,6 @@ fn everything_that_plays_in_an_osu_catch_map_falls_at_that_time() {
 }
 
 #[test]
-fn a_shower_of_days_stops_at_a_limit() {
-    assert_eq!(falling("256,192,1000000000,12,0,2000000000\n").len(), 100_000);
+fn showers_of_days_stop_at_one_limit_for_the_map() {
+    assert_eq!(falling("256,192,1000,12,0,1000000000\n256,192,1000000000,12,0,2000000000\n").len(), 200_000);
 }

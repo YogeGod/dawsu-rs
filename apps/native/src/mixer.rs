@@ -195,7 +195,7 @@ pub struct Mixer {
     selected_rows: std::collections::BTreeSet<usize>,
     /// The spectrum panel beside the master strip.
     pub spectrum: crate::spectrum::Spectrum,
-    /// The FX state, read again when the mixer opens and for another map.
+    /// The FX state, read again when the mixer opens, for another map and when an effect changed.
     pub(crate) fx: Option<MixerFxSnapshot>,
     fx_for: Option<std::path::PathBuf>,
     fx_error: Option<String>,
@@ -280,7 +280,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         mixer.fx_for = path;
         mixer.fx = None;
     }
-    if mixer.fx.is_none() {
+    if mixer.fx.as_ref().is_none_or(|fx| fx.revision != app.mixer_fx_revision()) {
         mixer.fx = Some(app.mixer_fx_snapshot());
     }
     fn inserts<'a>(mixer: &'a Mixer, key: &str) -> &'a [FxSlotView] {

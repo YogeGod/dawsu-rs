@@ -458,7 +458,7 @@ pub fn classify_audio(f: AcousticFeatures) -> ClassifiedRole {
     let ringing = f.decay_ms >= 550.0 && f.tail_wire >= 0.5;
     let pedal_hat = f.high >= 0.35 && f.zcr >= 0.25 && f.decay_ms < 140.0;
     if metal || ringing || pedal_hat {
-        if f.clap_peaks >= 2 && f.mid >= 0.25 && f.high < 0.30 && f.decay_ms < 320.0 {
+        if f.clap_peaks >= 2 && f.mid >= 0.25 && f.high < 0.40 && f.decay_ms < 320.0 {
             return ClassifiedRole::Fixed(DrumRole::Clap);
         }
         if f.decay_ms < 190.0 {

@@ -209,7 +209,7 @@ pub(super) fn show_instrument_picker_menu(
         app.spawn_vst3_scan(false);
         roll.scanning = true;
     }
-    crate::free_plugins::button(ui);
+    crate::menus::free_plugins::button(ui);
 }
 
 /// Top-ribbon Keysounds instrument well (`[🎹 <Instrument> ▾] [Open plugin] [Instrument ▾]`),

@@ -98,7 +98,11 @@ impl Application {
         let document = self.document().ok_or("Open a difficulty first.")?;
         let hits = document.composer.hitsounds();
         let played: BTreeSet<&SampleIdentity> = hits.moments().iter().flat_map(|moment| moment.hits()).collect();
-        let by_instrument = |lane: &SampleIdentity| self.drum_vst().is_some_and(|vst| vst.routed_note_for(lane).is_some());
+        let instrument = self.drum_vst().filter(|_| self.drum_vst_plays_routed_hits());
+        let by_instrument = |lane: &SampleIdentity| {
+            let plays_as = hits.lane(lane).map(|lane| lane.plays_as());
+            instrument.is_some_and(|vst| [Some(lane), plays_as.as_ref()].into_iter().flatten().any(|lane| vst.routed_note_for(lane).is_some()))
+        };
         let lanes: Vec<_> = document
             .composer
             .lanes
@@ -222,10 +226,15 @@ impl Application {
         let slot = self.active_lane_slot();
         self.doc_session.document.as_mut().expect("checked above").composer.history.begin(UNDO_LABEL);
         let (mut written, mut problem) = (0, None);
+        let edited = self.sample_editor_target_lane().cloned();
+        let mut edited_now = None;
         for (lane, sample) in ready {
             let row = self.document().and_then(|document| document.composer.lanes.iter().position(|other| *other == lane));
             let old = self.lane_plays(&lane);
-            let new = row.ok_or_else(|| "A lane is no longer in the map.".to_owned()).and_then(|row| self.replace_lane_with_staged(row, sample, None));
+            let new = row.ok_or_else(|| "A lane is no longer in the map.".to_owned()).and_then(|row| self.replace_lane_with_new_version(row, sample, None));
+            if edited.as_ref() == Some(&lane) {
+                edited_now = new.as_ref().ok().cloned();
+            }
             match new.and_then(|new| self.keep_effects_that_are_off(&old, &new)) {
                 Ok(()) => written += 1,
                 Err(why) => _ = problem.get_or_insert(why),
@@ -237,6 +246,13 @@ impl Application {
             document.composer.history.commit();
         }
         self.restore_active_lane(slot);
+        // An open Sample Editor goes on from the new sound of its lane.
+        if let Some(lane) = edited_now {
+            let row = self.document().and_then(|document| document.composer.lanes.iter().position(|other| *other == lane));
+            if row.is_none_or(|row| self.open_sample_editor_for_lane(row).is_err()) {
+                self.close_sample_editor();
+            }
+        }
         self.sync_audio();
         self.refresh_recovery_edit();
         self.shell.status = format!("Wrote the Mixer into {written} {}. Ctrl+Z brings the old ones back.", if written == 1 { "sound" } else { "sounds" });
@@ -253,10 +269,10 @@ mod tests {
     use dawsu_test_support::Scratch;
     use std::time::{Duration, Instant};
 
-    /// An effect that doubles the volume, so a loud sound no longer fits in a file.
-    struct Double;
+    /// An effect that changes the volume. Doubled, a loud sound no longer fits in a file.
+    struct Louder(f32);
 
-    impl SampleFxProcessor for Double {
+    impl SampleFxProcessor for Louder {
         fn latency_samples(&self) -> u32 {
             0
         }
@@ -276,7 +292,7 @@ mod tests {
         ) -> bool {
             for (out, input) in [(out_l, in_l), (out_r, in_r)] {
                 for (o, i) in out.iter_mut().zip(input) {
-                    *o = i * 2.0;
+                    *o = i * self.0;
                 }
             }
             true
@@ -365,11 +381,57 @@ mod tests {
         assert!((heard(&app, "normal-hitclap2") - 0.5).abs() < 0.001, "the clap never changed");
     }
 
+    /// The effect that is on leaves the Mixer although the file gets the same bytes, and one that
+    /// is off stays there although its plug-in is gone.
+    #[test]
+    fn a_new_version_takes_its_effects_along_even_when_it_sounds_the_same() {
+        use crate::mixer_fx::tests::{MockHostHandle, MockHostState};
+        let (_scratch, mut app) = open("mixer-write-same");
+        let host = Arc::new(std::sync::Mutex::new(MockHostState::new(0)));
+        app.install_mock_fx_host(Box::new(MockHostHandle { inner: Arc::clone(&host) }));
+        let row = app.document().unwrap().composer.lanes.iter().position(|lane| crate::lane_name(lane) == "normal-hitnormal2").unwrap();
+        let kick = app.document().unwrap().composer.lanes[row].clone();
+        let strip = lane_strip(&app.lane_plays(&kick));
+        for plugin in ["Same.vst3", "Off.vst3"] {
+            app.mixer_fx_add_insert(&strip, plugin.into(), None, None).unwrap();
+        }
+        let off = app.mixer_fx_snapshot().strips[&strip][1].slot_id.clone();
+        app.mixer_fx_set_bypass(&strip, &off, true).unwrap();
+        host.lock().unwrap().gone = Some("Off");
+        app.open_sample_editor_for_lane(row).unwrap();
+        wait(&mut app, |app| !app.is_busy());
+
+        let sounds = app.sounds_the_mixer_changes().unwrap();
+        app.start_mixer_write_with(sounds, Box::new(|_, _| Ok((Box::new(Louder(1.0)) as Box<dyn SampleFxProcessor>, None)))).unwrap();
+        wait(&mut app, rendered);
+        // As when the plug-in changes nothing at all: the bytes of the old file.
+        let bytes = std::fs::read(app.document().unwrap().path.with_file_name("normal-hitnormal2.wav")).unwrap();
+        let sound = &mut app.plugins.mixer_write.as_mut().unwrap().sounds[0];
+        sound.written = Some(StagedSample { ext: "wav".into(), bytes, clip: Arc::clone(&sound.original) });
+        assert_eq!(app.write_mixer_sounds(&[0]), Ok(1));
+
+        let new = app.sample_editor_target_lane().unwrap().clone();
+        assert_ne!(new, kick, "the open Sample Editor goes on from the new sound");
+        let new = lane_strip(&app.lane_plays(&new));
+        let left = |app: &Application, strip: &str| -> Vec<(String, bool)> {
+            app.mixer_fx_snapshot().strips[strip].iter().map(|slot| (slot.name.clone(), slot.available)).collect()
+        };
+        assert_eq!(left(&app, &new), [("Off".to_owned(), false)]);
+        let saved = app.mixer_fx_to_save(app.document().unwrap().composer.hitsounds()).unwrap();
+        assert_eq!(saved.strips.keys().collect::<Vec<_>>(), [&new], "the old sound's effects are for Undo only");
+
+        app.close_sample_editor();
+        app.command("undo");
+        assert_eq!(left(&app, &strip).len(), 2, "with the old sound");
+        let saved = app.mixer_fx_to_save(app.document().unwrap().composer.hitsounds()).unwrap();
+        assert_eq!(saved.strips.keys().collect::<Vec<_>>(), [&strip]);
+    }
+
     #[test]
     fn effects_go_into_a_sound_that_is_lowered_to_fit_and_a_missing_one_is_named() {
         let clip = AudioClip { samples: vec![0.8; 2000], channels: 1, sample_rate: 44_100 };
         let cancel = AtomicBool::new(false);
-        let mut copies = EffectCopies::new(Box::new(|_, _| Ok((Box::new(Double) as Box<dyn SampleFxProcessor>, None))));
+        let mut copies = EffectCopies::new(Box::new(|_, _| Ok((Box::new(Louder(2.0)) as Box<dyn SampleFxProcessor>, None))));
         let loud = render(&clip, 1.0, &[effect()], &mut copies, &cancel).unwrap();
         let peak = loud.sample.clip.samples.iter().fold(0.0_f32, |peak, s| peak.max(s.abs()));
         assert!(peak <= 1.0 && peak > 0.99, "{peak}");

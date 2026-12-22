@@ -19,20 +19,37 @@ pub(crate) fn lane_strip(sound: &SampleIdentity) -> String {
 }
 
 impl Application {
-    /// The effects to save with the map: not those of a sound that is no longer in it. Writing
-    /// effects into a sound replaces it, and its old strip stays only for Undo.
+    /// The effects to save with the map: not those that only Undo needs.
     pub(crate) fn mixer_fx_to_save(&self, hits: &Hitsounds) -> Option<MixerFxSession> {
-        let lanes: BTreeSet<String> = hits.lanes().iter().map(|lane| lane_strip(&lane.plays_as())).collect();
+        let left: BTreeSet<String> = self.plugins.mixer_versions.iter().filter(|sound| self.is_for_undo_only(hits, sound)).map(lane_strip).collect();
         let mut saved = self.plugins.mixer_fx.session().clone();
-        saved.strips.retain(|strip, _| !strip.starts_with("lane:") || lanes.contains(strip));
+        saved.strips.retain(|strip, _| !left.contains(strip));
         (!saved.is_empty()).then_some(saved)
+    }
+
+    /// Remembers that the Mixer or the Sample Editor made a new version of a sound: the `old` ones
+    /// keep their fader and effects for Undo, the `new` one has its own.
+    pub(crate) fn remember_versions(&mut self, old: impl IntoIterator<Item = SampleIdentity>, new: SampleIdentity) {
+        self.plugins.mixer_versions.extend(old);
+        self.plugins.mixer_versions.insert(new);
+    }
+
+    /// Whether `sound` is a version that no lane has now, so that only Undo or Redo brings it back.
+    pub(crate) fn is_for_undo_only(&self, hits: &Hitsounds, sound: &SampleIdentity) -> bool {
+        self.plugins.mixer_versions.contains(sound)
+            && !hits.lanes().iter().filter(|lane| lane.plays_as() == *sound).any(|lane| {
+                let lane = &lane.identity;
+                let shown = !hits.is_lane_hidden(lane) && !hits.lane_slots().any(|(_, slot)| slot == lane);
+                shown || hits.lane_slot(lane).is_some() || hits.moments().iter().any(|moment| moment.has_hit(lane))
+            })
     }
 
     pub fn mixer_fx_snapshot(&self) -> MixerFxSnapshot {
         self.plugins.mixer_fx.snapshot(&self.plugins.vst3, self.live_sample_rate())
     }
 
-    pub(crate) fn mixer_fx_revision(&self) -> u64 {
+    /// Counts the changes of the effects, also those made outside the Mixer.
+    pub fn mixer_fx_revision(&self) -> u64 {
         self.plugins.mixer_fx.revision()
     }
 
@@ -50,12 +67,14 @@ impl Application {
             a.clear_fx_graph();
         }
         self.plugins.mixer_fx.unload_all(&mut self.plugins.vst3);
+        self.plugins.mixer_versions.clear();
     }
 
     pub(crate) fn restore_mixer_fx_from_session(&mut self, saved: Option<MixerFxSession>) {
         if let Some(a) = &self.playback.audio {
             a.clear_fx_graph();
         }
+        self.plugins.mixer_versions.clear();
         let sr = self.live_sample_rate();
         let stale = self.plugins.mixer_fx.restore_from_session(saved, &mut self.plugins.vst3, sr);
         self.push_mixer_fx_graph();
@@ -112,6 +131,7 @@ impl Application {
         if let Some(a) = &self.playback.audio {
             a.clear_fx_graph();
         }
+        self.plugins.mixer_versions.clear();
         let desired_slots = self.plugins.mixer_fx.begin_restore_session(saved, &mut self.plugins.vst3);
         self.push_mixer_fx_graph();
         self.bump_view_revision();
@@ -137,11 +157,16 @@ impl Application {
         Ok(self.apply_mixer_fx_mutation(mutation))
     }
 
-    /// Copies an insert with its settings to another strip, as one FX undo step.
+    /// Copies an insert with its settings to another strip, as one FX undo step. Its plug-in loads
+    /// in the background.
     pub fn mixer_fx_copy_insert(&mut self, from: &str, slot_id: &str, to: &str) -> Result<MixerFxSnapshot, String> {
+        self.copy_mixer_fx(from, &[slot_id.to_owned()], to)
+    }
+
+    pub(crate) fn copy_mixer_fx(&mut self, from: &str, slot_ids: &[String], to: &str) -> Result<MixerFxSnapshot, String> {
         self.ensure_fx_doc_ready()?;
-        let sr = self.live_sample_rate();
-        let mutation = self.plugins.mixer_fx.copy_insert(&mut self.plugins.vst3, sr, from, slot_id, to)?;
+        let (mutation, copies) = self.plugins.mixer_fx.add_copies(&mut self.plugins.vst3, from, slot_ids, to)?;
+        self.load_mixer_fx(copies);
         Ok(self.apply_mixer_fx_mutation(mutation))
     }
 
@@ -254,11 +279,13 @@ pub(crate) mod tests {
         plugins: HashMap<String, MockPluginData>,
         fixed_latency: u32,
         events: Vec<String>,
+        /// Plug-ins with this in their path no longer load.
+        pub(crate) gone: Option<&'static str>,
     }
 
     impl MockHostState {
         pub(crate) fn new(latency: u32) -> Self {
-            Self { next_id: 0, plugins: HashMap::new(), fixed_latency: latency, events: Vec::new() }
+            Self { next_id: 0, plugins: HashMap::new(), fixed_latency: latency, events: Vec::new(), gone: None }
         }
     }
 
@@ -296,6 +323,9 @@ pub(crate) mod tests {
             _runtime: Arc<FxSlotRuntime>,
         ) -> Result<(String, Box<dyn AudioEffectProcessor>, String), String> {
             let mut st = self.inner.lock().unwrap();
+            if st.gone.is_some_and(|gone| plugin_path.contains(gone)) {
+                return Err("the file is gone".into());
+            }
             st.next_id += 1;
             let id = format!("mock-{}", st.next_id);
             let initial_state = format!("init:{plugin_path}:{}", st.next_id);
@@ -432,6 +462,34 @@ Version: Diff
         let undone = app.mixer_fx_undo().unwrap();
         assert!(!undone.strips.contains_key("master") && undone.strips["song"].len() == 1);
         assert!(app.mixer_fx_copy_insert("song", "fx-none", "master").is_err());
+
+        // A plug-in that is no longer there stays in the list with its settings.
+        mock.lock().unwrap().gone = Some("Eq.vst3");
+        let copied = app.mixer_fx_copy_insert("song", &id, "master").unwrap();
+        let copy = &copied.strips["master"][0];
+        assert_eq!((copy.available, copy.unavailable_reason.as_deref(), copy.wet_dry), (false, Some("the file is gone"), 0.25));
+        assert_eq!(app.plugins.mixer_fx.session().strips["master"][0].state_a_b64.as_deref(), Some("turned"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_window_that_closes_for_another_one_keeps_what_was_set_in_it() {
+        let (root, osu) = make_temp_mapset("window-swap");
+        let mock = Arc::new(Mutex::new(MockHostState::new(0)));
+        let mut app = open_test_app(&root, &osu, Arc::clone(&mock));
+        let mut ids = Vec::new();
+        for plugin in ["Eq", "Limiter"] {
+            let all = app.mixer_fx_add_insert("song", format!("C:/Plugins/{plugin}.vst3"), None, None).unwrap();
+            ids.push(all.strips["song"].last().unwrap().slot_id.clone());
+        }
+        app.mixer_fx_open_editor("song", &ids[0]).unwrap();
+        for plugin in mock.lock().unwrap().plugins.values_mut().filter(|plugin| plugin.editor_open) {
+            plugin.state = "turned".into();
+        }
+        let swapped = app.mixer_fx_open_editor("song", &ids[1]).unwrap();
+        assert_eq!(swapped.strips["song"].iter().map(|slot| slot.editor_open).collect::<Vec<_>>(), [false, true]);
+        let on = app.plugins.mixer_fx.effects_that_are_on(&mut app.plugins.vst3, "song");
+        assert_eq!(on[0].state_a_b64.as_deref(), Some("turned"), "a render has the settings the user hears");
         let _ = std::fs::remove_dir_all(root);
     }
 

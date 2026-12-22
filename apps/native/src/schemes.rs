@@ -618,11 +618,13 @@ fn load_theme(path: &std::path::Path) -> Result<ColorConfig, String> {
         return Err("This is not a dawsu! theme.".into());
     }
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| "This is not a dawsu! theme.")?;
+    // Some editors put a byte order mark in front of the text.
+    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| "This is not a dawsu! theme.")?;
     match value["dawsu_theme"].as_u64() {
         Some(version) if version > u64::from(THEME_VERSION) => return Err("This theme needs a newer dawsu!.".into()),
+        None | Some(0) => return Err("This is not a dawsu! theme.".into()),
         Some(_) => {}
-        None => return Err("This is not a dawsu! theme.".into()),
     }
     let file: ThemeFile = serde_json::from_value(value).map_err(|_| "This is not a dawsu! theme.")?;
     Ok(sanitize_config(file.colors))
@@ -837,7 +839,10 @@ mod tests {
         let odd = load(r#"{"dawsu_theme":1,"scheme":"no such scheme","rows":{"accent":{"h":720.5,"s":3,"b":0.5},"unknown":{"h":1,"s":1}}}"#).unwrap();
         assert_eq!((odd.scheme.as_str(), odd.rows.len(), odd.rows["accent"].s), ("obsidian", 1, 1.0));
         assert_eq!(load(r#"{"dawsu_theme":2,"scheme":"slate"}"#), Err("This theme needs a newer dawsu!.".into()));
-        for other in ["", "{}", r#"{"scheme":"slate","rows":{}}"#, r#"{"dawsu_theme":1,"rows":7}"#, " ".repeat(70_000).as_str()] {
+        assert_eq!(load("\u{feff}{\"dawsu_theme\":1,\"scheme\":\"slate\"}").unwrap().scheme, "slate", "an editor may add a byte order mark");
+        for other in
+            ["", "{}", r#"{"dawsu_theme":0,"scheme":"slate"}"#, r#"{"scheme":"slate","rows":{}}"#, r#"{"dawsu_theme":1,"rows":7}"#, " ".repeat(70_000).as_str()]
+        {
             assert_eq!(load(other), Err("This is not a dawsu! theme.".into()));
         }
     }

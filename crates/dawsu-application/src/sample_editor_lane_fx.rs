@@ -140,8 +140,9 @@ impl Application {
             return Ok(());
         }
         let off = self.plugins.mixer_fx.session().strips.get(&old).into_iter().flatten().filter(|slot| slot.bypassed);
-        for slot_id in off.map(|slot| slot.slot_id.clone()).collect::<Vec<_>>() {
-            self.mixer_fx_copy_insert(&old, &slot_id, &new)?;
+        let off: Vec<_> = off.map(|slot| slot.slot_id.clone()).collect();
+        if !off.is_empty() {
+            self.copy_mixer_fx(&old, &off, &new)?;
         }
         Ok(())
     }

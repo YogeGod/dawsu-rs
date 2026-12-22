@@ -273,6 +273,8 @@ pub(crate) struct PluginsState {
     pub(crate) vst3: vst3::Vst3Manager,
     pub(crate) mixer_fx: mixer_fx::MixerFxManager,
     pub(crate) mixer_write: Option<crate::mixer_write::MixerWrite>,
+    /// Sounds that a bounce or the Mixer made a new version of, and those versions.
+    pub(crate) mixer_versions: BTreeSet<SampleIdentity>,
     pub(crate) drum_vst: Option<drum_vst::DrumVstLiveHandle>,
     pub(crate) drum_vst_loading: bool,
     pub(crate) drum_vst_job: Option<mpsc::Receiver<JobResult>>,

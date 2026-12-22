@@ -232,6 +232,7 @@ impl Application {
                 vst3,
                 mixer_fx: mixer_fx::MixerFxManager::default(),
                 mixer_write: None,
+                mixer_versions: Default::default(),
                 drum_vst: None,
                 drum_vst_loading: false,
                 drum_vst_job: None,

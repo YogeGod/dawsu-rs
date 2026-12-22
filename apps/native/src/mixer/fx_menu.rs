@@ -83,7 +83,7 @@ fn body(ui: &mut egui::Ui, app: &mut Application, mixer: &mut Mixer, key: &str, 
     if fx.available_effects.is_empty() {
         ui.add_enabled(false, egui::Button::new("Add effect"));
         ui.label(RichText::new("Scan VST3 folders in Preferences to list effects.").small().weak());
-        crate::free_plugins::button(ui);
+        crate::menus::free_plugins::button(ui);
     } else {
         ui.add_enabled_ui(slots.len() < MAX_INSERTS, |ui| {
             egui::containers::menu::SubMenuButton::new("Add effect").config(crate::list_filter::stay_open_menu_config()).ui(ui, |ui| {

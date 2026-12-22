@@ -63,6 +63,8 @@ pub struct MidiImport {
     velocity_as_volume: bool,
     /// The lane key picked for each note without a drum; a note not in here is left out.
     picked_lanes: BTreeMap<u8, String>,
+    /// The lane key and the name of every drum of the kit that has a lane in this difficulty.
+    drums: Vec<(String, String)>,
     error: String,
 }
 
@@ -78,7 +80,10 @@ impl MidiImport {
     pub(crate) fn open_file(&mut self, app: &Application, drums: &DrumView, file: std::path::PathBuf) {
         let Some(document) = app.document() else { return };
         *self = MidiImport { open: true, use_beatmap_tempo: true, offset_ms: "0".into(), snap: true, ..MidiImport::default() };
-        match dawsu_application::inspect_midi_file(&file, document.composer.hitsounds().lanes(), drums.active_map(app)) {
+        let (hits, kit) = (document.composer.hitsounds(), drums.active_map(app));
+        let rows = kit.iter().flat_map(|kit| &kit.rows).filter_map(|row| Some((row.lane.clone()?, row.name.clone())));
+        self.drums = rows.filter(|(lane, _)| dawsu_application::drum_lane(hits, lane).is_some()).collect();
+        match dawsu_application::inspect_midi_file(&file, hits, kit) {
             Ok(info) => {
                 self.selected = info.tracks.iter().map(|t| t.index).collect();
                 self.info = Some(info);
@@ -165,8 +170,6 @@ impl MidiImport {
                 });
                 let unmatched = unmatched_notes(info, &self.selected);
                 if !unmatched.is_empty() {
-                    let drums: Vec<(&str, &str)> =
-                        drums.active_map(app).iter().flat_map(|kit| &kit.rows).filter_map(|r| Some((r.lane.as_deref()?, r.name.as_str()))).collect();
                     ui.label(RichText::new("Notes without a drum").size(13.0).family(crate::theme::semi_family()));
                     ui.label(RichText::new("Your kit has no drum for these notes. Pick a drum for each, or leave it out.").size(11.5).color(p.muted));
                     egui::ScrollArea::vertical().id_salt("midi-unmatched").max_height(120.0).show(ui, |ui| {
@@ -176,15 +179,15 @@ impl MidiImport {
                                 ui.label(format!("{name} · {count} {}", if *count == 1 { "hit" } else { "hits" }));
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     let picked = self.picked_lanes.get(&note).cloned();
-                                    let shown = drums.iter().find(|(lane, _)| picked.as_deref() == Some(*lane)).map_or("Leave out", |(_, drum)| drum);
+                                    let shown = self.drums.iter().find(|(lane, _)| picked.as_ref() == Some(lane)).map_or("Leave out", |(_, drum)| drum);
                                     let combo = egui::ComboBox::from_id_salt(("midi-note", note)).selected_text(shown).width(180.0).truncate();
                                     let resp = combo.show_ui(ui, |ui| {
                                         if ui.selectable_label(picked.is_none(), "Leave out").clicked() {
                                             self.picked_lanes.remove(&note);
                                         }
-                                        for (lane, drum) in &drums {
-                                            if ui.selectable_label(picked.as_deref() == Some(*lane), *drum).clicked() {
-                                                self.picked_lanes.insert(note, (*lane).to_owned());
+                                        for (lane, drum) in &self.drums {
+                                            if ui.selectable_label(picked.as_ref() == Some(lane), drum).clicked() {
+                                                self.picked_lanes.insert(note, lane.clone());
                                             }
                                         }
                                     });
@@ -306,8 +309,8 @@ mod tests {
                 hitsounds.moments().iter().filter(|m| m.time().ms() >= 7999.0).flat_map(|m| m.hits().map(|lane| m.hit_volume(lane))).collect()
             };
             assert!(imported(app).is_empty(), "the map has no hit after 8 s before the import");
-            let lanes = app.document().unwrap().composer.hitsounds().lanes();
-            let info = dawsu_application::inspect_midi_file(&midi, lanes, None).expect("the file reads");
+            let hits = app.document().unwrap().composer.hitsounds();
+            let info = dawsu_application::inspect_midi_file(&midi, hits, None).expect("the file reads");
             let tracks: Vec<usize> = info.tracks.iter().map(|t| t.index).collect();
             let options = import_args(&info.path, &tracks, true, "8000", true, follow);
             let outcome = app.apply_midi_import(&options, None).expect("the import runs");

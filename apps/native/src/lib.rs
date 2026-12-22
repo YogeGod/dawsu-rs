@@ -37,7 +37,6 @@ mod export;
 mod fit;
 mod folder_dnd;
 mod follow_ui;
-mod free_plugins;
 mod gpu_memory;
 mod grid;
 mod header;
@@ -719,7 +718,7 @@ impl Native {
             || self.prefs.open
             || self.revert.modal()
             || self.midi_import.is_open()
-            || free_plugins::is_open(&ctx)
+            || menus::free_plugins::is_open(&ctx)
             || self.add_lane.open
             || self.bulk_delete.is_some()
             || self.lane_menu.modal()
@@ -1301,7 +1300,7 @@ impl Native {
                     }
                 }
                 Some(menus::Ask::Window("revertOriginal")) => self.revert.ask(&mut self.app),
-                Some(menus::Ask::Window("freePlugins")) => free_plugins::open(&ctx),
+                Some(menus::Ask::Window("freePlugins")) => menus::free_plugins::open(&ctx),
                 Some(menus::Ask::Window("importMidi")) => self.midi_import.open(&self.app, &self.drums),
                 Some(menus::Ask::Window("sharedBase")) => self.shared_base.show_window(),
                 Some(menus::Ask::Window("addLane")) => self.add_lane.open(&mut self.app),
@@ -1530,7 +1529,7 @@ impl Native {
         self.toasts.ui(&ctx);
         revert::window(&ctx, &mut self.app, &mut self.revert);
         self.midi_import.show(&ctx, &mut self.app, &self.drums);
-        free_plugins::show(&ctx, &mut self.app);
+        menus::free_plugins::show(&ctx, &mut self.app);
         let lane_names = shared_base::unique_lane_names(self.scene.iter().flat_map(|s| s.lanes.iter().map(|l| l.name.clone())));
         self.shared_base.show(&ctx, &mut self.app, &lane_names);
         let draw = dawsu_editor::tools::ToolKind::Draw.command().id;

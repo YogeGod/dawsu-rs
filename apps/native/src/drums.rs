@@ -489,7 +489,7 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
             app.spawn_vst3_scan(false);
             state.scanning = true;
         }
-        crate::free_plugins::button(ui);
+        crate::menus::free_plugins::button(ui);
         if ui
             .add_enabled(live.is_some(), egui::Button::new("Rebuild from instrument"))
             .on_hover_text("Rebuild rows and MIDI notes from the loaded drum VST3")

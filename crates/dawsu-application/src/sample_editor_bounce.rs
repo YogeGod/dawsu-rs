@@ -218,7 +218,12 @@ impl Application {
                 };
                 let groups = self.editor_view.drum_row_groups.clone();
                 let old = self.lane_plays(&expected_lane);
-                let replacement = self.replace_lane_with_staged(lane_row, StagedSample { ext: "wav".into(), bytes, clip }, groups.as_ref())?;
+                let sample = StagedSample { ext: "wav".into(), bytes, clip };
+                let replacement = if req.effects {
+                    self.replace_lane_with_new_version(lane_row, sample, groups.as_ref())?
+                } else {
+                    self.replace_lane_with_staged(lane_row, sample, groups.as_ref())?
+                };
                 // Fader and effects belong to a sound: the new one gets those that are not in it.
                 let new = self.lane_plays(&replacement);
                 if new != old {

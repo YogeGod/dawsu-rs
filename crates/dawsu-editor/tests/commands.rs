@@ -367,6 +367,19 @@ fn key_changes_take_their_keys_away_from_other_commands() {
 }
 
 #[test]
+fn a_key_that_two_screens_share_stays_on_both_when_another_key_of_one_changes() {
+    let (shared, extra) = (KeyCombination::plain(Key::F7), KeyCombination::plain(Key::F8));
+    let definitions = ["hits", "keys"].map(|id| CommandDefinition::new(id, id).keys(&[shared]));
+    let mut keys = KeyMap::from_preset(&definitions, KeyPreset::DawLike);
+    keys.change("hits", &[shared, extra]);
+    keys.change("hits", &[shared]);
+    assert_eq!((keys.keys_of("hits"), keys.keys_of("keys")), (&[shared][..], &[shared][..]));
+    keys.change("hits", &[]);
+    keys.change("hits", &[shared]);
+    assert!(keys.keys_of("keys").is_empty(), "a key it did not have moves");
+}
+
+#[test]
 fn i11c_a_command_whose_long_work_runs_cannot_start_again() {
     fn generate(app: &mut App) -> Result<(), String> {
         app.long_work_running = true;

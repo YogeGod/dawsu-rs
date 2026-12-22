@@ -103,7 +103,8 @@ pub(crate) struct AsyncJobsState {
     pub(crate) keysounds_bounce: Option<mpsc::Receiver<KeysoundsBounceWorkerOutput>>,
     pub(crate) keysounds_bounce_result: Option<Result<Value, String>>,
     mixer_fx_add: Option<mpsc::Receiver<MixerFxAddWorkerOutput>>,
-    mixer_fx_restore: Option<mpsc::Receiver<MixerFxRestoreWorkerOutput>>,
+    /// Effects of an opened map, or copied ones, whose plug-ins are loading.
+    mixer_fx_restore: Vec<mpsc::Receiver<MixerFxRestoreWorkerOutput>>,
     mixer_fx_restore_seq: u64,
     mixer_fx_result: Option<Result<MixerFxSnapshot, String>>,
     sound_set_save: Option<mpsc::Receiver<Result<(String, usize), SaveSetError>>>,
@@ -130,7 +131,7 @@ impl AsyncJobsState {
             || self.keysounds_vst3_load.is_some()
             || self.keysounds_bounce.is_some()
             || self.mixer_fx_add.is_some()
-            || self.mixer_fx_restore.is_some()
+            || !self.mixer_fx_restore.is_empty()
             || self.sound_set_save.is_some()
             || self.keysounds_preview_rx.is_some()
             || self.drum_presets.is_active()
@@ -241,7 +242,7 @@ impl Application {
 
     /// Loads an effect in the background; [`Self::take_mixer_fx_job_result`] tells how it went.
     pub fn spawn_mixer_fx_add_insert(&mut self, strip: &str, plugin_path: String, plugin_uid: Option<String>, name: Option<String>) -> Result<(), String> {
-        if self.jobs.async_jobs.mixer_fx_add.is_some() || self.jobs.async_jobs.mixer_fx_restore.is_some() {
+        if self.jobs.async_jobs.mixer_fx_add.is_some() || !self.jobs.async_jobs.mixer_fx_restore.is_empty() {
             return Err("Wait for the current mixer FX operation to finish.".into());
         }
         if self.plugins.mixer_fx.has_test_host() {
@@ -281,13 +282,25 @@ impl Application {
 
     pub fn spawn_restore_mixer_fx_from_session(&mut self, saved: Option<MixerFxSession>) {
         self.jobs.async_jobs.mixer_fx_restore_seq = self.jobs.async_jobs.mixer_fx_restore_seq.wrapping_add(1);
-        self.jobs.async_jobs.mixer_fx_restore = None;
+        self.jobs.async_jobs.mixer_fx_restore.clear();
         if self.plugins.mixer_fx.has_test_host() {
             self.restore_mixer_fx_from_session(saved);
             return;
         }
         let desired_slots = self.begin_mixer_fx_restore_session(saved);
+        self.load_mixer_fx(desired_slots);
+    }
+
+    /// Loads the plug-ins of `desired_slots`, which are in the session, in the background. One that
+    /// cannot load stays in its strip as unavailable.
+    pub(crate) fn load_mixer_fx(&mut self, desired_slots: Vec<FxSlotConfig>) {
         if desired_slots.is_empty() {
+            return;
+        }
+        #[cfg(test)]
+        if self.plugins.mixer_fx.has_test_host() {
+            let sr = self.live_sample_rate();
+            self.plugins.mixer_fx.load_slots_now(&mut self.plugins.vst3, sr, &desired_slots);
             return;
         }
         let host_exe = match self.plugins.vst3.host_executable() {
@@ -312,7 +325,7 @@ impl Application {
             })
             .collect();
         let (send, recv) = mpsc::channel();
-        self.jobs.async_jobs.mixer_fx_restore = Some(recv);
+        self.jobs.async_jobs.mixer_fx_restore.push(recv);
         self.bump_view_revision();
 
         std::thread::spawn(move || {
@@ -508,8 +521,16 @@ impl Application {
             self.bump_view_revision();
         }
 
-        if let Some(msg) = try_take_channel(&mut self.jobs.async_jobs.mixer_fx_restore) {
-            if let Ok(done) = msg {
+        let mut loaded = Vec::new();
+        self.jobs.async_jobs.mixer_fx_restore.retain(|loading| match loading.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => true,
+            done => {
+                loaded.push(done.ok());
+                false
+            }
+        });
+        for done in loaded {
+            if let Some(done) = done {
                 if done.seq != self.jobs.async_jobs.mixer_fx_restore_seq
                     || done.generation != self.doc_session.document_generation
                     || self.doc_session.document.is_none()

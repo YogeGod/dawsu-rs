@@ -138,7 +138,9 @@ use document::{Pass, PreparedSave, compile_snapshot, last_written};
 use document::{PrepareSaveInput, compile_for_save, prepare_save, unfinished_record};
 pub use export_manifest::{ExportOwnershipManifest, ExportWriteMode, HitsoundOnlyExportResult, SingleSampleFormat, StaleCleanupReport};
 pub use live_sync::LiveSyncView;
-pub use midi_import::{MidiImportOptions, MidiImportOutcome, MidiInspectResult, MidiTrackSummary, apply_midi_import, export_midi_file, inspect_midi_file};
+pub use midi_import::{
+    MidiImportOptions, MidiImportOutcome, MidiInspectResult, MidiTrackSummary, apply_midi_import, drum_lane, export_midi_file, inspect_midi_file,
+};
 pub use project::lane_key as lane_layout_key;
 pub use slider_body::{SliderBodyInfo, SliderBodyPreview, SliderDrawerSnapshot};
 pub use stem_separation::{StemSeparationJobState, StemSeparationStartOptions, StemSeparationStatus};

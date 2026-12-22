@@ -3,6 +3,8 @@
 //! the current keymap; a row whose Tauri version opens a JavaScript flow stays off until that flow
 //! is ported, and says so.
 
+pub(crate) mod free_plugins;
+
 use crate::menus_data::{MENUS, Row};
 use crate::ux_hints::{self, HintContext};
 use dawsu_application::Application;

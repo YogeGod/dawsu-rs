@@ -102,7 +102,7 @@ fn the_instrument_menu_offers_free_soundfonts_and_lists_free_plug_ins() {
     assert!(harness.query_by_label("Open the page of Vital").is_some(), "each plug-in has a link to its maker");
     harness.key_press(egui::Key::Escape);
     harness.run_steps(3);
-    assert!(!crate::free_plugins::is_open(&harness.ctx));
+    assert!(!crate::menus::free_plugins::is_open(&harness.ctx));
 }
 
 #[test]

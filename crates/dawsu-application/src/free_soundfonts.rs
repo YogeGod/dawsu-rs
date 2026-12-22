@@ -86,6 +86,13 @@ pub(crate) struct FreeSoundFontDownload {
     done: mpsc::Receiver<Result<(), String>>,
 }
 
+/// Cancelled, or dawsu! closes: the thread stops, and does nothing more when it is finished.
+impl Drop for FreeSoundFontDownload {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::SeqCst);
+    }
+}
+
 /// A finished download: the instrument, and the track to load it on while its map is still open.
 #[derive(Debug, PartialEq)]
 pub struct DownloadedSoundFont {
@@ -122,14 +129,15 @@ impl Application {
         if self.plugins.free_soundfont.is_some() {
             return Err("Another SoundFont is downloading. Wait for it or cancel it.".into());
         }
+        let wanted = FREE_SOUNDFONTS.get(font).ok_or("dawsu! does not know this SoundFont.")?;
         let (tell, done) = mpsc::channel();
         let (got, cancel) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicBool::new(false)));
-        let folder = FREE_SOUNDFONTS[font].folder(&self.shell.data_root);
+        let folder = wanted.folder(&self.shell.data_root);
         let (thread_got, thread_cancel) = (got.clone(), cancel.clone());
         std::thread::Builder::new()
             .name("dawsu-soundfont-download".into())
             .spawn(move || {
-                let _ = tell.send(fetch(&FREE_SOUNDFONTS[font], &folder, &thread_got, &thread_cancel));
+                let _ = tell.send(fetch(wanted, &folder, &thread_got, &thread_cancel));
             })
             .map_err(|e| format!("Could not start the download: {e}"))?;
         let map = self.document().map(|d| d.path.clone());
@@ -145,9 +153,7 @@ impl Application {
 
     /// Stops the download. Nothing of it stays on the disk.
     pub fn cancel_free_soundfont(&mut self) {
-        if let Some(job) = self.plugins.free_soundfont.take() {
-            job.cancel.store(true, Ordering::SeqCst);
-        }
+        self.plugins.free_soundfont = None;
     }
 
     /// The download once it is finished.
@@ -189,6 +195,7 @@ mod tests {
         let mut app = Application::headless_with_projects(scratch.path("data"));
         let font = &FREE_SOUNDFONTS[1];
         assert_eq!(app.free_soundfont_file(font), None);
+        assert!(app.download_free_soundfont(FREE_SOUNDFONTS.len(), 7).is_err(), "there is no such SoundFont");
 
         app.fetch_free_soundfont(1, 7, |_, _, _, _| Err("no internet".into())).unwrap();
         assert_eq!(finished(&mut app), Err("Glass bells: no internet".into()));

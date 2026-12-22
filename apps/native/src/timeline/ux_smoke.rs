@@ -19,11 +19,11 @@ fn setup(name: &str, size: egui::Vec2) -> (Scratch, H) {
     let mut harness = build_harness_with_size(&scratch, size);
     open_copied_map(&mut harness, source);
     harness.state_mut().app.reset_fresh_open_for_tests();
-    // Two workers outlive the open: the song decode and the original-snapshot copy of the mapset.
-    // When either ends, the view state token changes and the lanes are read again from the
-    // scene. Wait for both, so a slow machine (CI) does not rebuild the lanes in the middle of a
+    // Workers outlive the open: the song decode, the original-snapshot copy of the mapset and the
+    // checks. When one ends, the view state token changes and the lanes are read again from the
+    // scene. Wait for all, so a slow machine (CI) does not rebuild the lanes in the middle of a
     // test and drop what the test set on a row.
-    step_until(&mut harness, Duration::from_secs(30), |n| !n.app.is_song_loading() && n.app.has_original_snapshot());
+    step_until(&mut harness, Duration::from_secs(30), |n| !n.app.has_active_background_jobs() && n.app.has_original_snapshot());
     harness.run_steps(2);
     (scratch, harness)
 }

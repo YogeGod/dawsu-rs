@@ -11,13 +11,14 @@ use dawsu_application::folders::Folder;
 use dawsu_application::{Application, OutputBackend};
 use eframe::egui::{self, RichText};
 
+pub(crate) mod data;
 mod shortcuts;
 use shortcuts::{capture, shortcuts};
 
 pub const SCALES: [u32; 7] = [90, 100, 110, 125, 150, 175, 200];
 
 fn scale_file() -> std::path::PathBuf {
-    dawsu_application::data_folder().join("ui-scale.txt")
+    data::folder().join("ui-scale.txt")
 }
 
 /// Reads the persisted interface scale (0.9..=2.0), defaulting to 1.0.
@@ -1292,8 +1293,15 @@ mod tests {
             harness.run_steps(3);
             assert!(harness.state().prefs.open && has(&harness, "undo") && !has(&harness, "play"), "Escape leaves everything as it is");
             press(&mut harness, "play");
+            harness.state_mut().app.change_shortcut("undo", None).unwrap();
+            harness.run_steps(3);
+            assert!(harness.query_by_label_contains("Ctrl+Z belongs to").is_none(), "nothing to ask once no command has the key");
+            harness.state_mut().app.reset_shortcut("undo");
+            press(&mut harness, "play");
             click(&mut harness, "Use it here");
-            assert!(has(&harness, "play") && !has(&harness, "undo"));
+            let keys = |id: &str| harness.state().app.keymap().keys_of(id).to_vec();
+            let asks = harness.query_by_label("Use it here").is_some();
+            assert!(has(&harness, "play") && !has(&harness, "undo"), "play {:?}, undo {:?}, still asks: {asks}", keys("play"), keys("undo"));
 
             harness.get_by_label("Find by key").click();
             harness.run_steps(2);

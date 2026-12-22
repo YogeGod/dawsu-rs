@@ -357,10 +357,12 @@ impl KeyMap {
         }
     }
 
-    /// A user's key change: `id` gets exactly `combinations`, taken away from any other command.
+    /// A user's key change: `id` gets exactly `combinations`. Those it did not have yet are taken
+    /// away from any other command; one it shares with a command of another screen stays shared.
     pub fn change(&mut self, id: &str, combinations: &[KeyCombination]) {
+        let had = self.keys_of(id).to_vec();
         for (_, keys) in &mut self.keys {
-            keys.retain(|k| !combinations.contains(k));
+            keys.retain(|k| !combinations.contains(k) || had.contains(k));
         }
         self.keys.retain(|(i, _)| i != id);
         self.keys.push((id.to_owned(), combinations.to_vec()));

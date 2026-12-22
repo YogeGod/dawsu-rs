@@ -135,10 +135,16 @@ fn library_skips_corrupt_files_and_exports_atomically() {
     // Overwrite export must also succeed via safe_write::replace.
     drums.export_active_to_path(&app, &export_path).unwrap();
 
-    // Importing the exported file adds it into the library cleanly.
+    // The exported file of a saved map is that map again; under another name it is a new one.
+    let custom = |drums: &DrumView, app: &Application| drums.build_view(app, true).unwrap().drum_view.maps.iter().filter(|m| !m.builtin).count();
     drums.import_and_wait(&mut app, &map, &export_path, true).unwrap();
-    let snap = drums.build_view(&app, true).unwrap().drum_view;
-    assert_eq!(snap.maps.iter().filter(|m| !m.builtin).count(), 2, "original + imported custom map should both be listed");
+    assert_eq!(custom(&drums, &app), 1, "the same drum map is not listed twice");
+    let name = format!("\"name\": {}", serde_json::to_string(&drums.active_map(&app).unwrap().name).unwrap());
+    let text = std::fs::read_to_string(&export_path).unwrap();
+    assert_eq!(text.matches(&name).count(), 1, "{text}");
+    std::fs::write(&export_path, text.replace(&name, "\"name\": \"Another kit\"")).unwrap();
+    drums.import_and_wait(&mut app, &map, &export_path, true).unwrap();
+    assert_eq!(custom(&drums, &app), 2, "original + imported custom map should both be listed");
 }
 
 #[test]

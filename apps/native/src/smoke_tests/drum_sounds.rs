@@ -97,7 +97,11 @@ fn the_mixer_writes_a_fader_into_the_sound() {
     h.get_by_label("Write 1 sound").click();
     h.run_steps(6);
     assert!(h.state().app.mixer_write().is_none() && h.query_by_label("Write 1 sound").is_none(), "the window closed");
-    let faders = |h: &Harness<'_, Native>| h.state().scene.as_ref().unwrap().lanes.iter().map(|lane| lane.gain).fold(1.0, f64::min);
+    // Of the lanes on screen: the old sound keeps its fader for Undo.
+    let faders = |h: &Harness<'_, Native>| {
+        let scene = h.state().scene.as_ref().unwrap();
+        scene.lane_order.iter().map(|&row| scene.lanes[row].gain).fold(1.0, f64::min)
+    };
     assert_eq!(faders(&h), 1.0, "the lane's new sound starts with a full fader: {:?}", h.state().app.error());
     h.state_mut().app.command("undo");
     h.run_steps(6);
