@@ -189,6 +189,7 @@ impl Application {
                 drum_row_groups: None,
                 drum_move_stroke: None,
                 sample_editor: Default::default(),
+                sample_editor_aside: None,
             },
             save_export: SaveExportState {
                 output_review: None,

@@ -40,7 +40,7 @@ pub struct SampleEditorUiState {
 /// `Ctrl+Shift+Z`/`Ctrl+Y`, and `Escape` BEFORE main timeline chords whenever the Sample Editor
 /// window owns focus. Returns `true` if editor chords should be suppressed for this frame.
 pub fn handle_keyboard(ctx: &egui::Context, app: &mut Application, state: &mut SampleEditorUiState) -> bool {
-    if !app.sample_editor_is_open() {
+    if !app.sample_editor_is_open() || app.sample_editor_is_kit_sound() {
         state.has_focus_or_hover = false;
         state.space_armed = false;
         state.was_open = false;
@@ -83,7 +83,7 @@ pub fn handle_keyboard(ctx: &egui::Context, app: &mut Application, state: &mut S
 
 /// Choose one surface for the whole frame, even when the user switches mid-click.
 pub fn show(parent: &mut egui::Ui, app: &mut Application, state: &mut SampleEditorUiState) {
-    let Some(snap) = app.sample_editor_snapshot() else {
+    let Some(snap) = app.sample_editor_snapshot().filter(|_| !app.sample_editor_is_kit_sound()) else {
         state.has_focus_or_hover = false;
         state.space_armed = false;
         state.was_open = false;
@@ -122,7 +122,7 @@ pub fn show(parent: &mut egui::Ui, app: &mut Application, state: &mut SampleEdit
                 let right_w = ui.available_width().max(520.0);
                 ui.vertical(|ui| {
                     ui.set_width(right_w);
-                    show_tab_bar(ui, snap, state);
+                    show_tab_bar(ui, snap, state, false);
                     ui.add_space(4.0);
                     match state.tab {
                         SampleEditorTab::ChannelStrip => channel_strip::show(ui, app, snap, state),
@@ -216,6 +216,55 @@ pub fn show(parent: &mut egui::Ui, app: &mut Application, state: &mut SampleEdit
     }
 }
 
+/// The editor inside the hitsound pack maker, without the lane and VST3 controls. True when Reset
+/// was clicked; the pack maker owns Undo and resets every selected sound.
+pub(crate) fn show_kit_sound(ui: &mut egui::Ui, app: &mut Application, state: &mut SampleEditorUiState) -> bool {
+    let Some(snap) = app.sample_editor_snapshot() else { return false };
+    let mut reset = false;
+    ui.horizontal(|ui| {
+        let play = if snap.is_playing { "Stop" } else { "Play" };
+        if crate::chrome::primary_button(ui, play, true).on_hover_text("Space").clicked() {
+            app.sample_editor_toggle_play();
+        }
+        let mut looping = snap.looping;
+        if ui.toggle_value(&mut looping, "Loop").clicked() {
+            app.sample_editor_set_looping(looping);
+        }
+        let original = snap.ab_original;
+        let compare = ui.add_enabled(snap.is_dirty || original, egui::Button::selectable(original, "Original"));
+        if compare.on_hover_text("Hear the sound without your edits").clicked() {
+            app.sample_editor_set_ab_original(!original);
+        }
+        reset = ui.add_enabled(snap.is_dirty, egui::Button::new("Reset")).on_hover_text("Remove the edits of every selected sound").clicked();
+        if snap.rendering {
+            ui.spinner();
+        }
+    });
+    ui.add_space(6.0);
+    egui::ScrollArea::both().id_salt("kit-sound-editor").auto_shrink([false, false]).show(ui, |ui| {
+        show_waveform_header(ui, app, &snap);
+        ui.add_space(3.0);
+        waveform::show(ui, app, &snap, state);
+        ui.add_space(8.0);
+        show_tab_bar(ui, &snap, state, true);
+        ui.add_space(6.0);
+        match state.tab {
+            SampleEditorTab::ChannelStrip | SampleEditorTab::LayerB => channel_strip::show(ui, app, &snap, state),
+            SampleEditorTab::Equalizer => eq_ui::show(ui, app, &snap, state),
+            SampleEditorTab::FadesTrim => fades_trim::show(ui, app, &snap, state),
+        }
+        ui.add_space(8.0);
+        show_health_strip(ui, &snap);
+        if let Some(err) = &snap.error {
+            ui.label(RichText::new(err).color(crate::theme::palette().error));
+        }
+    });
+    if snap.is_playing || snap.rendering {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
+    }
+    reset
+}
+
 fn show_toolbar(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapshot, state: &mut SampleEditorUiState) {
     let p = crate::theme::palette();
     ui.horizontal_wrapped(|ui| {
@@ -287,7 +336,7 @@ fn show_waveform_header(ui: &mut egui::Ui, app: &mut Application, snap: &SampleE
     });
 }
 
-fn show_tab_bar(ui: &mut egui::Ui, snap: &SampleEditorSnapshot, state: &mut SampleEditorUiState) {
+fn show_tab_bar(ui: &mut egui::Ui, snap: &SampleEditorSnapshot, state: &mut SampleEditorUiState, kit: bool) {
     let p = crate::theme::palette();
     let layer_label = if snap.layer_b_label.is_some() { "Layer B ●" } else { "Layer B" };
     let tabs = [
@@ -296,9 +345,11 @@ fn show_tab_bar(ui: &mut egui::Ui, snap: &SampleEditorSnapshot, state: &mut Samp
         (SampleEditorTab::FadesTrim, "Fades & Trim"),
         (SampleEditorTab::LayerB, layer_label),
     ];
+    // A pack sound is layered in the sound list instead.
+    let tabs = if kit { &tabs[..3] } else { &tabs[..] };
     let row = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        for (tab, label) in tabs {
+        for &(tab, label) in tabs {
             let active = state.tab == tab;
             let font = if active { crate::theme::semibold(11.5) } else { FontId::proportional(11.5) };
             let galley = ui.painter().layout_no_wrap(label.to_string(), font, if active { p.text } else { p.secondary });

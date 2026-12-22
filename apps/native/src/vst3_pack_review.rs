@@ -59,7 +59,7 @@ impl Review {
                 let request = review.request();
                 ui.strong(format!("{} · {}", vst.plugin_name, request.preset_name));
                 ui.label(dawsu_foundation::display_path(&request.folder));
-                let bytes = dialog.preview_cache.estimated_wav_bytes(&request.files, request.export_settings);
+                let bytes = dialog.preview_cache.estimated_wav_bytes(&request.files);
                 ui.label(format!(
                     "{} files · up to {} · {} replacements",
                     request.files.len(),

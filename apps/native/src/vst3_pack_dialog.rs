@@ -1,43 +1,58 @@
-//! "Save samples as preset…" with a Drum VST3 loaded (R-VST3-PACK-MAKER): two-pane pack builder
-//! and Sample Editor. Left pane maps each kit instrument to an osu! sound file (same file = layered
-//! output) with Velocity and per-instrument Gain (dB); right pane edits waveform trim/fades and
-//! plays edited previews offline without blocking the UI thread.
+//! "Make hitsound pack from kit" (R-VST3-PACK-MAKER): the kit's sounds on the left, with
+//! multi-selection, and the Sample Editor on the right. A change applies to every selected sound.
 
 use dawsu_application::{
     Application,
-    bounce_plan::vst3_pack::{
-        self, GAIN_DB_MAX, GAIN_DB_MIN, PACK_SAMPLE_RATE, PackExportSettings, PackFile, PackNormalizeMode, PackRequest, PackRow, PackSampleSettings,
-        TARGET_PEAK_MAX_DBFS, TARGET_PEAK_MIN_DBFS,
-    },
+    bounce_plan::vst3_pack::{self, PackExportSettings, PackFile, PackNormalizeMode, PackRequest, PackRow, TARGET_PEAK_MAX_DBFS, TARGET_PEAK_MIN_DBFS},
     drum_view::DrumView,
+    sample_editor::SampleEditRecipe,
 };
-use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
+use dawsu_foundation::{CustomIndex, SampleIdentity};
 use eframe::egui::{self, RichText};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 #[path = "vst3_pack_review.rs"]
 mod review;
 #[path = "vst3_pack_editor.rs"]
 mod vst3_pack_editor;
+#[path = "vst3_pack_list.rs"]
+mod vst3_pack_list;
 
-use vst3_pack_editor::{EditorAction, EditorContext, PreviewCache};
+use vst3_pack_editor::{EditorKey, PreviewCache};
 
-const SETS: [SampleSet; 3] = [SampleSet::Drum, SampleSet::Normal, SampleSet::Soft];
-const HITS: [Hitsound; 4] = [Hitsound::Normal, Hitsound::Whistle, Hitsound::Finish, Hitsound::Clap];
+const MAX_UNDO: usize = 100;
 
-/// The open "Make hitsound pack from kit" dialog with two-pane Sample Editor state.
+/// What Undo brings back.
+#[derive(Debug, Clone, PartialEq)]
+struct Edited {
+    rows: Vec<PackRow>,
+    edits: BTreeMap<String, SampleEditRecipe>,
+}
+
+/// The open pack maker.
 pub struct PackDialog {
     pub name: String,
     pub rows: Vec<PackRow>,
+    /// The sound the Sample Editor shows.
     pub selected_row: Option<usize>,
-    /// Shared per-output-file trim/fade settings keyed by `file_name` (synced across layered rows).
-    pub sample_settings: BTreeMap<String, PackSampleSettings>,
+    /// Every selected sound, the shown one included.
+    pub selected: BTreeSet<usize>,
+    /// Sample Editor edits by output file, shared by the sounds layered into it.
+    pub edits: BTreeMap<String, SampleEditRecipe>,
     /// Pack-level normalization mode and target sample-peak ceiling.
     pub export_settings: PackExportSettings,
     exporting: bool,
     preview_cache: PreviewCache,
-    preview_error: Option<(String, String)>,
+    /// File, render signature and message of the last failed render.
+    preview_error: Option<(String, Vec<(u8, u8, u8)>, String)>,
+    editor_key: Option<EditorKey>,
+    editor_ui: crate::sample_editor::SampleEditorUiState,
+    play_when_ready: bool,
+    scroll_to: Option<usize>,
+    last: Edited,
+    undo: Vec<Edited>,
+    redo: Vec<Edited>,
     review: Option<review::Review>,
     error: Option<String>,
 }
@@ -48,53 +63,119 @@ impl PackDialog {
         let selected_row = rows.iter().position(|r| r.note.is_some() && r.target.is_some()).or_else(|| (!rows.is_empty()).then_some(0));
         PackDialog {
             name: map_name.to_owned(),
+            last: Edited { rows: rows.clone(), edits: BTreeMap::new() },
             rows,
             selected_row,
-            sample_settings: BTreeMap::new(),
+            selected: selected_row.into_iter().collect(),
+            edits: BTreeMap::new(),
             export_settings: PackExportSettings::default(),
             exporting: false,
             preview_cache: PreviewCache::default(),
             preview_error: None,
+            editor_key: None,
+            editor_ui: Default::default(),
+            play_when_ready: false,
+            scroll_to: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
             review: None,
             error: None,
         }
     }
 
-    /// Current planned pack files including per-output-file sample settings.
+    /// Current planned pack files with their edits.
     pub fn live_plan(&self) -> Vec<PackFile> {
-        vst3_pack::plan_pack_with_settings(&self.rows, &self.sample_settings)
+        vst3_pack::plan_pack_with_edits(&self.rows, &self.edits)
     }
 
-    fn audition_pcm(&mut self, file_name: &str) -> Option<&[f32]> {
-        let plan = self.live_plan();
-        let file = plan.iter().find(|f| f.file_name == file_name)?;
-        let (clip, false) = self.preview_cache.shaped_for(file, &plan, self.export_settings)? else { return None };
-        (!clip.silent).then_some(clip.pcm_stereo.as_slice())
+    /// The output file of row `i`; `None` when it is skipped or has no note.
+    fn file_of(&self, i: usize) -> Option<String> {
+        let row = self.rows.get(i).filter(|r| r.note.is_some())?;
+        row.target.as_ref().and_then(vst3_pack::target_file_name)
     }
 
-    fn add_take(&mut self) {
-        let Some(mut row) = self.selected_row.and_then(|i| self.rows.get(i)).cloned() else { return };
-        let Some(SampleIdentity::Standard { set, sound, .. }) = row.target else { return };
-        let Some(target) = (1..=99)
-            .map(|n| SampleIdentity::Standard { set, sound, index: CustomIndex::new(n) })
-            .find(|candidate| !self.rows.iter().any(|other| other.target.as_ref() == Some(candidate)))
-        else {
-            self.error = Some("All 99 indices for this sound are in use.".into());
+    /// The file the Sample Editor shows.
+    fn current_file(&self) -> Option<PackFile> {
+        let name = self.file_of(self.selected_row?)?;
+        self.live_plan().into_iter().find(|f| f.file_name == name)
+    }
+
+    fn selected_files(&self) -> BTreeSet<String> {
+        self.selected.iter().filter_map(|&i| self.file_of(i)).collect()
+    }
+
+    /// Gives every selected file the change the Sample Editor made to the shown one.
+    fn apply_edit(&mut self, old: &SampleEditRecipe, new: &SampleEditRecipe) {
+        let shown = self.selected_row.and_then(|i| self.file_of(i));
+        for file in self.selected_files() {
+            let recipe = if Some(&file) == shown.as_ref() {
+                new.clone()
+            } else {
+                vst3_pack::apply_recipe_change(&self.edits.get(&file).cloned().unwrap_or_default(), old, new)
+            };
+            if recipe.is_default() {
+                self.edits.remove(&file);
+            } else {
+                self.edits.insert(file, recipe);
+            }
+        }
+    }
+
+    fn reset_selected_edits(&mut self) {
+        for file in self.selected_files() {
+            self.edits.remove(&file);
+        }
+    }
+
+    /// One undo step per finished change: a drag or a typed number counts once.
+    fn checkpoint(&mut self, ctx: &egui::Context) {
+        let unchanged = self.rows == self.last.rows && self.edits == self.last.edits;
+        if unchanged || ctx.input(|i| i.pointer.any_down()) || ctx.egui_wants_keyboard_input() {
             return;
-        };
-        row.target = Some(target);
-        self.selected_row = Some(self.rows.len());
-        self.rows.push(row);
-        self.error = None;
+        }
+        let now = Edited { rows: self.rows.clone(), edits: self.edits.clone() };
+        self.undo.push(std::mem::replace(&mut self.last, now));
+        if self.undo.len() > MAX_UNDO {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
     }
 
-    /// Copy trim and fades without changing the sound of other rows through FX.
-    pub fn apply_trim_to_all(&mut self, settings: PackSampleSettings) {
-        let clamped = settings.clamped();
-        let file_names: Vec<String> = self.live_plan().into_iter().map(|f| f.file_name).collect();
-        for name in file_names {
-            let target = self.sample_settings.entry(name).or_default();
-            *target = PackSampleSettings { eq_db: target.eq_db, compressor: target.compressor, ..clamped };
+    fn step_history(&mut self, back: bool) {
+        let (from, to) = if back { (&mut self.undo, &mut self.redo) } else { (&mut self.redo, &mut self.undo) };
+        let Some(state) = from.pop() else { return };
+        to.push(std::mem::replace(&mut self.last, state));
+        self.rows = self.last.rows.clone();
+        self.edits = self.last.edits.clone();
+        let count = self.rows.len();
+        self.selected.retain(|&i| i < count);
+        self.selected_row = self.selected_row.filter(|&i| i < count).or(self.selected.first().copied()).or((count > 0).then_some(0));
+        self.selected.extend(self.selected_row);
+    }
+
+    /// The pack maker's keys, while no text field or value has the keyboard.
+    fn keys(&mut self, ctx: &egui::Context, app: &mut Application) {
+        if ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) {
+            return;
+        }
+        use egui::{Key, Modifiers};
+        let pressed = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
+        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || pressed(Modifiers::COMMAND, Key::Y) {
+            self.step_history(false);
+        } else if pressed(Modifiers::COMMAND, Key::Z) {
+            self.step_history(true);
+        } else if pressed(Modifiers::COMMAND, Key::A) {
+            self.select_all(true);
+        } else if pressed(Modifiers::NONE, Key::ArrowDown) {
+            self.step_row(true);
+        } else if pressed(Modifiers::NONE, Key::ArrowUp) {
+            self.step_row(false);
+        } else if pressed(Modifiers::NONE, Key::Space) {
+            if self.editor_key.is_some() {
+                app.sample_editor_toggle_play();
+            } else {
+                self.play_when_ready = true;
+            }
         }
     }
 
@@ -120,126 +201,14 @@ fn target_index(target: &SampleIdentity) -> u32 {
     }
 }
 
-/// One line per instrument: clickable name, osu! sound (or Skip), custom index, velocity, Gain dB,
-/// and raw VST3 Listen. Returns the row index whose Listen button was clicked.
-pub fn rows_grid(ui: &mut egui::Ui, rows: &mut [PackRow], selected_row: &mut Option<usize>, can_listen: bool) -> Option<usize> {
-    let mut listen = None;
-    egui::Grid::new("vst3-pack-rows").num_columns(6).spacing([6.0, 4.0]).striped(true).show(ui, |ui| {
-        for label in ["Instrument", "osu! sound", "Index", "Vel", "Gain (dB)", ""] {
-            ui.label(RichText::new(label).size(11.0).strong());
-        }
-        ui.end_row();
-        for (i, row) in rows.iter_mut().enumerate() {
-            let selected = *selected_row == Some(i);
-            let name_resp = ui.selectable_label(selected, &row.name);
-            if name_resp.clicked() {
-                *selected_row = Some(i);
-            }
-            let name_id = name_resp.id;
-            if row.note.is_none() {
-                ui.label(RichText::new("No note to render").size(11.0).weak());
-                ui.label("");
-                ui.label("");
-                ui.label("");
-                ui.label("");
-                ui.end_row();
-                continue;
-            }
-            let index = row.target.as_ref().map_or(1, target_index);
-            let shown = row.target.as_ref().map_or_else(|| "Skip".to_owned(), sound_label);
-            let before_target = row.target.clone();
-            egui::ComboBox::from_id_salt(("vst3-pack-sound", i))
-                .selected_text(shown)
-                .width(114.0)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut row.target, None, "Skip");
-                    for set in SETS {
-                        ui.horizontal(|ui| {
-                            for hit in HITS {
-                                let target = SampleIdentity::Standard { set, sound: Sound::Hit(hit), index: CustomIndex::new(index) };
-                                let label = sound_label(&target);
-                                ui.selectable_value(&mut row.target, Some(target), label);
-                            }
-                        });
-                    }
-                })
-                .response
-                .labelled_by(name_id);
-            if row.target != before_target {
-                *selected_row = Some(i);
-            }
-            match row.target.as_mut() {
-                Some(SampleIdentity::Standard { index, .. }) => {
-                    let mut n = index.get().max(1);
-                    let resp = ui
-                        .add(egui::DragValue::new(&mut n).range(1..=99))
-                        .labelled_by(name_id)
-                        .on_hover_text("Custom index: 1 is drum-hitnormal.wav, 2 is drum-hitnormal2.wav");
-                    if resp.changed() {
-                        *index = CustomIndex::new(n);
-                        *selected_row = Some(i);
-                    } else if resp.gained_focus() || resp.clicked() {
-                        *selected_row = Some(i);
-                    }
-                }
-                _ => {
-                    ui.label("");
-                }
-            }
-            let vel_resp =
-                ui.add(egui::DragValue::new(&mut row.velocity).range(1..=127)).labelled_by(name_id).on_hover_text("The velocity this instrument renders at");
-            if vel_resp.changed() || vel_resp.gained_focus() || vel_resp.clicked() {
-                *selected_row = Some(i);
-            }
-            let gain_resp = ui
-                .add(egui::DragValue::new(&mut row.gain_db).range(GAIN_DB_MIN..=GAIN_DB_MAX).speed(0.2).max_decimals(1).suffix(" dB"))
-                .labelled_by(name_id)
-                .on_hover_text("Per-instrument gain applied before layering (-24.0 to +12.0 dB)");
-            if gain_resp.changed() || gain_resp.gained_focus() || gain_resp.clicked() {
-                *selected_row = Some(i);
-            }
-            let button = ui
-                .add_enabled(can_listen, egui::Button::new("Listen"))
-                .on_hover_text("Play this instrument on the loaded Drum VST3")
-                .on_disabled_hover_text("Load a Drum VST3 instrument first");
-            if button.clicked() {
-                *selected_row = Some(i);
-                listen = Some(i);
-            }
-            ui.end_row();
-        }
-    });
-    listen
-}
-
-/// Interactive signals produced by one frame of [`body_contents`] for [`show`] to dispatch.
-#[derive(Default)]
-struct BodyEvents {
-    raw_listen_row: Option<usize>,
-    editor_action: Option<(PackFile, EditorAction)>,
-}
-
-/// Renders the top bar and two-pane layout (Left: kit grid + output summary, Right: Sample Editor).
-fn body_contents(ui: &mut egui::Ui, dialog: &mut PackDialog, can_vst: bool, rendering_file: Option<&str>) -> BodyEvents {
+/// The pack name, normalization and the two sides.
+fn body_contents(ui: &mut egui::Ui, app: &mut Application, dialog: &mut PackDialog) {
     let p = crate::theme::palette();
-    let mut events = BodyEvents::default();
-
-    ui.add(
-        egui::Label::new(
-            RichText::new("Pick the osu! sound file each instrument becomes. Instruments on the same file are layered into one sound.")
-                .size(11.5)
-                .color(p.muted),
-        )
-        .wrap(),
-    );
-    ui.add_space(6.0);
-
-    // Top bar: Preset name + Normalize dropdown + Ceiling (dBFS)
-    ui.horizontal_wrapped(|ui| {
+    ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         let name_lbl = ui.label("Preset name").id;
-        ui.add(egui::TextEdit::singleline(&mut dialog.name).desired_width(200.0)).labelled_by(name_lbl);
-
+        ui.add(egui::TextEdit::singleline(&mut dialog.name).desired_width(220.0)).labelled_by(name_lbl);
+        ui.add_space(8.0);
         let norm_lbl = ui.label("Normalize").id;
         egui::ComboBox::from_id_salt("vst3-pack-normalize")
             .selected_text(dialog.export_settings.normalize_mode.label())
@@ -251,9 +220,8 @@ fn body_contents(ui: &mut egui::Ui, dialog: &mut PackDialog, can_vst: bool, rend
             })
             .response
             .labelled_by(norm_lbl);
-
         if dialog.export_settings.normalize_mode != PackNormalizeMode::Off {
-            let ceil_lbl = ui.label("Ceiling (dBFS)").id;
+            let ceil_lbl = ui.label("Ceiling").id;
             ui.add(
                 egui::DragValue::new(&mut dialog.export_settings.target_peak_dbfs)
                     .range(TARGET_PEAK_MIN_DBFS..=TARGET_PEAK_MAX_DBFS)
@@ -262,150 +230,60 @@ fn body_contents(ui: &mut egui::Ui, dialog: &mut PackDialog, can_vst: bool, rend
                     .suffix(" dBFS"),
             )
             .labelled_by(ceil_lbl)
-            .on_hover_text("Target sample-peak ceiling for normalized output files");
+            .on_hover_text("The peak each file is brought to");
         }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.add_enabled(!dialog.redo.is_empty(), egui::Button::new("Redo")).on_hover_text("Ctrl+Shift+Z").clicked() {
+                dialog.step_history(false);
+            }
+            if ui.add_enabled(!dialog.undo.is_empty(), egui::Button::new("Undo")).on_hover_text("Ctrl+Z").clicked() {
+                dialog.step_history(true);
+            }
+        });
     });
-    ui.add_space(8.0);
+    ui.add_space(10.0);
 
-    let avail_w = ui.available_width();
+    vst3_pack_editor::sync(ui.ctx(), app, dialog);
+    let rendering = app.vst3_pack_preview_file().map(str::to_owned);
+    let size = ui.available_size();
     let gap = 12.0;
-    let left_w = ((avail_w - gap) * 0.56).max(260.0);
-    let right_w = (avail_w - gap - left_w).max(220.0);
-    let pane_h = (ui.available_height() - 28.0).clamp(320.0, 460.0);
-    let rows_h = (pane_h - 130.0).max(160.0);
-
-    // Two-pane split: left ~56% (rows + output files), right ~44% (Sample Editor)
+    let left_w = (size.x * 0.4).clamp(400.0, 500.0);
+    let right_w = size.x - left_w - gap;
+    let card = egui::Frame::new().fill(p.panel).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(crate::theme::RADIUS_PANEL);
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
-
-        // Left pane
-        ui.allocate_ui_with_layout(egui::vec2(left_w, pane_h), egui::Layout::top_down(egui::Align::Min), |ui| {
-            ui.set_max_width(left_w);
-            egui::ScrollArea::vertical().id_salt("vst3-pack-rows-scroll").max_height(rows_h).auto_shrink([false, true]).show(ui, |ui| {
-                events.raw_listen_row = rows_grid(ui, &mut dialog.rows, &mut dialog.selected_row, can_vst);
-            });
-
-            let live_plan = dialog.live_plan();
-            let active_file_name = dialog
-                .selected_row
-                .and_then(|idx| dialog.rows.get(idx))
-                .filter(|r| r.note.is_some())
-                .and_then(|r| r.target.as_ref().and_then(vst3_pack::target_file_name));
-
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Output files").size(11.0).strong().color(p.muted));
-                if ui
-                    .add_enabled(active_file_name.is_some(), egui::Button::new("Add take").small())
-                    .on_hover_text(
-                        "Copy this row to a free file. Keep its velocity for another take or change it for a new velocity layer. Choose Skip to leave it out.",
-                    )
-                    .clicked()
-                {
-                    dialog.add_take();
-                }
-            });
-            egui::ScrollArea::vertical().id_salt("vst3-pack-plan-scroll").max_height(104.0).auto_shrink([false, true]).show(ui, |ui| {
-                if live_plan.is_empty() {
-                    ui.label(RichText::new("No output files selected yet.").size(11.0).color(p.muted));
-                }
-                for file in &live_plan {
-                    let layered = if file.names.len() > 1 { " (layered)" } else { "" };
-                    let label = format!("{}: {}{layered}", file.file_name, file.names.join(" + "));
-                    let is_active = active_file_name.as_deref() == Some(file.file_name.as_str());
-                    if ui.selectable_label(is_active, RichText::new(label).size(11.0)).clicked()
-                        && let Some(first_row) = dialog.rows.iter().position(|r| {
-                            r.note.is_some() && r.target.as_ref().and_then(vst3_pack::target_file_name).as_deref() == Some(file.file_name.as_str())
-                        })
-                    {
-                        dialog.selected_row = Some(first_row);
+        ui.allocate_ui_with_layout(egui::vec2(left_w, size.y), egui::Layout::top_down(egui::Align::Min), |ui| {
+            card.show(ui, |ui| {
+                let inner = egui::vec2(left_w - 2.0, size.y - 2.0);
+                ui.set_min_size(inner);
+                ui.set_max_size(inner);
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.add_space(3.0);
+                vst3_pack_list::selection_bar(ui, dialog);
+                if let Some(i) = vst3_pack_list::show(ui, dialog, app.drum_vst().is_some(), rendering.as_deref()) {
+                    // A selected sound plays without losing the selection.
+                    if dialog.selected.contains(&i) {
+                        dialog.selected_row = Some(i);
+                    } else {
+                        dialog.click(i, egui::Modifiers::NONE);
                     }
+                    dialog.play_when_ready = true;
+                    ui.ctx().request_repaint();
                 }
             });
         });
-
-        // Right pane: Sample Editor
-        ui.allocate_ui_with_layout(egui::vec2(right_w, pane_h), egui::Layout::top_down(egui::Align::Min), |ui| {
-            ui.set_max_width(right_w);
-            egui::ScrollArea::vertical().id_salt("vst3-pack-editor-scroll").max_height(pane_h).auto_shrink([false, true]).show(ui, |ui| {
-                let live_plan = dialog.live_plan();
-                if let Some(sel) = dialog.selected_row.filter(|&i| i < dialog.rows.len()) {
-                    let row_note = dialog.rows[sel].note;
-                    let row_file_name = dialog.rows[sel].target.as_ref().and_then(vst3_pack::target_file_name);
-                    if row_note.is_none() {
-                        vst3_pack_editor::show_empty_pane(ui, "This instrument has no MIDI note to render.");
-                    } else if let Some(file_name) = row_file_name
-                        && let Some(file) = live_plan.iter().find(|f| f.file_name == file_name).cloned()
-                    {
-                        let mut settings = dialog.sample_settings.get(&file_name).copied().unwrap_or_default();
-                        let rendering_this = rendering_file == Some(file_name.as_str());
-                        let preview_err = dialog.preview_error.as_ref().filter(|(f, _)| f == &file_name).map(|(_, e)| e.as_str());
-                        let action = vst3_pack_editor::show_editor(
-                            ui,
-                            EditorContext {
-                                row: &mut dialog.rows[sel],
-                                file: &file,
-                                live_plan: &live_plan,
-                                settings: &mut settings,
-                                export_settings: dialog.export_settings,
-                                cache: &mut dialog.preview_cache,
-                                can_render_vst: can_vst,
-                                rendering_this_file: rendering_this,
-                                preview_error: preview_err,
-                            },
-                        );
-                        let clamped = settings.clamped();
-                        if clamped == PackSampleSettings::default() {
-                            dialog.sample_settings.remove(&file_name);
-                        } else {
-                            dialog.sample_settings.insert(file_name.clone(), clamped);
-                        }
-                        if let Some(act) = action {
-                            if act == EditorAction::ApplyTrimToAll {
-                                dialog.apply_trim_to_all(clamped);
-                            } else {
-                                let updated_plan = dialog.live_plan();
-                                let updated_file = updated_plan.into_iter().find(|f| f.file_name == file_name).unwrap_or(file);
-                                events.editor_action = Some((updated_file, act));
-                            }
-                        }
-                    } else {
-                        vst3_pack_editor::show_empty_pane(ui, "This instrument is set to Skip. Pick an osu! sound on the left to edit its sample.");
-                    }
-                } else {
-                    vst3_pack_editor::show_empty_pane(ui, "Select an instrument on the left to inspect its waveform and edit Gain, Trim, and Fade.");
-                }
+        ui.allocate_ui_with_layout(egui::vec2(right_w, size.y), egui::Layout::top_down(egui::Align::Min), |ui| {
+            card.inner_margin(12.0).show(ui, |ui| {
+                let inner = egui::vec2(right_w - 26.0, size.y - 26.0);
+                ui.set_min_size(inner);
+                ui.set_max_size(inner);
+                let mut state = std::mem::take(&mut dialog.editor_ui);
+                vst3_pack_editor::show(ui, app, dialog, &mut state);
+                dialog.editor_ui = state;
             });
         });
     });
-
-    ui.add_space(6.0);
-    let live_plan = dialog.live_plan();
-    if !live_plan.is_empty() {
-        let total_bytes = dialog.preview_cache.estimated_wav_bytes(&live_plan, dialog.export_settings);
-        let noun = if live_plan.len() == 1 { "file" } else { "files" };
-        ui.label(
-            RichText::new(format!(
-                "Max un-trimmed WAV estimate: ~{} ({} {noun} · external folder, mapset unchanged)",
-                dawsu_application::osz_budget::format_mb(total_bytes),
-                live_plan.len()
-            ))
-            .size(11.0)
-            .color(p.secondary),
-        );
-    }
-    let summary = match dialog.export_settings.normalize_mode {
-        PackNormalizeMode::PerSampleThenGain => {
-            format!("Per-sample + Gain ({:.1} dBFS ceiling). The mapset is never changed.", dialog.export_settings.target_peak_dbfs)
-        }
-        PackNormalizeMode::WholeKit => {
-            format!("Whole-kit normalization ({:.1} dBFS ceiling). The mapset is never changed.", dialog.export_settings.target_peak_dbfs)
-        }
-        PackNormalizeMode::Off => "Normalization off (per-instrument Gain and trim still apply). The mapset is never changed.".to_owned(),
-    };
-    ui.label(RichText::new(summary).size(10.5).weak());
-
-    events
+    dialog.checkpoint(ui.ctx());
 }
 
 /// Draws the dialog while `slot` holds one. Called after Drum Map Setup's own modal so it sits on
@@ -447,60 +325,35 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &DrumView, slot: 
         match outcome.result {
             Ok(render) => {
                 dialog.preview_error = None;
-                let file_name = render.file_name.clone();
                 dialog.preview_cache.insert(render.file_name, render.render_signature, render.raw_layers);
-                if outcome.auto_play
-                    && let Some(pcm) = dialog.audition_pcm(&file_name)
-                {
-                    app.play_preview_clip(pcm, PACK_SAMPLE_RATE);
-                }
             }
             Err(err) => {
-                dialog.preview_error = Some((outcome.file_name, err));
+                let signature = dialog.live_plan().iter().find(|f| f.file_name == outcome.file_name).map(PackFile::render_signature).unwrap_or_default();
+                dialog.preview_error = Some((outcome.file_name, signature, err));
             }
         }
     }
+    dialog.keys(ctx, app);
     if app.vst3_pack_preview_running() {
         ctx.request_repaint_after(std::time::Duration::from_millis(50));
     }
 
-    let running = app.sample_preset_job_running() || app.vst3_pack_preview_running();
-    let rendering_file = app.vst3_pack_preview_file().map(str::to_owned);
+    let running = app.sample_preset_job_running();
     let mut open = true;
     let mut close = false;
     let mut status = None;
     let screen = ctx.content_rect();
-    let width = 860.0f32.min((screen.width() - 32.0).max(420.0));
+    let width = 1320.0f32.min((screen.width() - 32.0).max(420.0));
     let mut spec = crate::chrome::ModalSpec::new("vst3-pack-maker", "Make hitsound pack from kit", width);
-    spec.max_height = 660.0f32.min((screen.height() - 36.0).max(400.0));
+    spec.max_height = 860.0f32.min((screen.height() - 32.0).max(400.0));
+    // A click beside the window must not throw the edits away.
+    spec.close_on_backdrop = false;
+    let body_h = spec.max_height - spec.header_h - 100.0;
 
     crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
         m.body(|ui| {
             let p = crate::theme::palette();
-            let events = body_contents(ui, dialog, app.drum_vst().is_some(), rendering_file.as_deref());
-            if let Some(i) = events.raw_listen_row
-                && let (Some(vst), Some(note)) = (app.drum_vst(), dialog.rows[i].note)
-            {
-                vst.preview(note, dialog.rows[i].velocity);
-            }
-            if let Some((file, act)) = events.editor_action {
-                match act {
-                    EditorAction::ListenEdited => {
-                        dialog.preview_error = None;
-                        // The worker verifies kit state and reuses the frozen raw take.
-                        if let Err(err) = app.request_vst3_pack_preview(file.clone(), dialog.export_settings, true) {
-                            dialog.preview_error = Some((file.file_name, err));
-                        }
-                    }
-                    EditorAction::RefreshPreview => {
-                        dialog.preview_error = None;
-                        if let Err(err) = app.request_vst3_pack_preview(file.clone(), dialog.export_settings, false) {
-                            dialog.preview_error = Some((file.file_name, err));
-                        }
-                    }
-                    EditorAction::ApplyTrimToAll => {}
-                }
-            }
+            ui.allocate_ui(egui::vec2(ui.available_width(), body_h), |ui| body_contents(ui, app, dialog));
 
             if let Some(error) = &dialog.error {
                 ui.add_space(4.0);
@@ -552,6 +405,12 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &DrumView, slot: 
                 if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
                     close = true;
                 }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let noun = if live_plan.len() == 1 { "file" } else { "files" };
+                    let size = dawsu_application::osz_budget::format_mb(dialog.preview_cache.estimated_wav_bytes(&live_plan));
+                    let text = format!("{} {noun}, up to {size}. Saved outside the mapset.", live_plan.len());
+                    ui.label(RichText::new(text).size(11.5).color(crate::theme::palette().muted));
+                });
             });
         });
         if close {
@@ -574,6 +433,8 @@ impl PackDialog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dawsu_foundation::{Hitsound, SampleSet, Sound};
+    use egui::{Modifiers, accesskit::Role};
     use egui_kittest::{
         Harness,
         kittest::{NodeT, Queryable},
@@ -590,33 +451,59 @@ mod tests {
         }
     }
 
-    #[test]
-    fn late_preview_plays_only_for_the_requested_velocity_and_routing() {
-        let mut dialog = PackDialog::new("Kit", vec![sample_row("Kick", 36, SampleSet::Drum, Hitsound::Normal, 1)]);
-        let file = &dialog.live_plan()[0];
-        let name = &file.file_name;
-        dialog.seed_preview_cache(name, file.render_signature(), vec![vec![0.4; 8820]]);
-        assert!(dialog.audition_pcm(name).is_some());
-        dialog.rows[0].velocity = 45;
-        assert!(dialog.audition_pcm(name).is_none());
-        dialog.rows[0].velocity = 100;
-        dialog.rows[0].note = Some(38);
-        assert!(dialog.audition_pcm(name).is_none());
-        dialog.rows[0].note = Some(36);
-        dialog.rows[0].gain_db = -3.;
-        assert!(dialog.audition_pcm(name).is_some());
+    /// Kick and Sub Kick share a file; Snare and Hat have their own.
+    fn kit() -> PackDialog {
+        let mut dialog = PackDialog::new(
+            "Test Kit",
+            vec![
+                sample_row("Kick", 36, SampleSet::Drum, Hitsound::Normal, 1),
+                sample_row("Snare", 38, SampleSet::Drum, Hitsound::Clap, 1),
+                sample_row("Sub Kick", 35, SampleSet::Drum, Hitsound::Normal, 1),
+                sample_row("Hat", 42, SampleSet::Soft, Hitsound::Whistle, 1),
+            ],
+        );
+        for file in dialog.live_plan() {
+            let layers = file.layers.iter().map(|_| vec![0.4; 4410 * 2]).collect();
+            dialog.seed_preview_cache(&file.file_name, file.render_signature(), layers);
+        }
+        dialog
+    }
+
+    type State = (Application, PackDialog);
+
+    fn harness(dialog: PackDialog) -> Harness<'static, State> {
+        let mut h = Harness::builder().with_size(egui::vec2(1280.0, 720.0)).with_step_dt(1.0 / 60.0).allow_missing_glyphs().build_ui_state(
+            |ui, (app, dialog): &mut State| {
+                app.poll();
+                dialog.keys(ui.ctx(), app);
+                body_contents(ui, app, dialog);
+            },
+            (Application::headless(), dialog),
+        );
+        h.run_steps(3);
+        h
+    }
+
+    fn click(h: &mut Harness<'static, State>, name: &str, modifiers: Modifiers) {
+        h.get_by_role_and_label(Role::Button, name).click_modifiers(modifiers);
+        h.run_steps(3);
+    }
+
+    fn names(dialog: &PackDialog) -> Vec<&str> {
+        dialog.selected.iter().map(|&i| dialog.rows[i].name.as_str()).collect()
     }
 
     #[test]
-    fn alternate_take_uses_a_free_slot_without_changing_the_original() {
-        let mut dialog = PackDialog::new("Kit", vec![sample_row("Kick", 36, SampleSet::Drum, Hitsound::Normal, 1)]);
-        dialog.add_take();
-        assert_eq!(dialog.selected_row, Some(1));
+    fn a_changed_velocity_needs_a_new_render_and_gain_does_not() {
+        let mut dialog = kit();
+        assert!(dialog.preview_cache.fresh(&dialog.live_plan()[1]).is_some());
+        dialog.rows[1].gain_db = -3.0;
+        assert!(dialog.preview_cache.fresh(&dialog.live_plan()[1]).is_some());
         dialog.rows[1].velocity = 45;
-        let files = dialog.live_plan();
-        assert_eq!(files[0].layers[0].velocity, 100);
-        assert_eq!(files[1].layers[0].velocity, 45);
-        assert_eq!(files[1].file_name, "drum-hitnormal2.wav");
+        assert!(dialog.preview_cache.fresh(&dialog.live_plan()[1]).is_none());
+        dialog.rows[1].velocity = 100;
+        dialog.rows[1].note = Some(40);
+        assert!(dialog.preview_cache.fresh(&dialog.live_plan()[1]).is_none());
     }
 
     #[test]
@@ -631,141 +518,109 @@ mod tests {
         assert!(!request.replace);
     }
 
-    fn grid_harness() -> Harness<'static, (Vec<PackRow>, Option<usize>)> {
-        let row = sample_row("Kick", 36, SampleSet::Drum, Hitsound::Normal, 1);
-        Harness::builder().with_size(egui::vec2(640.0, 500.0)).with_step_dt(1.0 / 60.0).allow_missing_glyphs().build_ui_state(
-            |ui, (rows, selected): &mut (Vec<PackRow>, Option<usize>)| {
-                rows_grid(ui, rows, selected, false);
-            },
-            (vec![row], Some(0)),
-        )
-    }
-
-    fn dialog_harness() -> Harness<'static, PackDialog> {
-        let rows = vec![
-            sample_row("Kick", 36, SampleSet::Drum, Hitsound::Normal, 1),
-            sample_row("Snare", 38, SampleSet::Drum, Hitsound::Clap, 1),
-            sample_row("Sub Kick", 35, SampleSet::Drum, Hitsound::Normal, 1),
-        ];
-        let mut dialog = PackDialog::new("Test Kit", rows);
-        // Seed Kick + Sub Kick layered raw cache so the waveform & live meters render immediately.
-        dialog.seed_preview_cache("drum-hitnormal.wav", vec![(9, 36, 100), (9, 35, 100)], vec![vec![0.4; 4410 * 2], vec![0.2; 4410 * 2]]);
-        Harness::builder().with_size(egui::vec2(860.0, 620.0)).with_step_dt(1.0 / 60.0).allow_missing_glyphs().build_ui_state(
-            |ui, dialog: &mut PackDialog| {
-                body_contents(ui, dialog, false, None);
-            },
-            dialog,
-        )
+    #[test]
+    fn clicks_select_one_a_range_or_more_and_ctrl_a_selects_all() {
+        let mut h = harness(kit());
+        click(&mut h, "Snare", Modifiers::NONE);
+        assert_eq!(names(&h.state().1), ["Snare"]);
+        click(&mut h, "Hat", Modifiers::SHIFT);
+        assert_eq!(names(&h.state().1), ["Snare", "Sub Kick", "Hat"]);
+        assert_eq!(h.state().1.selected_row, Some(1), "the first sound stays in the editor");
+        click(&mut h, "Sub Kick", Modifiers::COMMAND);
+        assert_eq!(names(&h.state().1), ["Snare", "Hat"]);
+        h.key_press_modifiers(Modifiers::COMMAND, egui::Key::A);
+        h.run_steps(2);
+        assert_eq!(h.state().1.selected.len(), 4);
+        click(&mut h, "Kick", Modifiers::NONE);
+        h.key_press(egui::Key::ArrowDown);
+        h.run_steps(2);
+        assert_eq!(names(&h.state().1), ["Snare"]);
     }
 
     #[test]
-    fn each_instrument_shows_its_pre_filled_sound_and_the_sound_can_be_changed() {
-        let mut harness = grid_harness();
-        harness.run();
-        assert!(harness.query_all_by_label("Kick").count() >= 1, "the instrument is listed");
-        let combo = harness.get_by_role(egui::accesskit::Role::ComboBox);
-        assert_eq!(combo.accesskit_node().value().as_deref(), Some("drum-hitnormal"), "its pre-filled sound is shown");
-        combo.click();
-        harness.run_steps(2);
-        harness.get_by_label("soft-hitclap").click();
-        harness.run_steps(2);
-        let target = harness.state().0[0].target.clone();
-        assert_eq!(target, Some(SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(1) }));
-        assert_eq!(vst3_pack::plan_pack(&harness.state().0)[0].file_name, "soft-hitclap.wav");
+    fn a_sample_editor_change_reaches_every_selected_file_and_undoes_in_one_step() {
+        let mut dialog = kit();
+        dialog.edits.insert("soft-hitwhistle.wav".into(), SampleEditRecipe { fade_in_ms: 7.0, ..Default::default() });
+        dialog.last.edits = dialog.edits.clone();
+        let mut h = harness(dialog);
+        click(&mut h, "Snare", Modifiers::NONE);
+        click(&mut h, "Hat", Modifiers::COMMAND);
+        click(&mut h, "Snare", Modifiers::COMMAND);
+        click(&mut h, "Snare", Modifiers::COMMAND);
+        assert!(h.query_by_label("Editing 2 files").is_some());
+        h.get_by_role_and_label(Role::Tab, "Fades & Trim").click();
+        h.run_steps(3);
+        h.get_by_label("Reverse").click();
+        h.run_steps(3);
+        let dialog = &h.state().1;
+        assert!(dialog.edits["drum-hitclap.wav"].reverse);
+        let hat = &dialog.edits["soft-hitwhistle.wav"];
+        assert!(hat.reverse && hat.fade_in_ms == 7.0, "its own edit is kept");
+        assert!(!dialog.edits.contains_key("drum-hitnormal.wav"), "an unselected file is left alone");
+        assert!(dialog.live_plan().iter().any(|f| f.file_name == "drum-hitclap.wav" && f.recipe.reverse), "the export gets it");
+
+        h.key_press_modifiers(Modifiers::COMMAND, egui::Key::Z);
+        h.run_steps(3);
+        let (app, dialog) = h.state();
+        assert!(!dialog.edits.contains_key("drum-hitclap.wav") && !dialog.edits["soft-hitwhistle.wav"].reverse);
+        assert_eq!(app.kit_sound_recipe(), Some(&SampleEditRecipe::default()), "the open editor follows Undo");
+        h.get_by_label("Redo").click();
+        h.run_steps(3);
+        assert!(h.state().1.edits["drum-hitclap.wav"].reverse);
+
+        h.get_by_label("Reset").click();
+        h.run_steps(3);
+        assert!(h.state().1.edits.is_empty(), "Reset clears the selected files: {:?}", h.state().1.edits);
     }
 
     #[test]
-    fn selecting_rows_updates_sample_editor_and_apply_trim_to_all_propagates_settings() {
-        let mut harness = dialog_harness();
-        harness.run();
+    fn velocity_and_gain_move_the_selected_sounds_together() {
+        let mut dialog = kit();
+        dialog.rows[3].velocity = 60;
+        dialog.rows[3].gain_db = -4.0;
+        dialog.selected = [1, 3].into();
+        dialog.selected_row = Some(1);
+        let before = dialog.rows[1].clone();
+        dialog.rows[1].velocity = 90;
+        dialog.rows[1].gain_db = 2.0;
+        dialog.finish_row_edit(1, &before, before.target.clone());
+        assert_eq!((dialog.rows[3].velocity, dialog.rows[3].gain_db), (50, -2.0));
+        assert_eq!((dialog.rows[0].velocity, dialog.rows[0].gain_db), (100, 0.0), "not selected");
+    }
 
-        // Kick is selected initially; right pane shows its layered file and live waveform meters.
-        assert_eq!(harness.state().selected_row, Some(0));
-        assert!(harness.query_by_label_contains("Layered (2 instruments): Kick + Sub Kick").is_some());
-        assert!(harness.query_by_label_contains("Duration: 100 ms").is_some());
+    #[test]
+    fn group_file_actions_keep_the_edits_with_their_sounds() {
+        let mut dialog = kit();
+        let edit = SampleEditRecipe { reverse: true, ..Default::default() };
+        dialog.edits.insert("drum-hitnormal.wav".into(), edit.clone());
+        let files = |d: &PackDialog| (0..d.rows.len()).map(|i| d.file_of(i).unwrap_or_default()).collect::<Vec<_>>();
 
-        // Clicking Snare's row button updates selected_row and switches the right pane to drum-hitclap.wav.
-        harness.get_by_role_and_label(egui::accesskit::Role::Button, "Snare").click();
-        harness.run_steps(2);
-        assert_eq!(harness.state().selected_row, Some(1));
-        assert!(harness.query_all_by_label("drum-hitclap.wav").next().is_some());
-        assert!(harness.query_by_label_contains("Layered (2 instruments)").is_none());
+        dialog.select_all(true);
+        dialog.separate_files();
+        assert_eq!(files(&dialog), ["drum-hitnormal.wav", "drum-hitclap.wav", "drum-hitnormal2.wav", "soft-hitwhistle.wav"]);
+        assert_eq!(dialog.edits["drum-hitnormal2.wav"], edit);
 
-        // Verify Sample Editor sliders are mounted and toggle Auto-trim via real checkbox click.
-        for slider_label in ["Gain (dB)", "Start offset (ms)", "Max length (ms)", "Fade-in (ms)", "Fade-out (ms)"] {
-            assert!(
-                harness.query_by_role_and_label(egui::accesskit::Role::Slider, slider_label).is_some(),
-                "Sample Editor should display slider {slider_label:?}"
-            );
-        }
-        harness.get_by_label("Auto-trim leading silence").click();
-        harness.run_steps(2);
-        assert!(harness.state().sample_settings.get("drum-hitclap.wav").is_some_and(|s| s.auto_trim_silence));
+        dialog.click(0, Modifiers::NONE);
+        dialog.set_sample_set(SampleSet::Soft);
+        assert_eq!(files(&dialog)[0], "soft-hitnormal.wav");
+        assert!(dialog.edits.contains_key("soft-hitnormal.wav") && !dialog.edits.contains_key("drum-hitnormal.wav"));
 
-        // Tweak Snare's Gain dB, Start offset, Max length, Fade-in, and Fade-out, then click "Apply trim & fade to all".
-        {
-            let state = harness.state_mut();
-            state.rows[1].gain_db = -6.0;
-            let s = state.sample_settings.entry("drum-hitclap.wav".to_owned()).or_default();
-            s.start_offset_ms = 15;
-            s.max_length_ms = 800;
-            s.fade_in_ms = 5;
-            s.fade_out_ms = 45;
-            s.eq_db[1] = 3;
-            s.compressor = true;
-        }
-        harness.run_steps(2);
-        harness.get_by_label("Apply trim & fade to all").click();
-        harness.run_steps(2);
+        dialog.add_take();
+        assert_eq!((dialog.rows.len(), dialog.selected_row), (5, Some(4)));
+        assert_eq!(files(&dialog)[4], "soft-hitnormal2.wav");
+        dialog.skip_selected();
+        assert_eq!(dialog.live_plan().len(), 4);
+    }
 
-        let plan = harness.state().live_plan();
-        assert_eq!(plan.len(), 2);
-        for file in &plan {
-            assert!(file.settings.auto_trim_silence);
-            assert_eq!(file.settings.start_offset_ms, 15);
-            assert_eq!(file.settings.max_length_ms, 800);
-            assert_eq!(file.settings.fade_in_ms, 5);
-            assert_eq!(file.settings.fade_out_ms, 45);
-            let clap = file.file_name == "drum-hitclap.wav";
-            assert_eq!(file.settings.compressor, clap);
-            assert_eq!(file.settings.eq_db[1], if clap { 3 } else { 0 });
-        }
-
-        // Switching back to Sub Kick (layered onto drum-hitnormal.wav) sees the propagated settings
-        // and updates live waveform meters in <1 ms on CPU.
-        harness.get_by_role_and_label(egui::accesskit::Role::Button, "Sub Kick").click();
-        harness.run_steps(2);
-        assert_eq!(harness.state().selected_row, Some(2));
-        assert!(harness.query_by_label_contains("Layered (2 instruments): Kick + Sub Kick").is_some());
-        assert!(harness.query_by_label_contains("Duration: 85 ms").is_some(), "100 ms clip minus 15 ms offset -> 85 ms");
-
-        // Reset defaults resets only drum-hitnormal.wav while drum-hitclap.wav keeps its settings.
-        harness.get_by_label("Reset defaults").click();
-        harness.run_steps(2);
-        let plan_after_reset = harness.state().live_plan();
-        assert_eq!(plan_after_reset[0].settings, PackSampleSettings::default());
-        assert_eq!(plan_after_reset[1].settings.max_length_ms, 800);
-
-        // Switching Normalize mode through the top ComboBox updates export_settings.
-        harness
-            .query_all_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().as_deref() == Some("Per-sample + Gain"))
-            .next()
-            .expect("Normalize ComboBox")
-            .click();
-        harness.run_steps(2);
-        harness.get_by_label("Whole-kit").click();
-        harness.run_steps(2);
-        assert_eq!(harness.state().export_settings.normalize_mode, PackNormalizeMode::WholeKit);
-
-        // Reset 0 dB resets Snare's gain back to 0.0.
-        harness.get_by_role_and_label(egui::accesskit::Role::Button, "Snare").click();
-        harness.run_steps(2);
-        harness.get_by_label("Reset 0 dB").click();
-        harness.run_steps(2);
-        assert!((harness.state().rows[1].gain_db - 0.0).abs() < 1e-6);
-
-        // Conservative WAV size estimate renders alongside the external-folder note.
-        assert!(harness.query_by_label_contains("Max un-trimmed WAV estimate:").is_some());
-        assert!(harness.query_by_label_contains("external folder, mapset unchanged").is_some());
+    #[test]
+    fn each_sound_shows_its_pre_filled_file_and_the_file_can_be_changed() {
+        let mut h = harness(PackDialog::new("Kit", vec![sample_row("Kick", 36, SampleSet::Drum, Hitsound::Normal, 1)]));
+        let file = |n: &egui_kittest::Node<'_>| n.accesskit_node().role() == Role::ComboBox && n.accesskit_node().value().as_deref() == Some("drum-hitnormal");
+        h.query_all_by_role(Role::ComboBox).find(file).expect("its pre-filled file").click();
+        h.run_steps(2);
+        h.get_by_label("soft-hitclap").click();
+        h.run_steps(2);
+        assert_eq!(h.state().1.live_plan()[0].file_name, "soft-hitclap.wav");
+        assert!(h.query_by_label_contains("Load a Drum VST3 instrument").is_some(), "nothing rendered yet");
     }
 }

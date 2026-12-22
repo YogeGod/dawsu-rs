@@ -10,6 +10,7 @@ use crate::drum_preset_jobs::lane_slot_identity;
 use crate::drum_sample_presets;
 use dawsu_audio_instruments::host::MidiEvent;
 use dawsu_foundation::{CustomIndex, SampleIdentity};
+use dawsu_sample_editor::SampleEditRecipe;
 #[path = "pack_publish.rs"]
 mod pack_publish;
 pub use pack_publish::PackReview;
@@ -52,7 +53,7 @@ pub struct PackRow {
     pub gain_db: f32,
 }
 
-/// One file of the pack: the rows layered into it and its shared envelope/trim settings.
+/// One file of the pack: the rows layered into it and its Sample Editor edits.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PackFile {
     /// `drum-hitnormal.wav`.
@@ -63,12 +64,12 @@ pub struct PackFile {
     pub layers: Vec<PackLayer>,
     /// The instrument names layered into it.
     pub names: Vec<String>,
-    /// Envelope and trim settings shared across all layers targeting this output file.
-    pub settings: PackSampleSettings,
+    /// Sample Editor edits, shared by every layer in this file.
+    pub recipe: SampleEditRecipe,
 }
 
 impl PackFile {
-    /// Render key for caching raw VST3 layer renders (excludes DSP gain and trim settings).
+    /// Render key for caching raw VST3 layer renders (excludes gain and edits).
     pub fn render_signature(&self) -> Vec<(u8, u8, u8)> {
         self.layers.iter().copied().map(PackLayer::render_key).collect()
     }
@@ -151,13 +152,13 @@ fn row_channel(row: &DrumRow) -> u8 {
 }
 
 /// The files the rows make, in the order their first row comes: rows that pick the same file
-/// are its layers; Skip rows and rows without a note are left out. Uses default sample settings.
+/// are its layers; Skip rows and rows without a note are left out, without edits.
 pub fn plan_pack(rows: &[PackRow]) -> Vec<PackFile> {
-    plan_pack_with_settings(rows, &BTreeMap::new())
+    plan_pack_with_edits(rows, &BTreeMap::new())
 }
 
-/// Like [`plan_pack`], attaching per-output-file [`PackSampleSettings`] keyed by `file_name`.
-pub fn plan_pack_with_settings(rows: &[PackRow], sample_settings: &BTreeMap<String, PackSampleSettings>) -> Vec<PackFile> {
+/// Like [`plan_pack`], with the Sample Editor edits of each file, keyed by `file_name`.
+pub fn plan_pack_with_edits(rows: &[PackRow], edits: &BTreeMap<String, SampleEditRecipe>) -> Vec<PackFile> {
     let mut files: Vec<PackFile> = Vec::new();
     for row in rows {
         let (Some(note), Some(file_name)) = (row.note, row.target.as_ref().and_then(target_file_name)) else { continue };
@@ -166,8 +167,8 @@ pub fn plan_pack_with_settings(rows: &[PackRow], sample_settings: &BTreeMap<Stri
             file.layers.push(layer);
             file.names.push(row.name.clone());
         } else {
-            let settings = sample_settings.get(&file_name).copied().unwrap_or_default().clamped();
-            files.push(PackFile { slot_key: format!("BeatmapFile|{file_name}"), file_name, layers: vec![layer], names: vec![row.name.clone()], settings });
+            let recipe = edits.get(&file_name).map(SampleEditRecipe::sanitized).unwrap_or_default();
+            files.push(PackFile { slot_key: format!("BeatmapFile|{file_name}"), file_name, layers: vec![layer], names: vec![row.name.clone()], recipe });
         }
     }
     files
@@ -202,8 +203,8 @@ pub fn file_events(file: &PackFile, sample_rate: u32) -> Vec<MidiEvent> {
 }
 
 /// Worker side: renders every layer in one standalone pass with `render` (one interleaved stereo
-/// clip per layer batch at [`PACK_SAMPLE_RATE`]), mixes per-instrument gain, applies per-file
-/// trim/envelope and pack-level normalization, refuses a silent file before anything is written,
+/// clip per layer batch at [`PACK_SAMPLE_RATE`]), mixes per-instrument gain, applies each file's
+/// edits and pack-level normalization, refuses a silent file before anything is written,
 /// then writes the folder and saves the preset. Returns the status line.
 pub fn run_pack(data_root: &Path, req: &PackRequest, render: impl FnOnce(&[Vec<MidiEvent>], u32) -> Result<Vec<Vec<f32>>, String>) -> Result<String, String> {
     run_pack_job(data_root, req, None, &PackProgress::default(), render)
@@ -273,7 +274,7 @@ fn run_pack_job(
         check_layers(file, &layer_clips)?;
         raw_by_file.push(layer_clips);
     }
-    let shaped = shape_pack_clips(&req.files, &raw_by_file, PACK_SAMPLE_RATE, req.export_settings);
+    let shaped = shape_pack_clips(&req.files, &raw_by_file, PACK_SAMPLE_RATE, req.export_settings)?;
     let cut_tails: Vec<&str> = shaped.cut_indices.iter().map(|&idx| req.files[idx].file_name.as_str()).collect();
     if let Some(&silent_idx) = shaped.silent_indices.first() {
         let file = &req.files[silent_idx];
@@ -348,8 +349,6 @@ pub struct PackPreviewRender {
     pub render_signature: Vec<(u8, u8, u8)>,
     /// Raw stereo layer clips (one per layer in [`PackFile::layers`]) cached for instant CPU re-shaping.
     pub raw_layers: Vec<Vec<f32>>,
-    /// Shaped preview clip ready for waveform display and edited audition.
-    pub shaped: PackPreviewClip,
 }
 
 /// Completed background preview event delivered by [`Application::poll_vst3_pack_preview`].
@@ -395,11 +394,9 @@ impl PackPreviewJobState {
     }
 }
 
-/// Renders one [`PackFile`]'s layers via `render`, sanitizes raw audio, and computes the shaped
-/// [`PackPreviewClip`] for waveform display and edited audition.
+/// Renders one [`PackFile`]'s layers via `render` and sanitizes the raw audio.
 pub fn run_pack_preview_with(
     file: &PackFile,
-    export_settings: PackExportSettings,
     render: impl FnOnce(&[Vec<MidiEvent>], u32) -> Result<Vec<Vec<f32>>, String>,
 ) -> Result<PackPreviewRender, String> {
     if file.layers.is_empty() {
@@ -414,8 +411,7 @@ pub fn run_pack_preview_with(
         sanitize_stereo(layer_pcm);
     }
     check_layers(file, &raw_layers)?;
-    let shaped = shape_file_preview(file, &raw_layers, PACK_SAMPLE_RATE, export_settings);
-    Ok(PackPreviewRender { file_name: file.file_name.clone(), render_signature: file.render_signature(), raw_layers, shaped })
+    Ok(PackPreviewRender { file_name: file.file_name.clone(), render_signature: file.render_signature(), raw_layers })
 }
 
 /// The picker returns an existing folder. Refuse missing or inaccessible
@@ -529,7 +525,7 @@ impl Application {
 
     /// Renders `file`'s raw layers through the loaded Drum VST3 on a background thread so the UI
     /// thread never blocks. Poll with [`Self::poll_vst3_pack_preview`].
-    pub fn request_vst3_pack_preview(&mut self, file: PackFile, export_settings: PackExportSettings, auto_play: bool) -> Result<u64, String> {
+    pub fn request_vst3_pack_preview(&mut self, file: PackFile, auto_play: bool) -> Result<u64, String> {
         if file.layers.is_empty() {
             return Err("Pick an osu! sound with a MIDI note first.".into());
         }
@@ -565,7 +561,7 @@ impl Application {
         self.bump_view_revision();
 
         std::thread::spawn(move || {
-            let result = run_pack_preview_with(&file, export_settings, |batches, rate| {
+            let result = run_pack_preview_with(&file, |batches, rate| {
                 takes.lock().map_err(|_| "Drum preview cache unavailable.")?.resolve(std::slice::from_ref(&file), batches, !auto_play, |batches| {
                     crate::vst3::render_midi_batches_standalone(
                         host_exe,
@@ -776,7 +772,7 @@ mod tests {
         let err = run_pack(&scratch.path("data"), &req, render).unwrap_err();
         assert!(err.contains("Snare") && err.contains("38") && err.contains("drum-hitnormal.wav"), "{err}");
         assert!(!req.folder.join("drum-hitnormal.wav").exists());
-        let err = run_pack_preview_with(&req.files[0], req.export_settings, render).unwrap_err();
+        let err = run_pack_preview_with(&req.files[0], render).unwrap_err();
         assert!(err.contains("Snare"), "{err}");
     }
 
@@ -1139,7 +1135,7 @@ Mode:0
     }
 
     #[test]
-    fn plan_pack_with_settings_syncs_trim_across_layered_rows_and_run_pack_applies_layer_gain() {
+    fn plan_pack_with_edits_syncs_trim_across_layered_rows_and_run_pack_applies_layer_gain() {
         let scratch = Scratch::new("vst3-pack-layered-gain");
         let data_root = scratch.path("data");
         let folder = scratch.path("pack");
@@ -1148,14 +1144,13 @@ Mode:0
             PackRow { name: "Kick R".into(), note: Some(36), channel: 9, target: target.clone(), velocity: 100, gain_db: -3.0 },
             PackRow { name: "Kick L".into(), note: Some(35), channel: 9, target, velocity: 100, gain_db: -9.0206 },
         ];
-        let custom =
-            PackSampleSettings { auto_trim_silence: false, start_offset_ms: 0, max_length_ms: 200, fade_in_ms: 0, fade_out_ms: 0, ..Default::default() };
+        let custom = SampleEditRecipe { trim_end_ms: Some(200.0), zero_cross_snap: false, ..Default::default() };
         let mut settings_map = BTreeMap::new();
-        settings_map.insert("drum-hitnormal.wav".to_owned(), custom);
-        let files = plan_pack_with_settings(&rows, &settings_map);
+        settings_map.insert("drum-hitnormal.wav".to_owned(), custom.clone());
+        let files = plan_pack_with_edits(&rows, &settings_map);
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].layers.len(), 2);
-        assert_eq!(files[0].settings, custom);
+        assert_eq!(files[0].recipe, custom);
 
         let req = PackRequest {
             preset_name: "Layered Kit".into(),
@@ -1184,15 +1179,12 @@ Mode:0
         let want_first = db_to_linear(-4.0) * 32767.0;
         assert!((peak_first - want_first).abs() <= 5.0, "layer 1 peak {peak_first} vs {want_first}");
 
-        // Preview helper produces matching raw layers and shaped peaks/duration.
-        let preview = run_pack_preview_with(&files[0], req.export_settings, |batches, _| {
+        // The preview renders the same raw layers.
+        let preview = run_pack_preview_with(&files[0], |batches, _| {
             assert_eq!(batches.len(), 2);
             Ok(vec![l0, l1])
         })
         .unwrap();
         assert_eq!(preview.raw_layers.len(), 2);
-        assert_eq!(preview.shaped.duration_ms, 200);
-        assert_eq!(preview.shaped.waveform_peaks.len(), PREVIEW_WAVEFORM_BARS);
-        assert!(!preview.shaped.silent);
     }
 }

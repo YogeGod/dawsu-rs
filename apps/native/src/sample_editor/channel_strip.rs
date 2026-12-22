@@ -180,7 +180,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
             });
 
             ui.add_space(4.0);
-            ui.label(RichText::new("Normalize").size(10.5).color(p.muted));
+            let normalize = ui.label(RichText::new("Normalize").size(10.5).color(p.muted)).id;
             egui::ComboBox::from_id_salt("se-strip-norm-mode")
                 .width((ui.available_width() - 4.0).max(80.0))
                 .selected_text(recipe.normalize_mode.label())
@@ -193,7 +193,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
                             immediate_commit = true;
                         }
                     }
-                });
+                })
+                .response
+                .labelled_by(normalize);
 
             ui.add_space(4.0);
             if ui.checkbox(&mut recipe.safety_limiter, "Safety limiter (-0.3 dBTP)").changed() {
@@ -228,7 +230,8 @@ fn module_frame(ui: &mut egui::Ui, header_color: Color32, title: &str, toggle: O
                     ui.set_min_height(18.0);
                     ui.horizontal(|ui| {
                         if let Some(flag) = toggle {
-                            ui.checkbox(flag, "");
+                            let on = *flag;
+                            ui.checkbox(flag, "").widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, title));
                         }
                         ui.label(RichText::new(title).strong().size(11.0).color(Color32::WHITE));
                     });

@@ -218,6 +218,8 @@ pub(crate) struct EditorViewState {
     pub(crate) drum_row_groups: Option<drum_view::DrumRowGroups>,
     pub(crate) drum_move_stroke: Option<drum_editing::DrumMoveStroke>,
     pub(crate) sample_editor: sample_editor::SampleEditorState,
+    /// The session set aside while the pack maker uses the Sample Editor.
+    pub(crate) sample_editor_aside: Option<Box<sample_editor::SampleEditorState>>,
 }
 
 pub(crate) struct SaveExportState {

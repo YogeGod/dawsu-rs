@@ -8,7 +8,7 @@ use crate::sample_checks::{SampleHealthReport, inspect_pcm};
 use crate::sample_editor_vst::SampleEditorVstState;
 pub use crate::sample_editor_vst::{MAX_SAMPLE_EDITOR_VST3, SampleBounceTarget, SampleEditorFxSlotView};
 use crate::sample_editor_vst_chain::{VstSlotRunReport, process_clip_through_vst3_chain};
-use dawsu_audio::AudioClip;
+pub use dawsu_audio::AudioClip;
 use dawsu_foundation::{SampleIdentity, Sound};
 pub use dawsu_sample_editor::{
     EqBand, EqBandKind, FadeCurve, FilterSlope, LayerBRecipe, MAX_DURATION_SECS, MAX_STRETCHED_DURATION_SECS, NormalizeMode, OSU_SAFE_TRUE_PEAK_DB,
@@ -30,14 +30,27 @@ pub const SILENT_OUTPUT_CONFIRM_ERR: &str = "Output is silent (below -90 dBFS). 
 /// Origin of the sample currently loaded in the Sample Editor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SampleEditTarget {
-    Lane { map_path: PathBuf, doc_generation: u64, lane: SampleIdentity, label: String, can_replace: bool },
-    StandaloneFile { path: PathBuf, label: String },
+    Lane {
+        map_path: PathBuf,
+        doc_generation: u64,
+        lane: SampleIdentity,
+        label: String,
+        can_replace: bool,
+    },
+    StandaloneFile {
+        path: PathBuf,
+        label: String,
+    },
+    /// A sound of the hitsound pack maker, which shows the editor inside its own window.
+    KitSound {
+        label: String,
+    },
 }
 
 impl SampleEditTarget {
     pub fn label(&self) -> &str {
         match self {
-            SampleEditTarget::Lane { label, .. } | SampleEditTarget::StandaloneFile { label, .. } => label,
+            SampleEditTarget::Lane { label, .. } | SampleEditTarget::StandaloneFile { label, .. } | SampleEditTarget::KitSound { label } => label,
         }
     }
 
@@ -244,7 +257,7 @@ impl Application {
         self.open_sample_editor_with_clip(target, clip)
     }
 
-    fn open_sample_editor_with_clip(&mut self, target: SampleEditTarget, clip: Arc<AudioClip>) -> Result<(), String> {
+    pub(crate) fn open_sample_editor_with_clip(&mut self, target: SampleEditTarget, clip: Arc<AudioClip>) -> Result<(), String> {
         let frames = clip.samples.len() / clip.channels.max(1);
         if frames == 0 {
             return Err("Sample has no audio frames.".into());
@@ -274,6 +287,11 @@ impl Application {
         self.unload_sample_editor_vst3();
         if self.editor_view.sample_editor.open || self.editor_view.sample_editor.render_rx.is_some() {
             self.editor_view.sample_editor.clear();
+        }
+        // The session the pack maker set aside closes too.
+        if let Some(aside) = self.editor_view.sample_editor_aside.take() {
+            self.editor_view.sample_editor = *aside;
+            self.close_sample_editor();
         }
         if had_lane && !self.jobs.async_jobs.mapset_overview.playback.export_preview {
             self.sync_audio();

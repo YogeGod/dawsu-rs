@@ -1394,6 +1394,9 @@ impl Native {
         let overview_visible = !showing_start && !self.overview.is_editor() && !self.keys_mode;
         self.app.request_mapset_overview(overview_visible, if overview_visible { self.start.songs_cache() } else { None });
         perf_probe::probe_end!(menu_bar);
+        if self.drum_ui.pack.is_none() {
+            self.app.close_kit_sound_editor();
+        }
         sample_editor::show(ui, &mut self.app, &mut self.sample_editor_ui);
         let mut picker_opened_by_editor = false;
         if showing_start {

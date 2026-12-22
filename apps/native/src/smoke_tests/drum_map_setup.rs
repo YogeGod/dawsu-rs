@@ -955,31 +955,37 @@ fn vst3_pack_dialog_opens_above_drum_map_setup_and_accepts_clicks() {
     assert!(harness.state().drum_ui.setup, "Drum Map Setup stays open on Escape");
 }
 
-/// Two-pane Sample Editor inside "Make hitsound pack from kit": selecting a row updates the right
-/// editor pane, editing Gain / Max length / Fade-out / Normalize mode updates state, and
-/// "Apply trim & fade to all" propagates settings across every output file.
+/// The pack maker with the Sample Editor inside: a group edit reaches every sound, Cancel hands
+/// the Sample Editor back, and the map is never touched.
 #[test]
-fn vst3_pack_dialog_sample_editor_edits_and_propagates_settings() {
+fn vst3_pack_dialog_group_edits_in_the_sample_editor() {
     use dawsu_application::bounce_plan::vst3_pack::PackNormalizeMode;
     let scratch = Scratch::new("kittest-vst3-pack-sample-editor");
     let mut harness = harness_with_a_drum_vst_kit(&scratch, "dawsu! - Pack Editor (Tests) [Test].osu");
     settle_jobs(&mut harness, "before opening pack dialog");
+    let version = harness.state().app.document().unwrap().composer.history.version();
+    let lane = harness.state().app.document().unwrap().composer.lanes.iter().position(|_| true).unwrap();
+    let lane_open = harness.state_mut().app.open_sample_editor_for_lane(lane).is_ok();
 
     harness.get_by_label("Save samples as preset…").click_accesskit();
     harness.run_steps(3);
-    let pack = harness.state().drum_ui.pack.as_ref().expect("pack dialog opens");
-    assert!(pack.rows.len() >= 2, "kit should have at least two rows");
-    let second_idx = pack.rows.iter().enumerate().skip(1).find(|(_, r)| r.note.is_some() && r.target.is_some()).map(|(i, _)| i).expect("second active row");
-    let second_name = pack.rows[second_idx].name.clone();
-    let second_file = dawsu_application::bounce_plan::vst3_pack::target_file_name(pack.rows[second_idx].target.as_ref().unwrap()).unwrap();
+    let pack = harness.state_mut().drum_ui.pack.as_mut().expect("pack dialog opens");
+    let files = pack.live_plan();
+    assert!(files.len() >= 2, "at least two output files in kit plan");
+    for file in &files {
+        let tone = (0..22_050).flat_map(|i| [0.5 * (i as f32 * 0.02).sin() * (1.0 - i as f32 / 22_050.0); 2]).collect::<Vec<f32>>();
+        pack.seed_preview_cache(&file.file_name, file.render_signature(), file.layers.iter().map(|_| tone.clone()).collect());
+    }
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.run_steps(4);
+    assert!(harness.state().app.sample_editor_is_kit_sound());
+    harness.query_all_by_role_and_label(egui::accesskit::Role::Tab, "Fades & Trim").last().expect("Fades & Trim tab").click();
+    harness.run_steps(3);
+    harness.query_all_by_label("Reverse").last().expect("Reverse checkbox").click();
+    harness.run_steps(3);
+    let plan = harness.state().drum_ui.pack.as_ref().unwrap().live_plan();
+    assert!(plan.iter().all(|f| f.recipe.reverse), "every selected file is reversed");
 
-    // Selecting the second row's button updates selected_row and renders its target filename in the right pane.
-    harness.query_all_by_role_and_label(egui::accesskit::Role::Button, &second_name).last().expect("second instrument row button").click();
-    harness.run_steps(2);
-    assert_eq!(harness.state().drum_ui.pack.as_ref().unwrap().selected_row, Some(second_idx));
-    assert!(harness.query_all_by_label(&second_file).next().is_some(), "right pane displays {second_file}");
-
-    // Switch Normalize mode via ComboBox.
     harness
         .query_all_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().as_deref() == Some("Per-sample + Gain"))
         .last()
@@ -989,40 +995,44 @@ fn vst3_pack_dialog_sample_editor_edits_and_propagates_settings() {
     harness.query_all_by_label("Off").last().expect("Off normalize option").click();
     harness.run_steps(2);
     assert_eq!(harness.state().drum_ui.pack.as_ref().unwrap().export_settings.normalize_mode, PackNormalizeMode::Off);
-    assert!(harness.query_by_label("Ceiling (dBFS)").is_none(), "Ceiling input hides when Normalize is Off");
+    assert!(harness.query_by_label("Ceiling").is_none(), "Ceiling hides when Normalize is Off");
 
-    // Toggle Auto-trim via real checkbox click, edit Gain dB / Max length / Fade-out, and apply to all.
-    harness.query_all_by_label("Auto-trim leading silence").last().expect("Auto-trim checkbox").click();
-    harness.run_steps(2);
-    {
-        let pack = harness.state_mut().drum_ui.pack.as_mut().unwrap();
-        pack.rows[second_idx].gain_db = -4.5;
-        let s = pack.sample_settings.entry(second_file.clone()).or_default();
-        s.start_offset_ms = 10;
-        s.max_length_ms = 1200;
-        s.fade_in_ms = 4;
-        s.fade_out_ms = 80;
+    harness.query_all_by_label("Cancel").last().expect("Cancel button").click();
+    harness.run_steps(3);
+    let app = &harness.state().app;
+    assert!(harness.state().drum_ui.pack.is_none() && !app.sample_editor_is_kit_sound());
+    assert_eq!(app.sample_editor_is_open(), lane_open, "the lane's Sample Editor is back");
+    assert_eq!(app.document().unwrap().composer.history.version(), version, "the map is untouched");
+}
+
+/// Renders the pack maker to `target/mockups/pack-maker*.png` when `DAWSU_MOCKUP=pack-maker`.
+#[test]
+fn pack_maker_picture() {
+    if !crate::mockups::wanted(crate::mockups::selector().as_deref(), "pack-maker") {
+        return;
     }
-    harness.run_steps(2);
-    harness.query_all_by_label("Apply trim & fade to all").last().expect("Apply trim & fade to all button").click();
-    harness.run_steps(2);
-
-    let pack = harness.state().drum_ui.pack.as_ref().unwrap();
-    assert!((pack.rows[second_idx].gain_db - (-4.5)).abs() < 1e-4);
-    let plan = pack.live_plan();
-    assert!(plan.len() >= 2, "at least two output files in kit plan");
-    for file in &plan {
-        assert!(file.settings.auto_trim_silence);
-        assert_eq!(file.settings.start_offset_ms, 10);
-        assert_eq!(file.settings.max_length_ms, 1200);
-        assert_eq!(file.settings.fade_in_ms, 4);
-        assert_eq!(file.settings.fade_out_ms, 80);
+    let scratch = Scratch::new("kittest-pack-maker-picture");
+    for (size, name) in [(egui::vec2(1600.0, 940.0), "pack-maker"), (egui::vec2(1024.0, 700.0), "pack-maker-small")] {
+        let mut harness = harness_with_a_drum_vst_kit(&scratch, &format!("dawsu! - {name} (Tests) [Test].osu"));
+        harness.set_size(size);
+        harness.get_by_label("Save samples as preset…").click_accesskit();
+        harness.run_steps(3);
+        let pack = harness.state_mut().drum_ui.pack.as_mut().expect("pack dialog opens");
+        for file in pack.live_plan() {
+            let tone = (0..44_100).flat_map(|i| [0.6 * (i as f32 * 0.05).sin() * (-(i as f32) / 9_000.0).exp(); 2]).collect::<Vec<f32>>();
+            pack.seed_preview_cache(&file.file_name, file.render_signature(), file.layers.iter().map(|_| tone.clone()).collect());
+        }
+        pack.selected = (0..4).collect();
+        pack.edits
+            .insert(pack.live_plan()[0].file_name.clone(), dawsu_application::sample_editor::SampleEditRecipe { comp_enabled: true, ..Default::default() });
+        for _ in 0..20 {
+            harness.run_steps(2);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let dir = crate::mockups::gallery_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        harness.render().unwrap().save(dir.join(format!("{name}.png"))).unwrap();
     }
-
-    // Reset 0 dB resets the selected row's gain back to 0.0.
-    harness.query_all_by_label("Reset 0 dB").last().expect("Reset 0 dB button").click();
-    harness.run_steps(2);
-    assert!((harness.state().drum_ui.pack.as_ref().unwrap().rows[second_idx].gain_db - 0.0).abs() < 1e-6);
 }
 
 fn send_header_wheel(harness: &mut egui_kittest::Harness<'_, crate::Native>, pt: egui::Pos2, delta_y: f32, modifiers: egui::Modifiers) {

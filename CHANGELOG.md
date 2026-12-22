@@ -6,6 +6,8 @@
 
 - **Make hitsound pack from kit** lets cymbals ring out for up to 10 seconds. The old default cut every sound at 3 seconds. Set **Max length** to keep a sound shorter.
 - The cut-off warning now also catches quiet cymbals.
+- **Make hitsound pack from kit** has a new, bigger window. Select several sounds with Shift+click, Ctrl+click or Ctrl+A and change them together. Volume and velocity changes keep the balance between the sounds.
+- The full Sample Editor now opens inside that window: pitch, length, attack, compressor, equalizer, trim and fades. Undo and redo work there too.
 
 ## 2.4.0-beta.1 (2026-12-21)
 
