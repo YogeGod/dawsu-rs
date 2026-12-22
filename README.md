@@ -12,7 +12,7 @@ Put your samples on a real timeline, right under your circles and waveform. Draw
 
 <p>
 <a href="https://github.com/YogeGod/dawsu-rs/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/YogeGod/dawsu-rs?include_prereleases&amp;label=download&amp;style=flat-square&amp;logo=github&amp;logoColor=ffffff&amp;color=ff66aa&amp;labelColor=1b1b1e"></a>
-<a href="#install"><img alt="Windows, macOS, and Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-4fc3f7?style=flat-square&amp;labelColor=1b1b1e"></a>
+<a href="#install"><img alt="Windows x64" src="https://img.shields.io/badge/platform-Windows%20x64-4fc3f7?style=flat-square&amp;labelColor=1b1b1e"></a>
 <a href="#works-with-osu"><img alt="For osu!stable and osu!lazer" src="https://img.shields.io/badge/osu!-stable%20%2B%20lazer-ff66aa?style=flat-square&amp;logo=osu&amp;logoColor=ffffff&amp;labelColor=1b1b1e"></a>
 <a href="LICENSE"><img alt="License: GPL-3.0-or-later" src="https://img.shields.io/badge/license-GPL--3.0--or--later-4fc3f7?style=flat-square&amp;labelColor=1b1b1e"></a>
 </p>
@@ -44,7 +44,7 @@ Put your samples on a real timeline, right under your circles and waveform. Draw
 <br>
 
 > [!NOTE]
-> **2.2 Beta (`v2.2.0-beta.1`) — Windows (x64), macOS (ARM64 & Intel), and Linux (x64), osu!standard diffs** (osu!mania diffs can be imported as keysounds; third-party VST3 plugin hosting is Windows-only for now, while macOS and Linux run the built-in synth, SoundFonts, samples, and all core beatmap workflows). Test on the built-in practice mapset or a copy of your map first, and [report anything odd](docs/wiki/Reporting-Bugs.md).
+> **2.4 Beta (`v2.4.0-beta.1`) — Windows (x64), osu!standard and osu!catch diffs** (Map Preview is osu!standard-only; osu!mania diffs can be imported as keysounds). New builds are Windows-only for now; the last macOS and Linux builds are in [`v2.1.0-beta.1`](https://github.com/YogeGod/dawsu-rs/releases/tag/v2.1.0-beta.1). Test on the built-in practice mapset or a copy of your map first, and [report anything odd](docs/wiki/Reporting-Bugs.md).
 
 ---
 
@@ -248,14 +248,14 @@ Switch to **Drums** if you'd rather see *Kick*, *Snare*, and *Crash* than raw sa
 <sub>The Start screen and Ready bar walk you through audio output, your Songs folder, shortcuts, and your first map.</sub>
 </p>
 
-Grab a build for **Windows**, **macOS**, or **Linux** from the [**Releases page**](https://github.com/YogeGod/dawsu-rs/releases):
+Grab the latest **Windows** build from the [**Releases page**](https://github.com/YogeGod/dawsu-rs/releases). The macOS and Linux files below are from the older [`v2.1.0-beta.1`](https://github.com/YogeGod/dawsu-rs/releases/tag/v2.1.0-beta.1) release, without third-party VST3 plugins:
 
 | Platform / Package | File | Best for |
 | :--- | :--- | :--- |
 | **Windows Setup installer** *(recommended)* | `*-windows-x64-setup.exe` | Most Windows mappers — per-user install, optional desktop shortcut and `.osu`/`.osz` associations |
 | **Windows Portable ZIP** | `*-windows-x64-portable.zip` | Unzip anywhere and run `dawsu.exe` with no install |
-| **macOS `.app` bundle** *(ARM64 & Intel)* | `*-macos-arm64.tar.gz`, `*-macos-x64.tar.gz` | Extract `dawsu!.app` into `/Applications` |
-| **Linux bundle** *(x64)* | `*-linux-x64.tar.gz` | Extract and run `dawsu` (desktop entry included) |
+| **macOS `.app` bundle** *(ARM64 & Intel, 2.1 only)* | `*-macos-arm64.tar.gz`, `*-macos-x64.tar.gz` | Extract `dawsu!.app` into `/Applications` |
+| **Linux bundle** *(x64, 2.1 only)* | `*-linux-x64.tar.gz` | Extract and run `dawsu` (desktop entry included) |
 
 1. **Run it.** Beta builds aren't code-signed yet — check `SHA256SUMS.txt` on the Releases page if you want to verify the download first. On Windows SmartScreen, click **More info → Run anyway**; on macOS Gatekeeper, allow it in **System Settings → Privacy & Security** (or clear quarantine with `xattr -cr dawsu!.app`).
 2. **Work through the Ready bar.** Pick your audio output, osu! Songs folder, and shortcut style on the Start screen.
