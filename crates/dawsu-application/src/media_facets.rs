@@ -332,7 +332,7 @@ pub fn build_facets_with(entries: &[MediaSampleEntry], root_name: &str, presets:
                 let slot = name_slot.or_else(|| read_sample_file_name(&format!("{}.wav", s.slot)).and_then(Slot::from_identity));
                 (Role::from_text(&s.role), if listen { RoleSource::PackListen } else { RoleSource::Pack }, slot)
             }
-            None => (Role::from_text(classify_sample_tag(&e.rel_path, None)), RoleSource::FileName, name_slot),
+            None => (Role::from_text(classify_sample_tag(e.title.as_deref().unwrap_or(&e.rel_path), None)), RoleSource::FileName, name_slot),
         };
         samples.push(SampleFacets { pack, role, role_source, slot });
     }

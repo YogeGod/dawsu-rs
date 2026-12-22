@@ -536,7 +536,7 @@ fn section(
                         && let Some(row_index) = drum_row.drum_row_index
                     {
                         let active_stem = scene.lanes.get(row.scene_row).and_then(|l| crate::drum_setup::drum_setup_slots::lane_slot_stem(&l.source_key));
-                        let slot_label = active_stem.as_deref().unwrap_or("Unassigned");
+                        let slot_label = active_stem.as_deref().map_or("Unassigned", crate::drum_setup::drum_setup_slots::stem_file);
                         field_row(ui, "osu! slot", 32.0, |ui| {
                             let btn = ui
                                 .add(
@@ -560,9 +560,13 @@ fn section(
                                         used_slots.entry(stem).or_insert(owner);
                                     }
                                 }
-                                if let Some((set, sound, index)) =
-                                    crate::drum_setup::drum_setup_slots::osu_slot_grid(ui, ("inspector-slot", row_index), active_stem.as_deref(), &used_slots)
-                                {
+                                if let Some((set, sound, index)) = crate::drum_setup::drum_setup_slots::osu_slot_grid(
+                                    ui,
+                                    ("inspector-slot", row_index),
+                                    active_stem.as_deref(),
+                                    &used_slots,
+                                    0,
+                                ) {
                                     asked = Some(Ask::AssignDrumSlot { row_index, set, sound, index });
                                     ui.close();
                                 }

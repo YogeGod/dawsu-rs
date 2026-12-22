@@ -1,7 +1,7 @@
 //! Left side of the hitsound pack maker: the kit's sounds with multi-selection and group edits.
 
 use super::PackDialog;
-use crate::drum_setup::drum_setup_slots::osu_slot_grid;
+use crate::drum_setup::drum_setup_slots::{lane_slot_stem, osu_slot_grid};
 use dawsu_application::bounce_plan::vst3_pack::{GAIN_DB_MAX, GAIN_DB_MIN, PackRow, clamp_gain_db};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
 use dawsu_hitsounding::drums::DrumKind;
@@ -268,7 +268,7 @@ fn small_icon(ui: &mut egui::Ui, rect: egui::Rect, icon: &str, label: String) ->
     resp
 }
 
-/// `drum-hitnormal2`: how the slot grid names a pack file.
+/// `drum-hitnormal2`: how the list names a pack file.
 fn stem(file: &str) -> &str {
     file.trim_end_matches(".wav")
 }
@@ -290,10 +290,11 @@ fn file_combo(ui: &mut egui::Ui, dialog: &PackDialog, i: usize, target: &mut Opt
             }
             ui.separator();
             let used = (0..dialog.rows.len()).filter(|&other| other != i).rev();
-            let used = used.filter_map(|other| Some((stem(&dialog.file_of(other)?).to_owned(), dialog.rows[other].name.clone()))).collect();
-            if let Some((set, sound, index)) = osu_slot_grid(ui, ("vst3-pack", i, active), active, &used) {
-                // The grid's "skin" slot is the file without a number, which osu! plays for index 1.
-                *target = Some(SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(index.max(1)) });
+            let slot = |file: &str| lane_slot_stem(&format!("BeatmapFile|{file}"));
+            let used = used.filter_map(|other| Some((slot(&dialog.file_of(other)?)?, dialog.rows[other].name.clone()))).collect();
+            let active_slot = file.as_deref().and_then(slot);
+            if let Some((set, sound, index)) = osu_slot_grid(ui, ("vst3-pack", i, active), active_slot.as_deref(), &used, 1) {
+                *target = Some(SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(index) });
                 ui.close();
             }
         })

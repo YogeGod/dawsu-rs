@@ -3,6 +3,7 @@
 //! thread and changes nothing. Files are copied under their own names to a folder of
 //! `data_root/removed-unused` before they go.
 
+use crate::presentation::default_mode_skin_lane;
 use crate::sweep::{KeepRules, is_kept_by_rules, map_stamps, project_texts, sweep_uses};
 use crate::{Application, layers, pending, recovery};
 use dawsu_foundation::SampleIdentity;
@@ -172,16 +173,17 @@ impl Application {
         let hit_files: BTreeSet<String> = files(hits).collect();
         let undo_files = document.composer.history.states().flat_map(files).filter(|name| !hit_files.contains(name)).collect();
         let empty = hits.moments().iter().all(|moment| moment.hits().next().is_none());
-        let basic = |lane: &SampleIdentity| matches!(lane, SampleIdentity::Standard { index, .. } if index.get() == 0);
+        // Default hitsound mode always shows its 12 lanes, so there they cannot be removed.
+        let fixed = |lane: &SampleIdentity| document.composer.default_hitsound_mode && default_mode_skin_lane(lane);
         let lanes = document
             .composer
             .lanes
             .iter()
+            .filter(|lane| !fixed(lane))
             .filter(|lane| document.composer.deletable(lane) == Ok(0) && !hits.bodies().iter().any(|body| body.playable_lanes().any(|played| played == **lane)))
-            .map(|lane| UnusedLane {
-                lane: lane.clone(),
-                label: crate::lane_edit::lane_label(document, hits.lane_slot(lane).unwrap_or(lane)),
-                needed_to_start: empty && basic(lane),
+            .map(|lane| {
+                let slot = hits.lane_slot(lane).unwrap_or(lane);
+                UnusedLane { lane: lane.clone(), label: crate::lane_edit::lane_label(document, slot), needed_to_start: empty && default_mode_skin_lane(slot) }
             })
             .collect();
         Ok(UnusedSoundsRequest {

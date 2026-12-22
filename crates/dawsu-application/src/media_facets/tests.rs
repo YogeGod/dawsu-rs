@@ -4,6 +4,7 @@ use dawsu_foundation::Hitsound;
 
 fn entry(rel: &str) -> MediaSampleEntry {
     MediaSampleEntry {
+        title: None,
         rel_path: rel.into(),
         file_name: rel.rsplit('/').next().unwrap().into(),
         size_bytes: 1,

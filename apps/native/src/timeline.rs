@@ -1416,7 +1416,7 @@ pub fn show(
                 volume_lanes: volume_scope.clone(),
             };
             // Select and Range can start a box anywhere on the lanes; the other tools need a lane.
-            let boxes = !pressed_right && matches!(app.tool(), dawsu_editor::tools::ToolKind::Select | dawsu_editor::tools::ToolKind::Range);
+            let boxes = !pressed_right && matches!(tool, dawsu_editor::tools::ToolKind::Select | dawsu_editor::tools::ToolKind::Range);
             let draw_tool = app.tool() == dawsu_editor::tools::ToolKind::Draw;
             let ramp = app.tool() == dawsu_editor::tools::ToolKind::Ramp || ui.input(|i| i.modifiers.shift);
             let vh_suppressed = ramp || draw_tool;

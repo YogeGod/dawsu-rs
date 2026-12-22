@@ -13,6 +13,7 @@ use dawsu_foundation::{CustomIndex, SampleIdentity};
 use dawsu_sample_editor::SampleEditRecipe;
 #[path = "pack_publish.rs"]
 mod pack_publish;
+pub use dawsu_audio::add_wav_title;
 pub use pack_publish::PackReview;
 #[path = "pack_takes.rs"]
 mod pack_takes;
@@ -288,7 +289,10 @@ fn run_pack_job(
         if clip.is_empty() {
             return Err(format!("{} rendered silent ({}); nothing was saved.", file.names.join(" + "), file.file_name));
         }
-        wavs.push(bounce_plan::encode_wav16_stereo(&clip, PACK_SAMPLE_RATE));
+        let mut wav = bounce_plan::encode_wav16_stereo(&clip, PACK_SAMPLE_RATE);
+        // osu! needs the file name; the sample browser shows the instrument.
+        add_wav_title(&mut wav, &file.names.join(" + "));
+        wavs.push(wav);
     }
     let (id, created) = batch.publish(
         data_root,
@@ -778,8 +782,14 @@ mod tests {
         assert_eq!(plan[0].slot_key, "BeatmapFile|drum-hitnormal.wav");
         let skin_lane = lane_slot_identity(&crate::drum_preset_jobs::slot_identity("Skin|drum-hitnormal"));
         assert_eq!(crate::drum_preset_jobs::slot_identity(&plan[0].slot_key), skin_lane, "the preset fits a row on the skin's drum-hitnormal");
+        assert_eq!(crate::drum_preset_jobs::slot_identity("Skin|drum-hitnormal1"), skin_lane, "and a row on index 1 without its file");
         let events = file_events(&plan[0], 1000);
         assert_eq!(events.iter().filter(|e| e.frame == 0 && e.status == 0x99).count(), 2, "layers start together");
+    }
+
+    /// The audio of a pack file: the instrument's name comes after it.
+    fn wav_audio(bytes: &[u8]) -> &[u8] {
+        &bytes[44..44 + u32::from_le_bytes(bytes[40..44].try_into().unwrap()) as usize]
     }
 
     fn tone(len: usize, amp: f32) -> Vec<f32> {
@@ -826,11 +836,14 @@ mod tests {
         for name in ["drum-hitnormal.wav", "drum-hitclap.wav"] {
             let bytes = std::fs::read(folder.join(name)).unwrap();
             assert_eq!(&bytes[..4], b"RIFF");
-            let frames = (bytes.len() - 44) / 4;
+            let audio = wav_audio(&bytes);
+            let frames = audio.len() / 4;
             assert!(frames <= (PACK_SAMPLE_RATE as usize * PACK_MAX_MS as usize) / 1000, "capped at 10 s");
-            let peak = bytes[44..].chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs()).max().unwrap();
+            let peak = audio.chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs()).max().unwrap();
             let want = (10f32.powf(PACK_PEAK_DBFS / 20.0) * 32767.0) as u16;
             assert!(peak.abs_diff(want) <= 2, "peak {peak} at -1 dBFS ({want})");
+            let instrument = if name == "drum-hitnormal.wav" { &req.files[0] } else { &req.files[1] }.names.join(" + ");
+            assert_eq!(dawsu_audio::read_wav_title(&folder.join(name)), Some(instrument), "the file knows its instrument");
         }
         let item = drum_sample_presets::list(&data_root).into_iter().find(|p| p.name == "My Kit").expect("preset saved");
         let preset = drum_sample_presets::read_preset(&data_root, &item.id).unwrap();
@@ -1230,7 +1243,7 @@ Mode:0
         .unwrap();
 
         let bytes = std::fs::read(folder.join("drum-hitnormal.wav")).unwrap();
-        let samples: Vec<i16> = bytes[44..].as_chunks::<2>().0.iter().map(|&c| i16::from_le_bytes(c)).collect();
+        let samples: Vec<i16> = wav_audio(&bytes).as_chunks::<2>().0.iter().map(|&c| i16::from_le_bytes(c)).collect();
         let peak_first = samples[..half].iter().map(|s| s.unsigned_abs()).max().unwrap() as f32;
         let peak_second = samples[half..].iter().map(|s| s.unsigned_abs()).max().unwrap() as f32;
         assert!(((peak_second / peak_first) - 0.5).abs() < 0.01, "layer 2 should be 6 dB below layer 1 ({peak_second} / {peak_first})");

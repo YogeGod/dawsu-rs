@@ -69,8 +69,21 @@ fn removed_lanes_leave_the_timeline_even_when_none_are_left() {
     let basic = found.lanes.iter().filter(|lane| lane.needed_to_start).count();
     assert_eq!((basic, found.lanes.len()), (12, shown(&harness)));
     assert!(basic < found.lanes.len(), "the custom clap too");
-    let extra: Vec<_> = found.lanes.iter().filter(|lane| !lane.needed_to_start).map(|lane| lane.lane.clone()).collect();
-    harness.state_mut().app.remove_unused_sounds(&found, &extra, &[]).unwrap();
+    // The window as it opens: Remove takes the custom lane and leaves the basic ones.
+    harness.state_mut().app.command("removeUnusedSounds");
+    for _ in 0..100 {
+        harness.run_steps(2);
+        if harness.query_all_by_label("Basic osu! lane").count() > 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    harness.run_steps(6);
+    harness
+        .query_all_by_role(egui::accesskit::Role::Button)
+        .find(|b| b.accesskit_node().label().is_some_and(|l| l.starts_with("Remove ")))
+        .expect("Remove")
+        .click();
     harness.run_steps(3);
     assert_eq!(shown(&harness), 12, "the basic lanes stay");
 
@@ -79,6 +92,36 @@ fn removed_lanes_leave_the_timeline_even_when_none_are_left() {
     harness.state_mut().app.remove_unused_sounds(&found, &rest, &[]).unwrap();
     harness.run_steps(3);
     assert_eq!(shown(&harness), 0, "removed when asked");
+    assert_eq!(harness.state().lanes.hidden_skin, 12);
+
+    // Presses on the empty timeline pick no lane and draw nothing, with Alt (Draw) too.
+    let (left, outer) = (harness.state().view.drop_geom.time_left, harness.state().view.drop_geom.outer);
+    let pos = egui::pos2(left + 200.0, outer.center().y);
+    for modifiers in [egui::Modifiers::NONE, egui::Modifiers::ALT] {
+        harness.input_mut().events.push(egui::Event::ModifiersChanged(modifiers));
+        harness.input_mut().events.push(egui::Event::PointerMoved(pos));
+        harness.run_steps(2);
+        for pressed in [true, false] {
+            harness.input_mut().events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers });
+            harness.run_steps(2);
+        }
+        let app = &harness.state().app;
+        let composer = &app.document().unwrap().composer;
+        assert_eq!(app.active_lane(), composer.lanes.len(), "no lane is picked with {modifiers:?}");
+        assert!(composer.hitsounds().moments().iter().all(|m| m.hits().next().is_none()), "no hit is drawn with {modifiers:?}");
+        assert_eq!(shown(&harness), 0);
+    }
+    harness.input_mut().events.push(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+
+    // What "+ Show 12 default lanes" does.
+    let map = harness.state().app.document().unwrap().path.clone();
+    assert_eq!(harness.state_mut().app.show_default_skin_lanes(&map), Ok(12));
+    harness.run_steps(3);
+    assert_eq!(shown(&harness), 12);
+    assert!(harness.state().app.active_lane() < harness.state().app.document().unwrap().composer.lanes.len(), "a shown lane is active");
+    harness.state_mut().app.command("undo");
+    harness.run_steps(3);
+    assert_eq!(shown(&harness), 0);
 
     harness.state_mut().app.command("undo");
     harness.run_steps(3);

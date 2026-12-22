@@ -56,9 +56,11 @@ impl Application {
         if matches!(phase, PointerPhase::Down) {
             if input.surface == PointerSurface::Grid {
                 self.editor_view.song_object_selection.clear();
-                let raw_row = input.row.max(0) as usize;
-                self.editor_view.active_lane =
-                    self.editor_view.drum_row_groups.as_ref().and_then(|g| g.members_for_row(raw_row)).and_then(|m| m.first().copied()).unwrap_or(raw_row);
+                // A press below the lanes (row -1) starts a box; it picks no lane.
+                if let Ok(raw_row) = usize::try_from(input.row) {
+                    self.editor_view.active_lane =
+                        self.editor_view.drum_row_groups.as_ref().and_then(|g| g.members_for_row(raw_row)).and_then(|m| m.first().copied()).unwrap_or(raw_row);
+                }
             } else if !input.mods.shift() && self.editor_view.tools.active() != ToolKind::Ramp {
                 if !self.editor_view.tools.is_stroke_open() {
                     let scope = volume_lanes
@@ -110,7 +112,8 @@ impl Application {
                 PointerPhase::Cancel => self.editor_view.tools.cancel(&mut target),
             }
             d.composer.spacing = spacing;
-        } else if let Some(mut target) = visible_rows.and_then(|rows| SamplesRowTarget::new(&mut d.composer, rows)) {
+        } else if let Some(rows) = visible_rows {
+            let mut target = SamplesRowTarget::new(&mut d.composer, rows);
             let translated = target.translate_pointer(input);
             match phase {
                 PointerPhase::Down => self.editor_view.tools.down(&mut target, translated),

@@ -307,8 +307,21 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
             }
             (_, None) => (CachedEntries::Owned(Arc::default()), HashMap::new()),
         };
-        let names = super::drum_display_names(scene, state, &lane_rows);
-        let searchable = if source_key.kit_only {
+        let mut names = super::drum_display_names(scene, state, &lane_rows);
+        // Pack files: the instrument they were made from, also for search and sort.
+        if !matches!(state.location, MediaLocation::Mapset) {
+            names.extend(entries.as_slice().iter().filter_map(|e| Some((e.rel_path.clone(), e.title.clone()?))));
+        }
+        let titled = !matches!(state.location, MediaLocation::Mapset) && !names.is_empty();
+        let searchable = if titled {
+            let mut search = entries.as_slice().to_vec();
+            for entry in &mut search {
+                if let Some(name) = names.get(&entry.rel_path) {
+                    entry.file_name = format!("{name} - {}", entry.file_name);
+                }
+            }
+            CachedEntries::Owned(Arc::new(search))
+        } else if source_key.kit_only {
             if let CachedEntries::Owned(files) = &mut entries {
                 let order: HashMap<_, _> =
                     scene.into_iter().flat_map(|s| s.drum_rows.iter().flatten()).filter_map(|row| Some((row.row?, row.drum_row_index?))).collect();
@@ -455,6 +468,7 @@ fn build_location_entries(
                 let codec = AudioCodec::from_path(Path::new(&sample)).unwrap_or(AudioCodec::Wav);
                 let (duration_ms, sample_rate, channels) = (clip.duration_ms(), clip.sample_rate, u16::try_from(clip.channels).unwrap_or(u16::MAX));
                 entries.push(MediaSampleEntry {
+                    title: None,
                     rel_path: sample,
                     file_name,
                     size_bytes: 0,

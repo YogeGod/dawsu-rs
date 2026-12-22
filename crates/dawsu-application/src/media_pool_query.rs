@@ -78,6 +78,7 @@ mod tests {
     fn sample(rel: &str, rate: u32, bits: Option<u16>, ch: u16, dur: f64, size: u64, mtime: i128, codec: AudioCodec) -> MediaSampleEntry {
         let file_name = rel.rsplit('/').next().unwrap_or(rel).to_string();
         MediaSampleEntry {
+            title: None,
             rel_path: rel.into(),
             file_name,
             size_bytes: size,

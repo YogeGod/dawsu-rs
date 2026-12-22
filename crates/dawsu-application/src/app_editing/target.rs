@@ -11,14 +11,12 @@ pub(super) struct SamplesRowTarget<'a> {
 }
 
 impl<'a> SamplesRowTarget<'a> {
-    pub(super) fn new(composer: &'a mut Composer, visible_rows: &[usize]) -> Option<Self> {
+    /// Without visible rows nothing can be hit or drawn; hidden lanes never stand in.
+    pub(super) fn new(composer: &'a mut Composer, visible_rows: &[usize]) -> Self {
         let mut seen = HashSet::new();
         let vis: Vec<usize> = visible_rows.iter().copied().filter(|&r| r < composer.lanes.len() && seen.insert(r)).collect();
-        if vis.is_empty() {
-            return None;
-        }
         let row_to_coord = vis.iter().enumerate().map(|(coord, &raw)| (raw, coord)).collect();
-        Some(Self { composer, vis, row_to_coord })
+        Self { composer, vis, row_to_coord }
     }
 
     pub(super) fn translate_pointer(&self, mut input: PointerInput) -> PointerInput {

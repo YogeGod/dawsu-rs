@@ -708,7 +708,7 @@ fn lane_cell(
                     }
                 }
                 ui.separator();
-                if let Some((set, sound, index)) = drum_setup_slots::osu_slot_grid(ui, row.index, active_stem.as_deref(), &used_slots) {
+                if let Some((set, sound, index)) = drum_setup_slots::osu_slot_grid(ui, row.index, active_stem.as_deref(), &used_slots, 0) {
                     let target = dawsu_application::drum_library::drum_osu_target(set, sound, index);
                     if let Some(key) = app.ensure_drum_target_lane(&target) {
                         for &idx in targets {

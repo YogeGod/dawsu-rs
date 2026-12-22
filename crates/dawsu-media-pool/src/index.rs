@@ -25,6 +25,9 @@ pub struct MediaSampleEntry {
     pub bit_depth: Option<u16>,
     pub channels: u16,
     pub codec: AudioCodec,
+    /// The instrument a dawsu! hitsound pack made this file from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -176,7 +179,9 @@ impl MediaPoolIndex {
             {
                 next_entries.push(cached.clone());
             } else if let Ok(audio) = dawsu_audio::probe_metadata(&path) {
+                let title = (audio.codec == AudioCodec::Wav).then(|| dawsu_audio::read_wav_title(&path)).flatten();
                 next_entries.push(MediaSampleEntry {
+                    title,
                     rel_path,
                     file_name,
                     size_bytes,

@@ -25,6 +25,7 @@ fn wav_bytes(rate: u32, samples: &[i16]) -> Vec<u8> {
 fn entry_for(root: &Path, rel: &str) -> MediaSampleEntry {
     let meta = std::fs::metadata(root.join(rel)).unwrap();
     MediaSampleEntry {
+        title: None,
         rel_path: rel.into(),
         file_name: rel.rsplit('/').next().unwrap().into(),
         size_bytes: meta.len(),
@@ -122,6 +123,7 @@ fn the_queue_keeps_only_the_newest_requests() {
     }
     for i in 0..(MAX_THUMB_QUEUE + 10) {
         let e = MediaSampleEntry {
+            title: None,
             rel_path: format!("{i}.wav"),
             file_name: format!("{i}.wav"),
             size_bytes: 1,

@@ -250,7 +250,7 @@ impl Application {
         let shown = doc.composer.show_lanes("Show 12 default lanes", &skin_lanes);
         if shown > 0 {
             self.shell.status = format!("Shown {shown} default skin lanes.");
-            self.bump_view_revision();
+            self.restore_active_lane(None);
         }
         Ok(shown)
     }

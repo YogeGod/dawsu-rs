@@ -67,10 +67,14 @@ impl DrumPresetJobs {
 
 /// A slot key (`Skin|drum-hitnormal`, `BeatmapFile|drum-hitnormal.wav`) as a comparable sample:
 /// the part after `|`, read as an osu! sample name (`.wav` assumed when it has no ending), else
-/// a file name compared case-insensitively.
+/// a file name compared case-insensitively. Index 1 without a file (`Skin|drum-hitnormal1`) is the
+/// slot of the file without a number.
 pub(crate) fn slot_identity(key: &str) -> SampleIdentity {
     let tail = key.split_once('|').map_or(key, |(_, tail)| tail);
-    read_sample_file_name(tail).or_else(|| read_sample_file_name(&format!("{tail}.wav"))).unwrap_or_else(|| SampleIdentity::File(tail.to_lowercase()))
+    read_sample_file_name(tail)
+        .or_else(|| read_sample_file_name(&format!("{tail}.wav")))
+        .or_else(|| read_sample_file_name(&format!("{}.wav", tail.strip_suffix('1')?)))
+        .unwrap_or_else(|| SampleIdentity::File(tail.to_lowercase()))
 }
 
 /// A lane as a comparable sample: a skin lane (index 0) is the same slot as its index-1 file.
