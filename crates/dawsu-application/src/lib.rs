@@ -175,6 +175,7 @@ mod skin_only;
 pub(crate) mod sound_groups;
 mod sound_sets;
 pub mod spectrum;
+pub mod unused_sounds;
 mod unwritten;
 use skin_only::sample_path;
 pub mod wave_gain;

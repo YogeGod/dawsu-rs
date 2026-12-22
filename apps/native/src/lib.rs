@@ -118,6 +118,7 @@ mod top_bar;
 mod tour_catalog;
 mod tour_targets;
 mod transport;
+mod unused_sounds;
 mod ux_hints;
 mod volume_bubble;
 mod volume_handles;
@@ -264,6 +265,7 @@ pub struct Native {
     time_sig: time_sig::TimeSignatures,
     /// Quantize…, Repeat…, Edit range… and Scale by volume….
     edit_dialog: edit_dialogs::EditDialog,
+    unused_sounds: unused_sounds::UnusedSoundsDialog,
     /// The hold-key tool quasimode, and whether a pointer stroke on the timeline is under way.
     quasimode: quasimode::Quasimode,
     keys_quasimode: quasimode::Quasimode<tools::KeysoundTool>,
@@ -383,6 +385,7 @@ impl Native {
             export_osz: prompts::ExportOszDialog::default(),
             time_sig: time_sig::TimeSignatures::default(),
             edit_dialog: edit_dialogs::EditDialog::default(),
+            unused_sounds: Default::default(),
             quasimode: quasimode::Quasimode::default(),
             keys_quasimode: quasimode::Quasimode::default(),
             stroke: false,
@@ -727,6 +730,7 @@ impl Native {
             || self.export_osz.open
             || self.time_sig.open
             || self.edit_dialog.is_open()
+            || self.unused_sounds.open
             || self.sound_sets.modal()
             || self.export.open
             || self.drum_vst.open
@@ -1488,6 +1492,7 @@ impl Native {
         if editing {
             self.inspector.dialogs(&ctx, &mut self.app);
             self.edit_dialog.show(&ctx, &mut self.app, self.scene.as_ref());
+            self.unused_sounds.show(&ctx, &mut self.app);
             self.copy.show(&ctx, &mut self.app);
             self.generate.show(&ctx, &mut self.app);
             sound_sets::show(&ctx, &mut self.app, &mut self.sound_sets);

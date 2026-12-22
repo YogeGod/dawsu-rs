@@ -79,6 +79,7 @@ mod timeline_inspector_edit;
 mod toolbar_collapse;
 mod track_event_colors;
 mod ui_polish_palette_c;
+mod unused_sounds;
 mod ux_wave1;
 mod ux_wave2;
 mod ux_wave3;

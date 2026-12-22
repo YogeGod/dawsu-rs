@@ -55,6 +55,10 @@ impl Native {
                 self.app.take_requested_edit();
                 self.open_vst3_kit_modal(editing, false);
             }
+            Some("removeUnusedSounds") if editing => {
+                self.app.take_requested_edit();
+                self.unused_sounds.start(&self.app);
+            }
             _ => {}
         }
     }
