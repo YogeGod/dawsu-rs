@@ -591,6 +591,9 @@ pub(super) fn harness_with_a_drum_vst_kit<'a>(scratch: &Scratch, file_name: &str
     harness.run_steps(2);
     harness.get_by_label("Drums").click();
     harness.run_steps(3);
+    // Work still running would redraw the rows and move the controls a test is about to click.
+    settle_jobs(&mut harness, "Drum Map Setup");
+    harness.run_steps(3);
     assert!(harness.state().drum_ui.setup, "Drum Map Setup is open");
     assert!(harness.state().app.drum_vst().is_some_and(|v| v.is_enabled()), "the Drum VST3 is live");
     harness
