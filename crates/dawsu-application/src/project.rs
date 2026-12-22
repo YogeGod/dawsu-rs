@@ -77,6 +77,10 @@ pub(crate) struct SessionSettings {
     /// it get [`crate::DEFAULT_SONG_OFFSET_MS`] on load; later `-22.0` values persist).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub song_offset_v2: Option<bool>,
+    /// `Some(true)` once saved by a build after the retired 0 ms default, which moves to
+    /// [`crate::DEFAULT_SONG_OFFSET_MS`] the same way; a 0 ms chosen later persists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub song_offset_v3: Option<bool>,
     pub locator_left: f64,
     pub locator_right: Option<f64>,
     pub cycle: bool,
@@ -181,6 +185,7 @@ impl Default for SessionSettings {
         Self {
             song_offset: crate::DEFAULT_SONG_OFFSET_MS,
             song_offset_v2: None,
+            song_offset_v3: None,
             locator_left: 0.0,
             locator_right: None,
             cycle: false,
@@ -418,7 +423,7 @@ impl Project {
     pub fn load(root: &Path, legacy_root: Option<&Path>, map: &Path) -> Result<Self, String> {
         let path = root.join(format!("{}.json", path_digest(map)));
         let expected = read_bounded(&path, MAX_PROJECT_BYTES)?;
-        let offset_saved_before = offset_marker(&path).exists();
+        let offset_saved_before = OFFSET_MARKERS.map(|marker| path.with_extension(marker).exists());
         let (settings, has_saved_file) = if let Some(bytes) = &expected {
             let data: FileData = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
             if data.version != file_version(&data.settings) {
@@ -456,7 +461,7 @@ impl Project {
             match legacy_settings(root, map)? {
                 Some(mut legacy) => {
                     // The marker vouches only for a project file this build saved, not for the sidecar.
-                    migrate_song_offset(&mut legacy, false);
+                    migrate_song_offset(&mut legacy, [false; 2]);
                     (legacy, true)
                 }
                 None => (SessionSettings::default(), false),
@@ -486,6 +491,7 @@ impl Project {
     /// marker until the map is recorded, and keep any concurrent session edit.
     pub(super) fn save_and_finish(&mut self, mut settings: SessionSettings, finish: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
         settings.song_offset_v2 = Some(true);
+        settings.song_offset_v3 = Some(true);
         if self.settings == settings {
             return finish();
         }
@@ -519,30 +525,31 @@ impl Project {
         self.expected = Some(bytes);
         self.has_saved_file = true;
         self.settings = settings;
-        // Older builds drop `song_offset_v2` when they save; this file next to the project keeps
-        // the record that its offset is a later choice. A failed write only
-        // means an intentional -22 ms could be migrated again after an older build saves.
-        let marker = offset_marker(&self.path);
-        if !marker.exists() {
-            let _ = safe_write::create(&marker, b"");
+        // Older builds drop the `song_offset_v…` fields when they save; these files next to the
+        // project keep the record that its offset is a later choice. A failed write only means an
+        // intentional -22 or 0 ms could be migrated again after an older build saves.
+        for marker in OFFSET_MARKERS.map(|marker| self.path.with_extension(marker)) {
+            if !marker.exists() {
+                let _ = safe_write::create(&marker, b"");
+            }
         }
         Ok(())
     }
 }
 
-/// `<digest>.offset-v2` beside the project file: present once this build saved the project.
-fn offset_marker(project: &Path) -> PathBuf {
-    project.with_extension("offset-v2")
-}
+/// `<digest>.offset-v2` and `.offset-v3` beside the project file: present once a build after the
+/// -22 ms and the 0 ms default saved the project.
+const OFFSET_MARKERS: [&str; 2] = ["offset-v2", "offset-v3"];
 
-/// The retired -22 ms default becomes the current default once. A project this build saved before keeps any
-/// offset, also when an older build has since dropped `song_offset_v2` from it.
-fn migrate_song_offset(settings: &mut SessionSettings, saved_before: bool) {
-    if settings.song_offset_v2 != Some(true) {
-        if !saved_before && (settings.song_offset - (-22.0)).abs() < 1e-6 {
+/// The retired -22 ms and 0 ms defaults become the current default once. A project saved after a
+/// default was retired keeps that offset, also when an older build has since dropped the field.
+fn migrate_song_offset(settings: &mut SessionSettings, saved_after: [bool; 2]) {
+    let fields = [&mut settings.song_offset_v2, &mut settings.song_offset_v3];
+    for ((field, saved), retired) in fields.into_iter().zip(saved_after).zip([-22.0, 0.0]) {
+        if *field != Some(true) && !saved && (settings.song_offset - retired).abs() < 1e-6 {
             settings.song_offset = crate::DEFAULT_SONG_OFFSET_MS;
         }
-        settings.song_offset_v2 = Some(true);
+        *field = Some(true);
     }
 }
 
@@ -704,7 +711,7 @@ mod tests {
         let settings = SessionSettings { song_offset: 9.5, ..project.settings.clone() };
         project.save(settings.clone()).unwrap();
         assert_eq!(fs::read(legacy).unwrap(), contents);
-        let expected = SessionSettings { song_offset_v2: Some(true), ..settings };
+        let expected = SessionSettings { song_offset_v2: Some(true), song_offset_v3: Some(true), ..settings };
         assert_eq!(Project::load(&project_root, Some(&legacy_root), map).unwrap().settings, expected);
     }
 
@@ -837,6 +844,28 @@ mod removed_feature_tests {
         std::fs::write(&path_custom, br#"{"version":1,"settings":{"song_offset":-3.5,"unanchored":null}}"#).unwrap();
         let custom = super::Project::load(scratch.dir(), None, &map_custom).unwrap();
         assert_eq!(custom.settings.song_offset, -3.5);
+    }
+
+    #[test]
+    fn the_retired_0_ms_offset_moves_once_and_a_0_ms_chosen_later_stays() {
+        let scratch = dawsu_test_support::Scratch::new("offset-migration-zero");
+        let map = scratch.path("Hard.osu");
+        let path = scratch.path(&format!("{}.json", super::path_digest(&map)));
+        let load = || super::Project::load(scratch.dir(), None, &map).unwrap();
+        // Saved by 2.4.0: the field and its marker are there.
+        std::fs::write(path.with_extension("offset-v2"), b"").unwrap();
+        for (saved, opened) in [("0.0", crate::DEFAULT_SONG_OFFSET_MS), ("-25.0", -25.0), ("-22.0", -22.0)] {
+            std::fs::write(&path, format!(r#"{{"version":1,"settings":{{"song_offset":{saved},"song_offset_v2":true,"unanchored":null}}}}"#)).unwrap();
+            assert_eq!(load().settings.song_offset, opened, "{saved}");
+        }
+        let mut project = load();
+        project.save(SessionSettings { song_offset: 0.0, ..project.settings.clone() }).unwrap();
+        assert_eq!(load().settings.song_offset, 0.0, "a later choice");
+
+        let mut json: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        json["settings"].as_object_mut().unwrap().remove("song_offset_v3");
+        std::fs::write(&path, serde_json::to_vec_pretty(&json).unwrap()).unwrap();
+        assert_eq!(load().settings.song_offset, 0.0, "also after a save by an older build");
     }
 
     #[test]

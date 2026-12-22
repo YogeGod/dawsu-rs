@@ -354,6 +354,7 @@ impl Application {
             unanchored: saved_hits.or_else(|| self.doc_session.project.as_ref().and_then(|p| p.settings.unanchored.clone())),
             song_offset: self.editor_view.song_offset,
             song_offset_v2: Some(true),
+            song_offset_v3: Some(true),
             locator_left: self.editor_view.locator_left,
             locator_right: Some(self.editor_view.locator_right),
             cycle: self.editor_view.cycle,
