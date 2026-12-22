@@ -154,8 +154,11 @@ impl MixerFxManager {
         changed
     }
 
-    /// Empties `strip`, without an undo step: its name belongs to another sound now.
+    /// Empties `strip`, also in the undo and redo steps: its name belongs to another sound now.
     pub fn forget_strip(&mut self, strip: &str) -> MixerFxMutation {
+        for step in self.undo_stack.iter_mut().chain(&mut self.redo_stack) {
+            step.strips.remove(strip);
+        }
         let Some(slots) = self.session.strips.remove(strip) else { return MixerFxMutation::default() };
         self.rebuild_lane_strip_ids();
         self.revision = self.revision.wrapping_add(1);

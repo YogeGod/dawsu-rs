@@ -513,7 +513,7 @@ Version: Diff
     }
 
     #[test]
-    fn what_is_set_in_an_open_window_is_kept_by_a_save_and_by_quitting() {
+    fn what_is_set_in_an_open_window_is_kept_by_a_save_and_by_leaving_the_map() {
         let (root, osu) = make_temp_mapset("window-save");
         let mock = Arc::new(Mutex::new(MockHostState::new(0)));
         let mut app = open_test_app(&root, &osu, Arc::clone(&mock));
@@ -531,7 +531,16 @@ Version: Diff
             app.poll();
         }
         assert_eq!((stored(&app), app.error()), ("turned".into(), None));
+        turn("for practice");
+        app.request_open_practice_mapset();
+        while app.is_busy() {
+            app.poll();
+        }
+        assert_eq!(stored(&app), "for practice");
         // Quitting saves the session before it closes the map.
+        app = open_test_app(&root, &osu, Arc::clone(&mock));
+        let slot = app.mixer_fx_snapshot().strips["song"][0].slot_id.clone();
+        app.mixer_fx_open_editor("song", &slot).unwrap();
         turn("again");
         app.save_session().unwrap();
         app.close_document();

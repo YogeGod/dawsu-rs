@@ -371,7 +371,7 @@ impl Application {
         let family = document.composer.lanes.get(self.editor_view.active_lane).ok_or("Choose a sample family.")?;
         let (name, bytes, clip) = layers::create(document, &self.shell.preferences.default_samples, family)?;
         let lane = dawsu_hitsounding::rules::read_sample_file_name(&name).expect("numbered layer names are constructed from sample identities");
-        self.doc_session.document.as_mut().expect("open document").pending.add(&name, &bytes)?;
+        self.add_new_sound(&name, &bytes)?;
         self.register_samples(vec![(name.clone(), clip)], false);
         if let Some(document) = &self.doc_session.document
             && let Some(row) = document.composer.lanes.iter().position(|identity| *identity == lane)

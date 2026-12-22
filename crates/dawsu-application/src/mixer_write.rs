@@ -131,6 +131,7 @@ impl Application {
 
     /// Starts rendering every sound that the Mixer changes; [`Self::mixer_write`] lists them.
     pub fn start_mixer_write(&mut self) -> Result<(), String> {
+        self.ensure_no_effect_loads()?;
         let sounds = self.sounds_the_mixer_changes()?;
         let load = self.effect_loader();
         self.start_mixer_write_with(sounds, load)
@@ -455,14 +456,23 @@ mod tests {
         let gone = SampleIdentity::File("normal-hitnormal3.wav".into());
         app.set_lane_gain(gone.clone(), 0.5);
         app.mixer_fx_add_insert(&lane_strip(&gone), "Old.vst3".into(), None, None).unwrap();
+        app.mixer_fx_add_insert("song", "Eq.vst3".into(), None, None).unwrap();
         app.set_lane_gain(SampleIdentity::File("normal-hitnormal2.wav".into()), 0.25);
         app.start_mixer_write().unwrap();
         wait(&mut app, rendered);
         let kick = app.mixer_write().unwrap().iter().position(|sound| crate::lane_name(&sound.lane) == "normal-hitnormal2").unwrap();
         assert_eq!(app.write_mixer_sounds(&[kick]), Ok(1));
         assert!(app.document().unwrap().composer.hitsounds().lanes().iter().any(|lane| lane.plays_as() == gone), "the new version has the free name");
-        assert_eq!((app.lane_gain(&gone), app.mixer_fx_snapshot().strips.len()), (1.0, 0));
+        assert_eq!((app.lane_gain(&gone), app.mixer_fx_snapshot().strips.into_keys().collect::<Vec<_>>()), (1.0, vec!["song".to_owned()]));
         assert!((heard(&app, "normal-hitnormal2") - 0.125).abs() < 0.001);
+        assert!(app.mixer_fx_undo().unwrap().strips.is_empty(), "Undo in the Mixer does not bring them back either");
+
+        // The same for a cloned sound.
+        let cloned = SampleIdentity::File("normal-hitnormal4.wav".into());
+        app.set_lane_gain(cloned.clone(), 0.5);
+        let clone =
+            app.clone_sample_variant(app.document().unwrap().composer.lanes.iter().position(|lane| crate::lane_name(lane) == "normal-hitnormal2").unwrap());
+        assert_eq!((app.lane_plays(&clone.unwrap()), app.lane_gain(&cloned)), (cloned, 1.0));
     }
 
     /// The effect that is on leaves the Mixer although the file gets the same bytes, and one that

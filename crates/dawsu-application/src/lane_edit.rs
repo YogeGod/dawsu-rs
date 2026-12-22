@@ -8,6 +8,14 @@ use std::{
 };
 
 impl Application {
+    /// Keeps `bytes` pending as the new file `name`, without the fader and effects of a deleted
+    /// file of that name.
+    pub(super) fn add_new_sound(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        self.doc_session.document.as_mut().ok_or("Open a difficulty first.")?.pending.add(name, bytes)?;
+        self.forget_fader_and_effects(&SampleIdentity::File(name.to_owned()));
+        Ok(())
+    }
+
     /// Claims a mapset name for `staged` beside `primary_lane`, keeps its bytes pending and
     /// registers its clip. Returns the new lane.
     pub(super) fn stage_backing(&mut self, primary_lane: &SampleIdentity, staged: StagedSample) -> Result<SampleIdentity, String> {
@@ -26,8 +34,7 @@ impl Application {
         // Keep the staged audio available for redo, but never expose its private backing
         // as a separate row. Once bound it inherits the logical slot's visibility.
         let new_lane = !d.composer.lanes.contains(&lane);
-        d.pending.add(&name, &staged.bytes)?;
-        self.forget_fader_and_effects(&SampleIdentity::File(name.clone()));
+        self.add_new_sound(&name, &staged.bytes)?;
         self.register_samples(vec![(name, staged.clip)], false);
         if new_lane {
             self.doc_session.document.as_mut().expect("open document").composer.history.update_external(|hits| hits.set_lane_hidden(&lane, true));
@@ -208,7 +215,7 @@ impl Application {
         let (name, used_hash_fallback) = super::layers::create_custom_file_name(doc, &original_stem, &extension, &bytes)?;
         let identity = SampleIdentity::File(name.clone());
 
-        self.doc_session.document.as_mut().expect("open map was just validated").pending.add(&name, &bytes)?;
+        self.add_new_sound(&name, &bytes)?;
         self.register_samples(vec![(name.clone(), clip)], false);
 
         let doc = self.doc_session.document.as_mut().expect("open map was just validated");
@@ -554,7 +561,7 @@ impl Application {
             .unwrap_or_else(|| "wav".to_string());
         let variant_name = super::layers::create_backing(doc, &source_identity, &ext, &bytes, false, false)?;
         let variant_identity = read_sample_file_name(&variant_name).unwrap_or_else(|| SampleIdentity::File(variant_name.clone()));
-        self.doc_session.document.as_mut().expect("open map was just validated").pending.add(&variant_name, &bytes)?;
+        self.add_new_sound(&variant_name, &bytes)?;
         self.register_samples(vec![(variant_name.clone(), clip)], false);
         let doc = self.doc_session.document.as_mut().expect("open map was just validated");
         doc.composer.history.update_external(|hits| hits.set_lane_hidden(&variant_identity, true));

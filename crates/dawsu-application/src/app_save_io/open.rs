@@ -52,6 +52,7 @@ impl Application {
             self.bump_view_revision();
             return;
         }
+        self.remember_vst3_instruments();
         self.start_open(OpenSource::Practice, true);
     }
     pub fn confirm_revert(&mut self) {

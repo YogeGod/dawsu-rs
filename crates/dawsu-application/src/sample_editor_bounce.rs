@@ -208,6 +208,7 @@ impl Application {
                 if self.is_busy() || self.is_stroke_open() {
                     return Err("Finish the current operation before bouncing a sample.".into());
                 }
+                self.ensure_no_effect_loads()?;
                 let expected_lane = req.expected_lane.ok_or("Missing target lane for bounce.")?;
                 let map_path = req.map_path.ok_or("Missing map path for bounce.")?;
                 let lane_row = {
@@ -264,7 +265,7 @@ impl Application {
                     crate::layers::create_custom_file_name(doc, &req.stem, "wav", &bytes)?
                 };
                 let identity = SampleIdentity::File(name.clone());
-                self.doc_session.document.as_mut().ok_or("Open a difficulty first.")?.pending.add(&name, &bytes)?;
+                self.add_new_sound(&name, &bytes)?;
                 self.register_samples(vec![(name.clone(), clip)], false);
                 if let Some(doc) = self.doc_session.document.as_mut() {
                     doc.composer.history.update_external(|hits| hits.set_lane_hidden(&identity, true));

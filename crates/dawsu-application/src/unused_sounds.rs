@@ -165,16 +165,16 @@ pub fn find_unused_sounds(request: UnusedSoundsRequest) -> Result<UnusedSounds, 
     Ok(found)
 }
 
-/// The files the open difficulty plays as it is on disk. Working them out reads the whole
-/// difficulty, and Media asks after each edit, so they are kept until the file or the list of
-/// files in its folder changes.
+/// The files the open difficulty's text plays: as it is on disk, with the slider ticks picked since.
+/// Working them out reads the whole difficulty, and Media asks after each edit, so they are kept
+/// until that text or the list of files in its folder changes.
 #[derive(Default)]
 pub(crate) struct PlayedOnDisk(Mutex<Option<(u64, BTreeSet<String>)>>);
 
 impl PlayedOnDisk {
     fn names(&self, document: &crate::Document) -> BTreeSet<String> {
         let mut hasher = DefaultHasher::new();
-        (document.file.original_bytes(), &document.files).hash(&mut hasher);
+        (document.file.to_bytes(), &document.files).hash(&mut hasher);
         let of = hasher.finish();
         let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((_, names)) = kept.as_ref().filter(|(kept_of, _)| *kept_of == of) {
@@ -188,7 +188,7 @@ impl PlayedOnDisk {
 
 impl Application {
     /// The mapset files the open difficulty plays, lowercased: those of the hits and sliders shown
-    /// now, and those of its file on disk, which also plays blank hitnormals and mixes.
+    /// now, and those of its text, which also plays blank hitnormals, mixes and picked slider ticks.
     pub fn played_files(&self) -> BTreeSet<String> {
         let Some(document) = self.doc_session.document.as_ref() else { return BTreeSet::new() };
         let on_disk = self.doc_session.played_on_disk.names(document);
@@ -362,6 +362,24 @@ mod tests {
             app.open_now(crate::OpenSource::Map(map.clone()));
             settle(&mut app);
         }
+    }
+
+    /// A picked slider tick is in no hit and no lane, and before Save not in the file on disk.
+    #[test]
+    fn an_unsaved_slider_tick_keeps_its_file() {
+        let scratch = Scratch::new("unused-tick");
+        let dir = scratch.path("mapset");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("hard.osu"), format!("{HEAD}Hard{TAIL}100,100,1000,2,0,L|380:100,1,280\n")).unwrap();
+        fs::write(dir.join("soft-slidertick2.wav"), crate::sample_checks::encode_pcm16_wav(&[0.3; 2_400], 44_100, 1).unwrap()).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.open_now(crate::OpenSource::Map(dir.join("hard.osu")));
+        settle(&mut app);
+        let file = "soft-slidertick2.wav".to_owned();
+        assert!(!app.played_files().contains(&file) && names(&find(&app)).contains(&file));
+        let tick = app.document().unwrap().composer.hitsounds().bodies()[0].ticks()[0].ms();
+        app.set_slider_tick_override(0, tick, Some((SampleSet::Soft, 2))).unwrap();
+        assert!(app.played_files().contains(&file) && !names(&find(&app)).contains(&file));
     }
 
     #[test]
