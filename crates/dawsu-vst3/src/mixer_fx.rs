@@ -454,51 +454,55 @@ impl MixerFxManager {
         self.revision = self.revision.wrapping_add(1);
     }
 
+    /// The effects of `strip` in order, as the Mixer shows them.
+    pub fn strip_views(&self, vst3: &Vst3Manager, strip: &str) -> Vec<FxSlotView> {
+        self.session.strips.get(strip).into_iter().flatten().map(|slot| self.slot_view(vst3, slot)).collect()
+    }
+
+    pub(crate) fn slot_view(&self, vst3: &Vst3Manager, slot: &FxSlotConfig) -> FxSlotView {
+        let live = self.live.get(&slot.slot_id);
+        let (editor_open, alive, available, latency_samples, late_blocks, reason) = match live {
+            Some(live) => {
+                let latency = live.runtime.latency();
+                let late = live.runtime.late_blocks();
+                match &live.backend {
+                    LiveBackend::Vst3 { instance_id } => {
+                        let ed = vst3.instance_editor_open(instance_id);
+                        (ed.unwrap_or(false), ed.is_some(), true, latency, late, None)
+                    }
+                    #[cfg(any(test, feature = "mock-host"))]
+                    LiveBackend::Mock { editor_open, .. } => (*editor_open, true, true, latency, late, None),
+                    LiveBackend::Unavailable { reason } => (false, false, false, latency, late, Some(reason.clone())),
+                }
+            }
+            None => (false, false, false, 0, 0, Some("Not initialized".into())),
+        };
+        FxSlotView {
+            slot_id: slot.slot_id.clone(),
+            plugin_path: slot.plugin_path.clone(),
+            plugin_uid: slot.plugin_uid.clone(),
+            name: slot.name.clone(),
+            bypassed: slot.bypassed,
+            wet_dry: slot.wet_dry,
+            active_bank: slot.active_bank,
+            has_state_a: slot.state_a_b64.as_ref().is_some_and(|s| !s.is_empty()),
+            has_state_b: slot.state_b_b64.as_ref().is_some_and(|s| !s.is_empty()),
+            pinned: slot.pinned,
+            editor_open,
+            alive,
+            available,
+            latency_samples,
+            late_blocks,
+            unavailable_reason: reason,
+        }
+    }
+
     pub fn snapshot(&self, vst3: &Vst3Manager, sample_rate: u32) -> MixerFxSnapshot {
         let available_effects = available_effects_from(vst3);
 
         let mut strips = BTreeMap::new();
         for (strip_key, slots) in &self.session.strips {
-            let views: Vec<FxSlotView> = slots
-                .iter()
-                .map(|slot| {
-                    let live = self.live.get(&slot.slot_id);
-                    let (editor_open, alive, available, latency_samples, late_blocks, reason) = match live {
-                        Some(live) => {
-                            let latency = live.runtime.latency();
-                            let late = live.runtime.late_blocks();
-                            match &live.backend {
-                                LiveBackend::Vst3 { instance_id } => {
-                                    let ed = vst3.instance_editor_open(instance_id);
-                                    (ed.unwrap_or(false), ed.is_some(), true, latency, late, None)
-                                }
-                                #[cfg(any(test, feature = "mock-host"))]
-                                LiveBackend::Mock { editor_open, .. } => (*editor_open, true, true, latency, late, None),
-                                LiveBackend::Unavailable { reason } => (false, false, false, latency, late, Some(reason.clone())),
-                            }
-                        }
-                        None => (false, false, false, 0, 0, Some("Not initialized".into())),
-                    };
-                    FxSlotView {
-                        slot_id: slot.slot_id.clone(),
-                        plugin_path: slot.plugin_path.clone(),
-                        plugin_uid: slot.plugin_uid.clone(),
-                        name: slot.name.clone(),
-                        bypassed: slot.bypassed,
-                        wet_dry: slot.wet_dry,
-                        active_bank: slot.active_bank,
-                        has_state_a: slot.state_a_b64.as_ref().is_some_and(|s| !s.is_empty()),
-                        has_state_b: slot.state_b_b64.as_ref().is_some_and(|s| !s.is_empty()),
-                        pinned: slot.pinned,
-                        editor_open,
-                        alive,
-                        available,
-                        latency_samples,
-                        late_blocks,
-                        unavailable_reason: reason,
-                    }
-                })
-                .collect();
+            let views: Vec<FxSlotView> = slots.iter().map(|slot| self.slot_view(vst3, slot)).collect();
             if !views.is_empty() {
                 strips.insert(strip_key.clone(), views);
             }

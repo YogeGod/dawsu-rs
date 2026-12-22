@@ -67,6 +67,40 @@ impl MixerFxManager {
         name: Option<String>,
     ) -> Result<MixerFxMutation, String> {
         let (strip_key, config) = self.prepare_add_insert(strip, plugin_path, plugin_uid, name)?;
+        self.load_and_push(vst3, sample_rate_hz, strip_key, config)
+    }
+
+    /// Adds a copy of the insert `slot_id` of strip `from`, with its current settings, at the end
+    /// of strip `to`.
+    pub fn copy_insert(&mut self, vst3: &mut Vst3Manager, sample_rate_hz: u32, from: &str, slot_id: &str, to: &str) -> Result<MixerFxMutation, String> {
+        let from = normalize_strip_key(from).ok_or_else(|| format!("Unknown mixer strip '{from}'."))?;
+        let source = find_slot_mut(&mut self.session, &from, slot_id)?.clone();
+        let source = self.with_current_settings(vst3, source);
+        let (strip_key, new) = self.prepare_add_insert(to, source.plugin_path.clone(), source.plugin_uid.clone(), Some(source.name.clone()))?;
+        self.load_and_push(vst3, sample_rate_hz, strip_key, FxSlotConfig { slot_id: new.slot_id, pinned: false, ..source })
+    }
+
+    /// `slot` with what its plug-in is set to right now in its active bank.
+    fn with_current_settings(&mut self, vst3: &mut Vst3Manager, mut slot: FxSlotConfig) -> FxSlotConfig {
+        if let Some(state) = self.capture_live_state(&slot.slot_id, vst3) {
+            match slot.active_bank {
+                AbBank::A => slot.state_a_b64 = Some(state),
+                AbBank::B => slot.state_b_b64 = Some(state),
+            }
+        }
+        slot
+    }
+
+    /// The effects of `strip` that are not bypassed, in order, with their current settings. Only an
+    /// open plug-in window can have newer ones than the session: closing it keeps them there.
+    pub fn effects_that_are_on(&mut self, vst3: &mut Vst3Manager, strip: &str) -> Vec<FxSlotConfig> {
+        let slots = self.session.strips.get(strip).cloned().unwrap_or_default();
+        let on = slots.into_iter().filter(|slot| !slot.bypassed);
+        on.map(|slot| if self.slot_view(vst3, &slot).editor_open { self.with_current_settings(vst3, slot) } else { slot }).collect()
+    }
+
+    /// Loads `config`'s plug-in, then adds it to the strip as one undo step.
+    fn load_and_push(&mut self, vst3: &mut Vst3Manager, sample_rate_hz: u32, strip_key: String, config: FxSlotConfig) -> Result<MixerFxMutation, String> {
         self.spawn_slot_live(&config, vst3, sample_rate_hz);
         let unavailable_err = self.live.get(&config.slot_id).and_then(|live| match &live.backend {
             LiveBackend::Unavailable { reason } => Some(reason.clone()),
@@ -76,9 +110,10 @@ impl MixerFxManager {
             self.live.remove(&config.slot_id);
             return Err(reason);
         }
-        let initial_state = self.capture_live_state(&config.slot_id, vst3);
         let mut stored = config;
-        stored.state_a_b64 = initial_state;
+        if stored.state_a_b64.is_none() {
+            stored.state_a_b64 = self.capture_live_state(&stored.slot_id, vst3);
+        }
 
         let before = self.session.clone();
         self.push_undo(before);

@@ -119,6 +119,11 @@ pub(crate) struct AsyncJobsState {
 }
 
 impl AsyncJobsState {
+    /// Whether an effect that the user added to a strip is loading.
+    pub(crate) fn is_adding_mixer_fx(&self) -> bool {
+        self.mixer_fx_add.is_some()
+    }
+
     pub(crate) fn is_active(&self) -> bool {
         self.vst3_scan.is_some()
             || self.drum_vst_bounce.is_some()
@@ -234,7 +239,7 @@ impl Application {
         Some(Err("Drum VST3 load was cancelled.".into()))
     }
 
-    #[cfg(test)]
+    /// Loads an effect in the background; [`Self::take_mixer_fx_job_result`] tells how it went.
     pub fn spawn_mixer_fx_add_insert(&mut self, strip: &str, plugin_path: String, plugin_uid: Option<String>, name: Option<String>) -> Result<(), String> {
         if self.jobs.async_jobs.mixer_fx_add.is_some() || self.jobs.async_jobs.mixer_fx_restore.is_some() {
             return Err("Wait for the current mixer FX operation to finish.".into());
@@ -334,14 +339,13 @@ impl Application {
         });
     }
 
-    #[cfg(test)]
     pub fn take_mixer_fx_job_result(&mut self) -> Option<Result<MixerFxSnapshot, String>> {
         self.jobs.async_jobs.mixer_fx_result.take()
     }
 
     pub fn spawn_save_sound_set_from_selection(&mut self, map: PathBuf, name: String) -> Result<(), SaveSetError> {
         if self.jobs.async_jobs.sound_set_save.is_some() {
-            return Err(SaveSetError::Refused("Wait for the current sound set save to finish.".into()));
+            return Err(SaveSetError::Refused("Wait for the current saved hit save to finish.".into()));
         }
         let prepared = self.prepare_save_sound_set_from_selection(&map, &name)?;
         let (send, recv) = mpsc::channel();
@@ -529,7 +533,7 @@ impl Application {
                     Ok(())
                 }
                 Ok(Err(err)) => Err(err),
-                Err(()) => Err(SaveSetError::Refused("Sound set save stopped unexpectedly.".into())),
+                Err(()) => Err(SaveSetError::Refused("Saved hit save stopped unexpectedly.".into())),
             });
             self.bump_view_revision();
         }
@@ -893,7 +897,7 @@ Version: Normal
 
         let (_set_send, set_recv) = mpsc::channel();
         app.jobs.async_jobs.sound_set_save = Some(set_recv);
-        assert!(app.has_disk_write_in_flight(), "sound set save writes the set");
+        assert!(app.has_disk_write_in_flight(), "saved hit save writes the set");
         assert!(!app.is_busy());
         app.jobs.async_jobs.sound_set_save = None;
 
@@ -1032,7 +1036,7 @@ Version: Normal
         app.spawn_save_sound_set_from_selection(map_canonical.clone(), "KickSet".into()).unwrap();
         assert!(app.has_active_background_jobs());
         poll_until(&mut app, |a| !a.has_active_background_jobs());
-        app.take_save_sound_set_result().expect("sound set save result").expect("saved");
+        app.take_save_sound_set_result().expect("saved hit save result").expect("saved");
         assert!(app.sound_set_library().unwrap().sets.iter().any(|s| s.name == "KickSet"));
 
         // 4. Non-blocking close_document_nonblocking

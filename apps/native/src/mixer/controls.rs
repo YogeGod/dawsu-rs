@@ -49,6 +49,68 @@ fn button(ui: &mut egui::Ui, r: Rect, id: egui::Id, label: &str, tip: &str, on: 
     if on && fx { resp } else { resp.on_hover_text(tip) }
 }
 
+/// An insert dragged from a strip, to copy it to the strip it is dropped on.
+#[derive(Clone)]
+pub(super) struct FxDrag {
+    pub(super) slot_id: String,
+    from: egui::Id,
+}
+
+/// The height of one insert's button above the fader.
+const SLOT_H: f32 = 19.;
+/// The shortest fader the insert buttons may leave.
+const MIN_FADER: f32 = 90.;
+
+/// A button per insert above the fader: click opens its window, right-click turns it on or off,
+/// a drag copies it to the strip it is dropped on. Returns the height they take.
+fn insert_buttons(ui: &mut egui::Ui, r: Rect, id: egui::Id, strip: &str, slots: &[FxSlotView], asks: &mut Vec<StripAsk>) -> f32 {
+    let room = ((r.height() - MIN_FADER) / SLOT_H).floor().max(0.) as usize;
+    let shown = slots.len().min(room);
+    for (i, slot) in slots.iter().take(shown).enumerate() {
+        let rect = Rect::from_min_size(r.min + egui::vec2(0., i as f32 * SLOT_H), egui::vec2(r.width(), SLOT_H - 2.));
+        let resp = ui.interact(rect, id.with(&slot.slot_id), egui::Sense::click_and_drag());
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, !slot.bypassed, format!("{} on {strip}", slot.name)));
+        let fill = if resp.hovered() { rgb(0x373a43) } else { rgb(0x202126) };
+        ui.painter().rect(rect, crate::theme::RADIUS_SMALL, fill, Stroke::new(0.85, rgb(0x313239)), egui::StrokeKind::Inside);
+        let ink = match (slot.available, slot.bypassed) {
+            (false, _) => crate::theme::palette().warning,
+            (_, true) => SOFT.gamma_multiply(0.6),
+            _ => CYAN,
+        };
+        // More inserts than fit: the last button names how many are left in the FX menu.
+        let more = slots.len() - shown;
+        let label = if more > 0 && i + 1 == shown { format!("{} +{more}", slot.name) } else { slot.name.clone() };
+        caption(ui, rect.shrink2(egui::vec2(3., 0.)), &label, 10., ink);
+        if resp.drag_started() {
+            resp.dnd_set_drag_payload(FxDrag { slot_id: slot.slot_id.clone(), from: id });
+        }
+        if resp.dragged()
+            && let Some(pos) = ui.input(|input| input.pointer.hover_pos())
+        {
+            crate::browser::paint_drag_chip(ui.ctx(), id, pos, format!("Copy {}", slot.name));
+        }
+        if resp.clicked() {
+            asks.push(StripAsk::OpenInsert { slot_id: slot.slot_id.clone(), open: !slot.editor_open });
+        }
+        if resp.secondary_clicked() {
+            asks.push(StripAsk::BypassInsert { slot_id: slot.slot_id.clone(), bypassed: !slot.bypassed });
+        }
+        let state = if slot.bypassed { "Off" } else { "On" };
+        resp.on_hover_text(format!("{} ({state})\nClick to open. Right-click for on or off.\nDrag to another strip to copy it.", slot.name));
+    }
+    shown as f32 * SLOT_H
+}
+
+/// An insert dropped on `area` from another strip; a frame shows where it would go.
+fn dropped_insert(ui: &egui::Ui, area: &egui::Response, id: egui::Id) -> Option<StripAsk> {
+    let other = |drag: &std::sync::Arc<FxDrag>| drag.from != id;
+    if area.dnd_hover_payload::<FxDrag>().is_some_and(|drag| other(&drag)) {
+        ui.painter().rect_stroke(area.rect, crate::theme::RADIUS_SMALL, Stroke::new(1.5, CYAN), egui::StrokeKind::Inside);
+    }
+    let drag = area.dnd_release_payload::<FxDrag>().filter(other)?;
+    Some(StripAsk::CopyInsert((*drag).clone()))
+}
+
 fn fx_button(ui: &mut egui::Ui, r: Rect, id: egui::Id, count: usize, name: &str) -> egui::Response {
     let label = if count > 0 && r.width() >= 30. {
         format!("FX {count}")
@@ -121,6 +183,23 @@ pub(super) fn mini_mixer(ui: &mut egui::Ui, r: Rect, mixer: &mut Mixer, app: &Ap
     }
 }
 
+const WRITE_W: f32 = 124.;
+
+fn header_button(ui: &egui::Ui, p: &egui::Painter, r: Rect, label: &str, on: bool) -> egui::Response {
+    let resp = ui.interact(r, ui.scope_id().with(("mixer-header", label)), egui::Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, label));
+    let (fill, stroke, ink) = if on {
+        (rgb(0x203643), Stroke::new(1., CYAN), CYAN)
+    } else if resp.hovered() {
+        (rgb(0x2b2d34), Stroke::new(1., rgb(0x494b53)), INK)
+    } else {
+        (rgb(0x222329), Stroke::new(1., rgb(0x3a3c44)), SOFT)
+    };
+    p.rect(r, crate::theme::RADIUS_SMALL, fill, stroke, egui::StrokeKind::Inside);
+    p.text(r.center(), Align2::CENTER_CENTER, label, crate::theme::semibold(11.), ink);
+    resp
+}
+
 pub(super) fn header(ui: &mut egui::Ui, r: Rect, mixer: &mut Mixer, active: Option<&str>, selection: &str, shallow: bool) {
     let p = ui.painter_at(r);
     p.rect_filled(r, 0, rgb(0x1a1b20));
@@ -182,22 +261,20 @@ pub(super) fn header(ui: &mut egui::Ui, r: Rect, mixer: &mut Mixer, active: Opti
     p.text(egui::pos2(r.right() - 43., r.center().y), Align2::RIGHT_CENTER, "Gain  /  dB", crate::theme::semibold(12.), SOFT);
     if !mixer.keysounds && r.width() >= 370. {
         let ql = Rect::from_min_size(egui::pos2(r.right() - 174., r.top() + 7.), egui::vec2(54., 24.));
-        let resp = ui.interact(ql, ui.scope_id().with("mixer-q-link"), egui::Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, mixer.q_link, "Q-Link"));
-        let (fill, stroke, ink) = if mixer.q_link {
-            (rgb(0x203643), Stroke::new(1., CYAN), CYAN)
-        } else if resp.hovered() {
-            (rgb(0x2b2d34), Stroke::new(1., rgb(0x494b53)), INK)
-        } else {
-            (rgb(0x222329), Stroke::new(1., rgb(0x3a3c44)), SOFT)
-        };
-        p.rect(ql, crate::theme::RADIUS_SMALL, fill, stroke, egui::StrokeKind::Inside);
-        p.text(ql.center(), Align2::CENTER_CENTER, "Q-Link", crate::theme::semibold(11.), ink);
-        if resp.on_hover_text("Q-Link (or hold Shift+Alt): move all selected lanes' faders together").clicked() {
+        let hint = "Q-Link (or hold Shift+Alt): move all selected lanes' faders together";
+        if header_button(ui, &p, ql, "Q-Link", mixer.q_link).on_hover_text(hint).clicked() {
             mixer.q_link = !mixer.q_link;
         }
     }
-    let room = r.width() - 310.;
+    let mut room = r.width() - 310.;
+    if !mixer.keysounds && r.width() >= 620. {
+        room -= WRITE_W + 8.;
+        let rect = Rect::from_min_size(egui::pos2(r.right() - 182. - WRITE_W, r.top() + 7.), egui::vec2(WRITE_W, 24.));
+        let hint = "osu! plays your sounds without the Mixer. Make new versions with the faders and effects in them.";
+        if header_button(ui, &p, rect, "Write into sounds…", false).on_hover_text(hint).clicked() {
+            mixer.write_asked = true;
+        }
+    }
     if room < 60. {
         return;
     }
@@ -243,11 +320,12 @@ pub(super) fn strip(
     gain: f64,
     range: (f64, f64),
     peak: f64,
-    fx: Option<usize>,
+    inserts: Option<&[FxSlotView]>,
     edit_sample: Option<bool>,
 ) -> Vec<StripAsk> {
     let mut asks = Vec::new();
-    let (r, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let fx = inserts.map(<[_]>::len);
+    let (r, area) = ui.allocate_exact_size(size, egui::Sense::hover());
     if !ui.is_rect_visible(r) {
         return asks;
     }
@@ -360,6 +438,12 @@ pub(super) fn strip(
         Rect::from_min_max(egui::pos2(r.left() + 6., r.top() + 33.), egui::pos2(r.right() - 6., level.top()))
     } else {
         let top = r.top() + if compact { 45. } else { 55. };
+        let slot_id = ui.scope_id().with(("strip-insert", id));
+        let room = Rect::from_min_max(egui::pos2(r.left() + inset, top), egui::pos2(r.right() - inset, level.top() - 2.));
+        let top = top + insert_buttons(ui, room, slot_id, name, inserts.unwrap_or_default(), &mut asks);
+        if fx.is_some() {
+            asks.extend(dropped_insert(ui, &area, slot_id));
+        }
         Rect::from_min_max(egui::pos2(r.center().x - 31., top), egui::pos2(r.center().x + 23., level.top() - 2.))
     };
     let (next, commit) = fader_in_rect(ui, fader, (id, name), gain, range, [peak; 2], active);
@@ -373,6 +457,8 @@ pub(super) fn strip(
     asks
 }
 pub(super) fn master(ui: &mut egui::Ui, r: Rect, app: &mut Application, mixer: &mut Mixer, peaks: [f64; 2], peak: f64, phase: Option<f64>) {
+    let drop_id = ui.scope_id().with("master-drop");
+    let drop_area = ui.interact(r, drop_id, egui::Sense::hover());
     let p = ui.painter_at(r);
     p.rect_filled(r, 0, rgb(0x191a1f));
     p.vline(r.left(), r.y_range(), Stroke::new(1., rgb(0x313239)));
@@ -445,6 +531,9 @@ pub(super) fn master(ui: &mut egui::Ui, r: Rect, app: &mut Application, mixer: &
     let count = mixer.fx.as_ref().and_then(|f| f.strips.get("master")).map_or(0, Vec::len);
     let fx = fx_button(ui, area(x, y, fx_w, bh), ui.scope_id().with("master-fx"), count, "Master");
     fx_menu::show(&fx, app, mixer, "master", "Master");
+    if let Some(ask) = dropped_insert(ui, &drop_area, drop_id) {
+        fx_menu::insert_ask(app, mixer, "master", ask);
+    }
     let sx = x + fx_w + if wide { 6. } else { 3. };
     if button(ui, area(sx, y, w - sx - x, bh), ui.scope_id().with("master-spectrum"), "Spectrum", "The master output's spectrum and pitch", mixer.spectrum.open)
         .clicked()

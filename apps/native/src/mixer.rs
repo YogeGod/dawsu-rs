@@ -9,10 +9,11 @@ mod fader;
 mod fx_menu;
 mod strip_icon;
 mod volume;
+mod write_window;
 
 use crate::timeline::Lanes;
 use controls::{CYAN, header, master, rgb, strip};
-use dawsu_application::{Application, MixerFxSnapshot, view::SceneSnapshot};
+use dawsu_application::{Application, FxSlotView, MixerFxSnapshot, view::SceneSnapshot};
 use eframe::egui::{self, Align2, Color32, FontId, Rect, Stroke};
 use strip_icon::{StripIcon, draw_strip_icon};
 
@@ -198,6 +199,9 @@ pub struct Mixer {
     pub(crate) fx: Option<MixerFxSnapshot>,
     fx_for: Option<std::path::PathBuf>,
     fx_error: Option<String>,
+    write: write_window::WriteWindow,
+    /// "Write into sounds…" was clicked in the header.
+    write_asked: bool,
 }
 
 /// Estimates a lane strip's live meter peak from its hits near `playhead_ms` (exponential decay
@@ -245,6 +249,17 @@ enum StripAsk {
     /// The "e" button on lane strips to open the Sample Editor for that lane.
     EditSample,
     Select,
+    /// An insert button above the fader: open or close its window, or turn it on or off.
+    OpenInsert {
+        slot_id: String,
+        open: bool,
+    },
+    BypassInsert {
+        slot_id: String,
+        bypassed: bool,
+    },
+    /// An insert dragged here from another strip.
+    CopyInsert(controls::FxDrag),
 }
 
 /// The controller owns the outer bounds. Only the channel bank scrolls horizontally.
@@ -268,7 +283,14 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     if mixer.fx.is_none() {
         mixer.fx = Some(app.mixer_fx_snapshot());
     }
-    let fx_count = |mixer: &Mixer, key: &str| mixer.fx.as_ref().and_then(|f| f.strips.get(key)).map_or(0, Vec::len);
+    fn inserts<'a>(mixer: &'a Mixer, key: &str) -> &'a [FxSlotView] {
+        mixer.fx.as_ref().and_then(|f| f.strips.get(key)).map_or(&[], Vec::as_slice)
+    }
+
+    if std::mem::take(&mut mixer.write_asked) {
+        mixer.write.open(app);
+    }
+    mixer.write.show(ui.ctx(), app, lanes);
 
     let full = ui.available_rect_before_wrap();
     ui.shrink_clip_rect(full);
@@ -362,7 +384,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                             f64::from(prefs.song_gain),
                             (0.0, 1.0),
                             f64::from(song_peak),
-                            Some(fx_count(mixer, "song")),
+                            Some(inserts(mixer, "song")),
                             None,
                         ) {
                             match ask {
@@ -379,6 +401,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                                 StripAsk::Solo => app.set_song_solo(!app.song_solo()),
                                 StripAsk::Fx(button) => fx_menu::show(&button, app, mixer, "song", "Song"),
                                 StripAsk::EditSample | StripAsk::Select => {}
+                                ask => fx_menu::insert_ask(app, mixer, "song", ask),
                             }
                         }
                         for ask in strip(
@@ -394,7 +417,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                             f64::from(prefs.hitsound_gain),
                             (0.0, 2.0),
                             f64::from(hitsound_peak),
-                            Some(fx_count(mixer, "hitsounds")),
+                            Some(inserts(mixer, "hitsounds")),
                             None,
                         ) {
                             match ask {
@@ -411,6 +434,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                                 StripAsk::Solo => app.set_hitsounds_solo(!app.hitsounds_solo()),
                                 StripAsk::Fx(button) => fx_menu::show(&button, app, mixer, "hitsounds", "Hitsounds"),
                                 StripAsk::EditSample | StripAsk::Select => {}
+                                ask => fx_menu::insert_ask(app, mixer, "hitsounds", ask),
                             }
                         }
                         let any_solo = lanes.rows.iter().any(|r| r.solo);
@@ -446,7 +470,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                             let quiet = row.muted || (any_solo && !row.solo);
                             let peak = if playing && !quiet { estimate_lane_peak(&row.hits_ms, &row.gains, playhead_ms, gain, bus_gain) } else { 0.0 };
                             let selected = row.members.contains(&active_lane);
-                            let count = key.as_deref().map(|k| fx_count(mixer, k));
                             let icon = StripIcon::Lane(row.icon);
                             let editing_sample = app
                                 .sample_editor_target_lane()
@@ -465,7 +488,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                                 gain,
                                 (0.0, 2.0),
                                 peak,
-                                count,
+                                key.as_deref().map(|k| inserts(mixer, k)),
                                 Some(editing_sample),
                             ) {
                                 match ask {
@@ -511,6 +534,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                                         }
                                     }
                                     StripAsk::Select => app.set_active_lane(row.scene_row),
+                                    ask => {
+                                        if let Some(k) = &key {
+                                            fx_menu::insert_ask(app, mixer, k, ask);
+                                        }
+                                    }
                                 }
                             }
                             if selected && active_changed {
@@ -671,7 +699,7 @@ mod tests {
                 1.0,
                 (0.0, 2.0),
                 0.0,
-                Some(0),
+                Some(&[]),
                 None,
             );
         });
@@ -680,5 +708,70 @@ mod tests {
             let rect = harness.get_by_label(label).rect();
             assert!(rect.height() >= 24.0, "{label}: {rect:?} is under the 24 px target");
         }
+    }
+
+    /// An insert has its own button above the fader; dragging it to another strip copies it there.
+    #[test]
+    fn an_insert_button_opens_turns_off_and_copies_by_drag() {
+        use egui_kittest::kittest::Queryable;
+        let slot = |name: &str| FxSlotView {
+            slot_id: format!("id-{name}"),
+            plugin_path: String::new(),
+            plugin_uid: None,
+            name: name.into(),
+            bypassed: false,
+            wet_dry: 1.0,
+            active_bank: Default::default(),
+            has_state_a: false,
+            has_state_b: false,
+            pinned: false,
+            editor_open: false,
+            alive: true,
+            available: true,
+            latency_samples: 0,
+            late_blocks: 0,
+            unavailable_reason: None,
+        };
+        let kick: Vec<FxSlotView> = ["EQ", "Reverb", "Delay", "Chorus", "Limiter"].into_iter().map(slot).collect();
+        let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(240.0, 260.0)).with_step_dt(1.0 / 60.0).allow_missing_glyphs().build_ui_state(
+            move |ui, asked: &mut Vec<(&'static str, String)>| {
+                crate::theme::apply(ui.ctx());
+                ui.horizontal(|ui| {
+                    for (name, slots) in [("Kick", &kick[..]), ("Snare", &[])] {
+                        let state = (false, false, false, false, false);
+                        let size = egui::vec2(99., 240.);
+                        let asks = strip(ui, name, size, name, None, ("", ""), StripIcon::Hitsounds, None, state, 1.0, (0.0, 2.0), 0.0, Some(slots), None);
+                        for ask in asks {
+                            match ask {
+                                StripAsk::OpenInsert { slot_id, open: true } => asked.push((name, format!("open {slot_id}"))),
+                                StripAsk::BypassInsert { slot_id, bypassed: true } => asked.push((name, format!("off {slot_id}"))),
+                                StripAsk::CopyInsert(drag) => asked.push((name, format!("copy {}", drag.slot_id))),
+                                _ => {}
+                            }
+                        }
+                    }
+                });
+            },
+            Vec::new(),
+        );
+        harness.run_steps(8);
+        assert!(harness.query_by_label("Limiter on Kick").is_none(), "the fader keeps its room; the FX menu lists the rest");
+        let eq = harness.get_by_label("EQ on Kick").rect().center();
+        harness.get_by_label("EQ on Kick").click();
+        harness.run_steps(8);
+        harness.get_by_label("Reverb on Kick").click_secondary();
+        harness.run_steps(8);
+        let snare = harness.get_by_label("FX inserts for Snare").rect().center() + egui::vec2(0., 60.);
+        let press = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        for events in [vec![egui::Event::PointerMoved(eq), press(eq, true)], vec![egui::Event::PointerMoved(eq + egui::vec2(20., 0.))]] {
+            harness.input_mut().events.extend(events);
+            harness.step();
+        }
+        harness.input_mut().events.push(egui::Event::PointerMoved(snare));
+        harness.step();
+        harness.input_mut().events.push(press(snare, false));
+        harness.run_steps(8);
+        let want = [("Kick", "open id-EQ".to_string()), ("Kick", "off id-Reverb".into()), ("Snare", "copy id-EQ".into())];
+        assert_eq!(harness.state().as_slice(), want);
     }
 }

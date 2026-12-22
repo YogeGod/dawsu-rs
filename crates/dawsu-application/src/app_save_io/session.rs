@@ -408,7 +408,7 @@ impl Application {
             }),
             drum_map_json: document.drum_map_json.clone(),
             drum_view_enabled: document.drum_view_enabled,
-            mixer_fx: (!self.plugins.mixer_fx.session().is_empty()).then(|| self.plugins.mixer_fx.session().clone()),
+            mixer_fx: self.mixer_fx_to_save(document.composer.hitsounds()),
             drum_stem_path: self.playback.drum_stem_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
             hit_colors: crate::colors::collect_project_hit_colors(document.composer.hitsounds()),
             wave_gain: crate::wave_gain::saved(self.editor_view.wave_gain),

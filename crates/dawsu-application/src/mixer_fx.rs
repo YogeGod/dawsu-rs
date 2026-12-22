@@ -1,6 +1,9 @@
 //! Thin `Application` wiring for Mixer FX backed by Layer 4 `dawsu-vst3`.
 
 use crate::Application;
+use dawsu_foundation::SampleIdentity;
+use dawsu_hitsounding::Hitsounds;
+use std::collections::BTreeSet;
 
 #[cfg(test)]
 pub(crate) use dawsu_vst3::TestEffectHost;
@@ -10,7 +13,21 @@ pub use dawsu_vst3::{
     spawn_effect_session,
 };
 
+/// The Mixer strip of the lanes that play `sound`.
+pub(crate) fn lane_strip(sound: &SampleIdentity) -> String {
+    format!("lane:{}", crate::lane_layout_key(sound))
+}
+
 impl Application {
+    /// The effects to save with the map: not those of a sound that is no longer in it. Writing
+    /// effects into a sound replaces it, and its old strip stays only for Undo.
+    pub(crate) fn mixer_fx_to_save(&self, hits: &Hitsounds) -> Option<MixerFxSession> {
+        let lanes: BTreeSet<String> = hits.lanes().iter().map(|lane| lane_strip(&lane.plays_as())).collect();
+        let mut saved = self.plugins.mixer_fx.session().clone();
+        saved.strips.retain(|strip, _| !strip.starts_with("lane:") || lanes.contains(strip));
+        (!saved.is_empty()).then_some(saved)
+    }
+
     pub fn mixer_fx_snapshot(&self) -> MixerFxSnapshot {
         self.plugins.mixer_fx.snapshot(&self.plugins.vst3, self.live_sample_rate())
     }
@@ -120,7 +137,14 @@ impl Application {
         Ok(self.apply_mixer_fx_mutation(mutation))
     }
 
-    #[cfg(test)]
+    /// Copies an insert with its settings to another strip, as one FX undo step.
+    pub fn mixer_fx_copy_insert(&mut self, from: &str, slot_id: &str, to: &str) -> Result<MixerFxSnapshot, String> {
+        self.ensure_fx_doc_ready()?;
+        let sr = self.live_sample_rate();
+        let mutation = self.plugins.mixer_fx.copy_insert(&mut self.plugins.vst3, sr, from, slot_id, to)?;
+        Ok(self.apply_mixer_fx_mutation(mutation))
+    }
+
     pub(crate) fn prepare_mixer_fx_add_insert(
         &mut self,
         strip: &str,
@@ -210,11 +234,11 @@ impl Application {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::project::lane_key;
     use dawsu_audio::{AudioEffectProcessor, STRIP_DRY, STRIP_LANE_BASE};
-    use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
+    use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
@@ -225,7 +249,7 @@ mod tests {
         editor_open: bool,
     }
 
-    struct MockHostState {
+    pub(crate) struct MockHostState {
         next_id: u64,
         plugins: HashMap<String, MockPluginData>,
         fixed_latency: u32,
@@ -233,7 +257,7 @@ mod tests {
     }
 
     impl MockHostState {
-        fn new(latency: u32) -> Self {
+        pub(crate) fn new(latency: u32) -> Self {
             Self { next_id: 0, plugins: HashMap::new(), fixed_latency: latency, events: Vec::new() }
         }
     }
@@ -260,8 +284,8 @@ mod tests {
         }
     }
 
-    struct MockHostHandle {
-        inner: Arc<Mutex<MockHostState>>,
+    pub(crate) struct MockHostHandle {
+        pub(crate) inner: Arc<Mutex<MockHostState>>,
     }
 
     impl TestEffectHost for MockHostHandle {
@@ -382,6 +406,33 @@ Version: Diff
         }
         assert!(app.document().is_some(), "expected open document, error={:?}", app.error());
         app
+    }
+
+    #[test]
+    fn a_copied_insert_keeps_its_settings_and_one_undo_removes_it() {
+        let (root, osu) = make_temp_mapset("copy-insert");
+        let mock = Arc::new(Mutex::new(MockHostState::new(0)));
+        let mut app = open_test_app(&root, &osu, Arc::clone(&mock));
+        let song = app.mixer_fx_add_insert("song", "C:/Plugins/Eq.vst3".into(), Some("UID".into()), Some("EQ".into())).unwrap();
+        let id = song.strips["song"][0].slot_id.clone();
+        app.mixer_fx_set_wet_dry("song", &id, 0.25).unwrap();
+        app.mixer_fx_set_bypass("song", &id, true).unwrap();
+        // The knobs were turned in the plug-in's own window, after the insert was added.
+        for plugin in mock.lock().unwrap().plugins.values_mut() {
+            plugin.state = "turned".into();
+        }
+
+        let copied = app.mixer_fx_copy_insert("song", &id, "master").unwrap();
+        let (from, to) = (&copied.strips["song"][0], &copied.strips["master"][0]);
+        assert_ne!(from.slot_id, to.slot_id, "a copy is its own insert");
+        assert_eq!((&to.name, to.wet_dry, to.bypassed), (&from.name, 0.25, true));
+        let states: Vec<String> = mock.lock().unwrap().plugins.values().map(|p| p.state.clone()).collect();
+        assert_eq!(states, ["turned", "turned"], "the copy sounds like the original");
+
+        let undone = app.mixer_fx_undo().unwrap();
+        assert!(!undone.strips.contains_key("master") && undone.strips["song"].len() == 1);
+        assert!(app.mixer_fx_copy_insert("song", "fx-none", "master").is_err());
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
