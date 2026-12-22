@@ -3,7 +3,7 @@ use super::{Assets, StagedMix, name_is_reserved};
 use crate::STANDARD_SILENT_WAV;
 use crate::sample_checks::is_blank_wav;
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
-use dawsu_hitsounding::{Hitsounds, LaneSource, rules};
+use dawsu_hitsounding::{Hitsounds, rules};
 use std::collections::BTreeSet;
 
 pub(super) struct Blanks {
@@ -90,11 +90,6 @@ impl Blanks {
         }
         free
     }
-}
-
-pub(super) fn custom(assets: &Assets, lane: &SampleIdentity) -> bool {
-    matches!(lane, SampleIdentity::Standard {index,..} if index.get()>0)
-        && matches!(assets.source.lane(lane).map(|l|&l.source),Some(LaneSource::File(name)) if rules::read_sample_file_name(name).as_ref()==Some(lane))
 }
 
 fn reserved_names(root: &std::path::Path, listing: &[String]) -> Result<BTreeSet<String>, String> {

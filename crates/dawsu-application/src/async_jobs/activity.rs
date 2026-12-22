@@ -9,6 +9,7 @@ impl Application {
             || self.jobs.sweep.is_some()
             || self.save_export.sound_set_check_pending
             || self.save_export.export.has_active_work()
+            || self.exports_after_save()
             || self.plugins.stem_separation.is_running()
             || self.jobs.async_jobs.is_active()
             || self.recovery.autosave_job.is_some()
@@ -30,5 +31,6 @@ impl Application {
             || self.jobs.async_jobs.keysounds_bounce.is_some()
             || self.jobs.async_jobs.shared_base_apply_all.is_some()
             || self.save_export.export.cleaning_up()
+            || self.exports_after_save()
     }
 }

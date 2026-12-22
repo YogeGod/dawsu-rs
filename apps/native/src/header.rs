@@ -105,19 +105,28 @@ pub fn map_chip(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSn
     response.on_hover_text(format!("{title}\n{byline}").trim_end());
 }
 
-/// Save keeps a readable label even after Export collapses to its icon.
-fn file_action(ui: &mut egui::Ui, label: &str, icon: Option<&str>, width: f32, icon_only: bool, dirty: bool) -> egui::Response {
+fn action_ink(ui: &egui::Ui, dirty: bool) -> egui::Color32 {
     let p = crate::theme::palette();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 30.), Sense::click());
-    let ink = if !ui.is_enabled() {
+    if !ui.is_enabled() {
         p.disabled
     } else if dirty {
         p.accent
     } else {
         p.text
-    };
-    let stroke = egui::Stroke::new(1., if dirty { p.accent } else { p.selected });
+    }
+}
+
+fn file_action(ui: &mut egui::Ui, label: &str, icon: Option<&str>, width: f32, icon_only: bool) -> egui::Response {
+    let p = crate::theme::palette();
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 30.), Sense::click());
+    let stroke = egui::Stroke::new(1., p.selected);
     chrome::squircle(ui.painter(), rect, crate::theme::CONTROL, if response.hovered() { p.hover } else { p.control }, stroke);
+    action_label(ui, rect, label, icon, icon_only, action_ink(ui, false));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+    response
+}
+
+fn action_label(ui: &mut egui::Ui, rect: egui::Rect, label: &str, icon: Option<&str>, icon_only: bool, ink: egui::Color32) {
     let text = (!icon_only).then(|| ui.painter().layout_no_wrap(label.to_string(), crate::theme::semibold(13.), ink));
     let offset = text.as_ref().map_or(0., |g| g.size().x / 2. + 3.);
     if let Some(name) = icon {
@@ -127,8 +136,98 @@ fn file_action(ui: &mut egui::Ui, label: &str, icon: Option<&str>, width: f32, i
         let center = rect.center() + vec2(if icon.is_some() { 10.5 } else { 0. }, 0.);
         ui.painter().galley(center - g.size() * 0.5, g, ink);
     }
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
-    response
+}
+
+/// The width of the arrow beside Save.
+pub(crate) const SAVE_ARROW: f32 = 22.;
+/// The screen-reader name of that arrow.
+pub(crate) const SAVE_OPTIONS: &str = "Save options";
+
+/// Save and the arrow that opens its settings, drawn as one button. Save keeps a readable label
+/// even after Export collapses to its icon.
+fn save_action(ui: &mut egui::Ui, label: &str, icon: Option<&str>, width: f32, dirty: bool) -> (egui::Response, egui::Response) {
+    let p = crate::theme::palette();
+    let (rect, _) = ui.allocate_exact_size(vec2(width + SAVE_ARROW, 30.), Sense::hover());
+    let (save_rect, arrow_rect) = rect.split_left_right_at_x(rect.right() - SAVE_ARROW);
+    let save = ui.interact(save_rect, ui.scope_id().with("save"), Sense::click());
+    let arrow = ui.interact(arrow_rect, ui.scope_id().with("save-options"), Sense::click());
+    let line = egui::Stroke::new(1., if dirty { p.accent } else { p.selected });
+    chrome::squircle(ui.painter(), rect, crate::theme::CONTROL, p.control, line);
+    for (part, hovered) in [(save_rect, save.hovered()), (arrow_rect, arrow.hovered())] {
+        if hovered {
+            chrome::squircle(&ui.painter().with_clip_rect(part), rect, crate::theme::CONTROL, p.hover, line);
+        }
+    }
+    ui.painter().vline(arrow_rect.left(), rect.shrink(6.).y_range(), line);
+    let ink = action_ink(ui, dirty);
+    action_label(ui, save_rect, label, icon, false, ink);
+    chrome::chevron(ui.painter(), arrow_rect.center(), true, ink);
+    save.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+    arrow.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), SAVE_OPTIONS));
+    (save, arrow)
+}
+
+/// What the arrow beside Save opens. It stays open while the switches are flipped.
+fn save_menu(ui: &mut egui::Ui, app: &mut Application) {
+    ui.set_width(250.);
+    let hint = |ui: &mut egui::Ui, text: &str| {
+        ui.label(egui::RichText::new(text).size(11.5).color(crate::theme::palette().muted));
+    };
+    let mut silent = app.preferences().silent_hitnormals;
+    if chrome::switch_row(ui, &mut silent, "Silent hitnormals", true).changed() {
+        app.set_silent_hitnormals(silent);
+    }
+    hint(ui, "A hit without a hitnormal plays alone. Off: the skin's hitnormal plays under it. Also for Export and Copy hitsounds.");
+    ui.separator();
+    let targets = on_save_targets(ui.ctx(), app);
+    let mut export = app.export_on_save();
+    // It can always be switched off, also when it cannot work here.
+    let can_switch = !app.is_busy() && (export || targets.is_ok());
+    if chrome::switch_row(ui, &mut export, "Also export to my difficulties", can_switch).changed() {
+        app.set_export_on_save(export);
+    }
+    match &targets {
+        Ok(targets) => {
+            let base = app.export_on_save_makes_base().then_some(crate::export::BASE_NAME);
+            hint(ui, &format!("Save also writes {}, with your choices in Export. A backup is made first.", names(targets, base)));
+        }
+        Err(reason) => hint(ui, reason),
+    }
+    ui.separator();
+    let mut reload = app.preferences().reload_osu_after_save;
+    if chrome::switch_row(ui, &mut reload, "Remind me to reload osu! after Save", true).changed() {
+        app.set_reload_osu_after_save(reload);
+    }
+}
+
+type OnSaveTargets = Result<Vec<std::path::PathBuf>, &'static str>;
+
+/// `Application::export_on_save_targets`, asked again only after a change: it reads a file.
+fn on_save_targets(ctx: &egui::Context, app: &Application) -> OnSaveTargets {
+    let id = egui::Id::unique("export-on-save-targets");
+    let now = (app.document().map(|document| document.path.clone()), app.view_state_token());
+    if let Some((of, targets)) = ctx.data(|data| data.get_temp::<((Option<std::path::PathBuf>, dawsu_application::ViewStateToken), OnSaveTargets)>(id))
+        && of == now
+    {
+        return targets;
+    }
+    let targets = app.export_on_save_targets();
+    ctx.data_mut(|data| data.insert_temp(id, (now, targets.clone())));
+    targets
+}
+
+/// "[Hard], [Insane] and 3 more". `base` is the new hitsound difficulty, when there is one.
+fn names(difficulties: &[std::path::PathBuf], base: Option<&str>) -> String {
+    let difficulties = difficulties.iter().map(|path| crate::export::difficulty_name(path)).chain(base.map(str::to_owned));
+    let mut names: Vec<_> = difficulties.map(|name| format!("[{name}]")).collect();
+    if names.len() > 3 {
+        let more = names.split_off(2).len();
+        names.push(format!("{more} more"));
+    }
+    match names.pop() {
+        Some(last) if !names.is_empty() => format!("{} and {last}", names.join(", ")),
+        last => last.unwrap_or_default(),
+    }
 }
 
 /// What the right end of the header asks for.
@@ -157,24 +256,31 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: b
     let dirty = open && app.is_dirty();
     ui.add_enabled_ui(open, |ui| {
         let save_label = if dirty { "Save •" } else { "Save" };
-        let save = file_action(ui, save_label, (!icons).then_some("Save"), if icons { 54. } else { 97. }, false, dirty);
+        let (save, arrow) = save_action(ui, save_label, (!icons).then_some("Save"), if icons { 54. } else { 97. }, dirty);
+        crate::tour_targets::record_union(ui.ctx(), crate::tour_targets::TourTarget::HeaderActions, save.rect.union(arrow.rect));
+        let arrow = arrow.on_hover_text("What Save does").on_disabled_hover_text("Open a map difficulty first.");
+        egui::Popup::menu(&arrow).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| save_menu(ui, app));
         let save = save
             .on_hover_ui(|ui| {
                 let prefix = if dirty { "Save unsaved changes (Ctrl+S): " } else { "Save (Ctrl+S): " };
                 let diff_name = app.document().and_then(|d| d.path.file_name()).map(|n| n.to_string_lossy());
                 let target = diff_name.as_deref().unwrap_or("the open .osu file");
-                ui.label(format!("{prefix}writes into {target} only. Other difficulties stay unchanged."));
+                let others = if app.export_on_save() && on_save_targets(ui.ctx(), app).is_ok() {
+                    " and exports to your other difficulties."
+                } else {
+                    " only. Other difficulties stay unchanged."
+                };
+                ui.label(format!("{prefix}writes into {target}{others}"));
             })
             .on_disabled_hover_text("Open a map difficulty first.");
         if save.clicked() {
             app.command("save");
         }
-        crate::tour_targets::record_union(ui.ctx(), crate::tour_targets::TourTarget::HeaderActions, save.rect);
     });
     if !editor {
         return asked;
     }
-    let response = ui.add_enabled_ui(open, |ui| file_action(ui, "Export…", Some("Export"), if icons { 30. } else { 105. }, icons, false)).inner;
+    let response = ui.add_enabled_ui(open, |ui| file_action(ui, "Export…", Some("Export"), if icons { 30. } else { 105. }, icons)).inner;
     crate::tour_targets::record_union(ui.ctx(), crate::tour_targets::TourTarget::HeaderActions, response.rect);
     let response = response
         .on_hover_text("Copies hitsounds into other difficulties with a preview and automatic backups.")

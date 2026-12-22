@@ -1,11 +1,12 @@
 //! Copy planning, pending-file attachment, verification input building, and transactional `WritePlan::apply`.
 
+use super::left_out::{SkippedTarget, Sounds, stage_target};
 use super::plan::{difficulty_label, display_file_name};
 use super::{PlannedFile, Source, TargetCounts, VerifyExpectation, WritePlan};
 use crate::{AdditionOnlyNormal, OutputProblem, mixes};
 use dawsu_foundation::SampleIdentity;
 use dawsu_foundation::safe_write::{self, BackupPolicy};
-use dawsu_hitsounding::copy::{CopyOptions, CopyOutcome, TargetOutcome};
+use dawsu_hitsounding::copy::{CopyOptions, CopyOutcome, TargetOutcome, TargetPlan};
 use dawsu_osu_format::{OsuFile, SaveOutcome};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
@@ -297,6 +298,8 @@ pub(super) fn copy_after(
         details: Vec::new(),
         targets: Vec::new(),
         moments: Vec::new(),
+        left_out: Vec::new(),
+        skipped: Vec::new(),
         starter: None,
         hs_mode_targets: Vec::new(),
         sample_warnings: Vec::new(),
@@ -308,9 +311,11 @@ pub(super) fn copy_after(
         version: source.version,
     };
     let mut refused = None;
+    let mut sounds = Sounds::new(source, defaults);
     for PlannedCopy { path, original, warnings: target_warnings, outcome } in targets {
         match outcome {
             TargetOutcome::Planned(target) => {
+                let mut target = *target;
                 let expected = original.original_bytes().to_vec();
                 // The hits no mix can write, each once.
                 let mut blocked = HashSet::new();
@@ -318,14 +323,13 @@ pub(super) fn copy_after(
                     .problems
                     .iter()
                     .filter(|p| !mixes::can_render(p, dawsu_hitsounding::Placement::GreenLines) && blocked.insert((p.place, p.time.ms().to_bits())))
+                    .cloned()
                     .collect();
-                let staged = if target.problems.is_empty() {
-                    Ok((target.file, mixes::MixFiles::default()))
-                } else if blocking.is_empty() {
+                let stage = |target: &TargetPlan| {
                     mixes::stage_in_file_with_options(
                         &source.hits,
                         Some(&target.expected_hitsounds),
-                        target.file,
+                        target.file.clone(),
                         &target.problems,
                         &root,
                         defaults,
@@ -343,8 +347,13 @@ pub(super) fn copy_after(
                         silent,
                         cancel,
                     )
+                };
+                let staged = if blocking.is_empty() {
+                    let staged = stage_target(&mut target, &original, source, &copy_opts, &mut sounds, &stage, cancel);
+                    // Export shows a failed check on the difficulty's own row.
+                    staged.and_then(|(file, mixes)| if copy_opts.leave_out { Ok((file, mixes)) } else { mixes.check(&file).map(|()| (file, mixes)) })
                 } else {
-                    let (count, first) = (blocking.len(), blocking[0]);
+                    let (count, first) = (blocking.len(), &blocking[0]);
                     let (noun, time) = (if count == 1 { "hit" } else { "hits" }, first.time.ms());
                     Err(format!("{count} {noun} cannot be written. First problem at {time:.0} ms: {}", crate::problem_description(&first.kind, time)))
                 };
@@ -373,6 +382,8 @@ pub(super) fn copy_after(
                     fallback_applied: target.fallback_applied,
                 });
                 plan.moments.push((path.clone(), target.moments));
+                diagnostics.extend(target.left_out.iter().map(|problem| OutputProblem::new(problem, &path, &path)));
+                plan.left_out.push((path.clone(), target.left_out));
                 plan.details.push(format!("{}: {} matched, {} unmatched source moments", display_file_name(&path), target.matched, target.dropped.len()));
                 for collision in &target.collisions {
                     let displaced = collision.displaced_source_times.iter().map(|time| format!("{} ms", time.ms())).collect::<Vec<_>>().join(", ");
@@ -421,6 +432,7 @@ pub(super) fn copy_after(
                     Some(target_warnings),
                 ));
             }
+            other if copy_opts.leave_out => plan.skipped.push(SkippedTarget { path, reason: crate::refusals::copy_target(&other) }),
             other => return Err(format!("{}: {}", path.display(), crate::refusals::copy_target(&other))),
         }
     }

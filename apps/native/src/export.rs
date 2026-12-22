@@ -22,6 +22,7 @@ const COVERAGE_BIN_COUNT: usize = 36;
 
 mod card_badges;
 pub(crate) mod default_copies;
+mod left_out;
 mod options_card;
 use options_card::draw_options_card;
 mod review;
@@ -200,6 +201,7 @@ struct PreviewKey {
     source: Option<PathBuf>,
     targets: Vec<PathBuf>,
     choices: Choices,
+    silent_hitnormals: bool,
 }
 
 fn preview_is_mine(sent: Option<&(u64, PreviewKey)>, preview: Option<&ExportPreview>, current: &PreviewKey) -> bool {
@@ -487,7 +489,9 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export, s
         }
     }
 
-    let current_key = PreviewKey { source: path.clone(), targets: included_targets(&targets, &export.choices), choices: export.choices.clone() };
+    let silent_hitnormals = app.preferences().silent_hitnormals;
+    let current_key =
+        PreviewKey { source: path.clone(), targets: included_targets(&targets, &export.choices), choices: export.choices.clone(), silent_hitnormals };
     let mut spec = crate::chrome::ModalSpec::new("export-window", &title, 1080.0);
     spec.max_height = 680.0;
 
@@ -505,6 +509,8 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export, s
         error_detail: Option<String>,
         show_refresh_link: bool,
         refresh_label: &'static str,
+        /// The warnings list has the times of left-out hits.
+        show_times: bool,
         warnings: Vec<String>,
     }
     let mut footer_info: Option<FooterInfo> = None;
@@ -532,7 +538,10 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export, s
             let c = &mut export.choices;
             let folder = hitsound_only_folder(app.data_root(), &source, c.hitsound_only_dir.as_deref());
             let places = WritePlaces { folder: crate::prompts::display_path(&folder.to_string_lossy()), backups: backups_display };
-            let count = included_targets(&targets, c).len() + usize::from(c.base);
+            // Skipped difficulties are not written.
+            let count = included_targets(&targets, c).len() + usize::from(c.base) - active_plan.map_or(0, |plan| plan.skipped.len());
+            export.moments.refresh(active_preview);
+            let hits = &export.moments.hits.clone();
             let verify_err = verification_error(active_plan, &targets, c);
             let previewing = status.running || status.waiting || export.debounce_at.is_some();
             if status.running || status.waiting || status.writing {
@@ -542,17 +551,19 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export, s
             let can_export = active_preview.is_some() && count > 0 && !is_busy && !status.writing && valid && verify_err.is_none();
             let can_preview = !status.running && !status.waiting && count > 0 && valid;
 
-            let summary = export_summary(active_plan, &targets, c);
+            let summary = ExportSummary { count, ..export_summary(active_plan, &targets, c) };
             let diff_totals = export_diff_totals(active_plan, &targets, c);
 
             let own_write_error =
                 export.last_write.and_then(|(wid, _)| (status.write_id == Some(wid) && !status.writing).then_some(status.write_error).flatten());
             let own_written = completed_write(export.last_write, &status);
             let problems: Vec<String> = if active_preview.is_some() {
-                status.problems.iter().map(|pr| format!("{} · {}", name_of(&pr.target), pr.message)).collect()
+                status.problems.iter().map(|pr| format!("{} · {} · {}", difficulty_name(&pr.target), crate::transport::clock(pr.time), pr.message)).collect()
             } else {
                 Vec::new()
             };
+
+            let left_out = left_out::footer_text(hits, active_plan.and_then(WritePlan::generated_file));
 
             // A failed action's full message goes on its own wrapped row; the footer line stays short.
             let error_detail = match (&export.action_error, own_write_error) {
@@ -579,6 +590,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export, s
             } else if stale {
                 let text = match status.stale_reason {
                     Some(Stale::MergeSettings) => "Merge settings changed since preview",
+                    Some(Stale::SilentHitnormals) => "Silent hitnormals changed since preview",
                     _ => "Map changed since preview",
                 };
                 ("stale", text.to_string(), true, "Refresh")
@@ -586,6 +598,8 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export, s
                 ("error", err.to_string(), true, "Preview again")
             } else if let Some((written, mode)) = own_written {
                 ("ok", write_success_text(written, mode), false, "Refresh")
+            } else if let Some(text) = &left_out {
+                ("warning", text.clone(), false, "Refresh")
             } else if let Some(first) = problems.first() {
                 ("warning", first.clone(), false, "Refresh")
             } else {
@@ -621,6 +635,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export, s
                 error_detail,
                 show_refresh_link,
                 refresh_label,
+                show_times: left_out.is_some(),
                 warnings: problems,
             });
 
@@ -659,6 +674,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export, s
                                 mute_candidates,
                                 col_w,
                                 folder: &places.folder,
+                                silent_hitnormals,
                             },
                         );
 
@@ -676,6 +692,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export, s
                                 target,
                                 c,
                                 active_plan,
+                                hits,
                                 previewing,
                                 col_w,
                                 export.listening_target.as_deref() == Some(target.as_path()),
@@ -786,7 +803,11 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export, s
             }
             if let Some(info) = footer_info.as_ref() {
                 if !info.warnings.is_empty() {
-                    let w_label = format!("{} {}", info.warnings.len(), if info.warnings.len() == 1 { "warning" } else { "warnings" });
+                    let w_label = match info.warnings.len() {
+                        _ if info.show_times => "Show times".to_string(),
+                        1 => "1 warning".to_string(),
+                        n => format!("{n} warnings"),
+                    };
                     if compact_toggle_button(ui, &w_label, export.show_warnings).clicked() {
                         export.show_warnings = !export.show_warnings;
                     }
@@ -849,7 +870,8 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export, s
     }
 
     // Debounced automatic preview whenever Export opens or options/targets change.
-    let key_after = PreviewKey { source: path.clone(), targets: included_targets(&targets, &export.choices), choices: export.choices.clone() };
+    let key_after =
+        PreviewKey { source: path.clone(), targets: included_targets(&targets, &export.choices), choices: export.choices.clone(), silent_hitnormals };
     let has_targets = !key_after.targets.is_empty() || export.choices.base;
     let can_run_preview = has_targets && choices_valid(&export.choices) && path.is_some();
     if export.debounce_key.as_ref() != Some(&key_after) {
@@ -1056,6 +1078,7 @@ fn draw_target_card(
     target: &Path,
     c: &mut Choices,
     plan: Option<&WritePlan>,
+    hits: &left_out::Hits,
     previewing: bool,
     col_w: f32,
     is_listening: bool,
@@ -1119,7 +1142,7 @@ fn draw_target_card(
             ui.label(RichText::new("Left out · keeps its own hitsounds").size(11.5).color(p.muted));
         } else if let Some(cnt) = counts {
             let pct = target_coverage_pct(cnt);
-            card_badges::draw(ui, cnt, diff.map(file_diff_kind), verification.map(|v| v.passed));
+            card_badges::draw(ui, cnt, left_out::hits_of(hits, target), diff.map(file_diff_kind), verification.map(|v| v.passed));
             let bins = target_coverage_bins(cnt, COVERAGE_BIN_COUNT);
             if !bins.is_empty() {
                 draw_coverage_bins(ui, &bins);
@@ -1128,6 +1151,8 @@ fn draw_target_card(
             }
         } else if verification.is_some_and(|v| !v.passed) {
             card_badges::failed(ui);
+        } else if let Some(text) = left_out::skipped_text(plan, target) {
+            ui.add(egui::Label::new(RichText::new(text).size(11.5).color(p.muted)).wrap_mode(egui::TextWrapMode::Wrap));
         } else if previewing {
             ui.label(RichText::new("Previewing…").size(11.5).color(p.muted));
         }
@@ -1426,9 +1451,10 @@ mod tests {
                         mute_candidates: Some(3),
                         col_w,
                         folder: "exports/m-hitsound-only",
+                        silent_hitnormals: true,
                     },
                 );
-                draw_target_card(ui, &long_target, &mut choices, None, false, col_w, false, &mut toggle_listen, &mut open_diffs, &mut diff_section);
+                draw_target_card(ui, &long_target, &mut choices, None, &Vec::new(), false, col_w, false, &mut toggle_listen, &mut open_diffs, &mut diff_section);
                 // Verify worst-case populated top row (long pill + Switch + Check failed + No .osu changes + Listen) never overlaps.
                 let inner = col_w - 24.0;
                 ui.allocate_ui_with_layout(vec2(inner, 28.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -1476,7 +1502,7 @@ mod tests {
 
     #[test]
     fn preview_key_invalidates_stale_choices_and_targets() {
-        let key_a = PreviewKey { source: Some(PathBuf::from("a/Source.osu")), targets: vec![PathBuf::from("a/Hard.osu")], choices: Choices::default() };
+        let key_a = PreviewKey { source: Some(PathBuf::from("a/Source.osu")), targets: vec![PathBuf::from("a/Hard.osu")], choices: Choices::default(), silent_hitnormals: true };
         let key_b = PreviewKey { choices: Choices { match_within: 10.0, ..Choices::default() }, ..key_a.clone() };
         let sent = Some((7, key_a.clone()));
         assert!(!preview_is_mine(sent.as_ref(), None, &key_a), "no preview returned yet");

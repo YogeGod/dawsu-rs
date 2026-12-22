@@ -107,7 +107,7 @@ pub(crate) fn write(
     if let Some((payload, stamp)) = &mut direct {
         let root = &payload.mapset_root;
         if !folders.contains(&root.canonicalize().map_err(err)?) || *stamp != fingerprint(data, root)? {
-            return Err("The mapset or its ownership changed since this review. Preview Export again.".into());
+            return Err("The mapset folder changed in the meantime. Try again.".into());
         }
         strict(data, root)?;
         for mix in &plan.mixes {

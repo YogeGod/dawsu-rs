@@ -62,6 +62,8 @@ pub enum ProblemKind {
     /// A slider sound (this lane) is drawn on a hit. osu! plays slider sounds only on a slider
     /// body, so Save leaves the moment out rather than merging it (Yoge 2026-11-20).
     SliderSoundOnHit(SampleIdentity),
+    /// The file of this sound is gone or cannot be read, so no mix can hold it. Export gives it.
+    SoundUnavailable(SampleIdentity),
 }
 
 /// The outcome of compile.
@@ -643,8 +645,8 @@ impl Context<'_> {
                 Some(_) => None,
             };
             body_volume_blocked = match line_index {
-                None if b.beside_mix && matches!(head, Some(Ok(_))) && !node_reads_line => {
-                    // The mix plays at its own volume or index: the body gets a line after the head's.
+                None if b.own_line && matches!(head, Some(Ok(_))) && !node_reads_line => {
+                    // The head plays at its own volume or index: the body gets a line after the head's.
                     body_alone = Some((b, Green::body_alone(answer.lookup_time, body_index, volume)));
                     None
                 }

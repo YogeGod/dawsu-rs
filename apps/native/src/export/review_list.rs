@@ -1,5 +1,5 @@
 //! Export's per-moment review list (P3-01 S3): for each included target, the source moments
-//! grouped as Unmatched, Overridden, On slider body and Matched. A click (or Enter / Space on a
+//! grouped as Doesn't fit, Unmatched, Overridden, On slider body and Matched. A click (or Enter / Space on a
 //! focused row) moves the playhead to the moment's source time; Export stays open.
 //!
 //! The rows are built once per preview (`ReviewList::refresh`, keyed by preview id), never per frame.
@@ -22,6 +22,7 @@ pub(super) fn reason(outcome: &MomentOutcome) -> String {
         MomentOutcome::DisplacedByLaterMoment { .. } => "Overridden by a later moment".into(),
         MomentOutcome::OnSliderBody { .. } => "On slider body".into(),
         MomentOutcome::Matched { distance_ms, .. } => format!("Matched · {distance_ms:.0} ms"),
+        MomentOutcome::DoesNotFit { target_time, reason, .. } => dawsu_application::problem_description(reason, target_time.ms()),
     }
 }
 
@@ -41,7 +42,7 @@ struct Group {
 struct TargetReview {
     path: PathBuf,
     name: String,
-    groups: [Group; 4],
+    groups: [Group; 5],
 }
 
 fn group(title: &'static str, open: bool, moments: &[MomentReport]) -> Group {
@@ -64,6 +65,7 @@ fn target_review(path: PathBuf, groups: &MomentGroups) -> TargetReview {
         path,
         name,
         groups: [
+            group("Doesn't fit", true, &groups.does_not_fit),
             group("Unmatched", true, &groups.unmatched),
             group("Overridden", false, &groups.overridden),
             group("On slider body", false, &groups.on_slider_body),
@@ -77,11 +79,16 @@ fn target_review(path: PathBuf, groups: &MomentGroups) -> TargetReview {
 pub(super) struct ReviewList {
     preview: Option<u64>,
     targets: Vec<TargetReview>,
+    /// The hits of each difficulty.
+    pub(super) hits: super::left_out::Hits,
 }
 
 impl ReviewList {
     /// Rebuilds the rows only when a different preview (or none) is shown.
     pub(super) fn refresh(&mut self, preview: Option<&ExportPreview>) {
+        if self.preview != preview.map(|p| p.id) {
+            self.hits = preview.map(|p| p.plan.hit_counts()).unwrap_or_default();
+        }
         self.rebuild_for(preview.map(|p| p.id), || {
             let p = preview.expect("an id comes only from a preview");
             p.plan.moment_groups().into_iter().map(|(path, groups)| target_review(path, &groups)).collect()
@@ -161,9 +168,10 @@ mod tests {
     use super::*;
     use dawsu_application::verdict::group_moments;
     use dawsu_foundation::SongTime;
+    use dawsu_hitsounding::{Place, ProblemKind};
 
     fn at(ms: f64, outcome: MomentOutcome) -> MomentReport {
-        MomentReport { source_time: SongTime::from_ms(ms), outcome }
+        MomentReport { source_time: SongTime::from_ms(ms), lanes: Vec::new(), outcome }
     }
 
     #[test]
@@ -171,21 +179,23 @@ mod tests {
         let t = SongTime::from_ms(0.0);
         assert_eq!(reason(&MomentOutcome::OutsideTolerance { nearest_target: t, distance_ms: 6.0 }), "Nearest object is 6 ms away");
         assert_eq!(reason(&MomentOutcome::NoTarget), "No hit objects in this difficulty");
-        assert_eq!(reason(&MomentOutcome::DisplacedByLaterMoment { target_time: t }), "Overridden by a later moment");
+        assert_eq!(reason(&MomentOutcome::DisplacedByLaterMoment { target_time: t, target_place: Place::NoObject }), "Overridden by a later moment");
         assert_eq!(reason(&MomentOutcome::OnSliderBody { target_time: t }), "On slider body");
-        assert_eq!(reason(&MomentOutcome::Matched { target_time: t, distance_ms: 2.0 }), "Matched · 2 ms");
+        assert_eq!(reason(&MomentOutcome::Matched { target_time: t, target_place: Place::NoObject, distance_ms: 2.0 }), "Matched · 2 ms");
+        let no_room = MomentOutcome::DoesNotFit { target_time: t, target_place: Place::NoObject, reason: ProblemKind::LookupWindowTaken };
+        assert_eq!(reason(&no_room), "Another timing line or hit is too close to place the green line needed by this hit.");
     }
 
     #[test]
     fn rows_keep_group_order_time_text_and_the_full_count() {
         let moments = [
             at(1500.0, MomentOutcome::OutsideTolerance { nearest_target: SongTime::from_ms(1506.0), distance_ms: 6.0 }),
-            at(1000.0, MomentOutcome::Matched { target_time: SongTime::from_ms(1000.0), distance_ms: 0.0 }),
+            at(1000.0, MomentOutcome::Matched { target_time: SongTime::from_ms(1000.0), target_place: Place::NoObject, distance_ms: 0.0 }),
         ];
         let review = target_review(PathBuf::from("a [Hard].osu"), &group_moments(&moments));
         let titles: Vec<_> = review.groups.iter().map(|g| (g.title, g.total, g.open)).collect();
-        assert_eq!(titles, [("Unmatched", 1, true), ("Overridden", 0, false), ("On slider body", 0, false), ("Matched", 1, false)]);
-        let row = &review.groups[0].rows[0];
+        assert_eq!(titles, [("Doesn't fit", 0, true), ("Unmatched", 1, true), ("Overridden", 0, false), ("On slider body", 0, false), ("Matched", 1, false)]);
+        let row = &review.groups[1].rows[0];
         assert_eq!((row.time_ms, row.time.as_str(), row.reason.as_str()), (1500.0, "00:01.500", "Nearest object is 6 ms away"));
     }
 

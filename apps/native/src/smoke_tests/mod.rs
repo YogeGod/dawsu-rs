@@ -49,6 +49,7 @@ mod redesign;
 mod redesign_fixes;
 mod ruler_zoom;
 mod sample_browser;
+mod save_options;
 mod sample_editor_d1;
 mod sample_editor_d2_d3;
 mod shared_base_sound_sets;

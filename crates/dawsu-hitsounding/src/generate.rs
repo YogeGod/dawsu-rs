@@ -67,6 +67,22 @@ pub fn generate_with_version(
     cancel: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(usize, usize),
 ) -> GenerateOutcome {
+    generate_without(source, source_file, source_file_name, version, folder, &BTreeSet::new(), cancel, progress)
+}
+
+/// Same as [`generate_with_version`], without a circle for the groups at the file times of
+/// `left_out` ([`crate::hs::hs_group_time`]): Export leaves out what no circle can hold.
+#[allow(clippy::too_many_arguments)]
+pub fn generate_without(
+    source: &Hitsounds,
+    source_file: &OsuFile,
+    source_file_name: &str,
+    version: &str,
+    folder: &[(String, Option<String>)],
+    left_out: &BTreeSet<i64>,
+    cancel: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(usize, usize),
+) -> GenerateOutcome {
     let file_name = file_name_for(source_file, source_file_name, version);
     if folder.iter().any(|(name, _)| name.to_lowercase() == file_name.to_lowercase()) {
         return GenerateOutcome::NameTaken;
@@ -84,12 +100,15 @@ pub fn generate_with_version(
             continue;
         }
         let key = (m.time().ms() - offset).round_ties_even() as i64;
+        if left_out.contains(&key) {
+            continue;
+        }
         groups.entry(key).or_default().extend(m.hits().map(|h| (h.clone(), m.hit_volume(h))));
     }
 
     let mut file = empty_copy(source_file, version);
     file.append_hit_objects(&groups.keys().map(|t| format!("256,192,{t},1,0,0:0:0:0:")).collect::<Vec<_>>());
-    let mut circles = match decompile(&file, &[], cancel, &mut |_, _| {}) {
+    let mut circles = match decompile(&file, &source.folder_files, cancel, &mut |_, _| {}) {
         Decompiled::Done(h) => h,
         Decompiled::Cancelled => return GenerateOutcome::Cancelled,
         // The copy keeps the source's mode, which the source's decompile already accepted.

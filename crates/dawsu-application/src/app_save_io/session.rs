@@ -21,7 +21,7 @@ impl Application {
     #[doc(hidden)]
     pub fn autosave_recovery(&mut self, now: std::time::Instant) {
         self.finish_autosave(false);
-        if !self.has_dirty_beatmap() {
+        if !self.has_unsaved_edits() {
             if self.recovery.autosave_id.is_some() || self.recovery.autosave_job.is_some() {
                 self.drop_autosave();
             }
@@ -44,7 +44,7 @@ impl Application {
         if !self.is_stroke_open() {
             self.refresh_recovery_edit();
         }
-        if self.has_dirty_beatmap() && !self.jobs.busy && !self.is_stroke_open() {
+        if self.has_unsaved_edits() && !self.jobs.busy && !self.is_stroke_open() {
             self.start_autosave(std::time::Instant::now());
             self.finish_autosave(true);
         }

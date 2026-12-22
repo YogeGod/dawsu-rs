@@ -159,7 +159,7 @@ fn assert_no_lane_for_blanks(app: &Application) {
 }
 
 /// What osu! plays for the hits of the difficulty on disk: a mapset file, or the skin's sound.
-fn osu_plays(path: &Path) -> Vec<String> {
+pub(super) fn osu_plays(path: &Path) -> Vec<String> {
     use dawsu_hitsounding::rules::Plays;
     let files = pending::listing(path.parent().unwrap(), &pending::Pending::default()).unwrap();
     let map = dawsu_osu_format::OsuFile::read(fs::read(path).unwrap()).file;

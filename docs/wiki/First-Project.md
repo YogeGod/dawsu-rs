@@ -75,6 +75,8 @@ Every sample file in your mapset appears as a timeline lane grouped under `Norma
 ## 5. Save Safely & Move Across Difficulties
 
 - **Byte-identical saves:** Press <kbd>Ctrl</kbd>+<kbd>S</kbd> (**File → Save**) anytime. **dawsu!** rewrites only what you edited, leaves every other line byte-identical, and stores backups outside your mapset folder in `%LOCALAPPDATA%\dawsu-rs`.
+- **Silent hitnormals:** Click the arrow next to **Save** for the save options. With **Silent hitnormals** on (the default), a hit you drew without a hitnormal plays alone in osu!, because dawsu! puts a blank hitnormal next to it. Turn it off to hear the skin's hitnormal under it. Save, Export and Copy hitsounds all follow this switch.
+- **Save and export in one go:** Turn on **Also export to my difficulties** in the same menu. <kbd>Ctrl</kbd>+<kbd>S</kbd> then also writes the other difficulties of the mapset, with your last choices in **Export**, and backs up each file it changes. The switch is kept per mapset difficulty and is off until you turn it on.
 - **Full mapset rollback:** To restore an entire mapset to how it was when dawsu! first opened it, use **File → Revert mapset to original…** (and **File → Undo revert** if you change your mind).
 - **Switch difficulties & Mapset Overview (<kbd>F2</kbd>):** Switch diffs via the **Base & Difficulty** strip above the timeline, or press <kbd>F2</kbd> (**View → Overview**) for a read-only bird's-eye view of every difficulty colored by star rating, with its hitsounds drawn inside. Click any row to listen, and double-click (or press <kbd>Enter</kbd>) to open it in the editor.
 

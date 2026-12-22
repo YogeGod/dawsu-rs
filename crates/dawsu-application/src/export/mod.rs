@@ -1,7 +1,9 @@
 //! The Export window's preview, kept apart from main's job, error, problem list and review.
 
 mod actions;
+mod check;
 mod hitsound_only;
+mod on_save;
 pub(crate) mod published;
 mod slot;
 pub(crate) mod transaction;
@@ -11,6 +13,7 @@ pub(crate) mod volume_curves;
 pub use dawsu_export::SingleSampleFormat;
 pub use dawsu_export::{ExportChoices, ExportOptions, ExportWriteMode, PreviewOrigin, Stale};
 pub use slot::{ExportPreview, ExportStatus};
+pub(crate) use on_save::{OnSave, SavedMap};
 pub(crate) use slot::{PendingManifestCommit, Slot};
 
 #[cfg(test)]
@@ -67,6 +70,8 @@ mod tests {
         app
     }
 
+    #[cfg(test)]
+    mod left_out_tests;
     #[cfg(test)]
     mod slider_start_tests;
     #[cfg(test)]
@@ -457,7 +462,7 @@ mod tests {
         wait_main(&mut app);
         let status = app.export_status();
         assert!(!status.writing);
-        assert!(status.write_error.is_some_and(|error| error.contains("changed since this review")), "{:?}", status.write_error);
+        assert!(status.write_error.is_some_and(|error| error.contains("folder changed in the meantime")), "{:?}", status.write_error);
         assert_eq!(status.written, None);
         assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 
@@ -484,7 +489,7 @@ mod tests {
         app.cancel_export_preview();
         wait_main(&mut app);
         assert!(app.export_status().write_error.is_none());
-        assert!(app.shell.error.as_deref().is_some_and(|error| error.contains("changed since this review")), "{:?}", app.shell.error);
+        assert!(app.shell.error.as_deref().is_some_and(|error| error.contains("folder changed in the meantime")), "{:?}", app.shell.error);
     }
 
     #[test]
@@ -2274,7 +2279,7 @@ mod tests {
             wait_main(&mut app);
             let status = app.export_status();
             if planted == 1 {
-                assert!(status.write_error.is_some_and(|e| e.contains("ownership changed since this review")), "{:?}", status.write_error);
+                assert!(status.write_error.is_some_and(|e| e.contains("folder changed in the meantime")), "{:?}", status.write_error);
                 assert!(scratch.path(&held).is_file(), "the planted held name stays");
                 assert!(status.cleanup.is_none_or(|c| c.moved_to_removed.is_empty()));
                 continue;

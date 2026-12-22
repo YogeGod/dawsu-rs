@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, mpsc};
 
 impl Application {
     pub fn request_open(&mut self, path: PathBuf) {
-        if self.is_mapset_busy() {
+        if self.open_after_export(path.clone()) || self.is_mapset_busy() {
             return;
         }
         self.remember_vst3_instruments();

@@ -227,6 +227,8 @@ pub(crate) struct SaveExportState {
     /// The default copies `output_review` holds back, and the mapper's choices.
     pub(crate) output_copies: default_copies::review::Review,
     pub(crate) export: export::Slot,
+    /// The Export that follows a Save by hand, until its message.
+    pub(crate) on_save: Option<export::OnSave>,
     pub(crate) saves: SaveEvents,
     pub(crate) pending_save_review: Option<PendingSave>,
     pub(crate) output_problems: Vec<OutputProblem>,

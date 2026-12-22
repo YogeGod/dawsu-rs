@@ -564,13 +564,17 @@ fn body_description(problem: &dawsu_hitsounding::ProblemKind) -> &'static str {
     }
 }
 
-pub(crate) fn problem_description(problem: &dawsu_hitsounding::ProblemKind, time: f64) -> String {
+/// Why a hit cannot be written as drawn, in one sentence.
+pub fn problem_description(problem: &dawsu_hitsounding::ProblemKind, time: f64) -> String {
     use dawsu_hitsounding::ProblemKind::*;
     if let SliderSoundOnHit(lane) = problem {
         return format!(
             "At {time:.0} ms a slider sound ({}) is on a hit. osu! plays slider sounds only on a slider body. Remove it from the hit.",
             lane_name(lane),
         );
+    }
+    if let SoundUnavailable(lane) = problem {
+        return format!("The sound file of {} is missing or cannot be read.", lane_name(lane));
     }
     match problem {
         NoObject => "This hit has no object. Enable HS mode or Generate a hitsound difficulty.",
@@ -582,7 +586,7 @@ pub(crate) fn problem_description(problem: &dawsu_hitsounding::ProblemKind, time
         LookupWindowTaken => "Another timing line or hit is too close to place the green line needed by this hit.",
         LineRefused => "This object cannot hold the requested change.",
         BodyVolumeNeedsHead => "The slider body volume conflicts with its head.",
-        SliderSoundOnHit(_) => unreachable!("described above"),
+        SliderSoundOnHit(_) | SoundUnavailable(_) => unreachable!("described above"),
     }
     .into()
 }

@@ -11,8 +11,11 @@ pub struct Closing {
     pub(crate) asking: bool,
     /// The close was answered: let the window go.
     pub(crate) allowed: bool,
-    /// User chose "Save" in the quit prompt; finish closing once the async save succeeds.
+    /// User chose "Save" in the quit prompt, or closed right after a Save that also exports; finish
+    /// closing once that succeeds.
     pub(crate) pending_close_after_save: bool,
+    /// That close waits for the export after a Save. Edits made since get the question.
+    waits_for_export: bool,
     /// Where the question was drawn last frame (layout checks).
     pub(crate) dialog_rect: Option<egui::Rect>,
 }
@@ -42,15 +45,22 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return false;
         } else {
-            // Save failed or was cancelled: stay open and disarm any staged update.
             state.pending_close_after_save = false;
-            update_state.clear();
-            *update_armed = false;
+            state.asking = std::mem::take(&mut state.waits_for_export) && app.error().is_none();
+            if !state.asking {
+                // Save failed or was cancelled: stay open and disarm any staged update.
+                update_state.clear();
+                *update_armed = false;
+            }
         }
     }
     if ctx.input(|i| i.viewport().close_requested()) && !state.allowed {
         // A bounce or sound set save still writes files: `is_busy` does not count them.
-        if app.is_busy() || app.has_disk_write_in_flight() {
+        if app.exports_after_save() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            state.pending_close_after_save = true;
+            state.waits_for_export = true;
+        } else if app.is_busy() || app.has_disk_write_in_flight() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             update_state.clear();
             *update_armed = false;
@@ -205,5 +215,63 @@ mod tests {
         app.set_error(None);
         request_close(&ctx, &mut app, &mut state);
         assert!(state.allowed, "the window closes once the save is done");
+    }
+
+    /// [Normal] beside [Hard], just saved with "Also export to my difficulties" on: the Export runs.
+    fn exporting_after_a_save(scratch: &Scratch) -> (Application, std::path::PathBuf) {
+        let map = scratch.path("Song [Normal].osu");
+        let other = scratch.path("Song [Hard].osu");
+        std::fs::write(&map, MAP.replace("kick.wav", "")).unwrap();
+        std::fs::write(&other, MAP.replace("kick.wav", "").replace("Version: Normal", "Version: Hard")).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(map);
+        poll_until(&mut app, |a| a.document().is_some() && !a.is_busy());
+        app.set_export_on_save(true);
+        let rows: Vec<usize> = (0..app.document().unwrap().composer.lanes.len()).collect();
+        app.select_box(-1.0, 1000.0, &rows, false, None);
+        assert!(app.toggle_selection_addition(dawsu_foundation::Hitsound::Clap));
+        app.save();
+        poll_until(&mut app, |a| !a.is_busy());
+        assert!(app.exports_after_save());
+        (app, other)
+    }
+
+    /// One frame of `guard` after the Export has ended.
+    fn frame_after_the_export(ctx: &egui::Context, app: &mut Application, state: &mut Closing) {
+        poll_until(app, |a| !a.is_busy() && !a.exports_after_save());
+        let (update, mut armed) = (crate::updater::StagedUpdate::default(), false);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            guard(ui.ctx(), app, state, &update, &mut armed);
+        });
+        output.textures_delta.clear();
+    }
+
+    /// Closing right after Ctrl+S waits for the Export after that Save, then closes by itself.
+    #[test]
+    fn close_waits_for_the_export_after_a_save() {
+        let scratch = Scratch::new("closing-export-on-save");
+        let (mut app, other) = exporting_after_a_save(&scratch);
+        let ctx = egui::Context::default();
+        let mut state = Closing::default();
+        request_close(&ctx, &mut app, &mut state);
+        assert!(!state.allowed && app.error().is_none(), "it waits without an error: {:?}", app.error());
+        frame_after_the_export(&ctx, &mut app, &mut state);
+        assert!(state.allowed, "the window closes without a second click");
+        let clap = std::fs::read_to_string(&other).unwrap();
+        assert!(clap.contains("256,192,0,1,8,"), "after the other difficulty was written: {clap}");
+    }
+
+    /// A hit drawn during that Export is not saved yet, so closing asks about it.
+    #[test]
+    fn close_asks_about_edits_newer_than_the_exported_save() {
+        let scratch = Scratch::new("closing-newer-edit");
+        let (mut app, _) = exporting_after_a_save(&scratch);
+        assert!(app.toggle_selection_addition(dawsu_foundation::Hitsound::Whistle));
+        let ctx = egui::Context::default();
+        let mut state = Closing::default();
+        request_close(&ctx, &mut app, &mut state);
+        assert!(!state.asking);
+        frame_after_the_export(&ctx, &mut app, &mut state);
+        assert!(state.asking && !state.allowed && app.error().is_none(), "{:?}", app.error());
     }
 }

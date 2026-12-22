@@ -63,7 +63,7 @@ pub fn search_pill_layout(avail: f32, editor: bool) -> (SearchPillMode, f32) {
 /// remaining width before the centered transport.
 pub fn chip_and_search(ui: &egui::Ui, center_x: f32, editor: bool) -> (f32, SearchPillMode) {
     let width = last_transport_rect(ui.ctx()).map_or(FIRST_FRAME_WIDTH, |r| r.width());
-    let room = ui.available_width() - 208.0 - width - 24.0;
+    let room = ui.available_width() - 208.0 - crate::header::SAVE_ARROW - width - 24.0;
     let centred = center_x - width / 2.0 - CHIP_GAP - ui.cursor().left();
     let avail = room.min(centred);
     let (mode, chip) = search_pill_layout(avail, editor);

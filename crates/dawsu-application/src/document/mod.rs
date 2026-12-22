@@ -58,6 +58,8 @@ pub struct Document {
     pub difficulties: Vec<PathBuf>,
     pub(crate) hs_difficulties: Vec<PathBuf>,
     pub hs_mode: bool,
+    /// How the Silent hitnormals switch was at the last open or Save.
+    pub(crate) silent_hitnormals: bool,
     pub starter_mode: Option<crate::HsStarterMode>,
     pub(crate) compile_base: OsuFile,
     /// The hits as last written: the final compile input of the last Save, or the hits as opened.
@@ -189,6 +191,7 @@ impl Document {
             difficulties,
             hs_difficulties,
             hs_mode: false,
+            silent_hitnormals: true,
             starter_mode: None,
             lane_layout: None,
             deleted_samples: Default::default(),

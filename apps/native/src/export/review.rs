@@ -138,6 +138,7 @@ pub fn verdict_reason(verdict: &TargetVerdict) -> Option<String> {
         TargetVerdict::Refused => "Copy refused this difficulty".into(),
         TargetVerdict::NotCopied => "hitsounds were not copied".into(),
         TargetVerdict::NothingLanded(NothingLandedReason::TargetEmpty) => "nothing landed: target has no hit objects".into(),
+        TargetVerdict::NothingLanded(NothingLandedReason::NothingFits) => "nothing landed: no hit fits on its object".into(),
         // `nearest_ms` is the full distance, not the amount past Match within.
         TargetVerdict::NothingLanded(NothingLandedReason::AllOutsideTolerance { nearest_ms }) => {
             format!("nothing landed: nearest moment is {} ms away, outside Match within", nearest_ms.round())

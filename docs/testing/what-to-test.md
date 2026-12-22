@@ -71,6 +71,8 @@ at most about 25 words, and no code names or commands. Steps for developers do n
 
 - Export the same map twice into two different folders, with unsaved edits — both exports have the same sample numbers, and no sample file is written twice.
 - Compare the hit counts in the status bar, the Overview and Export — they use the same words: sounds and moments.
+- Export a map with a hit that does not fit — the Export button still works, and Show times lists that hit with its time and reason.
+- Export a mapset that also has an osu!mania difficulty — its row says it is skipped, and the other difficulties are written.
 
 ## Sliders
 
@@ -89,6 +91,10 @@ at most about 25 words, and no code names or commands. Steps for developers do n
 
 ## Save
 
+- Click the arrow next to Save — a menu opens with Silent hitnormals (on) and the reload reminder, and it stays open while you flip a switch.
+- Draw a snare alone on a circle, press Ctrl+S and play the map in osu! — you hear only the snare, and the message counts it.
+- Turn on "Also export to my difficulties" in the Save menu, draw a hit and press Ctrl+S — the other difficulties get it too, and one message says so.
+- Turn Silent hitnormals off in the Save menu and press Ctrl+S again — in osu! the skin's hitnormal plays under the snare.
 - Open a copied map where your own green line sits on a hit, change that hit's sound, then Save — the .osu has one green line there, not two.
 - Copy hitsounds to another difficulty that has its own green line on a hit — that difficulty keeps one green line there.
 

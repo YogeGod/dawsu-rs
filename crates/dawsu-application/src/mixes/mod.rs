@@ -35,7 +35,7 @@ pub(crate) use publish::{occupied_indexes, publish, reserve_folder_names, reserv
 pub(crate) use silent::numbered_hitnormals;
 #[cfg(test)]
 pub(crate) use stage::stage_in_file;
-pub(crate) use stage::stage_in_file_with_options;
+pub(crate) use stage::{StageFailure, needs_only_blank, stage_in_file_with_options};
 
 pub(crate) fn can_render(problem: &SaveProblem, placement: Placement) -> bool {
     dawsu_hitsounding::compile::problem_is_mixable(problem, placement)
@@ -71,7 +71,10 @@ pub(crate) struct MixFiles {
     pub(crate) staged: Vec<StagedMix>,
     pub(crate) combinations: Vec<export_settings::ExportCombination>,
     pub(crate) index_schema: BTreeMap<String, u32>,
+    /// What the difficulty plays with the mixes in, for the check after the write.
     pub(crate) verified_hits: Option<Hitsounds>,
+    /// The mapset's files with the mixes.
+    listing: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -304,6 +307,8 @@ pub(super) struct RoleMerges<'l> {
     /// Hitnormals that other difficulties of the same write will play.
     others: &'l [SampleIdentity],
     blanks: Option<silent::Blanks>,
+    /// Which hitnormals of the target are blank files.
+    blank_normals: HashMap<SampleIdentity, bool>,
     pub(super) by_layers: HashMap<RoleLayerKey<'l>, (u32, i32)>,
     pub(super) clips: HashMap<SampleIdentity, Arc<AudioClip>>,
     pub(super) sections: Option<HashMap<dawsu_osu_format::LineId, Option<String>>>,

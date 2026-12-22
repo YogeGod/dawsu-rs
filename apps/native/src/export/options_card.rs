@@ -52,6 +52,8 @@ pub(super) struct OptionsCardInputs<'a> {
     pub mute_candidates: Option<usize>,
     pub col_w: f32,
     pub folder: &'a str,
+    /// The Silent hitnormals switch beside Save.
+    pub silent_hitnormals: bool,
 }
 
 /// The source's counts, one word each (build 3 finding 54): "10 moments · 17 lanes (4 shown)".
@@ -60,7 +62,7 @@ pub(super) fn source_counts(moments: usize, lanes: usize, shown_lanes: usize) ->
 }
 
 pub(super) fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, inputs: OptionsCardInputs<'_>) {
-    let OptionsCardInputs { source_name, lanes, shown_lanes, moments, mute_candidates, col_w, folder } = inputs;
+    let OptionsCardInputs { source_name, lanes, shown_lanes, moments, mute_candidates, col_w, folder, silent_hitnormals } = inputs;
     let p = crate::theme::palette();
     egui::Frame::new()
         .fill(Color32::from_rgba_unmultiplied(90, 200, 250, 15))
@@ -192,22 +194,29 @@ pub(super) fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, inputs: Opti
 
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("Hits without a hitnormal").small().color(p.secondary))
-                    .on_hover_text("Silent adds a blank hitnormal beside custom whistles, finishes and claps. Skin-only hits keep the difficulty’s sound.");
-                egui::ComboBox::from_id_salt("export-addition-only").width(164.0).selected_text(addition_only_label(c.addition_only_normal)).show_ui(
-                    ui,
-                    |ui| {
+                    .on_hover_text("With Silent hitnormals on (the arrow beside Save), custom whistles, finishes and claps get a blank hitnormal. Skin-only hits keep the difficulty’s sound.");
+                let shown = match c.addition_only_normal {
+                    _ if silent_hitnormals => AdditionOnlyNormal::Silent,
+                    AdditionOnlyNormal::Silent => AdditionOnlyNormal::Difficulty,
+                    chosen => chosen,
+                };
+                ui.add_enabled_ui(!silent_hitnormals, |ui| {
+                    egui::ComboBox::from_id_salt("export-addition-only").width(164.0).selected_text(addition_only_label(shown)).show_ui(ui, |ui| {
                         for policy in [
-                            AdditionOnlyNormal::Silent,
                             AdditionOnlyNormal::Difficulty,
                             AdditionOnlyNormal::AdditionsSet,
                             AdditionOnlyNormal::SkinNormal,
                             AdditionOnlyNormal::SkinSoft,
                             AdditionOnlyNormal::SkinDrum,
                         ] {
-                            ui.selectable_value(&mut c.addition_only_normal, policy, addition_only_label(policy));
+                            if ui.selectable_label(shown == policy, addition_only_label(policy)).clicked() {
+                                c.addition_only_normal = policy;
+                            }
                         }
-                    },
-                );
+                    });
+                })
+                .response
+                .on_disabled_hover_text("Silent hitnormals is on. Switch it off with the arrow beside Save to choose another sound.");
             });
 
             egui::CollapsingHeader::new(RichText::new("Advanced output options").size(12.0).color(p.secondary)).id_salt("export-advanced-opts").show(

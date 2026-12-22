@@ -195,6 +195,7 @@ impl Application {
                 output_review: None,
                 output_copies: Default::default(),
                 export: export::Slot::default(),
+                on_save: None,
                 saves: Default::default(),
                 pending_save_review: None,
                 output_problems: Vec::new(),

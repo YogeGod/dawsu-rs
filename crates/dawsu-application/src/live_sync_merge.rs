@@ -274,7 +274,7 @@ impl Application {
             self.plugins.live_sync.auto_push_due = None;
             return;
         }
-        if self.jobs.busy || self.is_stroke_open() || self.transport_busy_for_reload() || self.plugins.live_sync.parse_job.is_some() {
+        if self.is_mapset_busy() || self.is_stroke_open() || self.transport_busy_for_reload() || self.plugins.live_sync.parse_job.is_some() {
             return;
         }
         let hits_due = dirty
@@ -291,7 +291,7 @@ impl Application {
         }
         self.plugins.live_sync.auto_push_due = None;
         self.plugins.live_sync.beat_divisor_push_due = None;
-        self.save();
+        self.save_for_live_sync();
     }
 
     /// Called when `JobResult::Save` finishes (from either auto-push or manual `Ctrl+S`):
@@ -309,7 +309,11 @@ impl Application {
         }
         self.plugins.live_sync.auto_push_due = None;
         self.plugins.live_sync.beat_divisor_push_due = None;
+        self.reload_saved_in_osu(saved_path);
+    }
 
+    /// Has osu! load the saved difficulty again when Live Sync still waits for that.
+    pub(crate) fn reload_saved_in_osu(&mut self, saved_path: &Path) {
         if self.doc_session.document.as_ref().is_some_and(|doc| doc.path == saved_path && doc.delivery.unconfirmed) {
             self.arm_saved_reload();
             self.plugins.live_sync.bump_coarse_revision();

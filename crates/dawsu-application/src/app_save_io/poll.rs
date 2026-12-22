@@ -1,6 +1,6 @@
 use crate::document::last_written;
 use crate::{Application, DEFAULT_SONG_OFFSET_MS, JobResult, MIN_ZOOM, OpenSource, keysound_session, recovery, sample_watch, sweep};
-use crate::{BeatmapSaveOutcome, SaveJob};
+use crate::{BeatmapSaveOutcome, SaveJob, export::SavedMap};
 use dawsu_foundation::SampleIdentity;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -62,6 +62,7 @@ impl Application {
         self.poll_keysound_live_assets();
         // Before main's job: its arms can return early.
         self.poll_export();
+        self.poll_export_on_save();
         let song_result = match self.jobs.song_job.as_ref().map(|r| r.try_recv()) {
             Some(Ok(result)) => {
                 self.jobs.song_job = None;
@@ -133,6 +134,7 @@ impl Application {
                 self.jobs.busy = self.save_export.export.cleaning_up();
                 self.jobs.job_progress = None;
                 self.shell.error = Some("The background job stopped unexpectedly. Your open edits are kept.".into());
+                self.wrote_after_save(Some("The write stopped unexpectedly.".into()));
                 self.bump_view_revision();
                 None
             }
@@ -212,6 +214,9 @@ impl Application {
                     // logical slot, not the outgoing document's row number.
                     let reload_slot = preserve.as_ref().and_then(|_| self.active_lane_slot());
                     self.doc_session.document = Some(loaded.document);
+                    if let Some(document) = &mut self.doc_session.document {
+                        document.silent_hitnormals = self.shell.preferences.silent_hitnormals;
+                    }
                     self.close_sample_editor();
                     self.doc_session.base_layer.guide.on_mapset_open(path.parent().map(Path::to_path_buf));
                     self.sync_shared_base_track();
@@ -469,7 +474,8 @@ impl Application {
                     if self.doc_session.document_generation != document_generation
                         || !self.doc_session.document.as_ref().is_some_and(|d| d.path == path && d.composer.history.version() == version && d.hs_mode == hs)
                     {
-                        self.shell.status = "The difficulty changed. Review Save again.".into();
+                        let text = "The difficulty changed. Review Save again.";
+                        self.shell.status = result.map_or_else(|_| text.into(), |plan| self.save_ended(plan.then_export, text));
                     } else {
                         self.save_export.output_problems = diagnostics;
                         match result {
@@ -498,12 +504,11 @@ impl Application {
                     Err(e) => {
                         self.save_export.export.pending_manifest = None;
                         self.publish_kept_after_failed_write();
-                        if self.save_export.export.take_write(&Err(e.clone())) {
-                            self.shell.status = "Output did not complete".into();
-                        } else {
-                            self.shell.error = Some(e);
-                            self.shell.status = "Output did not complete".into();
+                        self.shell.status = "Output did not complete".into();
+                        if !self.save_export.export.take_write(&Err(e.clone())) {
+                            self.shell.error = Some(e.clone());
                         }
+                        self.wrote_after_save(Some(e));
                     }
                     Ok((count, tracking_warning, published, index_schema, cleanup)) => {
                         self.save_export.export.cleanup_work = cleanup;
@@ -532,13 +537,14 @@ impl Application {
                                 d.set_difficulties(difficulties, hs_difficulties);
                             }
                         }
+                        self.wrote_after_save(None);
                     }
                 },
                 JobResult::ExportOsz { target, result } => {
                     self.finish_export_osz(target, result);
                 }
                 JobResult::Save { job, result } => {
-                    let SaveJob { document_generation, version, path, keysound, hs_mode, settings, project, diagnostics } = job;
+                    let SaveJob { document_generation, version, path, then_export, keysound, hs_mode, settings, project, diagnostics } = job;
                     if document_generation != self.doc_session.document_generation || !self.doc_session.document.as_ref().is_some_and(|d| d.path == path) {
                         return;
                     }
@@ -598,6 +604,7 @@ impl Application {
                                 }
                                 d.sync_base = next;
                                 d.left_out = report.left_out;
+                                d.silent_hitnormals = report.silent_hitnormals;
                                 // The difficulty is written, even when a step below returns early.
                                 self.recovery.checkpoint = (!crate::practice::is_practice_mapset_path(&path))
                                     .then(|| recovery::Checkpoint::after_save(d, &compiled, &drawn, mixed.as_ref(), cleaned_greenlines, hs_mode));
@@ -608,12 +615,16 @@ impl Application {
                                     }
                                 }
                             }
+                            let exports = then_export.by_hand && self.export_on_save();
                             let with_save_warnings = |mut error: String| {
                                 if let Some(reason) = &keysound_error {
                                     error.push_str(&format!("\nKeysound project was not saved: {reason}"));
                                 }
                                 if let Some(archive) = &archive_error {
                                     error.push_str(&format!("\nCould not archive the recovery copy: {archive}"));
+                                }
+                                if exports {
+                                    error.push_str("\nThe other difficulties were not exported.");
                                 }
                                 error
                             };
@@ -645,10 +656,19 @@ impl Application {
                             if let Some(message) = &warning {
                                 self.shell.error = Some(message.clone());
                             }
-                            // The files dawsu! made that nothing plays now leave the mapset, in a job.
-                            self.start_sweep(false);
+                            // After a clean Save by hand the other difficulties follow, when that is switched on.
+                            let export = (exports && warning.is_none()).then(|| self.export_on_save_targets());
+                            let wrote = report.wrote_beatmap || then_export.dropped == Some(true);
+                            let saved = SavedMap { path: path.clone(), version, wrote, newer_edits: !current, notes: Vec::new() };
+                            if !matches!(export, Some(Ok(_))) {
+                                // The files dawsu! made that nothing plays now leave the mapset, in a job.
+                                self.start_sweep(false);
+                            }
                             if !current {
-                                self.shell.status = stale.into();
+                                match export {
+                                    Some(Ok(targets)) => self.start_export_on_save(targets, drawn, saved),
+                                    _ => self.shell.status = stale.into(),
+                                }
                                 return;
                             }
                             let document = self.doc_session.document.as_mut().unwrap();
@@ -675,6 +695,7 @@ impl Application {
                                 if self.doc_session.project.as_ref().and_then(|p| p.settings.gain_recovery.as_ref()).is_some_and(|r| r.has_collisions()) {
                                     parts.push(crate::gain_recovery::DOWNGRADE_WARNING.to_owned());
                                 }
+                                parts.extend(crate::silent_switch::saved_text(report.silent_hits));
                                 if left_out > 0 {
                                     parts.push(format!("{left_out} part{} left out.", plural(left_out)));
                                 }
@@ -692,6 +713,14 @@ impl Application {
                                 });
                                 if has_unbounced_vst_drums {
                                     parts.push("Some hits still use live VST3 drum lanes — Bounce VST3 Kit before playing in osu!.".into());
+                                }
+                                match export {
+                                    Some(Ok(targets)) => {
+                                        self.start_export_on_save(targets, drawn, SavedMap { notes: parts, ..saved });
+                                        return;
+                                    }
+                                    Some(Err(reason)) => parts.push(format!("Not exported: {reason}")),
+                                    None => {}
                                 }
                                 if parts.is_empty() { "Saved with backup".into() } else { format!("Saved with backup. {}", parts.join(" ")) }
                             };
@@ -711,7 +740,7 @@ impl Application {
                             }
                         }
                         Err(e) => {
-                            self.shell.error = Some(e);
+                            self.shell.error = Some(self.save_ended(then_export, &e));
                             self.shell.status = "Save did not complete; edits kept".into();
                             self.on_live_sync_save_finished(&path, false, version);
                         }
