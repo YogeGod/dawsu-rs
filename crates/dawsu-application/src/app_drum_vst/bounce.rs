@@ -237,8 +237,13 @@ pub(crate) fn decode_and_process_drum_outputs(
             }
             let name =
                 output.path.file_name().and_then(|n| n.to_str()).ok_or_else(|| format!("Invalid rendered WAV path: {}", output.path.display()))?.to_string();
-            let bytes = std::fs::read(&output.path).map_err(|e| format!("Reading rendered WAV {name}: {e}"))?;
-            let clip = dawsu_audio::decode(&output.path)?;
+            let mut bytes = std::fs::read(&output.path).map_err(|e| format!("Reading rendered WAV {name}: {e}"))?;
+            let mut clip = dawsu_audio::decode(&output.path)?;
+            let mut samples = clip.samples.clone();
+            if dawsu_audio::hit_start::cut_leading_silence(&mut samples, clip.channels) {
+                bytes = crate::sample_checks::encode_pcm16_wav(&samples, clip.sample_rate, clip.channels)?;
+                clip = Arc::new(AudioClip { samples, channels: clip.channels, sample_rate: clip.sample_rate });
+            }
             staged_samples.push(DrumVstProcessedSample { reused: false, name, bytes, clip });
         }
         Ok(())

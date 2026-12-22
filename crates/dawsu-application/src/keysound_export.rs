@@ -177,6 +177,10 @@ fn stage_rendered_singular_samples(
         let _ = uniform_batch_normalize(&mut raw_clips, target_dbfs);
     }
 
+    for clip in &mut raw_clips {
+        dawsu_audio::hit_start::cut_leading_silence(clip, 2);
+    }
+
     for (entry, samples) in plan.manifest.iter().zip(raw_clips) {
         let is_ogg = entry.filename.to_ascii_lowercase().ends_with(".ogg");
         let bytes = if is_ogg {

@@ -226,6 +226,7 @@ pub fn pack_source(file: &super::PackFile, raw_layers: &[Vec<f32>], sample_rate:
     let end = (clip.len() / 2).saturating_sub(frames_of(20)) * 2;
     let cut = full && clip[end..].iter().any(|v| v.abs() >= audible);
     fade_end(&mut clip, sample_rate, if cut { RINGING_FADE_MS } else { END_FADE_MS });
+    dawsu_audio::hit_start::cut_leading_silence(&mut clip, 2);
     if let Some(target) = target_peak(file, export_settings) {
         scale_peak_to(&mut clip, target);
     }

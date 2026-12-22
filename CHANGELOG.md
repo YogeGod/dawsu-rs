@@ -8,6 +8,7 @@
 - The cut-off warning now also catches quiet cymbals.
 - **Make hitsound pack from kit** has a new, bigger window. Select several sounds with Shift+click, Ctrl+click or Ctrl+A and change them together. Volume and velocity changes keep the balance between the sounds.
 - The full Sample Editor now opens inside that window: pitch, length, attack, compressor, equalizer, trim and fades. Undo and redo work there too.
+- Sounds dawsu! makes no longer get half a millisecond of silence before the hit, which Mapset Verifier listed as a 1 ms delay. This covers Save, kit packs, drum renders, keysounds and **Start at hit**. The hit itself is never changed.
 
 ## 2.4.0-beta.1 (2026-12-21)
 

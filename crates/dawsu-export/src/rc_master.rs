@@ -16,8 +16,6 @@ pub const SILENCE_PEAK: f32 = 3.162_277_7e-5;
 pub const QUIET_PEAK: f32 = 0.01;
 /// Leading samples under -60 dBFS count as silence for the trim.
 pub const TRIM_THRESHOLD: f32 = 1.0e-3;
-/// Kept before the first audible sample so the attack never clicks.
-pub const ANTI_CLICK_MARGIN_MS: f64 = 0.5;
 /// The loudest part should start within 5 ms (measured where the file first reaches half its peak).
 pub const MAX_IMPACT_MS: f64 = 5.0;
 /// A non-silent file is at least 25 ms long and 1024 bytes (osu!stable skips smaller files).
@@ -92,7 +90,7 @@ fn first_frame(pcm: &[f32], level: f32) -> Option<usize> {
     pcm.chunks(MIX_CHANNELS).position(|frame| frame.iter().any(|sample| sample.abs() >= level))
 }
 
-/// Turns `pcm` down by `scale`, then trims its own leading silence (keeping 0.5 ms), notes a late
+/// Turns `pcm` down by `scale`, then trims its own leading silence, notes a late
 /// impact or a quiet file, and pads it to 25 ms and 1024 bytes. A silent result is marked for the blank.
 pub fn finish(mut pcm: Vec<f32>, scale: f32) -> Finished {
     for sample in &mut pcm {
@@ -110,11 +108,11 @@ pub fn finish(mut pcm: Vec<f32>, scale: f32) -> Finished {
         return Finished { pcm: Vec::new(), silent: true, notes };
     }
     notes.quiet = peak < QUIET_PEAK;
-    let start = first_frame(&pcm, TRIM_THRESHOLD).map_or(0, |first| first.saturating_sub(frames_for_ms(ANTI_CLICK_MARGIN_MS)));
-    if start > 0 {
-        pcm.drain(..start * MIX_CHANNELS);
-        notes.trimmed_ms = ms_for_frames(start);
-    }
+    // No margin before the hit: half a ms already shows as a 1 ms delay in Mapset Verifier. A few
+    // frames are the wave's own start, so a file on time stays as it is.
+    let start = first_frame(&pcm, TRIM_THRESHOLD).filter(|&first| first > dawsu_audio::hit_start::ON_TIME_FRAMES).unwrap_or(0);
+    pcm.drain(..start * MIX_CHANNELS);
+    notes.trimmed_ms = ms_for_frames(start);
     let impact = ms_for_frames(first_frame(&pcm, peak * 0.5).unwrap_or(0));
     notes.late_impact_ms = (impact > MAX_IMPACT_MS).then_some(impact);
     let min_frames = frames_for_ms(MIN_DURATION_MS).max((MIN_FILE_BYTES - STANDARD_SILENT_WAV.len()).div_ceil(MIX_CHANNELS * 2));
@@ -235,20 +233,21 @@ mod tests {
 
     #[test]
     fn each_file_loses_its_own_leading_silence_and_a_late_peak_is_noted() {
-        // 10 ms of silence before the sound: trimmed to 0.5 ms before it, the impact is then on time.
+        // 10 ms of silence before the sound: all of it is cut, Mapset Verifier then shows no delay.
         let rendered = finish(burst(480, 2400, 0.5), 1.0);
-        assert!((rendered.notes.trimmed_ms - 9.5).abs() < 0.05, "{:?}", rendered.notes);
+        assert!((rendered.notes.trimmed_ms - 10.0).abs() < 0.05, "{:?}", rendered.notes);
+        assert_eq!(dawsu_audio::hit_start::delay_ms(&rendered.pcm, MIX_CHANNELS, MIX_SAMPLE_RATE), 0);
         assert_eq!(rendered.notes.late_impact_ms, None);
-        assert_eq!(first_frame(&rendered.pcm, TRIM_THRESHOLD), Some(24));
+        assert_eq!(first_frame(&rendered.pcm, TRIM_THRESHOLD), Some(0));
 
         // A quiet start at 2 ms and the loud part at 12 ms: the trim stops at the quiet start, the
         // layers keep their gap, and the late peak is noted.
         let mut late = burst(96, 480, 0.01);
         late.extend(burst(0, 2400, 0.8));
         let rendered = finish(late, 1.0);
-        assert!((rendered.notes.trimmed_ms - 1.5).abs() < 0.05, "{:?}", rendered.notes);
+        assert!((rendered.notes.trimmed_ms - 2.0).abs() < 0.1, "{:?}", rendered.notes);
         let impact = rendered.notes.late_impact_ms.expect("still late");
-        assert!(impact > 10.0 && impact < 11.0, "{impact}");
+        assert!(impact > 9.5 && impact < 10.5, "{impact}");
     }
 
     #[test]
@@ -285,7 +284,7 @@ mod tests {
         assert!(!finished.silent);
         assert!(finished.pcm.iter().all(|s| s.is_finite()));
         assert_eq!(finished.pcm.len() % MIX_CHANNELS, 0);
-        assert!((finished.notes.trimmed_ms - 9.5).abs() < 0.1, "{:?}", finished.notes);
+        assert!((finished.notes.trimmed_ms - 10.0).abs() < 0.1, "{:?}", finished.notes);
         assert!(finished.pcm.len() / MIX_CHANNELS >= frames_for_ms(MIN_DURATION_MS));
         let wav = encode(&finished, MixFormat::Wav16).unwrap().1;
         assert!(decoded_peak(&wav, "wav") <= WAV_CEILING + 1.0e-4);

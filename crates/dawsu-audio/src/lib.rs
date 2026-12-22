@@ -8,6 +8,7 @@ mod directsound;
 pub mod dll;
 mod engine;
 mod fx_graph;
+pub mod hit_start;
 mod mixer;
 #[cfg(windows)]
 mod mme;
