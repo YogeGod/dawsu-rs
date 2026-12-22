@@ -41,6 +41,7 @@ pub(crate) fn stage_in_file(
 ) -> Result<(OsuFile, MixFiles), String> {
     stage_in_file_with_options(
         source,
+        None,
         file,
         problems,
         root,
@@ -61,11 +62,13 @@ pub(crate) fn stage_in_file(
     )
 }
 
+/// `drawn` is what the difficulty must play, for the slider bodies whose start gets a mix.
 /// `silent` is `None` when hits without a hitnormal get no blank one. Otherwise it has the
 /// hitnormals that the other difficulties of the same write will play: no blank may replace one.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn stage_in_file_with_options(
     source: &Hitsounds,
+    drawn: Option<&Hitsounds>,
     file: OsuFile,
     problems: &[SaveProblem],
     root: &Path,
@@ -91,6 +94,9 @@ pub(crate) fn stage_in_file_with_options(
         Decompiled::Cancelled => return Err("Sample mix preparation cancelled".into()),
         Decompiled::UnsupportedMode { .. } => return Err("Cannot mix this difficulty".into()),
     };
+    if let Some(drawn) = drawn {
+        hits.set_body_volumes_beside_mixes(drawn, problems);
+    }
     let mut files = MixFiles::default();
     if let Some(settings) = settings {
         // Generate always masters its mixes: the Auto-fix box only re-encodes single-sound copies,

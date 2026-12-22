@@ -133,6 +133,68 @@ fn a_head_whose_own_entry_holds_an_index_stays_refused() {
     assert!(body_blocked(&problems), "{problems:?}");
 }
 
+/// A slider head osu! cannot hold as drawn (a clap alone) with its body at 50 %, once a mix of
+/// `index` and `volume` plays on the head: the difficulty compile left, and the hits to compile.
+fn with_mixed_head(file: &OsuFile, folder: &[String], index: u32, volume: i32) -> (OsuFile, Hitsounds) {
+    let mut drawn = dec(file, folder);
+    drawn.set_body_volume(0, 50);
+    let id = head(&drawn);
+    drawn.set_moment_state(id, 50, [(lane(Hitsound::Clap, 1), 50)]);
+    let (out, problems) = comp(file, &drawn);
+    let alone = matches!(problems.as_slice(), [SaveProblem { kind: ProblemKind::NeedsSampleMix(_), place: Place::SliderNode { node: 0, .. }, .. }]);
+    assert!(alone, "only the head is reported: {problems:?}");
+    assert_eq!(out.to_bytes(), file.to_bytes(), "the body waits for its head");
+    let mut hits = dec(&out, folder);
+    hits.set_body_volumes_beside_mixes(&drawn, &problems);
+    hits.set_moment_state(id, volume, [Hitsound::Normal, Hitsound::Clap].map(|sound| (lane(sound, index), volume)));
+    (out, hits)
+}
+
+fn green_lines(file: &OsuFile) -> Vec<String> {
+    let text = String::from_utf8(file.to_bytes()).unwrap();
+    text.lines().filter(|l| l.split(',').count() == 8 && l.split(',').nth(6) == Some("0")).map(String::from).collect()
+}
+
+#[test]
+fn a_body_shares_the_line_of_its_mixed_head() {
+    let file = child(0);
+    let (left, hits) = with_mixed_head(&file, &[], 1, 50);
+    let (out, problems) = comp(&left, &hits);
+    assert!(problems.is_empty(), "{problems:?}");
+    let lines = green_lines(&out);
+    assert_eq!((lines.len(), lines[0].as_str()), (2, "1000,-100,4,2,1,50,0,0"), "{lines:?}");
+    verify_compiled_osu(&out.to_bytes(), &hits, &[]).unwrap();
+}
+
+#[test]
+fn a_body_gets_its_own_line_beside_a_mix_at_another_volume_or_slide() {
+    let slide = vec!["soft-sliderslide2.wav".to_string()];
+    for (folder, volume) in [(&[][..], 100), (&slide[..], 50)] {
+        for (mapper, at_body) in [("", "1006,-100,4,2,0,50,0,0"), ("\r\n1006,-50,4,2,0,60,0,1", "1006,-50,4,2,0,50,0,1")] {
+            let file = map_with(&format!("0,500,4,2,0,60,1,0{mapper}"), "100,100,1000,2,0,L|300:100,1,200");
+            let (left, hits) = with_mixed_head(&file, folder, 2, volume);
+            let (out, problems) = comp(&left, &hits);
+            assert!(problems.is_empty(), "{problems:?}");
+            let lines = green_lines(&out);
+            assert_eq!((lines.len(), lines[0].clone(), lines[1].as_str()), (3, format!("1000,-100,4,2,2,{volume},0,0"), at_body), "{lines:?}");
+            verify_compiled_osu(&out.to_bytes(), &hits, folder).unwrap();
+            let reread = dec(&read(&out.to_bytes()), folder);
+            assert_eq!((reread.moment(head(&reread)).volume(), reread.bodies()[0].volume()), (volume, 50));
+            other_nodes_unchanged(&dec(&file, folder), &reread);
+        }
+    }
+}
+
+#[test]
+fn a_zero_length_slider_gets_no_line_for_its_body_beside_a_mix() {
+    // Its tail reads the head's line, so it would play the mix's volume too.
+    let file = map(0, 60, "100,100,1000,2,0,L|100:100,1,0");
+    let (left, hits) = with_mixed_head(&file, &[], 2, 100);
+    let (out, problems) = comp(&left, &hits);
+    assert!(body_blocked(&problems), "{problems:?}");
+    assert_eq!(out.to_bytes(), file.to_bytes());
+}
+
 fn report(master: &OsuFile, child: &OsuFile, folder: &[String]) -> IntegrityReport {
     match check(&dec(master, folder), master, child, folder, &import_options(), &|| false) {
         IntegrityOutcome::Report(r) => r,

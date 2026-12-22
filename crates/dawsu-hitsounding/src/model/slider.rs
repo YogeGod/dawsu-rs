@@ -1,4 +1,22 @@
 use super::*;
+use crate::compile::{ProblemKind, SaveProblem};
+
+impl Hitsounds {
+    /// Gives slider bodies the volume `drawn` asks for where `problems` holds their head back for a
+    /// sample mix: compile then writes neither, since only the mix has the head's index and volume.
+    /// `self` is read back from what compile wrote. Call this before the mixes go on the heads,
+    /// because a head moves with its body here.
+    pub fn set_body_volumes_beside_mixes(&mut self, drawn: &Hitsounds, problems: &[SaveProblem]) {
+        for problem in problems.iter().filter(|p| matches!(p.kind, ProblemKind::NeedsSampleMix(_))) {
+            let Place::SliderNode { object, node: 0 } = problem.place else { continue };
+            let Some(volume) = drawn.bodies.iter().find(|b| b.object == object && b.volume_changed()).map(|b| b.volume) else { continue };
+            if let Some(body) = self.bodies.iter().position(|b| b.object == object) {
+                self.set_body_volume(body, volume);
+                self.bodies[body].beside_mix = true;
+            }
+        }
+    }
+}
 
 impl SliderBody {
     pub(crate) fn set_tick_bank(&mut self, set: SampleSet) {

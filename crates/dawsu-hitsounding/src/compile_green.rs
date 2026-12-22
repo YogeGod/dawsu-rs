@@ -38,6 +38,8 @@ impl Point<'_> {
 
 /// A green line to add before a part's lookup (green-line placement only).
 pub(crate) struct Green {
+    /// The earliest time the line may sit at.
+    at: f64,
     pub(crate) lookup: f64,
     pub(crate) index: i32,
     pub(crate) volume: i32,
@@ -50,13 +52,19 @@ pub(crate) struct Green {
 impl Green {
     /// For one part: the line at its lookup minus 5 ms.
     pub(crate) fn part(lookup: f64, index: i32, volume: i32) -> Green {
-        Green { lookup, index, volume, body_lookup: None, readers: vec![lookup] }
+        Green { at: lookup - CONTROL_POINT_LENIENCY, lookup, index, volume, body_lookup: None, readers: vec![lookup] }
+    }
+
+    /// For a slider's body without its head: the line at the body's own lookup, 1 ms after the
+    /// head's, where the head's restoring line goes too.
+    pub(crate) fn body_alone(body_lookup: f64, index: i32, volume: i32) -> Green {
+        Green { at: body_lookup, ..Green::part(body_lookup, index, volume) }
     }
 
     /// For a slider's head and body together: one line at the head's lookup minus 5 ms covering
     /// both `head_lookup` (`start + 5 ms`) and `body_lookup` (`start + 6 ms`).
     pub(crate) fn head_and_body(head_lookup: f64, body_lookup: f64, index: i32, volume: i32) -> Green {
-        Green { lookup: head_lookup, index, volume, body_lookup: Some(body_lookup), readers: vec![head_lookup, body_lookup] }
+        Green { body_lookup: Some(body_lookup), readers: vec![head_lookup, body_lookup], ..Green::part(head_lookup, index, volume) }
     }
 }
 
@@ -143,8 +151,8 @@ fn restore_consumed(
     *cp = ControlPoints::from_file(trial);
 }
 
-/// Adds a green line at `g.lookup - 5 ms` (or 1 ms after an intervening mapper line still at or
-/// before `g.lookup`) giving its readers `g.index` and `g.volume`, and schedules a restoring line
+/// Adds a green line at `g.at` (or 1 ms after an intervening mapper line still at or before
+/// `g.lookup`) giving its readers `g.index` and `g.volume`, and schedules a restoring line
 /// at the next differing lookup's own timestamp when needed.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn place_green(
@@ -159,7 +167,7 @@ pub(crate) fn place_green(
 ) -> Result<(), ProblemKind> {
     const EPS: f64 = 1e-6;
     let max_reader = g.readers.iter().copied().fold(g.lookup, f64::max);
-    let base_at = g.lookup - CONTROL_POINT_LENIENCY;
+    let base_at = g.at;
     let other = |t: f64, line: LineId| !(line == own && g.readers.contains(&t));
 
     // Snapshot control points before consuming any pending restore from this compile() call so
