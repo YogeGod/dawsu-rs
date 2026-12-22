@@ -707,6 +707,35 @@ mod tests {
     }
 
     #[test]
+    fn a_2_4_0_mix_with_the_copy_left_out_is_kept_on_the_next_export() {
+        let extras = [standard(SampleSet::Normal, Hitsound::Normal, 4), standard(SampleSet::Soft, Hitsound::Clap, 1)];
+        let files = ["normal-hitnormal3.wav", "normal-hitnormal4.wav"];
+        let (scratch, mut app, target) = mapset_with("default-copy-2-4-0", "256,192,1000,1,0,1:0:3:100:", &files, &extras);
+        for file in files {
+            let late = [vec![0.0; 960], vec![0.2; 4_800]].concat();
+            std::fs::write(scratch.path(file), dawsu_export::mixdown::encode_wav16(&late).unwrap()).unwrap();
+        }
+        let before = export_names(&scratch);
+        let id = preview(&mut app, &target);
+        let mut first = export(&mut app, id, &scratch);
+        let mix = first.keys().find(|name| name.contains("hitnormal") && !before.contains(*name)).expect("a merged hitnormal").clone();
+        // 2.4.0 wrote the same file with 24 silent frames first.
+        let samples = dawsu_audio::decode(&scratch.path(&mix)).unwrap().samples.to_vec();
+        assert!(samples[0] != 0.0, "made anew: starts at the hit");
+        let old = dawsu_export::mixdown::encode_wav16(&[vec![0.0; 48], samples].concat()).unwrap();
+        std::fs::write(scratch.path(&mix), &old).unwrap();
+        first.insert(mix, old);
+
+        let id = preview(&mut app, &target);
+        let second = export(&mut app, id, &scratch);
+        assert!(second == first, "same files, same index: {:?}", second.keys());
+    }
+
+    fn export_names(scratch: &Scratch) -> std::collections::BTreeSet<String> {
+        std::fs::read_dir(scratch.path("")).unwrap().flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect()
+    }
+
+    #[test]
     fn generate_base_with_paired_samples_holds_back_one_default_copy() {
         let (scratch, mut app, _target) = mapset("default-copy-base", standard(SampleSet::Soft, Hitsound::Clap, 1));
         app.set_export_settings(crate::ExportSettings { pair_samples: true, ..crate::ExportSettings::default() }).unwrap();

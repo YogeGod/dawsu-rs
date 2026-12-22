@@ -96,6 +96,8 @@ mod tests {
         let clip = AudioClip { samples, channels: 1, sample_rate: sr };
         let recipe = SampleEditRecipe { remove_leading_silence: true, zero_cross_snap: true, ..Default::default() };
         let res = render_sample(&clip, &recipe).unwrap();
+        let exact = render_sample(&clip, &SampleEditRecipe { zero_cross_snap: false, ..recipe.clone() }).unwrap();
+        assert_eq!(exact.metrics.trim_start_frame, 4_801, "no margin: the sine's first frame is 0");
         // First audible frame should now be well under 5 ms (240 frames).
         let first_audible = res.clip.samples.iter().position(|&s| s.abs() >= 0.01).unwrap();
         assert!(first_audible <= 240, "expected impact <= 5 ms, got frame {first_audible}");

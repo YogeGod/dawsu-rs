@@ -263,6 +263,26 @@ mod tests {
     }
 
     #[test]
+    fn a_quiet_file_keeps_its_soft_attack_and_2_4_0s_version_is_known() {
+        // 10 ms of silence, then a 3 ms rise to a quiet level.
+        let soft = |level: f32, frames: usize| -> Vec<f32> {
+            let mut pcm = vec![0.0; 960];
+            pcm.extend((0..frames).flat_map(|i| [level * ((i + 1) as f32 / 144.0).min(1.0); 2]));
+            pcm
+        };
+        for level in [0.005, 0.0005] {
+            let pcm = soft(level, 2_400);
+            let finished = finish(pcm.clone(), 1.0);
+            assert_eq!(finished.pcm, pcm[960..], "peak {level}: only the silence is cut");
+            let first = pcm.iter().position(|s| *s >= TRIM_THRESHOLD).map_or(0, |i| i / 2 - 24);
+            assert_eq!(finished.with_margin.as_deref(), Some(&pcm[first * 2..]));
+        }
+        let short = finish(soft(0.5, 200), 1.0);
+        assert_eq!((short.pcm.len(), short.with_margin.map(|pcm| pcm.len())), (2_400, Some(2_400)), "both are padded to 25 ms");
+        assert_eq!(finish(burst(0, 2_400, 0.5), 1.0).with_margin, None);
+    }
+
+    #[test]
     fn a_short_file_is_padded_to_25_ms_and_1024_bytes() {
         let rendered = master(vec![cue(burst(0, 10, 0.5), 1.0)], MixFormat::Wav16, &|| false).unwrap();
         assert!(rendered.bytes.len() >= MIN_FILE_BYTES);

@@ -432,11 +432,17 @@ impl MixFiles {
             Some(found) => *found,
             None => {
                 let resolve = |lane: &Lane| sample_path(lane, assets.root, assets.pending, assets.defaults, &assets.defaults_list);
-                let merged =
+                let mut merged =
                     keep::merge(assets, indexes, &roles.earlier_at, target, &merge, object_normal, &resolve, &mut roles.clips, skip_same_slot_skin, cancel)?;
-                let earlier = (!skip_same_slot_skin)
-                    .then(|| keep::found_with_left_out_copies(assets, indexes, &roles.earlier_at, target, &merge, &merged, layers))
-                    .flatten();
+                let find = |merged: &keep::Merged| keep::found_with_left_out_copies(assets, indexes, &roles.earlier_at, target, &merge, merged, layers);
+                let mut earlier = if skip_same_slot_skin { None } else { find(&merged) };
+                if !skip_same_slot_skin && earlier.is_none() {
+                    let written = merged.clone().into_2_4_0();
+                    earlier = find(&written);
+                    if earlier.is_some() {
+                        merged = written;
+                    }
+                }
                 let keep::Merged { volume, orig_indices, outputs, notes, skin_slots, needs_skin_hitnormal, .. } = merged;
                 // Another hit of this plan, or of an earlier target of the same write, may have found
                 // the same earlier index (the same sounds at another volume, a difficulty copied from

@@ -137,6 +137,8 @@ mod tests {
         assert_eq!(lead_frames(&hit(0), 1), 0, "no lead-in: nothing to cut");
         assert_eq!(lead_frames(&hit(3), 1), 0, "a few frames: on time");
         assert_eq!(lead_frames(&[0.0; 100], 1), 0, "silence stays as it is");
+        let quiet = [vec![0.0; 480], (1..=960).map(|i| 0.005 * (i as f32 / 144.0).min(1.0)).collect()].concat();
+        assert_eq!(lead_frames(&quiet, 1), 480, "a soft attack stays whole");
     }
 
     #[test]

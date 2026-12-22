@@ -141,7 +141,8 @@ pub(super) struct Merged {
 }
 
 impl Merged {
-    fn into_2_4_0(mut self) -> Self {
+    /// These files with the bytes 2.4.0 wrote.
+    pub(super) fn into_2_4_0(mut self) -> Self {
         for (output, bytes) in self.outputs.iter_mut().zip(self.with_margin.drain(..)) {
             if let Some(bytes) = bytes {
                 output.3 = bytes;
@@ -285,6 +286,27 @@ mod tests {
 
     fn sine(level: f32) -> Vec<u8> {
         encode_wav16(&(0..9600).map(|i| level * (2.0 * std::f32::consts::PI * (i / 2) as f32 / 48.0).sin()).collect::<Vec<_>>()).unwrap()
+    }
+
+    /// Generate's role files and slider audio keep what 2.4.0 wrote, in WAV and OGG.
+    #[test]
+    fn roles_and_slider_audio_keep_the_files_2_4_0_wrote() {
+        let cue = || {
+            let samples = [vec![0.0; 960], vec![0.4; 9_600]].concat();
+            let clip = std::sync::Arc::new(dawsu_audio::AudioClip { samples, channels: 2, sample_rate: 48_000 });
+            vec![dawsu_audio::ScheduledSound { at_ms: 0.0, end_ms: None, clip, gain: 1.0, strip_id: 0 }]
+        };
+        for format in [dawsu_export::MixFormat::Wav16, dawsu_export::MixFormat::OggVorbis] {
+            let new = dawsu_export::rc_master::master(cue(), format, &|| false).unwrap();
+            let old = new.with_margin.clone().expect("2.4.0 kept 0.5 ms");
+            let kept = super::slider_file(cue(), false, format, &|| false, |mix| mix.bytes == old).unwrap();
+            assert_eq!(kept.bytes, old);
+            let roles = vec![(SampleSet::Soft, Hitsound::Clap, cue(), false)];
+            let kept = super::roles(roles.clone(), format, false, &|| false, |roles| roles[0].2.bytes == old).unwrap();
+            assert_eq!(kept[0].2.bytes, old);
+            let made = super::roles(roles, format, false, &|| false, |_| false).unwrap();
+            assert_eq!(made[0].2.bytes, new.bytes, "nothing on disk: made anew");
+        }
     }
 
     /// One Save's per-role mix of two loud hitnormals at 70, against `expected` (the `.osu` an
