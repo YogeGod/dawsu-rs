@@ -1,11 +1,11 @@
 //! Choose the implicit hitnormal without changing any other difficulty's playback.
-use super::{Assets, StagedMix, has_contents, name_is_reserved};
+use super::{Assets, StagedMix, name_is_reserved};
 use crate::STANDARD_SILENT_WAV;
+use crate::sample_checks::is_blank_wav;
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
 use dawsu_hitsounding::{Hitsounds, LaneSource, rules};
 use std::collections::BTreeSet;
 
-#[derive(Default)]
 pub(super) struct Blanks {
     reserved: BTreeSet<String>,
     pending: BTreeSet<String>,
@@ -24,7 +24,7 @@ impl Blanks {
             }
         }
         let mut pending = assets.pending.taken_names();
-        pending.extend(staged.iter().filter(|m| m.wav != STANDARD_SILENT_WAV).filter_map(|m| m.path.file_name()?.to_str().map(str::to_ascii_lowercase)));
+        pending.extend(staged.iter().filter(|m| !is_blank_wav(&m.wav)).filter_map(|m| m.path.file_name()?.to_str().map(str::to_ascii_lowercase)));
         let existing = assets.folder_files.iter().map(|name| name.to_ascii_lowercase()).collect();
         Ok(Self { reserved, pending, existing })
     }
@@ -35,7 +35,7 @@ impl Blanks {
         staged: impl Iterator<Item = &'s StagedMix> + Clone,
         index: u32,
         object: SampleSet,
-    ) -> Option<(SampleSet, String)> {
+    ) -> Option<(SampleSet, String, Vec<u8>)> {
         let mut free = None;
         for set in [object, SampleSet::Soft, SampleSet::Normal, SampleSet::Drum] {
             let name = rules::sample_file_name(set, Sound::Hit(Hitsound::Normal), CustomIndex::new(index))?;
@@ -44,15 +44,19 @@ impl Blanks {
                 continue;
             }
             if let Some(m) = staged.clone().find(|m| m.path.file_stem().is_some_and(|s| s.to_str().is_some_and(|s| s.eq_ignore_ascii_case(stem)))) {
-                if m.wav == STANDARD_SILENT_WAV {
-                    return Some((set, name));
+                if is_blank_wav(&m.wav) {
+                    return Some((set, name, m.wav.clone()));
                 }
                 continue;
             }
             if self.existing.contains(&name) {
                 let actual = assets.folder_files.iter().find(|n| n.eq_ignore_ascii_case(&name))?;
-                if has_contents(assets.root, actual, &STANDARD_SILENT_WAV) {
-                    return Some((set, actual.clone()));
+                if let Ok(path) = crate::safe_child(assets.root, actual)
+                    && std::fs::metadata(&path).is_ok_and(|m| m.len() == 44)
+                    && let Ok(bytes) = std::fs::read(path)
+                    && is_blank_wav(&bytes)
+                {
+                    return Some((set, actual.clone(), bytes));
                 }
             } else if free.is_none()
                 && !self.reserved.contains("*")
@@ -61,7 +65,7 @@ impl Blanks {
                 && !name_is_reserved(&name, &self.existing)
                 && rules::standard_plays_skin(&assets.folder_index, set, Hitsound::Normal, index as i32)
             {
-                free = Some((set, name));
+                free = Some((set, name, STANDARD_SILENT_WAV.to_vec()));
             }
         }
         free
@@ -92,7 +96,7 @@ fn reserved_names(root: &std::path::Path, listing: &[String]) -> Result<BTreeSet
 
 /// Recheck at publish, including difficulties added or changed since preview.
 pub(super) fn check_shared(root: &std::path::Path, mixes: &[&StagedMix]) -> Result<(), String> {
-    let listing = dawsu_osu_format::list_folder(root).map_err(|e| e.to_string())?;
+    let listing = crate::pending::listing(root, &crate::pending::Pending::default())?;
     let mut reserved = reserved_names(root, &listing)?;
     reserved.extend(listing.iter().map(|n| n.to_ascii_lowercase()));
     for mix in mixes {

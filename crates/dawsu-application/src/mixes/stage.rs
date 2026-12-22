@@ -434,12 +434,12 @@ impl MixFiles {
             if roles.blanks.is_none() {
                 roles.blanks = Some(Blanks::read(assets, target, roles.already_staged)?);
             }
-            if let Some((set, name)) =
+            if let Some((set, name, bytes)) =
                 roles.blanks.as_ref().and_then(|b| b.choose(assets, self.staged.iter().chain(roles.already_staged), index.get(), object_normal))
             {
                 indexes.reserve_index(index.get());
                 if !self.staged.iter().chain(roles.already_staged).any(|m| m.path == assets.root.join(&name)) {
-                    self.staged.push(StagedMix::indexed_bytes(assets.root, &name, index.get(), crate::STANDARD_SILENT_WAV.to_vec()));
+                    self.staged.push(StagedMix::indexed_bytes(assets.root, &name, index.get(), bytes));
                 }
                 replace_moment_with_volume(target, moment, merge.hits(index.get(), set), layers[0].1);
                 return Ok(());

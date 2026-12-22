@@ -58,7 +58,7 @@ fn silent_normal_default_preserves_saved_choice() {
 }
 
 #[test]
-fn silent_normal_thrashing_circle_reuses_blank_or_avoids_a_full_index() {
+fn silent_normal_thrash_circle_reuses_blank_or_avoids_a_full_index() {
     for case in ["free", "reused", "full"] {
         let scratch = Scratch::new("silent-normal-thrash");
         let dir = scratch.path("map");
@@ -68,8 +68,9 @@ fn silent_normal_thrashing_circle_reuses_blank_or_avoids_a_full_index() {
         let clap = "drum-hitclap5.wav";
         wav(&dir.join(clap), 4096);
         wav(&dir.join("drum-hitnormal5.wav"), 4096);
+        let expected = if case == "reused" { crate::sample_checks::silent_wav_44(44100, 2) } else { crate::STANDARD_SILENT_WAV.to_vec() };
         if case == "reused" {
-            fs::write(&blank, crate::STANDARD_SILENT_WAV).unwrap();
+            fs::write(&blank, &expected).unwrap();
         }
         if case == "full" {
             wav(&dir.join("SOFT-HITNORMAL5.OGG"), 4096);
@@ -91,7 +92,7 @@ fn silent_normal_thrashing_circle_reuses_blank_or_avoids_a_full_index() {
             continue;
         }
         assert!(out.contains("186,85,60039,1,8,2:3:0:0:"), "{out}");
-        assert_eq!(fs::read(&blank).unwrap(), crate::STANDARD_SILENT_WAV);
+        assert_eq!(fs::read(&blank).unwrap(), expected);
         assert_eq!(ledger(&app).contains(&"soft-hitnormal5.wav".into()), case == "free");
         let normal = dawsu_hitsounding::rules::read_sample_file_name("drum-hitnormal5.wav").unwrap();
         app.doc_session.document.as_mut().unwrap().composer.apply("Kick", |hits| hits.add_hit(MomentId(0), normal));
