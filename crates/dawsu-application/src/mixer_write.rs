@@ -418,6 +418,33 @@ mod tests {
         assert!((heard(&app, "normal-hitnormal2") - 0.125).abs() < 0.001, "written twice at half volume");
     }
 
+    /// Without a Save the map keeps the old sound, so its fader and effects must still be there.
+    #[test]
+    fn quitting_without_a_save_keeps_the_fader_and_effects_of_the_old_sound() {
+        use crate::mixer_fx::tests::{MockHostHandle, MockHostState};
+        let (_scratch, mut app) = open("mixer-write-discard");
+        let map = app.document().unwrap().path.clone();
+        app.install_mock_fx_host(Box::new(MockHostHandle { inner: Arc::new(std::sync::Mutex::new(MockHostState::new(0))) }));
+        let kick = SampleIdentity::File("normal-hitnormal2.wav".into());
+        let strip = lane_strip(&kick);
+        app.set_lane_gain(kick.clone(), 0.5);
+        app.mixer_fx_add_insert(&strip, "Off.vst3".into(), None, None).unwrap();
+        let off = app.mixer_fx_snapshot().strips[&strip][0].slot_id.clone();
+        app.mixer_fx_set_bypass(&strip, &off, true).unwrap();
+        app.start_mixer_write().unwrap();
+        wait(&mut app, rendered);
+        assert_eq!(app.write_mixer_sounds(&[0]), Ok(1));
+        assert!(app.is_dirty());
+
+        app.save_session().unwrap();
+        app.open_now(crate::OpenSource::Map(map));
+        wait(&mut app, |app| app.document().is_some() && !app.is_busy());
+        assert_eq!(app.lane_gain(&kick), 0.5);
+        let strips = app.mixer_fx_snapshot().strips;
+        assert_eq!(strips.keys().collect::<Vec<_>>(), [&strip], "and nothing of the version that is gone");
+        assert_eq!(strips[&strip].iter().map(|slot| (slot.name.as_str(), slot.bypassed)).collect::<Vec<_>>(), [("Off", true)]);
+    }
+
     /// The effect that is on leaves the Mixer although the file gets the same bytes, and one that
     /// is off stays there although its plug-in is gone.
     #[test]

@@ -75,6 +75,15 @@ fn media_names_each_files_lane_and_lists_the_files_no_hit_plays() {
     assert!(h.query_by_label("spare.wav").is_some() && h.query_by_label("soft-hitclap2.wav").is_none());
     h.get_by_label("Unused").click();
     step_until(&mut h, WAIT, |n| n.browser.cached_row_count() == 3);
+
+    // Save puts a blank hitnormal beside the clap when it is alone. No lane has that file.
+    let normal = h.state().scene.as_ref().unwrap().lanes.iter().position(|lane| lane.sample.as_deref() == Some("soft-hitnormal2.wav")).unwrap();
+    assert!(h.state_mut().app.toggle_step_hit(normal, 1000.0));
+    h.state_mut().app.save();
+    settle_jobs(&mut h, "save the lone clap");
+    step_until(&mut h, WAIT, |n| n.browser.cached_row_count() == 4);
+    let names = &h.state().browser.source.as_ref().unwrap().lane_names;
+    assert_eq!(names.get("normal-hitnormal2.wav").map(String::as_str), Some("No lane · osu! plays it"), "{names:?}");
 }
 
 /// Mixer › Write into sounds…: the fader goes into the sound file, and Undo brings both back.

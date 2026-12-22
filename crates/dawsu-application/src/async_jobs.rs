@@ -129,6 +129,7 @@ impl AsyncJobsState {
     pub(crate) fn drop_mixer_fx_loads(&mut self) {
         self.mixer_fx_load_seq = self.mixer_fx_load_seq.wrapping_add(1);
         self.mixer_fx_restore.clear();
+        (self.mixer_fx_add, self.mixer_fx_result) = (None, None);
     }
 
     pub(crate) fn is_active(&self) -> bool {
@@ -634,6 +635,8 @@ Version: Normal
             let loading = app.begin_mixer_fx_restore_session(Some(saved));
             let (send, recv) = mpsc::channel();
             app.jobs.async_jobs.mixer_fx_restore.push(recv);
+            let (_adding, added) = mpsc::channel();
+            app.jobs.async_jobs.mixer_fx_add = Some(added);
             let seq = app.jobs.async_jobs.mixer_fx_load_seq;
             if closes {
                 app.unload_all_mixer_fx();
@@ -643,6 +646,7 @@ Version: Normal
             let loaded = send.send(MixerFxRestoreWorkerOutput { seq, outcomes: vec![(loading[0].clone(), Err("the file is gone".into()))] });
             app.poll();
             assert_eq!(loaded.is_err(), closes);
+            assert_eq!(app.jobs.async_jobs.is_adding_mixer_fx(), !closes, "the next difficulty can add effects at once");
             if !closes {
                 assert_eq!(app.mixer_fx_snapshot().strips["master"][0].unavailable_reason.as_deref(), Some("the file is gone"), "the load counts");
             }

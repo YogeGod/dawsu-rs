@@ -331,7 +331,13 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
             // A loose file's empty lane is only the file again.
             (is_played(file) || name != *file).then(|| (file.clone(), line))
         };
-        let lane_names = lane_rows.iter().filter_map(lane_use).collect();
+        let mut lane_names: HashMap<_, _> = lane_rows.iter().filter_map(lane_use).collect();
+        // A blank hitnormal or a mix that Save made.
+        if !played.is_empty() {
+            for entry in entries.as_slice().iter().filter(|entry| is_played(&entry.rel_path)) {
+                lane_names.entry(entry.rel_path.clone()).or_insert_with(|| "No lane · osu! plays it".into());
+            }
+        }
         let searchable = if titled {
             let mut search = entries.as_slice().to_vec();
             for entry in &mut search {

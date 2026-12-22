@@ -165,10 +165,13 @@ pub fn find_unused_sounds(request: UnusedSoundsRequest) -> Result<UnusedSounds, 
 }
 
 impl Application {
-    /// The mapset files a hit or a slider of the open difficulty plays, lowercased.
+    /// The mapset files the open difficulty plays, lowercased: those of the hits and sliders shown
+    /// now, and those of its file on disk, which also plays blank hitnormals and mixes.
     pub fn played_files(&self) -> BTreeSet<String> {
-        let hits = self.doc_session.document.as_ref().map(|document| document.composer.hitsounds());
-        hits.into_iter().flat_map(pending::hit_files).map(|name| name.replace('\\', "/")).collect()
+        let Some(document) = self.doc_session.document.as_ref() else { return BTreeSet::new() };
+        let on_disk = pending::played_names(&document.file, &document.files);
+        let names = pending::hit_files(document.composer.hitsounds()).into_iter().chain(on_disk);
+        names.map(|name| name.replace('\\', "/").to_ascii_lowercase()).collect()
     }
 
     /// The request for [`find_unused_sounds`], with the lanes that have no hits already in it.
@@ -313,6 +316,30 @@ mod tests {
         // soft-hitwhistle2 shares index 2 with a played clap, but nothing plays it.
         assert_eq!(names(&find(&app)), ["old kick.wav", "sb/bang.wav", "soft-hitclap4.wav", "soft-hitwhistle2.wav"]);
         assert_eq!(dawsu_osu_format::list_folder(&scratch.path("mapset")).unwrap(), before);
+    }
+
+    /// Save puts a blank hitnormal beside a clap that is alone. No lane has it, but osu! plays it.
+    #[test]
+    fn a_blank_hitnormal_counts_as_played_after_a_save_and_after_reopening() {
+        let (_scratch, mut app) = mapset("unused-blank");
+        let map = app.document().unwrap().path.clone();
+        app.doc_session.document.as_mut().unwrap().composer.apply("Clap only", |hits| {
+            hits.set_moment_state(dawsu_hitsounding::MomentId(0), 70, [(clap(4), 70)]);
+        });
+        app.save();
+        settle(&mut app);
+        if app.save_review_pending() {
+            app.answer_save_review(true);
+            settle(&mut app);
+        }
+        assert!(app.error().is_none() && !app.is_dirty(), "{:?}", app.error());
+        for when in ["saved", "reopened"] {
+            let played = app.played_files();
+            assert!(played.contains("soft-hitnormal4.wav") && played.contains("soft-hitclap4.wav"), "{when}: {played:?}");
+            assert!(!played.contains("soft-hitwhistle2.wav"), "{when}: {played:?}");
+            app.open_now(crate::OpenSource::Map(map.clone()));
+            settle(&mut app);
+        }
     }
 
     #[test]

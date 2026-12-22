@@ -341,7 +341,8 @@ mod tests {
     }
 
     /// The new sound takes the fader and the effect that is off along. The old one has them for
-    /// Undo only, so the project does not keep them twice.
+    /// Undo only, so the project does not keep them twice. Until the Save it has the old one's,
+    /// because the map on disk still plays that sound.
     #[test]
     fn a_bounce_without_effects_saves_the_strip_once() {
         let (_scratch, mut app, clap, _) = open("lane-fx-bounce-dry");
@@ -358,8 +359,11 @@ mod tests {
         assert_ne!(new, app.lane_plays(&clap));
         let hits = app.document().unwrap().composer.hitsounds();
         assert_eq!(app.mixer_fx_to_save(hits).unwrap().strips.keys().collect::<Vec<_>>(), [&lane_strip(&new)]);
-        let settings = app.session_settings(None, None, None, None).unwrap();
-        assert_eq!(settings.lane_gains.into_iter().collect::<Vec<_>>(), [(crate::project::lane_key(&new), 0.5)]);
+        for (saved_slots, sound) in [(None, app.lane_plays(&clap)), (Some(Default::default()), new)] {
+            let settings = app.session_settings(None, saved_slots, None, None).unwrap();
+            assert_eq!(settings.lane_gains.into_iter().collect::<Vec<_>>(), [(crate::project::lane_key(&sound), 0.5)]);
+            assert_eq!(settings.mixer_fx.unwrap().strips.keys().collect::<Vec<_>>(), [&lane_strip(&sound)]);
+        }
     }
 
     #[test]

@@ -350,6 +350,9 @@ impl Application {
         if document.project_save_block.is_some() {
             return None;
         }
+        // Until a Save the map on disk plays the old version of a sound. The project then keeps the
+        // fader and effects of that one, also when an unsaved edit has a new version.
+        let on_disk = if saved_slots.is_some() { document.composer.hitsounds() } else { &document.written };
         Some(project::SessionSettings {
             unanchored: saved_hits.or_else(|| self.doc_session.project.as_ref().and_then(|p| p.settings.unanchored.clone())),
             song_offset: self.editor_view.song_offset,
@@ -408,7 +411,7 @@ impl Application {
             }),
             drum_map_json: document.drum_map_json.clone(),
             drum_view_enabled: document.drum_view_enabled,
-            mixer_fx: self.mixer_fx_to_save(document.composer.hitsounds()),
+            mixer_fx: self.mixer_fx_to_save(on_disk),
             drum_stem_path: self.playback.drum_stem_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
             hit_colors: crate::colors::collect_project_hit_colors(document.composer.hitsounds()),
             wave_gain: crate::wave_gain::saved(self.editor_view.wave_gain),
@@ -417,7 +420,7 @@ impl Application {
                 .lane_gains
                 .iter()
                 .filter(|(_, gain)| gain.is_finite() && (**gain - 1.0).abs() >= 1e-4)
-                .filter(|(sound, _)| !self.is_for_undo_only(document.composer.hitsounds(), sound))
+                .filter(|(sound, _)| !self.is_for_undo_only(on_disk, sound))
                 .map(|(lane, gain)| (project::lane_key(lane), gain.clamp(0.0, 2.0)))
                 .collect(),
             pending_overwrites: document.pending.files().filter(|f| f.overwrite).map(|f| f.name.to_ascii_lowercase()).collect(),
