@@ -13,9 +13,9 @@ use crate::decompile::{Decompiled, decompile};
 use crate::index_packing::AdditionOnlyNormal;
 use crate::lazer::control_points::{CONTROL_POINT_LENIENCY, ControlPoints, offset_for};
 use crate::model::{Hitsounds, LaneSource, Moment, MomentId, ObjectId, Place};
-use crate::rules::{MINIMUM_PLAYED_VOLUME, played_volume};
+use crate::rules::{self, MINIMUM_PLAYED_VOLUME, played_volume};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, SongTime, Sound};
-use dawsu_osu_format::{OsuFile, find_case_insensitive};
+use dawsu_osu_format::{FolderIndex, OsuFile, find_case_insensitive};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 mod keep_volumes;
@@ -431,7 +431,7 @@ fn hitnormal(set: SampleSet, index: u32) -> SampleIdentity {
 
 /// Applies `AdditionOnlyNormal` when a matched moment carries only additions (whistle/finish/clap)
 /// and no hitnormal or custom sample file.
-fn apply_addition_only_normal(lanes: &mut Vec<SampleIdentity>, target_set: SampleSet, policy: AdditionOnlyNormal) {
+fn apply_addition_only_normal(lanes: &mut Vec<SampleIdentity>, target_set: SampleSet, policy: AdditionOnlyNormal, folder: &FolderIndex) {
     if policy == AdditionOnlyNormal::Difficulty || lanes.is_empty() {
         return;
     }
@@ -450,11 +450,22 @@ fn apply_addition_only_normal(lanes: &mut Vec<SampleIdentity>, target_set: Sampl
         Some(resolved_set) => {
             lanes.insert(0, hitnormal(resolved_set, add_index));
         }
-        // Custom additions are resolved during staging, with the whole mapset available.
-        None if lanes.iter().all(|l| matches!(l,SampleIdentity::Standard{index,..} if index.get()==0)) => {
-            lanes.insert(0, hitnormal(target_set, 0));
+        None => {
+            let from_skin = |lane: &SampleIdentity| match lane {
+                SampleIdentity::Standard { set, sound: Sound::Hit(role), index } => rules::standard_plays_skin(folder, *set, *role, index.get() as i32),
+                _ => false,
+            };
+            // Additions of the player's skin, also at a number without a file, play with its
+            // hitnormal. Custom ones are resolved during staging, with the whole mapset available.
+            if lanes.iter().all(from_skin) {
+                for lane in lanes.iter_mut() {
+                    if let SampleIdentity::Standard { index, .. } = lane {
+                        *index = CustomIndex::new(0);
+                    }
+                }
+                lanes.insert(0, hitnormal(target_set, 0));
+            }
         }
-        None => {}
     }
 }
 
@@ -493,6 +504,7 @@ fn plan_target(
     progress: &mut dyn FnMut(usize, usize),
 ) -> Option<TargetOutcome> {
     let CopyContext { source, source_file, folder_files, options } = *ctx;
+    let folder = FolderIndex::new(folder_files);
     let mut to = match decompile(target, folder_files, cancel, progress) {
         Decompiled::Done(h) => h,
         Decompiled::UnsupportedMode { mode } => return Some(TargetOutcome::UnsupportedMode { mode }),
@@ -592,7 +604,7 @@ fn plan_target(
                 }
                 let volume = if options.copy_volumes && !preserve_volume { layers.first().map_or(m.volume(), |(_, volume)| *volume) } else { m.volume() };
                 let mut lanes_vec = lanes.into_iter().collect::<Vec<_>>();
-                apply_addition_only_normal(&mut lanes_vec, target_state.set, options.addition_only_normal);
+                apply_addition_only_normal(&mut lanes_vec, target_state.set, options.addition_only_normal, &folder);
                 (lanes_vec, volume)
             }
             Some(sources) => {
@@ -600,7 +612,7 @@ fn plan_target(
                 let own: Vec<SampleIdentity> = s.hits().cloned().collect();
                 let mut lanes = if options.copy_sample_sets { own } else { retarget(&own, target_state.set, target_state.index) };
                 let prev_len = lanes.len();
-                apply_addition_only_normal(&mut lanes, target_state.set, options.addition_only_normal);
+                apply_addition_only_normal(&mut lanes, target_state.set, options.addition_only_normal, &folder);
                 let inserted_normal = lanes.len() > prev_len;
                 let volume = if !options.copy_volumes || preserve_volume {
                     m.volume()

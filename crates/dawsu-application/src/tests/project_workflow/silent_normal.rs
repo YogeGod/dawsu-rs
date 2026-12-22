@@ -317,8 +317,9 @@ fn silent_normal_sits_beside_a_mix_of_skin_and_custom_additions() {
     assert_no_lane_for_blanks(&app);
 }
 
-/// Previews and runs an Export; gives how many sound files it uses, or what went wrong.
-fn export(app: &mut Application, scratch: &Scratch, options: crate::ExportOptions) -> Result<usize, String> {
+/// Previews and runs an Export; gives how many sound files it uses and how many copies of default
+/// sounds it asks about, or what went wrong.
+fn export(app: &mut Application, scratch: &Scratch, options: crate::ExportOptions) -> Result<(usize, usize), String> {
     let id = app.request_export_preview(options)?;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
@@ -330,7 +331,7 @@ fn export(app: &mut Application, scratch: &Scratch, options: crate::ExportOption
         assert!(std::time::Instant::now() < deadline, "the preview did not finish");
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
-    let files = app.export_status().preview.map_or(0, |preview| preview.plan.mix_paths().count());
+    let files = app.export_status().preview.map_or((0, 0), |preview| (preview.plan.mix_paths().count(), preview.default_copies.len()));
     app.run_export_in(id, scratch.path("backups"))?;
     while app.is_busy() {
         app.poll();
@@ -394,7 +395,7 @@ fn silent_normal_export_writes_no_file_for_a_skin_whistle() {
         open(&mut app, path);
         let whistle = app.document().unwrap().composer.hitsounds().moments()[0].hits().find(|lane| project::lane_key(lane).contains("whistle")).cloned();
         draw(&mut app, 0, 80, &[whistle.unwrap()]);
-        export(&mut app, &scratch, to(&[&target])).unwrap();
+        assert_eq!(export(&mut app, &scratch, to(&[&target])), Ok((0, 0)), "index {index}");
         assert_eq!(sounds(&dir), Vec::<String>::new(), "index {index}");
         assert_eq!(osu_plays(&target), ["skin soft-hitnormal", "skin soft-hitwhistle"], "index {index}");
     }
@@ -411,7 +412,7 @@ fn silent_normal_blank_with_capitals_in_its_name_is_used_once() {
     for moment in [0, 1] {
         draw(&mut app, moment, 80, std::slice::from_ref(&clap));
     }
-    assert_eq!(export(&mut app, &scratch, to(&[&target])), Ok(1));
+    assert_eq!(export(&mut app, &scratch, to(&[&target])), Ok((1, 0)));
     assert_eq!(sounds(&dir), ["Soft-HitNormal5.wav", "drum-hitclap5.wav"]);
     assert_eq!(count(&osu_plays(&target), "Soft", "HitNormal5"), 2);
 }
@@ -470,6 +471,63 @@ fn silent_normal_export_to_two_difficulties_keeps_the_skin_hitnormal_of_the_othe
     assert_eq!(osu_plays(&hard), ["drum-hitclap5.wav", "skin soft-hitnormal"]);
     assert_eq!(osu_plays(&easy), ["drum-hitclap5.wav", "normal-hitnormal5.wav"]);
     assert_eq!(fs::read(dir.join("normal-hitnormal5.wav")).unwrap(), crate::STANDARD_SILENT_WAV);
+}
+
+/// Export clears a hit without a match to the hitnormal of the open difficulty's timing line. That
+/// one comes from the skin here, and no difficulty on the disk plays it yet.
+#[test]
+fn silent_normal_export_keeps_a_skin_hitnormal_that_the_export_itself_makes() {
+    for base in [false, true] {
+        let scratch = Scratch::new("silent-normal-cleared");
+        let dir = scratch.path("map");
+        fs::create_dir(&dir).unwrap();
+        for name in ["drum-hitclap5.wav", "drum-hitnormal5.wav"] {
+            wav(&dir.join(name), 4096);
+        }
+        let (path, easy, hard) = (dir.join("test [Hard].osu"), dir.join("easy.osu"), dir.join("hard.osu"));
+        fs::write(&path, format!("{}186,85,1000,1,8,3:3:5:80:\n", MAP.replace("4,2,0,80", "4,2,5,80"))).unwrap();
+        fs::write(&easy, format!("{MAP}100,100,1000,1,0,0:0:0:0:\n")).unwrap();
+        fs::write(&hard, format!("{MAP}100,100,2000,1,0,0:0:0:0:\n")).unwrap();
+        let mut app = opened(&scratch, &path);
+        let clap = dawsu_hitsounding::rules::read_sample_file_name("drum-hitclap5.wav").unwrap();
+        draw(&mut app, 0, 80, std::slice::from_ref(&clap));
+        let targets = if base { to(&[&hard]) } else { to(&[&easy, &hard]) };
+        export(&mut app, &scratch, crate::ExportOptions { base, ..targets }).unwrap();
+        assert_eq!(osu_plays(&hard), ["skin soft-hitnormal"], "base {base}");
+        assert_eq!(sounds(&dir), ["drum-hitclap5.wav", "drum-hitnormal5.wav", "normal-hitnormal5.wav"], "base {base}");
+        if !base {
+            assert_eq!(osu_plays(&easy), ["drum-hitclap5.wav", "normal-hitnormal5.wav"]);
+        }
+    }
+}
+
+/// A mix for the next difficulty takes its own index, not the one of the mapper's clap, also when
+/// the blank there is the mapper's.
+#[test]
+fn silent_normal_export_puts_no_mix_at_the_index_of_a_blank_beside_the_mappers_sound() {
+    for (base, blank) in [(false, false), (false, true), (true, false), (true, true)] {
+        let scratch = Scratch::new("silent-normal-packing");
+        let (dir, path, clap) = one_map(&scratch, "186,85,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n");
+        for name in ["soft-hitwhistle3.wav", "drum-hitwhistle4.wav"] {
+            wav(&dir.join(name), 4096);
+        }
+        if blank {
+            fs::write(dir.join("soft-hitnormal5.wav"), crate::sample_checks::silent_wav_44(48_000, 2)).unwrap();
+        }
+        let (easy, hard) = (dir.join("easy.osu"), dir.join("hard.osu"));
+        fs::write(&easy, format!("{MAP}100,100,1000,1,0,0:0:0:0:\n")).unwrap();
+        fs::write(&hard, format!("{MAP}100,100,2000,1,0,0:0:0:0:\n")).unwrap();
+        let mut app = opened(&scratch, &path);
+        draw(&mut app, 0, 80, std::slice::from_ref(&clap));
+        let whistles = ["soft-hitwhistle3.wav", "drum-hitwhistle4.wav"].map(|name| dawsu_hitsounding::rules::read_sample_file_name(name).unwrap());
+        draw(&mut app, 1, 80, &whistles);
+        let targets = if base { to(&[&hard]) } else { to(&[&easy, &hard]) };
+        export(&mut app, &scratch, crate::ExportOptions { base, ..targets }).unwrap();
+        let at_five: Vec<_> = sounds(&dir).into_iter().filter(|name| name.contains("5.")).collect();
+        assert_eq!(at_five, ["drum-hitclap5.wav", "soft-hitnormal5.wav"], "base {base}, blank {blank}");
+        let plays = osu_plays(&hard);
+        assert!(plays.len() == 2 && plays.iter().all(|name| !name.starts_with("skin")), "the mix and its blank: {plays:?}");
+    }
 }
 
 /// osu!lazer plays a file of the Gameplay folder before the one beside the difficulty.

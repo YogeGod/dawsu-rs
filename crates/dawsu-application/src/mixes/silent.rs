@@ -13,10 +13,11 @@ pub(super) struct Blanks {
 }
 
 impl Blanks {
-    pub(super) fn read(assets: &Assets, target: &Hitsounds, staged: &[StagedMix]) -> Result<Self, String> {
+    /// `others`: hitnormals that other difficulties of the same write will play.
+    pub(super) fn read(assets: &Assets, target: &Hitsounds, others: &[SampleIdentity], staged: &[StagedMix]) -> Result<Self, String> {
         let mut reserved = reserved_names(assets.root, assets.folder_files)?;
-        // Include unsaved edits: those compiled on this pass, and those for the other targets.
-        for lane in target.moments().iter().chain(assets.source.moments()).flat_map(|m| m.hits()) {
+        // What is not on the disk yet: this difficulty, the open one, and the others of this write.
+        for lane in target.moments().iter().chain(assets.source.moments()).flat_map(|m| m.hits()).chain(others) {
             if let SampleIdentity::Standard { set, sound: Sound::Hit(Hitsound::Normal), index } = lane
                 && let Some(name) = rules::sample_file_name(*set, Sound::Hit(Hitsound::Normal), *index)
             {

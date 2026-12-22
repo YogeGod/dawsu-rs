@@ -99,7 +99,7 @@ impl StagedMix {
     /// Whether this is the blank that silences a hitnormal. Other difficulties may use its index.
     pub(crate) fn is_blank_hitnormal(&self) -> bool {
         let lane = self.path.file_name().and_then(|name| name.to_str()).and_then(dawsu_hitsounding::rules::read_sample_file_name);
-        self.wav == crate::STANDARD_SILENT_WAV && matches!(lane, Some(SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. }))
+        crate::sample_checks::is_blank_wav(&self.wav) && matches!(lane, Some(SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. }))
     }
 
     pub(crate) fn digest(&self) -> String {
@@ -298,7 +298,10 @@ pub(super) type RoleLayerKey<'l> = (&'l [(SampleIdentity, i32)], Option<SampleSe
 /// What per-role merging remembers across one difficulty's moments: identical layers share one index.
 #[derive(Default)]
 pub(super) struct RoleMerges<'l> {
+    /// Whether a hit without a hitnormal gets a blank one.
     silent: bool,
+    /// Hitnormals that other difficulties of the same write will play.
+    others: &'l [SampleIdentity],
     blanks: Option<silent::Blanks>,
     pub(super) by_layers: HashMap<RoleLayerKey<'l>, (u32, i32)>,
     pub(super) clips: HashMap<SampleIdentity, Arc<AudioClip>>,
@@ -576,7 +579,7 @@ mod tests {
             false,
             crate::export_manifest::SingleSampleFormat::default(),
             &BTreeMap::new(),
-            true,
+            Some(&[]),
             &|| false,
         )
         .unwrap();

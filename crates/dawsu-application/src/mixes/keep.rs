@@ -18,12 +18,14 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// Seeds `mixes` with standard role files already staged by earlier target difficulties.
+/// Seeds `mixes` with standard role files already staged by earlier target difficulties. Not with a
+/// blank hitnormal beside the mapper's own sound: more files at that index would change other hits.
 pub(super) fn seed_staged_roles(mixes: &mut IndexedMixes, already_staged: &[StagedMix]) {
+    let made: BTreeSet<u32> = already_staged.iter().filter(|mix| !mix.is_blank_hitnormal()).filter_map(|mix| mix.index).collect();
     let seeded: Vec<_> = already_staged
         .iter()
         .filter_map(|mix| {
-            let index = mix.index.filter(|&i| i > 1)?;
+            let index = mix.index.filter(|i| *i > 1 && made.contains(i))?;
             let name = mix.path.file_name()?.to_str()?;
             let ext = mix.path.extension()?.to_str()?.to_ascii_lowercase();
             match dawsu_hitsounding::rules::read_sample_file_name(name)? {

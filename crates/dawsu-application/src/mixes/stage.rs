@@ -56,11 +56,13 @@ pub(crate) fn stage_in_file(
         false,
         crate::export_manifest::SingleSampleFormat::MatchMixFormat,
         &BTreeMap::new(),
-        true,
+        Some(&[]),
         cancel,
     )
 }
 
+/// `silent` is `None` when hits without a hitnormal get no blank one. Otherwise it has the
+/// hitnormals that the other difficulties of the same write will play: no blank may replace one.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn stage_in_file_with_options(
     source: &Hitsounds,
@@ -79,7 +81,7 @@ pub(crate) fn stage_in_file_with_options(
     auto_fix: bool,
     single_format: crate::export_manifest::SingleSampleFormat,
     index_schema: &BTreeMap<String, u32>,
-    silent: bool,
+    silent: Option<&[SampleIdentity]>,
     cancel: &dyn Fn() -> bool,
 ) -> Result<(OsuFile, MixFiles), String> {
     let mut listing = listing(root, pending)?;
@@ -165,7 +167,7 @@ impl MixFiles {
         previous_mixes: &[String],
         pending: &Pending,
         index_schema: &BTreeMap<String, u32>,
-        silent: bool,
+        silent: Option<&[SampleIdentity]>,
         auto_fix: bool,
         cancel: &dyn Fn() -> bool,
     ) -> Result<(), String> {
@@ -185,7 +187,7 @@ impl MixFiles {
             folder_files: &folder_files,
             folder_index: FolderIndex::new(&folder_files),
         };
-        let mut direct = RoleMerges { silent, already_staged, ..Default::default() };
+        let mut direct = RoleMerges { silent: silent.is_some(), others: silent.unwrap_or_default(), already_staged, ..Default::default() };
         let expected = OsuFile::read(Vec::new()).file;
         let previous_mixes = previous_mixes.iter().map(String::as_str).collect::<BTreeSet<_>>();
         let mut inputs = HashMap::<SampleIdentity, (String, Arc<AudioClip>)>::new();
@@ -298,7 +300,7 @@ impl MixFiles {
                     })
                     .collect();
                 let slots: Vec<_> = roles.iter().map(|(bank, role, _, _)| (*bank, *role)).collect();
-                let blank = silent && layers.iter().any(|(lane, _)| custom(&assets, lane));
+                let blank = silent.is_some() && layers.iter().any(|(lane, _)| custom(&assets, lane));
                 let roles = roles.into_iter().filter(|(_, _, cues, _)| blank || !settings.pair_samples || !cues.is_empty()).collect();
                 let bytes_of = |waves: &RenderedRoleWaves| -> Vec<(SampleSet, Hitsound, Vec<u8>)> {
                     waves.iter().map(|(bank, role, rendered)| (*bank, *role, rendered.bytes.clone())).collect()
@@ -419,7 +421,7 @@ impl MixFiles {
         let SampleIdentity::Standard { index, .. } = &layers[0].0 else { return Ok(false) };
         let object_normal = object_normal(roles, assets, target, moment, place, expected);
         if roles.blanks.is_none() {
-            roles.blanks = Some(Blanks::read(assets, target, roles.already_staged)?);
+            roles.blanks = Some(Blanks::read(assets, target, roles.others, roles.already_staged)?);
         }
         let Some((set, name, bytes)) =
             roles.blanks.as_ref().and_then(|b| b.choose(assets, self.staged.iter().chain(roles.already_staged), index.get(), object_normal))
@@ -542,7 +544,7 @@ impl MixFiles {
         auto_fix: bool,
         single_format: crate::export_manifest::SingleSampleFormat,
         index_schema: &BTreeMap<String, u32>,
-        silent: bool,
+        silent: Option<&[SampleIdentity]>,
         cancel: &dyn Fn() -> bool,
     ) -> Result<(), String> {
         let defaults_list = crate::pending::sample_folder(defaults);
@@ -581,7 +583,8 @@ impl MixFiles {
             folder_files: &folder_files,
             folder_index: FolderIndex::new(&folder_files),
         };
-        let mut roles = RoleMerges { silent, earlier_at: circle_indexes(&expected), already_staged, ..RoleMerges::default() };
+        let (silent, others) = (silent.is_some(), silent.unwrap_or_default());
+        let mut roles = RoleMerges { silent, others, earlier_at: circle_indexes(&expected), already_staged, ..RoleMerges::default() };
 
         for problem in problems {
             let moment = *mix_place(problem.place).and_then(|id| moments.get(&id)).ok_or("Sample mix has no matching hit")?;

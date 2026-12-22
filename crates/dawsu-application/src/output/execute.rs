@@ -2,11 +2,12 @@
 
 use super::plan::{difficulty_label, display_file_name};
 use super::{PlannedFile, Source, TargetCounts, VerifyExpectation, WritePlan};
-use crate::{OutputProblem, mixes};
+use crate::{AdditionOnlyNormal, OutputProblem, mixes};
 use dawsu_foundation::safe_write::{self, BackupPolicy};
+use dawsu_foundation::{Hitsound, SampleIdentity, Sound};
 use dawsu_hitsounding::copy::{CopyOptions, CopyOutcome, TargetOutcome};
 use dawsu_osu_format::{OsuFile, SaveOutcome};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 impl WritePlan {
@@ -172,38 +173,45 @@ pub(crate) fn copy_report(
     diagnostics: &mut Vec<OutputProblem>,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<WritePlan, String> {
-    copy_after(
-        source,
-        defaults,
-        targets,
-        options,
-        Vec::new(),
-        false,
-        mixes::MixFormat::Wav16,
-        crate::export_manifest::SingleSampleFormat::default(),
-        options.addition_only_normal,
-        cancel,
-        diagnostics,
-        progress,
-    )
+    let copies = plan_copies(source, targets, options, options.addition_only_normal, cancel, progress)?;
+    let single_format = crate::export_manifest::SingleSampleFormat::default();
+    copy_after(source, defaults, copies, Vec::new(), false, mixes::MixFormat::Wav16, single_format, cancel, diagnostics)
 }
 
-/// Copy, planned after mixes staged earlier in the same write, so no index or name is taken twice.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn copy_after(
+/// The Copy targets as the copy engine plans them, before any sound file is made for them.
+pub(super) struct PlannedCopies {
+    root: PathBuf,
+    options: CopyOptions,
+    targets: Vec<PlannedCopy>,
+}
+
+struct PlannedCopy {
+    path: PathBuf,
+    original: OsuFile,
+    warnings: BTreeMap<(String, String), usize>,
+    outcome: TargetOutcome,
+}
+
+impl PlannedCopies {
+    /// The numbered hitnormals that the targets will play.
+    pub(super) fn hitnormals(&self) -> Vec<SampleIdentity> {
+        let planned = self.targets.iter().filter_map(|copy| match &copy.outcome {
+            TargetOutcome::Planned(target) => Some(target.expected_hitsounds.moments()),
+            _ => None,
+        });
+        let normal = |lane: &&SampleIdentity| matches!(lane, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), index, .. } if index.get() > 0);
+        planned.flatten().flat_map(|moment| moment.hits()).filter(normal).cloned().collect::<BTreeSet<_>>().into_iter().collect()
+    }
+}
+
+pub(super) fn plan_copies(
     source: &Source,
-    defaults: &Path,
     targets: &[PathBuf],
     options: &CopyOptions,
-    already_staged: Vec<mixes::StagedMix>,
-    auto_fix_staged_mixes: bool,
-    format: mixes::MixFormat,
-    single_format: crate::export_manifest::SingleSampleFormat,
-    addition_only_normal: dawsu_hitsounding::index_packing::AdditionOnlyNormal,
+    addition_only_normal: AdditionOnlyNormal,
     cancel: &dyn Fn() -> bool,
-    diagnostics: &mut Vec<OutputProblem>,
     progress: &mut dyn FnMut(usize, usize),
-) -> Result<WritePlan, String> {
+) -> Result<PlannedCopies, String> {
     if targets.is_empty() {
         return Err("Choose at least one target difficulty".into());
     }
@@ -255,6 +263,27 @@ pub(super) fn copy_after(
         CopyOutcome::Targets(outcomes) => outcomes,
         other => return Err(crate::refusals::copy(&other)),
     };
+    let targets = outcomes.into_iter().zip(paths).zip(files).zip(baseline_warnings);
+    let targets = targets.map(|(((outcome, path), original), warnings)| PlannedCopy { path, original, warnings, outcome }).collect();
+    Ok(PlannedCopies { root, options: copy_opts, targets })
+}
+
+/// Copy, planned after mixes staged earlier in the same write, so no index or name is taken twice.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn copy_after(
+    source: &Source,
+    defaults: &Path,
+    copies: PlannedCopies,
+    already_staged: Vec<mixes::StagedMix>,
+    auto_fix_staged_mixes: bool,
+    format: mixes::MixFormat,
+    single_format: crate::export_manifest::SingleSampleFormat,
+    cancel: &dyn Fn() -> bool,
+    diagnostics: &mut Vec<OutputProblem>,
+) -> Result<WritePlan, String> {
+    let hitnormals = copies.hitnormals();
+    let PlannedCopies { root, options: copy_opts, targets } = copies;
+    let silent = (copy_opts.addition_only_normal == AdditionOnlyNormal::Silent).then_some(hitnormals.as_slice());
     let earlier = already_staged.len();
     let mut plan = WritePlan {
         label: "Copy hitsounds".into(),
@@ -280,7 +309,7 @@ pub(super) fn copy_after(
         version: source.version,
     };
     let mut refused = None;
-    for (((outcome, path), original), target_warnings) in outcomes.into_iter().zip(paths).zip(files).zip(baseline_warnings) {
+    for PlannedCopy { path, original, warnings: target_warnings, outcome } in targets {
         match outcome {
             TargetOutcome::Planned(target) => {
                 let expected = original.original_bytes().to_vec();
@@ -305,7 +334,7 @@ pub(super) fn copy_after(
                         auto_fix_staged_mixes,
                         single_format,
                         plan.export_index_schema.as_ref().unwrap_or(&source.export_index_schema),
-                        addition_only_normal == crate::AdditionOnlyNormal::Silent,
+                        silent,
                         cancel,
                     )
                 } else {
