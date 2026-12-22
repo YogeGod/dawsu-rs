@@ -2,6 +2,7 @@
 //! the file it follows, the pinned commit and the MIT copyright line.
 
 pub mod control_points;
+pub mod legacy_random;
 pub mod path_approximator;
 pub mod samples;
 pub mod slider_events;

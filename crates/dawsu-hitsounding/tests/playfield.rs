@@ -3,6 +3,7 @@
 //! from lazer's algorithm on small synthetic maps.
 
 use dawsu_hitsounding::lazer::vector::Vector2;
+use dawsu_hitsounding::playfield::catch::{CatchKind, CatchObject, catch_field};
 use dawsu_hitsounding::playfield::{Playfield, playfield};
 use dawsu_hitsounding::rules::Kind;
 use dawsu_osu_format::OsuFile;
@@ -136,4 +137,62 @@ fn sliders_carry_their_tick_times() {
     assert_eq!(p.objects[0].ticks, vec![1500.0]);
     let p = map(14, "ApproachRate:5\n", "100,100,1000,1,0\n");
     assert!(p.objects[0].ticks.is_empty());
+}
+
+/// osu!catch at 0.2 playfield pixels per ms, with a slider tick each beat of 500 ms.
+fn falling(objects: &str) -> Vec<CatchObject> {
+    let text = format!(
+        "osu file format v14\n\n[General]\nMode: 2\n\n[Difficulty]\nCircleSize:4\nApproachRate:9\nSliderMultiplier:1\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n{objects}"
+    );
+    let field = catch_field(&OsuFile::read(text.into_bytes()).file).expect("an osu!catch map");
+    assert_eq!(field.preempt, 600.0);
+    assert!((field.radius - 64.0 * 0.570_233_7).abs() < 1e-4);
+    field.objects
+}
+
+#[test]
+fn a_juice_stream_falls_as_fruits_droplets_and_tiny_droplets() {
+    // Two spans of 200 px: fruits at 1000, 2000 and 3000 ms, droplets at 1500 and 2500 ms.
+    let objects = falling("100,100,1000,2,0,L|300:100,2,200\n256,192,4000,1,0\n");
+    let of = |kind: CatchKind| objects.iter().filter(|o| o.kind == kind).map(|o| (o.time, o.x)).collect::<Vec<_>>();
+    assert_eq!(of(CatchKind::Fruit), [(1000.0, 100.0), (2000.0, 300.0), (3000.0, 100.0), (4000.0, 256.0)]);
+    assert_eq!(of(CatchKind::Droplet), [(1500.0, 200.0), (2500.0, 200.0)]);
+    let tiny = of(CatchKind::TinyDroplet);
+    assert_eq!(tiny.len(), 4 * 7);
+    // osu!'s random steps to the side, worked out apart from this code; the droplet takes one too.
+    let offsets: Vec<f32> = tiny[..14].iter().map(|(time, x)| (x - (100.0 + (*time as f32 - 1000.0) * 0.2)).round()).collect();
+    assert_eq!(offsets, [-14.0, -10.0, -2.0, 15.0, 17.0, 1.0, 0.0, -7.0, -11.0, -3.0, 14.0, 4.0, -8.0, 5.0]);
+    assert!(objects.iter().all(|o| o.sounds == (o.kind != CatchKind::TinyDroplet)));
+}
+
+#[test]
+fn bananas_land_where_osu_puts_them() {
+    let objects = falling("256,192,1000,12,0,1500\n");
+    let times: Vec<f64> = objects.iter().map(|o| o.time).collect();
+    assert_eq!(times, [1000.0, 1062.5, 1125.0, 1187.5, 1250.0, 1312.5, 1375.0, 1437.5, 1500.0]);
+    let places = [65.55, 482.88, 164.77, 315.22, 145.72, 159.17, 310.31, 441.52, 428.5];
+    assert!(objects.iter().zip(places).all(|(o, x)| (o.x - x).abs() < 0.01), "{objects:?}");
+    assert_eq!(objects.iter().map(|o| o.sounds).collect::<Vec<_>>(), [false, false, false, false, false, false, false, false, true]);
+}
+
+#[test]
+fn everything_that_plays_in_an_osu_catch_map_falls_at_that_time() {
+    use dawsu_hitsounding::rules::{Answer, answer};
+    let file = OsuFile::read(dawsu_test_support::save_pack_bytes("synthetic/catch-fruits-juice-bananas.osu")).file;
+    let Answer::Objects(answers) = answer(&file, &[]) else { panic!("osu!catch is read") };
+    let mut plays: Vec<f64> = answers
+        .iter()
+        .flat_map(|o| match &o.slider {
+            Some(slider) => slider.parts.iter().map(|part| part.time).collect(),
+            None => vec![o.end_time.unwrap_or(o.start_time)],
+        })
+        .collect();
+    plays.sort_by(f64::total_cmp);
+    let falls: Vec<f64> = catch_field(&file).unwrap().objects.iter().filter(|o| o.sounds).map(|o| o.time).collect();
+    assert_eq!(falls, plays);
+}
+
+#[test]
+fn a_shower_of_days_stops_at_a_limit() {
+    assert_eq!(falling("256,192,1000000000,12,0,2000000000\n").len(), 100_000);
 }

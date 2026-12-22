@@ -2,11 +2,13 @@
 //! the open difficulty's objects on an osu! playfield at the playhead, in plain shapes: circles with
 //! their combo numbers and approach circles, sliders snaking in with their ball, ticks and reverse
 //! arrows, spinners, and follow points. The objects come from the backend's `map_preview_data`
-//! (stacked places, paths and timings as osu!lazer works them out).
+//! (stacked places, paths and timings as osu!lazer works them out). `catch` draws an osu!catch
+//! difficulty.
 //!
 //! Tauri's `clock` (which runs the time on between the editor's updates) is not ported: native
 //! reads the playback position every frame.
 
+mod catch;
 pub mod slider_render;
 
 use dawsu_application::presentation::{MapPreviewData, MapPreviewResult};
@@ -40,11 +42,14 @@ pub struct Object {
     pub lengths: Vec<f64>,
     pub spans: usize,
     pub ticks: Vec<f64>,
+    /// osu!catch: whether the map plays a hitsound when this lands.
+    pub sounds: bool,
 }
 
 /// The difficulty's objects with its approach time, fade-in, circle radius and combo colours.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Model {
+    pub catch: bool,
     pub preempt: f64,
     pub fade_in: f64,
     pub radius: f64,
@@ -64,7 +69,7 @@ impl Model {
                 max
             })
             .collect();
-        Model { preempt, fade_in, radius, colours, objects, max_ends }
+        Model { catch: false, preempt, fade_in, radius, colours, objects, max_ends }
     }
 }
 
@@ -85,9 +90,10 @@ impl From<&MapPreviewData> for Model {
                 lengths: o.lengths.clone().unwrap_or_default(),
                 spans: o.spans.unwrap_or(1),
                 ticks: o.ticks.clone().unwrap_or_default(),
+                sounds: o.sounds,
             })
             .collect();
-        Model::new(data.preempt, data.fade_in, f64::from(data.radius), data.colours.clone(), objects)
+        Model { catch: data.catch, ..Model::new(data.preempt, data.fade_in, f64::from(data.radius), data.colours.clone(), objects) }
     }
 }
 
@@ -315,8 +321,8 @@ pub fn arrows_shown(model: &Model, o: &Object, time: f64) -> Vec<(f64, f64, f64,
         .collect()
 }
 
-/// What the preview shows for one answer: the model, `None` for a map that is not osu! standard,
-/// or why it could not be read.
+/// What the preview shows for one answer: the model, `None` for a map that is neither osu! nor
+/// osu!catch, or why it could not be read.
 type Shown = Result<Option<Model>, String>;
 
 fn shown(answer: Result<MapPreviewResult, String>) -> Shown {
@@ -392,7 +398,7 @@ pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &m
     let (model_key, model) = match &preview.model {
         Some((k, Ok(Some(model)))) => (k, model),
         Some((_, Ok(None))) | None => {
-            ui.label(egui::RichText::new("The preview shows osu! standard maps only").weak());
+            ui.label(egui::RichText::new("The preview shows osu! and osu!catch maps only").weak());
             return None;
         }
         Some((_, Err(error))) => {
@@ -415,6 +421,11 @@ pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &m
     let at = |(x, y): (f64, f64)| rect.min + at_local((x, y)).to_vec2();
     painter.rect_stroke(egui::Rect::from_min_max(at((0.0, 0.0)), at(PLAYFIELD)), 0.0, Stroke::new(1.0, Color32::from_gray(0x30)), egui::StrokeKind::Inside);
     let time = app.visual_position_ms();
+    if model.catch {
+        catch::paint(&painter, model, time, scale, at);
+        ui.add_space(8.0);
+        return preview.skin.picker(ui, app);
+    }
     let r = (model.radius * scale) as f32;
     let skin_slider_border = preview.skin.slider_border(ui.ctx());
     let skin_slider_track = preview.skin.slider_track(ui.ctx());
@@ -521,7 +532,7 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
-    /// An error is said as one; only a map that is not osu! standard gets "standard maps only".
+    /// An error is said as one; only a map of another mode gets "osu! and osu!catch maps only".
     #[test]
     fn an_unreadable_map_says_why_not_standard_only() {
         assert!(matches!(shown(Err("The open difficulty changed.".into())), Err(e) if e == "The open difficulty changed."));
@@ -577,6 +588,19 @@ mod tests {
         assert_eq!(objects_shown(&app, &mut preview), Some(2), "the second read is shown, not the cached first model");
     }
 
+    #[test]
+    fn an_osu_catch_difficulty_has_a_preview_too() {
+        let scratch = dawsu_test_support::Scratch::new("native-preview-catch");
+        let map = scratch.path("Rain.osu");
+        std::fs::write(&map, dawsu_test_support::save_pack_bytes("synthetic/catch-fruits-juice-bananas.osu")).unwrap();
+        let mut app = dawsu_application::Application::headless_with_projects(scratch.path("data"));
+        app.request_open(map);
+        settle(&mut app);
+        let mut preview = Preview::default();
+        assert!(objects_shown(&app, &mut preview).is_some_and(|objects| objects > 4), "{:?}", app.error());
+        assert!(matches!(&preview.model, Some((_, Ok(Some(model)))) if model.catch));
+    }
+
     fn close(a: f64, b: &Value) -> bool {
         (a - b.as_f64().unwrap()).abs() < 1e-6
     }
@@ -600,6 +624,7 @@ mod tests {
                 lengths: list(o, "lengths"),
                 spans: o["spans"].as_u64().unwrap_or(1) as usize,
                 ticks: list(o, "ticks"),
+                sounds: true,
             })
             .collect();
         let colours = v["colours"].as_array().unwrap().iter().map(|c| c.as_str().unwrap().to_string()).collect();
