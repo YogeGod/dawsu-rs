@@ -98,7 +98,7 @@ pub fn show_wide(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
         });
         ui.scope_builder(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
             ui.set_max_width(right.width());
-            crate::browser_filters::show_search_bar(ui, &mut state.query.search, ctrl_f);
+            super::search_row(ui, state, ctrl_f);
             if state.filters_open {
                 crate::browser_filters::show(ui, &mut state.query);
             }

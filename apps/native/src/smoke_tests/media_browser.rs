@@ -446,7 +446,7 @@ fn media_long_target_and_count_fit_and_slider_blocks_only_assignment() {
                         target: (!*slider).then(|| "Normal Whistle 128".into()),
                         blocked: None,
                         slider: *slider,
-                        secondary: "Auto-fit selected (128)".into(),
+                        secondary: "Replace matching slots (128)".into(),
                         can_delete_mapset: false,
                         auto_fit_pack: true,
                         trim_to_attack: false,
@@ -460,13 +460,13 @@ fn media_long_target_and_count_fit_and_slider_blocks_only_assignment() {
         );
         h.run_steps(3);
         let assign = h.get_by_label("Assign to Normal Whistle 128").rect();
-        let batch = h.get_by_label("Auto-fit selected (128)").rect();
+        let batch = h.get_by_label("Replace matching slots (128)").rect();
         assert_eq!(assign.height(), if width < 200. { 48. } else { 32. });
         assert!(assign.bottom() < batch.top() && batch.right() <= width + 16.);
         *h.state_mut() = true;
         h.run_steps(3);
         assert!(h.get_by_label("Assign").accesskit_node().is_disabled());
         assert!(h.query_by_label("Slider body is read-only.").is_some());
-        assert!(!h.get_by_label("Auto-fit selected (128)").accesskit_node().is_disabled());
+        assert!(!h.get_by_label("Replace matching slots (128)").accesskit_node().is_disabled());
     }
 }

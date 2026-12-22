@@ -165,12 +165,18 @@ pub fn find_unused_sounds(request: UnusedSoundsRequest) -> Result<UnusedSounds, 
 }
 
 impl Application {
+    /// The mapset files a hit or a slider of the open difficulty plays, lowercased.
+    pub fn played_files(&self) -> BTreeSet<String> {
+        let hits = self.doc_session.document.as_ref().map(|document| document.composer.hitsounds());
+        hits.into_iter().flat_map(pending::hit_files).map(|name| name.replace('\\', "/")).collect()
+    }
+
     /// The request for [`find_unused_sounds`], with the lanes that have no hits already in it.
     pub fn unused_sounds_request(&self) -> Result<UnusedSoundsRequest, String> {
         let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
         let hits = document.composer.hitsounds();
         let files = |hits| pending::hit_files(hits).into_iter().map(|name| name.replace('\\', "/"));
-        let hit_files: BTreeSet<String> = files(hits).collect();
+        let hit_files = self.played_files();
         let undo_files = document.composer.history.states().flat_map(files).filter(|name| !hit_files.contains(name)).collect();
         let empty = hits.moments().iter().all(|moment| moment.hits().next().is_none());
         // Default hitsound mode always shows its 12 lanes, so there they cannot be removed.

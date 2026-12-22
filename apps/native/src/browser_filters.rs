@@ -158,7 +158,7 @@ pub fn show_search_bar(ui: &mut egui::Ui, search: &mut String, focus: bool) {
         .corner_radius(CornerRadius::same(crate::theme::RADIUS_PANEL))
         .inner_margin(egui::Margin { left: 8, right: 4, top: 0, bottom: 0 })
         .show(ui, |ui| {
-            ui.set_width((ui.available_width()).max(120.0));
+            ui.set_width((ui.available_width()).max(100.0));
             ui.set_height(28.0);
             ui.horizontal_centered(|ui| {
                 if let Some(img) = crate::chrome::icon(ui.ctx(), "Search") {

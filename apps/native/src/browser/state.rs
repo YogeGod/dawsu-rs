@@ -45,6 +45,7 @@ impl CachedEntries {
 #[derive(Clone, PartialEq)]
 struct SourceKey {
     kit_only: bool,
+    unused_only: bool,
     drums: bool,
     location: MediaLocation,
     active_root: Option<PathBuf>,
@@ -60,6 +61,8 @@ pub(crate) struct SourceCache {
     key: SourceKey,
     pub(crate) entries: CachedEntries,
     pub(crate) lane_rows: HashMap<String, usize>,
+    /// The lane each file is on, as the list shows it.
+    pub(crate) lane_names: HashMap<String, String>,
     pub(crate) facets: Arc<FacetIndex>,
     pub(crate) tree: Arc<FolderNode>,
     pub(crate) truncated: bool,
@@ -91,6 +94,7 @@ pub(crate) struct SourceJob {
     key: SourceKey,
     entries: CachedEntries,
     lane_rows: HashMap<String, usize>,
+    lane_names: HashMap<String, String>,
     truncated: bool,
     /// The query the worker ran, as a key without its source generation (set when it lands).
     query_key: QueryKey,
@@ -266,6 +270,7 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
     let source_key = SourceKey {
         drums,
         kit_only: drums && !state.all_mapset_files,
+        unused_only: matches!(state.location, MediaLocation::Mapset) && state.unused_only,
         location: state.location.clone(),
         active_root: place.root.clone(),
         index_ptr: snap_index.as_ref().map_or(0, |arc| Arc::as_ptr(arc) as usize),
@@ -313,6 +318,20 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
             names.extend(entries.as_slice().iter().filter_map(|e| Some((e.rel_path.clone(), e.title.clone()?))));
         }
         let titled = !matches!(state.location, MediaLocation::Mapset) && !names.is_empty();
+        let played = if matches!(state.location, MediaLocation::Mapset) { app.played_files() } else { Default::default() };
+        let is_played = |file: &str| played.contains(&file.to_ascii_lowercase());
+        if source_key.unused_only
+            && let CachedEntries::Owned(files) = &mut entries
+        {
+            Arc::make_mut(files).retain(|entry| !is_played(&entry.rel_path));
+        }
+        let lane_use = |(file, &row): (&String, &usize)| {
+            let name = super::lane_label(scene?, row, drums)?;
+            let line = if is_played(file) { format!("Lane: {name}") } else { format!("Unused here · {name}") };
+            // A loose file's empty lane is only the file again.
+            (is_played(file) || name != *file).then(|| (file.clone(), line))
+        };
+        let lane_names = lane_rows.iter().filter_map(lane_use).collect();
         let searchable = if titled {
             let mut search = entries.as_slice().to_vec();
             for entry in &mut search {
@@ -357,6 +376,7 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
             key: source_key,
             entries,
             lane_rows,
+            lane_names,
             truncated,
             query_key: query_key.clone(),
             fp: fp_index.clone(),
@@ -389,6 +409,7 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
             key: job.key,
             entries: job.entries,
             lane_rows: job.lane_rows,
+            lane_names: job.lane_names,
             facets,
             tree,
             truncated: job.truncated,
