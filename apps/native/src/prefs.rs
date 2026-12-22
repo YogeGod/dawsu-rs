@@ -1298,13 +1298,16 @@ mod tests {
             assert!(harness.query_by_label_contains("Ctrl+Z belongs to").is_none(), "nothing to ask once no command has the key");
             harness.state_mut().app.reset_shortcut("undo");
             press(&mut harness, "play");
-            click(&mut harness, "Use it here");
-            let keys = |id: &str| harness.state().app.keymap().keys_of(id).to_vec();
-            let asks = harness.query_by_label("Use it here").is_some();
-            assert!(has(&harness, "play") && !has(&harness, "undo"), "play {:?}, undo {:?}, still asks: {asks}", keys("play"), keys("undo"));
+            // Both are in one long list: scroll there first, as a user does.
+            let find_and_click = |harness: &mut Harness<'_, Native>, label: &str| {
+                harness.get_by_label(label).scroll_to_me();
+                harness.run_steps(24);
+                click(harness, label);
+            };
+            find_and_click(&mut harness, "Use it here");
+            assert!(has(&harness, "play") && !has(&harness, "undo"));
 
-            harness.get_by_label("Find by key").click();
-            harness.run_steps(2);
+            find_and_click(&mut harness, "Find by key");
             harness.key_press_modifiers(egui::Modifiers { ctrl: true, command: true, ..Default::default() }, egui::Key::Z);
             harness.run_steps(3);
             assert_eq!(harness.query_all_by_label("+ Add key").count(), 1, "only the command that has the key");
