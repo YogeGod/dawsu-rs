@@ -73,8 +73,8 @@ impl From<SavedSnapMode> for SnapMode {
 #[serde(default)]
 pub(crate) struct SessionSettings {
     pub song_offset: f64,
-    /// `Some(true)` once saved under the 0 ms BASS-sync default (older projects with the retired
-    /// `-22.0` default auto-migrate to `0.0` on load; intentional future `-22.0` values persist).
+    /// `Some(true)` once saved by a build after the retired `-22.0` default (older projects with
+    /// it get [`crate::DEFAULT_SONG_OFFSET_MS`] on load; later `-22.0` values persist).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub song_offset_v2: Option<bool>,
     pub locator_left: f64,
@@ -520,7 +520,7 @@ impl Project {
         self.has_saved_file = true;
         self.settings = settings;
         // Older builds drop `song_offset_v2` when they save; this file next to the project keeps
-        // the record that its offset is a choice made under the 0 ms default. A failed write only
+        // the record that its offset is a later choice. A failed write only
         // means an intentional -22 ms could be migrated again after an older build saves.
         let marker = offset_marker(&self.path);
         if !marker.exists() {
@@ -535,7 +535,7 @@ fn offset_marker(project: &Path) -> PathBuf {
     project.with_extension("offset-v2")
 }
 
-/// The retired -22 ms default becomes 0 ms once. A project this build saved before keeps any
+/// The retired -22 ms default becomes the current default once. A project this build saved before keeps any
 /// offset, also when an older build has since dropped `song_offset_v2` from it.
 fn migrate_song_offset(settings: &mut SessionSettings, saved_before: bool) {
     if settings.song_offset_v2 != Some(true) {
@@ -823,7 +823,7 @@ mod removed_feature_tests {
         let path_legacy = scratch.path(&format!("{}.json", super::path_digest(&map_legacy)));
         std::fs::write(&path_legacy, br#"{"version":1,"settings":{"song_offset":-22.0,"unanchored":null}}"#).unwrap();
         let mut loaded = super::Project::load(scratch.dir(), None, &map_legacy).unwrap();
-        assert_eq!(loaded.settings.song_offset, 0.0, "old -22 ms default migrates to 0 ms");
+        assert_eq!(loaded.settings.song_offset, crate::DEFAULT_SONG_OFFSET_MS, "the old -22 ms default becomes the current one");
         assert_eq!(loaded.settings.song_offset_v2, Some(true));
 
         // Intentionally setting -22 ms afterwards persists across reloads.
@@ -849,11 +849,11 @@ mod removed_feature_tests {
         std::fs::create_dir(&legacy_root).unwrap();
         std::fs::write(legacy_root.join(format!("Hard-{}.json", hash[..12].to_uppercase())), br#"{"Version":3,"SongOffset":-22}"#).unwrap();
         let mut project = super::Project::load(&project_root, Some(&legacy_root), map).unwrap();
-        assert_eq!(project.settings.song_offset, 0.0, "the old -22 ms default in a legacy sidecar migrates to 0 ms");
+        assert_eq!(project.settings.song_offset, crate::DEFAULT_SONG_OFFSET_MS, "also in a legacy sidecar");
 
         // Its first save writes the migrated offset, so the next open does not read -22 as a choice.
         project.save(SessionSettings { cycle: true, ..project.settings.clone() }).unwrap();
-        assert_eq!(super::Project::load(&project_root, Some(&legacy_root), map).unwrap().settings.song_offset, 0.0);
+        assert_eq!(super::Project::load(&project_root, Some(&legacy_root), map).unwrap().settings.song_offset, crate::DEFAULT_SONG_OFFSET_MS);
     }
 
     #[test]
@@ -888,6 +888,6 @@ mod removed_feature_tests {
         std::fs::write(legacy_root.join(format!("Hard-{}.json", hash[..12].to_uppercase())), br#"{"Version":3,"SongOffset":-22}"#).unwrap();
         std::fs::write(project_root.join(format!("{}.offset-v2", super::path_digest(map))), b"").unwrap();
         let project = super::Project::load(&project_root, Some(&legacy_root), map).unwrap();
-        assert_eq!(project.settings.song_offset, 0.0);
+        assert_eq!(project.settings.song_offset, crate::DEFAULT_SONG_OFFSET_MS);
     }
 }

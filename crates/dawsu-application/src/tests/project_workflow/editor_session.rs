@@ -627,7 +627,7 @@ fn reopening_a_difficulty_restores_its_session_without_changing_the_map() {
     app.editor_view.zoom = 0.35;
     app.set_view_start(125.0);
     open(&mut app, other);
-    assert_eq!(app.editor_view.song_offset, DEFAULT_SONG_OFFSET_MS);
+    assert_eq!(app.editor_view.song_offset, -23.0, "a map opened for the first time");
     open(&mut app, map.clone());
     assert_eq!(app.editor_view.song_offset, -42.5);
     assert_eq!((app.editor_view.locator_left, app.editor_view.locator_right, app.editor_view.cycle), (100.0, 900.0, true));
