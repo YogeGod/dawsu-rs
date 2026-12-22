@@ -299,7 +299,7 @@ fn start_at_hit_cuts_the_silence_on_import_and_can_be_turned_off() {
     assert!(trimmed[0].ends_with("snare_late.wav"));
     let pcm = fs::read(&trimmed[0]).unwrap();
     let first = pcm[44..].as_chunks::<2>().0.iter().position(|c| i16::from_le_bytes(*c).unsigned_abs() >= 33).unwrap();
-    assert!(first <= 23, "the hit starts within 0.5 ms (22 frames at 44.1 kHz): frame {first}");
+    assert!(first <= 1, "the hit starts at once: frame {first}");
 
     // Off: the original goes in, no new trimmed copy.
     harness.get_by_label("Start at hit").click();

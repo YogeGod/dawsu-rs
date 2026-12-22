@@ -48,7 +48,7 @@ impl PackLayer {
 /// Pack-wide normalization strategy applied when shaping output files.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum PackNormalizeMode {
-    /// Normalize each shaped output file to `target_peak_dbfs`, then apply its loudness gain.
+    /// Bring each file to `target_peak_dbfs` plus its loudness gain. The Sample Editor edits come after.
     #[default]
     PerSampleThenGain,
     /// Apply per-instrument gain and shape every file, then uniformly normalize across the whole kit.
@@ -234,11 +234,10 @@ pub fn pack_source(file: &super::PackFile, raw_layers: &[Vec<f32>], sample_rate:
 }
 
 /// A file's edits without a trim that would leave nothing of it. A group edit can set a trim made
-/// for a long cymbal on a short hi-hat.
-pub fn fitted_recipe(file: &super::PackFile, raw_layers: &[Vec<f32>], sample_rate: u32) -> SampleEditRecipe {
-    let frames = raw_layers.iter().map(|l| l.len() / 2).max().unwrap_or(0);
-    let length = (frames as f64 * 1000.0 / f64::from(sample_rate.max(1))).min(f64::from(MAX_LENGTH_MS)) as f32;
-    let mut recipe = file.recipe.sanitized();
+/// for a long cymbal on a short hi-hat. `frames` is the length of its [`pack_source`].
+pub fn fitted_recipe(recipe: &SampleEditRecipe, frames: usize, sample_rate: u32) -> SampleEditRecipe {
+    let length = (frames as f64 * 1000.0 / f64::from(sample_rate.max(1))) as f32;
+    let mut recipe = recipe.sanitized();
     recipe.trim_end_ms = recipe.trim_end_ms.filter(|&end| end < length);
     if recipe.trim_start_ms + 1.0 > recipe.trim_end_ms.unwrap_or(length) {
         recipe.trim_start_ms = 0.0;
@@ -257,7 +256,7 @@ pub fn shape_pack_clips(
     let mut cut_indices = Vec::new();
     for (idx, file) in files.iter().enumerate() {
         let source = pack_source(file, raw_layer_clips.get(idx).map_or(&[], Vec::as_slice), sample_rate, export_settings);
-        let recipe = fitted_recipe(file, raw_layer_clips.get(idx).map_or(&[], Vec::as_slice), sample_rate);
+        let recipe = fitted_recipe(&file.recipe, source.pcm_stereo.len() / 2, sample_rate);
         // An end the mapper trimmed is a choice, not a cut.
         if source.cut && recipe.trim_end_ms.is_none() {
             cut_indices.push(idx);
@@ -471,6 +470,12 @@ mod tests {
         assert!((119..=120).contains(&hat(0.0, Some(2_000.0))));
         assert!((44..=56).contains(&hat(80.0, Some(50.0))));
         assert!((95..=105).contains(&hat(20.0, None)), "a trim that fits is kept");
+        // The length counts without the silence the instrument plays before the hit.
+        let mut late = vec![0.0; RATE as usize / 1000 * 60 * 2];
+        late.extend(tone(80, 0.5));
+        let file = make_file("hat.wav", vec![layer(42, 0.0)], SampleEditRecipe { trim_start_ms: 100.0, ..Default::default() });
+        let clip = &shape_pack_clips(&[file], &[vec![late]], RATE, off()).unwrap().clips[0];
+        assert!((79..=80).contains(&(clip.len() / 2 * 1000 / RATE as usize)), "{}", clip.len());
     }
 
     #[test]

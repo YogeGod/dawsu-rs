@@ -8,11 +8,17 @@ use dawsu_media_pool::wave::LEAD_SILENCE_LINEAR;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
-/// Frames to cut from the start: everything before the first frame at or above -60 dBFS. No margin:
+/// Frames to cut from the start: everything before the first frame at or above -60 dBFS (60 dB
+/// under the peak when that is lower, so a soft attack stays whole). No margin:
 /// Mapset Verifier shows half a ms as a delay. 0 for a sample that starts at once, or is silent.
 pub fn lead_frames(samples: &[f32], channels: usize) -> usize {
     let channels = channels.max(1);
-    let Some(first) = samples.iter().position(|v| v.is_finite() && v.abs() >= LEAD_SILENCE_LINEAR) else {
+    let samples = &samples[..samples.len() / channels * channels];
+    let peak = samples.iter().filter(|v| v.is_finite()).fold(0.0f32, |p, v| p.max(v.abs()));
+    if peak < LEAD_SILENCE_LINEAR {
+        return 0;
+    }
+    let Some(first) = samples.iter().position(|v| v.is_finite() && v.abs() >= LEAD_SILENCE_LINEAR * peak.min(1.0)) else {
         return 0;
     };
     let first = first / channels;

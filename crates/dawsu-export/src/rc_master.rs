@@ -42,6 +42,8 @@ pub struct MixNotes {
 /// One file after mastering, before encoding.
 pub struct Finished {
     pub pcm: Vec<f32>,
+    /// The same sound as 2.4.0 wrote it, with up to 0.5 ms of silence before the hit, when that differs.
+    pub with_margin: Option<Vec<f32>>,
     pub silent: bool,
     pub notes: MixNotes,
 }
@@ -105,26 +107,36 @@ pub fn finish(mut pcm: Vec<f32>, scale: f32) -> Finished {
     let peak = pcm.iter().fold(0.0_f32, |p, s| p.max(s.abs()));
     let mut notes = MixNotes::default();
     if peak < SILENCE_PEAK {
-        return Finished { pcm: Vec::new(), silent: true, notes };
+        return Finished { pcm: Vec::new(), with_margin: None, silent: true, notes };
     }
     notes.quiet = peak < QUIET_PEAK;
     // No margin before the hit: half a ms already shows as a 1 ms delay in Mapset Verifier. A few
     // frames are the wave's own start, so a file on time stays as it is.
-    let start = first_frame(&pcm, TRIM_THRESHOLD).filter(|&first| first > dawsu_audio::hit_start::ON_TIME_FRAMES).unwrap_or(0);
+    // Relative to the peak, so the cut never reaches into the attack of a quiet file.
+    let start = first_frame(&pcm, TRIM_THRESHOLD.min(peak * TRIM_THRESHOLD)).filter(|&first| first > dawsu_audio::hit_start::ON_TIME_FRAMES).unwrap_or(0);
+    let margin_start = first_frame(&pcm, TRIM_THRESHOLD).map_or(0, |first| first.saturating_sub(frames_for_ms(0.5)));
+    let mut with_margin = (margin_start != start).then(|| pcm[margin_start * MIX_CHANNELS..].to_vec());
     pcm.drain(..start * MIX_CHANNELS);
     notes.trimmed_ms = ms_for_frames(start);
     let impact = ms_for_frames(first_frame(&pcm, peak * 0.5).unwrap_or(0));
     notes.late_impact_ms = (impact > MAX_IMPACT_MS).then_some(impact);
     let min_frames = frames_for_ms(MIN_DURATION_MS).max((MIN_FILE_BYTES - STANDARD_SILENT_WAV.len()).div_ceil(MIX_CHANNELS * 2));
-    if pcm.len() < min_frames * MIX_CHANNELS {
-        pcm.resize(min_frames * MIX_CHANNELS, 0.0);
+    for file in std::iter::once(&mut pcm).chain(&mut with_margin) {
+        if file.len() < min_frames * MIX_CHANNELS {
+            file.resize(min_frames * MIX_CHANNELS, 0.0);
+        }
     }
-    Finished { pcm, silent: false, notes }
+    Finished { pcm, with_margin, silent: false, notes }
 }
 
 /// The file's extension and bytes: the official 44-byte blank `.wav` for silence, whatever `format`.
 pub fn encode(finished: &Finished, format: MixFormat) -> Result<(&'static str, Vec<u8>), String> {
     if finished.silent { Ok(("wav", STANDARD_SILENT_WAV.to_vec())) } else { Ok((format.extension(), encode_format(&finished.pcm, format)?)) }
+}
+
+/// The bytes 2.4.0 wrote for this file, when they differ.
+pub fn encode_with_margin(finished: &Finished, format: MixFormat) -> Result<Option<Vec<u8>>, String> {
+    finished.with_margin.as_ref().map(|pcm| encode_format(pcm, format)).transpose()
 }
 
 /// The extension a staged file of `format` has: `.wav` for the blank, else the format's own.
@@ -156,7 +168,7 @@ pub fn master(cues: Vec<ScheduledSound>, format: MixFormat, cancel: &dyn Fn() ->
     let mut finished = finish(pcm, scale);
     finished.notes.quieter_db = if finished.silent { 0.0 } else { quieter_db(scale) };
     let (extension, bytes) = encode(&finished, format)?;
-    Ok(crate::mixdown::RenderedMix { bytes, extension, notes: finished.notes })
+    Ok(crate::mixdown::RenderedMix { bytes, extension, with_margin: encode_with_margin(&finished, format)?, notes: finished.notes })
 }
 
 /// The loss in dB of playing at `ratio` of the drawn loudness (0 when nothing is lost).

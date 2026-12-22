@@ -3,7 +3,7 @@
 use super::{drum_map_setup::harness_with_a_drum_vst_kit, settle_jobs};
 use dawsu_test_support::Scratch;
 use eframe::egui;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 /// "Make hitsound pack from kit" must render above Drum Map Setup's modal backdrop so real pointer
 /// clicks reach its controls and Cancel/Escape close only the pack dialog.
@@ -113,7 +113,7 @@ fn escape_while_typing_keeps_the_pack_maker_open() {
     let mut harness = harness_with_a_drum_vst_kit(&scratch, "dawsu! - Pack Escape (Tests) [Test].osu");
     harness.get_by_label("Save samples as preset…").click_accesskit();
     harness.run_steps(3);
-    harness.query_all_by_role_and_label(egui::accesskit::Role::TextInput, "Preset name").last().expect("Preset name").click();
+    harness.query_all_by_role(egui::accesskit::Role::TextInput).find(|n| n.accesskit_node().value().as_deref() == Some("GGD P5")).expect("Preset name").click();
     harness.run_steps(2);
     assert!(harness.ctx.egui_wants_keyboard_input());
     harness.key_press(egui::Key::Escape);

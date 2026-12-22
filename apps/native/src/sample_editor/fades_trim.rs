@@ -6,7 +6,7 @@ use dawsu_application::sample_editor::{FadeCurve, SampleEditRecipe, SampleEditor
 use eframe::egui::{self, RichText};
 
 /// Shown next to "Remove leading silence" when the trim removed nothing.
-pub(crate) const NOTHING_TO_TRIM: &str = "Nothing to trim: the sound starts within 0.5 ms";
+pub(crate) const NOTHING_TO_TRIM: &str = "Nothing to trim: the sound starts at once";
 
 pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapshot, state: &mut SampleEditorUiState) {
     let p = crate::theme::palette();

@@ -1,7 +1,8 @@
 //! Cuts the silence before a hitsound, and measures the delay Mapset Verifier shows for it.
 
-/// Quieter than this next to the peak (-60 dB) is silence before the hit.
-const SILENCE: f32 = 1.0e-3;
+/// Quieter than this next to the peak (-90 dB) is silence: a 16-bit file stores it as zero. A soft
+/// swell or a fade-in is louder than that and stays.
+const SILENCE: f32 = 3.162_277_7e-5;
 /// This many quiet frames (0.1 ms) are the wave's own start, not silence.
 pub const ON_TIME_FRAMES: usize = 4;
 
@@ -62,15 +63,15 @@ mod tests {
         let mut pcm = vec![0.0; silence * 2];
         pcm.extend((0..8_820).flat_map(|i| {
             let ms = i as f32 / 44.1;
-            let v = (ms / attack).min(1.0) * (-ms / 40.0).exp() * (ms * 3.0 * std::f32::consts::TAU + 0.5).sin();
-            [0.8 * v + 0.01, 0.6 * v + 0.01]
+            let v = ((ms + 0.01) / attack).min(1.0) * (-ms / 40.0).exp() * (ms * 3.0 * std::f32::consts::TAU + 0.5).sin();
+            [0.8 * v, 0.6 * v]
         }));
         pcm
     }
 
     #[test]
     fn only_the_silence_is_cut_and_the_hit_stays_as_it_is() {
-        for (silence, attack, delay) in [(22, 0.01, 0), (529, 0.01, 0), (22, 8.0, 2)] {
+        for (silence, attack, delay) in [(22, 0.01, 0), (529, 0.01, 0), (22, 8.0, 2), (529, 300.0, 2)] {
             let dry = hit(silence, attack);
             let mut wet = dry.clone();
             assert!(cut_leading_silence(&mut wet, 2));
@@ -83,9 +84,9 @@ mod tests {
 
     #[test]
     fn half_a_ms_of_padding_is_what_mapset_verifier_shows_as_1_ms() {
-        let mut padded = vec![0.0; 30 * 2];
-        padded.extend((0..4_410).flat_map(|i| [0.9 * (i as f32 * 0.02).cos(); 2]).skip(2));
-        padded[..44 * 2].fill(0.0);
+        // A click: its first 0.4 ms is quieter than half the peak, which 0.5 ms of padding pushes past the first ms.
+        let mut padded = vec![0.0; 22 * 2];
+        padded.extend((0..4_410).flat_map(|i| [0.9 * (i as f32 / 60.0).min(1.0) * (-(i as f32) / 900.0).exp() + 0.001; 2]));
         assert_eq!(delay_ms(&padded, 2, RATE), 1);
         cut_leading_silence(&mut padded, 2);
         assert_eq!(delay_ms(&padded, 2, RATE), 0);

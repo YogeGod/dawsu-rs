@@ -40,6 +40,9 @@ pub(crate) fn build_manifest_preview_value(
     is_ogg: bool,
     cancel: &BounceCancelToken,
 ) -> Result<Value, String> {
+    for clip in &mut raw_clips {
+        dawsu_audio::hit_start::cut_leading_silence(clip, 2);
+    }
     let target_dbfs = if is_ogg { BounceAudioFormat::OggVorbis.target_peak_dbfs() } else { BounceAudioFormat::Wav16.target_peak_dbfs() };
     let silent_indices = if apply_batch_norm {
         uniform_batch_normalize(&mut raw_clips, target_dbfs).silent_clip_indices
@@ -154,10 +157,10 @@ fn prepare_singular_export(app: &mut Application, payload: &Value, preview_only:
     Ok(ExportPrep { generation, open_path, folder, pending_hashes, pending_taken, plan, render_job, apply_batch_norm, is_ogg, base_bytes })
 }
 
-type StagedSingularRender = (Vec<(String, Vec<u8>)>, Vec<(String, Arc<AudioClip>)>);
+pub(crate) type StagedSingularRender = (Vec<(String, Vec<u8>)>, Vec<(String, Arc<AudioClip>)>);
 
 #[allow(clippy::disallowed_methods)]
-fn stage_rendered_singular_samples(
+pub(crate) fn stage_rendered_singular_samples(
     folder: &Path,
     plan: &mut SingularExportPlan,
     mut raw_clips: Vec<Vec<f32>>,

@@ -51,6 +51,8 @@ pub struct PackDialog {
     /// A text field or value had the keyboard in the last frame, so Escape only leaves it.
     typing: bool,
     editor_key: Option<EditorKey>,
+    /// Length of the sound in the editor, before its edits.
+    source_frames: usize,
     editor_ui: crate::sample_editor::SampleEditorUiState,
     play_when_ready: bool,
     scroll_to: Option<usize>,
@@ -79,6 +81,7 @@ impl PackDialog {
             preview_error: None,
             typing: false,
             editor_key: None,
+            source_frames: 0,
             editor_ui: Default::default(),
             play_when_ready: false,
             scroll_to: None,
@@ -263,13 +266,14 @@ fn body_contents(ui: &mut egui::Ui, app: &mut Application, dialog: &mut PackDial
                     .suffix(" dBFS"),
             )
             .labelled_by(ceil_lbl)
-            .on_hover_text("The peak each file is brought to");
+            .on_hover_text("The peak each file is brought to before your edits");
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.add_enabled(!dialog.redo.is_empty(), egui::Button::new("Redo")).on_hover_text("Ctrl+Shift+Z").clicked() {
                 dialog.step_history(false);
             }
-            if ui.add_enabled(!dialog.undo.is_empty(), egui::Button::new("Undo")).on_hover_text("Ctrl+Z").clicked() {
+            let changed = dialog.rows != dialog.last.rows || dialog.edits != dialog.last.edits;
+            if ui.add_enabled(changed || !dialog.undo.is_empty(), egui::Button::new("Undo")).on_hover_text("Ctrl+Z").clicked() {
                 dialog.step_history(true);
             }
         });

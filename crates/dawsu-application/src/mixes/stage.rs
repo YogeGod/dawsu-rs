@@ -437,7 +437,7 @@ impl MixFiles {
                 let earlier = (!skip_same_slot_skin)
                     .then(|| keep::found_with_left_out_copies(assets, indexes, &roles.earlier_at, target, &merge, &merged, layers))
                     .flatten();
-                let keep::Merged { volume, orig_indices, outputs, notes, skin_slots, needs_skin_hitnormal } = merged;
+                let keep::Merged { volume, orig_indices, outputs, notes, skin_slots, needs_skin_hitnormal, .. } = merged;
                 // Another hit of this plan, or of an earlier target of the same write, may have found
                 // the same earlier index (the same sounds at another volume, a difficulty copied from
                 // another): each file is staged there once, and a different sound under a staged

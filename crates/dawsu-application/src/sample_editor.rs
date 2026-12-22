@@ -57,7 +57,7 @@ pub struct SampleEditorSnapshot {
     pub view_start_frac: f32,
     pub view_end_frac: f32,
     /// "Remove leading silence" is on, but the last render trimmed nothing: the sound starts
-    /// within 0.5 ms of the trim start (or the trim result is unclear, then `false`).
+    /// at the trim start (or the trim result is unclear, then `false`).
     pub leading_silence_trims_nothing: bool,
     pub vst3_slots: Vec<SampleEditorFxSlotView>,
     pub available_effects: Vec<AvailableEffectView>,

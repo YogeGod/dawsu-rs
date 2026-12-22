@@ -508,6 +508,19 @@ mod tests {
                 .unwrap();
         assert_eq!(err, "Render cancelled.");
 
+        // The silence an instrument plays before the hit is cut, in both formats; the hit stays.
+        let hit: Vec<f32> = (0..4_000).flat_map(|i| [0.5 - i as f32 / 8_000.0; 2]).collect();
+        for format in [bounce_plan::BounceAudioFormat::Wav16, bounce_plan::BounceAudioFormat::OggVorbis] {
+            let path = scratch.path("late.wav");
+            std::fs::write(&path, bounce_plan::encode_wav16_stereo(&[vec![0.0; 600], hit.clone()].concat(), 44_100)).unwrap();
+            let mut late = vec![BounceOutput { path, frames: 4_300, sample_rate: 44_100, peak: 0.5, truncated: false }];
+            let samples = decode_and_process_drum_outputs(&mut late, &mut plan, format, false, None, None).unwrap();
+            assert_eq!(samples[0].clip.samples.len(), hit.len());
+            if matches!(format, bounce_plan::BounceAudioFormat::Wav16) {
+                assert_eq!(samples[0].bytes.len(), 44 + hit.len() * 2);
+            }
+        }
+
         // Preview JSON falls back to defaults for samples without a plan job and flags silence.
         let silent = DrumVstProcessedSample {
             reused: false,

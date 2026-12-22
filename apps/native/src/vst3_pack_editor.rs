@@ -124,18 +124,22 @@ pub(super) fn sync(ctx: &egui::Context, app: &mut Application, dialog: &mut Pack
         }
         return;
     };
-    let recipe = vst3_pack::fitted_recipe(&file, raw, PACK_SAMPLE_RATE);
     if dialog.editor_key.as_ref() != Some(&key) || !app.sample_editor_is_kit_sound() {
         let samples = vst3_pack::pack_source(&file, raw, PACK_SAMPLE_RATE, dialog.export_settings).pcm_stereo;
+        dialog.source_frames = samples.len() / 2;
+        let recipe = vst3_pack::fitted_recipe(&file.recipe, dialog.source_frames, PACK_SAMPLE_RATE);
         let clip = AudioClip { samples, channels: 2, sample_rate: PACK_SAMPLE_RATE };
         if let Err(error) = app.open_kit_sound_editor(file.names.join(" + "), clip, recipe) {
             dialog.preview_error = Some((RenderRequest::new(&file), error));
             return;
         }
         dialog.editor_key = Some(key);
-    } else if app.kit_sound_recipe() != Some(&recipe) {
+    } else {
         // Undo, or an edit made outside the editor.
-        app.sample_editor_set_recipe(recipe, false);
+        let recipe = vst3_pack::fitted_recipe(&file.recipe, dialog.source_frames, PACK_SAMPLE_RATE);
+        if app.kit_sound_recipe() != Some(&recipe) {
+            app.sample_editor_set_recipe(recipe, false);
+        }
     }
     if std::mem::take(&mut dialog.play_when_ready) {
         app.sample_editor_play_from(0.0);
