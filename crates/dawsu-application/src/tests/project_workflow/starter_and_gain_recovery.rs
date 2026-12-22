@@ -209,7 +209,7 @@ fn task2_addition_only_normal_silent_exports_custom_indexed_additions_without_er
     let target_path = folder.join("Artist - Song (Mapper) [Hard].osu");
     std::fs::write(
         &hs_path,
-        "osu file format v14\n[General]\nMode: 0\n[Metadata]\nTitle:Song\nArtist:Artist\nCreator:Mapper\nVersion:Hitsounds\n[TimingPoints]\n0,500,4,1,2,80,1,0\n[HitObjects]\n256,192,1000,1,8,0:0:2:0:\n256,192,2000,1,8,0:0:2:0:\n256,192,3000,1,2,0:0:0:0:\n",
+        "osu file format v14\n[General]\nMode: 0\n[Metadata]\nTitle:Song\nArtist:Artist\nCreator:Mapper\nVersion:Hitsounds\n[TimingPoints]\n0,500,4,1,0,80,1,0\n[HitObjects]\n256,192,1000,1,8,0:0:2:0:\n256,192,2000,1,8,0:0:2:0:\n256,192,3000,1,2,0:0:0:0:\n",
     )
     .unwrap();
     std::fs::write(
@@ -239,12 +239,7 @@ fn task2_addition_only_normal_silent_exports_custom_indexed_additions_without_er
         });
     }
     let source = crate::output::Source::from_document(app.document().unwrap());
-    let opts = crate::ExportOptions {
-        base: false,
-        targets: vec![target_path.clone()],
-        addition_only_normal: dawsu_hitsounding::index_packing::AdditionOnlyNormal::Silent,
-        ..Default::default()
-    };
+    let opts = crate::ExportOptions { base: false, targets: vec![target_path.clone()], ..Default::default() };
     let config = crate::output::ExportConfig {
         defaults: &app.shell.preferences.default_samples,
         settings: None,
@@ -256,14 +251,12 @@ fn task2_addition_only_normal_silent_exports_custom_indexed_additions_without_er
         .expect("AdditionOnlyNormal::Silent must not fail with Sample mix lane is missing");
     assert_eq!(plan.files.len(), 1);
     let exported_osu = String::from_utf8_lossy(&plan.files[0].file.to_bytes()).into_owned();
-    // Circle at 1000 ms and slider head at 2000 ms (custom-indexed clap2) and circle at 3000 ms
-    // (skin whistle) must all export cleanly without falling back to default skin hitnormal.
-    assert!(!plan.mixes.is_empty(), "Expected staged silent-normal mixes for addition-only moments.\nOSU:\n{exported_osu}");
-    assert!(plan.mixes.iter().all(|m| m.wav_bytes().starts_with(b"RIFF")), "Every staged mix must be a valid WAV");
-    assert!(
-        exported_osu.contains("dawsu-mix-") && exported_osu.contains("2000,-100,4,1,"),
-        "Expected circle custom mix and slider-edge indexed greenline in exported .osu:\n{exported_osu}"
-    );
+    assert_eq!(plan.mixes.len(), 1, "{exported_osu}");
+    assert_eq!(plan.mixes[0].wav_bytes(), crate::STANDARD_SILENT_WAV);
+    assert!(plan.mixes[0].path.ends_with("soft-hitnormal2.wav"));
+    assert!(!exported_osu.contains("dawsu-mix-"), "{exported_osu}");
+    assert!(exported_osu.contains("2000,-100,4,1,2,"), "{exported_osu}");
+    assert!(exported_osu.contains("3000,1,2,"), "{exported_osu}");
 }
 
 /// A Save that rendered a mix wrote the mixed moment a second time with the mix file in its place;

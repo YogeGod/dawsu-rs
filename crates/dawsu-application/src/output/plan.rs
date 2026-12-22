@@ -1,8 +1,9 @@
 //! Generate, new-difficulty, and combined Export planning.
 
-use super::execute::copy_after;
+use super::execute::{copy_after, plan_copies};
 use super::{PlannedFile, Source, VerifyExpectation, WritePlan};
 use crate::{OutputProblem, generate_receipt, mixes};
+use dawsu_foundation::SampleIdentity;
 use dawsu_hitsounding::generate::{GenerateOutcome, NewDiff};
 use dawsu_osu_format::OsuFile;
 use std::path::Path;
@@ -47,6 +48,7 @@ pub(crate) fn generate_report(
         include_slider_audio,
         false,
         mixes::MixFormat::Wav16,
+        Some(&[]),
         cancel,
         diagnostics,
         progress,
@@ -73,12 +75,14 @@ pub(crate) fn generate_report_with_options(
         include_slider_audio,
         auto_fix_staged_mixes,
         mixes::MixFormat::Wav16,
+        Some(&[]),
         cancel,
         diagnostics,
         progress,
     )
 }
 
+/// `silent` as in [`mixes::stage_in_file_with_options`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn generate_report_with_options_and_format(
     source: &Source,
@@ -88,6 +92,7 @@ pub(crate) fn generate_report_with_options_and_format(
     include_slider_audio: bool,
     auto_fix_staged_mixes: bool,
     format: mixes::MixFormat,
+    silent: Option<&[SampleIdentity]>,
     cancel: &dyn Fn() -> bool,
     diagnostics: &mut Vec<OutputProblem>,
     progress: &mut dyn FnMut(usize, usize),
@@ -101,6 +106,7 @@ pub(crate) fn generate_report_with_options_and_format(
         include_slider_audio,
         auto_fix_staged_mixes,
         format,
+        silent,
         cancel,
         diagnostics,
         progress,
@@ -117,6 +123,7 @@ pub(crate) fn generate_report_for_version(
     include_slider_audio: bool,
     auto_fix_staged_mixes: bool,
     format: mixes::MixFormat,
+    silent: Option<&[SampleIdentity]>,
     cancel: &dyn Fn() -> bool,
     diagnostics: &mut Vec<OutputProblem>,
     progress: &mut dyn FnMut(usize, usize),
@@ -160,7 +167,7 @@ pub(crate) fn generate_report_for_version(
                     auto_fix_staged_mixes,
                     crate::export_manifest::SingleSampleFormat::MatchMixFormat,
                     &source.export_index_schema,
-                    None,
+                    silent,
                     cancel,
                 )
             } else {
@@ -278,23 +285,27 @@ pub(crate) fn export_report(
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<WritePlan, String> {
     let ExportConfig { defaults, settings, projects, options } = *config;
-    if !options.base {
-        return copy_after(
-            source,
-            defaults,
-            &options.targets,
-            &options.copy,
-            Vec::new(),
-            options.auto_fix_staged_mixes,
-            options.mix_format,
-            options.single_format,
-            options.addition_only_normal,
-            cancel,
-            diagnostics,
-            progress,
-        );
-    }
-    let mut generate_total = 0;
+    // Planned before the first sound file is made: a blank hitnormal must not take the place of a
+    // hitnormal that one of the other difficulties will play.
+    let mut copy_total = 0;
+    let copies = if options.base && options.targets.is_empty() {
+        None
+    } else {
+        let progress = &mut |done, total| {
+            copy_total = total;
+            progress(done, total);
+        };
+        Some(plan_copies(source, &options.targets, &options.copy, options.addition_only_normal, cancel, progress)?)
+    };
+    let stage_copies = |copies, already_staged, diagnostics: &mut Vec<OutputProblem>| {
+        let (auto_fix, format, single_format) = (options.auto_fix_staged_mixes, options.mix_format, options.single_format);
+        copy_after(source, defaults, copies, already_staged, auto_fix, format, single_format, cancel, diagnostics)
+    };
+    let copies = match copies {
+        Some(copies) if !options.base => return stage_copies(copies, Vec::new(), diagnostics),
+        copies => copies,
+    };
+    let hitnormals = copies.as_ref().map(|copies| copies.hitnormals()).unwrap_or_default();
     let mut base = generate_report_with_options_and_format(
         source,
         defaults,
@@ -303,35 +314,18 @@ pub(crate) fn export_report(
         options.slider_audio,
         options.auto_fix_staged_mixes,
         options.mix_format,
+        (options.addition_only_normal == crate::AdditionOnlyNormal::Silent).then_some(hitnormals.as_slice()),
         cancel,
         diagnostics,
-        &mut |done, total| {
-            generate_total = total;
-            progress(done, total);
-        },
+        &mut |done, total| progress(copy_total + done, copy_total + total),
     )?;
-    if options.targets.is_empty() {
-        return Ok(base);
-    }
+    let Some(copies) = copies else { return Ok(base) };
     let generated = base.generated.clone().ok_or("Generate must write one difficulty.")?;
     let base_name = generated.0.file_name().map(|name| name.to_string_lossy().to_lowercase());
     if options.targets.iter().any(|target| target.file_name().map(|name| name.to_string_lossy().to_lowercase()) == base_name) {
         return Err("The base hitsound difficulty cannot also be a Copy target.".into());
     }
-    let mut plan = copy_after(
-        source,
-        defaults,
-        &options.targets,
-        &options.copy,
-        std::mem::take(&mut base.mixes),
-        options.auto_fix_staged_mixes,
-        options.mix_format,
-        options.single_format,
-        options.addition_only_normal,
-        cancel,
-        diagnostics,
-        &mut |done, total| progress(generate_total + done, generate_total + total),
-    )?;
+    let mut plan = stage_copies(copies, std::mem::take(&mut base.mixes), diagnostics)?;
     let mut files = base.files;
     files.append(&mut plan.files);
     let mut details = base.details;

@@ -2,11 +2,12 @@
 
 use super::plan::{difficulty_label, display_file_name};
 use super::{PlannedFile, Source, TargetCounts, VerifyExpectation, WritePlan};
-use crate::{OutputProblem, mixes};
+use crate::{AdditionOnlyNormal, OutputProblem, mixes};
+use dawsu_foundation::SampleIdentity;
 use dawsu_foundation::safe_write::{self, BackupPolicy};
 use dawsu_hitsounding::copy::{CopyOptions, CopyOutcome, TargetOutcome};
 use dawsu_osu_format::{OsuFile, SaveOutcome};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 impl WritePlan {
@@ -111,6 +112,9 @@ pub(super) fn build_verification_input<'a>(
     } else {
         Vec::new()
     };
+    // A new blank may share its index with other difficulties, as the publish allows it.
+    let blanks: Vec<mixes::StagedMix> = mixes.iter().filter(|mix| include_mix_indexes && !mix.is_reused() && mix.is_blank_hitnormal()).cloned().collect();
+    newly_created_mix_names.retain(|name| !blanks.iter().any(|blank| blank.path.file_name().is_some_and(|file| file == name.as_str())));
     newly_created_mix_names.extend(pending_names.iter().cloned());
     let staged_validity_error = dawsu_export::verify::validate_staged_samples(mixes.iter().chain(pending).map(|mix| (mix.path.as_path(), mix.wav_bytes())));
     let planned_write_names = [mix_names.clone(), pending_names].concat();
@@ -150,7 +154,8 @@ pub(super) fn build_verification_input<'a>(
             };
             let skip: Vec<&Path> = skip_paths.iter().map(PathBuf::as_path).collect();
             let index_res = if is_hitsound_only { Ok(()) } else { crate::pending::check_indexes_free_except(root, &skip, &newly_created_mix_names) };
-            staged_res.and(written_res).and(index_res)
+            let blank_res = if is_hitsound_only || blanks.is_empty() { Ok(()) } else { mixes::check_blanks(root, &blanks) };
+            staged_res.and(written_res).and(index_res).and(blank_res)
         }),
     }
 }
@@ -168,60 +173,50 @@ pub(crate) fn copy_report(
     diagnostics: &mut Vec<OutputProblem>,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<WritePlan, String> {
-    copy_after(
-        source,
-        defaults,
-        targets,
-        options,
-        Vec::new(),
-        false,
-        mixes::MixFormat::Wav16,
-        crate::export_manifest::SingleSampleFormat::default(),
-        dawsu_hitsounding::index_packing::AdditionOnlyNormal::Difficulty,
-        cancel,
-        diagnostics,
-        progress,
-    )
+    let copies = plan_copies(source, targets, options, options.addition_only_normal, cancel, progress)?;
+    let single_format = crate::export_manifest::SingleSampleFormat::default();
+    copy_after(source, defaults, copies, Vec::new(), false, mixes::MixFormat::Wav16, single_format, cancel, diagnostics)
 }
 
-/// Copy, planned after mixes staged earlier in the same write, so no index or name is taken twice.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn copy_after(
+/// The Copy targets as the copy engine plans them, before any sound file is made for them.
+pub(super) struct PlannedCopies {
+    root: PathBuf,
+    options: CopyOptions,
+    targets: Vec<PlannedCopy>,
+}
+
+struct PlannedCopy {
+    path: PathBuf,
+    original: OsuFile,
+    warnings: BTreeMap<(String, String), usize>,
+    outcome: TargetOutcome,
+}
+
+impl PlannedCopies {
+    /// The numbered hitnormals that the targets will play.
+    pub(super) fn hitnormals(&self) -> Vec<SampleIdentity> {
+        let planned = self.targets.iter().filter_map(|copy| match &copy.outcome {
+            TargetOutcome::Planned(target) => Some(mixes::numbered_hitnormals(&target.expected_hitsounds)),
+            _ => None,
+        });
+        planned.flatten().collect::<BTreeSet<_>>().into_iter().collect()
+    }
+}
+
+pub(super) fn plan_copies(
     source: &Source,
-    defaults: &Path,
     targets: &[PathBuf],
     options: &CopyOptions,
-    already_staged: Vec<mixes::StagedMix>,
-    auto_fix_staged_mixes: bool,
-    format: mixes::MixFormat,
-    single_format: crate::export_manifest::SingleSampleFormat,
-    addition_only_normal: dawsu_hitsounding::index_packing::AdditionOnlyNormal,
+    addition_only_normal: AdditionOnlyNormal,
     cancel: &dyn Fn() -> bool,
-    diagnostics: &mut Vec<OutputProblem>,
     progress: &mut dyn FnMut(usize, usize),
-) -> Result<WritePlan, String> {
+) -> Result<PlannedCopies, String> {
     if targets.is_empty() {
         return Err("Choose at least one target difficulty".into());
     }
     let root = source.path.parent().ok_or("Missing mapset folder")?.canonicalize().map_err(|e| e.to_string())?;
     let mut copy_opts = options.clone();
     copy_opts.addition_only_normal = addition_only_normal;
-    let reserved_silent_index = if addition_only_normal == dawsu_hitsounding::index_packing::AdditionOnlyNormal::Silent {
-        let mut occupied = mixes::occupied_indexes(&root, &source.pending)?;
-        occupied.extend(already_staged.iter().filter_map(|m| m.index));
-        let mut candidate = copy_opts.start_index.max(2);
-        while candidate <= i32::MAX as u32 && occupied.contains(&candidate) {
-            candidate += 1;
-        }
-        if candidate <= i32::MAX as u32 {
-            copy_opts.silent_normal_index = Some(candidate);
-            Some(candidate)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
     let mut seen = HashSet::new();
     let mut paths = Vec::new();
     let mut files = Vec::new();
@@ -254,19 +249,11 @@ pub(super) fn copy_after(
                 .is_ok_and(|clip| clip.samples.iter().all(|sample| sample.abs() < 1.0e-4))
         })
     };
-    let mut copy_folder_files = source.folder_files.clone();
-    if let Some(silent_idx) = reserved_silent_index {
-        let silent_name = format!("normal-hitnormal{silent_idx}.wav");
-        if !copy_folder_files.iter().any(|n| n.eq_ignore_ascii_case(&silent_name)) {
-            copy_folder_files.push(silent_name);
-            copy_folder_files.sort();
-        }
-    }
     let outcomes = match dawsu_hitsounding::copy::copy_hitsounds_with_silence(
         &source.hits,
         &source.file,
         &files,
-        &copy_folder_files,
+        &source.folder_files,
         &copy_opts,
         &mut is_silent,
         cancel,
@@ -275,6 +262,27 @@ pub(super) fn copy_after(
         CopyOutcome::Targets(outcomes) => outcomes,
         other => return Err(crate::refusals::copy(&other)),
     };
+    let targets = outcomes.into_iter().zip(paths).zip(files).zip(baseline_warnings);
+    let targets = targets.map(|(((outcome, path), original), warnings)| PlannedCopy { path, original, warnings, outcome }).collect();
+    Ok(PlannedCopies { root, options: copy_opts, targets })
+}
+
+/// Copy, planned after mixes staged earlier in the same write, so no index or name is taken twice.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn copy_after(
+    source: &Source,
+    defaults: &Path,
+    copies: PlannedCopies,
+    already_staged: Vec<mixes::StagedMix>,
+    auto_fix_staged_mixes: bool,
+    format: mixes::MixFormat,
+    single_format: crate::export_manifest::SingleSampleFormat,
+    cancel: &dyn Fn() -> bool,
+    diagnostics: &mut Vec<OutputProblem>,
+) -> Result<WritePlan, String> {
+    let hitnormals = copies.hitnormals();
+    let PlannedCopies { root, options: copy_opts, targets } = copies;
+    let silent = (copy_opts.addition_only_normal == AdditionOnlyNormal::Silent).then_some(hitnormals.as_slice());
     let earlier = already_staged.len();
     let mut plan = WritePlan {
         label: "Copy hitsounds".into(),
@@ -300,7 +308,7 @@ pub(super) fn copy_after(
         version: source.version,
     };
     let mut refused = None;
-    for (((outcome, path), original), target_warnings) in outcomes.into_iter().zip(paths).zip(files).zip(baseline_warnings) {
+    for PlannedCopy { path, original, warnings: target_warnings, outcome } in targets {
         match outcome {
             TargetOutcome::Planned(target) => {
                 let expected = original.original_bytes().to_vec();
@@ -325,7 +333,7 @@ pub(super) fn copy_after(
                         auto_fix_staged_mixes,
                         single_format,
                         plan.export_index_schema.as_ref().unwrap_or(&source.export_index_schema),
-                        reserved_silent_index,
+                        silent,
                         cancel,
                     )
                 } else {
@@ -408,28 +416,6 @@ pub(super) fn copy_after(
     }
     if let Some(refused) = refused {
         return Err(refused);
-    }
-    if let Some(silent_idx) = reserved_silent_index {
-        let used = plan.files.iter().any(|planned| {
-            planned.file.hit_objects().iter().any(|obj| {
-                obj.hit_sample().is_some_and(|hs| hs.index as u32 == silent_idx)
-                    || matches!(
-                        obj.kind(),
-                        dawsu_osu_format::ObjectKind::Slider(slider)
-                            if slider.edge_sets.as_ref().is_some_and(|edges| {
-                                edges.iter().flatten().any(|edge| edge.index as u32 == silent_idx)
-                            })
-                    )
-            }) || planned.file.timing_points().iter().any(|tp| tp.sample_index().is_some_and(|i| i as u32 == silent_idx))
-        });
-        if used {
-            plan.mixes.push(mixes::StagedMix::indexed_bytes(
-                &root,
-                &format!("normal-hitnormal{silent_idx}.wav"),
-                silent_idx,
-                dawsu_hitsounding::index_packing::STANDARD_SILENT_WAV.to_vec(),
-            ));
-        }
     }
     plan.add_pending(source)?;
     plan.check_staged_mixes();

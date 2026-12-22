@@ -56,8 +56,9 @@ pub(crate) fn publish<'a>(
         let reserved = occupied_indexes(root, &Pending::default())?;
         // An index this plan reuses may take a new file (a default copy the review writes back).
         let reused: BTreeSet<u32> = staged.iter().filter(|mix| mix.reuse).filter_map(|mix| mix.index).collect();
-        if let Some(index) = indexed.filter_map(|mix| mix.index).find(|index| reserved.contains(index) && !reused.contains(index)) {
-            return Err(format!("Sample index {index} is now used in this mapset. Review again before applying."));
+        let shared: Vec<_> = indexed.copied().filter(|mix| mix.index.is_some_and(|index| reserved.contains(&index) && !reused.contains(&index))).collect();
+        if !shared.is_empty() {
+            super::silent::check_shared(root, &shared)?;
         }
     }
     let mut direct = staged.iter().filter(|mix| !mix.reuse && mix.overwrite_digest.is_none() && mix.index.is_none()).peekable();

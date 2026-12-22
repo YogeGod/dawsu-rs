@@ -162,8 +162,11 @@ fn publisher_copy_reconciles_only_written_names_and_restores_exact_metadata_on_f
 #[test]
 fn publisher_direct_collapses_legacy_alias() {
     let (scratch, mut app) = mixed_preview("publisher-direct");
-    let plan = app.save_export.export.preview.take().unwrap().plan;
+    let mut plan = app.save_export.export.preview.take().unwrap().plan;
     let folder = plan.source.parent().unwrap();
+    let blank = "soft-hitnormal77.wav";
+    dawsu_foundation::safe_write::write_new(&folder.join(blank), &crate::STANDARD_SILENT_WAV).unwrap();
+    plan.mixes.push(crate::mixes::StagedMix::indexed_bytes(folder, blank, 77, crate::STANDARD_SILENT_WAV.to_vec()));
     let data = &app.shell.data_root;
     let mut manifest = crate::ExportOwnershipManifest::default();
     let name = plan.mixes[0].path.file_name().unwrap().to_str().unwrap();
@@ -186,4 +189,5 @@ fn publisher_direct_collapses_legacy_alias() {
     let claims = transaction::strict(data, folder).unwrap().owned_samples;
     assert!(!claims.contains_key(&name.to_ascii_uppercase()));
     assert_eq!(claims[&name.to_ascii_lowercase()], plan.mixes[0].digest());
+    assert!(!claims.contains_key(blank), "reusing a mapper’s blank does not give Export ownership");
 }
