@@ -199,18 +199,18 @@ impl ToolKind {
     pub fn command(self) -> CommandDefinition {
         let (id, description, key) = match self {
             ToolKind::Select => ("toolSelect", "Select and move", Some(Key::D1)),
-            ToolKind::Grab => ("toolGrab", "Grab: pan time and lanes", Some(Key::D2)),
+            ToolKind::Grab => ("toolGrab", "Grab: pan time and lanes", None),
             ToolKind::Range => ("toolRange", "Range: drag a time range across lanes, then Edit range", None),
-            ToolKind::Draw => ("toolDraw", "Draw (hold Alt to draw with any tool)", Some(Key::D3)),
-            ToolKind::Erase => ("toolErase", "Erase", Some(Key::D4)),
+            ToolKind::Draw => ("toolDraw", "Draw (hold Alt to draw with any tool)", Some(Key::D2)),
+            ToolKind::Erase => ("toolErase", "Erase", Some(Key::D3)),
             ToolKind::Mute => ("toolMute", "Mute hits while listening (never saved)", Some(Key::D5)),
             ToolKind::Ramp => ("toolRamp", "Ramp volumes in the volume lane", Some(Key::D6)),
         };
         let def = CommandDefinition::new(id, description).keys(&key.map(K::plain).into_iter().collect::<Vec<_>>());
-        // The osu! preset: 2 is the placing tool (Draw), so Grab has no key there (old `Keymap.OsuKeys`).
+        // The toolbar's order: 1 Select, 2 Draw, 3 Erase, and 4 for its arrow (tapped it opens the
+        // other tools, held it erases). The osu! preset has no tool on 3.
         match self {
-            ToolKind::Draw => def.osu(&[K::plain(Key::D2)]),
-            ToolKind::Grab => def.osu(&[]),
+            ToolKind::Erase => def.keys(&[K::plain(Key::D3), K::plain(Key::D4)]).osu(&[K::plain(Key::D4)]),
             _ => def,
         }
     }

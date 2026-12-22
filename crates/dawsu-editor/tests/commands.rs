@@ -344,7 +344,12 @@ fn i8_a_key_clash_in_one_scope_fails_and_different_editors_may_share_a_key() {
 fn i8_the_kernel_commands_have_no_key_clash_in_either_preset() {
     // kernel_catalog() panics on any problem, including clashes in the DAW-like and osu! presets.
     let catalog = kernel_catalog();
+    let daw = KeyMap::from_preset(catalog.definitions(), KeyPreset::DawLike);
+    for (key, tool) in [(Key::D1, "toolSelect"), (Key::D2, "toolDraw"), (Key::D3, "toolErase"), (Key::D4, "toolErase")] {
+        assert_eq!(daw.command_for(KeyCombination::plain(key)), Some(tool), "DAW-like keys follow the toolbar's order");
+    }
     let osu = KeyMap::from_preset(catalog.definitions(), KeyPreset::Osu);
+    assert_eq!(osu.command_for(KeyCombination::plain(Key::D3)), None, "the osu! keys are unchanged");
     assert_eq!(osu.command_for(KeyCombination::plain(Key::D2)), Some("toolDraw"), "2 is the placing tool in osu!");
     assert!(osu.keys_of("toolGrab").is_empty());
     assert_eq!(osu.command_for(KeyCombination::new(Key::Left, Mods::SHIFT)), Some("seekBackFar"));

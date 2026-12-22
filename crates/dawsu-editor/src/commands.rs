@@ -366,6 +366,17 @@ impl KeyMap {
         self.keys.push((id.to_owned(), combinations.to_vec()));
     }
 
+    /// Gives `id` its keys of `base` back. Another command keeps one of them only if it has it
+    /// in `base` too: some commands of different screens share a key.
+    pub fn reset(&mut self, id: &str, base: &KeyMap) {
+        let keys = base.keys_of(id);
+        for (other, theirs) in &mut self.keys {
+            theirs.retain(|key| !keys.contains(key) || base.keys_of(other).contains(key));
+        }
+        self.keys.retain(|(other, _)| other != id);
+        self.keys.push((id.to_owned(), keys.to_vec()));
+    }
+
     /// Every command the combination is on, in map order.
     pub fn commands_for(&self, combination: KeyCombination) -> impl Iterator<Item = &str> {
         self.keys.iter().filter(move |(_, k)| k.contains(&combination)).map(|(i, _)| i.as_str())
