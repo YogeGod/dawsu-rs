@@ -485,7 +485,9 @@ fn mix_stand_in(
     };
     for problem in mixable {
         if let Some(id) = target.moments().iter().position(|moment| moment.place() == problem.place) {
-            let volume = target.moments()[id].volume();
+            // The mix plays at the volume of its loudest sound.
+            let dawsu_hitsounding::ProblemKind::NeedsSampleMix(layers) = &problem.kind else { continue };
+            let volume = layers.iter().map(|(_, volume)| *volume).max().unwrap_or(100);
             target.set_moment_state(dawsu_hitsounding::MomentId(id), volume, [(lane.clone(), volume)]);
         }
     }

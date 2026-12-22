@@ -80,8 +80,13 @@ pub(crate) fn build_verify_expected(
             // Reusing an existing mix can leave the mix target unchanged.
             // Check the edited row in the aligned model, not the pre-insertion list.
             if m.is_changed() || expected.moments()[i].is_changed() {
+                let id = dawsu_hitsounding::MomentId(i);
                 let hits: Vec<_> = m.hits().map(|lane| (lane.clone(), m.hit_volume(lane))).collect();
-                expected.set_moment_state(dawsu_hitsounding::MomentId(i), m.volume(), hits);
+                expected.set_moment_state(id, m.volume(), hits);
+                // A slider start can have its mix already while the slider gets another volume.
+                if m.is_changed() && !expected.moment(id).is_changed() {
+                    expected.count_as_changed(id);
+                }
             }
         }
     }
