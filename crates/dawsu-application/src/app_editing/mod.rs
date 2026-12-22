@@ -306,7 +306,7 @@ impl Application {
 
     /// The lane at `lane_row` and the lanes merged into its drum row in `groups`; the first is
     /// the primary. Refuses slider body lanes.
-    fn lane_members(&self, lane_row: usize, groups: Option<&crate::drum_view::DrumRowGroups>) -> Result<Vec<SampleIdentity>, String> {
+    pub(crate) fn lane_members(&self, lane_row: usize, groups: Option<&crate::drum_view::DrumRowGroups>) -> Result<Vec<SampleIdentity>, String> {
         let d = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
         let lane = d.composer.lanes.get(lane_row).ok_or("That lane does not exist.")?;
         let member_lanes: Vec<SampleIdentity> = groups

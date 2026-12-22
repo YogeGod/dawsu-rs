@@ -1306,6 +1306,12 @@ mod tests {
             };
             find_and_click(&mut harness, "Use it here");
             assert!(has(&harness, "play") && !has(&harness, "undo"));
+            press(&mut harness, "undo");
+            harness.state_mut().app.reset_shortcut("undo");
+            harness.run_steps(3);
+            assert!(harness.query_by_label_contains("Ctrl+Z belongs to").is_none(), "Reset gave it back, so nothing is asked about its own key");
+            press(&mut harness, "play");
+            find_and_click(&mut harness, "Use it here");
 
             find_and_click(&mut harness, "Find by key");
             harness.key_press_modifiers(egui::Modifiers { ctrl: true, command: true, ..Default::default() }, egui::Key::Z);

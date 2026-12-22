@@ -381,6 +381,43 @@ mod tests {
         assert!((heard(&app, "normal-hitclap2") - 0.5).abs() < 0.001, "the clap never changed");
     }
 
+    /// After Save and reopening, the first new version plays in the place of the old sound. The
+    /// next one takes over: the first must not turn up as an empty lane, nor keep its fader.
+    #[test]
+    fn a_second_write_after_reopening_leaves_nothing_of_the_first() {
+        let (_scratch, mut app) = open("mixer-write-twice");
+        let map = app.document().unwrap().path.clone();
+        let shown = |app: &Application| {
+            let document = app.document().unwrap();
+            let used = |lane: &SampleIdentity| document.composer.hitsounds().moments().iter().any(|moment| moment.has_hit(lane));
+            let (rows, slots) = crate::presentation::lane_header_rows(document, &used);
+            rows.iter().map(|row| crate::lane_name(slots.get(row).copied().unwrap_or(&document.composer.lanes[*row]))).collect::<Vec<_>>()
+        };
+        let before = shown(&app);
+        assert!(before.contains(&"normal-hitnormal2".to_owned()), "{before:?}");
+        for time in 1..=2 {
+            let hits = app.document().unwrap().composer.hitsounds();
+            let kick = hits.moments()[1].hits().next().unwrap().clone();
+            app.set_lane_gain(app.lane_plays(&kick), 0.5);
+            app.start_mixer_write().unwrap();
+            wait(&mut app, rendered);
+            assert_eq!(app.write_mixer_sounds(&[0]), Ok(1));
+            app.save();
+            wait(&mut app, |app| !app.is_busy());
+            if app.save_review_pending() {
+                app.answer_save_review(true);
+                wait(&mut app, |app| !app.is_busy());
+            }
+            assert!(app.error().is_none() && !app.is_dirty(), "{:?}", app.error());
+            assert_eq!(shown(&app), before, "write {time}");
+            assert!(app.doc_session.project.as_ref().unwrap().settings.lane_gains.is_empty(), "the new sound has a full fader, write {time}");
+            app.request_open(map.clone());
+            wait(&mut app, |app| app.document().is_some() && !app.is_busy());
+            assert_eq!(shown(&app), before, "reopened after write {time}");
+        }
+        assert!((heard(&app, "normal-hitnormal2") - 0.125).abs() < 0.001, "written twice at half volume");
+    }
+
     /// The effect that is on leaves the Mixer although the file gets the same bytes, and one that
     /// is off stays there although its plug-in is gone.
     #[test]

@@ -68,6 +68,7 @@ impl Application {
         }
         self.plugins.mixer_fx.unload_all(&mut self.plugins.vst3);
         self.plugins.mixer_versions.clear();
+        self.jobs.async_jobs.drop_mixer_fx_loads();
     }
 
     pub(crate) fn restore_mixer_fx_from_session(&mut self, saved: Option<MixerFxSession>) {

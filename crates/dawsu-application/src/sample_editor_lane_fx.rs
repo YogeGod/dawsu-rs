@@ -340,6 +340,28 @@ mod tests {
         assert_eq!(app.lane_gain(&app.lane_plays(&clap)), 0.5);
     }
 
+    /// The new sound takes the fader and the effect that is off along. The old one has them for
+    /// Undo only, so the project does not keep them twice.
+    #[test]
+    fn a_bounce_without_effects_saves_the_strip_once() {
+        let (_scratch, mut app, clap, _) = open("lane-fx-bounce-dry");
+        app.sample_editor_add_vst3(TENTH.into(), None, None).unwrap();
+        settle(&mut app);
+        let off = app.sample_editor_snapshot().unwrap().vst3_slots[0].slot_id.clone();
+        app.sample_editor_set_vst3_bypass(&off, true);
+        app.set_lane_gain(app.lane_plays(&clap), 0.5);
+        app.sample_editor_set_recipe(SampleEditRecipe { gain_db: -6.0, ..Default::default() }, true);
+        settle(&mut app);
+        app.sample_editor_start_bounce(SampleBounceTarget::ReplaceLane, false).unwrap();
+        settle(&mut app);
+        let new = app.lane_plays(app.sample_editor_target_lane().unwrap());
+        assert_ne!(new, app.lane_plays(&clap));
+        let hits = app.document().unwrap().composer.hitsounds();
+        assert_eq!(app.mixer_fx_to_save(hits).unwrap().strips.keys().collect::<Vec<_>>(), [&lane_strip(&new)]);
+        let settings = app.session_settings(None, None, None, None).unwrap();
+        assert_eq!(settings.lane_gains.into_iter().collect::<Vec<_>>(), [(crate::project::lane_key(&new), 0.5)]);
+    }
+
     #[test]
     fn an_effect_that_does_not_load_is_named_and_never_left_out_of_a_bounce() {
         let (scratch, mut app, clap, loads) = open("lane-fx-broken");

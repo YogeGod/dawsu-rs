@@ -137,13 +137,14 @@ fn keys(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs, command: &C
             }
         }
         let mut asked = state.shortcut_edit.taken.as_ref().filter(|(id, _)| *id == command.id).map(|(_, key)| *key);
-        if asked.is_some_and(|key| !commands.iter().any(|other| other.keys.contains(&key))) {
+        let has = |other: &&Command, key: &KeyCombination| other.id != command.id && other.keys.contains(key);
+        if asked.is_some_and(|key| !commands.iter().any(|other| has(&other, &key))) {
             // The other command lost the key in the meantime: nothing is left to ask.
             state.shortcut_edit.taken = None;
             asked = None;
         }
         if let Some(key) = asked {
-            let others: Vec<&str> = commands.iter().filter(|other| other.keys.contains(&key)).map(|other| other.label.as_str()).collect();
+            let others: Vec<&str> = commands.iter().filter(|other| has(other, &key)).map(|other| other.label.as_str()).collect();
             ui.label(RichText::new(format!("{key} belongs to {}.", others.join(" and "))).color(crate::theme::palette().secondary));
             if ui.button("Use it here").clicked() {
                 state.shortcut_edit.taken = None;

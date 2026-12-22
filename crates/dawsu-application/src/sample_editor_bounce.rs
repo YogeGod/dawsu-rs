@@ -217,6 +217,8 @@ impl Application {
                     doc.composer.lanes.iter().position(|l| l == &expected_lane).ok_or("The target lane was removed or changed.")?
                 };
                 let groups = self.editor_view.drum_row_groups.clone();
+                let members = self.lane_members(lane_row, groups.as_ref())?;
+                let old_sounds: Vec<_> = members.iter().map(|lane| self.lane_plays(lane)).collect();
                 let old = self.lane_plays(&expected_lane);
                 let sample = StagedSample { ext: "wav".into(), bytes, clip };
                 let replacement = if req.effects {
@@ -227,7 +229,8 @@ impl Application {
                 // Fader and effects belong to a sound: the new one gets those that are not in it.
                 let new = self.lane_plays(&replacement);
                 if new != old {
-                    self.set_lane_gain(new, self.lane_gain(&old));
+                    self.set_lane_gain(new.clone(), self.lane_gain(&old));
+                    self.remember_versions(old_sounds, new);
                 }
                 let kept = self.keep_effects_that_are_off(&old, &replacement);
                 let row = self.document().and_then(|doc| doc.composer.lanes.iter().position(|l| l == &replacement));
