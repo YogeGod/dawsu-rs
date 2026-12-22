@@ -325,6 +325,8 @@ pub(crate) fn load(
                             .and_then(|path| dawsu_audio::decode_with_cancel(path, &|| cancel_ref.load(Ordering::Relaxed)))
                         {
                             Ok(clip) => local_clips.push((source.clone(), clip)),
+                            // A blank file is meant to be silent.
+                            Err(_) if resolved.as_ref().is_ok_and(|path| std::fs::read(path).is_ok_and(|bytes| sample_checks::is_blank_wav(&bytes))) => {}
                             Err(error) => local_warnings.push(error),
                         }
                     }

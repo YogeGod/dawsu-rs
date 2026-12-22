@@ -38,6 +38,18 @@ struct AuthoredMoment {
     source_moments: Vec<SourceMoment>,
 }
 
+impl AuthoredMoment {
+    /// Whether the hit plays the `recorded` sounds `now`. One it plays from its own file, not
+    /// through a mix, may have new audio under the same name: it is still the hit the mapper drew.
+    /// After an `interrupted` save the new audio can belong to hits this record does not have.
+    fn same_sounds(&self, now: &[Voice], recorded: &[Voice], interrupted: bool) -> bool {
+        let same = |a: &Voice, b: &Voice| (&a.lane, a.volume, &a.digest) == (&b.lane, b.volume, &b.digest);
+        let unmixed = |voice: &Voice| [&self.sources, &self.output].iter().all(|voices| voices.iter().any(|v| same(v, voice)));
+        let replaced = |now: &Voice, then: &Voice| !interrupted && unmixed(then) && *now == Voice { digest: now.digest.clone(), ..then.clone() };
+        now.len() == recorded.len() && now.iter().zip(recorded).all(|(now, then)| now == then || replaced(now, then))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct SourceMoment {
     time_bits: u64,
@@ -479,6 +491,8 @@ pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &P
     if revision.moments.is_empty() {
         return Ok(());
     }
+    // A finished save leaves no pending record.
+    let interrupted = recovery.pending.is_some();
     let objects = document.file.hit_objects();
     let root = document.path.parent().ok_or("Missing mapset folder")?;
     let original = document.composer.hitsounds();
@@ -501,7 +515,7 @@ pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &P
         let id = *by_location.get(&(object.line(), saved.node)).ok_or("Saved hit point is missing")?;
         let moment = original.moment(id);
         let output = output_assets.voices(original, moment)?;
-        if moment.time().ms().to_bits() != saved.time_bits || output != saved.output {
+        if moment.time().ms().to_bits() != saved.time_bits || !saved.same_sounds(&output, &saved.output, interrupted) {
             if saved.sources.iter().any(|source| output.iter().any(|played| played.lane == source.lane && played.digest != source.digest)) {
                 return Err("An original sample changed".into());
             }
@@ -536,7 +550,9 @@ pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &P
                     return Err("Invalid source moment for this circle".into());
                 }
                 let loose = restored.add_moment(time, group.default_volume);
-                restore_voices(&mut restored, loose, group.default_volume, &group.voices, &mut source_assets)?;
+                if restore_voices(&mut restored, loose, group.default_volume, &group.voices, &mut source_assets)? != group.voices {
+                    return Err("An original sample changed".into());
+                }
             }
             continue;
         }
@@ -546,7 +562,10 @@ pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &P
                 return Err("Saved time does not match the HS circle".into());
             }
         }
-        restore_voices(&mut restored, id, saved.default_volume, &saved.sources, &mut source_assets)?;
+        let sources = restore_voices(&mut restored, id, saved.default_volume, &saved.sources, &mut source_assets)?;
+        if !saved.same_sounds(&sources, &saved.sources, interrupted) {
+            return Err("An original sample changed".into());
+        }
     }
     if revision.split() {
         document.owned_hs_circles.extend(split);
@@ -564,7 +583,8 @@ pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &P
     Ok(())
 }
 
-fn restore_voices(restored: &mut Hitsounds, id: MomentId, volume: i32, voices: &[Voice], assets: &mut Assets<'_>) -> Result<(), String> {
+/// Puts `voices` back on the moment and reads them as they play now.
+fn restore_voices(restored: &mut Hitsounds, id: MomentId, volume: i32, voices: &[Voice], assets: &mut Assets<'_>) -> Result<Vec<Voice>, String> {
     let sources = voices
         .iter()
         .map(|voice| {
@@ -580,8 +600,5 @@ fn restore_voices(restored: &mut Hitsounds, id: MomentId, volume: i32, voices: &
             return Err("Invalid recorded drum hit".into());
         }
     }
-    if assets.voices(restored, restored.moment(id))? != voices {
-        return Err("An original sample changed".into());
-    }
-    Ok(())
+    assets.voices(restored, restored.moment(id))
 }

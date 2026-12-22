@@ -197,12 +197,12 @@ pub(super) fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, inputs: Opti
                     ui,
                     |ui| {
                         for policy in [
+                            AdditionOnlyNormal::Silent,
                             AdditionOnlyNormal::Difficulty,
                             AdditionOnlyNormal::AdditionsSet,
                             AdditionOnlyNormal::SkinNormal,
                             AdditionOnlyNormal::SkinSoft,
                             AdditionOnlyNormal::SkinDrum,
-                            AdditionOnlyNormal::Silent,
                         ] {
                             ui.selectable_value(&mut c.addition_only_normal, policy, addition_only_label(policy));
                         }
