@@ -105,6 +105,15 @@ impl PackSampleSettings {
     }
 }
 
+impl PackSampleSettings {
+    /// The fade-out the sound gets: a longer one when it still rings at the limit and the mapper
+    /// left length and fade alone.
+    pub fn applied_fade_out_ms(self, cut: bool) -> u32 {
+        let untouched = self.max_length_ms == DEFAULT_MAX_LENGTH_MS && self.fade_out_ms == DEFAULT_FADE_OUT_MS;
+        if cut && untouched { RINGING_FADE_OUT_MS } else { self.fade_out_ms }
+    }
+}
+
 /// Pack-wide normalization strategy applied when shaping output files.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum PackNormalizeMode {
@@ -152,6 +161,8 @@ pub struct PackPreviewClip {
     pub duration_ms: u32,
     pub pcm_stereo: Vec<f32>,
     pub silent: bool,
+    /// The fade-out that was applied (`PackSampleSettings::applied_fade_out_ms`).
+    pub fade_out_ms: u32,
 }
 
 /// Shaped output clips for all files in a pack along with the indices of any silent files.
@@ -159,6 +170,8 @@ pub struct PackPreviewClip {
 pub struct ShapedPack {
     pub clips: Vec<Vec<f32>>,
     pub silent_indices: Vec<usize>,
+    /// Files whose audible tail the length limit cut.
+    pub cut_indices: Vec<usize>,
 }
 
 /// Clamps a dB gain to `[GAIN_DB_MIN, GAIN_DB_MAX]`, treating non-finite values as `0.0`.
@@ -274,7 +287,14 @@ fn trim_and_fade(clip: &mut Vec<f32>, sample_rate: u32, settings: PackSampleSett
     // Inspect the discarded signal before the end fade masks the cut. Audible is relative to the
     // sound's own peak: the pack is normalized afterwards, which lifts a quiet cymbal's tail.
     let audible = relative_tail_threshold(clip, AUTO_TRIM_LEADING_THRESHOLD, TAIL_FLOOR);
-    let cut = render_full || clip.get(max_frames * 2..).is_some_and(|tail| tail.iter().any(|v| v.abs() >= audible));
+    let frames = clip.len() / 2;
+    let end = if render_full && max_frames >= frames {
+        // Nothing is discarded here: the renderer itself stopped. Look past its 3 ms closing fade.
+        frames.saturating_sub((rate * 0.02).round() as usize)
+    } else {
+        max_frames
+    };
+    let cut = clip.get(end * 2..).is_some_and(|tail| tail.iter().any(|v| v.abs() >= audible));
     if max_frames < clip.len() / 2 {
         clip.truncate(max_frames * 2);
     }
@@ -305,8 +325,7 @@ fn trim_and_fade(clip: &mut Vec<f32>, sample_rate: u32, settings: PackSampleSett
         }
     }
 
-    let untouched = s.max_length_ms == DEFAULT_MAX_LENGTH_MS && s.fade_out_ms == DEFAULT_FADE_OUT_MS;
-    let fade_out_ms = if cut && untouched { RINGING_FADE_OUT_MS } else { s.fade_out_ms };
+    let fade_out_ms = s.applied_fade_out_ms(cut);
     if fade_out_ms > 0 {
         let cur_frames = clip.len() / 2;
         let fade_frames = ((f64::from(fade_out_ms) / 1000.0) * rate).round() as usize;
@@ -329,19 +348,10 @@ fn trim_and_fade(clip: &mut Vec<f32>, sample_rate: u32, settings: PackSampleSett
 /// Mixes raw per-layer stereo clips, applies per-file trim/envelope, and applies pack-level
 /// normalization according to `export_settings`.
 pub fn shape_pack_clips(files: &[super::PackFile], raw_layer_clips: &[Vec<Vec<f32>>], sample_rate: u32, export_settings: PackExportSettings) -> ShapedPack {
-    shape_with_tail_report(files, raw_layer_clips, sample_rate, export_settings, |_| {})
-}
-
-pub(super) fn shape_with_tail_report(
-    files: &[super::PackFile],
-    raw_layer_clips: &[Vec<Vec<f32>>],
-    sample_rate: u32,
-    export_settings: PackExportSettings,
-    mut report_cut: impl FnMut(usize),
-) -> ShapedPack {
     let target_dbfs = clamp_target_peak_dbfs(export_settings.target_peak_dbfs);
     let mut clips = Vec::with_capacity(files.len());
     let mut silent_indices = Vec::new();
+    let mut cut_indices = Vec::new();
 
     match export_settings.normalize_mode {
         PackNormalizeMode::PerSampleThenGain => {
@@ -357,7 +367,7 @@ pub(super) fn shape_with_tail_report(
                 let rel_gains: Vec<f32> = file.layers.iter().map(|l| db_to_linear(clamp_gain_db(l.gain_db) - max_gain_db)).collect();
                 let mut clip = mix_layers(layers_pcm, &rel_gains);
                 if trim_and_fade(&mut clip, sample_rate, file.settings) {
-                    report_cut(idx);
+                    cut_indices.push(idx);
                 }
                 let peak = clip_peak(&clip);
                 if clip.is_empty() || peak < SILENT_PEAK_THRESHOLD {
@@ -379,7 +389,7 @@ pub(super) fn shape_with_tail_report(
                 let gains: Vec<f32> = file.layers.iter().map(|l| db_to_linear(clamp_gain_db(l.gain_db))).collect();
                 let mut clip = mix_layers(layers_pcm, &gains);
                 if trim_and_fade(&mut clip, sample_rate, file.settings) {
-                    report_cut(idx);
+                    cut_indices.push(idx);
                 }
                 clips.push(clip);
             }
@@ -397,7 +407,7 @@ pub(super) fn shape_with_tail_report(
                 let gains: Vec<f32> = file.layers.iter().map(|l| db_to_linear(clamp_gain_db(l.gain_db))).collect();
                 let mut clip = mix_layers(layers_pcm, &gains);
                 if trim_and_fade(&mut clip, sample_rate, file.settings) {
-                    report_cut(idx);
+                    cut_indices.push(idx);
                 }
                 sanitize_and_clamp(&mut clip);
                 if clip.is_empty() || clip_peak(&clip) < SILENT_PEAK_THRESHOLD {
@@ -408,7 +418,7 @@ pub(super) fn shape_with_tail_report(
         }
     }
 
-    ShapedPack { clips, silent_indices }
+    ShapedPack { clips, silent_indices, cut_indices }
 }
 
 /// Shapes a single file (or a cached subset of kit files for Whole-kit context) into a
@@ -417,11 +427,11 @@ pub fn shape_file_preview(file: &super::PackFile, raw_layers: &[Vec<f32>], sampl
     let shaped = shape_pack_clips(std::slice::from_ref(file), &[raw_layers.to_vec()], sample_rate, export_settings);
     let silent = !shaped.silent_indices.is_empty();
     let pcm = shaped.clips.into_iter().next().unwrap_or_default();
-    build_preview_clip(pcm, sample_rate, silent)
+    build_preview_clip(pcm, sample_rate, silent, file.settings.applied_fade_out_ms(!shaped.cut_indices.is_empty()))
 }
 
 /// Builds waveform peaks, peak/RMS dBFS meters, duration, and playable stereo PCM from a shaped clip.
-pub fn build_preview_clip(mut pcm_stereo: Vec<f32>, sample_rate: u32, silent: bool) -> PackPreviewClip {
+pub fn build_preview_clip(mut pcm_stereo: Vec<f32>, sample_rate: u32, silent: bool, fade_out_ms: u32) -> PackPreviewClip {
     sanitize_stereo(&mut pcm_stereo);
     for s in &mut pcm_stereo {
         *s = s.clamp(-1.0, 1.0);
@@ -438,6 +448,7 @@ pub fn build_preview_clip(mut pcm_stereo: Vec<f32>, sample_rate: u32, silent: bo
         duration_ms,
         pcm_stereo,
         silent: silent || peak < SILENT_PEAK_THRESHOLD || frames == 0,
+        fade_out_ms,
     }
 }
 
@@ -615,6 +626,37 @@ mod tests {
         let mut chop = constant_stereo(2_000, 0.5);
         assert!(trim_and_fade(&mut chop, 1_000, chosen));
         assert!((chop[780 * 2] - 0.5).abs() < 1e-6, "only the short 10 ms fade");
+        let mut own_fade = constant_stereo(10_000, 0.5);
+        assert!(trim_and_fade(&mut own_fade, 1_000, PackSampleSettings { fade_out_ms: 50, ..Default::default() }));
+        assert!((own_fade[9_940 * 2] - 0.5).abs() < 1e-6, "only the 50 ms fade the mapper set");
+    }
+
+    #[test]
+    fn a_full_length_render_with_an_inaudible_end_is_not_reported() {
+        // A loud kick layered with a quiet cymbal that is inaudible next to it after 10 s.
+        let kick = constant_stereo(400, 0.9);
+        let mut cymbal = constant_stereo(10_000, 0.0002);
+        cymbal[..200].fill(0.05);
+        let file = make_file("kick.wav", vec![layer(36, 0.0), layer(49, 0.0)], PackSampleSettings::default());
+        for mode in PackNormalizeMode::ALL {
+            let export = PackExportSettings { normalize_mode: mode, ..Default::default() };
+            let shaped = shape_pack_clips(std::slice::from_ref(&file), &[vec![kick.clone(), cymbal.clone()]], 1_000, export);
+            assert!(shaped.cut_indices.is_empty(), "{mode:?}");
+        }
+        // The same clip shortened by the mapper, and a tone followed by silence.
+        let settings = PackSampleSettings { max_length_ms: 1_000, ..Default::default() };
+        assert!(!trim_and_fade(&mut mix_layers(&[kick, cymbal], &[1.0, 1.0]), 1_000, settings));
+        let mut silence_after = constant_stereo(10_000, 0.0);
+        silence_after[..5_000 * 2].fill(0.5);
+        assert!(!trim_and_fade(&mut silence_after, 1_000, PackSampleSettings::default()));
+    }
+
+    #[test]
+    fn the_preview_reports_the_fade_it_applied() {
+        let export = PackExportSettings::default();
+        let file = make_file("crash.wav", vec![layer(49, 0.0)], PackSampleSettings::default());
+        assert_eq!(shape_file_preview(&file, &[constant_stereo(10_000, 0.5)], 1_000, export).fade_out_ms, 250);
+        assert_eq!(shape_file_preview(&file, &[constant_stereo(9_000, 0.5)], 1_000, export).fade_out_ms, DEFAULT_FADE_OUT_MS);
     }
 
     #[test]

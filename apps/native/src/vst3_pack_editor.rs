@@ -203,7 +203,8 @@ fn shape_with_cached_kit_context(
     let shaped = vst3_pack::shape_pack_clips(&files, &raw_clips, PACK_SAMPLE_RATE, export_settings);
     let silent = shaped.silent_indices.contains(&0);
     let pcm = shaped.clips.into_iter().next().unwrap_or_default();
-    vst3_pack::build_preview_clip(pcm, PACK_SAMPLE_RATE, silent)
+    let fade_out_ms = target_file.settings.applied_fade_out_ms(shaped.cut_indices.contains(&0));
+    vst3_pack::build_preview_clip(pcm, PACK_SAMPLE_RATE, silent, fade_out_ms)
 }
 
 /// Actions emitted by the right-pane Sample Editor for the parent dialog to execute.
@@ -462,8 +463,8 @@ fn paint_waveform_well(ui: &mut egui::Ui, clip: Option<&PackPreviewClip>, settin
             let x = inner.left() + inner.width() * frac;
             painter.line_segment([egui::pos2(inner.left(), inner.bottom()), egui::pos2(x, inner.top())], guide);
         }
-        if settings.fade_out_ms > 0 {
-            let frac = (settings.fade_out_ms as f32 / dur).clamp(0.0, 1.0);
+        if clip.fade_out_ms > 0 {
+            let frac = (clip.fade_out_ms as f32 / dur).clamp(0.0, 1.0);
             let x = inner.right() - inner.width() * frac;
             painter.line_segment([egui::pos2(x, inner.top()), egui::pos2(inner.right(), inner.bottom())], guide);
         }

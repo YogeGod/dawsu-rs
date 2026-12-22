@@ -273,10 +273,8 @@ fn run_pack_job(
         check_layers(file, &layer_clips)?;
         raw_by_file.push(layer_clips);
     }
-    let mut cut_tails = Vec::new();
-    let shaped = vst3_pack_dsp::shape_with_tail_report(&req.files, &raw_by_file, PACK_SAMPLE_RATE, req.export_settings, |idx| {
-        cut_tails.push(req.files[idx].file_name.as_str());
-    });
+    let shaped = shape_pack_clips(&req.files, &raw_by_file, PACK_SAMPLE_RATE, req.export_settings);
+    let cut_tails: Vec<&str> = shaped.cut_indices.iter().map(|&idx| req.files[idx].file_name.as_str()).collect();
     if let Some(&silent_idx) = shaped.silent_indices.first() {
         let file = &req.files[silent_idx];
         return Err(format!("{} rendered silent ({}); nothing was saved.", file.names.join(" + "), file.file_name));
