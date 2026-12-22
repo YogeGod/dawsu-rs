@@ -286,9 +286,8 @@ impl DrumUi {
         if !prepare_drum_vst_modal(app, drums, "making a hitsound pack") {
             return;
         }
-        if let Some((name, rows)) = app.vst3_pack_rows(drums) {
-            self.pack = Some(crate::drum_setup::drum_setup_presets::vst3_pack_dialog::PackDialog::new(&name, rows));
-        } else {
+        self.pack = crate::drum_setup::drum_setup_presets::vst3_pack_dialog::PackDialog::open(app, drums);
+        if self.pack.is_none() {
             toast_need_drum_vst(app, "making a hitsound pack");
         }
     }

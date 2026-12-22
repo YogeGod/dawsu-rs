@@ -22,7 +22,7 @@ pub use mixer_fx::{
 };
 #[cfg(any(test, feature = "mock-host"))]
 pub use offline::execute_vst3_drum_export_with;
-pub use offline::{execute_vst3_drum_export_with_options, render_midi_batches_standalone, run_offline_drum_export, scan_dirs_with_blacklist};
+pub use offline::{OfflineRenderer, execute_vst3_drum_export_with_options, render_midi_batches_standalone, run_offline_drum_export, scan_dirs_with_blacklist};
 pub use pick::{SCAN_CACHE_FILE, Vst3PickDone, Vst3PickFor};
 #[cfg(any(test, feature = "mock-host"))]
 pub use shm_fx::TestEffectHost;

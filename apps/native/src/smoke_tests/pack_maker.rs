@@ -144,6 +144,15 @@ fn pack_maker_picture() {
         pack.selected = (0..4).collect();
         pack.edits
             .insert(pack.live_plan()[0].file_name.clone(), dawsu_application::sample_editor::SampleEditRecipe { comp_enabled: true, ..Default::default() });
+        harness.get_by_label("Show extra lanes of Snare").click();
+        harness.run_steps(2);
+        harness.query_all_by_label("Ghost note").last().expect("Ghost note").click();
+        harness.run_steps(2);
+        harness
+            .query_all_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().as_deref() == Some("soft-hitclap2"))
+            .last()
+            .expect("the ghost note's file")
+            .click();
         for _ in 0..20 {
             harness.run_steps(2);
             std::thread::sleep(std::time::Duration::from_millis(10));

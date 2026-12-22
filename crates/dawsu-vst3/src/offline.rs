@@ -4,9 +4,9 @@ use crate::manager::Vst3Manager;
 use crate::types::{
     AUTO_TRIM_MINUS_60_DBFS, BounceCancelToken, BounceOptions, BounceOutput, MidiPreviewNote, ScanSkip, Vst3DrumExportPlan, Vst3Error, Vst3ScanReport,
 };
-use crate::warnings::PluginWarningQueue;
+use crate::warnings::{PluginWarningQueue, SilenceCheck};
 use dawsu_audio_instruments::bounce::{DEFAULT_TAIL_FADE_MS, relative_tail_threshold, trim_and_fade_tail};
-use dawsu_audio_instruments::host::{MidiEvent, RenderRequest, Vst3HostConfig};
+use dawsu_audio_instruments::host::{HostSession, MidiEvent, ProcessTransport, RenderRequest, Vst3HostConfig};
 use dawsu_audio_instruments::scanner::{Vst3Blacklist, discover_vst3_paths_in, resolve_vst3_binary, scan_plugin, try_scan_moduleinfo};
 use std::path::{Path, PathBuf};
 
@@ -180,9 +180,44 @@ pub fn render_midi_batches_standalone(
         offline: true,
         sample_rate_hz: if sample_rate > 0 { sample_rate } else { 44_100 },
     };
-    let (mut session, mut silence) = warnings.spawn_offline(&config, state_b64.as_deref())?;
-    let _ = std::fs::create_dir_all(&tmp_dir);
-    let result = (|| -> Result<Vec<Vec<f32>>, Vst3Error> {
+    OfflineRenderer::open(config, state_b64.as_deref(), warnings)?.render(&tmp_dir, batches, cancel, warnings)
+}
+
+/// An offline host with the instrument and its settings loaded, for many renders: loading a large
+/// kit takes far longer than rendering one of its sounds. Dropping it closes the host.
+pub struct OfflineRenderer {
+    session: HostSession<ProcessTransport>,
+    silence: SilenceCheck,
+    config: Vst3HostConfig,
+    checked: bool,
+}
+
+impl OfflineRenderer {
+    pub fn open(config: Vst3HostConfig, state_b64: Option<&str>, warnings: &PluginWarningQueue) -> Result<Self, Vst3Error> {
+        let (session, silence) = warnings.spawn_offline(&config, state_b64)?;
+        Ok(Self { session, silence, config, checked: false })
+    }
+
+    /// One stereo clip per batch, without its silent tail.
+    pub fn render(
+        &mut self,
+        tmp_dir: &Path,
+        batches: &[Vec<MidiEvent>],
+        cancel: Option<&BounceCancelToken>,
+        warnings: &PluginWarningQueue,
+    ) -> Result<Vec<Vec<f32>>, Vst3Error> {
+        let _ = std::fs::create_dir_all(tmp_dir);
+        let result = self.render_batches(tmp_dir, batches, cancel);
+        let _ = std::fs::remove_dir_all(tmp_dir);
+        // A kit without any sound is reported once, not for each of its sounds.
+        if std::mem::replace(&mut self.checked, true) {
+            return result;
+        }
+        self.silence.finish(result, &self.config.plugin_path, warnings)
+    }
+
+    fn render_batches(&mut self, tmp_dir: &Path, batches: &[Vec<MidiEvent>], cancel: Option<&BounceCancelToken>) -> Result<Vec<Vec<f32>>, Vst3Error> {
+        let sample_rate = self.config.sample_rate_hz;
         let mut clips = Vec::with_capacity(batches.len());
         let sr = u64::from(sample_rate.max(8_000));
         for (idx, events) in batches.iter().enumerate() {
@@ -202,7 +237,7 @@ pub fn render_midi_batches_standalone(
                 threshold: f64::from(OFFLINE_RENDER_FLOOR_MINUS_80_DBFS),
                 events: batch_events,
             };
-            silence.note(session.render(&request)?);
+            self.silence.note(self.session.render(&request)?);
             let raw_bytes = std::fs::read(&raw_path).map_err(|err| Vst3Error::Bounce(format!("read raw VST3 render failed: {err}")))?;
             let _ = std::fs::remove_file(&raw_path);
             let mut interleaved = Vec::with_capacity(raw_bytes.len() / 4);
@@ -214,10 +249,7 @@ pub fn render_midi_batches_standalone(
             clips.push(trimmed);
         }
         Ok(clips)
-    })();
-    let _ = std::fs::remove_dir_all(&tmp_dir);
-    let _ = session.quit();
-    silence.finish(result, &config.plugin_path, warnings)
+    }
 }
 
 #[cfg(test)]

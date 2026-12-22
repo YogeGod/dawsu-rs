@@ -4,10 +4,9 @@
 use dawsu_application::{
     Application,
     bounce_plan::vst3_pack::{self, PackExportSettings, PackFile, PackNormalizeMode, PackRequest, PackRow, TARGET_PEAK_MAX_DBFS, TARGET_PEAK_MIN_DBFS},
-    drum_view::DrumView,
+    drum_view::{DrumView, RebuildKitGroup, instrument_groups},
     sample_editor::SampleEditRecipe,
 };
-use dawsu_foundation::{CustomIndex, SampleIdentity};
 use eframe::egui::{self, RichText};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -47,7 +46,7 @@ pub struct PackDialog {
     /// The render under way.
     rendering: Option<RenderRequest>,
     /// The last failed render and its message.
-    preview_error: Option<(RenderRequest, String)>,
+    failed: Vec<(RenderRequest, String)>,
     /// A text field or value had the keyboard in the last frame, so Escape only leaves it.
     typing: bool,
     editor_key: Option<EditorKey>,
@@ -56,6 +55,10 @@ pub struct PackDialog {
     editor_ui: crate::sample_editor::SampleEditorUiState,
     play_when_ready: bool,
     scroll_to: Option<usize>,
+    /// The kit's articulations by drum, for extra lanes.
+    kit: Vec<RebuildKitGroup>,
+    /// Drums that show their extra lanes, counted without the extra lanes.
+    expanded: BTreeSet<usize>,
     last: Edited,
     undo: Vec<Edited>,
     redo: Vec<Edited>,
@@ -78,18 +81,26 @@ impl PackDialog {
             exporting: false,
             preview_cache: PreviewCache::default(),
             rendering: None,
-            preview_error: None,
+            failed: Vec::new(),
             typing: false,
             editor_key: None,
             source_frames: 0,
             editor_ui: Default::default(),
             play_when_ready: false,
             scroll_to: None,
+            kit: Vec::new(),
+            expanded: BTreeSet::new(),
             undo: Vec::new(),
             redo: Vec::new(),
             review: None,
             error: None,
         }
+    }
+
+    /// The dialog for the loaded Drum VST3; `None` without one.
+    pub fn open(app: &Application, drums: &DrumView) -> Option<Self> {
+        let (name, rows) = app.vst3_pack_rows(drums)?;
+        Some(PackDialog { kit: instrument_groups(app), ..Self::new(&name, rows) })
     }
 
     /// Current planned pack files with their edits.
@@ -107,6 +118,12 @@ impl PackDialog {
     fn current_file(&self) -> Option<PackFile> {
         let name = self.file_of(self.selected_row?)?;
         self.live_plan().into_iter().find(|f| f.file_name == name)
+    }
+
+    /// Why `file` could not be rendered with its current instruments and velocities.
+    fn render_error(&self, file: &PackFile) -> Option<&str> {
+        let request = RenderRequest::new(file);
+        self.failed.iter().find(|(failed, _)| *failed == request).map(|(_, error)| error.as_str())
     }
 
     fn selected_files(&self) -> BTreeSet<String> {
@@ -210,7 +227,7 @@ impl PackDialog {
             if self.editor_key.is_some() {
                 app.sample_editor_toggle_play();
             } else {
-                self.play_when_ready = true;
+                vst3_pack_editor::audition(app, self);
             }
         }
     }
@@ -221,20 +238,8 @@ impl PackDialog {
     }
 }
 
-/// `drum-hitnormal` for any index: the sound a target names.
-fn sound_label(target: &SampleIdentity) -> String {
-    match target {
-        SampleIdentity::Standard { set, sound, .. } => dawsu_hitsounding::rules::sample_file_name(*set, *sound, CustomIndex::new(1))
-            .map_or_else(String::new, |name| name.trim_end_matches(".wav").to_owned()),
-        SampleIdentity::File(name) => name.clone(),
-    }
-}
-
-fn target_index(target: &SampleIdentity) -> u32 {
-    match target {
-        SampleIdentity::Standard { index, .. } => index.get().max(1),
-        SampleIdentity::File(_) => 1,
-    }
+fn pick_folder() -> Option<PathBuf> {
+    rfd::FileDialog::new().set_title("Folder for the hitsound pack").pick_folder()
 }
 
 /// The pack name, normalization and the two sides.
@@ -281,7 +286,9 @@ fn body_contents(ui: &mut egui::Ui, app: &mut Application, dialog: &mut PackDial
     ui.add_space(10.0);
 
     vst3_pack_editor::sync(ui.ctx(), app, dialog);
-    let rendering = app.vst3_pack_preview_file().map(str::to_owned);
+    vst3_pack_editor::render_next(app, dialog);
+    // Only a sound that waits to be heard shows a spinner; the others can be played meanwhile.
+    let rendering = dialog.play_when_ready.then(|| dialog.current_file().map(|f| f.file_name)).flatten();
     let size = ui.available_size();
     let gap = 12.0;
     let left_w = (size.x * 0.4).clamp(400.0, 500.0);
@@ -304,7 +311,7 @@ fn body_contents(ui: &mut egui::Ui, app: &mut Application, dialog: &mut PackDial
                     } else {
                         dialog.click(i, egui::Modifiers::NONE);
                     }
-                    dialog.play_when_ready = true;
+                    vst3_pack_editor::audition(app, dialog);
                     ui.ctx().request_repaint();
                 }
             });
@@ -364,10 +371,9 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &DrumView, slot: 
         let request = dialog.rendering.take();
         match outcome.result {
             Ok(render) => {
-                dialog.preview_error = None;
                 dialog.preview_cache.insert(render.file_name, render.render_signature, render.raw_layers);
             }
-            Err(err) => dialog.preview_error = request.map(|request| (request, err)),
+            Err(err) => dialog.failed.extend(request.map(|request| (request, err))),
         }
     }
     dialog.keys(ctx, app);
@@ -411,13 +417,16 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &DrumView, slot: 
                     "Type a preset name first"
                 };
                 let make = crate::chrome::primary_button(ui, "Make pack…", ready)
-                    .on_hover_text("Render the sounds into a folder you pick and save them as a sample preset")
+                    .on_hover_text("Render the sounds into a new folder in your sample library folder and save them as a sample preset")
                     .on_disabled_hover_text(why);
+                // Without a sample library folder the user picks one.
+                let library = app.preferences().hitsound_library.clone();
+                let new_folder = library.is_some();
                 if make.clicked()
-                    && let Some(folder) = rfd::FileDialog::new().set_title("Folder for the hitsound pack").pick_folder()
+                    && let Some(folder) = library.or_else(pick_folder)
                 {
                     dialog.error = None;
-                    match review::Review::begin(app, dialog.request(folder)) {
+                    match review::Review::begin(app, dialog.request(folder), new_folder) {
                         Ok(review) => {
                             app.sample_editor_stop();
                             dialog.review = Some(review);
@@ -449,7 +458,11 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &DrumView, slot: 
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     let noun = if live_plan.len() == 1 { "file" } else { "files" };
                     let size = dawsu_application::osz_budget::format_mb(dialog.preview_cache.estimated_wav_bytes(&live_plan));
-                    let text = format!("{} {noun}, up to {size}. Saved outside the mapset.", live_plan.len());
+                    let mut text = format!("{} {noun}, up to {size}. Saved outside the mapset.", live_plan.len());
+                    if app.vst3_pack_preview_running() {
+                        let done = live_plan.iter().filter(|f| dialog.preview_cache.fresh(f).is_some()).count();
+                        text.push_str(&format!(" Loading sounds, {done} of {} ready.", live_plan.len()));
+                    }
                     ui.label(RichText::new(text).size(11.5).color(crate::theme::palette().muted));
                 });
             });
@@ -475,8 +488,9 @@ impl PackDialog {
 
 #[cfg(test)]
 mod tests {
+    use super::vst3_pack_list::GHOST_VELOCITY;
     use super::*;
-    use dawsu_foundation::{Hitsound, SampleSet, Sound};
+    use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
     use egui::{Modifiers, accesskit::Role};
     use egui_kittest::{
         Harness,
@@ -491,6 +505,7 @@ mod tests {
             target: Some(SampleIdentity::Standard { set, sound: Sound::Hit(hit), index: CustomIndex::new(index) }),
             velocity: 100,
             gain_db: 0.0,
+            extra: false,
         }
     }
 
@@ -685,12 +700,84 @@ mod tests {
         let mut dialog = kit();
         dialog.preview_cache = PreviewCache::default();
         let file = dialog.current_file().unwrap();
-        dialog.preview_error = Some((RenderRequest { file_name: file.file_name.clone(), signature: file.render_signature() }, "Silent".into()));
+        dialog.failed.push((RenderRequest::new(&file), "Silent".into()));
         let mut h = harness(dialog);
         assert!(h.query_by_label("Silent").is_some());
         h.state_mut().1.rows[0].velocity = 120;
         h.run_steps(2);
         assert!(h.query_by_label("Silent").is_none());
+    }
+
+    #[test]
+    fn the_picked_sound_renders_first_then_the_rest_of_the_list_once() {
+        let mut dialog = kit();
+        dialog.preview_cache = PreviewCache::default();
+        let files: Vec<_> = dialog.live_plan().into_iter().map(|f| f.file_name).collect();
+        let last = dialog.rows.len() - 1;
+        dialog.click(last, Modifiers::NONE);
+        let mut order = Vec::new();
+        while let Some(file) = vst3_pack_editor::next_render(&dialog) {
+            assert!(order.len() < files.len(), "{order:?}");
+            // The second sound fails: it is not tried again and the others still come.
+            if order.len() == 1 {
+                dialog.failed.push((RenderRequest::new(&file), "Silent".into()));
+            } else {
+                dialog.preview_cache.insert(file.file_name.clone(), file.render_signature(), vec![vec![0.5; 200]; file.layers.len()]);
+            }
+            order.push(file.file_name);
+        }
+        assert_eq!(order[0], dialog.file_of(last).unwrap());
+        assert_eq!(order.iter().collect::<BTreeSet<_>>(), files.iter().collect());
+    }
+
+    #[test]
+    fn a_drum_opens_to_add_a_ghost_note_and_its_other_articulations() {
+        use dawsu_application::drum_view::RebuildKitItem;
+        let mut dialog = kit();
+        let item = |name: &str, note, is_choke| RebuildKitItem {
+            id: 0,
+            display_name: name.into(),
+            midi_note: note,
+            is_choke,
+            is_misc_snare: false,
+            is_flex: false,
+            included: true,
+            default_included: true,
+        };
+        dialog.kit = vec![
+            RebuildKitGroup { name: "Kicks".into(), items: vec![item("Kick", 36, false)] },
+            RebuildKitGroup { name: "Snare".into(), items: vec![item("Snare", 38, false), item("Rimshot", 40, false), item("Snare Choke", 41, true)] },
+        ];
+        let mut h = harness(dialog);
+        click(&mut h, "Show extra lanes of Snare", Modifiers::NONE);
+        click(&mut h, "Ghost note", Modifiers::NONE);
+        let dialog = &h.state().1;
+        let ghost = &dialog.rows[2];
+        assert_eq!((ghost.name.as_str(), ghost.note, ghost.velocity, ghost.extra), ("Snare ghost", Some(38), GHOST_VELOCITY, true));
+        assert_eq!(dialog.file_of(2).as_deref(), Some("drum-hitclap2.wav"), "a file of its own");
+        assert_eq!((names(dialog), dialog.rows[1].velocity), (vec!["Snare ghost"], 100));
+
+        click(&mut h, "Articulation…", Modifiers::NONE);
+        assert!(h.query_by_label("Snare Choke").is_none());
+        click(&mut h, "Rimshot", Modifiers::NONE);
+        let dialog = &h.state().1;
+        assert_eq!((dialog.rows[3].name.as_str(), dialog.rows[3].note, dialog.live_plan().len()), ("Rimshot", Some(40), 5));
+
+        // Closed, the lanes stay in the pack and the arrow keys pass over them.
+        click(&mut h, "Hide extra lanes of Snare", Modifiers::NONE);
+        assert!(h.query_by_role_and_label(Role::Button, "Rimshot").is_none());
+        let dialog = &mut h.state_mut().1;
+        assert_eq!(names(dialog), ["Snare"]);
+        dialog.step_row(true);
+        assert_eq!((names(dialog), dialog.live_plan().len()), (vec!["Sub Kick"], 5));
+
+        click(&mut h, "Show extra lanes of Snare", Modifiers::NONE);
+        click(&mut h, "Remove Snare ghost", Modifiers::NONE);
+        let dialog = &mut h.state_mut().1;
+        assert_eq!((dialog.rows.len(), names(dialog)), (5, vec!["Snare"]));
+        dialog.commit();
+        dialog.step_history(true);
+        assert_eq!(dialog.rows[2].name, "Snare ghost");
     }
 
     #[test]
@@ -711,8 +798,9 @@ mod tests {
         assert!(dialog.edits.contains_key("soft-hitnormal.wav") && !dialog.edits.contains_key("drum-hitnormal.wav"));
 
         dialog.add_take();
-        assert_eq!((dialog.rows.len(), dialog.selected_row), (5, Some(4)));
-        assert_eq!(files(&dialog)[4], "soft-hitnormal2.wav");
+        // The copy sits under its own sound.
+        assert_eq!((dialog.rows.len(), dialog.selected_row, dialog.rows[1].extra), (5, Some(1), true));
+        assert_eq!(files(&dialog)[1], "soft-hitnormal2.wav");
         dialog.skip_selected();
         assert_eq!(dialog.live_plan().len(), 4);
     }

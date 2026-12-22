@@ -17,7 +17,7 @@ use dawsu_hitsounding::{
     Lane,
     drums::{DrumMap, write_dawsudrum},
 };
-pub use rebuild::{RebuildKitGroup, RebuildKitItem, RebuildKitPreview, RebuildKitSource};
+pub use rebuild::{RebuildKitGroup, RebuildKitItem, RebuildKitPreview, RebuildKitSource, instrument_groups};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,

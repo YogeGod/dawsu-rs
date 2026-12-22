@@ -25,6 +25,17 @@ pub struct PackReview {
 }
 
 impl PackReview {
+    /// Run on a worker. Makes a new folder named after the pack in `library` and checks it. The
+    /// folder goes away again when nothing is written to it.
+    pub fn check_in_library(mut request: PackRequest, library: &Path, document: Option<&Path>) -> Result<Self, String> {
+        let library = super::external_pack_folder(document, library)?;
+        let folder = NewFolder::make(&library, &request.preset_name)?;
+        request.folder.clone_from(&folder.0);
+        let mut review = Self::check(request, document)?;
+        review.batch.made = Some(folder);
+        Ok(review)
+    }
+
     /// Run on a worker. The selected folder must already exist outside the open mapset.
     pub fn check(mut request: PackRequest, document: Option<&Path>) -> Result<Self, String> {
         let picked = request.folder.clone();
@@ -47,7 +58,35 @@ impl PackReview {
     }
 }
 
+/// A folder made for one pack. It is removed again if it is still empty in the end.
+struct NewFolder(PathBuf);
+
+impl NewFolder {
+    /// `Kit`, `Kit (2)`, …: never a folder that is already there.
+    fn make(library: &Path, pack: &str) -> Result<Self, String> {
+        let name = crate::app_save_io::osz_export::sanitize_stem(pack).unwrap_or_else(|| "Hitsound pack".into());
+        for n in 1..=999 {
+            let folder = library.join(if n == 1 { name.clone() } else { format!("{name} ({n})") });
+            match std::fs::create_dir(&folder) {
+                Ok(()) => return Ok(Self(folder)),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(format!("Could not make the folder {}: {error}", dawsu_foundation::display_path(&folder))),
+            }
+        }
+        Err(format!("There are too many packs named {name}. Type another preset name."))
+    }
+}
+
+impl Drop for NewFolder {
+    fn drop(&mut self) {
+        // Refuses a folder with anything in it.
+        let _ = std::fs::remove_dir(&self.0);
+    }
+}
+
 pub(super) struct Batch {
+    /// Dropped with the batch, after the pack is written or given up.
+    made: Option<NewFolder>,
     picked: Option<PathBuf>,
     folder: PathBuf,
     files: Vec<Destination>,
@@ -73,7 +112,7 @@ impl Batch {
             remaining = remaining.checked_sub(original.as_ref().map_or(0, Vec::len)).ok_or("Existing pack audio exceeds 96 MiB. Pick an empty folder.")?;
             files.push(Destination { path, original });
         }
-        Ok(Self { folder: req.folder.clone(), files, picked: None })
+        Ok(Self { folder: req.folder.clone(), files, picked: None, made: None })
     }
 
     pub(super) fn verify_folder(&self, document: Option<&Path>) -> Result<(), String> {

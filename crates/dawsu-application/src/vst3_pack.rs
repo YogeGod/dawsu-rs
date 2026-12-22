@@ -51,6 +51,8 @@ pub struct PackRow {
     pub velocity: u8,
     /// Per-instrument gain in dB (`-24.0..=12.0`, default `0.0`), applied before layering.
     pub gain_db: f32,
+    /// An extra lane of the drum above it, such as a ghost note.
+    pub extra: bool,
 }
 
 /// One file of the pack: the rows layered into it and its Sample Editor edits.
@@ -141,6 +143,7 @@ pub fn pack_rows(map: &DrumMap, choices: &std::collections::BTreeMap<String, Str
                 target,
                 velocity: row.strength.unwrap_or(DEFAULT_VELOCITY),
                 gain_db: 0.0,
+                extra: false,
             }
         })
         .collect()
@@ -356,7 +359,6 @@ pub struct PackPreviewRender {
 pub struct PackPreviewOutcome {
     pub generation: u64,
     pub file_name: String,
-    pub auto_play: bool,
     pub result: Result<PackPreviewRender, String>,
 }
 
@@ -365,6 +367,8 @@ pub struct PackPreviewOutcome {
 pub(crate) struct PackPreviewJobState {
     export: std::sync::Weak<PackProgress>,
     cache: pack_takes::Cache,
+    /// The kit loaded for renders while the pack maker is open. Only workers lock it.
+    host: std::sync::Arc<std::sync::Mutex<Option<crate::vst3::OfflineRenderer>>>,
     preview_open: bool,
     generation: u64,
     in_flight_file: Option<String>,
@@ -524,8 +528,9 @@ impl Application {
     }
 
     /// Renders `file`'s raw layers through the loaded Drum VST3 on a background thread so the UI
-    /// thread never blocks. Poll with [`Self::poll_vst3_pack_preview`].
-    pub fn request_vst3_pack_preview(&mut self, file: PackFile, auto_play: bool) -> Result<u64, String> {
+    /// thread never blocks. The kit is loaded once and stays loaded until
+    /// [`Self::cancel_vst3_pack_preview`]; a sound rendered before with this kit is reused. Poll with [`Self::poll_vst3_pack_preview`].
+    pub fn request_vst3_pack_preview(&mut self, file: PackFile) -> Result<u64, String> {
         if file.layers.is_empty() {
             return Err("Pick an osu! sound with a MIDI note first.".into());
         }
@@ -550,6 +555,7 @@ impl Application {
         }
         slot.generation = slot.generation.wrapping_add(1);
         let generation = slot.generation;
+        let host = slot.host.clone();
         let cancel = bounce_plan::BounceCancelToken::new();
         let worker_cancel = cancel.clone();
         let (send, recv) = std::sync::mpsc::channel();
@@ -562,23 +568,30 @@ impl Application {
 
         std::thread::spawn(move || {
             let result = run_pack_preview_with(&file, |batches, rate| {
-                takes.lock().map_err(|_| "Drum preview cache unavailable.")?.resolve(std::slice::from_ref(&file), batches, !auto_play, |batches| {
-                    crate::vst3::render_midi_batches_standalone(
-                        host_exe,
-                        shm_name,
-                        tmp_dir,
-                        plugin_path,
-                        plugin_uid,
-                        state_b64,
-                        batches,
-                        rate,
-                        Some(&worker_cancel),
-                        &warnings,
-                    )
-                    .map_err(|e| e.to_string())
+                takes.lock().map_err(|_| "Drum preview cache unavailable.")?.resolve(std::slice::from_ref(&file), batches, false, |batches| {
+                    let mut host = host.lock().map_err(|_| "The drum kit renderer is unavailable.")?;
+                    // Taken out while it renders, so a failed one is closed and the next render loads the kit again.
+                    let mut renderer = match host.take() {
+                        Some(renderer) => renderer,
+                        None => {
+                            let config = dawsu_audio_instruments::host::Vst3HostConfig {
+                                host_executable: host_exe,
+                                shm_name,
+                                parent_pid: std::process::id(),
+                                plugin_path,
+                                plugin_uid,
+                                offline: true,
+                                sample_rate_hz: rate,
+                            };
+                            crate::vst3::OfflineRenderer::open(config, state_b64.as_deref(), &warnings).map_err(|e| e.to_string())?
+                        }
+                    };
+                    let clips = renderer.render(&tmp_dir, batches, Some(&worker_cancel), &warnings).map_err(|e| e.to_string())?;
+                    *host = Some(renderer);
+                    Ok(clips)
                 })
             });
-            let _ = send.send(PackPreviewOutcome { generation, file_name, auto_play, result });
+            let _ = send.send(PackPreviewOutcome { generation, file_name, result });
         });
         Ok(generation)
     }
@@ -603,7 +616,7 @@ impl Application {
             }
             Ok(_) => {}
             Err(msg) => {
-                slot.ready = Some(PackPreviewOutcome { generation: slot.generation, file_name: in_flight, auto_play: false, result: Err(msg) });
+                slot.ready = Some(PackPreviewOutcome { generation: slot.generation, file_name: in_flight, result: Err(msg) });
                 self.bump_view_revision();
             }
         }
@@ -625,10 +638,13 @@ impl Application {
         self.jobs.async_jobs.vst3_pack_preview.in_flight_file()
     }
 
-    /// Cancels any in-flight VST3 pack preview and drops any unread result.
+    /// Cancels any in-flight VST3 pack preview, drops any unread result and unloads the kit.
     pub fn cancel_vst3_pack_preview(&mut self) {
         let slot = &mut self.jobs.async_jobs.vst3_pack_preview;
         slot.preview_open = false;
+        // Closing the host waits for it to quit: not on the editor thread.
+        let host = std::mem::take(&mut slot.host);
+        std::thread::spawn(move || drop(host));
         if let Some(cancel) = slot.cancel.take() {
             cancel.cancel();
         }
@@ -691,7 +707,7 @@ mod tests {
     }
 
     fn pack_row(name: &str, note: u8, target: Option<SampleIdentity>, velocity: u8) -> PackRow {
-        PackRow { name: name.into(), note: Some(note), channel: 9, target, velocity, gain_db: 0.0 }
+        PackRow { name: name.into(), note: Some(note), channel: 9, target, velocity, gain_db: 0.0, extra: false }
     }
 
     #[test]
@@ -1068,6 +1084,31 @@ Mode:0
     }
 
     #[test]
+    fn a_pack_gets_a_new_folder_in_the_library_that_goes_away_when_nothing_is_written() {
+        let scratch = dawsu_test_support::Scratch::new("pack-library-folder");
+        let library = scratch.path("library");
+        std::fs::create_dir_all(library.join("Kit A")).unwrap();
+        std::fs::write(library.join("Kit A").join("drum-hitnormal.wav"), b"mine").unwrap();
+        let mut req = request(PathBuf::new());
+        req.preset_name = "Kit: A".into();
+        let made = library.join("Kit A (2)");
+
+        let review = PackReview::check_in_library(req.clone(), &library, None).unwrap();
+        assert!(made.is_dir() && review.existing().is_empty() && review.request().folder.ends_with("Kit A (2)"));
+        drop(review);
+        assert!(!made.exists(), "Back leaves no empty folder");
+
+        let review = PackReview::check_in_library(req.clone(), &library, None).unwrap();
+        run_pack_job(&scratch.path("data"), &review.request, Some(review.batch), &PackProgress::default(), |batches, _| {
+            Ok(batches.iter().map(|_| tone(4_000, 0.5)).collect())
+        })
+        .unwrap();
+        assert!(made.join("drum-hitnormal.wav").is_file());
+        assert_eq!(std::fs::read(library.join("Kit A").join("drum-hitnormal.wav")).unwrap(), b"mine");
+        assert!(PackReview::check_in_library(req, &library, Some(&library.join("map.osu"))).is_err(), "never inside the open mapset");
+    }
+
+    #[test]
     fn reviewed_pack_rejects_changes_before_rendering() {
         for change in ["edited", "removed", "created", "folder gone"] {
             let scratch = Scratch::new("pack-review");
@@ -1141,8 +1182,8 @@ Mode:0
         let folder = scratch.path("pack");
         let target = Some(sound(SampleSet::Drum, Hitsound::Normal, 1));
         let rows = vec![
-            PackRow { name: "Kick R".into(), note: Some(36), channel: 9, target: target.clone(), velocity: 100, gain_db: -3.0 },
-            PackRow { name: "Kick L".into(), note: Some(35), channel: 9, target, velocity: 100, gain_db: -9.0206 },
+            PackRow { name: "Kick R".into(), note: Some(36), channel: 9, target: target.clone(), velocity: 100, gain_db: -3.0, extra: false },
+            PackRow { name: "Kick L".into(), note: Some(35), channel: 9, target, velocity: 100, gain_db: -9.0206, extra: false },
         ];
         let custom = SampleEditRecipe { trim_end_ms: Some(200.0), zero_cross_snap: false, ..Default::default() };
         let mut settings_map = BTreeMap::new();

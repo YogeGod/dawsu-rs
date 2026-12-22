@@ -8,8 +8,8 @@
 use super::{BuiltKitSummary, DrumView, Kit, RebuildMode, current_mapset, visible_lanes};
 use crate::{Application, HsStarterMode, drum_library};
 use dawsu_hitsounding::drums::{
-    Articulation, DrumKind, DrumMap, DrumRow, carry_row_colors, classify_articulation, is_hihat_row, kit_from_note_names, label, match_instrument_kit,
-    parse_cradle_state_b64,
+    Articulation, CradleArticulation, CradleKitGroup, DrumKind, DrumMap, DrumRow, carry_row_colors, classify_articulation, is_hihat_row, kit_from_note_names,
+    label, match_instrument_kit, parse_cradle_state_b64,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -205,32 +205,7 @@ impl DrumView {
             let detected = cradle.plugin_name.as_deref().map(str::trim).filter(|s| !s.is_empty());
             let effective_plugin = if plugin_name == "Drum VST3" { detected.unwrap_or("Drum VST3").to_string() } else { plugin_name };
             let source_label = detected.unwrap_or(&effective_plugin).to_string();
-            let mut next_id = 0usize;
-            let groups = cradle
-                .groups
-                .into_iter()
-                .map(|g| RebuildKitGroup {
-                    name: g.name,
-                    items: g
-                        .items
-                        .into_iter()
-                        .map(|item| {
-                            let id = next_id;
-                            next_id += 1;
-                            RebuildKitItem {
-                                id,
-                                display_name: item.display_name,
-                                midi_note: item.midi_note,
-                                is_choke: item.is_choke,
-                                is_misc_snare: item.is_misc_snare,
-                                is_flex: item.is_flex,
-                                included: item.default_included,
-                                default_included: item.default_included,
-                            }
-                        })
-                        .collect(),
-                })
-                .collect();
+            let groups = groups_from_cradle(cradle.groups);
             return Ok(RebuildKitPreview {
                 source: RebuildKitSource::CradleState,
                 suggested_preset_name: effective_plugin.clone(),
@@ -498,6 +473,38 @@ fn merge_existing_rows(
     merged.extend(next.rows.drain(..).enumerate().filter_map(|(i, row)| (!consumed.contains(&i)).then_some(row)));
     next.rows = merged;
     Ok(())
+}
+
+/// Every articulation of the loaded Drum VST3 by kit piece, from its cached note names or settings,
+/// else from the bundled kit its name matches.
+pub fn instrument_groups(app: &Application) -> Vec<RebuildKitGroup> {
+    let Some(vst) = app.drum_vst() else { return Vec::new() };
+    let groups = groups_from_note_names(app.cached_drum_vst_note_names());
+    if !groups.is_empty() {
+        return groups;
+    }
+    match app.cached_drum_vst_state_b64().and_then(parse_cradle_state_b64).filter(|cradle| !cradle.groups.is_empty()) {
+        Some(cradle) => groups_from_cradle(cradle.groups),
+        None => groups_from_articulations(&match_instrument_kit(&vst.plugin_name).1),
+    }
+}
+
+fn groups_from_cradle(groups: Vec<CradleKitGroup>) -> Vec<RebuildKitGroup> {
+    let mut next_id = 0usize;
+    let mut item = |item: CradleArticulation| {
+        next_id += 1;
+        RebuildKitItem {
+            id: next_id - 1,
+            display_name: item.display_name,
+            midi_note: item.midi_note,
+            is_choke: item.is_choke,
+            is_misc_snare: item.is_misc_snare,
+            is_flex: item.is_flex,
+            included: item.default_included,
+            default_included: item.default_included,
+        }
+    };
+    groups.into_iter().map(|g| RebuildKitGroup { name: g.name, items: g.items.into_iter().map(&mut item).collect() }).collect()
 }
 
 fn groups_from_note_names(note_names: &[(u8, String)]) -> Vec<RebuildKitGroup> {

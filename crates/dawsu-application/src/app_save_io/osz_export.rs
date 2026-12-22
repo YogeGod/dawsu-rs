@@ -77,7 +77,7 @@ impl Application {
 
 /// Strips Windows-invalid filename characters and control chars, trims outer spaces and trailing
 /// dots/spaces, and rejects empty or reserved Windows device names.
-fn sanitize_stem(raw: &str) -> Option<String> {
+pub(crate) fn sanitize_stem(raw: &str) -> Option<String> {
     let stripped: String = raw.chars().filter(|c| !c.is_control() && !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')).collect();
     let trimmed = stripped.trim().trim_end_matches(['.', ' ']);
     if trimmed.is_empty() || trimmed == "." || trimmed == ".." {

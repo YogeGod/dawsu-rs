@@ -21,13 +21,15 @@ pub(super) struct RenderRequest {
 }
 
 impl RenderRequest {
-    fn new(file: &PackFile) -> Self {
+    pub(super) fn new(file: &PackFile) -> Self {
         Self { file_name: file.file_name.clone(), signature: file.render_signature() }
     }
 }
 
 /// Enough for a large kit; the oldest render makes room.
 const MAX_CACHED_RAW_RENDERS: usize = 48;
+/// Sounds are rendered ahead up to this many samples (about three minutes of stereo).
+const MAX_AHEAD_SAMPLES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 struct RawCacheEntry {
@@ -61,6 +63,11 @@ impl PreviewCache {
         self.raw.iter().any(|e| e.file_name == file_name)
     }
 
+    /// Whether another sound can be rendered ahead without pushing out one that is in use.
+    fn has_room(&self) -> bool {
+        self.raw.len() < MAX_CACHED_RAW_RENDERS && self.raw.iter().flat_map(|e| &e.raw_layers).map(Vec::len).sum::<usize>() < MAX_AHEAD_SAMPLES
+    }
+
     /// The most the pack's WAVs can take: full length for a sound that was not rendered yet.
     pub fn estimated_wav_bytes(&self, plan: &[PackFile]) -> u64 {
         plan.iter()
@@ -92,7 +99,44 @@ impl EditorKey {
     }
 }
 
-/// Renders the current sound if needed and keeps the Sample Editor on it.
+/// The next sound to render: the current one first, then the rest of the list.
+pub(super) fn next_render(dialog: &PackDialog) -> Option<PackFile> {
+    let missing = |file: &PackFile| dialog.preview_cache.fresh(file).is_none() && dialog.render_error(file).is_none();
+    dialog.current_file().filter(missing).or_else(|| dialog.preview_cache.has_room().then(|| dialog.live_plan().into_iter().find(missing)).flatten())
+}
+
+/// Renders one more sound in the background when nothing else runs.
+pub(super) fn render_next(app: &mut Application, dialog: &mut PackDialog) {
+    if app.drum_vst().is_none() || app.vst3_pack_preview_running() || app.sample_preset_job_running() {
+        return;
+    }
+    let Some(file) = next_render(dialog) else { return };
+    let request = RenderRequest::new(&file);
+    match app.request_vst3_pack_preview(file) {
+        Ok(_) => dialog.rendering = Some(request),
+        Err(error) => dialog.failed.push((request, error)),
+    }
+}
+
+/// Plays the current sound: with its edits when it is rendered, else right away on the loaded kit.
+/// An edited sound that is not rendered yet plays as soon as it is.
+pub(super) fn audition(app: &mut Application, dialog: &mut PackDialog) {
+    let Some(file) = dialog.current_file() else { return };
+    let plain = file.recipe.is_default() && file.layers.iter().all(|layer| layer.gain_db == 0.0);
+    if plain
+        && dialog.preview_cache.fresh(&file).is_none()
+        && let Some(kit) = app.drum_vst().filter(|kit| kit.is_enabled())
+    {
+        for layer in &file.layers {
+            kit.preview(layer.note, layer.velocity);
+        }
+        dialog.play_when_ready = false;
+        return;
+    }
+    dialog.play_when_ready = true;
+}
+
+/// Keeps the Sample Editor on the current sound once it is rendered.
 pub(super) fn sync(ctx: &egui::Context, app: &mut Application, dialog: &mut PackDialog) {
     let Some(file) = dialog.current_file() else {
         dialog.play_when_ready = false;
@@ -111,16 +155,8 @@ pub(super) fn sync(ctx: &egui::Context, app: &mut Application, dialog: &mut Pack
         if dialog.editor_key.take().is_some() {
             app.sample_editor_stop();
         }
-        let request = RenderRequest::new(&file);
-        let failed = dialog.preview_error.as_ref().is_some_and(|(failed, _)| *failed == request);
-        if failed {
+        if dialog.render_error(&file).is_some() {
             dialog.play_when_ready = false;
-        }
-        if app.drum_vst().is_some() && !failed && !app.vst3_pack_preview_running() && !app.sample_preset_job_running() {
-            match app.request_vst3_pack_preview(file, false) {
-                Ok(_) => dialog.rendering = Some(request),
-                Err(error) => dialog.preview_error = Some((request, error)),
-            }
         }
         return;
     };
@@ -130,7 +166,7 @@ pub(super) fn sync(ctx: &egui::Context, app: &mut Application, dialog: &mut Pack
         let recipe = vst3_pack::fitted_recipe(&file.recipe, dialog.source_frames, PACK_SAMPLE_RATE);
         let clip = AudioClip { samples, channels: 2, sample_rate: PACK_SAMPLE_RATE };
         if let Err(error) = app.open_kit_sound_editor(file.names.join(" + "), clip, recipe) {
-            dialog.preview_error = Some((RenderRequest::new(&file), error));
+            dialog.failed.push((RenderRequest::new(&file), error));
             return;
         }
         dialog.editor_key = Some(key);
@@ -177,7 +213,7 @@ pub(super) fn show(ui: &mut egui::Ui, app: &mut Application, dialog: &mut PackDi
 
     let open = app.sample_editor_is_kit_sound() && dialog.editor_key.as_ref().is_some_and(|k| k.file_name == file.file_name);
     if !open {
-        if let Some((_, error)) = dialog.preview_error.as_ref().filter(|(failed, _)| *failed == RenderRequest::new(&file)) {
+        if let Some(error) = dialog.render_error(&file).map(str::to_owned) {
             ui.add_space(60.0);
             let mut again = false;
             ui.vertical_centered(|ui| {
@@ -186,7 +222,8 @@ pub(super) fn show(ui: &mut egui::Ui, app: &mut Application, dialog: &mut PackDi
                 again = ui.button("Try again").clicked();
             });
             if again {
-                dialog.preview_error = None;
+                let request = RenderRequest::new(&file);
+                dialog.failed.retain(|(failed, _)| *failed != request);
             }
         } else if app.drum_vst().is_some() {
             ui.add_space(80.0);
