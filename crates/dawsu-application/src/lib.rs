@@ -40,10 +40,12 @@ mod drum_view_snapshot;
 pub mod drum_vst;
 mod edit_workflows;
 mod editor_meter;
+mod effect_copies;
 mod export;
 pub mod export_manifest;
 mod export_settings;
 pub mod folders;
+pub mod free_soundfonts;
 mod gain_recovery;
 mod generate_receipt;
 pub mod guide;
@@ -74,6 +76,7 @@ pub mod midi_import;
 pub mod midi_record;
 mod mix_notes;
 pub mod mixer_fx;
+pub mod mixer_write;
 mod mixes;
 mod original_snapshot;
 pub mod osu_link;
@@ -88,7 +91,9 @@ mod preview_skin_audio;
 mod project;
 pub mod rc_audit;
 pub mod sample_editor;
+mod sample_editor_bounce;
 mod sample_editor_kit;
+mod sample_editor_lane_fx;
 mod sample_editor_target;
 pub mod sample_editor_vst;
 mod sample_editor_vst_chain;
@@ -109,6 +114,7 @@ pub mod view;
 mod view_token;
 mod volume_line;
 pub mod vst3;
+pub mod wheel;
 pub use app_drum_vst::DrumVstBounceOutcome;
 use app_init::open_preferred_audio;
 #[cfg(test)]
@@ -157,6 +163,7 @@ pub use vst3::{
     BounceFormat, BounceOptions, BounceOutput, LoadedPluginSummary, MidiPreviewNote, PluginRole, ScanSkip, VelocityExportMode, Vst3BounceJob,
     Vst3DrumExportPlan, Vst3DrumHit, Vst3Error, Vst3HitAssignment, Vst3Manager, Vst3ScanReport, plan_vst3_drum_export,
 };
+mod drum_guide_preferences;
 mod preferences;
 mod problems;
 mod recovery;
@@ -237,6 +244,7 @@ pub const MIN_ZOOM: f64 = 0.0005;
 pub const DEFAULT_SONG_OFFSET_MS: f64 = -25.0;
 
 pub use data_folder::{base_data_folder, data_folder, data_folder_override, set_data_folder_override};
+pub use drum_guide_preferences::DrumGuidePreferences;
 pub use preferences::{ColorSchemePreference, HelperPreferences, Preferences, WindowPlace, WorkspacePreset, normalize_right_zone_tab};
 
 #[derive(Debug, Clone)]

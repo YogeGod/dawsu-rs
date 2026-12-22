@@ -4,13 +4,14 @@
 
 use dawsu_application::{Application, MidiImportOptions, MidiInspectResult, drum_view::DrumView};
 use eframe::egui::{self, RichText};
+use std::collections::BTreeMap;
 
 /// `importArgs`: the picked tracks in order; an offset that is no number is 0.
 pub fn import_args(path: &str, tracks: &[usize], use_beatmap_tempo: bool, offset_ms: &str, snap: bool, velocity_as_volume: bool) -> MidiImportOptions {
     let mut tracks = tracks.to_vec();
     tracks.sort_unstable();
     let offset = offset_ms.trim().parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or(0.0);
-    MidiImportOptions { path: path.into(), tracks, use_beatmap_tempo, offset_ms: offset, snap, velocity_as_volume }
+    MidiImportOptions { path: path.into(), tracks, use_beatmap_tempo, offset_ms: offset, snap, velocity_as_volume, picked_lanes: BTreeMap::new() }
 }
 
 /// The Offset field as a number of ms: empty is 0, text that is no finite number is `None`.
@@ -32,6 +33,24 @@ pub fn import_message(added: usize, skipped: usize) -> String {
     format!("Added {added} hit{}{skipped}. Press Ctrl+Z to undo.", if added == 1 { "" } else { "s" })
 }
 
+/// The notes of the picked tracks that the drum kit has no drum for, with how often each comes.
+fn unmatched_notes(info: &MidiInspectResult, selected: &[usize]) -> BTreeMap<u8, usize> {
+    let mut notes = BTreeMap::new();
+    for (&note, count) in info.tracks.iter().filter(|t| selected.contains(&t.index)).flat_map(|t| &t.unmatched) {
+        *notes.entry(note).or_insert(0) += count;
+    }
+    notes
+}
+
+/// The name of a drum note: the loaded instrument's own, else the General MIDI one.
+fn note_label(app: &Application, note: u8) -> String {
+    let own = app.cached_drum_vst_note_names().iter().find(|(n, _)| *n == note).map(|(_, name)| name.as_str());
+    match own.or_else(|| dawsu_hitsounding::drums::general_midi_drum_name(note)) {
+        Some(name) => format!("{name} (note {note})"),
+        None => format!("Note {note}"),
+    }
+}
+
 /// The modal's state between frames.
 #[derive(Default)]
 pub struct MidiImport {
@@ -42,6 +61,8 @@ pub struct MidiImport {
     offset_ms: String,
     snap: bool,
     velocity_as_volume: bool,
+    /// The lane key picked for each note without a drum; a note not in here is left out.
+    picked_lanes: BTreeMap<u8, String>,
     error: String,
 }
 
@@ -142,6 +163,37 @@ impl MidiImport {
                             });
                     }
                 });
+                let unmatched = unmatched_notes(info, &self.selected);
+                if !unmatched.is_empty() {
+                    let drums: Vec<(&str, &str)> =
+                        drums.active_map(app).iter().flat_map(|kit| &kit.rows).filter_map(|r| Some((r.lane.as_deref()?, r.name.as_str()))).collect();
+                    ui.label(RichText::new("Notes without a drum").size(13.0).family(crate::theme::semi_family()));
+                    ui.label(RichText::new("Your kit has no drum for these notes. Pick a drum for each, or leave it out.").size(11.5).color(p.muted));
+                    egui::ScrollArea::vertical().id_salt("midi-unmatched").max_height(120.0).show(ui, |ui| {
+                        for (&note, count) in &unmatched {
+                            ui.horizontal(|ui| {
+                                let name = note_label(app, note);
+                                ui.label(format!("{name} · {count} {}", if *count == 1 { "hit" } else { "hits" }));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    let picked = self.picked_lanes.get(&note).cloned();
+                                    let shown = drums.iter().find(|(lane, _)| picked.as_deref() == Some(*lane)).map_or("Leave out", |(_, drum)| drum);
+                                    let combo = egui::ComboBox::from_id_salt(("midi-note", note)).selected_text(shown).width(180.0).truncate();
+                                    let resp = combo.show_ui(ui, |ui| {
+                                        if ui.selectable_label(picked.is_none(), "Leave out").clicked() {
+                                            self.picked_lanes.remove(&note);
+                                        }
+                                        for (lane, drum) in &drums {
+                                            if ui.selectable_label(picked.as_deref() == Some(*lane), *drum).clicked() {
+                                                self.picked_lanes.insert(note, (*lane).to_owned());
+                                            }
+                                        }
+                                    });
+                                    resp.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, format!("Drum for {name}")));
+                                });
+                            });
+                        }
+                    });
+                }
                 ui.separator();
                 crate::chrome::switch_row(ui, &mut self.use_beatmap_tempo, "Use the beatmap's tempo", true);
                 ui.horizontal(|ui| {
@@ -170,7 +222,8 @@ impl MidiImport {
             }
         });
         if import && let Some(info) = &self.info {
-            let options = import_args(&info.path, &self.selected, self.use_beatmap_tempo, &self.offset_ms, self.snap, self.velocity_as_volume);
+            let mut options = import_args(&info.path, &self.selected, self.use_beatmap_tempo, &self.offset_ms, self.snap, self.velocity_as_volume);
+            options.picked_lanes = self.picked_lanes.clone();
             match app.apply_midi_import(&options, drums.active_map(app).cloned().as_ref()) {
                 Ok(outcome) => {
                     let tone = if outcome.added == 0 { "warning" } else { "success" };

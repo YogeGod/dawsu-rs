@@ -10,9 +10,9 @@ use dawsu_editor_composer::{BatchHit, BatchOptions, BatchRefusal, Composer, Poli
 use dawsu_foundation::midi::{MidiFile, MidiFormat, MidiNote, TempoMap as MidiTempoMap, TimeDivision, TimedMidi, TimedTrack};
 use dawsu_foundation::{Hitsound, SampleIdentity, Sound};
 use dawsu_hitsounding::Lane;
-use dawsu_hitsounding::drums::{DrumMap, render_notes};
+use dawsu_hitsounding::drums::{DrumMap, lane_for_key, render_notes};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 const IMPORT_UNDO_LABEL: &str = "Import MIDI";
@@ -27,6 +27,9 @@ pub struct MidiTrackSummary {
     pub name: String,
     pub is_drum: bool,
     pub note_count: usize,
+    /// With a drum kit on: how often each note comes that the kit has no drum for.
+    #[serde(default)]
+    pub unmatched: BTreeMap<u8, usize>,
 }
 
 /// Inspection result returned before importing a MIDI file.
@@ -54,6 +57,10 @@ pub struct MidiImportOptions {
     /// velocity only ranks overlapping notes (false). Saved before as `followVolume`.
     #[serde(alias = "followVolume")]
     pub velocity_as_volume: bool,
+    /// With a drum kit on: the lane key the user picked for a note the kit has no drum for. Such
+    /// a note without a pick is left out.
+    #[serde(default)]
+    pub picked_lanes: BTreeMap<u8, String>,
 }
 
 /// Result of applying a MIDI import to the active document.
@@ -76,7 +83,7 @@ pub fn inspect_midi_bytes(path: &str, name: &str, bytes: &[u8], lanes: &[Lane], 
     let midi = MidiFile::parse(bytes).map_err(|e| format!("Could not parse MIDI file: {e}"))?;
     let timed = TimedMidi::from_midi(&midi);
     let bpm = timed.tempo_map.bpm_at_tick(0);
-    let note_map = build_note_to_lane_map(lanes, drum_map);
+    let note_map = build_note_to_lane_map(lanes, drum_map, &BTreeMap::new());
 
     let mut tracks = Vec::new();
     let mut note_count = 0usize;
@@ -92,7 +99,11 @@ pub fn inspect_midi_bytes(path: &str, name: &str, bytes: &[u8], lanes: &[Lane], 
             track.name.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).unwrap_or_else(|| format!("Track {}", track.index + 1));
         note_count += track.notes.len();
         mapped_count += track.notes.iter().filter(|n| note_map.contains_key(&n.pitch)).count();
-        tracks.push(MidiTrackSummary { index: track.index, channel, name: track_name, is_drum, note_count: track.notes.len() });
+        let mut unmatched = BTreeMap::new();
+        for note in track.notes.iter().filter(|n| drum_map.is_some() && !note_map.contains_key(&n.pitch)) {
+            *unmatched.entry(note.pitch).or_insert(0) += 1;
+        }
+        tracks.push(MidiTrackSummary { index: track.index, channel, name: track_name, is_drum, note_count: track.notes.len(), unmatched });
     }
 
     Ok(MidiInspectResult { path: path.to_owned(), name: name.to_owned(), bpm, tracks, note_count, mapped_count })
@@ -119,8 +130,9 @@ pub fn apply_midi_import_bytes(
     let timed = TimedMidi::from_midi(&midi);
 
     let lanes = composer.hitsounds().lanes().to_vec();
-    let note_map = build_note_to_lane_map(&lanes, drum_map);
-    let ordered_lanes = ordered_lane_identities(composer);
+    let note_map = build_note_to_lane_map(&lanes, drum_map, &options.picked_lanes);
+    // With a drum kit on, no other lane stands in for a missing drum.
+    let ordered_lanes = if drum_map.is_some() { Vec::new() } else { ordered_lane_identities(composer) };
     let fallback_lane = ordered_lanes.first().cloned();
 
     let selected: HashSet<usize> = options.tracks.iter().copied().collect();
@@ -193,12 +205,22 @@ pub(crate) fn read_midi_bytes(path: &Path) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|e| format!("Could not read MIDI file {}: {e}", path.display()))
 }
 
-/// Builds a MIDI pitch -> lane identity lookup table from [`render_notes`] (which combines
-/// skin GM defaults with any active drum map), plus GM drum fallbacks for custom-file
-/// standard hitsound lanes.
-fn build_note_to_lane_map(lanes: &[Lane], drum_map: Option<&DrumMap>) -> HashMap<u8, SampleIdentity> {
-    let lane_notes = render_notes(drum_map, lanes);
+/// Builds a MIDI pitch -> lane identity lookup table: with a drum kit on, its drums and the lanes
+/// `picked` for other notes; without one, [`render_notes`]' skin GM defaults plus GM drum
+/// fallbacks for custom-file standard hitsound lanes.
+fn build_note_to_lane_map(lanes: &[Lane], drum_map: Option<&DrumMap>, picked: &BTreeMap<u8, String>) -> HashMap<u8, SampleIdentity> {
     let mut by_note: HashMap<u8, SampleIdentity> = HashMap::new();
+    if let Some(map) = drum_map {
+        // Not the skin lanes: a skin hitnormal has the same General MIDI note as the kit's kick.
+        let picked = picked.iter().map(|(note, key)| (Some(*note), Some(key.as_str())));
+        for (note, key) in map.rows.iter().map(|row| (row.midi_note, row.lane.as_deref())).chain(picked) {
+            if let (Some(note), Some(lane)) = (note, key.and_then(|key| lane_for_key(key, lanes))) {
+                by_note.entry(note).or_insert_with(|| lanes[lane].identity.clone());
+            }
+        }
+        return by_note;
+    }
+    let lane_notes = render_notes(None, lanes);
 
     // Walk in `lanes` order so the first lane mapped to a pitch wins deterministically.
     for lane in lanes {
@@ -530,8 +552,15 @@ mod tests {
         // Beatmap at 150 BPM (400 ms per beat) starting at 1000 ms.
         composer.tempo = TempoMap::new(vec![TimingSection { start: SongTime::from_ms(1000.0), beat_length_ms: 400.0, beats_per_bar: 4 }]);
 
-        let options =
-            MidiImportOptions { path: "song.mid".into(), tracks: vec![1], use_beatmap_tempo: true, offset_ms: 0.0, snap: true, velocity_as_volume: false };
+        let options = MidiImportOptions {
+            path: "song.mid".into(),
+            tracks: vec![1],
+            use_beatmap_tempo: true,
+            offset_ms: 0.0,
+            snap: true,
+            velocity_as_volume: false,
+            picked_lanes: BTreeMap::new(),
+        };
 
         let before_moments = composer.hitsounds().moments().len();
         let outcome = apply_midi_import_bytes(&mut composer, &bytes, &options, None).expect("import");
@@ -551,6 +580,66 @@ mod tests {
         composer.undo();
         assert_eq!(composer.hitsounds().moments().len(), before_moments);
         assert!(!composer.history.can_undo());
+    }
+
+    /// With a drum kit on, a note goes to the kit's drum, not to the skin lane with the same
+    /// General MIDI note, and a note the kit has no drum for is skipped.
+    #[test]
+    fn with_a_drum_kit_notes_go_to_its_drums_and_other_notes_are_skipped() {
+        use dawsu_hitsounding::drums::{DrumKind, DrumRow};
+        let osu = "osu file format v14\n\n[General]\nMode: 0\n\n[TimingPoints]\n1000,400,4,1,2,100,1,0\n\n[HitObjects]\n256,192,9000,1,8,0:0:0:0:\n";
+        let files = ["normal-hitnormal2.wav".to_string(), "normal-hitclap2.wav".to_string()];
+        let Decompiled::Done(hs) = decompile(&OsuFile::read(osu.as_bytes().to_vec()).file, &files, &|| false, &mut |_, _| {}) else {
+            panic!("the map must decompile")
+        };
+        let mut composer = Composer::new(hs);
+        composer.tempo = TempoMap::new(vec![TimingSection { start: SongTime::from_ms(1000.0), beat_length_ms: 400.0, beats_per_bar: 4 }]);
+        let row = |name: &str, file: &str, note: u8| DrumRow {
+            id: name.into(),
+            name: name.into(),
+            lane: Some(format!("BeatmapFile|{file}")),
+            slot: None,
+            midi_note: Some(note),
+            choke_group: None,
+            input_note: None,
+            midi_channel: None,
+            strength: None,
+            input_velocity: None,
+            snap_divisor: None,
+            muted: false,
+            kind: DrumKind::from_name(name),
+            color: None,
+        };
+        let rows = vec![row("Kick", &files[0], 36), row("Snare", &files[1], 38)];
+        let kit = DrumMap { id: "kit".into(), name: "Kit".into(), rows, audio: Vec::new() };
+
+        let bytes = synthesized_format1_midi();
+        let seen = inspect_midi_bytes("song.mid", "song.mid", &bytes, composer.hitsounds().lanes(), Some(&kit)).unwrap();
+        let options = MidiImportOptions {
+            path: "song.mid".into(),
+            tracks: vec![1],
+            use_beatmap_tempo: true,
+            offset_ms: 0.0,
+            snap: true,
+            velocity_as_volume: false,
+            picked_lanes: BTreeMap::new(),
+        };
+        let outcome = apply_midi_import_bytes(&mut composer, &bytes, &options, Some(&kit)).unwrap();
+        let placed: Vec<(f64, String)> = composer
+            .hitsounds()
+            .moments()
+            .iter()
+            .filter(|m| m.time().ms() < 9000.0)
+            .flat_map(|m| m.hits().map(|lane| (m.time().ms(), crate::lane_name(lane))).collect::<Vec<_>>())
+            .collect();
+        assert_eq!(placed, [(1000.0, "normal-hitnormal2".to_string()), (1400.0, "normal-hitclap2".to_string())], "{outcome:?}");
+        assert_eq!((outcome.added, outcome.skipped, seen.mapped_count), (2, 1, 2), "the hat has no drum in this kit");
+        assert_eq!(seen.tracks[0].unmatched, BTreeMap::from([(42, 1)]));
+
+        composer.undo();
+        let picked = MidiImportOptions { picked_lanes: BTreeMap::from([(42, format!("BeatmapFile|{}", files[1]))]), ..options };
+        let outcome = apply_midi_import_bytes(&mut composer, &bytes, &picked, Some(&kit)).unwrap();
+        assert_eq!((outcome.added, outcome.skipped), (3, 0), "the hat goes to the drum the user picked");
     }
 
     #[test]
