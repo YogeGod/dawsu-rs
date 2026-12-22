@@ -12,6 +12,20 @@ use dawsu_application::{
 use eframe::egui::{self, RichText};
 
 type Signature = Vec<(u8, u8, u8)>;
+
+/// A render asked for, and why it failed.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct RenderRequest {
+    pub file_name: String,
+    pub signature: Signature,
+}
+
+impl RenderRequest {
+    fn new(file: &PackFile) -> Self {
+        Self { file_name: file.file_name.clone(), signature: file.render_signature() }
+    }
+}
+
 /// Enough for a large kit; the oldest render makes room.
 const MAX_CACHED_RAW_RENDERS: usize = 48;
 
@@ -97,27 +111,31 @@ pub(super) fn sync(ctx: &egui::Context, app: &mut Application, dialog: &mut Pack
         if dialog.editor_key.take().is_some() {
             app.sample_editor_stop();
         }
-        let signature = file.render_signature();
-        let failed = dialog.preview_error.as_ref().is_some_and(|(name, sig, _)| *name == file.file_name && *sig == signature);
+        let request = RenderRequest::new(&file);
+        let failed = dialog.preview_error.as_ref().is_some_and(|(failed, _)| *failed == request);
+        if failed {
+            dialog.play_when_ready = false;
+        }
         if app.drum_vst().is_some() && !failed && !app.vst3_pack_preview_running() && !app.sample_preset_job_running() {
-            let name = file.file_name.clone();
-            if let Err(error) = app.request_vst3_pack_preview(file, false) {
-                dialog.preview_error = Some((name, signature, error));
+            match app.request_vst3_pack_preview(file, false) {
+                Ok(_) => dialog.rendering = Some(request),
+                Err(error) => dialog.preview_error = Some((request, error)),
             }
         }
         return;
     };
+    let recipe = vst3_pack::fitted_recipe(&file, raw, PACK_SAMPLE_RATE);
     if dialog.editor_key.as_ref() != Some(&key) || !app.sample_editor_is_kit_sound() {
         let samples = vst3_pack::pack_source(&file, raw, PACK_SAMPLE_RATE, dialog.export_settings).pcm_stereo;
         let clip = AudioClip { samples, channels: 2, sample_rate: PACK_SAMPLE_RATE };
-        if let Err(error) = app.open_kit_sound_editor(file.names.join(" + "), clip, file.recipe) {
-            dialog.preview_error = Some((key.file_name, key.signature, error));
+        if let Err(error) = app.open_kit_sound_editor(file.names.join(" + "), clip, recipe) {
+            dialog.preview_error = Some((RenderRequest::new(&file), error));
             return;
         }
         dialog.editor_key = Some(key);
-    } else if app.kit_sound_recipe() != Some(&file.recipe) {
+    } else if app.kit_sound_recipe() != Some(&recipe) {
         // Undo, or an edit made outside the editor.
-        app.sample_editor_set_recipe(file.recipe, false);
+        app.sample_editor_set_recipe(recipe, false);
     }
     if std::mem::take(&mut dialog.play_when_ready) {
         app.sample_editor_play_from(0.0);
@@ -155,7 +173,7 @@ pub(super) fn show(ui: &mut egui::Ui, app: &mut Application, dialog: &mut PackDi
 
     let open = app.sample_editor_is_kit_sound() && dialog.editor_key.as_ref().is_some_and(|k| k.file_name == file.file_name);
     if !open {
-        if let Some((_, _, error)) = dialog.preview_error.as_ref().filter(|(name, ..)| *name == file.file_name) {
+        if let Some((_, error)) = dialog.preview_error.as_ref().filter(|(failed, _)| *failed == RenderRequest::new(&file)) {
             ui.add_space(60.0);
             let mut again = false;
             ui.vertical_centered(|ui| {
@@ -178,7 +196,8 @@ pub(super) fn show(ui: &mut egui::Ui, app: &mut Application, dialog: &mut PackDi
         return;
     }
     let before = app.kit_sound_recipe().cloned();
-    if sample_editor::show_kit_sound(ui, app, state) {
+    let edited = dialog.selected_files().iter().any(|f| dialog.edits.contains_key(f));
+    if sample_editor::show_kit_sound(ui, app, state, edited) {
         dialog.reset_selected_edits();
     } else if let (Some(before), Some(after)) = (before, app.kit_sound_recipe())
         && before != *after

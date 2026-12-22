@@ -1,7 +1,7 @@
 //! Left side of the hitsound pack maker: the kit's sounds with multi-selection and group edits.
 
 use super::{PackDialog, sound_label, target_index};
-use dawsu_application::bounce_plan::vst3_pack::{GAIN_DB_MAX, GAIN_DB_MIN, PackRow};
+use dawsu_application::bounce_plan::vst3_pack::{GAIN_DB_MAX, GAIN_DB_MIN, PackRow, clamp_gain_db};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
 use eframe::egui::{self, Color32, RichText, Sense, Stroke, pos2, vec2};
 
@@ -212,6 +212,7 @@ fn file_combo(ui: &mut egui::Ui, i: usize, target: &mut Option<SampleIdentity>) 
 impl PackDialog {
     /// A click on row `i`: alone, added with Ctrl, or a range with Shift.
     pub(super) fn click(&mut self, i: usize, modifiers: egui::Modifiers) {
+        self.play_when_ready = false;
         if modifiers.shift {
             let from = self.selected_row.unwrap_or(i).min(self.rows.len().saturating_sub(1));
             if !modifiers.command {
@@ -262,27 +263,34 @@ impl PackDialog {
         if !self.selected.contains(&i) {
             self.click(i, egui::Modifiers::NONE);
         }
-        for &other in self.selected.iter().filter(|&&other| other != i) {
+        // From the start of the drag, so a sound that hits its limit gets its balance back.
+        let from = self.last.rows.get(i).unwrap_or(before).clone();
+        let velocity_moved = i32::from(self.rows[i].velocity) - i32::from(from.velocity);
+        let gain_moved = self.rows[i].gain_db - from.gain_db;
+        for other in self.selected.iter().copied().filter(|&other| other != i).collect::<Vec<_>>() {
+            let base = self.last.rows.get(other).unwrap_or(&self.rows[other]).clone();
             let row = &mut self.rows[other];
-            row.velocity = (i32::from(row.velocity) + velocity).clamp(1, 127) as u8;
-            row.gain_db = (row.gain_db + gain).clamp(GAIN_DB_MIN, GAIN_DB_MAX);
+            if velocity != 0 {
+                row.velocity = (i32::from(base.velocity) + velocity_moved).clamp(1, 127) as u8;
+            }
+            if gain != 0.0 {
+                row.gain_db = clamp_gain_db(base.gain_db + gain_moved);
+            }
         }
     }
 
     /// Moves row `i` to another file. Its edits come along unless the new file already has sounds.
     pub(super) fn set_target(&mut self, i: usize, target: Option<SampleIdentity>) {
         let old = self.file_of(i);
+        let edit = old.as_ref().and_then(|file| self.edits.get(file).cloned());
         self.rows[i].target = target;
-        let (Some(old), Some(new)) = (old, self.file_of(i)) else { return };
-        let used_by_others = |file: &str| (0..self.rows.len()).any(|r| r != i && self.file_of(r).as_deref() == Some(file));
-        if old == new || used_by_others(&new) {
-            return;
+        if let Some(new) = self.file_of(i).filter(|new| old.as_ref() != Some(new))
+            && !(0..self.rows.len()).any(|r| r != i && self.file_of(r).as_ref() == Some(&new))
+            && let Some(edit) = edit
+        {
+            self.edits.insert(new, edit);
         }
-        let edit = if used_by_others(&old) { self.edits.get(&old).cloned() } else { self.edits.remove(&old) };
-        match edit {
-            Some(edit) => self.edits.insert(new, edit),
-            None => self.edits.remove(&new),
-        };
+        self.drop_unused_edits();
     }
 
     pub(super) fn set_sample_set(&mut self, set: SampleSet) {
@@ -297,6 +305,7 @@ impl PackDialog {
         for &i in &self.selected {
             self.rows[i].target = None;
         }
+        self.drop_unused_edits();
     }
 
     /// The first free index for `target`'s sound, from `first` up.

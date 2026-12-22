@@ -231,7 +231,7 @@ fn module_frame(ui: &mut egui::Ui, header_color: Color32, title: &str, toggle: O
                     ui.horizontal(|ui| {
                         if let Some(flag) = toggle {
                             let on = *flag;
-                            ui.checkbox(flag, "").widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, title));
+                            ui.checkbox(flag, "").widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, format!("Use {title}")));
                         }
                         ui.label(RichText::new(title).strong().size(11.0).color(Color32::WHITE));
                     });

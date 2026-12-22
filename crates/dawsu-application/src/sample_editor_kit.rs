@@ -16,9 +16,7 @@ impl Application {
             self.sample_editor_stop();
             self.editor_view.sample_editor_aside = Some(Box::new(std::mem::take(&mut self.editor_view.sample_editor)));
         }
-        self.open_sample_editor_with_clip(SampleEditTarget::KitSound { label }, Arc::new(clip))?;
-        self.sample_editor_set_recipe(recipe, false);
-        Ok(())
+        self.open_sample_editor_with_clip(SampleEditTarget::KitSound { label }, Arc::new(clip), recipe)
     }
 
     pub fn sample_editor_is_kit_sound(&self) -> bool {
@@ -54,7 +52,7 @@ mod tests {
     fn a_kit_sound_sets_the_open_session_aside_and_brings_it_back() {
         let mut app = Application::headless();
         let file = SampleEditTarget::StandaloneFile { path: "kick.wav".into(), label: "kick.wav".into() };
-        app.open_sample_editor_with_clip(file, Arc::new(clip())).unwrap();
+        app.open_sample_editor_with_clip(file, Arc::new(clip()), SampleEditRecipe::default()).unwrap();
         let mine = SampleEditRecipe { reverse: true, ..Default::default() };
         app.sample_editor_set_recipe(mine.clone(), true);
 

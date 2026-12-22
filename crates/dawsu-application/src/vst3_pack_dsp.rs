@@ -2,7 +2,7 @@
 
 use crate::bounce_plan::{self, SILENT_PEAK_THRESHOLD};
 use dawsu_audio_instruments::bounce::relative_tail_threshold;
-use dawsu_sample_editor::{NormalizeMode, SampleEditRecipe};
+use dawsu_sample_editor::SampleEditRecipe;
 use serde_json::Value;
 
 /// Minimum per-instrument gain in dB.
@@ -232,28 +232,17 @@ pub fn pack_source(file: &super::PackFile, raw_layers: &[Vec<f32>], sample_rate:
     PackSource { pcm_stereo: clip, cut }
 }
 
-/// Runs a file's Sample Editor edits over its source. Pack normalization brings the edited sound
-/// back to its target peak before the editor's own Gain, unless the edit normalizes by itself.
-fn apply_edits(source: Vec<f32>, file: &super::PackFile, sample_rate: u32, export_settings: PackExportSettings) -> Result<Vec<f32>, String> {
-    if file.recipe.is_default() || source.is_empty() {
-        return Ok(source);
+/// A file's edits without a trim that would leave nothing of it. A group edit can set a trim made
+/// for a long cymbal on a short hi-hat.
+pub fn fitted_recipe(file: &super::PackFile, raw_layers: &[Vec<f32>], sample_rate: u32) -> SampleEditRecipe {
+    let frames = raw_layers.iter().map(|l| l.len() / 2).max().unwrap_or(0);
+    let length = (frames as f64 * 1000.0 / f64::from(sample_rate.max(1))).min(f64::from(MAX_LENGTH_MS)) as f32;
+    let mut recipe = file.recipe.sanitized();
+    recipe.trim_end_ms = recipe.trim_end_ms.filter(|&end| end < length);
+    if recipe.trim_start_ms + 1.0 > recipe.trim_end_ms.unwrap_or(length) {
+        recipe.trim_start_ms = 0.0;
     }
-    let render = |samples: Vec<f32>, recipe: &SampleEditRecipe| {
-        dawsu_sample_editor::render_sample(&dawsu_audio::AudioClip { samples, channels: 2, sample_rate }, recipe)
-            .map(|r| r.clip.samples)
-            .map_err(|e| format!("{}: {e}", file.file_name))
-    };
-    let own_level = file.recipe.normalize_mode != NormalizeMode::Off;
-    let Some(target) = target_peak(file, export_settings).filter(|_| !own_level) else {
-        return render(source, &file.recipe);
-    };
-    let mut clip = render(source, &SampleEditRecipe { gain_db: 0.0, safety_limiter: false, ..file.recipe.clone() })?;
-    scale_peak_to(&mut clip, target);
-    if file.recipe.gain_db == 0.0 {
-        return Ok(clip);
-    }
-    let level = SampleEditRecipe { gain_db: file.recipe.gain_db, safety_limiter: file.recipe.safety_limiter, ..Default::default() };
-    render(clip, &level)
+    recipe
 }
 
 /// Mixes, edits and normalizes every file of the pack.
@@ -267,11 +256,19 @@ pub fn shape_pack_clips(
     let mut cut_indices = Vec::new();
     for (idx, file) in files.iter().enumerate() {
         let source = pack_source(file, raw_layer_clips.get(idx).map_or(&[], Vec::as_slice), sample_rate, export_settings);
+        let recipe = fitted_recipe(file, raw_layer_clips.get(idx).map_or(&[], Vec::as_slice), sample_rate);
         // An end the mapper trimmed is a choice, not a cut.
-        if source.cut && file.recipe.trim_end_ms.is_none() {
+        if source.cut && recipe.trim_end_ms.is_none() {
             cut_indices.push(idx);
         }
-        clips.push(apply_edits(source.pcm_stereo, file, sample_rate, export_settings)?);
+        if source.pcm_stereo.is_empty() {
+            clips.push(Vec::new());
+            continue;
+        }
+        // Exactly what the Sample Editor plays, its safety limiter included.
+        let clip = dawsu_audio::AudioClip { samples: source.pcm_stereo, channels: 2, sample_rate };
+        let edited = dawsu_sample_editor::render_sample(&clip, &recipe).map_err(|e| format!("{}: {e}", file.file_name))?;
+        clips.push(edited.clip.samples);
     }
     if export_settings.normalize_mode == PackNormalizeMode::WholeKit {
         bounce_plan::uniform_batch_normalize(&mut clips, clamp_target_peak_dbfs(export_settings.target_peak_dbfs));
@@ -300,6 +297,7 @@ pub fn apply_recipe_change(target: &SampleEditRecipe, old: &SampleEditRecipe, ne
             _ => {}
         }
     }
+    let (target, old, new) = (&target.sanitized(), &old.sanitized(), &new.sanitized());
     let as_value = |r: &SampleEditRecipe| serde_json::to_value(r).unwrap_or_default();
     let mut merged = as_value(target);
     merge(&mut merged, &as_value(old), &as_value(new));
@@ -333,11 +331,11 @@ mod tests {
 
     #[test]
     fn per_sample_then_gain_minus_6_db_is_half_peak_of_0_db() {
-        let rate = 1_000;
+        let rate = RATE;
         let recipe = SampleEditRecipe::default();
         let f_zero = make_file("kick.wav", vec![layer(36, 0.0)], recipe.clone());
         let f_minus6 = make_file("snare.wav", vec![layer(38, -6.0206)], recipe.clone());
-        let raw = vec![vec![constant_stereo(200, 0.2)], vec![constant_stereo(200, 0.2)]];
+        let raw = vec![vec![tone(200, 0.2)], vec![tone(200, 0.2)]];
         let export = PackExportSettings { normalize_mode: PackNormalizeMode::PerSampleThenGain, target_peak_dbfs: -1.0 };
 
         let shaped = shape_pack_clips(&[f_zero, f_minus6], &raw, rate, export).unwrap();
@@ -359,7 +357,7 @@ mod tests {
 
         let shaped = shape_pack_clips(&[f], &raw, rate, export).unwrap();
         assert!(shaped.clips[0].iter().all(|s| s.is_finite() && (-1.0..=1.0).contains(s)));
-        assert!((clip_peak(&shaped.clips[0]) - 1.0).abs() < 1e-5, "+6 dB from -1 dBFS saturates cleanly at 1.0");
+        assert!(clip_peak(&shaped.clips[0]) <= db_to_linear(-0.3) + 1e-4, "+6 dB from -1 dBFS meets the safety limiter, as in the preview");
     }
 
     #[test]
@@ -438,21 +436,40 @@ mod tests {
         recipe.eq_bands[0].gain_db = -6.0;
         let file = make_file("kit.wav", vec![layer(36, 0.0)], recipe.clone());
         let raw = vec![tone(400, 0.7)];
-        let samples = pack_source(&file, &raw, RATE, off()).pcm_stereo;
-        let heard = dawsu_sample_editor::render_sample(&dawsu_audio::AudioClip { samples: samples.clone(), channels: 2, sample_rate: RATE }, &recipe).unwrap();
-        let exported = shape_pack_clips(std::slice::from_ref(&file), &[raw], RATE, off()).unwrap();
-        assert!(exported.clips[0] == heard.clip.samples && exported.clips[0] != samples);
+        // Without edits and boosted into the limiter, too.
+        let loud = make_file("loud.wav", vec![layer(36, 9.0)], SampleEditRecipe::default());
+        for (file, export) in [(&file, off()), (&file, PackExportSettings::default()), (&loud, PackExportSettings::default())] {
+            let samples = pack_source(file, &raw, RATE, export).pcm_stereo;
+            let clip = dawsu_audio::AudioClip { samples: samples.clone(), channels: 2, sample_rate: RATE };
+            let heard = dawsu_sample_editor::render_sample(&clip, &file.recipe).unwrap();
+            let exported = shape_pack_clips(std::slice::from_ref(file), std::slice::from_ref(&raw), RATE, export).unwrap();
+            assert!(exported.clips[0] == heard.clip.samples && exported.clips[0] != samples);
+        }
     }
 
     #[test]
-    fn per_sample_keeps_the_target_peak_after_edits_and_then_adds_the_editor_gain() {
+    fn per_sample_brings_the_sound_to_the_target_peak_and_the_editor_gain_counts_from_there() {
         let peak = |gain_db: f32| {
-            let recipe = SampleEditRecipe { comp_enabled: true, comp_threshold_db: -30.0, gain_db, ..Default::default() };
-            let file = make_file("kick.wav", vec![layer(36, 0.0)], recipe);
+            let file = make_file("kick.wav", vec![layer(36, 0.0)], SampleEditRecipe { gain_db, ..Default::default() });
             clip_peak(&shape_pack_clips(&[file], &[vec![tone(400, 0.05)]], RATE, PackExportSettings::default()).unwrap().clips[0])
         };
         assert!((peak(0.0) - db_to_linear(-1.0)).abs() < 1e-3, "{}", peak(0.0));
         assert!((peak(-6.0) - db_to_linear(-7.0)).abs() < 2e-3, "{}", peak(-6.0));
+    }
+
+    #[test]
+    fn a_trim_made_for_a_long_sound_never_silences_a_short_one() {
+        let hat = |start: f32, end: Option<f32>| {
+            let recipe = SampleEditRecipe { trim_start_ms: start, trim_end_ms: end, ..Default::default() };
+            let file = make_file("hat.wav", vec![layer(42, 0.0)], recipe);
+            let shaped = shape_pack_clips(&[file], &[vec![tone(120, 0.5)]], RATE, off()).unwrap();
+            assert!(shaped.silent_indices.is_empty());
+            shaped.clips[0].len() / 2 * 1000 / RATE as usize
+        };
+        assert!((119..=120).contains(&hat(500.0, None)), "a start past its end is left out");
+        assert!((119..=120).contains(&hat(0.0, Some(2_000.0))));
+        assert!((44..=56).contains(&hat(80.0, Some(50.0))));
+        assert!((95..=105).contains(&hat(20.0, None)), "a trim that fits is kept");
     }
 
     #[test]
@@ -513,6 +530,9 @@ mod tests {
         want.eq_bands[2].gain_db = 4.0;
         assert_eq!(merged, want);
         assert_eq!(apply_recipe_change(&other, &new, &new), other, "no change, no edit");
+        let broken = SampleEditRecipe { fade_in_ms: f32::NAN, gain_db: f32::NAN, ..new.clone() };
+        let merged = apply_recipe_change(&other, &old, &broken);
+        assert_eq!((merged.fade_out_ms, merged.gain_db), (40.0, -6.0), "one broken value does not drop the rest");
     }
 
     #[test]

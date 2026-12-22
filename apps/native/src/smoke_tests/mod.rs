@@ -41,6 +41,7 @@ mod overview_integrity;
 mod overview_listen_sections;
 mod overview_ruler_zoom;
 mod overview_screen;
+mod pack_maker;
 mod palette_menus_prefs_modes;
 mod perf_hit_edits;
 mod perf_timeline;

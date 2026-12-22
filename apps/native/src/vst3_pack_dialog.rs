@@ -19,7 +19,7 @@ mod vst3_pack_editor;
 #[path = "vst3_pack_list.rs"]
 mod vst3_pack_list;
 
-use vst3_pack_editor::{EditorKey, PreviewCache};
+use vst3_pack_editor::{EditorKey, PreviewCache, RenderRequest};
 
 const MAX_UNDO: usize = 100;
 
@@ -44,8 +44,12 @@ pub struct PackDialog {
     pub export_settings: PackExportSettings,
     exporting: bool,
     preview_cache: PreviewCache,
-    /// File, render signature and message of the last failed render.
-    preview_error: Option<(String, Vec<(u8, u8, u8)>, String)>,
+    /// The render under way.
+    rendering: Option<RenderRequest>,
+    /// The last failed render and its message.
+    preview_error: Option<(RenderRequest, String)>,
+    /// A text field or value had the keyboard in the last frame, so Escape only leaves it.
+    typing: bool,
     editor_key: Option<EditorKey>,
     editor_ui: crate::sample_editor::SampleEditorUiState,
     play_when_ready: bool,
@@ -71,7 +75,9 @@ impl PackDialog {
             export_settings: PackExportSettings::default(),
             exporting: false,
             preview_cache: PreviewCache::default(),
+            rendering: None,
             preview_error: None,
+            typing: false,
             editor_key: None,
             editor_ui: Default::default(),
             play_when_ready: false,
@@ -104,21 +110,39 @@ impl PackDialog {
         self.selected.iter().filter_map(|&i| self.file_of(i)).collect()
     }
 
-    /// Gives every selected file the change the Sample Editor made to the shown one.
+    /// Gives every selected file the change the Sample Editor made to the shown one. Gain counts from
+    /// the start of the drag, so a sound that hits its limit gets its balance back.
     fn apply_edit(&mut self, old: &SampleEditRecipe, new: &SampleEditRecipe) {
-        let shown = self.selected_row.and_then(|i| self.file_of(i));
+        let Some(shown) = self.selected_row.and_then(|i| self.file_of(i)) else { return };
+        let start_gain = |file: &String| self.last.edits.get(file).map_or(0.0, |r| r.gain_db);
+        let moved = new.gain_db - start_gain(&shown);
+        let mut changed = Vec::new();
         for file in self.selected_files() {
-            let recipe = if Some(&file) == shown.as_ref() {
+            let recipe = if file == shown {
                 new.clone()
             } else {
-                vst3_pack::apply_recipe_change(&self.edits.get(&file).cloned().unwrap_or_default(), old, new)
+                let current = self.edits.get(&file).cloned().unwrap_or_default();
+                let mut recipe = vst3_pack::apply_recipe_change(&current, old, new);
+                if new.gain_db != old.gain_db {
+                    recipe.gain_db = start_gain(&file) + moved;
+                }
+                recipe.sanitized()
             };
+            changed.push((file, recipe));
+        }
+        for (file, recipe) in changed {
             if recipe.is_default() {
                 self.edits.remove(&file);
             } else {
                 self.edits.insert(file, recipe);
             }
         }
+    }
+
+    /// Drops the edits of files no sound uses, so a later sound cannot inherit them.
+    fn drop_unused_edits(&mut self) {
+        let used: BTreeSet<String> = (0..self.rows.len()).filter_map(|i| self.file_of(i)).collect();
+        self.edits.retain(|file, _| used.contains(file));
     }
 
     fn reset_selected_edits(&mut self) {
@@ -129,8 +153,15 @@ impl PackDialog {
 
     /// One undo step per finished change: a drag or a typed number counts once.
     fn checkpoint(&mut self, ctx: &egui::Context) {
-        let unchanged = self.rows == self.last.rows && self.edits == self.last.edits;
-        if unchanged || ctx.input(|i| i.pointer.any_down()) || ctx.egui_wants_keyboard_input() {
+        if ctx.input(|i| i.pointer.any_down()) || ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        self.commit();
+    }
+
+    /// Makes what changed since the last step an undo step of its own.
+    fn commit(&mut self) {
+        if self.rows == self.last.rows && self.edits == self.last.edits {
             return;
         }
         let now = Edited { rows: self.rows.clone(), edits: self.edits.clone() };
@@ -142,6 +173,8 @@ impl PackDialog {
     }
 
     fn step_history(&mut self, back: bool) {
+        // A value still being typed is a step too.
+        self.commit();
         let (from, to) = if back { (&mut self.undo, &mut self.redo) } else { (&mut self.redo, &mut self.undo) };
         let Some(state) = from.pop() else { return };
         to.push(std::mem::replace(&mut self.last, state));
@@ -297,6 +330,8 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &DrumView, slot: 
     }
     if dialog.exporting {
         if !app.sample_preset_job_running() {
+            // The Sample Editor session set aside comes back in the next frame.
+            ctx.request_repaint();
             *slot = None;
             return None;
         }
@@ -322,15 +357,13 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &DrumView, slot: 
         return None;
     }
     if let Some(outcome) = app.poll_vst3_pack_preview() {
+        let request = dialog.rendering.take();
         match outcome.result {
             Ok(render) => {
                 dialog.preview_error = None;
                 dialog.preview_cache.insert(render.file_name, render.render_signature, render.raw_layers);
             }
-            Err(err) => {
-                let signature = dialog.live_plan().iter().find(|f| f.file_name == outcome.file_name).map(PackFile::render_signature).unwrap_or_default();
-                dialog.preview_error = Some((outcome.file_name, signature, err));
-            }
+            Err(err) => dialog.preview_error = request.map(|request| (request, err)),
         }
     }
     dialog.keys(ctx, app);
@@ -348,6 +381,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &DrumView, slot: 
     spec.max_height = 860.0f32.min((screen.height() - 32.0).max(400.0));
     // A click beside the window must not throw the edits away.
     spec.close_on_backdrop = false;
+    spec.close_on_escape = !dialog.typing;
     let body_h = spec.max_height - spec.header_h - 100.0;
 
     crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
@@ -380,7 +414,10 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &DrumView, slot: 
                 {
                     dialog.error = None;
                     match review::Review::begin(app, dialog.request(folder)) {
-                        Ok(review) => dialog.review = Some(review),
+                        Ok(review) => {
+                            app.sample_editor_stop();
+                            dialog.review = Some(review);
+                        }
                         Err(error) => dialog.error = Some(error),
                     }
                     ctx.request_repaint();
@@ -417,8 +454,10 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &DrumView, slot: 
             m.close();
         }
     });
+    dialog.typing = ctx.egui_wants_keyboard_input();
     if !dialog.exporting && (close || !open) {
         app.cancel_vst3_pack_preview();
+        ctx.request_repaint();
         *slot = None;
     }
     status
@@ -578,6 +617,7 @@ mod tests {
         let mut dialog = kit();
         dialog.rows[3].velocity = 60;
         dialog.rows[3].gain_db = -4.0;
+        dialog.commit();
         dialog.selected = [1, 3].into();
         dialog.selected_row = Some(1);
         let before = dialog.rows[1].clone();
@@ -586,6 +626,67 @@ mod tests {
         dialog.finish_row_edit(1, &before, before.target.clone());
         assert_eq!((dialog.rows[3].velocity, dialog.rows[3].gain_db), (50, -2.0));
         assert_eq!((dialog.rows[0].velocity, dialog.rows[0].gain_db), (100, 0.0), "not selected");
+    }
+
+    #[test]
+    fn a_drag_past_a_limit_and_back_keeps_the_balance() {
+        let mut dialog = kit();
+        dialog.rows[3].velocity = 125;
+        dialog.edits.insert("soft-hitwhistle.wav".into(), SampleEditRecipe { gain_db: 20.0, ..Default::default() });
+        dialog.commit();
+        dialog.selected = [1, 3].into();
+        dialog.selected_row = Some(1);
+        let recipe = |gain_db: f32| SampleEditRecipe { gain_db, ..Default::default() };
+        for (velocity, gain) in [(100, 0.0), (115, 10.0), (100, 0.0)].windows(2).map(|w| (w[1].0, (w[0].1, w[1].1))) {
+            let before = dialog.rows[1].clone();
+            dialog.rows[1].velocity = velocity;
+            dialog.finish_row_edit(1, &before, before.target.clone());
+            dialog.apply_edit(&recipe(gain.0), &recipe(gain.1));
+        }
+        assert_eq!(dialog.rows[3].velocity, 125);
+        assert_eq!(dialog.edits["soft-hitwhistle.wav"].gain_db, 20.0);
+    }
+
+    #[test]
+    fn a_skipped_sounds_edits_never_reach_another_sound() {
+        let edit = SampleEditRecipe { reverse: true, ..Default::default() };
+        let clap = kit().rows[1].target.clone();
+        for skip in
+            [|d: &mut PackDialog| d.skip_selected(), |d: &mut PackDialog| d.set_target(1, None), |d: &mut PackDialog| d.set_target(1, d.rows[0].target.clone())]
+        {
+            let mut dialog = kit();
+            dialog.edits.insert("drum-hitclap.wav".into(), edit.clone());
+            dialog.click(1, Modifiers::NONE);
+            skip(&mut dialog);
+            dialog.set_target(3, clap.clone());
+            assert_eq!(dialog.file_of(3).as_deref(), Some("drum-hitclap.wav"));
+            assert!(dialog.edits.is_empty(), "{:?}", dialog.edits);
+        }
+    }
+
+    #[test]
+    fn undo_while_a_value_is_typed_takes_back_only_that_value() {
+        let mut dialog = kit();
+        dialog.rows[0].velocity = 90;
+        dialog.commit();
+        dialog.rows[0].velocity = 80;
+        dialog.step_history(true);
+        assert_eq!(dialog.rows[0].velocity, 90);
+        dialog.step_history(false);
+        assert_eq!(dialog.rows[0].velocity, 80);
+    }
+
+    #[test]
+    fn a_failed_render_counts_only_for_the_velocity_it_was_made_with() {
+        let mut dialog = kit();
+        dialog.preview_cache = PreviewCache::default();
+        let file = dialog.current_file().unwrap();
+        dialog.preview_error = Some((RenderRequest { file_name: file.file_name.clone(), signature: file.render_signature() }, "Silent".into()));
+        let mut h = harness(dialog);
+        assert!(h.query_by_label("Silent").is_some());
+        h.state_mut().1.rows[0].velocity = 120;
+        h.run_steps(2);
+        assert!(h.query_by_label("Silent").is_none());
     }
 
     #[test]

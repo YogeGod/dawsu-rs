@@ -89,6 +89,7 @@ mod project;
 pub mod rc_audit;
 pub mod sample_editor;
 mod sample_editor_kit;
+mod sample_editor_target;
 pub mod sample_editor_vst;
 mod sample_editor_vst_chain;
 pub mod selection;

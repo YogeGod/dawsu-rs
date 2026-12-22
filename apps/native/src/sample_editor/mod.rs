@@ -218,7 +218,7 @@ pub fn show(parent: &mut egui::Ui, app: &mut Application, state: &mut SampleEdit
 
 /// The editor inside the hitsound pack maker, without the lane and VST3 controls. True when Reset
 /// was clicked; the pack maker owns Undo and resets every selected sound.
-pub(crate) fn show_kit_sound(ui: &mut egui::Ui, app: &mut Application, state: &mut SampleEditorUiState) -> bool {
+pub(crate) fn show_kit_sound(ui: &mut egui::Ui, app: &mut Application, state: &mut SampleEditorUiState, can_reset: bool) -> bool {
     let Some(snap) = app.sample_editor_snapshot() else { return false };
     let mut reset = false;
     ui.horizontal(|ui| {
@@ -235,7 +235,7 @@ pub(crate) fn show_kit_sound(ui: &mut egui::Ui, app: &mut Application, state: &m
         if compare.on_hover_text("Hear the sound without your edits").clicked() {
             app.sample_editor_set_ab_original(!original);
         }
-        reset = ui.add_enabled(snap.is_dirty, egui::Button::new("Reset")).on_hover_text("Remove the edits of every selected sound").clicked();
+        reset = ui.add_enabled(can_reset, egui::Button::new("Reset")).on_hover_text("Remove the edits of every selected sound").clicked();
         if snap.rendering {
             ui.spinner();
         }
