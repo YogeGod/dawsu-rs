@@ -234,7 +234,7 @@ pub const MIN_ZOOM: f64 = 0.0005;
 /// Where the song plays against the map. osu! plays a hitsound a little after its object time, and
 /// maps are timed by ear to that: in 11 maps the music's hits came 22-25 ms after the object times
 /// (2026-12-22). dawsu! places hitsounds exactly, so the song moves earlier by that much.
-pub const DEFAULT_SONG_OFFSET_MS: f64 = -23.0;
+pub const DEFAULT_SONG_OFFSET_MS: f64 = -25.0;
 
 pub use data_folder::{base_data_folder, data_folder, data_folder_override, set_data_folder_override};
 pub use preferences::{ColorSchemePreference, HelperPreferences, Preferences, WindowPlace, WorkspacePreset, normalize_right_zone_tab};

@@ -854,7 +854,7 @@ mod removed_feature_tests {
         let load = || super::Project::load(scratch.dir(), None, &map).unwrap();
         // Saved by 2.4.0: the field and its marker are there.
         std::fs::write(path.with_extension("offset-v2"), b"").unwrap();
-        for (saved, opened) in [("0.0", crate::DEFAULT_SONG_OFFSET_MS), ("-25.0", -25.0), ("-22.0", -22.0)] {
+        for (saved, opened) in [("0.0", -25.0), ("-23.0", -23.0), ("-22.0", -22.0), ("-3.5", -3.5)] {
             std::fs::write(&path, format!(r#"{{"version":1,"settings":{{"song_offset":{saved},"song_offset_v2":true,"unanchored":null}}}}"#)).unwrap();
             assert_eq!(load().settings.song_offset, opened, "{saved}");
         }
