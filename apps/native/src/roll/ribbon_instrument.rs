@@ -6,6 +6,7 @@
 use super::{Ask, Roll};
 use crate::keysounds::{self as ks, Summary};
 use dawsu_application::Application;
+use dawsu_application::free_soundfonts::FREE_SOUNDFONTS;
 use eframe::egui::{self, Color32, RichText, vec2};
 use serde_json::json;
 
@@ -46,6 +47,69 @@ fn ensure_active_track_id(app: &mut Application, roll: &mut Roll, track: Option<
 
 fn truncate_chars(text: &str, max_chars: usize) -> String {
     if text.chars().count() > max_chars { format!("{}…", text.chars().take(max_chars.saturating_sub(1)).collect::<String>()) } else { text.to_string() }
+}
+
+fn load_soundfont(track: u64, path: &std::path::Path) -> Ask {
+    Ask::Send(json!({ "kind": "load_soundfont", "trackId": track, "path": path.to_string_lossy(), "presetIndex": 0 }))
+}
+
+/// The free instruments: a click loads one, after dawsu! downloaded it the first time.
+fn free_soundfonts(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, track: Option<&ks::Track>, asks: &mut Vec<Ask>) {
+    ui.set_max_width(300.0);
+    ui.label(RichText::new("Public domain (CC0), by the FreePats project. You may use the sounds in any map, also ranked ones.").small().weak());
+    let running = app.free_soundfont_progress();
+    for (index, font) in FREE_SOUNDFONTS.iter().enumerate() {
+        ui.horizontal(|ui| {
+            if let Some((_, part)) = running.filter(|(font, _)| *font == index) {
+                ui.add(egui::ProgressBar::new(part).desired_width(190.0).text(format!("{} {:.0}%", font.name, part * 100.0)));
+                if ui.button("Cancel").clicked() {
+                    app.cancel_free_soundfont();
+                }
+                return;
+            }
+            let file = app.free_soundfont_file(font);
+            let label = if file.is_some() { font.name.to_string() } else { format!("{} · download {:.0} MB", font.name, (font.size as f64 / 1e6).max(1.0)) };
+            let button = ui
+                .add_enabled(file.is_some() || running.is_none(), egui::Button::new(label))
+                .on_hover_text(font.about)
+                .on_disabled_hover_text("Another SoundFont is downloading.");
+            if button.clicked()
+                && let Some(track) = ensure_active_track_id(app, roll, track)
+            {
+                if let Some(path) = file {
+                    asks.push(load_soundfont(track, &path));
+                    ui.close();
+                } else if let Err(error) = app.download_free_soundfont(index, track) {
+                    app.set_error(Some(error));
+                }
+            }
+            if ui.small_button("Page").on_hover_text(font.page()).clicked()
+                && let Err(error) = dawsu_application::folders::open_external_url(&font.page())
+            {
+                app.set_error(Some(error));
+            }
+        });
+    }
+}
+
+/// Loads a free instrument on the track that asked for it, once its download is finished.
+pub(super) fn poll_free_soundfont(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
+    if app.free_soundfont_progress().is_some() {
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+    }
+    match app.take_free_soundfont() {
+        None => {}
+        Some(Err(error)) => app.set_error(Some(error)),
+        Some(Ok(font)) => match font.track.filter(|id| roll.summary.as_ref().is_some_and(|s| s.tracks.iter().any(|t| t.id == *id))) {
+            Some(track) => roll.run(app, load_soundfont(track, &font.path)),
+            None => crate::toasts::show(crate::toasts::Input {
+                tone: "success",
+                title: format!("{} is downloaded", font.name),
+                body: "Choose it under Free SoundFonts in the instrument menu.".into(),
+                ..Default::default()
+            }),
+        },
+    }
 }
 
 /// Shared instrument picker menu body used by both the top ribbon instrument pill and Left Inspector.
@@ -130,9 +194,12 @@ pub(super) fn show_instrument_picker_menu(
         if let Some(path) = rfd::FileDialog::new().set_title("Choose SoundFont or SFZ instrument").add_filter("SoundFont / SFZ", &["sf2", "sfz"]).pick_file()
             && let Some(tid) = ensure_active_track_id(app, roll, track)
         {
-            asks.push(Ask::Send(json!({ "kind": "load_soundfont", "trackId": tid, "path": path.to_string_lossy(), "presetIndex": 0 })));
+            asks.push(load_soundfont(tid, &path));
         }
         ui.close();
+    }
+    if dawsu_application::stem_separation::STEM_SEPARATION_SUPPORTED {
+        ui.menu_button("Free SoundFonts", |ui| free_soundfonts(ui, app, roll, track, asks));
     }
     if ui
         .add_enabled(!roll.scanning, egui::Button::new(if roll.scanning { "Scanning…" } else { "Scan VST3" }))
@@ -142,6 +209,7 @@ pub(super) fn show_instrument_picker_menu(
         app.spawn_vst3_scan(false);
         roll.scanning = true;
     }
+    crate::free_plugins::button(ui);
 }
 
 /// Top-ribbon Keysounds instrument well (`[🎹 <Instrument> ▾] [Open plugin] [Instrument ▾]`),
@@ -229,7 +297,7 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
                     rfd::FileDialog::new().set_title("Choose SoundFont or SFZ instrument").add_filter("SoundFont / SFZ", &["sf2", "sfz"]).pick_file()
                     && let Some(tid) = ensure_active_track_id(app, roll, track)
                 {
-                    asks.push(Ask::Send(json!({ "kind": "load_soundfont", "trackId": tid, "path": path.to_string_lossy(), "presetIndex": 0 })));
+                    asks.push(load_soundfont(tid, &path));
                 }
                 ui.close();
             }

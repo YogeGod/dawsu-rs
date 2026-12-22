@@ -1,4 +1,4 @@
-//! Pinned downloads, SHA-256 verification, and ONNX Runtime package extraction.
+//! Pinned downloads, SHA-256 verification, and unpacking of what they hold.
 
 use crate::{
     ORT_PACKAGE_SHA256, ORT_PACKAGE_SIZE, ORT_PACKAGE_URL, ORT_RELEASE_VERSION, atomic_rename, file_matches_sha256, hex, models_dir, unique_temp_path,
@@ -140,6 +140,38 @@ pub fn download_file_atomic(
     write_result
 }
 
+/// Downloads the pinned zip at `url` and unpacks it as the folder `dest`, which gets that name
+/// only when all of its files are there.
+pub fn download_folder_atomic(
+    url: &str,
+    dest: &Path,
+    expected: (&str, u64),
+    cancel: &AtomicBool,
+    on_progress: impl FnMut(u64, Option<u64>),
+) -> Result<(), String> {
+    let package = dest.with_extension("zip");
+    download_file_atomic(url, &package, expected, cancel, on_progress)?;
+    let unpacked = unpack_folder(&package, dest);
+    let _ = fs::remove_file(&package);
+    unpacked
+}
+
+fn unpack_folder(package: &Path, dest: &Path) -> Result<(), String> {
+    let file = File::open(package).map_err(|e| format!("Could not open the download: {e}"))?;
+    let mut zip = zip::ZipArchive::new(BufReader::new(file)).map_err(|e| format!("Could not read the download: {e}"))?;
+    let mut unpack = |to: &Path| zip.extract(to).map_err(|e| format!("Could not unpack the download: {e}"));
+    if dest.is_dir() {
+        // Files of an earlier download are missing: put them back.
+        return unpack(dest);
+    }
+    let tmp = unique_temp_path(dest);
+    let result = unpack(&tmp).and_then(|()| atomic_rename(&tmp, dest).map_err(|e| format!("Could not save the unpacked folder: {e}")));
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&tmp);
+    }
+    result
+}
+
 fn checksum_refusal(url: &str) -> String {
     format!(
         "The downloaded file is not the one dawsu! expects, so it was not used ({url}). \
@@ -212,6 +244,27 @@ mod tests {
     #[test]
     fn download_client_builds_with_configured_timeouts() {
         assert!(build_http_client().is_ok());
+    }
+
+    #[test]
+    fn a_folder_download_appears_complete_or_not_at_all() {
+        let scratch = Scratch::new("folder-download");
+        let root = scratch.path("soundfonts");
+        fs::create_dir_all(&root).unwrap();
+        let (package, dest) = (root.join("Glass.zip"), root.join("Glass"));
+        fs::write(&package, b"not a zip").unwrap();
+        assert!(unpack_folder(&package, &dest).is_err());
+        write_package(&package, &[("Glass.sfz", b"<region>"), ("../outside.txt", b"no")]);
+        assert!(unpack_folder(&package, &dest).is_err());
+        assert!(!dest.exists() && !root.join("outside.txt").exists());
+
+        write_package(&package, &[("Glass.sfz", b"<region>"), ("samples/A#4.flac", b"sound")]);
+        unpack_folder(&package, &dest).unwrap();
+        assert_eq!(fs::read(dest.join("samples/A#4.flac")).unwrap(), b"sound");
+        fs::remove_file(dest.join("Glass.sfz")).unwrap();
+        unpack_folder(&package, &dest).unwrap();
+        assert!(dest.join("Glass.sfz").is_file(), "a missing file comes back");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 2, "no temporary files stay");
     }
 
     #[test]

@@ -489,6 +489,7 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
             app.spawn_vst3_scan(false);
             state.scanning = true;
         }
+        crate::free_plugins::button(ui);
         if ui
             .add_enabled(live.is_some(), egui::Button::new("Rebuild from instrument"))
             .on_hover_text("Rebuild rows and MIDI notes from the loaded drum VST3")
@@ -771,7 +772,7 @@ fn export(app: &Application, drums: &DrumView, suggested_name: &str) -> Result<(
 mod tests {
     use super::*;
 
-    use crate::lanes::HeaderRow;
+    use crate::lanes::{HeaderRow, OtherLanes};
     use crate::timeline::{Lanes, drum_lanes_of, lanes_of};
     use dawsu_application::{PointerPhase, view::snapshot_scene};
     use dawsu_editor::tools::ToolKind;
@@ -870,6 +871,29 @@ mod tests {
 
         drums.apply_action_and_sync(&mut app, &map, DrumMapAction::SetRowColor { row_index, color: None }).unwrap();
         assert_eq!(lane_of(&shown(&app, &drums).0).colour, drum.standard_color, "Reset: the kind's standard color, not the osu! lane color");
+    }
+
+    #[test]
+    fn kit_only_and_a_folded_group_hide_the_lanes_outside_the_kit() {
+        let (_scratch, mut app) = open("native-drum-other-lanes");
+        let mut drums = DrumView::for_editor();
+        load_kit(&mut app, &mut drums);
+        let mut rows: Vec<_> = shown(&app, &drums).1.expect("the kit is on").into_iter().filter(|r| r.row.is_some()).take(3).collect();
+        assert_eq!(rows.len(), 3);
+        for row in &mut rows[1..] {
+            row.drum_row_index = None;
+        }
+        let scene = snapshot_scene(&app, true).unwrap();
+        let all = drum_lanes_of(&scene, &rows);
+        assert_eq!((all.header.len(), all.others), (4, OtherLanes { count: 2, folded: false }), "one drum, the group's label and its two lanes");
+        let kit = crate::popovers::LaneOptions { kit_only: true, ..Default::default() };
+        assert_eq!(crate::timeline::drum_lanes_with(&scene, &rows, &kit).header.len(), 1, "Kit only leaves the drum");
+
+        let mut layout = app.document().unwrap().lane_layout().cloned().unwrap_or_default();
+        layout.collapsed_folders.insert(crate::lanes::OTHER_LANES_FOLDER.into());
+        app.set_lane_layout(layout).unwrap();
+        let folded = drum_lanes_of(&snapshot_scene(&app, true).unwrap(), &rows);
+        assert_eq!((folded.header.len(), folded.rows.len(), folded.others), (2, 3, OtherLanes { count: 2, folded: true }), "folded, the label stays");
     }
 
     #[test]

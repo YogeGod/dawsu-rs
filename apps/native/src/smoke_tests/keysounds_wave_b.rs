@@ -83,6 +83,29 @@ fn ribbon_swaps_to_keysounds_instrument_well_and_hides_drum_well() {
 }
 
 #[test]
+fn the_instrument_menu_offers_free_soundfonts_and_lists_free_plug_ins() {
+    let scratch = Scratch::new("keysounds-wave-b-free");
+    let mut harness = open_editor_in_keysounds_at(&scratch, Some(egui::vec2(2400.0, 900.0)));
+    harness.get_by_label("Keysounds").click();
+    harness.run_steps(3);
+    harness.get_by_label("Track instrument").click();
+    harness.run_steps(3);
+    harness.get_by_label_contains("Free SoundFonts").click();
+    harness.run_steps(3);
+    // The size comes before the click: nothing downloads on its own.
+    assert!(harness.query_by_label("Upright piano · download 32 MB").is_some());
+    assert!(harness.query_by_label("Synth drums · download 2 MB").is_some());
+    assert_eq!(harness.state().app.free_soundfont_progress(), None);
+
+    harness.get_by_label("Free plug-ins…").click();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Open the page of Vital").is_some(), "each plug-in has a link to its maker");
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+    assert!(!crate::free_plugins::is_open(&harness.ctx));
+}
+
+#[test]
 fn shared_base_layer_bar_visible_in_keysounds_mode() {
     let scratch = Scratch::new("keysounds-wave-b-base-bar");
     let mut harness = open_editor_in_keysounds(&scratch);
