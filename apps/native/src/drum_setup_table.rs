@@ -1,8 +1,8 @@
 //! Right-pane Cubase-style drum sound table (plain headers; MIDI columns optional) and vertical-grip drag-to-reorder logic
 //! for the Drum Map Setup modal (`apps/native/src/drum_setup.rs`).
 
-use crate::drum_setup::drum_setup_slots;
 use crate::drum_setup::{compute_move_destination, drop_gap_index, format_pitch_short, parse_midi_note_input, sidebar_btn};
+use crate::drum_setup::{drum_setup_listen, drum_setup_slots};
 use crate::drums::{DrumUi, act, drum_row_to_midi_note};
 use dawsu_application::{
     Application,
@@ -122,21 +122,23 @@ pub(crate) fn right_sound_table(
             if sidebar_btn(ui, "+ Add Sound", 94.0, true, false).clicked() {
                 act(app, drums, DrumMapAction::AddRow);
             }
-            let mut auto = view.auto_detect;
-            if ui.checkbox(&mut auto, "Auto-detect on open").changed() {
-                if auto {
-                    // Turning it on detects at once, which replaces the rows: ask first.
-                    state.setup_ui.confirm_auto_detect = Some(AutoDetectAsk::TurnOn);
-                } else {
-                    act(app, drums, DrumMapAction::SetAutoDetect { on: false });
+            ui.menu_button("Options", |ui| {
+                let mut auto = view.auto_detect;
+                if ui.checkbox(&mut auto, "Auto-detect on open").changed() {
+                    if auto {
+                        // Turning it on detects at once, which replaces the rows: ask first.
+                        state.setup_ui.confirm_auto_detect = Some(AutoDetectAsk::TurnOn);
+                    } else {
+                        act(app, drums, DrumMapAction::SetAutoDetect { on: false });
+                    }
                 }
-            }
-            ui.checkbox(&mut state.setup_ui.show_midi_columns, "Show MIDI columns")
-                .on_hover_text("Show In note, Out note and Channel, for playing the map from a MIDI drum kit or a drum VST");
-            let mut hide = view.hide_unassigned;
-            if ui.checkbox(&mut hide, "Hide unassigned rows").changed() {
-                act(app, drums, DrumMapAction::SetHideUnassigned { on: hide });
-            }
+                ui.checkbox(&mut state.setup_ui.show_midi_columns, "Show MIDI columns")
+                    .on_hover_text("Show In note, Out note and Channel, for playing the map from a MIDI drum kit or a drum VST");
+                let mut hide = view.hide_unassigned;
+                if ui.checkbox(&mut hide, "Hide unassigned rows").changed() {
+                    act(app, drums, DrumMapAction::SetHideUnassigned { on: hide });
+                }
+            });
             if ui.button("Auto-detect now").on_hover_text("Match the drum rows to this mapset's samples by their sound").clicked() {
                 state.setup_ui.confirm_auto_detect = Some(AutoDetectAsk::Now);
             }
@@ -198,11 +200,19 @@ const COLUMNS: [(&str, f32, &str, bool); 12] = [
 /// standard color.
 pub(crate) struct RowColour {
     current: Option<String>,
+    /// The editor lane the row plays, for the Sample Editor.
+    lane: Option<usize>,
 }
 
 fn row_colour(row: &DrumSetupRow, view: &DrumViewSnapshot, scene: Option<&SceneSnapshot>) -> RowColour {
     let lanes = lane_colour(row, view, scene);
-    RowColour { current: row.color.clone().or(lanes).or_else(|| Some(row.standard_color.clone())) }
+    RowColour { current: row.color.clone().or(lanes).or_else(|| Some(row.standard_color.clone())), lane: editor_lane(row, view, scene) }
+}
+
+fn editor_lane(row: &DrumSetupRow, view: &DrumViewSnapshot, scene: Option<&SceneSnapshot>) -> Option<usize> {
+    let key = row.lane_key.as_ref().filter(|_| row.assigned)?;
+    let item = view.lanes.iter().find(|l| &l.key == key)?;
+    scene?.lanes.iter().position(|l| l.source_key == item.scene_key || l.key == item.scene_key)
 }
 
 fn lane_colour(row: &DrumSetupRow, view: &DrumViewSnapshot, scene: Option<&SceneSnapshot>) -> Option<String> {
@@ -333,7 +343,7 @@ fn sound_row(
                         }))
                         .sense(Sense::click()),
                     )
-                    .on_hover_text("Click to select row (Ctrl+click / Shift+click to group edit)");
+                    .on_hover_text("Click to hear this drum. Ctrl+click or Shift+click to edit several.");
                 if pitch_resp.clicked() {
                     let (ctrl, shift) = ui.input(|i| (i.modifiers.ctrl || i.modifiers.command, i.modifiers.shift));
                     drum_setup_slots::update_row_selection(
@@ -344,6 +354,9 @@ fn sound_row(
                         ctrl,
                         shift,
                     );
+                    if !ctrl && !shift {
+                        drums.audition_row(app, row.index);
+                    }
                 }
 
                 // 3. Instrument name (click selects for group editing; double-click renames inline).
@@ -426,11 +439,18 @@ fn sound_row(
 
                 // 9. Listen (audition on VST3 when live, else mapped hitsound lane), centred.
                 ui.add_space(7.0);
-                audition_cell(ui, app, drums, row, vst_live);
+                drum_setup_listen::audition_cell(ui, app, drums, row, vst_live);
                 ui.add_space(7.0);
 
                 // 10. Sample (or VST output).
-                sample_cell(ui, row, vst_live, vst_name);
+                if drum_setup_listen::sample_cell(ui, row, vst_live, vst_name, colour.lane.is_some())
+                    && let Some(lane) = colour.lane
+                {
+                    match app.open_sample_editor_for_lane(lane) {
+                        Ok(()) => state.setup_ui.close_for_editor = true,
+                        Err(error) => app.set_error(Some(error)),
+                    }
+                }
 
                 // 11. osu! lane (Sample-Browser-style slot grid + lane list).
                 lane_cell(ui, app, drums, row, all_rows, choices, &targets);
@@ -496,6 +516,9 @@ fn instrument_cell(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
     } else if n_resp.clicked() {
         let (ctrl, shift) = ui.input(|i| (i.modifiers.ctrl || i.modifiers.command, i.modifiers.shift));
         drum_setup_slots::update_row_selection(&mut state.setup_ui.selected_rows, &mut state.setup_ui.selection_anchor, row.index, row_count, ctrl, shift);
+        if !ctrl && !shift {
+            drums.audition_row(app, row.index);
+        }
     }
 }
 
@@ -566,104 +589,6 @@ fn note_cell(
             }
         }
         edits.remove(&row_index);
-    }
-}
-
-fn audition_cell(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, row: &DrumSetupRow, vst_live: bool) {
-    let p = crate::theme::palette();
-    let can_aud = vst_live || row.assigned;
-    let (ar, a_resp) = ui.allocate_exact_size(egui::vec2(26.0, 22.0), if can_aud { Sense::click() } else { Sense::hover() });
-    a_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, can_aud, format!("Audition {}", row.name)));
-    let a_fill = if !can_aud {
-        p.panel
-    } else if a_resp.hovered() {
-        p.hover
-    } else {
-        p.control
-    };
-    ui.painter().rect(
-        ar.shrink2(egui::vec2(3.0, 1.0)),
-        CornerRadius::same(crate::theme::RADIUS_SMALL),
-        a_fill,
-        Stroke::new(1.0, if can_aud { p.border } else { p.grid }),
-        egui::StrokeKind::Inside,
-    );
-    ui.painter().text(ar.center(), Align2::CENTER_CENTER, "▶", FontId::proportional(10.5), if can_aud { p.accent } else { p.disabled });
-    if let Some(vst) = app.drum_vst().filter(|v| vst_live && v.is_enabled())
-        && let Some(note) = row.midi_note
-    {
-        let current = drums.active_map(app).and_then(|map| map.rows.get(row.index));
-        let id = ui.scope_id().with(("preview-strength", app.document_generation(), current.map(|r| &r.id), &row.lane_key));
-        let default = current.and_then(|r| r.strength).unwrap_or(100);
-        let mut velocity: u8 = ui.ctx().data(|d| d.get_temp(id)).unwrap_or(default);
-        let bounds = id.with("input");
-        let mut range: [u8; 2] = ui.ctx().data(|d| d.get_temp(bounds)).unwrap_or_else(|| current.and_then(|r| r.input_velocity).unwrap_or([1, 127]));
-        let mut save = None;
-        a_resp.context_menu(|ui| {
-            ui.label(format!("{} · MIDI {note}", row.name));
-            if ui.add(egui::Slider::new(&mut velocity, 1..=127).text("Preview velocity")).changed() {
-                ui.ctx().data_mut(|d| d.insert_temp(id, velocity));
-            }
-            if ui.button(format!("Preview at {velocity}")).clicked() {
-                vst.preview(note, velocity);
-            }
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.label("Input velocity");
-                ui.add(egui::DragValue::new(&mut range[0]).range(1..=127));
-                ui.label("to");
-                ui.add(egui::DragValue::new(&mut range[1]).range(1..=127));
-            });
-            ui.ctx().data_mut(|d| d.insert_temp(bounds, range));
-            ui.small("MIDI input keeps the strength you play. Hit volume stays separate.");
-            if ui.add_enabled(range[0] <= range[1], egui::Button::new("Use for this row")).clicked() {
-                save = Some((Some(velocity), (range != [1, 127]).then_some(range)));
-                ui.close();
-            }
-            if ui.button("Reset strength and range").clicked() {
-                save = Some((None, None));
-                ui.close();
-            }
-        });
-        if a_resp.on_hover_text(format!("Play MIDI {note} at velocity {velocity}. Right-click for strength and input range.")).clicked() {
-            vst.preview(note, velocity);
-        }
-        if let Some((strength, input)) = save
-            && let Some(map) = app.document().map(|d| d.path.clone())
-        {
-            ui.ctx().data_mut(|d| {
-                d.remove::<u8>(id);
-                d.remove::<[u8; 2]>(bounds);
-            });
-            if let Err(error) = drums.set_row_dynamics(app, &map, row.index, strength, input) {
-                app.set_error(Some(error));
-            }
-        }
-    } else if a_resp
-        .on_hover_text(if row.assigned { "Audition mapped osu! hitsound lane" } else { "Assign a lane or enable a Drum VST3 to audition" })
-        .clicked()
-    {
-        drums.audition_row(app, row.index);
-    }
-}
-
-fn sample_cell(ui: &mut egui::Ui, row: &DrumSetupRow, vst_live: bool, vst_name: Option<&str>) {
-    let p = crate::theme::palette();
-    let sample_text = if vst_live {
-        vst_name.unwrap_or("Drum VST3").to_string()
-    } else if let Some(sample) = &row.sample_label {
-        if row.merged_lane_keys.len() > 1 { format!("{sample} (+{})", row.merged_lane_keys.len() - 1) } else { sample.clone() }
-    } else {
-        "—".to_string()
-    };
-    let (sr, s_resp) = ui.allocate_exact_size(egui::vec2(118.0, 22.0), Sense::hover());
-    let mut sjob =
-        egui::text::LayoutJob::simple_singleline(sample_text, FontId::proportional(11.5), if row.assigned || vst_live { p.secondary } else { p.disabled });
-    sjob.wrap = egui::text::TextWrapping::truncate_at_width(114.0);
-    let sgalley = ui.fonts_mut(|f| f.layout_job(sjob));
-    ui.painter().galley(Pos2::new(sr.left() + 2.0, sr.center().y - sgalley.size().y * 0.5), sgalley, p.secondary);
-    if row.merged_lane_keys.len() > 1 {
-        s_resp.on_hover_text(row.merged_lane_keys.join("\n"));
     }
 }
 

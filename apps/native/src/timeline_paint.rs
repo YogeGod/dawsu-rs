@@ -377,7 +377,7 @@ fn paint_song_transients(
             let (top, bottom) = guides.span(group, t.drum, top, bottom);
             let half = guides.width * 0.5;
             push_quad(&mut mesh, Rect::from_min_max(Pos2::new(x - half - 1., top), Pos2::new(x + half + 1., bottom)), shadow);
-            push_quad(&mut mesh, Rect::from_min_max(Pos2::new(x - half, top), Pos2::new(x + half, bottom)), t.color);
+            push_quad(&mut mesh, Rect::from_min_max(Pos2::new(x - half, top), Pos2::new(x + half, bottom)), guides.color(t.drum));
         }
     }
     if !mesh.vertices.is_empty() {
@@ -454,8 +454,9 @@ pub(crate) fn paint_drum_legend(painter: &Painter, song_row: Rect) {
         egui::StrokeKind::Inside,
     );
     let guides = Guides::read(painter.ctx());
-    for (drum, (name, _, colour, text)) in legend_items(strip).into_iter().enumerate() {
+    for (drum, (name, _, _, text)) in legend_items(strip).into_iter().enumerate() {
         let dim = !guides.visible(drum);
+        let colour = guides.color(drum);
         let colour = if dim { colour.gamma_multiply(0.35) } else { colour };
         let key = Rect::from_center_size(Pos2::new(text.left() - 7.0, strip.center().y), egui::vec2(8.0, 8.0));
         painter.rect_filled(key, crate::theme::RADIUS_MARK, colour);

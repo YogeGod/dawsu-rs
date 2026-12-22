@@ -435,31 +435,47 @@ pub fn classify_audio(f: AcousticFeatures) -> ClassifiedRole {
     let sustained_wire = f.flatness >= 0.04
         && (f.tail_wire >= 0.12 || (snare_wire >= 0.14 && f.tail_wire >= 0.08) || (f.mid + snare_wire >= 0.30 && f.tail_wire >= 0.06 && f.tail_zcr >= 0.032));
 
+    // A bare drum shell: no wires, no metal. Toms ring longer than kicks and above a kick's pitch.
+    let bare_shell = snare_wire < 0.02 && f.tail_wire < 0.02 && f.tail_zcr < 0.03;
+    if bare_shell && f.peak_hz >= 80.0 && f.decay_ms >= 290.0 {
+        return ClassifiedRole::GenericTom { pitch_hz: f.peak_hz };
+    }
+
     let strong_sub_kick = f.sub_low >= 0.42 && !sustained_wire && !(f.sub_low < 0.60 && f.centroid_hz >= 900.0 && snare_wire >= 0.10);
     let low_body_kick = body >= 0.65 && f.centroid_hz < 500.0 && f.peak_hz < 95.0 && snare_wire < 0.14 && !sustained_wire && f.tail_zcr < 0.032;
     if strong_sub_kick || low_body_kick {
         return ClassifiedRole::Fixed(DrumRole::Kick);
     }
 
-    if (f.low_mid >= 0.30 || (body >= 0.50 && (75.0..=420.0).contains(&f.peak_hz))) && f.flatness < 0.05 && snare_wire < 0.05 && f.tail_wire < 0.06 {
+    let clean_tone = bare_shell || (f.flatness < 0.05 && snare_wire < 0.05 && f.tail_wire < 0.06);
+    if (f.low_mid >= 0.30 || (body >= 0.50 && (75.0..=420.0).contains(&f.peak_hz))) && clean_tone {
         return ClassifiedRole::GenericTom { pitch_hz: f.peak_hz };
     }
 
-    // Metal / cymbals have almost no low-mid drum shell punch.
-    if body < 0.08 && (snare_wire >= 0.45 || f.centroid_hz >= 3800.0) {
-        if f.clap_peaks >= 2 && f.centroid_hz < 7500.0 && f.decay_ms < 320.0 {
+    // Metal has almost no drum shell in it. A cymbal recorded in a room can have some, but it rings
+    // longer than a snare, and a pedal hat is a short hiss with a thump.
+    let metal = body < 0.08 && (snare_wire >= 0.45 || f.centroid_hz >= 3800.0);
+    let ringing = f.decay_ms >= 550.0 && f.tail_wire >= 0.5;
+    let pedal_hat = f.high >= 0.35 && f.zcr >= 0.25 && f.decay_ms < 140.0;
+    if metal || ringing || pedal_hat {
+        if f.clap_peaks >= 2 && f.mid >= 0.25 && f.high < 0.30 && f.decay_ms < 320.0 {
             return ClassifiedRole::Fixed(DrumRole::Clap);
         }
         if f.decay_ms < 190.0 {
             return ClassifiedRole::Fixed(DrumRole::ClosedHat);
         }
-        if f.flatness < 0.14 && f.decay_ms >= 250.0 {
-            return ClassifiedRole::Fixed(DrumRole::Ride);
-        }
-        if f.decay_ms < 520.0 && f.high >= 0.22 {
+        // An open hat hisses higher and more evenly than a crash.
+        let open_hat = if f.centroid_hz < 12_500.0 { f.centroid_hz >= 7200.0 && f.flatness >= 0.41 } else { f.decay_ms < 520.0 };
+        if open_hat {
             return ClassifiedRole::Fixed(DrumRole::OpenHat);
         }
+        if f.flatness < 0.14 || (9000.0..12_500.0).contains(&f.centroid_hz) {
+            return ClassifiedRole::Fixed(DrumRole::Ride);
+        }
         return ClassifiedRole::Fixed(DrumRole::Crash);
+    }
+    if body < 0.20 && f.mid >= 0.30 && f.tail_wire >= 0.75 && f.decay_ms < 320.0 {
+        return ClassifiedRole::Fixed(DrumRole::Clap);
     }
 
     if sustained_wire
@@ -505,5 +521,47 @@ pub fn classify_sample_tag(filename: &str, features: Option<AcousticFeatures>) -
         Some(ClassifiedRole::Fixed(DrumRole::Crash | DrumRole::Ride)) => "Cymbal",
         Some(ClassifiedRole::Fixed(DrumRole::Perc)) => "Perc",
         None => "Other",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Numbers measured from real kit sounds; the old rules got every sound marked `*` wrong.
+    #[test]
+    #[rustfmt::skip]
+    fn real_kit_sounds_get_their_own_drum() {
+        type Row = (&'static str, &'static str, [f32; 14]);
+        const SOUNDS: [Row; 21] = [
+            ("kick", "Kick", [49.89, 0.9043, 0.09097, 0.004261, 0.0004381, 0.0000642, 70.63, 64.6, 0.1089, 0.008163, 3.0, 2.772, 0.001763, 0.008775]),
+            ("clicky kick", "Kick", [94.78, 0.9293, 0.04838, 0.005868, 0.014, 0.002489, 134.8, 43.07, 0.3241, 0.02086, 4.0, 2.447, 0.007984, 0.01974]),
+            ("rim shot", "Snare", [59.86, 0.001375, 0.1064, 0.7096, 0.1553, 0.02727, 1516.0, 387.6, 0.1324, 0.09252, 1.0, 9.458, 0.6502, 0.1141]),
+            ("ringing snare", "Snare", [349.2, 0.03376, 0.3331, 0.4223, 0.1669, 0.04398, 1385.0, 387.6, 0.2521, 0.08662, 2.0, 3.834, 0.3155, 0.1024]),
+            ("bright snare", "Snare", [199.5, 0.001519, 0.3947, 0.05869, 0.2665, 0.2786, 3600.0, 236.9, 0.6894, 0.1578, 1.0, 5.486, 0.7941, 0.234]),
+            ("high tom*", "Tom", [498.9, 0.0004157, 0.9588, 0.03753, 0.002809, 0.0004459, 201.0, 172.3, 0.1026, 0.01224, 1.0, 2.56, 0.003275, 0.008775]),
+            ("low tom*", "Tom", [354.2, 0.4042, 0.5725, 0.01582, 0.006251, 0.00129, 149.8, 129.2, 0.2792, 0.03129, 4.0, 2.663, 0.006322, 0.02303]),
+            ("noisy floor tom*", "Tom", [868.0, 0.0009645, 0.9895, 0.004991, 0.002842, 0.001659, 163.3, 129.2, 0.4321, 0.01542, 1.0, 3.691, 0.002982, 0.008775]),
+            ("deep tom*", "Tom", [299.3, 0.8401, 0.1564, 0.002486, 0.0008425, 0.0001847, 95.43, 86.13, 0.1654, 0.02041, 6.0, 3.463, 0.001306, 0.004388]),
+            ("clap*", "Clap", [54.88, 0.0002769, 0.1709, 0.4061, 0.3378, 0.08493, 2421.0, 215.3, 0.3044, 0.1651, 1.0, 11.36, 0.9057, 0.2026]),
+            ("low clap*", "Clap", [74.83, 0.0003207, 0.09323, 0.3592, 0.3267, 0.2205, 3698.0, 236.9, 0.5233, 0.1868, 1.0, 6.812, 0.7858, 0.245]),
+            ("closed hat", "Hat", [174.6, 0.0001473, 0.004732, 0.02287, 0.1843, 0.7879, 9393.0, 430.7, 0.4434, 0.4263, 2.0, 6.351, 0.9829, 0.449]),
+            ("open hat*", "Hat", [628.6, 0.00008185, 0.007301, 0.04518, 0.2189, 0.7285, 8531.0, 409.1, 0.4233, 0.4127, 3.0, 5.316, 0.9646, 0.3938]),
+            ("washy open hat*", "Hat", [848.1, 0.00006666, 0.01687, 0.1399, 0.2815, 0.5616, 7347.0, 516.8, 0.5035, 0.3392, 3.0, 4.516, 0.8893, 0.3697]),
+            ("pedal hat*", "Hat", [104.8, 0.01789, 0.4488, 0.02624, 0.1189, 0.3881, 4932.0, 258.4, 0.5319, 0.2866, 1.0, 7.879, 0.4574, 0.3097]),
+            ("crash", "Cymbal", [893.0, 0.00009945, 0.06129, 0.2276, 0.5466, 0.1645, 3800.0, 430.7, 0.355, 0.1968, 2.0, 4.359, 0.8459, 0.2135]),
+            ("roomy crash*", "Cymbal", [1412.0, 0.0002038, 0.4164, 0.2453, 0.2805, 0.0576, 1903.0, 387.6, 0.2329, 0.1306, 2.0, 4.187, 0.5348, 0.136]),
+            ("dark crash*", "Cymbal", [1177.0, 0.0006673, 0.1186, 0.4675, 0.3397, 0.07351, 2108.0, 409.1, 0.3005, 0.1628, 3.0, 4.712, 0.5479, 0.1444]),
+            ("short china*", "Cymbal", [364.2, 0.00002552, 0.004351, 0.05374, 0.5266, 0.4153, 5796.0, 495.3, 0.5699, 0.2658, 2.0, 5.074, 0.9746, 0.2808]),
+            ("ride bow", "Cymbal", [798.2, 0.00002317, 0.04402, 0.04652, 0.1239, 0.7856, 9227.0, 301.5, 0.2948, 0.458, 1.0, 8.633, 0.9251, 0.3993]),
+            ("ride bell", "Cymbal", [738.3, 0.00001505, 0.04519, 0.07366, 0.6475, 0.2336, 4967.0, 215.3, 0.2562, 0.2776, 1.0, 14.54, 0.925, 0.2537]),
+        ];
+        for (name, drum, v) in SOUNDS {
+            let features = AcousticFeatures {
+                decay_ms: v[0], sub_low: v[1], low_mid: v[2], mid: v[3], high_mid: v[4], high: v[5], centroid_hz: v[6],
+                peak_hz: v[7], flatness: v[8], zcr: v[9], clap_peaks: v[10] as usize, crest_factor: v[11], tail_wire: v[12], tail_zcr: v[13],
+            };
+            assert_eq!(classify_sample_tag("x", Some(features)), drum, "{name}");
+        }
     }
 }

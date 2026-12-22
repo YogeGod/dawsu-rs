@@ -56,6 +56,8 @@ pub fn used_keys(scene: &SceneSnapshot) -> Vec<String> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LaneOptions {
     pub used: Option<Vec<String>>,
+    /// Hide the lanes under "Other lanes in this map".
+    pub kit_only: bool,
     pub filter: String,
 }
 
@@ -162,7 +164,7 @@ fn take_focus_filter() -> bool {
     }
 }
 
-/// Lane options: lane height, Collapse sample layers, Used only, Group by sample set and the filter.
+/// Lane options: lane height, Collapse sample layers, which lanes show, Group by sample set and the filter.
 /// Returns whether which lanes show changed, so the rows are built again.
 pub fn lane_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lanes: &crate::timeline::Lanes, options: &mut LaneOptions) -> bool {
     let ready = !app.is_busy();
@@ -185,11 +187,24 @@ pub fn lane_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnaps
         if ui.button("Collapse sample layers").on_hover_text("Fold all numbered sample families (e.g. Normal 2, 3…) under their head lane").clicked() {
             collapse_layers(app, lanes);
         }
-        let mut used = options.used.is_some();
-        if ui.checkbox(&mut used, "Used only").on_hover_text("Show only the lanes that have hits when switched on").changed() {
-            options.used = used.then(|| used_keys(scene));
-            changed = true;
-        }
+        ui.horizontal(|ui| {
+            let (kit, used) = (options.kit_only, options.used.is_some());
+            let mut pick = None;
+            for (label, on, hint, choice) in [
+                ("All lanes", !kit && !used, "Show every lane", (false, false)),
+                ("Kit only", kit, "Hide the lanes under \"Other lanes in this map\"", (!kit, false)),
+                ("Used only", used, "Show only the lanes that have hits when switched on", (false, !used)),
+            ] {
+                if ui.selectable_label(on, label).on_hover_text(hint).clicked() {
+                    pick = Some(choice);
+                }
+            }
+            if let Some((kit, used)) = pick {
+                options.kit_only = kit;
+                options.used = used.then(|| used_keys(scene));
+                changed = true;
+            }
+        });
         let mut grouped = !scene.lane_layout.as_ref().is_some_and(|l| l.plain_list());
         if ui.checkbox(&mut grouped, "Group by sample set").on_hover_text("Group standard lanes under Normal, Soft, and Drum folders").changed() {
             let mut layout = app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();
