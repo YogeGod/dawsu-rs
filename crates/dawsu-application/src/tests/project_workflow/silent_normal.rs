@@ -376,17 +376,18 @@ fn silent_normal_export_adds_a_blank_at_an_index_the_other_difficulties_use() {
     }
 }
 
-/// Whistles, finishes and claps of the player's skin need no file, also at index 1 without one.
+/// Whistles, finishes and claps of the player's skin need no file, also at a number without one,
+/// and no green line: the object just before the hit leaves no room for one.
 #[test]
 fn silent_normal_export_writes_no_file_for_a_skin_whistle() {
-    for index in [0, 1] {
+    for index in [0, 1, 5] {
         let scratch = Scratch::new("silent-normal-skin-whistle");
         let dir = scratch.path("map");
         fs::create_dir(&dir).unwrap();
         let map = MAP.replace("4,2,0,80", &format!("4,2,{index},80"));
         let (path, target) = (dir.join("test [Hard].osu"), dir.join("target.osu"));
         fs::write(&path, format!("{map}186,85,1000,1,2,0:0:0:0:\n")).unwrap();
-        fs::write(&target, format!("{map}100,100,1000,1,0,0:0:0:0:\n")).unwrap();
+        fs::write(&target, format!("{map}200,100,997,1,0,0:0:0:0:\n100,100,1000,1,0,0:0:0:0:\n")).unwrap();
         let defaults = scratch.path("skin");
         fs::create_dir(&defaults).unwrap();
         wav(&defaults.join("soft-hitwhistle.wav"), 2048);
@@ -397,8 +398,35 @@ fn silent_normal_export_writes_no_file_for_a_skin_whistle() {
         draw(&mut app, 0, 80, &[whistle.unwrap()]);
         assert_eq!(export(&mut app, &scratch, to(&[&target])), Ok((0, 0)), "index {index}");
         assert_eq!(sounds(&dir), Vec::<String>::new(), "index {index}");
-        assert_eq!(osu_plays(&target), ["skin soft-hitnormal", "skin soft-hitwhistle"], "index {index}");
+        let plays: Vec<_> = osu_plays(&target).iter().map(|name| name.trim_end_matches('5').to_owned()).collect();
+        assert_eq!(plays, ["skin soft-hitnormal", "skin soft-hitnormal", "skin soft-hitwhistle"], "index {index}");
+        let out = fs::read_to_string(&target).unwrap();
+        assert!(out.replace('\r', "").contains(&format!("[TimingPoints]\n0,500,4,2,{index},80,1,0\n[HitObjects]\n")), "{out}");
     }
+}
+
+/// A skin hitnormal beside an addition at index 1 is written at index 1 too. It is not on the disk
+/// yet, and the blank for the next difficulty must not take its place.
+#[test]
+fn silent_normal_export_keeps_a_skin_hitnormal_beside_an_addition_at_index_1() {
+    use dawsu_foundation::{Hitsound, SampleSet, Sound};
+    let scratch = Scratch::new("silent-normal-beside-one");
+    let dir = scratch.path("map");
+    fs::create_dir(&dir).unwrap();
+    wav(&dir.join("drum-hitclap.wav"), 4096);
+    let map = MAP.replace("4,2,0,80", "4,2,1,80");
+    let (path, easy, hard) = (dir.join("test [Hard].osu"), dir.join("easy.osu"), dir.join("hard.osu"));
+    fs::write(&path, format!("{map}186,85,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n")).unwrap();
+    fs::write(&easy, format!("{map}100,100,1000,1,0,0:0:0:0:\n")).unwrap();
+    fs::write(&hard, format!("{map}100,100,2000,1,0,0:0:0:0:\n")).unwrap();
+    // The other two sets are taken, so only drum-hitnormal.wav is left for a blank.
+    fs::write(dir.join("other.osu"), format!("{map}256,192,500,1,0,1:0:1:0:\n")).unwrap();
+    let mut app = opened(&scratch, &path);
+    let drum = |sound, index| SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Hit(sound), index: dawsu_foundation::CustomIndex::new(index) };
+    draw(&mut app, 0, 80, &[drum(Hitsound::Normal, 0), drum(Hitsound::Whistle, 1)]);
+    draw(&mut app, 1, 80, &[drum(Hitsound::Clap, 1)]);
+    export(&mut app, &scratch, to(&[&easy, &hard])).unwrap();
+    assert_eq!(osu_plays(&easy), ["skin drum-hitnormal", "skin drum-hitwhistle"], "{:?}", sounds(&dir));
 }
 
 #[test]

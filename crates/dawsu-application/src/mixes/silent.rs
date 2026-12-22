@@ -12,16 +12,32 @@ pub(super) struct Blanks {
     existing: BTreeSet<String>,
 }
 
+/// The hitnormals with a number that `hits` play. One without a number counts as number 1 beside an
+/// addition that has it: when both come from the skin, the hit may be written at index 1.
+pub(crate) fn numbered_hitnormals(hits: &Hitsounds) -> BTreeSet<SampleIdentity> {
+    let mut found = BTreeSet::new();
+    for moment in hits.moments() {
+        let beside_one = moment.hits().any(|lane| matches!(lane, SampleIdentity::Standard { index, .. } if index.get() == 1));
+        for lane in moment.hits() {
+            if let SampleIdentity::Standard { set, sound: sound @ Sound::Hit(Hitsound::Normal), index } = lane {
+                let index = if beside_one { index.get().max(1) } else { index.get() };
+                if index > 0 {
+                    found.insert(SampleIdentity::Standard { set: *set, sound: *sound, index: CustomIndex::new(index) });
+                }
+            }
+        }
+    }
+    found
+}
+
 impl Blanks {
     /// `others`: hitnormals that other difficulties of the same write will play.
     pub(super) fn read(assets: &Assets, target: &Hitsounds, others: &[SampleIdentity], staged: &[StagedMix]) -> Result<Self, String> {
         let mut reserved = reserved_names(assets.root, assets.folder_files)?;
         // What is not on the disk yet: this difficulty, the open one, and the others of this write.
-        for lane in target.moments().iter().chain(assets.source.moments()).flat_map(|m| m.hits()).chain(others) {
-            if let SampleIdentity::Standard { set, sound: Sound::Hit(Hitsound::Normal), index } = lane
-                && let Some(name) = rules::sample_file_name(*set, Sound::Hit(Hitsound::Normal), *index)
-            {
-                reserved.insert(name);
+        for lane in numbered_hitnormals(target).iter().chain(&numbered_hitnormals(assets.source)).chain(others) {
+            if let SampleIdentity::Standard { set, sound, index } = lane {
+                reserved.extend(rules::sample_file_name(*set, *sound, *index));
             }
         }
         let mut pending = assets.pending.taken_names();

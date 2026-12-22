@@ -32,6 +32,7 @@ pub use dawsu_export::MixFormat;
 pub(crate) use dawsu_export::mix_index::{mix_place, name_is_reserved, replace_moment_with_volume};
 pub(crate) use dawsu_export::mixdown::MIX_PREFIX as PREFIX;
 pub(crate) use publish::{occupied_indexes, publish, reserve_folder_names, reserved_mix_names};
+pub(crate) use silent::numbered_hitnormals;
 #[cfg(test)]
 pub(crate) use stage::stage_in_file;
 pub(crate) use stage::stage_in_file_with_options;

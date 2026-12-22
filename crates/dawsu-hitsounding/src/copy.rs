@@ -451,6 +451,7 @@ fn apply_addition_only_normal(lanes: &mut Vec<SampleIdentity>, target_set: Sampl
             lanes.insert(0, hitnormal(resolved_set, add_index));
         }
         None => {
+            let number = |lane: &SampleIdentity| if let SampleIdentity::Standard { index, .. } = lane { index.get() } else { 0 };
             let from_skin = |lane: &SampleIdentity| match lane {
                 SampleIdentity::Standard { set, sound: Sound::Hit(role), index } => rules::standard_plays_skin(folder, *set, *role, index.get() as i32),
                 _ => false,
@@ -458,12 +459,15 @@ fn apply_addition_only_normal(lanes: &mut Vec<SampleIdentity>, target_set: Sampl
             // Additions of the player's skin, also at a number without a file, play with its
             // hitnormal. Custom ones are resolved during staging, with the whole mapset available.
             if lanes.iter().all(from_skin) {
-                for lane in lanes.iter_mut() {
-                    if let SampleIdentity::Standard { index, .. } = lane {
-                        *index = CustomIndex::new(0);
-                    }
+                // They keep a number that the hitnormal can share, so the hit needs no green line of
+                // its own. For 0 and 1 that is up to the timing line it gets (`native_skin_fallback`).
+                let normal = hitnormal(target_set, add_index);
+                let shared = add_index > 1 && lanes.iter().all(|lane| number(lane) == add_index) && from_skin(&normal);
+                for lane in lanes.iter_mut().filter(|lane| !shared && number(lane) > 1) {
+                    let SampleIdentity::Standard { index, .. } = lane else { continue };
+                    *index = CustomIndex::new(0);
                 }
-                lanes.insert(0, hitnormal(target_set, 0));
+                lanes.insert(0, if shared { normal } else { hitnormal(target_set, 0) });
             }
         }
     }

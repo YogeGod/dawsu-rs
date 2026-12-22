@@ -3,8 +3,8 @@
 use super::plan::{difficulty_label, display_file_name};
 use super::{PlannedFile, Source, TargetCounts, VerifyExpectation, WritePlan};
 use crate::{AdditionOnlyNormal, OutputProblem, mixes};
+use dawsu_foundation::SampleIdentity;
 use dawsu_foundation::safe_write::{self, BackupPolicy};
-use dawsu_foundation::{Hitsound, SampleIdentity, Sound};
 use dawsu_hitsounding::copy::{CopyOptions, CopyOutcome, TargetOutcome};
 use dawsu_osu_format::{OsuFile, SaveOutcome};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -196,11 +196,10 @@ impl PlannedCopies {
     /// The numbered hitnormals that the targets will play.
     pub(super) fn hitnormals(&self) -> Vec<SampleIdentity> {
         let planned = self.targets.iter().filter_map(|copy| match &copy.outcome {
-            TargetOutcome::Planned(target) => Some(target.expected_hitsounds.moments()),
+            TargetOutcome::Planned(target) => Some(mixes::numbered_hitnormals(&target.expected_hitsounds)),
             _ => None,
         });
-        let normal = |lane: &&SampleIdentity| matches!(lane, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), index, .. } if index.get() > 0);
-        planned.flatten().flat_map(|moment| moment.hits()).filter(normal).cloned().collect::<BTreeSet<_>>().into_iter().collect()
+        planned.flatten().collect::<BTreeSet<_>>().into_iter().collect()
     }
 }
 
