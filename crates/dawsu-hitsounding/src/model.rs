@@ -233,6 +233,8 @@ pub struct SliderBody {
     pub(crate) start: SongTime,
     pub(crate) end: SongTime,
     pub(crate) volume: i32,
+    /// The body may take a green line of its own beside its head's sample mix.
+    pub(crate) beside_mix: bool,
     pub(crate) slide: SampleIdentity,
     /// The slider whistle's lane, from the slider's addition bank (the rules' `whistle_sample`).
     pub(crate) whistle_lane: SampleIdentity,

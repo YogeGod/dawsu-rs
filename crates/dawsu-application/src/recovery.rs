@@ -571,6 +571,7 @@ impl RecoveryCopy {
                         unreachable!();
                     }
                 };
+                target.set_body_volumes_beside_mixes(&hits, &problems);
                 let mut applied_places = std::collections::BTreeSet::new();
                 for m in &last_save.mixed {
                     if m.index >= target.moments().len() {

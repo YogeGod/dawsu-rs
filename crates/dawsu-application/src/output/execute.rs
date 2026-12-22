@@ -312,12 +312,19 @@ pub(super) fn copy_after(
         match outcome {
             TargetOutcome::Planned(target) => {
                 let expected = original.original_bytes().to_vec();
-                let can_mix = target.problems.iter().all(|problem| mixes::can_render(problem, dawsu_hitsounding::Placement::GreenLines));
+                // The hits no mix can write, each once.
+                let mut blocked = HashSet::new();
+                let blocking: Vec<_> = target
+                    .problems
+                    .iter()
+                    .filter(|p| !mixes::can_render(p, dawsu_hitsounding::Placement::GreenLines) && blocked.insert((p.place, p.time.ms().to_bits())))
+                    .collect();
                 let staged = if target.problems.is_empty() {
                     Ok((target.file, mixes::MixFiles::default()))
-                } else if can_mix {
+                } else if blocking.is_empty() {
                     mixes::stage_in_file_with_options(
                         &source.hits,
+                        Some(&target.expected_hitsounds),
                         target.file,
                         &target.problems,
                         &root,
@@ -337,16 +344,19 @@ pub(super) fn copy_after(
                         cancel,
                     )
                 } else {
-                    Err(format!("{} hits need a sample mix or green-line fix before Copy", target.problems.len()))
+                    let (count, first) = (blocking.len(), blocking[0]);
+                    let (noun, time) = (if count == 1 { "hit" } else { "hits" }, first.time.ms());
+                    Err(format!("{count} {noun} cannot be written. First problem at {time:.0} ms: {}", crate::problem_description(&first.kind, time)))
                 };
                 let (mut file, mixes) = match staged {
                     Ok(staged) => staged,
                     Err(error) => {
                         refused.get_or_insert_with(|| format!("{}: {error}", difficulty_label(&original, &path)));
-                        diagnostics.extend(target.problems.iter().map(|problem| {
-                            let diagnostic = OutputProblem::new(problem, &path, &path);
-                            if can_mix { diagnostic.with_message(&error) } else { diagnostic }
-                        }));
+                        if blocking.is_empty() {
+                            diagnostics.extend(target.problems.iter().map(|problem| OutputProblem::new(problem, &path, &path).with_message(&error)));
+                        } else {
+                            diagnostics.extend(blocking.iter().map(|problem| OutputProblem::new(problem, &path, &path)));
+                        }
                         continue;
                     }
                 };

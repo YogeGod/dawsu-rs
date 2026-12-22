@@ -152,6 +152,7 @@ pub(crate) fn generate_report_for_version(
             } else if can_mix {
                 crate::mixes::stage_in_file_with_options(
                     &source.hits,
+                    None,
                     file,
                     &problems,
                     root,

@@ -449,7 +449,7 @@ fn left_out_on_open(document: &Document, cancel: &dyn Fn() -> bool) -> Result<Ve
     roll_back::compile_with_roll_back(
         &inputs,
         &|problem| mixes::can_render(problem, placement),
-        &mut |pass, _, mixable| mix_stand_in(pass, &mixable, root, &document.pending, cancel),
+        &mut |pass, effective, mixable| mix_stand_in(pass, effective, &mixable, root, &document.pending, cancel),
         cancel,
         &mut |_, _| {},
     )
@@ -461,6 +461,7 @@ fn left_out_on_open(document: &Document, cancel: &dyn Fn() -> bool) -> Result<Ve
 /// Save's mix compile would refuse, such as a slider node whose green line another lookup reads.
 fn mix_stand_in(
     pass: &crate::Pass,
+    effective: &dawsu_hitsounding::Hitsounds,
     mixable: &[dawsu_hitsounding::SaveProblem],
     root: &Path,
     pending: &pending::Pending,
@@ -475,6 +476,7 @@ fn mix_stand_in(
         dawsu_hitsounding::Decompiled::Cancelled => return Err("Save check cancelled".into()),
         dawsu_hitsounding::Decompiled::UnsupportedMode { .. } => return Ok(Ok(pass.out.clone())),
     };
+    target.set_body_volumes_beside_mixes(effective, mixable);
     let unused = pass.out.timing_points().iter().map(|point| point.sample_index().unwrap_or(0).max(0) as u32).max().unwrap_or(0) + 1;
     let lane = SampleIdentity::Standard {
         set: dawsu_foundation::SampleSet::Normal,

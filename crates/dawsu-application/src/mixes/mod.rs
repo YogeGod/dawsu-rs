@@ -565,6 +565,7 @@ mod tests {
         let expected = fs::read(&map).unwrap();
         let (file, mixes) = stage_in_file_with_options(
             hits,
+            None,
             file,
             &problems,
             map.parent().unwrap(),

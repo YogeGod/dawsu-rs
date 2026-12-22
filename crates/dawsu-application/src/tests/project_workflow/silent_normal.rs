@@ -191,6 +191,45 @@ fn silent_normal_covers_repeats_and_spinners_and_leaves_skin_claps_alone() {
 }
 
 #[test]
+fn silent_normal_on_a_slider_start_saves_the_slider_volume_too() {
+    let scratch = Scratch::new("silent-normal-slider-volume");
+    let (_, path, clap) = one_map(&scratch, "256,192,2000,2,0,L|356:192,1,100,0|0,0:0|0:0,0:0:0:0:\n256,192,6000,1,0,0:0:0:0:\n");
+    let mut app = opened(&scratch, &path);
+    app.doc_session.document.as_mut().unwrap().composer.apply("Quieter slider", |hits| {
+        hits.set_body_volume(0, 40);
+        hits.set_moment_state(MomentId(0), 40, [(clap.clone(), 40)]);
+    });
+    let volumes = |app: &Application| {
+        let hits = app.document().unwrap().composer.hitsounds();
+        (hits.moment(MomentId(0)).volume(), hits.bodies()[0].volume())
+    };
+    let drawn = shown(&app);
+    save_through_summary(&mut app, scratch.path("backups"));
+    assert!(app.output_problems().is_empty(), "nothing is left out of the difficulty");
+    let plays = osu_plays(&path);
+    // The slider itself reads the line of its start, but osu! plays hitnormals only at its ends.
+    assert_eq!((count(&plays, "drum-", "hitclap5"), count(&plays, "soft-", "hitnormal5")), (1, 2), "{plays:?}");
+    let bytes = fs::read(&path).unwrap();
+
+    // A recovery copy taken after that Save makes the same difficulty again.
+    draw(&mut app, 2, 33, &[skin(SampleSet::Soft, Hitsound::Normal)]);
+    app.poll();
+    let offer = app.write_recovery_copy().unwrap().unwrap();
+    let mut restored = Application::create(crate::Preferences::default(), false, None, None, false, app.shell.data_root.clone());
+    restored.doc_session.project_root = app.doc_session.project_root.clone();
+    restored.restore_recovery(&offer.id).unwrap();
+    wait(&mut restored);
+    assert!(restored.shell.error.is_none(), "{:?}", restored.shell.error);
+    assert_eq!(volumes(&restored), (40, 40));
+    drop((app, restored));
+
+    let mut app = opened(&scratch, &path);
+    assert_eq!((shown(&app), volumes(&app)), (drawn, (40, 40)));
+    save_through_summary(&mut app, scratch.path("backups"));
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+}
+
+#[test]
 fn silent_normal_keeps_one_blank_through_edits_undo_and_a_switch() {
     let scratch = Scratch::new("silent-normal-edits");
     let (dir, path, clap) = one_map(&scratch, "186,85,1000,1,0,0:0:0:0:\n");
