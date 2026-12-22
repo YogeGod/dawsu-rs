@@ -60,7 +60,10 @@ impl Map {
     /// hitnormal of its own in this list, next to those of its two ends.
     fn plays(&self) -> (usize, usize) {
         let plays = super::silent_normal::osu_plays(&self.path);
-        (plays.iter().filter(|name| name.starts_with("skin") && name.contains("hitnormal")).count(), plays.iter().filter(|name| name.starts_with("drum-hitclap")).count())
+        (
+            plays.iter().filter(|name| name.starts_with("skin") && name.contains("hitnormal")).count(),
+            plays.iter().filter(|name| name.starts_with("drum-hitclap")).count(),
+        )
     }
 }
 
@@ -319,7 +322,8 @@ fn copy_and_generate_follow_the_switch() {
         app.apply_output();
         wait(&mut app);
         assert_eq!(app.error(), None);
-        let blank = |path: &Path| super::silent_normal::osu_plays(path).iter().any(|name| fs::read(map.dir.join(name)).is_ok_and(|b| b == crate::STANDARD_SILENT_WAV));
+        let blank =
+            |path: &Path| super::silent_normal::osu_plays(path).iter().any(|name| fs::read(map.dir.join(name)).is_ok_and(|b| b == crate::STANDARD_SILENT_WAV));
         let made = fs::read_dir(&map.dir).unwrap().flatten().map(|e| e.path()).find(|p| p.to_string_lossy().contains("[Hitsounds]")).unwrap();
         assert_eq!((blank(&other), blank(&made)), (silent, silent), "switch {silent}");
     }

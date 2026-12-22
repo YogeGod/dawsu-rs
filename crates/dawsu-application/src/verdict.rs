@@ -210,8 +210,7 @@ mod tests {
     fn group_moments_puts_each_outcome_in_its_group() {
         let displaced = at(250, MomentOutcome::DisplacedByLaterMoment { target_time: SongTime::from_ms(260.0), target_place: Place::NoObject });
         let body = at(750, MomentOutcome::OnSliderBody { target_time: SongTime::from_ms(750.0) });
-        let moments =
-            [matched(0), displaced.clone(), outside(500, 6.0), does_not_fit(600), body.clone(), at(1000, MomentOutcome::NoTarget), matched(1250)];
+        let moments = [matched(0), displaced.clone(), outside(500, 6.0), does_not_fit(600), body.clone(), at(1000, MomentOutcome::NoTarget), matched(1250)];
         let groups = group_moments(&moments);
         assert_eq!(times(&groups.does_not_fit), [600.0]);
         assert_eq!(times(&groups.unmatched), [500.0, 1000.0]);

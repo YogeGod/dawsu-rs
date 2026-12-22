@@ -16,10 +16,10 @@ pub use dawsu_export::osu_diff::*;
 pub(crate) use dawsu_export::verify::VerifyExpectation;
 pub use dawsu_export::verify::{ExportFileVerificationEntry, ExportVerificationSummary, FileVerificationReport, PlannedFile, VerificationCheckItem};
 pub use execute::copy;
+pub(crate) use execute::copy_report;
 pub use exported::Exported;
 pub(crate) use exported::difficulties;
 pub use left_out::{HitCounts, SkippedTarget};
-pub(crate) use execute::copy_report;
 #[cfg(test)]
 pub(crate) use plan::generate_report;
 #[cfg(test)]

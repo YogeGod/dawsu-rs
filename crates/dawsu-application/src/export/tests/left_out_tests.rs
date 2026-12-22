@@ -131,7 +131,8 @@ fn a_changed_left_out_hit_fails_the_check() {
 /// Two sounds at two volumes need a mix, and a mix on a slider's end needs a green line. The
 /// mapper's line at 1505 ms leaves no room for it, which shows only once the mix is placed.
 fn crowded_slider_end(name: &str) -> Set {
-    let hits = ["256,192,1000,1,4,2:2:0:70:", "256,192,1500,1,0,2:0:3:40:", "300,192,1500,1,0,3:0:4:80:", "256,192,2500,1,0,2:0:3:40:", "300,192,2500,1,0,3:0:4:80:"];
+    let hits =
+        ["256,192,1000,1,4,2:2:0:70:", "256,192,1500,1,0,2:0:3:40:", "300,192,1500,1,0,3:0:4:80:", "256,192,2500,1,0,2:0:3:40:", "300,192,2500,1,0,3:0:4:80:"];
     let source = difficulty(0, "HS", SKIN, &hits);
     let timing = "0,500,4,2,0,70,1,0\n1505,-100,4,2,0,55,0,0";
     let target = difficulty(0, "Hard", timing, &["100,100,1000,2,0,L|200:100,1,100,0|2,2:0|2:0,2:0:0:0:", "100,100,2500,1,0,0:0:0:0:"]);
@@ -333,7 +334,8 @@ fn a_wrong_volume_beside_a_mix_fails_the_check() {
 /// Under Later one wins the earlier hit gives way. It is not one the difficulty gets.
 #[test]
 fn a_hit_that_gave_way_is_not_counted_as_written() {
-    let source = difficulty(0, "HS", SKIN, &["256,192,998,1,8,0:0:0:0:", "256,192,1002,1,2,0:0:0:0:", "256,192,2998,1,8,0:0:0:0:", "256,192,3002,1,8,0:0:0:0:"]);
+    let source =
+        difficulty(0, "HS", SKIN, &["256,192,998,1,8,0:0:0:0:", "256,192,1002,1,2,0:0:0:0:", "256,192,2998,1,8,0:0:0:0:", "256,192,3002,1,8,0:0:0:0:"]);
     let target = difficulty(0, "Hard", CROWDED, &["100,100,1000,1,0,0:0:0:0:", "100,100,3000,1,2,0:0:0:0:"]);
     let mut set = set("export-later-wins", &source, &[("hard", target)], &[]);
     let copy = dawsu_hitsounding::copy::CopyOptions {

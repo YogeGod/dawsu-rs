@@ -14,7 +14,8 @@ use dawsu_export::mixdown::{RenderedMix, RenderedRoleWaves};
 use dawsu_export::rc_master::MixNotes;
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound, digest::sha256_hex};
 use dawsu_hitsounding::{
-    BodyState, Compiled, Decompiled, Hitsounds, Lane, LaneSource, MomentId, Place, Placement, ProblemKind, SaveProblem, compile, compile::merge_roles, decompile,
+    BodyState, Compiled, Decompiled, Hitsounds, Lane, LaneSource, MomentId, Place, Placement, ProblemKind, SaveProblem, compile, compile::merge_roles,
+    decompile,
 };
 use dawsu_osu_format::{FolderIndex, OsuFile};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};

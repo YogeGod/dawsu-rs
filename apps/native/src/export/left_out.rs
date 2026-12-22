@@ -55,7 +55,10 @@ mod tests {
         let base = Path::new("Hitsounds.osu");
         assert_eq!(footer_text(&vec![left_out("a.osu", 0, 0)], None), None);
         assert_eq!(footer_text(&vec![left_out("a.osu", 1, 0)], None).as_deref(), Some("1 hit keeps the sound the map has now"));
-        assert_eq!(footer_text(&vec![left_out("a.osu", 2, 1)], None).as_deref(), Some("2 hits keep the sound the map has now · 1 other object keeps its sound"));
+        assert_eq!(
+            footer_text(&vec![left_out("a.osu", 2, 1)], None).as_deref(),
+            Some("2 hits keep the sound the map has now · 1 other object keeps its sound")
+        );
         let with_base = vec![left_out("Hitsounds.osu", 1, 0), left_out("a.osu", 0, 3)];
         assert_eq!(footer_text(&with_base, Some(base)).as_deref(), Some("3 other objects keep their sound · 1 hit is not in [Hitsounds]"));
     }

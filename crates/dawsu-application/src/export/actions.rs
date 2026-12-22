@@ -380,8 +380,7 @@ impl Application {
         let settings = document.export_settings.clone();
         let clean_redundant_greenlines = self.shell.preferences.clean_redundant_greenlines;
         let worker = self.export_check(source, &options).start();
-        self.save_export.export.running =
-            Some(Running { id, options, generation, hs_mode, settings, clean_redundant_greenlines, worker });
+        self.save_export.export.running = Some(Running { id, options, generation, hs_mode, settings, clean_redundant_greenlines, worker });
         self.bump_view_revision();
     }
 }

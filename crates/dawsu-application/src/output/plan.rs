@@ -153,16 +153,7 @@ pub(crate) fn generate_report_for_version(
     let mut left_out = LeftOutGroups::default();
     let mut sounds = Sounds::new(source, defaults);
     let (mut file, mut mixes, expected_hitsounds) = loop {
-        let outcome = dawsu_hitsounding::generate::generate_without(
-            &source.hits,
-            &source.file,
-            &name,
-            version,
-            &siblings,
-            &left_out.times(),
-            cancel,
-            progress,
-        );
+        let outcome = dawsu_hitsounding::generate::generate_without(&source.hits, &source.file, &name, version, &siblings, &left_out.times(), cancel, progress);
         let GenerateOutcome::Planned { file, problems, expected_hitsounds, .. } = outcome else { return Err(crate::refusals::generate(&outcome)) };
         let unfit: Vec<_> = problems.iter().filter(|problem| !mixes::can_render(problem, dawsu_hitsounding::Placement::OnObjects)).cloned().collect();
         let can_mix = unfit.is_empty();

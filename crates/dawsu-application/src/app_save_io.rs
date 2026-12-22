@@ -19,7 +19,7 @@ mod save;
 pub(crate) use save::loose_rows;
 mod session;
 
+pub use load::problem_description;
 #[cfg(test)]
 pub(crate) use load::restore_project_hits;
-pub use load::problem_description;
 pub(crate) use load::{left_out_problem, load, project_hits, recorded_pending};

@@ -69,7 +69,10 @@ impl Set {
     fn backups(&self, name: &str) -> usize {
         fn count(dir: &Path, part: &str) -> usize {
             let Ok(entries) = fs::read_dir(dir) else { return 0 };
-            entries.flatten().map(|e| if e.path().is_dir() { count(&e.path(), part) } else { usize::from(e.file_name().to_string_lossy().contains(part)) }).sum()
+            entries
+                .flatten()
+                .map(|e| if e.path().is_dir() { count(&e.path(), part) } else { usize::from(e.file_name().to_string_lossy().contains(part)) })
+                .sum()
         }
         count(&self.scratch.path("data").join("backups"), &format!("[{name}]"))
     }
@@ -207,7 +210,11 @@ fn a_hit_drawn_during_the_check_is_not_exported() {
     set.draw(&mut app, 1);
     settle(&mut app);
     assert_eq!([set.claps("Easy"), set.claps("HS"), set.claps("Hard")], [[1000], [1000], [1000]]);
-    assert!(app.status().starts_with("Saved [HS] and exported to 2 difficulties.") && app.status().ends_with("Newer edits are still open."), "{}", app.status());
+    assert!(
+        app.status().starts_with("Saved [HS] and exported to 2 difficulties.") && app.status().ends_with("Newer edits are still open."),
+        "{}",
+        app.status()
+    );
     assert!(app.is_dirty());
 }
 

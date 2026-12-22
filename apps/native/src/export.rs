@@ -285,6 +285,7 @@ fn compact_toggle_button(ui: &mut egui::Ui, label: &str, active: bool) -> egui::
     let border = if active || resp.hovered() { p.accent } else { p.border };
     ui.painter().rect(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), bg, Stroke::new(1.0, border), egui::StrokeKind::Inside);
     ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), active, label));
     resp
 }
 
@@ -1454,7 +1455,19 @@ mod tests {
                         silent_hitnormals: true,
                     },
                 );
-                draw_target_card(ui, &long_target, &mut choices, None, &Vec::new(), false, col_w, false, &mut toggle_listen, &mut open_diffs, &mut diff_section);
+                draw_target_card(
+                    ui,
+                    &long_target,
+                    &mut choices,
+                    None,
+                    &Vec::new(),
+                    false,
+                    col_w,
+                    false,
+                    &mut toggle_listen,
+                    &mut open_diffs,
+                    &mut diff_section,
+                );
                 // Verify worst-case populated top row (long pill + Switch + Check failed + No .osu changes + Listen) never overlaps.
                 let inner = col_w - 24.0;
                 ui.allocate_ui_with_layout(vec2(inner, 28.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -1502,7 +1515,12 @@ mod tests {
 
     #[test]
     fn preview_key_invalidates_stale_choices_and_targets() {
-        let key_a = PreviewKey { source: Some(PathBuf::from("a/Source.osu")), targets: vec![PathBuf::from("a/Hard.osu")], choices: Choices::default(), silent_hitnormals: true };
+        let key_a = PreviewKey {
+            source: Some(PathBuf::from("a/Source.osu")),
+            targets: vec![PathBuf::from("a/Hard.osu")],
+            choices: Choices::default(),
+            silent_hitnormals: true,
+        };
         let key_b = PreviewKey { choices: Choices { match_within: 10.0, ..Choices::default() }, ..key_a.clone() };
         let sent = Some((7, key_a.clone()));
         assert!(!preview_is_mine(sent.as_ref(), None, &key_a), "no preview returned yet");

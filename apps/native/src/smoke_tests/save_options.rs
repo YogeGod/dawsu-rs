@@ -16,7 +16,8 @@ fn the_arrow_beside_save_opens_its_switches() {
         open_copied_map(&mut harness, source);
         harness.run_steps(4);
         let transport = crate::top_bar::last_transport_rect(&harness.ctx).expect("transport drawn");
-        assert!((transport.center().x - size.x / 2.0).abs() <= 1.0, "at {size}: {transport}");
+        // A narrower window has no room for it in the middle, with or without the arrow (FIX-09).
+        assert!(size.x < 1280.0 || (transport.center().x - size.x / 2.0).abs() <= 1.0, "at {size}: {transport}");
 
         let arrow = harness.get_by_label(SAVE_OPTIONS);
         let (arrow_rect, save_rect) = (arrow.rect(), harness.get_by_label("Save").rect());

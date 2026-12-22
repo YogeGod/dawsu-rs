@@ -1,8 +1,8 @@
 //! Export preview slot, running worker handle, status projection, and deferred manifest commit.
 
+use super::check::Worker;
 #[cfg(test)]
 use super::transaction;
-use super::check::Worker;
 use super::{ExportOptions, PreviewOrigin, Stale, hitsound_only};
 use crate::{OutputProblem, export_manifest, output};
 use std::collections::{BTreeMap, BTreeSet};

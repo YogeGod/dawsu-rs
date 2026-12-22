@@ -94,10 +94,10 @@ pub mod sample_editor_vst;
 mod sample_editor_vst_chain;
 pub mod selection;
 pub mod set_merges;
+mod silent_switch;
 pub mod skin_textures;
 mod slider_body;
 mod slider_end_mute_action;
-mod silent_switch;
 mod slider_export;
 mod song_object_select;
 pub mod stem_separation;
@@ -112,10 +112,10 @@ mod volume_line;
 pub mod vst3;
 pub use app_drum_vst::DrumVstBounceOutcome;
 use app_init::open_preferred_audio;
-#[cfg(test)]
-use app_save_io::{load, project_hits, restore_project_hits};
 pub use app_save_io::problem_description;
 use app_save_io::recorded_pending;
+#[cfg(test)]
+use app_save_io::{load, project_hits, restore_project_hits};
 use app_state::{DrumVstSource, JobProgress, JobResult, Loaded, OpenSource, ReloadPreserve};
 pub use base_layer::{
     BaseHit, BaseMoment, BaseRule, DiffProjectionTab, RelinkMapsetResult, SharedBaseApplyAllResult, SharedBaseApplyResult, SharedBaseLayer, SharedBaseStatus,

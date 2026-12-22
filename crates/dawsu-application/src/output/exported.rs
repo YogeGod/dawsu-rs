@@ -47,7 +47,12 @@ impl Exported {
         }
         if self.hits.left_out > 0 {
             let keep = if self.hits.left_out == 1 { "keeps" } else { "keep" };
-            notes.push(format!("{} of {} hits. {} {keep} the sound the map had.", self.hits.written, self.hits.written + self.hits.left_out, self.hits.left_out));
+            notes.push(format!(
+                "{} of {} hits. {} {keep} the sound the map had.",
+                self.hits.written,
+                self.hits.written + self.hits.left_out,
+                self.hits.left_out
+            ));
         }
         if self.hits.others_left_out > 0 {
             let keep = if self.hits.others_left_out == 1 { "other object keeps its sound" } else { "other objects keep their sound" };
