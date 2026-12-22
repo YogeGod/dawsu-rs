@@ -212,21 +212,25 @@ fn silent_normal_on_a_slider_start_saves_the_slider_volume_too() {
     let bytes = fs::read(&path).unwrap();
 
     // A recovery copy taken after that Save makes the same difficulty again.
-    draw(&mut app, 2, 33, &[skin(SampleSet::Soft, Hitsound::Normal)]);
-    app.poll();
-    let offer = app.write_recovery_copy().unwrap().unwrap();
-    let mut restored = Application::create(crate::Preferences::default(), false, None, None, false, app.shell.data_root.clone());
-    restored.doc_session.project_root = app.doc_session.project_root.clone();
-    restored.restore_recovery(&offer.id).unwrap();
-    wait(&mut restored);
-    assert!(restored.shell.error.is_none(), "{:?}", restored.shell.error);
-    assert_eq!(volumes(&restored), (40, 40));
-    drop((app, restored));
+    let recovers = |mut app: Application| {
+        draw(&mut app, 2, 33, &[skin(SampleSet::Soft, Hitsound::Normal)]);
+        app.poll();
+        let offer = app.write_recovery_copy().unwrap().unwrap();
+        let mut restored = Application::create(crate::Preferences::default(), false, None, None, false, app.shell.data_root.clone());
+        restored.doc_session.project_root = app.doc_session.project_root.clone();
+        restored.restore_recovery(&offer.id).unwrap();
+        wait(&mut restored);
+        assert!(restored.shell.error.is_none(), "{:?}", restored.shell.error);
+        assert_eq!(volumes(&restored), (40, 40));
+    };
+    recovers(app);
 
     let mut app = opened(&scratch, &path);
     assert_eq!((shown(&app), volumes(&app)), (drawn, (40, 40)));
     save_through_summary(&mut app, scratch.path("backups"));
     assert_eq!(fs::read(&path).unwrap(), bytes);
+    // So does one taken after a Save that found the blank and the clap already in place.
+    recovers(app);
 }
 
 #[test]

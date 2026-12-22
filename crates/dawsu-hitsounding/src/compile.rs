@@ -712,7 +712,8 @@ impl Context<'_> {
             }
             if node == 0
                 && let Some((b, g)) = body_alone.take()
-                && let Err(kind) = place_green(trial, cp, green_state, removed_pending, self.offset, &self.lookups, answer.line, &g)
+                && let Err(kind) =
+                    self.needs_green().and_then(|()| place_green(trial, cp, green_state, removed_pending, self.offset, &self.lookups, answer.line, &g))
             {
                 problems.push(SaveProblem { time: b.start(), place: Place::SliderNode { object: b.object(), node: 0 }, kind });
             }

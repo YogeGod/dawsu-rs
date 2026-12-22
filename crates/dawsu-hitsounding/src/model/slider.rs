@@ -5,7 +5,8 @@ impl Hitsounds {
     /// Gives slider bodies the volume `drawn` asks for where `problems` holds their head back for a
     /// sample mix: compile then writes neither, since only the mix has the head's index and volume.
     /// `self` is read back from what compile wrote. Call this before the mixes go on the heads,
-    /// because a head moves with its body here.
+    /// because a head moves with its body here. A head counts as changed from then on, also when its
+    /// mix is there already: compile and the check after it must keep its volume beside the body's.
     pub fn set_body_volumes_beside_mixes(&mut self, drawn: &Hitsounds, problems: &[SaveProblem]) {
         for problem in problems.iter().filter(|p| matches!(p.kind, ProblemKind::NeedsSampleMix(_))) {
             let Place::SliderNode { object, node: 0 } = problem.place else { continue };
@@ -13,6 +14,9 @@ impl Hitsounds {
             if let Some(body) = self.bodies.iter().position(|b| b.object == object) {
                 self.set_body_volume(body, volume);
                 self.bodies[body].beside_mix = true;
+                if let Some(head) = self.moments.iter_mut().find(|m| m.place == problem.place) {
+                    head.baseline = None;
+                }
             }
         }
     }
