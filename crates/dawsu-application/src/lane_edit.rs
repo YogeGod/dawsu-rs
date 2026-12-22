@@ -506,8 +506,8 @@ impl Application {
         // A sound set placement whose added hits were all on removed lanes links nothing any more.
         match broken {
             0 => {}
-            1 => status.push_str(" 1 sound set link no longer applies."),
-            _ => status.push_str(&format!(" {broken} sound set links no longer apply.")),
+            1 => status.push_str(" 1 saved hit link no longer applies."),
+            _ => status.push_str(&format!(" {broken} saved hit links no longer apply.")),
         }
         if count > 0 || broken > 0 {
             status.push_str(" Undo restores them.");

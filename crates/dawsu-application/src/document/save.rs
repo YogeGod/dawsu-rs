@@ -39,7 +39,7 @@ pub(crate) fn unfinished_record(recovery: bool, left_out: bool, links: bool) -> 
     if recovery && !left_out && !links {
         return "Gain recovery could not be finalized.".into();
     }
-    let parts: Vec<&str> = [(recovery, "gain recovery"), (left_out, "left-out moments"), (links, "sound set links")]
+    let parts: Vec<&str> = [(recovery, "gain recovery"), (left_out, "left-out moments"), (links, "saved hit links")]
         .into_iter()
         .filter_map(|(on, name)| on.then_some(name))
         .collect();
@@ -249,7 +249,7 @@ impl PreparedSave {
                 settings.unwritten.as_mut().expect("the left-out parts were staged").promote(&out_bytes);
             }
             if promote_links {
-                settings.sound_sets.as_mut().expect("the sound set links were staged").promote(&out_bytes);
+                settings.sound_sets.as_mut().expect("the saved hit links were staged").promote(&out_bytes);
             }
             if needs_recovery_write
                 && settings.gain_recovery.as_ref().is_some_and(|r| r.split_for(&out_bytes))

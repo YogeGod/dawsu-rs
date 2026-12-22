@@ -74,13 +74,13 @@ impl RecordFile {
         let key = sha256_hex(mapset.to_string_lossy().as_bytes());
         let path = data_root.join("sound-set-snapshots").join(format!("{key}.json"));
         let read = match std::fs::metadata(&path) {
-            Ok(meta) if meta.len() > MAX_RECORD_BYTES => return Err("The sound set snapshot record is too large.".into()),
-            Ok(_) => Some(std::fs::read(&path).map_err(|e| format!("Reading the sound set snapshot record: {e}"))?),
+            Ok(meta) if meta.len() > MAX_RECORD_BYTES => return Err("The saved hit snapshot record is too large.".into()),
+            Ok(_) => Some(std::fs::read(&path).map_err(|e| format!("Reading the saved hit snapshot record: {e}"))?),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return Err(e.to_string()),
         };
         let record = match &read {
-            Some(bytes) => serde_json::from_slice(bytes).map_err(|e| format!("Reading the sound set snapshot record: {e}"))?,
+            Some(bytes) => serde_json::from_slice(bytes).map_err(|e| format!("Reading the saved hit snapshot record: {e}"))?,
             None => SnapshotRecord::default(),
         };
         Ok(Self { path, read, record })
@@ -94,7 +94,7 @@ impl RecordFile {
             Some(read) => {
                 match safe_write::replace(&self.path, read, &bytes, &safe_write::BackupPolicy::new(folder.join("backups"), 5)).map_err(|e| e.to_string())? {
                     safe_write::WriteOutcome::Saved { .. } => {}
-                    safe_write::WriteOutcome::ChangedOnDisk => return Err("The sound set snapshot record changed on disk. Try again.".into()),
+                    safe_write::WriteOutcome::ChangedOnDisk => return Err("The saved hit snapshot record changed on disk. Try again.".into()),
                 }
             }
             None => safe_write::create(&self.path, &bytes).map_err(|e| e.to_string())?,

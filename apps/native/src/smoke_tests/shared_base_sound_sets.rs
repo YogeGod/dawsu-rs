@@ -191,7 +191,7 @@ fn sound_set_windows_save_place_and_edit_a_placement() {
     }
     harness.run_steps(2);
     assert!(!harness.state().sound_sets.modal(), "no placement selected: only a notice");
-    assert!(has(&harness, "Select hits from a placed sound set first."));
+    assert!(has(&harness, "Select a placed saved hit first."));
     // The later dialog shares this notice's title. Don't depend on toast expiry or eviction.
     harness.state_mut().toasts = Default::default();
 
@@ -205,7 +205,7 @@ fn sound_set_windows_save_place_and_edit_a_placement() {
     harness.run_steps(2);
     harness.state_mut().sound_sets.open_save();
     harness.run_steps(3);
-    assert!(has(&harness, "Save selection as sound set"));
+    assert!(has(&harness, "Save hit for reuse"));
     click_last(&mut harness, "Cancel");
     assert!(!harness.state().sound_sets.modal());
     harness.state_mut().sound_sets.open_save();
@@ -229,7 +229,7 @@ fn sound_set_windows_save_place_and_edit_a_placement() {
     filter.click();
     harness.run_steps(2);
     replace_focused_text(&mut harness, "zzz");
-    assert!(has(&harness, "No matching sound sets."));
+    assert!(has(&harness, "No matching saved hits."));
     replace_focused_text(&mut harness, "kick");
     assert!(has(&harness, "Kick and clap"));
     harness.state_mut().app.seek(2000.0);
@@ -245,7 +245,7 @@ fn sound_set_windows_save_place_and_edit_a_placement() {
     }
     harness.run_steps(3);
     assert!(harness.state().sound_sets.modal(), "a selected placement opens its window");
-    assert!(has(&harness, "Sound set placement"));
+    assert!(has(&harness, "Saved hit placement"));
     click_last(&mut harness, "Reset");
     click_last(&mut harness, "Unlink");
     assert!(!harness.state().sound_sets.modal(), "Unlink closes the window");

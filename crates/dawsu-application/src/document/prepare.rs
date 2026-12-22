@@ -172,7 +172,7 @@ pub(crate) fn prepare_save(
         return Err("Keep Hitsounds mode on to save separate hits within the same millisecond.".into());
     }
     if project.is_none() && !hits.placements().is_empty() {
-        return Err("Sound set links need a writable editor project to save safely.".into());
+        return Err("Saved hit links need a writable editor project to save safely.".into());
     }
     if project.is_none()
         && (gain_recovery::Captured::read(hits, root, pending, defaults, &BTreeSet::new())?.needs_recovery()
