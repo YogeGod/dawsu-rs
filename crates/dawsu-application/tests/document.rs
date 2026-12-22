@@ -1,4 +1,4 @@
-use dawsu_application::{Document, save_document};
+use dawsu_application::{Document, STANDARD_SILENT_WAV, save_document};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
 use dawsu_test_support::Scratch;
 
@@ -386,29 +386,56 @@ fn a_slider_head_merges_per_role_through_a_green_line() {
 }
 
 #[test]
-fn a_clap_only_merge_writes_no_hitnormal_and_avoids_an_index_with_one() {
+fn a_clap_only_merge_writes_a_blank_hitnormal_and_avoids_an_index_with_real_ones() {
     let scratch = Scratch::new("application-save-no-hitnormal");
-    let objects = "256,192,1000,1,0,1:0:0:80:\r\n256,192,2000,1,0,1:0:0:80:\r\n";
+    let objects = "256,192,1000,1,0,1:0:0:80:\r\n256,192,2000,1,0,1:0:0:80:\r\n256,192,3000,1,0,1:0:0:80:\r\n";
     let (root, path) = mapset(&scratch, objects, "0,500,4,1,0,100,1,0", &[("drum-hitclap3.wav", &[8192]), ("soft-hitclap4.wav", &[4096])]);
     let claps = || vec![(std_lane(SampleSet::Drum, Hitsound::Clap, 3), 80), (std_lane(SampleSet::Soft, Hitsound::Clap, 4), 80)];
     let mut d = Document::read(&path).unwrap();
     set_hits(&mut d, 1000.0, 80, claps());
     save_document(&d, scratch.path("backups")).unwrap();
-    // No hitnormal file: the skin plays the hitnormal, in the normal set the circle had.
-    assert_eq!(file_names(&root), ["drum-hitclap3.wav", "soft-hitclap2.wav", "soft-hitclap4.wav", "test.osu"]);
+    // The hitnormal is a blank, in the normal set the circle had.
+    let blank = |name: &str| assert_eq!(std::fs::read(root.join(name)).unwrap(), STANDARD_SILENT_WAV, "{name}");
+    assert_eq!(file_names(&root), ["drum-hitclap3.wav", "normal-hitnormal2.wav", "soft-hitclap2.wav", "soft-hitclap4.wav", "test.osu"]);
+    blank("normal-hitnormal2.wav");
     assert_frames(&root.join("soft-hitclap2.wav"), &[0.375]);
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("256,192,1000,1,8,1:2:2:80:\r\n"), "{text}");
 
-    // Another moment's soft-hitnormal2 now sits at index 2, so the same claps can't reuse it:
-    // osu! would play that file instead of the skin's hitnormal.
+    // A real soft-hitnormal2 beside the blank changes nothing: the same claps use the same files.
     sample(&root.join("soft-hitnormal2.wav"), &[100]);
     let mut d = Document::read(&path).unwrap();
     set_hits(&mut d, 2000.0, 80, claps());
     save_document(&d, scratch.path("backups")).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.contains("256,192,2000,1,8,1:2:5:80:\r\n"), "{text}");
-    assert_eq!(file_names(&root), ["drum-hitclap3.wav", "soft-hitclap2.wav", "soft-hitclap4.wav", "soft-hitclap5.wav", "soft-hitnormal2.wav", "test.osu"]);
+    assert!(text.contains("256,192,2000,1,8,1:2:2:80:\r\n"), "{text}");
+    assert_eq!(file_names(&root), ["drum-hitclap3.wav", "normal-hitnormal2.wav", "soft-hitclap2.wav", "soft-hitclap4.wav", "soft-hitnormal2.wav", "test.osu"]);
+
+    // With real hitnormals at index 2 in every set, osu! would play one of them, so the same claps
+    // need another index.
+    for set in ["normal", "drum"] {
+        sample(&root.join(format!("{set}-hitnormal2.wav")), &[100]);
+    }
+    let mut d = Document::read(&path).unwrap();
+    set_hits(&mut d, 3000.0, 80, claps());
+    save_document(&d, scratch.path("backups")).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("256,192,3000,1,8,1:2:5:80:\r\n"), "{text}");
+    assert_eq!(
+        file_names(&root),
+        [
+            "drum-hitclap3.wav",
+            "drum-hitnormal2.wav",
+            "normal-hitnormal2.wav",
+            "normal-hitnormal5.wav",
+            "soft-hitclap2.wav",
+            "soft-hitclap4.wav",
+            "soft-hitclap5.wav",
+            "soft-hitnormal2.wav",
+            "test.osu"
+        ]
+    );
+    blank("normal-hitnormal5.wav");
 }
 
 fn sample_at(path: &std::path::Path, rate: u32, data: &[i16]) -> Vec<u8> {
@@ -520,12 +547,12 @@ fn a_moment_whose_hitnormal_was_a_sample_file_keeps_the_timing_line_s_set() {
     let mut d = Document::read(&path).unwrap();
     set_hits(&mut d, 1000.0, 80, vec![(std_lane(SampleSet::Drum, Hitsound::Clap, 3), 80), (std_lane(SampleSet::Soft, Hitsound::Clap, 4), 80)]);
     save_document(&d, scratch.path("backups")).unwrap();
-    // The edited circle spells out the timing line's Soft bank. Its hitnormal still comes from the skin.
+    // The edited circle spells out the timing line's Soft bank. Its hitnormal there is a blank.
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("256,192,1000,1,8,2:0:2:80:\r\n"), "{text}");
     let reopened = Document::read(&path).unwrap();
     assert!(reopened.composer.hitsounds().moment(moment_at(&reopened, 1000.0)).has_hit(&std_lane(SampleSet::Soft, Hitsound::Normal, 2)));
-    assert!(!root.join("soft-hitnormal2.wav").exists());
+    assert_eq!(std::fs::read(root.join("soft-hitnormal2.wav")).unwrap(), STANDARD_SILENT_WAV);
 }
 
 #[test]

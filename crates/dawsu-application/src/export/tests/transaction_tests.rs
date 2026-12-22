@@ -165,7 +165,7 @@ fn publisher_direct_collapses_legacy_alias() {
     let mut plan = app.save_export.export.preview.take().unwrap().plan;
     let folder = plan.source.parent().unwrap();
     let blank = "soft-hitnormal77.wav";
-    std::fs::write(folder.join(blank), crate::STANDARD_SILENT_WAV).unwrap();
+    dawsu_foundation::safe_write::write_new(&folder.join(blank), &crate::STANDARD_SILENT_WAV).unwrap();
     plan.mixes.push(crate::mixes::StagedMix::indexed_bytes(folder, blank, 77, crate::STANDARD_SILENT_WAV.to_vec()));
     let data = &app.shell.data_root;
     let mut manifest = crate::ExportOwnershipManifest::default();
