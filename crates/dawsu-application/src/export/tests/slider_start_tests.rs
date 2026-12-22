@@ -1,7 +1,7 @@
 //! Export onto the start of a slider that plays at another volume than the hit.
 
 use super::*;
-use dawsu_foundation::safe_write::write_new;
+use dawsu_foundation::safe_write::{BackupPolicy, replace, write_new};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
 use dawsu_hitsounding::{Decompiled, Hitsounds, MomentId, decompile};
 
@@ -9,8 +9,9 @@ fn lane(set: SampleSet, role: Hitsound) -> SampleIdentity {
     SampleIdentity::Standard { set, sound: Sound::Hit(role), index: CustomIndex::new(5) }
 }
 
-/// Exports one hit of `sounds` at 70 % onto the start of a slider at 40 %, twice: the second time
-/// changes nothing. Gives back what the difficulty plays then.
+/// Exports one hit of `sounds` at 70 % onto the start of a slider at 40 %. A second Export changes
+/// nothing, and one after the mapper put the slider back to 40 % gives the same difficulty again.
+/// Gives back what it plays then.
 fn exported(scratch: &Scratch, sounds: &[SampleIdentity]) -> Hitsounds {
     let header = "osu file format v14\n[General]\nMode:0\n[Metadata]\nArtist:Artist\nTitle:Title\nCreator:Mapper\nVersion:Test\n[Difficulty]\nSliderMultiplier:1\nSliderTickRate:1\n[TimingPoints]\n0,500,4,2,0,40,1,0\n[HitObjects]\n";
     let (source, target) = (scratch.path("source.osu"), scratch.path("target.osu"));
@@ -25,8 +26,13 @@ fn exported(scratch: &Scratch, sounds: &[SampleIdentity]) -> Hitsounds {
     app.doc_session.document.as_mut().unwrap().composer.apply("One hit", |h| {
         h.set_moment_state(MomentId(0), 70, sounds.iter().map(|sound| (sound.clone(), 70)));
     });
-    let mut written = Vec::new();
-    for _ in 0..2 {
+    let mut written: Vec<Vec<u8>> = Vec::new();
+    for run in 0..3 {
+        if run == 2 {
+            let edited = String::from_utf8(written[0].clone()).unwrap().replace(",70,", ",40,");
+            assert_ne!(edited.as_bytes(), written[0]);
+            replace(&target, &written[1], edited.as_bytes(), &BackupPolicy::new(scratch.path("backups"), 1)).unwrap();
+        }
         let id = app.request_export_preview(ExportOptions { targets: vec![target.clone()], ..ExportOptions::default() }).unwrap();
         wait_preview(&mut app);
         let status = app.export_status();
@@ -37,7 +43,8 @@ fn exported(scratch: &Scratch, sounds: &[SampleIdentity]) -> Hitsounds {
         written.push(std::fs::read(&target).unwrap());
     }
     assert_eq!(written[0], written[1], "a second Export changes nothing");
-    let listing = dawsu_osu_format::list_folder(scratch.path("").as_path()).unwrap();
+    assert_eq!(written[0], written[2], "the slider gets its volume back");
+    let listing = crate::pending::sample_folder(&scratch.path(""));
     let file = dawsu_osu_format::OsuFile::read(written.remove(0)).file;
     let Decompiled::Done(hits) = decompile(&file, &listing, &|| false, &mut |_, _| {}) else { panic!() };
     hits

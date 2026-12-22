@@ -545,18 +545,13 @@ impl RecoveryCopy {
             let (mut file, problems) = compile_snapshot(document, &hits, last_save.hs_mode, loose_hits_saved_in_project, &|| cancel.load(Ordering::Relaxed))?;
             // Save places mixes on green lines in both modes.
             let placement = dawsu_hitsounding::Placement::GreenLines;
-            if last_save.mixed.is_empty() {
-                if !problems.is_empty() {
-                    reproduce_err()?;
-                }
-            } else {
+            // `mixed` leaves out a mix that Save found in place, so a problem can have none. The
+            // comparison with the saved bytes below still catches a mix that is missing.
+            if !problems.is_empty() || !last_save.mixed.is_empty() {
                 if problems.iter().any(|p| !crate::mixes::can_render(p, placement)) {
                     reproduce_err()?;
                 }
                 let problem_places: std::collections::BTreeSet<_> = problems.iter().filter_map(|p| crate::mixes::mix_place(p.place)).collect();
-                if problem_places.is_empty() {
-                    reproduce_err()?;
-                }
                 let mut target_files = self.checkpoint.files.clone();
                 target_files.extend(self.checkpoint.pending.iter().map(|p| p.name.clone()));
                 target_files.sort();
@@ -589,9 +584,6 @@ impl RecoveryCopy {
                         reproduce_err()?;
                     }
                     crate::mixes::replace_moment_with_volume(&mut target, MomentId(m.index), m.hits.iter().map(|s| s.0.clone()), m.volume);
-                }
-                if applied_places.len() != problem_places.len() {
-                    reproduce_err()?;
                 }
                 file = match crate::tick_sounds::compile_mix(&file, &target, placement, &|| cancel.load(Ordering::Relaxed)) {
                     dawsu_hitsounding::Compiled::Done { file, problems } if problems.is_empty() => file,
