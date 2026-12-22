@@ -168,7 +168,7 @@ fn a_body_shares_the_line_of_its_mixed_head() {
 
 #[test]
 fn a_body_gets_its_own_line_beside_a_mix_at_another_volume_or_slide() {
-    let slide = vec!["soft-sliderslide2.wav".to_string()];
+    let slide = ["soft-sliderslide2.wav".to_string()];
     for (folder, volume) in [(&[][..], 100), (&slide[..], 50)] {
         for (mapper, at_body) in [("", "1006,-100,4,2,0,50,0,0"), ("\r\n1006,-50,4,2,0,60,0,1", "1006,-50,4,2,0,50,0,1")] {
             let file = map_with(&format!("0,500,4,2,0,60,1,0{mapper}"), "100,100,1000,2,0,L|300:100,1,200");

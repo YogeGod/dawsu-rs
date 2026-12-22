@@ -37,7 +37,7 @@ fn exported(scratch: &Scratch, sounds: &[SampleIdentity]) -> Hitsounds {
         written.push(std::fs::read(&target).unwrap());
     }
     assert_eq!(written[0], written[1], "a second Export changes nothing");
-    let listing = dawsu_osu_format::list_folder(scratch.path("").as_path()).unwrap();
+    let listing = crate::pending::sample_folder(&scratch.path(""));
     let file = dawsu_osu_format::OsuFile::read(written.remove(0)).file;
     let Decompiled::Done(hits) = decompile(&file, &listing, &|| false, &mut |_, _| {}) else { panic!() };
     hits
