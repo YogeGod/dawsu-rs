@@ -54,6 +54,9 @@ const SKIN_SOUNDS: [&str; 34] = [
 pub struct UnusedLane {
     pub lane: SampleIdentity,
     pub label: String,
+    /// One of the 12 basic osu! lanes in a difficulty without any hits: without them there is
+    /// nothing to draw on.
+    pub needed_to_start: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -168,12 +171,18 @@ impl Application {
         let files = |hits| pending::hit_files(hits).into_iter().map(|name| name.replace('\\', "/"));
         let hit_files: BTreeSet<String> = files(hits).collect();
         let undo_files = document.composer.history.states().flat_map(files).filter(|name| !hit_files.contains(name)).collect();
+        let empty = hits.moments().iter().all(|moment| moment.hits().next().is_none());
+        let basic = |lane: &SampleIdentity| matches!(lane, SampleIdentity::Standard { index, .. } if index.get() == 0);
         let lanes = document
             .composer
             .lanes
             .iter()
             .filter(|lane| document.composer.deletable(lane) == Ok(0) && !hits.bodies().iter().any(|body| body.playable_lanes().any(|played| played == **lane)))
-            .map(|lane| UnusedLane { lane: lane.clone(), label: crate::lane_edit::lane_label(document, hits.lane_slot(lane).unwrap_or(lane)) })
+            .map(|lane| UnusedLane {
+                lane: lane.clone(),
+                label: crate::lane_edit::lane_label(document, hits.lane_slot(lane).unwrap_or(lane)),
+                needed_to_start: empty && basic(lane),
+            })
             .collect();
         Ok(UnusedSoundsRequest {
             root: document.path.parent().ok_or("Missing mapset folder")?.to_path_buf(),

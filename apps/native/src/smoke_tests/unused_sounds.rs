@@ -46,3 +46,41 @@ fn unused_files_are_listed_ticked_and_removed_only_when_asked() {
     assert!(folder.join("spare hat.wav").is_file(), "an unticked file stays");
     assert!(harness.query_by_label("Remove unused sounds").is_none(), "the window closed");
 }
+
+/// A difficulty without hits, as a new hitsound difficulty is: every lane is unused.
+#[test]
+fn removed_lanes_leave_the_timeline_even_when_none_are_left() {
+    let scratch = Scratch::new("kittest-unused-lanes");
+    let map = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Unused Lanes (Tests) [HS].osu");
+    let text = std::fs::read_to_string(&map).unwrap();
+    std::fs::write(&map, &text[..text.find("[HitObjects]").unwrap() + "[HitObjects]".len()]).unwrap();
+    let wav = dawsu_application::sample_checks::encode_pcm16_wav(&[0.3; 2_400], 44_100, 1).unwrap();
+    std::fs::write(map.parent().unwrap().join("soft-hitclap7.wav"), &wav).unwrap();
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, map);
+    settle_jobs(&mut harness, "after opening");
+    harness.run_steps(3);
+    let shown = |harness: &egui_kittest::Harness<'_, crate::Native>| harness.state().lanes.rows.len();
+    let find = |harness: &egui_kittest::Harness<'_, crate::Native>| {
+        dawsu_application::unused_sounds::find_unused_sounds(harness.state().app.unused_sounds_request().unwrap()).unwrap()
+    };
+
+    let found = find(&harness);
+    let basic = found.lanes.iter().filter(|lane| lane.needed_to_start).count();
+    assert_eq!((basic, found.lanes.len()), (12, shown(&harness)));
+    assert!(basic < found.lanes.len(), "the custom clap too");
+    let extra: Vec<_> = found.lanes.iter().filter(|lane| !lane.needed_to_start).map(|lane| lane.lane.clone()).collect();
+    harness.state_mut().app.remove_unused_sounds(&found, &extra, &[]).unwrap();
+    harness.run_steps(3);
+    assert_eq!(shown(&harness), 12, "the basic lanes stay");
+
+    let found = find(&harness);
+    let rest: Vec<_> = found.lanes.iter().map(|lane| lane.lane.clone()).collect();
+    harness.state_mut().app.remove_unused_sounds(&found, &rest, &[]).unwrap();
+    harness.run_steps(3);
+    assert_eq!(shown(&harness), 0, "removed when asked");
+
+    harness.state_mut().app.command("undo");
+    harness.run_steps(3);
+    assert_eq!(shown(&harness), 12, "Undo brings them back");
+}

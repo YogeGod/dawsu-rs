@@ -44,7 +44,7 @@ impl UnusedSoundsDialog {
         self.checking = None;
         match result {
             Ok(found) => {
-                self.lanes = (0..found.lanes.len()).collect();
+                self.lanes = found.lanes.iter().enumerate().filter(|(_, l)| !l.needed_to_start).map(|(i, _)| i).collect();
                 self.files = found.files.iter().enumerate().filter(|(_, f)| !f.undo_only).map(|(i, _)| i).collect();
                 self.found = Some(found);
             }
@@ -78,7 +78,11 @@ impl UnusedSoundsDialog {
                     if found.lanes.is_empty() && found.files.is_empty() {
                         ui.label("Nothing to remove. Every lane has hits and every sound is played.");
                     }
-                    let lanes: Vec<_> = found.lanes.iter().map(|lane| (lane.label.clone(), String::new())).collect();
+                    let lanes: Vec<_> = found
+                        .lanes
+                        .iter()
+                        .map(|lane| (lane.label.clone(), if lane.needed_to_start { "Basic osu! lane".to_owned() } else { String::new() }))
+                        .collect();
                     group(ui, "Lanes without hits in this difficulty", "Undo brings them back.", &lanes, &mut self.lanes);
                     let files: Vec<_> = found
                         .files
