@@ -2,6 +2,7 @@
 
 pub(crate) mod keep;
 mod publish;
+mod silent;
 mod stage;
 
 use crate::pending::Pending;
@@ -286,6 +287,8 @@ pub(super) type RoleLayerKey<'l> = (&'l [(SampleIdentity, i32)], Option<SampleSe
 /// What per-role merging remembers across one difficulty's moments: identical layers share one index.
 #[derive(Default)]
 pub(super) struct RoleMerges<'l> {
+    silent: bool,
+    blanks: Option<silent::Blanks>,
     pub(super) by_layers: HashMap<RoleLayerKey<'l>, (u32, i32)>,
     pub(super) clips: HashMap<SampleIdentity, Arc<AudioClip>>,
     pub(super) sections: Option<HashMap<dawsu_osu_format::LineId, Option<String>>>,
@@ -562,7 +565,7 @@ mod tests {
             false,
             crate::export_manifest::SingleSampleFormat::default(),
             &BTreeMap::new(),
-            None,
+            true,
             &|| false,
         )
         .unwrap();
@@ -592,48 +595,46 @@ mod tests {
         staged.iter().map(|mix| mix.path.file_name().unwrap().to_string_lossy().into_owned()).collect()
     }
 
-    /// Yoge 2026-11-20: with no hitnormal in the moment, Export writes no hitnormal file and the
-    /// player's skin plays its own, as Save does.
     #[test]
     #[allow(clippy::disallowed_methods)]
-    fn pair_samples_export_of_a_clap_only_moment_writes_only_its_clap() {
+    fn pair_samples_export_of_a_clap_only_moment_writes_a_blank_and_clap() {
         let scratch = dawsu_test_support::Scratch::new("pair-clap-only");
         let claps = [(clap(SampleSet::Soft, 3), 50), (clap(SampleSet::Drum, 4), 40)];
         let (file, staged) = pair_export(&scratch, &[("soft-hitclap3.wav", tiny_wav(4096)), ("drum-hitclap4.wav", tiny_wav(8192))], &claps, &[]);
         let names = staged_names(&staged);
-        assert_eq!(names.len(), 1, "{names:?}");
-        assert!(names[0].ends_with("-hitclap2.wav"), "{names:?}");
+        assert_eq!(names.len(), 2, "{names:?}");
+        assert!(names[1].ends_with("-hitclap2.wav"), "{names:?}");
+        assert_eq!(names[0], "normal-hitnormal2.wav");
+        assert_eq!(staged[0].wav, crate::STANDARD_SILENT_WAV);
         assert_eq!(file.hit_objects()[0].hit_sample().unwrap().index, 2);
         let hitnormal_at_2 = dawsu_osu_format::list_folder(&scratch.path("")).unwrap().iter().any(|name| name.ends_with("-hitnormal2.wav"));
         assert!(!hitnormal_at_2);
-        // The skin's hitnormal plays in the circle's own normal set, as Save keeps it.
         let objects = file.hit_objects();
         let sample = objects[0].hit_sample().unwrap();
         assert!(matches!(sample.normal_set, 0 | 1), "{sample:?}");
     }
 
-    /// A reusable index that has any set's hitnormal file is skipped, or osu! would play that file.
+    /// A previous blank replaced with a real hitnormal must not be reused.
     #[test]
     fn pair_samples_export_skips_an_index_with_a_hitnormal_file() {
         let claps = [(clap(SampleSet::Soft, 3), 50), (clap(SampleSet::Drum, 4), 40)];
         let inputs = [("soft-hitclap3.wav", tiny_wav(4096)), ("drum-hitclap4.wav", tiny_wav(8192))];
         let first = dawsu_test_support::Scratch::new("pair-clap-render");
         let (_, staged) = pair_export(&first, &inputs, &claps, &[]);
-        let earlier = staged_names(&staged)[0].clone();
+        let previous = staged_names(&staged);
         let mut files = inputs.to_vec();
-        files.push((earlier.as_str(), staged[0].wav.clone()));
-        let previous = [earlier.clone()];
+        files.extend(previous.iter().zip(&staged).map(|(name, mix)| (name.as_str(), mix.wav.clone())));
 
         let reused = dawsu_test_support::Scratch::new("pair-clap-reuse");
         let (file, staged) = pair_export(&reused, &files, &claps, &previous);
         assert_eq!(file.hit_objects()[0].hit_sample().unwrap().index, 2, "the earlier clap is reused");
         assert!(staged[0].reuse);
 
-        files.push(("soft-hitnormal2.wav", tiny_wav(1024)));
+        files[inputs.len()].1 = tiny_wav(1024);
         let blocked = dawsu_test_support::Scratch::new("pair-clap-hitnormal");
         let (file, staged) = pair_export(&blocked, &files, &claps, &previous);
         assert_eq!(file.hit_objects()[0].hit_sample().unwrap().index, 5);
-        assert_eq!(staged_names(&staged).len(), 1);
+        assert_eq!(staged_names(&staged).len(), 2);
         assert!(!staged[0].reuse);
     }
 

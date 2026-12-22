@@ -280,7 +280,10 @@ mod tests {
         .unwrap();
         let listing: String = plan.mixes.iter().map(|mix| format!("{}={}\n", mix.path.file_name().unwrap().to_string_lossy(), mix.digest())).collect();
         let target = String::from_utf8(plan.files[0].file.to_bytes()).unwrap();
-        let digest = sha256_hex(format!("{listing}{target}").as_bytes());
+        // The second circle now has a blank. Keep the original golden for all five other files.
+        let blank = format!("normal-hitnormal6.wav={}\n", sha256_hex(&crate::STANDARD_SILENT_WAV));
+        assert!(listing.contains(&blank));
+        let digest = sha256_hex(format!("{}{target}", listing.replacen(&blank, "", 1)).as_bytes());
         eprintln!("{listing}{target}\n{digest}");
         // Changed 2026-12-11 only by padding the two-frame mixes to 25 ms (checked by turning the
         // padding off, which gives the earlier 564b0643… again); the .osu text is unchanged.

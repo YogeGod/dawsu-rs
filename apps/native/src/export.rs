@@ -78,7 +78,7 @@ impl Default for Choices {
             write_mode: ExportWriteMode::Direct,
             hitsound_only_dir: None,
             single_format: SingleSampleFormat::Source,
-            addition_only_normal: AdditionOnlyNormal::Difficulty,
+            addition_only_normal: AdditionOnlyNormal::Silent,
             tick_policy: TickPolicy::Ignore,
             allow_schema_growth: true,
             auto_cleanup_stale: true,
@@ -1237,17 +1237,7 @@ mod tests {
         let c = Choices::default();
         assert_eq!(
             (c.match_within, c.copy_volumes, c.later_wins, c.base, c.mix_format, c.write_mode, c.single_format, c.addition_only_normal, c.tick_policy),
-            (
-                5.0,
-                true,
-                false,
-                false,
-                MixFormat::Wav16,
-                ExportWriteMode::Direct,
-                SingleSampleFormat::Source,
-                AdditionOnlyNormal::Difficulty,
-                TickPolicy::Ignore
-            )
+            (5.0, true, false, false, MixFormat::Wav16, ExportWriteMode::Direct, SingleSampleFormat::Source, AdditionOnlyNormal::Silent, TickPolicy::Ignore)
         );
         assert!(c.allow_schema_growth && c.auto_cleanup_stale && !c.take_over_samples && c.apply_volume_envelope && !c.auto_fix_staged_mixes);
         let copy = copy_options(&Choices { match_within: 12.0, later_wins: true, copy_volumes: false, ..Choices::default() });

@@ -238,7 +238,7 @@ impl Default for CopyOptions {
             muted_sample_set: None,
             slider_end_mute: SliderEndMuteOptions::default(),
             fallback_sound: None,
-            addition_only_normal: AdditionOnlyNormal::Difficulty,
+            addition_only_normal: AdditionOnlyNormal::Silent,
             silent_normal_index: None,
             keep_volumes: Vec::new(),
         }
@@ -431,7 +431,7 @@ fn hitnormal(set: SampleSet, index: u32) -> SampleIdentity {
 
 /// Applies `AdditionOnlyNormal` when a matched moment carries only additions (whistle/finish/clap)
 /// and no hitnormal or custom sample file.
-fn apply_addition_only_normal(lanes: &mut Vec<SampleIdentity>, target_set: SampleSet, policy: AdditionOnlyNormal, silent_index: Option<u32>) {
+fn apply_addition_only_normal(lanes: &mut Vec<SampleIdentity>, target_set: SampleSet, policy: AdditionOnlyNormal) {
     if policy == AdditionOnlyNormal::Difficulty || lanes.is_empty() {
         return;
     }
@@ -450,18 +450,11 @@ fn apply_addition_only_normal(lanes: &mut Vec<SampleIdentity>, target_set: Sampl
         Some(resolved_set) => {
             lanes.insert(0, hitnormal(resolved_set, add_index));
         }
-        None => {
-            if let Some(silent_idx) = silent_index {
-                for lane in lanes.iter_mut() {
-                    if let SampleIdentity::Standard { index, .. } = lane
-                        && index.get() == 0
-                    {
-                        *index = CustomIndex::new(silent_idx);
-                    }
-                }
-                lanes.insert(0, hitnormal(SampleSet::Normal, silent_idx));
-            }
+        // Custom additions are resolved during staging, with the whole mapset available.
+        None if lanes.iter().all(|l| matches!(l,SampleIdentity::Standard{index,..} if index.get()==0)) => {
+            lanes.insert(0, hitnormal(target_set, 0));
         }
+        None => {}
     }
 }
 
@@ -599,7 +592,7 @@ fn plan_target(
                 }
                 let volume = if options.copy_volumes && !preserve_volume { layers.first().map_or(m.volume(), |(_, volume)| *volume) } else { m.volume() };
                 let mut lanes_vec = lanes.into_iter().collect::<Vec<_>>();
-                apply_addition_only_normal(&mut lanes_vec, target_state.set, options.addition_only_normal, options.silent_normal_index);
+                apply_addition_only_normal(&mut lanes_vec, target_state.set, options.addition_only_normal);
                 (lanes_vec, volume)
             }
             Some(sources) => {
@@ -607,7 +600,7 @@ fn plan_target(
                 let own: Vec<SampleIdentity> = s.hits().cloned().collect();
                 let mut lanes = if options.copy_sample_sets { own } else { retarget(&own, target_state.set, target_state.index) };
                 let prev_len = lanes.len();
-                apply_addition_only_normal(&mut lanes, target_state.set, options.addition_only_normal, options.silent_normal_index);
+                apply_addition_only_normal(&mut lanes, target_state.set, options.addition_only_normal);
                 let inserted_normal = lanes.len() > prev_len;
                 let volume = if !options.copy_volumes || preserve_volume {
                     m.volume()

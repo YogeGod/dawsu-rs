@@ -206,22 +206,6 @@ pub(super) fn copy_after(
     let root = source.path.parent().ok_or("Missing mapset folder")?.canonicalize().map_err(|e| e.to_string())?;
     let mut copy_opts = options.clone();
     copy_opts.addition_only_normal = addition_only_normal;
-    let reserved_silent_index = if addition_only_normal == dawsu_hitsounding::index_packing::AdditionOnlyNormal::Silent {
-        let mut occupied = mixes::occupied_indexes(&root, &source.pending)?;
-        occupied.extend(already_staged.iter().filter_map(|m| m.index));
-        let mut candidate = copy_opts.start_index.max(2);
-        while candidate <= i32::MAX as u32 && occupied.contains(&candidate) {
-            candidate += 1;
-        }
-        if candidate <= i32::MAX as u32 {
-            copy_opts.silent_normal_index = Some(candidate);
-            Some(candidate)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
     let mut seen = HashSet::new();
     let mut paths = Vec::new();
     let mut files = Vec::new();
@@ -254,19 +238,11 @@ pub(super) fn copy_after(
                 .is_ok_and(|clip| clip.samples.iter().all(|sample| sample.abs() < 1.0e-4))
         })
     };
-    let mut copy_folder_files = source.folder_files.clone();
-    if let Some(silent_idx) = reserved_silent_index {
-        let silent_name = format!("normal-hitnormal{silent_idx}.wav");
-        if !copy_folder_files.iter().any(|n| n.eq_ignore_ascii_case(&silent_name)) {
-            copy_folder_files.push(silent_name);
-            copy_folder_files.sort();
-        }
-    }
     let outcomes = match dawsu_hitsounding::copy::copy_hitsounds_with_silence(
         &source.hits,
         &source.file,
         &files,
-        &copy_folder_files,
+        &source.folder_files,
         &copy_opts,
         &mut is_silent,
         cancel,
@@ -325,7 +301,7 @@ pub(super) fn copy_after(
                         auto_fix_staged_mixes,
                         single_format,
                         plan.export_index_schema.as_ref().unwrap_or(&source.export_index_schema),
-                        reserved_silent_index,
+                        addition_only_normal == crate::AdditionOnlyNormal::Silent,
                         cancel,
                     )
                 } else {
@@ -408,28 +384,6 @@ pub(super) fn copy_after(
     }
     if let Some(refused) = refused {
         return Err(refused);
-    }
-    if let Some(silent_idx) = reserved_silent_index {
-        let used = plan.files.iter().any(|planned| {
-            planned.file.hit_objects().iter().any(|obj| {
-                obj.hit_sample().is_some_and(|hs| hs.index as u32 == silent_idx)
-                    || matches!(
-                        obj.kind(),
-                        dawsu_osu_format::ObjectKind::Slider(slider)
-                            if slider.edge_sets.as_ref().is_some_and(|edges| {
-                                edges.iter().flatten().any(|edge| edge.index as u32 == silent_idx)
-                            })
-                    )
-            }) || planned.file.timing_points().iter().any(|tp| tp.sample_index().is_some_and(|i| i as u32 == silent_idx))
-        });
-        if used {
-            plan.mixes.push(mixes::StagedMix::indexed_bytes(
-                &root,
-                &format!("normal-hitnormal{silent_idx}.wav"),
-                silent_idx,
-                dawsu_hitsounding::index_packing::STANDARD_SILENT_WAV.to_vec(),
-            ));
-        }
     }
     plan.add_pending(source)?;
     plan.check_staged_mixes();

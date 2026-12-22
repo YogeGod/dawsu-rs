@@ -1,0 +1,110 @@
+//! Choose the implicit hitnormal without changing any other difficulty's playback.
+use super::{Assets, StagedMix, has_contents, name_is_reserved};
+use crate::STANDARD_SILENT_WAV;
+use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
+use dawsu_hitsounding::{Hitsounds, LaneSource, rules};
+use std::collections::BTreeSet;
+
+#[derive(Default)]
+pub(super) struct Blanks {
+    reserved: BTreeSet<String>,
+    pending: BTreeSet<String>,
+    existing: BTreeSet<String>,
+}
+
+impl Blanks {
+    pub(super) fn read(assets: &Assets, target: &Hitsounds, staged: &[StagedMix]) -> Result<Self, String> {
+        let mut reserved = reserved_names(assets.root, assets.folder_files)?;
+        // Include unsaved edits already compiled on this pass.
+        for lane in target.moments().iter().flat_map(|m| m.hits()) {
+            if let SampleIdentity::Standard { set, sound: Sound::Hit(Hitsound::Normal), index } = lane
+                && let Some(name) = rules::sample_file_name(*set, Sound::Hit(Hitsound::Normal), *index)
+            {
+                reserved.insert(name);
+            }
+        }
+        let mut pending = assets.pending.taken_names();
+        pending.extend(staged.iter().filter(|m| m.wav != STANDARD_SILENT_WAV).filter_map(|m| m.path.file_name()?.to_str().map(str::to_ascii_lowercase)));
+        let existing = assets.folder_files.iter().map(|name| name.to_ascii_lowercase()).collect();
+        Ok(Self { reserved, pending, existing })
+    }
+
+    pub(super) fn choose<'s>(
+        &self,
+        assets: &Assets,
+        staged: impl Iterator<Item = &'s StagedMix> + Clone,
+        index: u32,
+        object: SampleSet,
+    ) -> Option<(SampleSet, String)> {
+        let mut free = None;
+        for set in [object, SampleSet::Soft, SampleSet::Normal, SampleSet::Drum] {
+            let name = rules::sample_file_name(set, Sound::Hit(Hitsound::Normal), CustomIndex::new(index))?;
+            let stem = name.strip_suffix(".wav")?;
+            if self.pending.contains(stem) || name_is_reserved(&name, &self.pending) || self.existing.contains(stem) {
+                continue;
+            }
+            if let Some(m) = staged.clone().find(|m| m.path.file_stem().is_some_and(|s| s.to_str().is_some_and(|s| s.eq_ignore_ascii_case(stem)))) {
+                if m.wav == STANDARD_SILENT_WAV {
+                    return Some((set, name));
+                }
+                continue;
+            }
+            if self.existing.contains(&name) {
+                let actual = assets.folder_files.iter().find(|n| n.eq_ignore_ascii_case(&name))?;
+                if has_contents(assets.root, actual, &STANDARD_SILENT_WAV) {
+                    return Some((set, actual.clone()));
+                }
+            } else if free.is_none()
+                && !self.reserved.contains("*")
+                && !self.reserved.contains(stem)
+                && !name_is_reserved(&name, &self.reserved)
+                && !name_is_reserved(&name, &self.existing)
+                && rules::standard_plays_skin(&assets.folder_index, set, Hitsound::Normal, index as i32)
+            {
+                free = Some((set, name));
+            }
+        }
+        free
+    }
+}
+
+pub(super) fn custom(assets: &Assets, lane: &SampleIdentity) -> bool {
+    matches!(lane, SampleIdentity::Standard {index,..} if index.get()>0)
+        && matches!(assets.source.lane(lane).map(|l|&l.source),Some(LaneSource::File(name)) if rules::read_sample_file_name(name).as_ref()==Some(lane))
+}
+
+fn reserved_names(root: &std::path::Path, listing: &[String]) -> Result<BTreeSet<String>, String> {
+    let files = crate::layers::read_beatmap_files(root, listing)?;
+    let (_, mut reserved) = crate::layers::reservations_in(files.iter().map(|(name, read)| (name.as_str(), read)))?;
+    for (name, read) in files {
+        if !name.to_ascii_lowercase().ends_with(".osu") {
+            continue;
+        }
+        if !matches!(read.file.general("Mode").as_deref(), None | Some("0" | "2")) {
+            // A ruleset we cannot resolve cannot safely acquire a new file.
+            reserved.insert("*".into());
+            continue;
+        }
+        reserved.extend(rules::skin_fallback_names(&read.file, listing));
+    }
+    Ok(reserved)
+}
+
+/// Recheck at publish, including difficulties added or changed since preview.
+pub(super) fn check_shared(root: &std::path::Path, mixes: &[&StagedMix]) -> Result<(), String> {
+    let listing = dawsu_osu_format::list_folder(root).map_err(|e| e.to_string())?;
+    let mut reserved = reserved_names(root, &listing)?;
+    reserved.extend(listing.iter().map(|n| n.to_ascii_lowercase()));
+    for mix in mixes {
+        let name = mix.path.file_name().and_then(|n| n.to_str()).ok_or("Missing sample name")?;
+        if mix.wav != STANDARD_SILENT_WAV
+            || !matches!(rules::read_sample_file_name(name), Some(SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. }))
+            || reserved.contains("*")
+            || reserved.contains(name.trim_end_matches(".wav"))
+            || name_is_reserved(name, &reserved)
+        {
+            return Err(format!("Sample index {} is now used in this mapset. Review again before applying.", mix.index.unwrap_or_default()));
+        }
+    }
+    Ok(())
+}

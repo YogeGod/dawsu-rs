@@ -538,6 +538,16 @@ pub fn object_samples(file: &OsuFile, folder: &[String]) -> Vec<Sample> {
     out
 }
 
+/// Lookup names where adding a mapset file could silence another object's skin fallback.
+pub fn skin_fallback_names(file: &OsuFile, folder: &[String]) -> BTreeSet<String> {
+    object_samples(file, folder)
+        .into_iter()
+        .filter(|s| s.lazer.use_beatmap_samples && matches!(s.plays, Plays::Skin { .. }))
+        .flat_map(|s| s.lazer.legacy_lookup_names(true))
+        .map(|name| name.to_ascii_lowercase())
+        .collect()
+}
+
 /// The beatmap folder files played by the hit objects of `file`.
 pub fn played_beatmap_files(file: &OsuFile, folder: &[String]) -> BTreeSet<String> {
     object_samples(file, folder)

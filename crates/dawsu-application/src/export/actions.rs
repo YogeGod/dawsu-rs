@@ -438,7 +438,7 @@ impl Application {
                         );
                     }
                     let pre_envelope_errors = volume_curves::apply(&mut plan, &envelopes, &thread_options, &|| cancel.load(Ordering::Relaxed))?;
-                    if thread_options.addition_only_normal != AdditionOnlyNormal::Difficulty {
+                    if thread_options.addition_only_normal != AdditionOnlyNormal::Silent {
                         plan.details.push(format!("Addition-only hitnormal policy: {:?}.", thread_options.addition_only_normal));
                     }
                     if thread_options.tick_policy == TickPolicy::Render

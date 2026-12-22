@@ -62,7 +62,7 @@ fn cues(app: &Application) -> Vec<(i64, u32, u32)> {
 }
 
 #[test]
-fn solo_drum_additions_reuse_their_files_unless_the_normal_would_change() {
+fn solo_drum_additions_reuse_their_files_and_avoid_real_normals() {
     for shadow in [false, true] {
         let scratch = Scratch::new("hs-kit-compact");
         let (mut app, path) = fixture(&scratch, "1000,Snare,67\n1500,Ride Bow,81", false);
@@ -74,12 +74,14 @@ fn solo_drum_additions_reuse_their_files_unless_the_normal_would_change() {
         let waves = || std::fs::read_dir(scratch.path("map")).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "wav")).count();
         let initial = waves();
         save_through_summary(&mut app, scratch.path("backups"));
-        assert_eq!(waves(), initial + usize::from(shadow));
+        assert_eq!(waves(), initial + 2);
         let out = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(out.contains(":20:67:"), !shadow, "{out}");
+        assert!(out.contains(":20:67:"), "{out}");
+        let blank = if shadow { "map/normal-hitnormal20.wav" } else { "map/soft-hitnormal20.wav" };
+        assert_eq!(std::fs::read(scratch.path(blank)).unwrap(), crate::STANDARD_SILENT_WAV);
         assert!(out.contains(":8:81:"), "{out}");
         save_through_summary(&mut app, scratch.path("backups"));
-        assert_eq!(waves(), initial + usize::from(shadow));
+        assert_eq!(waves(), initial + 2);
         drop(app);
         let mut reopened = Application::headless_with_projects(scratch.path("data"));
         open(&mut reopened, path);

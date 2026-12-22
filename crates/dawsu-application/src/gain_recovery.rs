@@ -107,7 +107,7 @@ impl Recovery {
             .iter()
             .filter_map(|m| {
                 let line = objects.get(m.object)?.line();
-                (m.sources.len() > 1 && m.sources != m.output).then_some((line, m.node))
+                (!m.sources.is_empty() && m.sources != m.output).then_some((line, m.node))
             })
             .collect();
         for moment in hits.moments().iter().filter(|m| m.is_changed()) {
@@ -315,13 +315,13 @@ impl Captured {
         let mut assets = Assets::new(root, pending, defaults, &[]);
         let mut voices = BTreeMap::new();
         let mut no_object_groups: BTreeMap<(LineId, Option<usize>), Vec<usize>> = BTreeMap::new();
-        let placed: std::collections::BTreeSet<_> = hits.placements().iter().map(|p| p.moment.0).collect();
+        // A single authored addition can also have two outputs, including its silent hitnormal.
         for (i, moment) in hits.moments().iter().enumerate() {
             if let Some(location) = location(moment.place()) {
                 if moment.has_strikes()
                     || remapped.contains_key(&location)
                     || Self::has_differing_hit_volumes(moment)
-                    || mixed.contains(&location) && (placed.contains(&i) || moment.hits().nth(1).is_some())
+                    || mixed.contains(&location) && moment.hits().next().is_some()
                 {
                     voices.insert(location, (moment.volume(), assets.voices(hits, moment)?));
                 }
@@ -356,7 +356,7 @@ impl Captured {
                 continue;
             };
             let has_differing = Self::hs_group_has_differing(hits, &group_indices);
-            let mixed_sources = mixed.contains(&location) && (grouped.len() > 1 || group_indices.iter().any(|idx| placed.contains(idx)));
+            let mixed_sources = mixed.contains(&location) && !grouped.is_empty();
             if remapped.contains_key(&location) || has_differing || mixed_sources || group_indices.iter().any(|&i| hits.moment(MomentId(i)).has_strikes()) {
                 let default_volume =
                     if group_indices.len() == 1 { hits.moment(MomentId(group_indices[0])).volume() } else { grouped.values().copied().max().unwrap_or(100) };
