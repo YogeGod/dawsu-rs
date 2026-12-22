@@ -68,6 +68,8 @@ mod tests {
     }
 
     #[cfg(test)]
+    mod slider_start_tests;
+    #[cfg(test)]
     mod transaction_tests;
 
     fn wait_main(app: &mut Application) {

@@ -1,5 +1,6 @@
 //! Staging one-shot mixes for Save, Generate, and Copy difficulties.
 
+use super::silent::{Blanks, custom};
 use super::{
     Assets, MixFiles, MixFormat, PREFIX, RoleMerges, StagedMix, circle_indexes, keep, mix_place, passthrough_single_layer, read_indexed_mixes, replace_moment,
     replace_moment_with_volume, reserved_mix_names,
@@ -8,14 +9,14 @@ use crate::pending::{Pending, listing};
 use crate::{ExportSettings, export_settings, lane_name, sample_path};
 use dawsu_audio::{AudioClip, ScheduledSound};
 use dawsu_export::mix_index::{IndexedMixes, timing_set as resolve_timing_set};
-use dawsu_export::mixdown::{RenderedMix, RenderedRoleWaves, is_synthetic_silent_normal};
+use dawsu_export::mixdown::{RenderedMix, RenderedRoleWaves};
 use dawsu_export::rc_master::MixNotes;
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound, digest::sha256_hex};
 use dawsu_hitsounding::{
     Compiled, Decompiled, Hitsounds, Lane, LaneSource, MomentId, Place, Placement, ProblemKind, SaveProblem, compile, compile::merge_roles, decompile,
 };
 use dawsu_osu_format::{FolderIndex, OsuFile};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -40,6 +41,7 @@ pub(crate) fn stage_in_file(
 ) -> Result<(OsuFile, MixFiles), String> {
     stage_in_file_with_options(
         source,
+        None,
         file,
         problems,
         root,
@@ -55,14 +57,18 @@ pub(crate) fn stage_in_file(
         false,
         crate::export_manifest::SingleSampleFormat::MatchMixFormat,
         &BTreeMap::new(),
-        None,
+        Some(&[]),
         cancel,
     )
 }
 
+/// `drawn` is what the difficulty must play, for the slider bodies whose start gets a mix.
+/// `silent` is `None` when hits without a hitnormal get no blank one. Otherwise it has the
+/// hitnormals that the other difficulties of the same write will play: no blank may replace one.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn stage_in_file_with_options(
     source: &Hitsounds,
+    drawn: Option<&Hitsounds>,
     file: OsuFile,
     problems: &[SaveProblem],
     root: &Path,
@@ -78,17 +84,11 @@ pub(crate) fn stage_in_file_with_options(
     auto_fix: bool,
     single_format: crate::export_manifest::SingleSampleFormat,
     index_schema: &BTreeMap<String, u32>,
-    silent_normal_index: Option<u32>,
+    silent: Option<&[SampleIdentity]>,
     cancel: &dyn Fn() -> bool,
 ) -> Result<(OsuFile, MixFiles), String> {
     let mut listing = listing(root, pending)?;
-    if let Some(silent_idx) = silent_normal_index {
-        let silent_name = format!("normal-hitnormal{silent_idx}.wav");
-        if !listing.iter().any(|n| n.eq_ignore_ascii_case(&silent_name)) {
-            listing.push(silent_name);
-            listing.sort();
-        }
-    }
+    listing.extend(already_staged.iter().filter_map(|m| m.path.file_name()?.to_str().map(str::to_owned)));
     let mut hits = match decompile(&file, &listing, cancel, &mut |_, _| {}) {
         Decompiled::Done(hits) => hits,
         Decompiled::Cancelled => return Err("Sample mix preparation cancelled".into()),
@@ -111,6 +111,7 @@ pub(crate) fn stage_in_file_with_options(
             previous_mixes,
             pending,
             index_schema,
+            silent,
             auto_fix,
             cancel,
         )?;
@@ -129,9 +130,16 @@ pub(crate) fn stage_in_file_with_options(
             auto_fix,
             single_format,
             index_schema,
-            silent_normal_index,
+            silent,
             cancel,
         )?;
+    }
+    if let Some(drawn) = drawn {
+        // A start that has its mix already stays as it is, and its slider too: the mapper may have
+        // given the slider a volume of its own since, as beside any other hit that is there already.
+        let changed: HashSet<_> = hits.moments().iter().filter(|m| m.is_changed()).map(|m| m.place()).collect();
+        let changed: Vec<_> = problems.iter().filter(|problem| changed.contains(&problem.place)).cloned().collect();
+        hits.set_body_volumes_beside_mixes(drawn, &changed);
     }
     match compile(&file, &hits, placement, cancel, &mut |_, _| {}) {
         Compiled::Done { file, problems } if problems.is_empty() => {
@@ -169,6 +177,7 @@ impl MixFiles {
         previous_mixes: &[String],
         pending: &Pending,
         index_schema: &BTreeMap<String, u32>,
+        silent: Option<&[SampleIdentity]>,
         auto_fix: bool,
         cancel: &dyn Fn() -> bool,
     ) -> Result<(), String> {
@@ -179,6 +188,17 @@ impl MixFiles {
             target.moments().iter().enumerate().filter_map(|(index, moment)| Some((mix_place(moment.place())?, MomentId(index)))).collect();
         let mut indexes = read_indexed_mixes(root, &OsuFile::read(Vec::new()).file, already_staged, start_index, pending, index_schema.clone())?;
         let folder_files = listing(root, pending)?;
+        let assets = Assets {
+            source,
+            root,
+            pending,
+            defaults,
+            defaults_list: defaults_list.clone(),
+            folder_files: &folder_files,
+            folder_index: FolderIndex::new(&folder_files),
+        };
+        let mut direct = RoleMerges { silent: silent.is_some(), others: silent.unwrap_or_default(), already_staged, ..Default::default() };
+        let expected = OsuFile::read(Vec::new()).file;
         let previous_mixes = previous_mixes.iter().map(String::as_str).collect::<BTreeSet<_>>();
         let mut inputs = HashMap::<SampleIdentity, (String, Arc<AudioClip>)>::new();
         let mut rendered = HashMap::new();
@@ -191,6 +211,9 @@ impl MixFiles {
                 return Err("Expected a Generate sample mix plan.".into());
             };
             let moment = mix_place(problem.place).and_then(|place| moments.get(&place)).copied().ok_or("Sample mix has no matching Generate circle.")?;
+            if self.silence_with_blank(&mut direct, &assets, &mut indexes, target, moment, problem.place, layers, &expected)? {
+                continue;
+            }
             let highest = layers.iter().map(|(_, volume)| (*volume).max(8)).max().unwrap_or(100);
             let mut labels = Vec::with_capacity(layers.len());
             let mut identities = Vec::with_capacity(layers.len());
@@ -287,9 +310,8 @@ impl MixFiles {
                     })
                     .collect();
                 let slots: Vec<_> = roles.iter().map(|(bank, role, _, _)| (*bank, *role)).collect();
-                // Paired samples write no hitnormal file for a moment without one: the object keeps
-                // its normal set and the player's skin plays it, as Save does (Yoge 2026-11-20).
-                let roles = roles.into_iter().filter(|(_, _, cues, _)| !(settings.pair_samples && cues.is_empty())).collect();
+                let blank = silent.is_some() && layers.iter().any(|(lane, _)| custom(&assets, lane));
+                let roles = roles.into_iter().filter(|(_, _, cues, _)| blank || !settings.pair_samples || !cues.is_empty()).collect();
                 let bytes_of = |waves: &RenderedRoleWaves| -> Vec<(SampleSet, Hitsound, Vec<u8>)> {
                     waves.iter().map(|(bank, role, rendered)| (*bank, *role, rendered.bytes.clone())).collect()
                 };
@@ -370,7 +392,7 @@ impl MixFiles {
         let mut indexes = read_indexed_mixes(root, &expected, &[], 2, pending, BTreeMap::new())?;
         // A circle holds its index on its own line, so an earlier Save's files are found there too.
         indexes.extend_reuse(circle_indexes(&expected));
-        let mut roles = RoleMerges::default();
+        let mut roles = RoleMerges { silent: true, ..Default::default() };
         for problem in problems {
             let moment = *mix_place(problem.place).and_then(|id| moments.get(&id)).ok_or("Sample mix has no matching hit")?;
             if cancel() {
@@ -382,6 +404,46 @@ impl MixFiles {
             self.merge_moment(&mut roles, &assets, &mut indexes, target, moment, problem.place, layers, &expected, true, cancel)?;
         }
         Ok(())
+    }
+
+    /// Lets a moment with only the mapper's own additions of one set and index keep their files,
+    /// beside a blank hitnormal at that index. False when no set there is free for a blank.
+    #[allow(clippy::too_many_arguments)]
+    fn silence_with_blank(
+        &mut self,
+        roles: &mut RoleMerges<'_>,
+        assets: &Assets,
+        indexes: &mut IndexedMixes,
+        target: &mut Hitsounds,
+        moment: MomentId,
+        place: Place,
+        layers: &[(SampleIdentity, i32)],
+        expected: &OsuFile,
+    ) -> Result<bool, String> {
+        let merge = merge_roles(layers);
+        if !roles.silent
+            || merge.files.len() != layers.len()
+            || !matches!(dawsu_hitsounding::compile::mix_reason(layers), Some(dawsu_hitsounding::compile::MixReason::NoHitnormal))
+            || !layers.iter().all(|(lane, _)| custom(assets, lane))
+        {
+            return Ok(false);
+        }
+        let SampleIdentity::Standard { index, .. } = &layers[0].0 else { return Ok(false) };
+        let object_normal = object_normal(roles, assets, target, moment, place, expected);
+        if roles.blanks.is_none() {
+            roles.blanks = Some(Blanks::read(assets, target, roles.others, roles.already_staged)?);
+        }
+        let Some((set, name, bytes)) =
+            roles.blanks.as_ref().and_then(|b| b.choose(assets, self.staged.iter().chain(roles.already_staged), index.get(), object_normal))
+        else {
+            return Ok(false);
+        };
+        indexes.reserve_index(index.get());
+        if !self.staged.iter().chain(roles.already_staged).any(|m| m.path == assets.root.join(&name)) {
+            self.staged.push(StagedMix::indexed_bytes(assets.root, &name, index.get(), bytes));
+        }
+        replace_moment_with_volume(target, moment, merge.hits(index.get(), set), layers[0].1);
+        Ok(true)
     }
 
     /// Merges one moment per role at one shared index and points the moment at those files.
@@ -399,41 +461,30 @@ impl MixFiles {
         skip_same_slot_skin: bool,
         cancel: &dyn Fn() -> bool,
     ) -> Result<(), String> {
-        let merge = merge_roles(layers);
-        // The problem moment kept its old line, so its hitnormal shows the object's normal set.
-        // A sample file has no set: its object's hitnormal then comes from the timing line.
-        let object_normal = target
-            .moment(moment)
-            .hits()
-            .find_map(|lane| match lane {
-                SampleIdentity::Standard { set, sound: Sound::Hit(Hitsound::Normal), .. } => Some(*set),
-                _ => None,
-            })
-            .unwrap_or_else(|| resolve_timing_set(expected, assets.folder_files, &mut roles.sections, place));
-        // Save can encode a solo addition at its own index. Only reuse the
-        // existing file if the object's implicit normal still resolves to skin.
-        if skip_same_slot_skin
-            && matches!(place, Place::Circle(_))
-            && let [(lane @ SampleIdentity::Standard { sound: Sound::Hit(role), index, .. }, volume)] = layers
-            && *role != Hitsound::Normal
-            && let Ok(n @ 2..) = i32::try_from(index.get())
-            && let Some(LaneSource::File(name)) = assets.source.lane(lane).map(|l| &l.source)
-            && dawsu_hitsounding::rules::read_sample_file_name(name).as_ref() == Some(lane)
-            && dawsu_hitsounding::rules::standard_plays_skin(&assets.folder_index, object_normal, Hitsound::Normal, n)
-            && target.lane(lane).is_some_and(|l| matches!(&l.source, LaneSource::File(actual) if actual == name))
-        {
-            indexes.reserve_index(index.get());
-            replace_moment(target, moment, merge.hits(index.get(), object_normal));
-            target.set_volume(moment, *volume);
+        if self.silence_with_blank(roles, assets, indexes, target, moment, place, layers, expected)? {
             return Ok(());
         }
+        let merge = merge_roles(layers);
+        let object_normal = object_normal(roles, assets, target, moment, place, expected);
+        let silence = roles.silent && !merge.has_hitnormal() && layers.iter().any(|(lane, _)| custom(assets, lane));
         let cache_key = (layers, (!merge.has_hitnormal()).then_some(object_normal));
         let (index, volume) = match roles.by_layers.get(&cache_key) {
             Some(found) => *found,
             None => {
                 let resolve = |lane: &Lane| sample_path(lane, assets.root, assets.pending, assets.defaults, &assets.defaults_list);
-                let mut merged =
-                    keep::merge(assets, indexes, &roles.earlier_at, target, &merge, object_normal, &resolve, &mut roles.clips, skip_same_slot_skin, cancel)?;
+                let mut merged = keep::merge(
+                    assets,
+                    indexes,
+                    &roles.earlier_at,
+                    target,
+                    &merge,
+                    object_normal,
+                    &resolve,
+                    &mut roles.clips,
+                    skip_same_slot_skin,
+                    silence,
+                    cancel,
+                )?;
                 let find = |merged: &keep::Merged| keep::found_with_left_out_copies(assets, indexes, &roles.earlier_at, target, &merge, merged, layers);
                 let mut earlier = if skip_same_slot_skin { None } else { find(&merged) };
                 if !skip_same_slot_skin && earlier.is_none() {
@@ -468,7 +519,7 @@ impl MixFiles {
                 let mut staged_layers = Vec::with_capacity(to_stage.len());
                 let staged_iter = to_stage.into_iter().filter_map(|i| {
                     let ((set, role, ext, bytes), notes) = slots[i].take()?;
-                    staged_layers.push(merge.files[orig_indices[i]].layers.as_slice());
+                    staged_layers.push(merge.files.get(orig_indices[i]).map_or(&[][..], |f| f.layers.as_slice()));
                     Some((set, role, ext, bytes, notes))
                 });
                 let kept = self.stage_roles(assets.root, staged_iter, index, reuse);
@@ -503,7 +554,7 @@ impl MixFiles {
         auto_fix: bool,
         single_format: crate::export_manifest::SingleSampleFormat,
         index_schema: &BTreeMap<String, u32>,
-        silent_normal_index: Option<u32>,
+        silent: Option<&[SampleIdentity]>,
         cancel: &dyn Fn() -> bool,
     ) -> Result<(), String> {
         let defaults_list = crate::pending::sample_folder(defaults);
@@ -514,18 +565,13 @@ impl MixFiles {
             target.moments().iter().enumerate().filter_map(|(index, moment)| Some((mix_place(moment.place())?, MomentId(index)))).collect();
         // A moment with an addition is merged per role, as Save does (Yoge 2026-11-20), so osu!'s
         // editor still shows its whistle, finish and clap; other moments are mixed into one file.
-        // The "addition-only normal: silent" option's synthetic silent hitnormal keeps its own mixing.
         let has_addition = |layers: &[(SampleIdentity, i32)]| {
             layers.iter().any(|(lane, _)| matches!(lane, SampleIdentity::Standard { sound: Sound::Hit(role), .. } if *role != Hitsound::Normal))
-                && !layers.iter().any(|(lane, _)| is_synthetic_silent_normal(lane, silent_normal_index))
         };
         let per_role = |problem: &SaveProblem| matches!(&problem.kind, ProblemKind::NeedsSampleMix(layers) if has_addition(layers));
         let mut indexes = if problems.iter().any(|problem| matches!(problem.place, Place::SliderNode { .. }) || per_role(problem)) {
             let mut idx = read_indexed_mixes(root, &expected, already_staged, start_index, pending, index_schema.clone())?;
             keep::seed_staged_roles(&mut idx, already_staged);
-            if let Some(silent_idx) = silent_normal_index {
-                idx.reserve_index(silent_idx);
-            }
             Some(idx)
         } else {
             None
@@ -547,7 +593,8 @@ impl MixFiles {
             folder_files: &folder_files,
             folder_index: FolderIndex::new(&folder_files),
         };
-        let mut roles = RoleMerges { earlier_at: circle_indexes(&expected), already_staged, ..RoleMerges::default() };
+        let (silent, others) = (silent.is_some(), silent.unwrap_or_default());
+        let mut roles = RoleMerges { silent, others, earlier_at: circle_indexes(&expected), already_staged, ..RoleMerges::default() };
 
         for problem in problems {
             let moment = *mix_place(problem.place).and_then(|id| moments.get(&id)).ok_or("Sample mix has no matching hit")?;
@@ -580,7 +627,7 @@ impl MixFiles {
                         Some(indexes) => indexes.reusable(root, &mixed.bytes, format).is_some(),
                         None => StagedMix::on_disk(root, &mixed.bytes, mixed.extension, existing.iter()).is_some(),
                     };
-                    let mixed = keep::layers(source, Some(target), layers, &resolve, &mut clips, format, silent_normal_index, auto_fix, cancel, on_disk)?;
+                    let mixed = keep::layers(source, Some(target), layers, &resolve, &mut clips, format, None, auto_fix, cancel, on_disk)?;
                     if let Some(indexes) = indexes.as_mut().filter(|_| slider) {
                         let (index, reuse) = indexes.allocate(root, &mixed.bytes, format)?;
                         let identity = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(index) };
@@ -594,7 +641,7 @@ impl MixFiles {
                         (SampleIdentity::File(name), staged)
                     }
                 };
-                self.staged.push(if auto_fix || layers.iter().any(|(lane, _)| is_synthetic_silent_normal(lane, silent_normal_index)) {
+                self.staged.push(if auto_fix {
                     staged
                 } else {
                     crate::default_copies::marked(staged, layers, [source, &*target], crate::default_copies::Kind::Hit)
@@ -609,4 +656,14 @@ impl MixFiles {
         }
         Ok(())
     }
+}
+
+/// The hitnormal set of the moment's object. The problem moment kept its old line, so its hitnormal
+/// shows it. A sample file has no set: its object's hitnormal then comes from the timing line.
+fn object_normal(roles: &mut RoleMerges<'_>, assets: &Assets, target: &Hitsounds, moment: MomentId, place: Place, expected: &OsuFile) -> SampleSet {
+    let own = target.moment(moment).hits().find_map(|lane| match lane {
+        SampleIdentity::Standard { set, sound: Sound::Hit(Hitsound::Normal), .. } => Some(*set),
+        _ => None,
+    });
+    own.unwrap_or_else(|| resolve_timing_set(expected, assets.folder_files, &mut roles.sections, place))
 }

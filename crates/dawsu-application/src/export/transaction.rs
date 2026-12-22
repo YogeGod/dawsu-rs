@@ -113,7 +113,10 @@ pub(crate) fn write(
         for mix in &plan.mixes {
             let name = mix.path.file_name().and_then(|n| n.to_str()).ok_or("Invalid mix filename")?.to_ascii_lowercase();
             payload.active_sample_names.insert(name.clone());
-            payload.staged_manifest_entries.push((name, mix.digest()));
+            // Reuse keeps a file active but does not transfer ownership from the mapper.
+            if !mix.is_reused() {
+                payload.staged_manifest_entries.push((name, mix.digest()));
+            }
         }
         for pending in &plan.pending {
             let name = pending.path.file_name().and_then(|n| n.to_str()).ok_or("Invalid sample filename")?;

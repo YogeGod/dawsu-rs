@@ -38,6 +38,18 @@ struct AuthoredMoment {
     source_moments: Vec<SourceMoment>,
 }
 
+impl AuthoredMoment {
+    /// Whether the hit plays the `recorded` sounds `now`. One it plays from its own file, not
+    /// through a mix, may have new audio under the same name: it is still the hit the mapper drew.
+    /// `files` are the lanes whose sound may be new.
+    fn same_sounds(&self, now: &[Voice], recorded: &[Voice], files: &std::collections::BTreeSet<String>) -> bool {
+        let same = |a: &Voice, b: &Voice| (&a.lane, a.volume, &a.digest) == (&b.lane, b.volume, &b.digest);
+        let unmixed = |voice: &Voice| [&self.sources, &self.output].iter().all(|voices| voices.iter().any(|v| same(v, voice)));
+        let replaced = |now: &Voice, then: &Voice| files.contains(&then.lane) && unmixed(then) && *now == Voice { digest: now.digest.clone(), ..then.clone() };
+        now.len() == recorded.len() && now.iter().zip(recorded).all(|(now, then)| now == then || replaced(now, then))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct SourceMoment {
     time_bits: u64,
@@ -107,7 +119,7 @@ impl Recovery {
             .iter()
             .filter_map(|m| {
                 let line = objects.get(m.object)?.line();
-                (m.sources.len() > 1 && m.sources != m.output).then_some((line, m.node))
+                (!m.sources.is_empty() && m.sources != m.output).then_some((line, m.node))
             })
             .collect();
         for moment in hits.moments().iter().filter(|m| m.is_changed()) {
@@ -315,13 +327,13 @@ impl Captured {
         let mut assets = Assets::new(root, pending, defaults, &[]);
         let mut voices = BTreeMap::new();
         let mut no_object_groups: BTreeMap<(LineId, Option<usize>), Vec<usize>> = BTreeMap::new();
-        let placed: std::collections::BTreeSet<_> = hits.placements().iter().map(|p| p.moment.0).collect();
+        // A single authored addition can also have two outputs, including its silent hitnormal.
         for (i, moment) in hits.moments().iter().enumerate() {
             if let Some(location) = location(moment.place()) {
                 if moment.has_strikes()
                     || remapped.contains_key(&location)
                     || Self::has_differing_hit_volumes(moment)
-                    || mixed.contains(&location) && (placed.contains(&i) || moment.hits().nth(1).is_some())
+                    || mixed.contains(&location) && moment.hits().next().is_some()
                 {
                     voices.insert(location, (moment.volume(), assets.voices(hits, moment)?));
                 }
@@ -356,7 +368,7 @@ impl Captured {
                 continue;
             };
             let has_differing = Self::hs_group_has_differing(hits, &group_indices);
-            let mixed_sources = mixed.contains(&location) && (grouped.len() > 1 || group_indices.iter().any(|idx| placed.contains(idx)));
+            let mixed_sources = mixed.contains(&location) && !grouped.is_empty();
             if remapped.contains_key(&location) || has_differing || mixed_sources || group_indices.iter().any(|&i| hits.moment(MomentId(i)).has_strikes()) {
                 let default_volume =
                     if group_indices.len() == 1 { hits.moment(MomentId(group_indices[0])).volume() } else { grouped.values().copied().max().unwrap_or(100) };
@@ -482,6 +494,14 @@ pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &P
     let objects = document.file.hit_objects();
     let root = document.path.parent().ok_or("Missing mapset folder")?;
     let original = document.composer.hitsounds();
+    // Only a file that is there can be a new version. After an interrupted save, which leaves a
+    // pending record, new audio can belong to hits this record does not have.
+    let files: std::collections::BTreeSet<_> = original
+        .lanes()
+        .iter()
+        .filter(|lane| recovery.pending.is_none() && matches!(lane.source, dawsu_hitsounding::LaneSource::File(_)))
+        .map(|lane| lane_key(&lane.identity))
+        .collect();
     let by_location: BTreeMap<_, _> =
         original.moments().iter().enumerate().filter_map(|(index, moment)| Some((location(moment.place())?, MomentId(index)))).collect();
     let mut restored = original.clone();
@@ -501,7 +521,7 @@ pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &P
         let id = *by_location.get(&(object.line(), saved.node)).ok_or("Saved hit point is missing")?;
         let moment = original.moment(id);
         let output = output_assets.voices(original, moment)?;
-        if moment.time().ms().to_bits() != saved.time_bits || output != saved.output {
+        if moment.time().ms().to_bits() != saved.time_bits || !saved.same_sounds(&output, &saved.output, &files) {
             if saved.sources.iter().any(|source| output.iter().any(|played| played.lane == source.lane && played.digest != source.digest)) {
                 return Err("An original sample changed".into());
             }
@@ -536,7 +556,9 @@ pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &P
                     return Err("Invalid source moment for this circle".into());
                 }
                 let loose = restored.add_moment(time, group.default_volume);
-                restore_voices(&mut restored, loose, group.default_volume, &group.voices, &mut source_assets)?;
+                if restore_voices(&mut restored, loose, group.default_volume, &group.voices, &mut source_assets)? != group.voices {
+                    return Err("An original sample changed".into());
+                }
             }
             continue;
         }
@@ -546,7 +568,10 @@ pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &P
                 return Err("Saved time does not match the HS circle".into());
             }
         }
-        restore_voices(&mut restored, id, saved.default_volume, &saved.sources, &mut source_assets)?;
+        let sources = restore_voices(&mut restored, id, saved.default_volume, &saved.sources, &mut source_assets)?;
+        if !saved.same_sounds(&sources, &saved.sources, &files) {
+            return Err("An original sample changed".into());
+        }
     }
     if revision.split() {
         document.owned_hs_circles.extend(split);
@@ -564,7 +589,8 @@ pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &P
     Ok(())
 }
 
-fn restore_voices(restored: &mut Hitsounds, id: MomentId, volume: i32, voices: &[Voice], assets: &mut Assets<'_>) -> Result<(), String> {
+/// Puts `voices` back on the moment and reads them as they play now.
+fn restore_voices(restored: &mut Hitsounds, id: MomentId, volume: i32, voices: &[Voice], assets: &mut Assets<'_>) -> Result<Vec<Voice>, String> {
     let sources = voices
         .iter()
         .map(|voice| {
@@ -580,8 +606,5 @@ fn restore_voices(restored: &mut Hitsounds, id: MomentId, volume: i32, voices: &
             return Err("Invalid recorded drum hit".into());
         }
     }
-    if assets.voices(restored, restored.moment(id))? != voices {
-        return Err("An original sample changed".into());
-    }
-    Ok(())
+    assets.voices(restored, restored.moment(id))
 }

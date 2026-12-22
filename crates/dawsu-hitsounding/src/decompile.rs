@@ -165,6 +165,7 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
                         start: SongTime::from_ms(o.start_time),
                         end: SongTime::from_ms(o.end_time.unwrap_or(o.start_time)),
                         volume,
+                        beside_mix: false,
                         slide: slide_id,
                         decompiled_whistle: (whistle_set, whistle_lane.clone()),
                         whistle_lane,

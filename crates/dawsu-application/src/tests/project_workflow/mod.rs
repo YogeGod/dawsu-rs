@@ -14,6 +14,7 @@ mod publish;
 mod satellites_clean;
 mod save_left_out;
 mod save_recovery;
+mod silent_normal;
 mod starter_and_gain_recovery;
 /// HS mode: the circle needs a sample mix of two files, which Save renders; the slider's tail
 /// asks for a soft and a drum clap, a mix whose index needs a green line that has no room there.

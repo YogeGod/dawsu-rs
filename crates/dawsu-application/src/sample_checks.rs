@@ -334,6 +334,12 @@ pub fn auto_fix_wav_bytes(wav: &[u8]) -> Result<Option<FixedWav>, String> {
     auto_fix_wav_pcm(&parsed.samples, parsed.sample_rate, parsed.channels).map(Some)
 }
 
+/// Whether `bytes` are a WAV without audio, as mappers use to silence a hitsound: the standard
+/// blank or, in ranked maps, one with another sample rate or two channels.
+pub fn is_blank_wav(bytes: &[u8]) -> bool {
+    bytes.len() == STANDARD_SILENT_WAV_BYTES && bytes.ends_with(b"data\0\0\0\0") && inspect_wav_bytes("blank.wav", bytes).is_some()
+}
+
 /// Builds a standard 44-byte silent 16-bit PCM WAV header (0 data bytes).
 pub fn silent_wav_44(sample_rate: u32, channels: usize) -> Vec<u8> {
     let channels_u16 = (channels.clamp(1, 2)) as u16;

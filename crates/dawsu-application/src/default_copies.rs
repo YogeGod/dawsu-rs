@@ -940,11 +940,11 @@ mod tests {
 
     #[test]
     fn a_mix_with_the_silent_hitnormal_is_written_without_asking() {
-        // "Addition-only normal: silent" puts a silent hitnormal at a free index under the
-        // source's addition-only hit, whose whistle and clap of two sets need one mix. The
-        // source's other hit takes Export's start index (100) with no file, so the silent index
-        // moves on; the mix with it must not count as a default copy.
-        let (scratch, mut app, target) = mapset_with("default-copy-silent", "256,192,500,1,0,1:0:100:100:\n256,192,1000,1,0,0:0:0:0:", &[], &[]);
+        // The whistle and the clap are the mapper's own files of two sets, so the hit needs files
+        // at a new index and a silent hitnormal beside them. The source's other hit takes Export's
+        // start index (100) with no file. None of it is a default copy.
+        let own = ["soft-hitwhistle.wav", "drum-hitclap.wav"];
+        let (scratch, mut app, target) = mapset_with("default-copy-silent", "256,192,500,1,0,1:0:100:100:\n256,192,1000,1,0,0:0:0:0:", &own, &[]);
         let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
         composer.add(1000.0, standard(SampleSet::Soft, Hitsound::Whistle, 1), 100, 1.0);
         composer.add(1000.0, standard(SampleSet::Drum, Hitsound::Clap, 1), 100, 1.0);
@@ -960,7 +960,10 @@ mod tests {
         let copies = app.export_status().preview.unwrap().default_copies.clone();
         assert!(copies.is_empty(), "{copies:?}");
         let written = export(&mut app, id, &scratch);
-        assert!(written.keys().any(|name| name.starts_with("dawsu-mix")), "the mix is written: {:?}", written.keys());
+        for role in ["-hitwhistle", "-hitclap"] {
+            assert!(written.keys().any(|name| name.contains(role) && !own.contains(&name.as_str())), "{role} is written: {:?}", written.keys());
+        }
+        assert!(written.iter().any(|(name, bytes)| name.contains("-hitnormal") && bytes.as_slice() == crate::STANDARD_SILENT_WAV), "{:?}", written.keys());
     }
 
     #[test]

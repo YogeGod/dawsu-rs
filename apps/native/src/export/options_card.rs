@@ -190,6 +190,26 @@ pub(super) fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, inputs: Opti
                     });
             }
 
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Hits without a hitnormal").small().color(p.secondary))
+                    .on_hover_text("Silent adds a blank hitnormal beside custom whistles, finishes and claps. Skin-only hits keep the difficulty’s sound.");
+                egui::ComboBox::from_id_salt("export-addition-only").width(164.0).selected_text(addition_only_label(c.addition_only_normal)).show_ui(
+                    ui,
+                    |ui| {
+                        for policy in [
+                            AdditionOnlyNormal::Silent,
+                            AdditionOnlyNormal::Difficulty,
+                            AdditionOnlyNormal::AdditionsSet,
+                            AdditionOnlyNormal::SkinNormal,
+                            AdditionOnlyNormal::SkinSoft,
+                            AdditionOnlyNormal::SkinDrum,
+                        ] {
+                            ui.selectable_value(&mut c.addition_only_normal, policy, addition_only_label(policy));
+                        }
+                    },
+                );
+            });
+
             egui::CollapsingHeader::new(RichText::new("Advanced output options").size(12.0).color(p.secondary)).id_salt("export-advanced-opts").show(
                 ui,
                 |ui| {
@@ -204,23 +224,6 @@ pub(super) fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, inputs: Opti
                                 single_format_label(SingleSampleFormat::MatchMixFormat),
                             );
                         });
-                        ui.end_row();
-                        ui.label(RichText::new("Addition-only normal").small().color(p.secondary));
-                        egui::ComboBox::from_id_salt("export-addition-only").width(164.0).selected_text(addition_only_label(c.addition_only_normal)).show_ui(
-                            ui,
-                            |ui| {
-                                for policy in [
-                                    AdditionOnlyNormal::Difficulty,
-                                    AdditionOnlyNormal::AdditionsSet,
-                                    AdditionOnlyNormal::SkinNormal,
-                                    AdditionOnlyNormal::SkinSoft,
-                                    AdditionOnlyNormal::SkinDrum,
-                                    AdditionOnlyNormal::Silent,
-                                ] {
-                                    ui.selectable_value(&mut c.addition_only_normal, policy, addition_only_label(policy));
-                                }
-                            },
-                        );
                         ui.end_row();
                         ui.label(RichText::new("Slider ticks").small().color(p.secondary));
                         egui::ComboBox::from_id_salt("export-tick-policy").width(164.0).selected_text(tick_policy_label(c.tick_policy)).show_ui(ui, |ui| {

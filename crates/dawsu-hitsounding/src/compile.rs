@@ -56,7 +56,8 @@ pub enum ProblemKind {
     LineRefused,
     /// A slider body's volume goes with its head's (one green line both read), and the head asks
     /// for another volume, or for an index the body's slide, ticks or whistle play other sounds
-    /// at, or cannot be saved itself.
+    /// at, or cannot be saved itself. A head that a sample mix can save is reported alone instead
+    /// ([`Hitsounds::set_body_volumes_beside_mixes`]).
     BodyVolumeNeedsHead,
     /// A slider sound (this lane) is drawn on a hit. osu! plays slider sounds only on a slider
     /// body, so Save leaves the moment out rather than merging it (Yoge 2026-11-20).
@@ -462,6 +463,15 @@ impl Context<'_> {
         }
     }
 
+    /// What a slider node asks for at its lookup. It cannot play a sample file without a mix.
+    fn node_native(&self, cp: &ControlPoints, lookup: f64, m: &Moment) -> Result<Native, ProblemKind> {
+        let index = Point(cp.sample_point_at(lookup)).index();
+        match crate::compile_skin::resolve_native(self.hitsounds, &self.folder, index, m, native(m)) {
+            Ok(Native { slot: Slot::File(_), .. }) => Err(mix_plan(m)),
+            result => result,
+        }
+    }
+
     /// Returns Ok(true) when the trial file changed.
     #[allow(clippy::too_many_arguments)]
     fn circle_or_spinner(
@@ -603,41 +613,48 @@ impl Context<'_> {
         // (ADR 0042 point 6). It is decided first: if it cannot be saved, the head keeps its line.
         let head_lookup = s.node_lookup_times[0];
         let head_moment = moments.iter().find(|m| matches!(m.place(), Place::SliderNode { node: 0, .. }));
+        let head = head_moment.map(|m| self.node_native(cp, head_lookup, m));
+        // The body's volume waits for a head that needs a sample mix (`set_body_volumes_beside_mixes`).
+        let waits_for_mix = self.placement == Placement::GreenLines && matches!(&head, Some(Err(ProblemKind::NeedsSampleMix(layers))) if !layers.is_empty());
         let mut body_volume_blocked = None;
         let mut body_volume_placed = false;
-        if let Some(b) = body.filter(|b| b.volume_changed()) {
+        let mut body_alone = None;
+        if let Some(b) = body.filter(|b| b.volume_changed() && !waits_for_mix) {
             let volume = saved_volume(b.volume());
             let head_point = Point(cp.sample_point_at(head_lookup));
             let (entry_index, entry_volume) = entries[0].map_or((0, 0), |h| (h.index, h.volume));
             // The index of the line head and body share: the head's own, or a new one the head asks
             // for when the body plays the same sounds there (owner, 2026-12-11).
             let body_index = Point(cp.sample_point_at(answer.lookup_time)).index();
-            let line_index = match head_moment {
+            // A node read at or before the body (a zero-length slider's tail) reads the head's line too.
+            let node_reads_line = s.node_lookup_times.iter().skip(1).any(|&t| t <= answer.lookup_time);
+            let line_index = match &head {
                 None => (entry_volume == 0 && head_point.volume() == volume).then_some(head_point.index()),
-                Some(hm) => match crate::compile_skin::resolve_native(self.hitsounds, &self.folder, head_point.index(), hm, native(hm)) {
-                    Ok(Native { slot: Slot::Normal(_), volume: v, index, .. }) if v == volume && entry_volume == 0 => {
-                        let (want, eff_index) = (index.unwrap_or(0) as i32, if entry_index > 0 { entry_index } else { head_point.index() });
-                        if want == eff_index {
-                            Some(head_point.index())
-                        } else {
-                            // A head entry holding its own index keeps it; a green line cannot change it.
-                            // A node read at or before the body (a zero-length slider's tail) would take it too.
-                            let node_reads_line = s.node_lookup_times.iter().skip(1).any(|&t| t <= answer.lookup_time);
-                            (entry_index == 0 && !node_reads_line && crate::compile_skin::body_plays_same(&self.hitsounds.folder_files, b, body_index, want))
-                                .then_some(want)
-                        }
+                Some(Ok(Native { volume: v, index, .. })) if *v == volume && entry_volume == 0 => {
+                    let (want, eff_index) = (index.unwrap_or(0) as i32, if entry_index > 0 { entry_index } else { head_point.index() });
+                    if want == eff_index {
+                        Some(head_point.index())
+                    } else {
+                        // A head entry holding its own index keeps it; a green line cannot change it.
+                        (entry_index == 0 && !node_reads_line && crate::compile_skin::body_plays_same(&self.hitsounds.folder_files, b, body_index, want))
+                            .then_some(want)
                     }
-                    _ => None,
-                },
+                }
+                Some(_) => None,
             };
             body_volume_blocked = match line_index {
+                None if b.beside_mix && matches!(head, Some(Ok(_))) && !node_reads_line => {
+                    // The mix plays at its own volume or index: the body gets a line after the head's.
+                    body_alone = Some((b, Green::body_alone(answer.lookup_time, body_index, volume)));
+                    None
+                }
                 None => Some(ProblemKind::BodyVolumeNeedsHead),
                 Some(index) => {
                     let g = Green::head_and_body(head_lookup, answer.lookup_time, index, volume);
                     self.needs_green().and_then(|()| place_green(trial, cp, green_state, removed_pending, self.offset, &self.lookups, answer.line, &g)).err()
                 }
             };
-            body_volume_placed = body_volume_blocked.is_none();
+            body_volume_placed = body_volume_blocked.is_none() && body_alone.is_none();
             if let Some(kind) = &body_volume_blocked {
                 problems.push(SaveProblem { time: b.start(), place: Place::SliderNode { object: b.object(), node: 0 }, kind: kind.clone() });
             } else {
@@ -656,11 +673,7 @@ impl Context<'_> {
             }
             let lookup = s.node_lookup_times[node];
             let point = Point(cp.sample_point_at(lookup));
-            let want = match crate::compile_skin::resolve_native(self.hitsounds, &self.folder, point.index(), m, native(m)) {
-                Ok(Native { slot: Slot::File(_), .. }) => {
-                    problem(problems, mix_plan(m));
-                    continue;
-                }
+            let want = match self.node_native(cp, lookup, m) {
                 Ok(w) => w,
                 Err(kind) => {
                     problem(problems, kind);
@@ -696,6 +709,13 @@ impl Context<'_> {
                     problem(problems, kind);
                     continue;
                 }
+            }
+            if node == 0
+                && let Some((b, g)) = body_alone.take()
+                && let Err(kind) =
+                    self.needs_green().and_then(|()| place_green(trial, cp, green_state, removed_pending, self.offset, &self.lookups, answer.line, &g))
+            {
+                problems.push(SaveProblem { time: b.start(), place: Place::SliderNode { object: b.object(), node: 0 }, kind });
             }
             sets[node] = banks;
             sounds[node] = (sounds[node] & !ADDITIONS) | want.additions;

@@ -18,12 +18,14 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// Seeds `mixes` with standard role files already staged by earlier target difficulties.
+/// Seeds `mixes` with standard role files already staged by earlier target difficulties. Not with a
+/// blank hitnormal beside the mapper's own sound: more files at that index would change other hits.
 pub(super) fn seed_staged_roles(mixes: &mut IndexedMixes, already_staged: &[StagedMix]) {
+    let made: BTreeSet<u32> = already_staged.iter().filter(|mix| !mix.is_blank_hitnormal()).filter_map(|mix| mix.index).collect();
     let seeded: Vec<_> = already_staged
         .iter()
         .filter_map(|mix| {
-            let index = mix.index.filter(|&i| i > 1)?;
+            let index = mix.index.filter(|i| *i > 1 && made.contains(i))?;
             let name = mix.path.file_name()?.to_str()?;
             let ext = mix.path.extension()?.to_str()?.to_ascii_lowercase();
             match dawsu_hitsounding::rules::read_sample_file_name(name)? {
@@ -176,13 +178,20 @@ pub(super) fn merge(
     resolve: &dyn Fn(&Lane) -> Result<PathBuf, String>,
     clips: &mut HashMap<SampleIdentity, Arc<AudioClip>>,
     skip_same_slot_skin: bool,
+    silence: bool,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Merged, String> {
     let render = |mastered: bool, clips: &mut HashMap<SampleIdentity, Arc<AudioClip>>| -> Result<Merged, String> {
         let render = if mastered { render_role_merge } else { render_role_merge_unmastered };
         let mut rendered = render(assets.source, target, merge, resolve, clips, skip_same_slot_skin, &assets.folder_index, cancel)?;
+        if silence {
+            // The blank has no source layers. Include it in reuse and packing decisions.
+            rendered.files.push((merge.files.len(), (object_normal, Hitsound::Normal, "wav".into(), crate::STANDARD_SILENT_WAV.to_vec())));
+            rendered.with_margin.push(None);
+            rendered.notes.push(MixNotes::default());
+        }
         let needs_skin_hitnormal = !rendered.files.iter().any(|(_, (_, role, _, _))| *role == Hitsound::Normal);
-        if !merge.has_hitnormal() {
+        if !merge.has_hitnormal() && !silence {
             rendered.skin_slots.insert((object_normal, Hitsound::Normal));
         }
         let (orig_indices, outputs) = rendered.files.into_iter().unzip();
@@ -251,7 +260,13 @@ pub(super) fn found_with_left_out_copies(
             default_copy: None,
         })
         .collect();
-    crate::default_copies::mark(&mut probe, orig_indices.iter().map(|&i| merge.files[i].layers.as_slice()), volume, [assets.source, target], layers);
+    crate::default_copies::mark(
+        &mut probe,
+        orig_indices.iter().map(|&i| merge.files.get(i).map_or(&[][..], |f| f.layers.as_slice())),
+        volume,
+        [assets.source, target],
+        layers,
+    );
     let (copies, kept): (Vec<_>, Vec<_>) = outputs.iter().zip(&probe).partition(|(_, mix)| mix.default_copy.is_some());
     // A hit without a copy keeps today's behaviour (mix_keep.rs, owner question open).
     if copies.is_empty() || kept.is_empty() {
