@@ -4,7 +4,8 @@
 
 ## Unreleased
 
-Nothing yet.
+- **Make hitsound pack from kit** lets cymbals ring out for up to 10 seconds. The old default cut every sound at 3 seconds. Set **Max length** to keep a sound shorter.
+- The cut-off warning now also catches quiet cymbals.
 
 ## 2.4.0-beta.1 (2026-12-21)
 

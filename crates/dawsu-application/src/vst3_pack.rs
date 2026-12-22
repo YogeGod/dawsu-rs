@@ -1,6 +1,6 @@
 //! VST3 kit to hitsound pack (R-VST3-PACK-MAKER): the user picks which osu! sample file each
 //! instrument of the loaded Drum VST3 becomes; each file is rendered once offline (rows that pick
-//! the same file are layered at their own velocities), capped at 3 s, peak-normalized to -1 dBFS,
+//! the same file are layered at their own velocities), capped at 10 s, peak-normalized to -1 dBFS,
 //! written as 16-bit WAV to a folder the user picked and saved as a sample preset, so the kit
 //! works later without the VST3. It makes sample files only; it never places hits (osu! RC).
 
@@ -27,7 +27,7 @@ pub use vst3_pack_dsp::*;
 /// The rate packs render at (the drum bounce's rate).
 pub const PACK_SAMPLE_RATE: u32 = 44_100;
 /// The longest a pack sample may be; longer tails are cut with a short fade.
-pub const PACK_MAX_MS: u32 = 3_000;
+pub const PACK_MAX_MS: u32 = 10_000;
 /// The peak every pack file is normalized to.
 pub const PACK_PEAK_DBFS: f32 = -1.0;
 /// The velocity a row renders at unless the user picks another.
@@ -788,10 +788,10 @@ mod tests {
         let data_root = scratch.path("data");
         let folder = scratch.path("pack");
         let req = request(folder.clone());
-        // Ten seconds of tone: the 3 s cap must cut it.
+        // Twelve seconds of tone: the 10 s cap must cut it.
         let status = run_pack(&data_root, &req, |batches, rate| {
             assert_eq!(batches.len(), 2);
-            Ok(batches.iter().map(|_| tone(rate as usize * 2 * 10, 0.25)).collect())
+            Ok(batches.iter().map(|_| tone(rate as usize * 2 * 12, 0.25)).collect())
         })
         .unwrap();
         assert!(status.contains("sample preset \"My Kit\""), "{status}");
@@ -800,7 +800,7 @@ mod tests {
             let bytes = std::fs::read(folder.join(name)).unwrap();
             assert_eq!(&bytes[..4], b"RIFF");
             let frames = (bytes.len() - 44) / 4;
-            assert!(frames <= (PACK_SAMPLE_RATE as usize * PACK_MAX_MS as usize) / 1000, "capped at 3 s");
+            assert!(frames <= (PACK_SAMPLE_RATE as usize * PACK_MAX_MS as usize) / 1000, "capped at 10 s");
             let peak = bytes[44..].chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs()).max().unwrap();
             let want = (10f32.powf(PACK_PEAK_DBFS / 20.0) * 32767.0) as u16;
             assert!(peak.abs_diff(want) <= 2, "peak {peak} at -1 dBFS ({want})");

@@ -2,6 +2,7 @@
 //! math for VST3 hitsound packs (`vst3_pack.rs`).
 
 use crate::bounce_plan::{self, SILENT_PEAK_THRESHOLD};
+use dawsu_audio_instruments::bounce::relative_tail_threshold;
 
 /// Minimum per-instrument gain in dB.
 pub const GAIN_DB_MIN: f32 = -24.0;
@@ -11,16 +12,18 @@ pub const GAIN_DB_MAX: f32 = 12.0;
 pub const START_OFFSET_MAX_MS: u32 = 500;
 /// Minimum allowed sample max-length cap (ms).
 pub const MAX_LENGTH_MIN_MS: u32 = 50;
-/// Maximum allowed sample max-length cap (ms).
-pub const MAX_LENGTH_MAX_MS: u32 = 5_000;
+/// Maximum allowed sample max-length cap (ms): as long as the offline renderer records.
+pub const MAX_LENGTH_MAX_MS: u32 = 10_000;
 /// Default sample max-length cap (ms), matching `PACK_MAX_MS`.
-pub const DEFAULT_MAX_LENGTH_MS: u32 = 3_000;
+pub const DEFAULT_MAX_LENGTH_MS: u32 = super::PACK_MAX_MS;
 /// Maximum fade-in duration (ms).
 pub const FADE_IN_MAX_MS: u32 = 200;
 /// Maximum fade-out duration (ms).
 pub const FADE_OUT_MAX_MS: u32 = 1_000;
 /// Default anti-click fade-out duration (ms).
 pub const DEFAULT_FADE_OUT_MS: u32 = 10;
+/// Fade-out of a sound still ringing at the default length limit, when length and fade are untouched (ms).
+const RINGING_FADE_OUT_MS: u32 = 250;
 /// Minimum normalization target ceiling (dBFS).
 pub const TARGET_PEAK_MIN_DBFS: f32 = -12.0;
 /// Maximum normalization target ceiling (dBFS).
@@ -29,6 +32,8 @@ pub const TARGET_PEAK_MAX_DBFS: f32 = 0.0;
 pub const DEFAULT_TARGET_PEAK_DBFS: f32 = -1.0;
 /// Leading-silence auto-trim threshold (`-60 dBFS`).
 pub const AUTO_TRIM_LEADING_THRESHOLD: f32 = 0.001;
+/// Quietest tail counted as audible (`-80 dBFS`), as the offline renderer's floor.
+const TAIL_FLOOR: f32 = 1e-4;
 /// Number of waveform preview bars extracted for the Sample Editor canvas.
 pub const PREVIEW_WAVEFORM_BARS: usize = 64;
 
@@ -59,7 +64,7 @@ pub struct PackSampleSettings {
     pub auto_trim_silence: bool,
     /// Manual start offset trimmed after optional leading-silence trim (`0..=500` ms).
     pub start_offset_ms: u32,
-    /// Maximum length cap (`50..=5_000` ms, default `3_000`).
+    /// Maximum length cap (`50..=10_000` ms, default `10_000`).
     pub max_length_ms: u32,
     /// Linear fade-in duration (`0..=200` ms, default `0`).
     pub fade_in_ms: u32,
@@ -246,6 +251,8 @@ fn trim_and_fade(clip: &mut Vec<f32>, sample_rate: u32, settings: PackSampleSett
     if total_frames == 0 {
         return false;
     }
+    // Raw clips end where they fall silent, so one that fills the render was still ringing (10 ms slack).
+    let render_full = total_frames as f64 >= rate * (f64::from(MAX_LENGTH_MAX_MS) - 10.0) / 1000.0;
 
     if s.auto_trim_silence
         && let Some(first_audible) =
@@ -264,8 +271,10 @@ fn trim_and_fade(clip: &mut Vec<f32>, sample_rate: u32, settings: PackSampleSett
     }
 
     let max_frames = ((f64::from(s.max_length_ms) / 1000.0) * rate).round() as usize;
-    // Inspect the discarded signal before the end fade masks the cut.
-    let cut = clip.get(max_frames * 2..).is_some_and(|tail| tail.iter().any(|v| v.abs() >= AUTO_TRIM_LEADING_THRESHOLD));
+    // Inspect the discarded signal before the end fade masks the cut. Audible is relative to the
+    // sound's own peak: the pack is normalized afterwards, which lifts a quiet cymbal's tail.
+    let audible = relative_tail_threshold(clip, AUTO_TRIM_LEADING_THRESHOLD, TAIL_FLOOR);
+    let cut = render_full || clip.get(max_frames * 2..).is_some_and(|tail| tail.iter().any(|v| v.abs() >= audible));
     if max_frames < clip.len() / 2 {
         clip.truncate(max_frames * 2);
     }
@@ -296,9 +305,11 @@ fn trim_and_fade(clip: &mut Vec<f32>, sample_rate: u32, settings: PackSampleSett
         }
     }
 
-    if s.fade_out_ms > 0 {
+    let untouched = s.max_length_ms == DEFAULT_MAX_LENGTH_MS && s.fade_out_ms == DEFAULT_FADE_OUT_MS;
+    let fade_out_ms = if cut && untouched { RINGING_FADE_OUT_MS } else { s.fade_out_ms };
+    if fade_out_ms > 0 {
         let cur_frames = clip.len() / 2;
-        let fade_frames = ((f64::from(s.fade_out_ms) / 1000.0) * rate).round() as usize;
+        let fade_frames = ((f64::from(fade_out_ms) / 1000.0) * rate).round() as usize;
         let len = fade_frames.min(cur_frames);
         if len > 0 && cur_frames > 1 {
             let start = cur_frames - len;
@@ -573,6 +584,37 @@ mod tests {
         clip[..180].fill(0.5);
         assert!(!trim_and_fade(&mut clip, 1000, settings));
         assert_eq!(clip.len(), 200);
+    }
+
+    #[test]
+    fn a_cymbal_that_rings_for_nine_seconds_is_kept_whole_by_default() {
+        let mut clip = constant_stereo(9_000, 0.5);
+        assert!(!trim_and_fade(&mut clip, 1_000, PackSampleSettings::default()));
+        assert_eq!(clip.len(), 9_000 * 2);
+    }
+
+    #[test]
+    fn a_quiet_cymbal_cut_short_is_reported() {
+        // Soft raw render: the tail is under -60 dBFS but only 40 dB below the hit, so it is heard once normalized.
+        let settings = PackSampleSettings { max_length_ms: 100, ..Default::default() };
+        let mut clip = constant_stereo(300, 0.0005);
+        clip[..20].fill(0.05);
+        assert!(trim_and_fade(&mut clip, 1_000, settings));
+    }
+
+    #[test]
+    fn a_sound_longer_than_the_render_limit_is_reported_and_fades_out_gently() {
+        // The renderer stops at the limit, so the clip arrives exactly full.
+        let mut clip = constant_stereo(10_000, 0.5);
+        assert!(trim_and_fade(&mut clip, 1_000, PackSampleSettings::default()));
+        assert_eq!(clip.len(), 10_000 * 2);
+        assert!((clip[9_740 * 2] - 0.5).abs() < 1e-6, "untouched before the fade");
+        assert!((clip[9_875 * 2] - 0.25).abs() < 0.01, "halfway down a 250 ms fade, got {}", clip[9_875 * 2]);
+        // A length or fade the mapper chose is used as it is.
+        let chosen = PackSampleSettings { max_length_ms: 800, ..Default::default() };
+        let mut chop = constant_stereo(2_000, 0.5);
+        assert!(trim_and_fade(&mut chop, 1_000, chosen));
+        assert!((chop[780 * 2] - 0.5).abs() < 1e-6, "only the short 10 ms fade");
     }
 
     #[test]
