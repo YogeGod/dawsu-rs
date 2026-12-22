@@ -345,11 +345,7 @@ fn finish_listed(scene: &SceneSnapshot, mut rows: Vec<Row>) -> Lanes {
     let layout = scene.lane_layout.as_ref();
     fold_families(scene, &mut rows);
     // The default skin lanes left out of the scene's lane order (Tauri `hiddenSkinCount`).
-    let hidden_skin = if scene.lane_order.is_empty() {
-        0
-    } else {
-        scene.lanes.iter().enumerate().filter(|(i, l)| !scene.lane_order.contains(i) && l.index == Some(0) && l.group.is_some()).count()
-    };
+    let hidden_skin = scene.lanes.iter().enumerate().filter(|(i, l)| !scene.lane_order.contains(i) && l.index == Some(0) && l.group.is_some()).count();
     let folder_colours: std::collections::BTreeMap<String, String> =
         ["normal", "soft", "drum"].into_iter().filter_map(|g| layout.and_then(|l| l.folder_colour(g)).map(|c| (g.to_owned(), c.to_owned()))).collect();
     if layout.is_some_and(|l| l.plain_list()) {
@@ -523,8 +519,8 @@ pub use crate::lanes::{family_order, saved_order};
 /// scene order (the Drums view looks lanes up by scene row).
 fn lane_rows(scene: &SceneSnapshot, visible: bool) -> Vec<Row> {
     let layout = scene.lane_layout.as_ref();
-    // The lanes that show, in the scene's order (Tauri `laneOrder`); all of them without one.
-    let order: Vec<usize> = if !visible || scene.lane_order.is_empty() { (0..scene.lanes.len()).collect() } else { scene.lane_order.clone() };
+    // The lanes that show, in the scene's order (Tauri `laneOrder`). None when every lane is removed.
+    let order: Vec<usize> = if !visible { (0..scene.lanes.len()).collect() } else { scene.lane_order.clone() };
     // Shown lanes follow the mapper's moves, layers under their main lane (Tauri `orderedLaneRows`);
     // the Drums view (`!visible`) indexes rows by scene row, so it keeps scene order.
     let order = if visible { family_order(scene, saved_order(scene, order)) } else { order };
@@ -1420,7 +1416,7 @@ pub fn show(
                 volume_lanes: volume_scope.clone(),
             };
             // Select and Range can start a box anywhere on the lanes; the other tools need a lane.
-            let boxes = !pressed_right && matches!(app.tool(), dawsu_editor::tools::ToolKind::Select | dawsu_editor::tools::ToolKind::Range);
+            let boxes = !pressed_right && matches!(tool, dawsu_editor::tools::ToolKind::Select | dawsu_editor::tools::ToolKind::Range);
             let draw_tool = app.tool() == dawsu_editor::tools::ToolKind::Draw;
             let ramp = app.tool() == dawsu_editor::tools::ToolKind::Ramp || ui.input(|i| i.modifiers.shift);
             let vh_suppressed = ramp || draw_tool;

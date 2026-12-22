@@ -9,14 +9,20 @@ pub(super) struct Review {
 }
 
 impl Review {
-    pub(super) fn begin(app: &Application, request: PackRequest) -> Result<Self, String> {
+    /// Checks `request`'s folder, or with `new_folder` a new one for the pack inside it.
+    pub(super) fn begin(app: &Application, request: PackRequest, new_folder: bool) -> Result<Self, String> {
         let instance = app.drum_vst().ok_or("Load a Drum VST3 instrument first.")?.instance_id.clone();
         let (tx, rx) = mpsc::channel();
         let document = app.document().map(|d| d.path.clone());
         std::thread::Builder::new()
             .name("pack-folder-review".into())
             .spawn(move || {
-                let _ = tx.send(PackReview::check(request, document.as_deref()));
+                let library = request.folder.clone();
+                let _ = tx.send(if new_folder {
+                    PackReview::check_in_library(request, &library, document.as_deref())
+                } else {
+                    PackReview::check(request, document.as_deref())
+                });
             })
             .map_err(|error| format!("Could not check the pack folder. {error}"))?;
         Ok(Self { instance, checking: Some(rx), ready: None })
@@ -48,6 +54,7 @@ impl Review {
         let mut open = true;
         let mut confirm = false;
         let mut back = false;
+        let mut other = false;
         let spec = crate::chrome::ModalSpec::new("pack-output-review", "Review hitsound pack", 620.);
         crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
             m.body(|ui| {
@@ -59,7 +66,7 @@ impl Review {
                 let request = review.request();
                 ui.strong(format!("{} · {}", vst.plugin_name, request.preset_name));
                 ui.label(dawsu_foundation::display_path(&request.folder));
-                let bytes = dialog.preview_cache.estimated_wav_bytes(&request.files, request.export_settings);
+                let bytes = dialog.preview_cache.estimated_wav_bytes(&request.files);
                 ui.label(format!(
                     "{} files · up to {} · {} replacements",
                     request.files.len(),
@@ -91,8 +98,17 @@ impl Review {
                 let label = if self.ready.as_ref().is_some_and(|r| r.request().replace) { "Replace all" } else { "Export pack" };
                 confirm = crate::chrome::primary_button(ui, label, self.ready.is_some() && !app.sample_preset_job_running()).clicked();
                 back = crate::chrome::secondary_button(ui, "Back", true).clicked();
+                other = crate::chrome::secondary_button(ui, "Other folder…", self.ready.is_some()).clicked();
             });
         });
+        if other && let Some(folder) = super::pick_folder() {
+            match Self::begin(app, dialog.request(folder), false) {
+                Ok(review) => dialog.review = Some(review),
+                Err(error) => dialog.error = Some(error),
+            }
+            ctx.request_repaint();
+            return;
+        }
         if !open || back {
             ctx.request_repaint();
             return;

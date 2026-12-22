@@ -564,7 +564,7 @@ impl dawsu_application::drum_vst::DrumBlockProcessor for SilentDrumProcessor {
 
 /// Opens a copy of the synthetic map with a silent "GGD P5" Drum VST3 live and its kit built,
 /// with Drum Map Setup open.
-fn harness_with_a_drum_vst_kit<'a>(scratch: &Scratch, file_name: &str) -> egui_kittest::Harness<'a, crate::Native> {
+pub(super) fn harness_with_a_drum_vst_kit<'a>(scratch: &Scratch, file_name: &str) -> egui_kittest::Harness<'a, crate::Native> {
     let map_path = copy_fixture_map(scratch, "synthetic/custom-samples-and-edges.osu", file_name);
     let mut harness = build_harness(scratch);
     open_copied_map(&mut harness, map_path);
@@ -590,6 +590,9 @@ fn harness_with_a_drum_vst_kit<'a>(scratch: &Scratch, file_name: &str) -> egui_k
     }
     harness.run_steps(2);
     harness.get_by_label("Drums").click();
+    harness.run_steps(3);
+    // Work still running would redraw the rows and move the controls a test is about to click.
+    settle_jobs(&mut harness, "Drum Map Setup");
     harness.run_steps(3);
     assert!(harness.state().drum_ui.setup, "Drum Map Setup is open");
     assert!(harness.state().app.drum_vst().is_some_and(|v| v.is_enabled()), "the Drum VST3 is live");
@@ -907,122 +910,6 @@ fn drum_sound_defaults_apply_keeps_a_chosen_row_unless_replace_is_confirmed() {
     harness.run_steps(3);
     assert!(harness.state().app.error().is_none(), "{:?}", harness.state().app.error());
     assert_eq!(kick_lane(&harness).as_deref(), Some("Skin|normal-hitnormal"), "Replace on overwrites it");
-}
-
-/// "Make hitsound pack from kit" must render above Drum Map Setup's modal backdrop so real pointer
-/// clicks reach its controls and Cancel/Escape close only the pack dialog.
-#[test]
-fn vst3_pack_dialog_opens_above_drum_map_setup_and_accepts_clicks() {
-    let scratch = Scratch::new("kittest-vst3-pack-modal-zorder");
-    let mut harness = harness_with_a_drum_vst_kit(&scratch, "dawsu! - Pack ZOrder (Tests) [Test].osu");
-    settle_jobs(&mut harness, "before opening pack dialog");
-
-    harness.get_by_label("Save samples as preset…").click_accesskit();
-    harness.run_steps(3);
-    assert!(harness.state().drum_ui.pack.is_some(), "pack dialog opens");
-
-    // Real pointer click on Cancel must hit the pack dialog, not Drum Map Setup's backdrop behind it.
-    harness.query_all_by_label("Cancel").last().expect("Cancel button in pack dialog").click();
-    harness.run_steps(3);
-    assert!(harness.state().drum_ui.pack.is_none(), "clicking Cancel closes the pack dialog");
-    assert!(harness.state().drum_ui.setup, "Drum Map Setup stays open after cancelling pack dialog");
-
-    // Re-open, change Kick's sound via real pointer click, and close with Escape.
-    harness.get_by_label("Save samples as preset…").click_accesskit();
-    harness.run_steps(3);
-    assert!(harness.state().drum_ui.pack.is_some());
-    harness
-        .query_all_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().as_deref() == Some("drum-hitnormal"))
-        .last()
-        .expect("Kick sound ComboBox in pack dialog")
-        .click();
-    harness.run_steps(2);
-    harness.query_all_by_label("soft-hitclap").last().expect("soft-hitclap option").click();
-    harness.run_steps(2);
-    assert_eq!(
-        harness.state().drum_ui.pack.as_ref().unwrap().rows[0].target,
-        Some(dawsu_foundation::SampleIdentity::Standard {
-            set: dawsu_foundation::SampleSet::Soft,
-            sound: dawsu_foundation::Sound::Hit(dawsu_foundation::Hitsound::Clap),
-            index: dawsu_foundation::CustomIndex::new(1),
-        }),
-        "pointer click changes the pack row's target sound"
-    );
-
-    harness.key_press(egui::Key::Escape);
-    harness.run_steps(3);
-    assert!(harness.state().drum_ui.pack.is_none(), "Escape closes only the pack dialog");
-    assert!(harness.state().drum_ui.setup, "Drum Map Setup stays open on Escape");
-}
-
-/// Two-pane Sample Editor inside "Make hitsound pack from kit": selecting a row updates the right
-/// editor pane, editing Gain / Max length / Fade-out / Normalize mode updates state, and
-/// "Apply trim & fade to all" propagates settings across every output file.
-#[test]
-fn vst3_pack_dialog_sample_editor_edits_and_propagates_settings() {
-    use dawsu_application::bounce_plan::vst3_pack::PackNormalizeMode;
-    let scratch = Scratch::new("kittest-vst3-pack-sample-editor");
-    let mut harness = harness_with_a_drum_vst_kit(&scratch, "dawsu! - Pack Editor (Tests) [Test].osu");
-    settle_jobs(&mut harness, "before opening pack dialog");
-
-    harness.get_by_label("Save samples as preset…").click_accesskit();
-    harness.run_steps(3);
-    let pack = harness.state().drum_ui.pack.as_ref().expect("pack dialog opens");
-    assert!(pack.rows.len() >= 2, "kit should have at least two rows");
-    let second_idx = pack.rows.iter().enumerate().skip(1).find(|(_, r)| r.note.is_some() && r.target.is_some()).map(|(i, _)| i).expect("second active row");
-    let second_name = pack.rows[second_idx].name.clone();
-    let second_file = dawsu_application::bounce_plan::vst3_pack::target_file_name(pack.rows[second_idx].target.as_ref().unwrap()).unwrap();
-
-    // Selecting the second row's button updates selected_row and renders its target filename in the right pane.
-    harness.query_all_by_role_and_label(egui::accesskit::Role::Button, &second_name).last().expect("second instrument row button").click();
-    harness.run_steps(2);
-    assert_eq!(harness.state().drum_ui.pack.as_ref().unwrap().selected_row, Some(second_idx));
-    assert!(harness.query_all_by_label(&second_file).next().is_some(), "right pane displays {second_file}");
-
-    // Switch Normalize mode via ComboBox.
-    harness
-        .query_all_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().as_deref() == Some("Per-sample + Gain"))
-        .last()
-        .expect("Normalize ComboBox")
-        .click();
-    harness.run_steps(2);
-    harness.query_all_by_label("Off").last().expect("Off normalize option").click();
-    harness.run_steps(2);
-    assert_eq!(harness.state().drum_ui.pack.as_ref().unwrap().export_settings.normalize_mode, PackNormalizeMode::Off);
-    assert!(harness.query_by_label("Ceiling (dBFS)").is_none(), "Ceiling input hides when Normalize is Off");
-
-    // Toggle Auto-trim via real checkbox click, edit Gain dB / Max length / Fade-out, and apply to all.
-    harness.query_all_by_label("Auto-trim leading silence").last().expect("Auto-trim checkbox").click();
-    harness.run_steps(2);
-    {
-        let pack = harness.state_mut().drum_ui.pack.as_mut().unwrap();
-        pack.rows[second_idx].gain_db = -4.5;
-        let s = pack.sample_settings.entry(second_file.clone()).or_default();
-        s.start_offset_ms = 10;
-        s.max_length_ms = 1200;
-        s.fade_in_ms = 4;
-        s.fade_out_ms = 80;
-    }
-    harness.run_steps(2);
-    harness.query_all_by_label("Apply trim & fade to all").last().expect("Apply trim & fade to all button").click();
-    harness.run_steps(2);
-
-    let pack = harness.state().drum_ui.pack.as_ref().unwrap();
-    assert!((pack.rows[second_idx].gain_db - (-4.5)).abs() < 1e-4);
-    let plan = pack.live_plan();
-    assert!(plan.len() >= 2, "at least two output files in kit plan");
-    for file in &plan {
-        assert!(file.settings.auto_trim_silence);
-        assert_eq!(file.settings.start_offset_ms, 10);
-        assert_eq!(file.settings.max_length_ms, 1200);
-        assert_eq!(file.settings.fade_in_ms, 4);
-        assert_eq!(file.settings.fade_out_ms, 80);
-    }
-
-    // Reset 0 dB resets the selected row's gain back to 0.0.
-    harness.query_all_by_label("Reset 0 dB").last().expect("Reset 0 dB button").click();
-    harness.run_steps(2);
-    assert!((harness.state().drum_ui.pack.as_ref().unwrap().rows[second_idx].gain_db - 0.0).abs() < 1e-6);
 }
 
 fn send_header_wheel(harness: &mut egui_kittest::Harness<'_, crate::Native>, pt: egui::Pos2, delta_y: f32, modifiers: egui::Modifiers) {

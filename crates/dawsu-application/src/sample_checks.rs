@@ -622,7 +622,7 @@ mod tests {
         assert_eq!(plan_default.mixes.len(), 1);
         assert!(plan_default.sample_warnings.is_empty(), "the trimmed mix is healthy, got {:?}", plan_default.sample_warnings);
         let warning_lines = plan_default.sample_warning_lines();
-        assert!(warning_lines.iter().any(|line| line.contains("trimmed 14.5 ms of silence")), "{warning_lines:?}");
+        assert!(warning_lines.iter().any(|line| line.contains("trimmed 15.0 ms of silence")), "{warning_lines:?}");
 
         // Opt-in (auto_fix = true) gives the same healthy mix.
         let plan_fixed =

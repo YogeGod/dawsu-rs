@@ -117,6 +117,7 @@ pub const MENUS: [(&str, &[Row]); 6] = [
             Row::Item { id: "placeSoundSet", label: "Place sound set…", command: None },
             Row::Item { id: "saveSoundSet", label: "Save selection as sound set…", command: None },
             Row::Item { id: "soundSetPlacement", label: "Sound set placement…", command: None },
+            Row::Item { id: "removeUnusedSounds", label: "Remove unused sounds…", command: Some("removeUnusedSounds") },
             Row::Separator,
             Row::Item { id: "defaultHitsoundMode", label: "Default hitsounding", command: None },
             Row::Item { id: "protect", label: "Protect hitnormals from deletion", command: None },

@@ -10,8 +10,10 @@ use crate::drum_preset_jobs::lane_slot_identity;
 use crate::drum_sample_presets;
 use dawsu_audio_instruments::host::MidiEvent;
 use dawsu_foundation::{CustomIndex, SampleIdentity};
+use dawsu_sample_editor::SampleEditRecipe;
 #[path = "pack_publish.rs"]
 mod pack_publish;
+pub use dawsu_audio::add_wav_title;
 pub use pack_publish::PackReview;
 #[path = "pack_takes.rs"]
 mod pack_takes;
@@ -50,9 +52,11 @@ pub struct PackRow {
     pub velocity: u8,
     /// Per-instrument gain in dB (`-24.0..=12.0`, default `0.0`), applied before layering.
     pub gain_db: f32,
+    /// An extra lane of the drum above it, such as a ghost note.
+    pub extra: bool,
 }
 
-/// One file of the pack: the rows layered into it and its shared envelope/trim settings.
+/// One file of the pack: the rows layered into it and its Sample Editor edits.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PackFile {
     /// `drum-hitnormal.wav`.
@@ -63,12 +67,12 @@ pub struct PackFile {
     pub layers: Vec<PackLayer>,
     /// The instrument names layered into it.
     pub names: Vec<String>,
-    /// Envelope and trim settings shared across all layers targeting this output file.
-    pub settings: PackSampleSettings,
+    /// Sample Editor edits, shared by every layer in this file.
+    pub recipe: SampleEditRecipe,
 }
 
 impl PackFile {
-    /// Render key for caching raw VST3 layer renders (excludes DSP gain and trim settings).
+    /// Render key for caching raw VST3 layer renders (excludes gain and edits).
     pub fn render_signature(&self) -> Vec<(u8, u8, u8)> {
         self.layers.iter().copied().map(PackLayer::render_key).collect()
     }
@@ -140,6 +144,7 @@ pub fn pack_rows(map: &DrumMap, choices: &std::collections::BTreeMap<String, Str
                 target,
                 velocity: row.strength.unwrap_or(DEFAULT_VELOCITY),
                 gain_db: 0.0,
+                extra: false,
             }
         })
         .collect()
@@ -151,13 +156,13 @@ fn row_channel(row: &DrumRow) -> u8 {
 }
 
 /// The files the rows make, in the order their first row comes: rows that pick the same file
-/// are its layers; Skip rows and rows without a note are left out. Uses default sample settings.
+/// are its layers; Skip rows and rows without a note are left out, without edits.
 pub fn plan_pack(rows: &[PackRow]) -> Vec<PackFile> {
-    plan_pack_with_settings(rows, &BTreeMap::new())
+    plan_pack_with_edits(rows, &BTreeMap::new())
 }
 
-/// Like [`plan_pack`], attaching per-output-file [`PackSampleSettings`] keyed by `file_name`.
-pub fn plan_pack_with_settings(rows: &[PackRow], sample_settings: &BTreeMap<String, PackSampleSettings>) -> Vec<PackFile> {
+/// Like [`plan_pack`], with the Sample Editor edits of each file, keyed by `file_name`.
+pub fn plan_pack_with_edits(rows: &[PackRow], edits: &BTreeMap<String, SampleEditRecipe>) -> Vec<PackFile> {
     let mut files: Vec<PackFile> = Vec::new();
     for row in rows {
         let (Some(note), Some(file_name)) = (row.note, row.target.as_ref().and_then(target_file_name)) else { continue };
@@ -166,8 +171,8 @@ pub fn plan_pack_with_settings(rows: &[PackRow], sample_settings: &BTreeMap<Stri
             file.layers.push(layer);
             file.names.push(row.name.clone());
         } else {
-            let settings = sample_settings.get(&file_name).copied().unwrap_or_default().clamped();
-            files.push(PackFile { slot_key: format!("BeatmapFile|{file_name}"), file_name, layers: vec![layer], names: vec![row.name.clone()], settings });
+            let recipe = edits.get(&file_name).map(SampleEditRecipe::sanitized).unwrap_or_default();
+            files.push(PackFile { slot_key: format!("BeatmapFile|{file_name}"), file_name, layers: vec![layer], names: vec![row.name.clone()], recipe });
         }
     }
     files
@@ -202,8 +207,8 @@ pub fn file_events(file: &PackFile, sample_rate: u32) -> Vec<MidiEvent> {
 }
 
 /// Worker side: renders every layer in one standalone pass with `render` (one interleaved stereo
-/// clip per layer batch at [`PACK_SAMPLE_RATE`]), mixes per-instrument gain, applies per-file
-/// trim/envelope and pack-level normalization, refuses a silent file before anything is written,
+/// clip per layer batch at [`PACK_SAMPLE_RATE`]), mixes per-instrument gain, applies each file's
+/// edits and pack-level normalization, refuses a silent file before anything is written,
 /// then writes the folder and saves the preset. Returns the status line.
 pub fn run_pack(data_root: &Path, req: &PackRequest, render: impl FnOnce(&[Vec<MidiEvent>], u32) -> Result<Vec<Vec<f32>>, String>) -> Result<String, String> {
     run_pack_job(data_root, req, None, &PackProgress::default(), render)
@@ -273,7 +278,7 @@ fn run_pack_job(
         check_layers(file, &layer_clips)?;
         raw_by_file.push(layer_clips);
     }
-    let shaped = shape_pack_clips(&req.files, &raw_by_file, PACK_SAMPLE_RATE, req.export_settings);
+    let shaped = shape_pack_clips(&req.files, &raw_by_file, PACK_SAMPLE_RATE, req.export_settings)?;
     let cut_tails: Vec<&str> = shaped.cut_indices.iter().map(|&idx| req.files[idx].file_name.as_str()).collect();
     if let Some(&silent_idx) = shaped.silent_indices.first() {
         let file = &req.files[silent_idx];
@@ -284,7 +289,10 @@ fn run_pack_job(
         if clip.is_empty() {
             return Err(format!("{} rendered silent ({}); nothing was saved.", file.names.join(" + "), file.file_name));
         }
-        wavs.push(bounce_plan::encode_wav16_stereo(&clip, PACK_SAMPLE_RATE));
+        let mut wav = bounce_plan::encode_wav16_stereo(&clip, PACK_SAMPLE_RATE);
+        // osu! needs the file name; the sample browser shows the instrument.
+        add_wav_title(&mut wav, &file.names.join(" + "));
+        wavs.push(wav);
     }
     let (id, created) = batch.publish(
         data_root,
@@ -348,8 +356,6 @@ pub struct PackPreviewRender {
     pub render_signature: Vec<(u8, u8, u8)>,
     /// Raw stereo layer clips (one per layer in [`PackFile::layers`]) cached for instant CPU re-shaping.
     pub raw_layers: Vec<Vec<f32>>,
-    /// Shaped preview clip ready for waveform display and edited audition.
-    pub shaped: PackPreviewClip,
 }
 
 /// Completed background preview event delivered by [`Application::poll_vst3_pack_preview`].
@@ -357,7 +363,6 @@ pub struct PackPreviewRender {
 pub struct PackPreviewOutcome {
     pub generation: u64,
     pub file_name: String,
-    pub auto_play: bool,
     pub result: Result<PackPreviewRender, String>,
 }
 
@@ -366,7 +371,12 @@ pub struct PackPreviewOutcome {
 pub(crate) struct PackPreviewJobState {
     export: std::sync::Weak<PackProgress>,
     cache: pack_takes::Cache,
+    /// The kit loaded for renders while the pack maker is open. Only workers lock it.
+    host: std::sync::Arc<std::sync::Mutex<Option<crate::vst3::OfflineRenderer>>>,
     preview_open: bool,
+    /// The instrument and its settings the open pack maker renders with. Asking the plug-in for
+    /// them blocks the editor, so that happens once.
+    kit: Option<(String, String)>,
     generation: u64,
     in_flight_file: Option<String>,
     cancel: Option<bounce_plan::BounceCancelToken>,
@@ -386,6 +396,19 @@ impl PackPreviewJobState {
         if self.preview_open { self.cache.checked(instance, state, choke) } else { Ok(self.cache.for_kit(instance, state, choke)) }
     }
 
+    /// Stops the render under way and closes the host. A pack maker still open keeps its kit, so
+    /// it reports a changed one instead of mixing two.
+    pub(crate) fn unload_kit(&mut self) {
+        if let Some(cancel) = self.cancel.take() {
+            cancel.cancel();
+        }
+        // Closing the host waits for it to quit: not on the editor thread.
+        if std::sync::Arc::strong_count(&self.host) > 1 || self.host.try_lock().is_ok_and(|host| host.is_some()) {
+            let host = std::mem::take(&mut self.host);
+            std::thread::spawn(move || drop(host));
+        }
+    }
+
     pub(crate) fn is_active(&self) -> bool {
         self.rx.is_some()
     }
@@ -395,11 +418,9 @@ impl PackPreviewJobState {
     }
 }
 
-/// Renders one [`PackFile`]'s layers via `render`, sanitizes raw audio, and computes the shaped
-/// [`PackPreviewClip`] for waveform display and edited audition.
+/// Renders one [`PackFile`]'s layers via `render` and sanitizes the raw audio.
 pub fn run_pack_preview_with(
     file: &PackFile,
-    export_settings: PackExportSettings,
     render: impl FnOnce(&[Vec<MidiEvent>], u32) -> Result<Vec<Vec<f32>>, String>,
 ) -> Result<PackPreviewRender, String> {
     if file.layers.is_empty() {
@@ -414,8 +435,7 @@ pub fn run_pack_preview_with(
         sanitize_stereo(layer_pcm);
     }
     check_layers(file, &raw_layers)?;
-    let shaped = shape_file_preview(file, &raw_layers, PACK_SAMPLE_RATE, export_settings);
-    Ok(PackPreviewRender { file_name: file.file_name.clone(), render_signature: file.render_signature(), raw_layers, shaped })
+    Ok(PackPreviewRender { file_name: file.file_name.clone(), render_signature: file.render_signature(), raw_layers })
 }
 
 /// The picker returns an existing folder. Refuse missing or inaccessible
@@ -528,15 +548,20 @@ impl Application {
     }
 
     /// Renders `file`'s raw layers through the loaded Drum VST3 on a background thread so the UI
-    /// thread never blocks. Poll with [`Self::poll_vst3_pack_preview`].
-    pub fn request_vst3_pack_preview(&mut self, file: PackFile, export_settings: PackExportSettings, auto_play: bool) -> Result<u64, String> {
+    /// thread never blocks. The kit is loaded once and stays loaded until
+    /// [`Self::cancel_vst3_pack_preview`]; a sound rendered before with this kit is reused. Poll with [`Self::poll_vst3_pack_preview`].
+    pub fn request_vst3_pack_preview(&mut self, file: PackFile) -> Result<u64, String> {
         if file.layers.is_empty() {
             return Err("Pick an osu! sound with a MIDI note first.".into());
         }
         let instance_id = self.plugins.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or("Load a Drum VST3 instrument first.")?;
         let (plugin_path, plugin_uid) =
             self.plugins.vst3.instance_info(&instance_id).ok_or_else(|| format!("VST3 plug-in instance '{instance_id}' is not loaded."))?;
-        let state_b64 = self.plugins.vst3.get_plugin_state(&instance_id).ok().filter(|s| !s.is_empty());
+        let state_b64 = match &self.jobs.async_jobs.vst3_pack_preview.kit {
+            Some((instance, state)) if *instance == instance_id => Some(state.clone()),
+            Some(_) => return Err(pack_takes::KIT_CHANGED.into()),
+            None => self.plugins.vst3.get_plugin_state(&instance_id).ok().filter(|s| !s.is_empty()),
+        };
         let choke = self.plugins.drum_vst.as_ref().unwrap().choke_snapshot();
         let takes = self.jobs.async_jobs.vst3_pack_preview.takes_for_request(&instance_id, state_b64.as_deref(), choke)?;
         let host_exe = self.plugins.vst3.host_executable().map_err(|e| e.to_string())?;
@@ -549,11 +574,13 @@ impl Application {
         }
         let slot = &mut self.jobs.async_jobs.vst3_pack_preview;
         slot.preview_open = true;
+        slot.kit = state_b64.clone().map(|state| (instance_id, state));
         if let Some(prev) = slot.cancel.take() {
             prev.cancel();
         }
         slot.generation = slot.generation.wrapping_add(1);
         let generation = slot.generation;
+        let host = slot.host.clone();
         let cancel = bounce_plan::BounceCancelToken::new();
         let worker_cancel = cancel.clone();
         let (send, recv) = std::sync::mpsc::channel();
@@ -565,24 +592,31 @@ impl Application {
         self.bump_view_revision();
 
         std::thread::spawn(move || {
-            let result = run_pack_preview_with(&file, export_settings, |batches, rate| {
-                takes.lock().map_err(|_| "Drum preview cache unavailable.")?.resolve(std::slice::from_ref(&file), batches, !auto_play, |batches| {
-                    crate::vst3::render_midi_batches_standalone(
-                        host_exe,
-                        shm_name,
-                        tmp_dir,
-                        plugin_path,
-                        plugin_uid,
-                        state_b64,
-                        batches,
-                        rate,
-                        Some(&worker_cancel),
-                        &warnings,
-                    )
-                    .map_err(|e| e.to_string())
+            let result = run_pack_preview_with(&file, |batches, rate| {
+                takes.lock().map_err(|_| "Drum preview cache unavailable.")?.resolve(std::slice::from_ref(&file), batches, false, |batches| {
+                    let mut host = host.lock().map_err(|_| "The drum kit renderer is unavailable.")?;
+                    // Taken out while it renders, so a failed one is closed and the next render loads the kit again.
+                    let mut renderer = match host.take() {
+                        Some(renderer) => renderer,
+                        None => {
+                            let config = dawsu_audio_instruments::host::Vst3HostConfig {
+                                host_executable: host_exe,
+                                shm_name,
+                                parent_pid: std::process::id(),
+                                plugin_path,
+                                plugin_uid,
+                                offline: true,
+                                sample_rate_hz: rate,
+                            };
+                            crate::vst3::OfflineRenderer::open(config, state_b64.as_deref(), &warnings).map_err(|e| e.to_string())?
+                        }
+                    };
+                    let clips = renderer.render(&tmp_dir, batches, Some(&worker_cancel)).map_err(|e| e.to_string())?;
+                    *host = Some(renderer);
+                    Ok(clips)
                 })
             });
-            let _ = send.send(PackPreviewOutcome { generation, file_name, auto_play, result });
+            let _ = send.send(PackPreviewOutcome { generation, file_name, result });
         });
         Ok(generation)
     }
@@ -607,7 +641,7 @@ impl Application {
             }
             Ok(_) => {}
             Err(msg) => {
-                slot.ready = Some(PackPreviewOutcome { generation: slot.generation, file_name: in_flight, auto_play: false, result: Err(msg) });
+                slot.ready = Some(PackPreviewOutcome { generation: slot.generation, file_name: in_flight, result: Err(msg) });
                 self.bump_view_revision();
             }
         }
@@ -629,13 +663,12 @@ impl Application {
         self.jobs.async_jobs.vst3_pack_preview.in_flight_file()
     }
 
-    /// Cancels any in-flight VST3 pack preview and drops any unread result.
+    /// Cancels any in-flight VST3 pack preview, drops any unread result and unloads the kit.
     pub fn cancel_vst3_pack_preview(&mut self) {
         let slot = &mut self.jobs.async_jobs.vst3_pack_preview;
         slot.preview_open = false;
-        if let Some(cancel) = slot.cancel.take() {
-            cancel.cancel();
-        }
+        slot.kit = None;
+        slot.unload_kit();
         slot.rx = None;
         slot.in_flight_file = None;
         slot.ready = None;
@@ -695,7 +728,7 @@ mod tests {
     }
 
     fn pack_row(name: &str, note: u8, target: Option<SampleIdentity>, velocity: u8) -> PackRow {
-        PackRow { name: name.into(), note: Some(note), channel: 9, target, velocity, gain_db: 0.0 }
+        PackRow { name: name.into(), note: Some(note), channel: 9, target, velocity, gain_db: 0.0, extra: false }
     }
 
     #[test]
@@ -749,8 +782,14 @@ mod tests {
         assert_eq!(plan[0].slot_key, "BeatmapFile|drum-hitnormal.wav");
         let skin_lane = lane_slot_identity(&crate::drum_preset_jobs::slot_identity("Skin|drum-hitnormal"));
         assert_eq!(crate::drum_preset_jobs::slot_identity(&plan[0].slot_key), skin_lane, "the preset fits a row on the skin's drum-hitnormal");
+        assert_eq!(crate::drum_preset_jobs::slot_identity("Skin|drum-hitnormal1"), skin_lane, "and a row on index 1 without its file");
         let events = file_events(&plan[0], 1000);
         assert_eq!(events.iter().filter(|e| e.frame == 0 && e.status == 0x99).count(), 2, "layers start together");
+    }
+
+    /// The audio of a pack file: the instrument's name comes after it.
+    fn wav_audio(bytes: &[u8]) -> &[u8] {
+        &bytes[44..44 + u32::from_le_bytes(bytes[40..44].try_into().unwrap()) as usize]
     }
 
     fn tone(len: usize, amp: f32) -> Vec<f32> {
@@ -776,7 +815,7 @@ mod tests {
         let err = run_pack(&scratch.path("data"), &req, render).unwrap_err();
         assert!(err.contains("Snare") && err.contains("38") && err.contains("drum-hitnormal.wav"), "{err}");
         assert!(!req.folder.join("drum-hitnormal.wav").exists());
-        let err = run_pack_preview_with(&req.files[0], req.export_settings, render).unwrap_err();
+        let err = run_pack_preview_with(&req.files[0], render).unwrap_err();
         assert!(err.contains("Snare"), "{err}");
     }
 
@@ -797,11 +836,14 @@ mod tests {
         for name in ["drum-hitnormal.wav", "drum-hitclap.wav"] {
             let bytes = std::fs::read(folder.join(name)).unwrap();
             assert_eq!(&bytes[..4], b"RIFF");
-            let frames = (bytes.len() - 44) / 4;
+            let audio = wav_audio(&bytes);
+            let frames = audio.len() / 4;
             assert!(frames <= (PACK_SAMPLE_RATE as usize * PACK_MAX_MS as usize) / 1000, "capped at 10 s");
-            let peak = bytes[44..].chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs()).max().unwrap();
+            let peak = audio.chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs()).max().unwrap();
             let want = (10f32.powf(PACK_PEAK_DBFS / 20.0) * 32767.0) as u16;
             assert!(peak.abs_diff(want) <= 2, "peak {peak} at -1 dBFS ({want})");
+            let instrument = if name == "drum-hitnormal.wav" { &req.files[0] } else { &req.files[1] }.names.join(" + ");
+            assert_eq!(dawsu_audio::read_wav_title(&folder.join(name)), Some(instrument), "the file knows its instrument");
         }
         let item = drum_sample_presets::list(&data_root).into_iter().find(|p| p.name == "My Kit").expect("preset saved");
         let preset = drum_sample_presets::read_preset(&data_root, &item.id).unwrap();
@@ -1072,6 +1114,31 @@ Mode:0
     }
 
     #[test]
+    fn a_pack_gets_a_new_folder_in_the_library_that_goes_away_when_nothing_is_written() {
+        let scratch = dawsu_test_support::Scratch::new("pack-library-folder");
+        let library = scratch.path("library");
+        std::fs::create_dir_all(library.join("Kit A")).unwrap();
+        std::fs::write(library.join("Kit A").join("drum-hitnormal.wav"), b"mine").unwrap();
+        let mut req = request(PathBuf::new());
+        req.preset_name = "Kit: A".into();
+        let made = library.join("Kit A (2)");
+
+        let review = PackReview::check_in_library(req.clone(), &library, None).unwrap();
+        assert!(made.is_dir() && review.existing().is_empty() && review.request().folder.ends_with("Kit A (2)"));
+        drop(review);
+        assert!(!made.exists(), "Back leaves no empty folder");
+
+        let review = PackReview::check_in_library(req.clone(), &library, None).unwrap();
+        run_pack_job(&scratch.path("data"), &review.request, Some(review.batch), &PackProgress::default(), |batches, _| {
+            Ok(batches.iter().map(|_| tone(4_000, 0.5)).collect())
+        })
+        .unwrap();
+        assert!(made.join("drum-hitnormal.wav").is_file());
+        assert_eq!(std::fs::read(library.join("Kit A").join("drum-hitnormal.wav")).unwrap(), b"mine");
+        assert!(PackReview::check_in_library(req, &library, Some(&library.join("map.osu"))).is_err(), "never inside the open mapset");
+    }
+
+    #[test]
     fn reviewed_pack_rejects_changes_before_rendering() {
         for change in ["edited", "removed", "created", "folder gone"] {
             let scratch = Scratch::new("pack-review");
@@ -1139,23 +1206,22 @@ Mode:0
     }
 
     #[test]
-    fn plan_pack_with_settings_syncs_trim_across_layered_rows_and_run_pack_applies_layer_gain() {
+    fn plan_pack_with_edits_syncs_trim_across_layered_rows_and_run_pack_applies_layer_gain() {
         let scratch = Scratch::new("vst3-pack-layered-gain");
         let data_root = scratch.path("data");
         let folder = scratch.path("pack");
         let target = Some(sound(SampleSet::Drum, Hitsound::Normal, 1));
         let rows = vec![
-            PackRow { name: "Kick R".into(), note: Some(36), channel: 9, target: target.clone(), velocity: 100, gain_db: -3.0 },
-            PackRow { name: "Kick L".into(), note: Some(35), channel: 9, target, velocity: 100, gain_db: -9.0206 },
+            PackRow { name: "Kick R".into(), note: Some(36), channel: 9, target: target.clone(), velocity: 100, gain_db: -3.0, extra: false },
+            PackRow { name: "Kick L".into(), note: Some(35), channel: 9, target, velocity: 100, gain_db: -9.0206, extra: false },
         ];
-        let custom =
-            PackSampleSettings { auto_trim_silence: false, start_offset_ms: 0, max_length_ms: 200, fade_in_ms: 0, fade_out_ms: 0, ..Default::default() };
+        let custom = SampleEditRecipe { trim_end_ms: Some(200.0), zero_cross_snap: false, ..Default::default() };
         let mut settings_map = BTreeMap::new();
-        settings_map.insert("drum-hitnormal.wav".to_owned(), custom);
-        let files = plan_pack_with_settings(&rows, &settings_map);
+        settings_map.insert("drum-hitnormal.wav".to_owned(), custom.clone());
+        let files = plan_pack_with_edits(&rows, &settings_map);
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].layers.len(), 2);
-        assert_eq!(files[0].settings, custom);
+        assert_eq!(files[0].recipe, custom);
 
         let req = PackRequest {
             preset_name: "Layered Kit".into(),
@@ -1177,22 +1243,19 @@ Mode:0
         .unwrap();
 
         let bytes = std::fs::read(folder.join("drum-hitnormal.wav")).unwrap();
-        let samples: Vec<i16> = bytes[44..].as_chunks::<2>().0.iter().map(|&c| i16::from_le_bytes(c)).collect();
+        let samples: Vec<i16> = wav_audio(&bytes).as_chunks::<2>().0.iter().map(|&c| i16::from_le_bytes(c)).collect();
         let peak_first = samples[..half].iter().map(|s| s.unsigned_abs()).max().unwrap() as f32;
         let peak_second = samples[half..].iter().map(|s| s.unsigned_abs()).max().unwrap() as f32;
         assert!(((peak_second / peak_first) - 0.5).abs() < 0.01, "layer 2 should be 6 dB below layer 1 ({peak_second} / {peak_first})");
         let want_first = db_to_linear(-4.0) * 32767.0;
         assert!((peak_first - want_first).abs() <= 5.0, "layer 1 peak {peak_first} vs {want_first}");
 
-        // Preview helper produces matching raw layers and shaped peaks/duration.
-        let preview = run_pack_preview_with(&files[0], req.export_settings, |batches, _| {
+        // The preview renders the same raw layers.
+        let preview = run_pack_preview_with(&files[0], |batches, _| {
             assert_eq!(batches.len(), 2);
             Ok(vec![l0, l1])
         })
         .unwrap();
         assert_eq!(preview.raw_layers.len(), 2);
-        assert_eq!(preview.shaped.duration_ms, 200);
-        assert_eq!(preview.shaped.waveform_peaks.len(), PREVIEW_WAVEFORM_BARS);
-        assert!(!preview.shaped.silent);
     }
 }

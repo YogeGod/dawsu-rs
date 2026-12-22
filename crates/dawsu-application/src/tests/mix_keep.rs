@@ -277,3 +277,39 @@ fn a_repeat_copy_moves_a_mastered_per_role_mix_to_a_new_index() {
     assert_ne!(names(&repeat), first, "a new custom index");
     assert!(repeat.mixes.iter().all(|mix| !mix.is_reused()), "the written files are not reused");
 }
+
+/// 2.4.0 left 0.5 ms of silence before the hit. A write keeps those files for an unchanged hit, as a
+/// file-name mix and per role; a hit that is made anew starts at once.
+#[test]
+fn a_copy_keeps_the_mixes_2_4_0_wrote_with_half_a_ms_before_the_hit() {
+    let late = |level: f32| encode_wav16(&[vec![0.0; 960], vec![level; 2 * 2_400]].concat()).unwrap();
+    let silent = |path: &Path| dawsu_audio::decode(path).unwrap().samples.iter().position(|s| *s != 0.0).unwrap() / 2;
+    for per_role in [false, true] {
+        let scratch = Scratch::new("mix-keep-2-4-0");
+        let (mapset, target) = per_role_copy_mapset(&scratch);
+        for (name, level) in [("normal-hitnormal2.wav", 0.25), ("soft-hitnormal3.wav", 0.125), ("one.wav", 0.25), ("two.wav", 0.5)] {
+            fs::write(mapset.join(name), late(level)).unwrap();
+        }
+        let source_path = mapset.join("files.osu");
+        fs::write(&source_path, format!("{HEADER}256,192,1000,1,0,0:0:0:40:one.wav\n300,192,1000,1,0,0:0:0:80:two.wav\n")).unwrap();
+        let source = if per_role { per_role_copy_source(&mapset, 4) } else { crate::output::Source::from_document(&Document::read(&source_path).unwrap()) };
+        let copy = || crate::output::copy(&source, std::slice::from_ref(&target), &CopyOptions::default(), &|| false).unwrap();
+        let backups = scratch.path("backups");
+        let plan = copy();
+        let first = names(&plan);
+        plan.apply(&backups, &|| false).unwrap();
+        let merged = first.iter().find(|name| per_role == name.contains("hitnormal")).unwrap_or_else(|| panic!("{first:?}")).clone();
+        assert_eq!(silent(&mapset.join(&merged)), 0, "made anew: no silence before the hit");
+
+        let samples = dawsu_audio::decode(&mapset.join(&merged)).unwrap().samples.to_vec();
+        let old = encode_wav16(&[vec![0.0; 48], samples].concat()).unwrap();
+        let old_name = if per_role { merged.clone() } else { format!("dawsu-mix-{}-1.wav", sha256_hex(&old)) };
+        fs::remove_file(mapset.join(&merged)).unwrap();
+        fs::write(mapset.join(&old_name), &old).unwrap();
+        fs::write(&target, fs::read_to_string(&target).unwrap().replace(&merged, &old_name)).unwrap();
+
+        let plan = copy();
+        assert!(names(&plan).contains(&old_name), "{:?}", names(&plan));
+        assert!(plan.mixes.iter().all(|mix| mix.is_reused()), "kept, per role: {per_role}");
+    }
+}

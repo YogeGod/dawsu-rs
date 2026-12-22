@@ -138,6 +138,35 @@ fn the_window_browses_a_folder_filters_by_pack_and_role_credits_the_pack_and_sta
 }
 
 #[test]
+fn exported_pack_files_show_their_instrument_with_the_osu_sound_after_it() {
+    let scratch = Scratch::new("smoke-browser-pack-names");
+    let lib = scratch.path("library");
+    for (name, title) in [("drum-hitnormal", "Kick"), ("soft-hitclap", "Snare"), ("normal-hitclap", "")] {
+        let path = lib.join(format!("My Kit/{name}.wav"));
+        write_hit(&path, 44_100, 0, 6_000);
+        let mut wav = fs::read(&path).unwrap();
+        dawsu_application::bounce_plan::vst3_pack::add_wav_title(&mut wav, title);
+        fs::write(&path, wav).unwrap();
+    }
+    let mut h = wide_harness(&scratch, &lib);
+    wide_until(&mut h, "the pack", |(_, b)| b.query_cache.as_ref().is_some_and(|c| c.result.rows.len() == 3));
+    for label in ["Kick", "Snare", "normal-hitclap.wav"] {
+        assert!(h.query_all_by_role(egui::accesskit::Role::Button).any(|b| b.accesskit_node().label().as_deref() == Some(label)), "{label}");
+    }
+    let (roles, names): (Vec<_>, Vec<_>) = {
+        let source = h.state().1.source.as_ref().unwrap();
+        source.entries.as_slice().iter().zip(&source.facets.samples).map(|(e, f)| (f.role, e.title.clone())).unzip()
+    };
+    assert_eq!(names, [Some("Kick".to_owned()), None, Some("Snare".to_owned())]);
+    assert_eq!((roles[0], roles[2]), (Role::Kick, Role::Snare), "the role follows the instrument");
+    h.state_mut().1.query.search = "kick".into();
+    wide_until(&mut h, "a search by instrument", |(_, b)| b.query_cache.as_ref().is_some_and(|c| c.result.rows.len() == 1));
+    let entries = h.state().1.source.as_ref().unwrap().entries.clone();
+    let row = h.state().1.query_cache.as_ref().unwrap().result.rows[0].entry_index;
+    assert_eq!(entries.as_slice()[row].file_name, "drum-hitnormal.wav", "the file keeps its osu! name");
+}
+
+#[test]
 fn a_right_click_adds_a_tag_the_tags_filter_finds_it_and_remove_takes_it_off() {
     let scratch = Scratch::new("smoke-sample-browser-tags");
     let lib = pack_library(&scratch);
@@ -299,7 +328,7 @@ fn start_at_hit_cuts_the_silence_on_import_and_can_be_turned_off() {
     assert!(trimmed[0].ends_with("snare_late.wav"));
     let pcm = fs::read(&trimmed[0]).unwrap();
     let first = pcm[44..].as_chunks::<2>().0.iter().position(|c| i16::from_le_bytes(*c).unsigned_abs() >= 33).unwrap();
-    assert!(first <= 23, "the hit starts within 0.5 ms (22 frames at 44.1 kHz): frame {first}");
+    assert!(first <= 1, "the hit starts at once: frame {first}");
 
     // Off: the original goes in, no new trimmed copy.
     harness.get_by_label("Start at hit").click();

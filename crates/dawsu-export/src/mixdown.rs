@@ -45,6 +45,8 @@ impl MixFormat {
 pub struct RenderedMix {
     pub bytes: Vec<u8>,
     pub extension: &'static str,
+    /// The bytes 2.4.0 wrote (`rc_master::Finished::with_margin`), when they differ.
+    pub with_margin: Option<Vec<u8>>,
     pub notes: MixNotes,
 }
 
@@ -182,7 +184,7 @@ pub fn render_roles(roles: Vec<RoleCues>, format: MixFormat, cancel: &dyn Fn() -
     let mut waves = Vec::with_capacity(roles.len());
     for (bank, role, cues, default_sound) in roles {
         let rendered = if cues.is_empty() {
-            RenderedMix { bytes: STANDARD_SILENT_WAV.to_vec(), extension: "wav", notes: MixNotes::default() }
+            RenderedMix { bytes: STANDARD_SILENT_WAV.to_vec(), extension: "wav", with_margin: None, notes: MixNotes::default() }
         } else if default_sound {
             render_plain(cues, format, cancel)?
         } else {
@@ -212,6 +214,8 @@ pub fn mix_roles_unmastered(roles: Vec<RoleCues>, cancel: &dyn Fn() -> bool) -> 
 pub struct RenderedRoleMerge {
     pub volume: i32,
     pub files: Vec<(usize, RoleOutput)>,
+    /// Each file's bytes as 2.4.0 wrote them, when they differ (`RenderedMix::with_margin`).
+    pub with_margin: Vec<Option<Vec<u8>>>,
     pub notes: Vec<MixNotes>,
     pub skin_slots: BTreeSet<(SampleSet, Hitsound)>,
 }
@@ -295,8 +299,10 @@ pub fn render_role_merge(
     let together = scales.iter().copied().fold(1.0_f32, f32::min);
     // A `.osu` sound volume over 100 (osu! reads it as written) is never lowered and cannot rise.
     let volume = if make_up { ((loudest as f32 / together).round() as i32).clamp(loudest, loudest.max(100)) } else { loudest };
-    let mut rendered = RenderedRoleMerge { volume, files: Vec::with_capacity(merge.files.len()), notes: Vec::new(), skin_slots: BTreeSet::new() };
+    let mut rendered =
+        RenderedRoleMerge { volume, files: Vec::with_capacity(merge.files.len()), with_margin: Vec::new(), notes: Vec::new(), skin_slots: BTreeSet::new() };
     for (orig_idx, (file, kind)) in merge.files.iter().zip(kinds).enumerate() {
+        let mut with_margin = None;
         let (output, notes) = match kind {
             RoleKind::Skin => {
                 rendered.skin_slots.insert((file.set, file.role));
@@ -317,10 +323,12 @@ pub fn render_role_merge(
                 // The sound plays at `volume × scale` of the drawn `L`.
                 finished.notes.quieter_db = if finished.silent { 0.0 } else { rc_master::quieter_db(volume as f32 * scale / loudest as f32) };
                 let (extension, bytes) = rc_master::encode(&finished, MixFormat::Wav16)?;
+                with_margin = rc_master::encode_with_margin(&finished, MixFormat::Wav16)?;
                 ((file.set, file.role, extension.to_string(), bytes), finished.notes)
             }
         };
         rendered.files.push((orig_idx, output));
+        rendered.with_margin.push(with_margin);
         rendered.notes.push(notes);
     }
     Ok(rendered)
@@ -384,7 +392,8 @@ pub fn render_role_merge_unmastered(
         files.push((orig_idx, output));
     }
     let notes = vec![MixNotes::default(); files.len()];
-    Ok(RenderedRoleMerge { volume, files, notes, skin_slots })
+    let with_margin = vec![None; files.len()];
+    Ok(RenderedRoleMerge { volume, files, with_margin, notes, skin_slots })
 }
 
 fn is_redundant_skin_slot(source: &Hitsounds, target: &Hitsounds, file: &RoleFile, volume: i32, folder: &FolderIndex) -> bool {
@@ -447,7 +456,7 @@ pub fn render_format(cues: Vec<ScheduledSound>, format: MixFormat, cancel: &dyn 
 
 /// A default sound alone, encoded as it is (never mastered).
 pub fn render_plain(cues: Vec<ScheduledSound>, format: MixFormat, cancel: &dyn Fn() -> bool) -> Result<RenderedMix, String> {
-    Ok(RenderedMix { bytes: render_format(cues, format, cancel)?, extension: format.extension(), notes: MixNotes::default() })
+    Ok(RenderedMix { bytes: render_format(cues, format, cancel)?, extension: format.extension(), with_margin: None, notes: MixNotes::default() })
 }
 
 /// The cues mixed at the mix sample rate, interleaved, each value within full scale.

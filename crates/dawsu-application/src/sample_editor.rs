@@ -5,10 +5,11 @@ use crate::Application;
 use crate::media_preview::ListenOwner;
 use crate::mixer_fx::AvailableEffectView;
 use crate::sample_checks::{SampleHealthReport, inspect_pcm};
+pub use crate::sample_editor_target::SampleEditTarget;
 use crate::sample_editor_vst::SampleEditorVstState;
 pub use crate::sample_editor_vst::{MAX_SAMPLE_EDITOR_VST3, SampleBounceTarget, SampleEditorFxSlotView};
 use crate::sample_editor_vst_chain::{VstSlotRunReport, process_clip_through_vst3_chain};
-use dawsu_audio::AudioClip;
+pub use dawsu_audio::AudioClip;
 use dawsu_foundation::{SampleIdentity, Sound};
 pub use dawsu_sample_editor::{
     EqBand, EqBandKind, FadeCurve, FilterSlope, LayerBRecipe, MAX_DURATION_SECS, MAX_STRETCHED_DURATION_SECS, NormalizeMode, OSU_SAFE_TRUE_PEAK_DB,
@@ -16,7 +17,7 @@ pub use dawsu_sample_editor::{
     render_pre_fx, render_sample, render_sample_with_layer,
 };
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
@@ -26,25 +27,6 @@ const WAVEFORM_COLUMNS: usize = 512;
 
 /// Sentinel error returned when bouncing silent output (`peak < -90 dBFS`) without explicit confirmation.
 pub const SILENT_OUTPUT_CONFIRM_ERR: &str = "Output is silent (below -90 dBFS). Confirm to bounce a standard 44-byte silent WAV.";
-
-/// Origin of the sample currently loaded in the Sample Editor.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SampleEditTarget {
-    Lane { map_path: PathBuf, doc_generation: u64, lane: SampleIdentity, label: String, can_replace: bool },
-    StandaloneFile { path: PathBuf, label: String },
-}
-
-impl SampleEditTarget {
-    pub fn label(&self) -> &str {
-        match self {
-            SampleEditTarget::Lane { label, .. } | SampleEditTarget::StandaloneFile { label, .. } => label,
-        }
-    }
-
-    pub fn can_replace_lane(&self) -> bool {
-        matches!(self, SampleEditTarget::Lane { can_replace: true, .. })
-    }
-}
 
 /// UI snapshot of the Sample Editor (read without touching `Application::view_revision`).
 #[derive(Debug, Clone)]
@@ -75,7 +57,7 @@ pub struct SampleEditorSnapshot {
     pub view_start_frac: f32,
     pub view_end_frac: f32,
     /// "Remove leading silence" is on, but the last render trimmed nothing: the sound starts
-    /// within 0.5 ms of the trim start (or the trim result is unclear, then `false`).
+    /// at the trim start (or the trim result is unclear, then `false`).
     pub leading_silence_trims_nothing: bool,
     pub vst3_slots: Vec<SampleEditorFxSlotView>,
     pub available_effects: Vec<AvailableEffectView>,
@@ -233,7 +215,7 @@ impl Application {
         let can_replace = !matches!(lane, SampleIdentity::Standard { sound: Sound::Slider(_), .. });
         let label = lane_display_label(&lane);
         let target = SampleEditTarget::Lane { map_path, doc_generation, lane, label, can_replace };
-        self.open_sample_editor_with_clip(target, clip)
+        self.open_sample_editor_with_clip(target, clip, SampleEditRecipe::default())
     }
 
     /// Opens the floating Sample Editor for a standalone audio file on disk.
@@ -241,10 +223,10 @@ impl Application {
         let clip = dawsu_audio::decode(path)?;
         let label = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
         let target = SampleEditTarget::StandaloneFile { path: path.to_path_buf(), label };
-        self.open_sample_editor_with_clip(target, clip)
+        self.open_sample_editor_with_clip(target, clip, SampleEditRecipe::default())
     }
 
-    fn open_sample_editor_with_clip(&mut self, target: SampleEditTarget, clip: Arc<AudioClip>) -> Result<(), String> {
+    pub(crate) fn open_sample_editor_with_clip(&mut self, target: SampleEditTarget, clip: Arc<AudioClip>, recipe: SampleEditRecipe) -> Result<(), String> {
         let frames = clip.samples.len() / clip.channels.max(1);
         if frames == 0 {
             return Err("Sample has no audio frames.".into());
@@ -260,6 +242,7 @@ impl Application {
         self.editor_view.sample_editor.open = true;
         self.editor_view.sample_editor.vst.sidecar_available = self.plugins.vst3.is_sidecar_available();
         self.editor_view.sample_editor.target = Some(target);
+        self.editor_view.sample_editor.recipe = recipe.sanitized();
         self.editor_view.sample_editor.source_waveform = build_waveform_summary(&clip, 0.0, 1.0, WAVEFORM_COLUMNS);
         self.editor_view.sample_editor.source_clip = Some(clip);
         self.editor_view.sample_editor.bump();
@@ -274,6 +257,11 @@ impl Application {
         self.unload_sample_editor_vst3();
         if self.editor_view.sample_editor.open || self.editor_view.sample_editor.render_rx.is_some() {
             self.editor_view.sample_editor.clear();
+        }
+        // The session the pack maker set aside closes too.
+        if let Some(aside) = self.editor_view.sample_editor_aside.take() {
+            self.editor_view.sample_editor = *aside;
+            self.close_sample_editor();
         }
         if had_lane && !self.jobs.async_jobs.mapset_overview.playback.export_preview {
             self.sync_audio();
@@ -799,6 +787,7 @@ mod tests {
     use super::*;
     use crate::sample_checks::encode_pcm16_wav;
     use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, SliderSound};
+    use std::path::PathBuf;
     use std::time::Duration;
 
     fn sine_wav(freq: f64, frames: usize, amp: f32) -> Vec<u8> {

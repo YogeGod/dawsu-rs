@@ -538,7 +538,7 @@ pub fn commit_lanes_reorder(
     after: bool,
 ) {
     let Some(scene) = scene else { return };
-    let base: Vec<usize> = if scene.lane_order.is_empty() { (0..scene.lanes.len()).collect() } else { scene.lane_order.clone() };
+    let base: Vec<usize> = scene.lane_order.clone();
     let saved: Vec<String> = crate::timeline::saved_order(scene, base).into_iter().filter_map(|r| scene.lanes.get(r).map(|l| l.colour_key.clone())).collect();
     let old = app.document().and_then(|d| d.lane_layout()).map(|l| l.lane_order.clone()).unwrap_or_default();
     if let Some(order) = crate::lane_menu::move_group_order(&saved, &old, moving_keys, target_key, if after { 1 } else { -1 })

@@ -483,7 +483,7 @@ pub fn mix_lanes(app: &mut Application, lanes: Vec<SampleIdentity>, operation: &
 }
 
 /// A default skin hit lane (index 0): the lanes default hitsound mode lists first.
-fn default_mode_skin_lane(lane: &SampleIdentity) -> bool {
+pub(crate) fn default_mode_skin_lane(lane: &SampleIdentity) -> bool {
     matches!(lane, SampleIdentity::Standard { sound: dawsu_foundation::Sound::Hit(_), index, .. } if index.get() == 0)
 }
 

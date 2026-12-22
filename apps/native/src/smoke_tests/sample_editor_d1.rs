@@ -36,6 +36,14 @@ fn sample_editor_d1_opens_from_inspector_isolates_keys_bounces_and_undoes() {
 
     assert!(harness.state().app.sample_editor_is_open(), "Sample Editor window should open from Inspector");
     assert!(harness.query_by_label("Bounce & Replace lane").is_some(), "Bounce & Replace lane button should render");
+    // The editor's own render is not one of the jobs `settle_jobs` waits for.
+    for _ in 0..500 {
+        if harness.query_by_label("osu! RC: OK").is_some() || harness.query_by_label("Trim & Cleanup").is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        harness.run_steps(1);
+    }
     assert!(harness.query_by_label("osu! RC: OK").is_some() || harness.query_by_label("Trim & Cleanup").is_some());
 
     // 2. Keyboard isolation (#308):

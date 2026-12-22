@@ -70,6 +70,7 @@ mod tests {
 
     fn entry(rel: &str) -> MediaSampleEntry {
         MediaSampleEntry {
+            title: None,
             rel_path: rel.into(),
             file_name: rel.rsplit(['/', '\\']).next().unwrap().into(),
             size_bytes: 0,

@@ -1,7 +1,8 @@
 //! Owner Q11 (2026-12-10, extended to Copy, Export and Generate on 2026-12-11): a write re-makes
 //! only the mixes that changed. A hit whose earlier (pre-mastering) files are still on disk where
 //! the map refers to them keeps them, their name, index and volume, so mastering never rewrites a
-//! mapset's existing sounds on its own.
+//! mapset's existing sounds on its own. The same goes for files 2.4.0 mastered with 0.5 ms of silence
+//! before the hit.
 
 use super::{Assets, IndexedMixes, StagedMix};
 use dawsu_audio::{AudioClip, ScheduledSound};
@@ -36,13 +37,31 @@ pub(super) fn seed_staged_roles(mixes: &mut IndexedMixes, already_staged: &[Stag
     }
 }
 
-/// The keep rule itself: the mastered render, unless it is not on disk yet and the earlier one is.
-fn mastered_unless_earlier_on_disk<T>(mastered: T, on_disk: impl Fn(&T) -> bool, earlier: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+/// The keep rule itself: the mastered render, unless it is not on disk yet and an earlier one is:
+/// 2.4.0's (`with_margin`) or the unmastered one.
+fn mastered_unless_earlier_on_disk<T: Clone>(
+    mastered: T,
+    on_disk: impl Fn(&T) -> bool,
+    with_margin: impl FnOnce(T) -> T,
+    earlier: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
     if on_disk(&mastered) {
         return Ok(mastered);
     }
+    let margin = with_margin(mastered.clone());
+    if on_disk(&margin) {
+        return Ok(margin);
+    }
     let earlier = earlier()?;
     Ok(if on_disk(&earlier) { earlier } else { mastered })
+}
+
+/// `mix` with the bytes 2.4.0 wrote for it.
+fn as_2_4_0(mut mix: RenderedMix) -> RenderedMix {
+    if let Some(bytes) = mix.with_margin.take() {
+        mix.bytes = bytes;
+    }
+    mix
 }
 
 /// A mix as dawsu! encoded it before mastering: the clamped sound as it is, or through the "Auto-fix
@@ -53,7 +72,7 @@ fn earlier_file(pcm: &[f32], format: MixFormat, auto_fix: bool) -> Result<Render
     } else {
         encode_format(pcm, format)?
     };
-    Ok(RenderedMix { bytes, extension: format.extension(), notes: MixNotes::default() })
+    Ok(RenderedMix { bytes, extension: format.extension(), with_margin: None, notes: MixNotes::default() })
 }
 
 /// One file of `layers` (`render_layers`), or the earlier one when only that is `on_disk`.
@@ -71,7 +90,7 @@ pub(super) fn layers(
     on_disk: impl Fn(&RenderedMix) -> bool,
 ) -> Result<RenderedMix, String> {
     let mastered = render_layers(source, target, layers, resolve, clips, format, silent_normal_index, cancel)?;
-    mastered_unless_earlier_on_disk(mastered, on_disk, || {
+    mastered_unless_earlier_on_disk(mastered, on_disk, as_2_4_0, || {
         earlier_file(&mix_layers_unmastered(source, target, layers, resolve, clips, silent_normal_index, cancel)?, format, auto_fix)
     })
 }
@@ -85,7 +104,8 @@ pub(super) fn roles(
     on_disk: impl Fn(&RenderedRoleWaves) -> bool,
 ) -> Result<RenderedRoleWaves, String> {
     let earlier = roles.clone();
-    mastered_unless_earlier_on_disk(render_roles(roles, format, cancel)?, on_disk, || {
+    let with_margin = |roles: RenderedRoleWaves| roles.into_iter().map(|(bank, role, mix)| (bank, role, as_2_4_0(mix))).collect();
+    mastered_unless_earlier_on_disk(render_roles(roles, format, cancel)?, on_disk, with_margin, || {
         mix_roles_unmastered(earlier, cancel)?.into_iter().map(|(bank, role, pcm)| Ok((bank, role, earlier_file(&pcm, format, auto_fix)?))).collect()
     })
 }
@@ -103,21 +123,34 @@ pub(crate) fn slider_file(
         return render_plain(cues, format, cancel);
     }
     let earlier = cues.clone();
-    mastered_unless_earlier_on_disk(rc_master::master(cues, format, cancel)?, on_disk, || render_plain(earlier, format, cancel))
+    mastered_unless_earlier_on_disk(rc_master::master(cues, format, cancel)?, on_disk, as_2_4_0, || render_plain(earlier, format, cancel))
 }
 
 /// One moment's per-role files, ready to place on an index.
+#[derive(Clone)]
 pub(super) struct Merged {
     pub(super) volume: i32,
     /// Each output's position in `RoleMerge::files`.
     pub(super) orig_indices: Vec<usize>,
     pub(super) outputs: Vec<RoleOutput>,
+    /// Each output's bytes as 2.4.0 wrote them, when they differ.
+    with_margin: Vec<Option<Vec<u8>>>,
     pub(super) notes: Vec<MixNotes>,
     pub(super) skin_slots: BTreeSet<(SampleSet, Hitsound)>,
     pub(super) needs_skin_hitnormal: bool,
 }
 
 impl Merged {
+    /// These files with the bytes 2.4.0 wrote.
+    pub(super) fn into_2_4_0(mut self) -> Self {
+        for (output, bytes) in self.outputs.iter_mut().zip(self.with_margin.drain(..)) {
+            if let Some(bytes) = bytes {
+                output.3 = bytes;
+            }
+        }
+        self
+    }
+
     fn on_disk(&self, assets: &Assets, indexes: &IndexedMixes) -> bool {
         indexes.reusable_roles(assets.root, assets.folder_files, &assets.folder_index, &self.outputs, &self.skin_slots, self.needs_skin_hitnormal).is_some()
     }
@@ -153,7 +186,15 @@ pub(super) fn merge(
             rendered.skin_slots.insert((object_normal, Hitsound::Normal));
         }
         let (orig_indices, outputs) = rendered.files.into_iter().unzip();
-        Ok(Merged { volume: rendered.volume, orig_indices, outputs, notes: rendered.notes, skin_slots: rendered.skin_slots, needs_skin_hitnormal })
+        Ok(Merged {
+            volume: rendered.volume,
+            orig_indices,
+            outputs,
+            with_margin: rendered.with_margin,
+            notes: rendered.notes,
+            skin_slots: rendered.skin_slots,
+            needs_skin_hitnormal,
+        })
     };
     let mastered = render(true, clips)?;
     if !indexes.can_reuse() && earlier_at.is_empty() {
@@ -163,7 +204,12 @@ pub(super) fn merge(
     // there stay Copy's own business (`found_with_left_out_copies`).
     let mastered_outputs = mastered.outputs.clone();
     let on_circle = |merged: &Merged| (merged.outputs != mastered_outputs).then(|| merged.found_at(assets, indexes, earlier_at.iter().copied())).flatten();
-    let kept = mastered_unless_earlier_on_disk(mastered, |merged| merged.on_disk(assets, indexes) || on_circle(merged).is_some(), || render(false, clips))?;
+    let kept = mastered_unless_earlier_on_disk(
+        mastered,
+        |merged| merged.on_disk(assets, indexes) || on_circle(merged).is_some(),
+        Merged::into_2_4_0,
+        || render(false, clips),
+    )?;
     if !kept.on_disk(assets, indexes)
         && let Some(index) = on_circle(&kept)
     {
@@ -240,6 +286,27 @@ mod tests {
 
     fn sine(level: f32) -> Vec<u8> {
         encode_wav16(&(0..9600).map(|i| level * (2.0 * std::f32::consts::PI * (i / 2) as f32 / 48.0).sin()).collect::<Vec<_>>()).unwrap()
+    }
+
+    /// Generate's role files and slider audio keep what 2.4.0 wrote, in WAV and OGG.
+    #[test]
+    fn roles_and_slider_audio_keep_the_files_2_4_0_wrote() {
+        let cue = || {
+            let samples = [vec![0.0; 960], vec![0.4; 9_600]].concat();
+            let clip = std::sync::Arc::new(dawsu_audio::AudioClip { samples, channels: 2, sample_rate: 48_000 });
+            vec![dawsu_audio::ScheduledSound { at_ms: 0.0, end_ms: None, clip, gain: 1.0, strip_id: 0 }]
+        };
+        for format in [dawsu_export::MixFormat::Wav16, dawsu_export::MixFormat::OggVorbis] {
+            let new = dawsu_export::rc_master::master(cue(), format, &|| false).unwrap();
+            let old = new.with_margin.clone().expect("2.4.0 kept 0.5 ms");
+            let kept = super::slider_file(cue(), false, format, &|| false, |mix| mix.bytes == old).unwrap();
+            assert_eq!(kept.bytes, old);
+            let roles = vec![(SampleSet::Soft, Hitsound::Clap, cue(), false)];
+            let kept = super::roles(roles.clone(), format, false, &|| false, |roles| roles[0].2.bytes == old).unwrap();
+            assert_eq!(kept[0].2.bytes, old);
+            let made = super::roles(roles, format, false, &|| false, |_| false).unwrap();
+            assert_eq!(made[0].2.bytes, new.bytes, "nothing on disk: made anew");
+        }
     }
 
     /// One Save's per-role mix of two loud hitnormals at 70, against `expected` (the `.osu` an

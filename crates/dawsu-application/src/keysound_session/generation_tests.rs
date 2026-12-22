@@ -171,3 +171,29 @@ fn publisher_keysounds_cancel_restores_overwritten_wav_and_exact_ledger() {
     assert_eq!(ledger.scoped(original_snapshot::recovery_set::optional).unwrap(), before);
     assert!(!export_manifest::manifest_path(&app.shell.data_root, &folder).exists());
 }
+
+#[test]
+fn exported_keysounds_start_at_the_note_and_match_their_preview() {
+    let (_scratch, folder, app) = generation_fixture("keysounds-start");
+    let doc = app.doc_session.document.as_ref().unwrap();
+    let mut plan = plan_generate_keysounds(&app.keysound.keysounds.document, &doc.file, "Artist - Song (Mapper) [Hard].osu", &ExportSettings::default());
+    plan.manifest.truncate(1);
+    // 100 silent frames before the note; the note itself fades in softly.
+    let note: Vec<f32> = (1..=4_000).flat_map(|i| [0.5 * (i as f32 / 2_000.0).min(1.0); 2]).collect();
+    let raw = || vec![[vec![0.0; 200], note.clone()].concat()];
+    let want = 44 + note.len() * 2;
+
+    let cancel = crate::bounce_plan::BounceCancelToken::new();
+    let preview = crate::keysound_export::build_manifest_preview_value(&plan.manifest, 1, 0, raw(), 0, false, false, &cancel).unwrap();
+    assert_eq!(preview["bouncedBytes"], want, "{preview}");
+
+    let mut singular = dawsu_keysounding::SingularExportPlan { manifest: plan.manifest.clone(), placements: Vec::new() };
+    let (staged, clips) =
+        crate::keysound_export::stage_rendered_singular_samples(&folder, &mut singular, raw(), &BTreeSet::new(), &std::collections::BTreeMap::new(), false)
+            .unwrap();
+    assert_eq!((staged[0].1.len(), &clips[0].1.samples), (want, &note));
+
+    let backups = app.shell.data_root.join("backups");
+    let (_, _guard) = prepare_and_write_wavs(&folder, &backups, &mut plan, raw(), &BTreeSet::new(), None, false).unwrap();
+    assert_eq!(fs::read(folder.join(&plan.manifest[0].filename)).unwrap(), staged[0].1);
+}

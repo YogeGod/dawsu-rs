@@ -7,6 +7,9 @@ use dawsu_application::{Application, RangeOperation, TimelineEdit, VolumeScope, 
 use eframe::egui::{self, RichText};
 use std::path::PathBuf;
 
+#[path = "unused_sounds.rs"]
+mod unused_sounds;
+
 /// The open dialog's fields, as Tauri's inputs start them.
 #[derive(Default)]
 pub struct EditDialog {
@@ -22,6 +25,8 @@ pub struct EditDialog {
     high: u32,
     percent: f64,
     fail: String,
+    /// Remove unused sounds….
+    pub unused: unused_sounds::UnusedSoundsDialog,
 }
 
 const OPERATIONS: [(&str, RangeOperation); 3] = [("Copy", RangeOperation::Copy), ("Move", RangeOperation::Move), ("Delete", RangeOperation::Delete)];
@@ -73,6 +78,7 @@ impl EditDialog {
 
     /// Opens the dialog the editor asks for and draws it.
     pub fn show(&mut self, ctx: &egui::Context, app: &mut Application, scene: Option<&SceneSnapshot>) {
+        self.unused.show(ctx, app);
         // "filter" is the toolbar's Lane options popover (`tools::show_compact` takes it): a request
         // from a timeline button arrives after the toolbar drew, so it must wait for the next frame.
         if self.kind.is_none()
@@ -178,7 +184,7 @@ impl EditDialog {
     }
 
     pub fn is_open(&self) -> bool {
-        self.kind.is_some()
+        self.kind.is_some() || self.unused.open
     }
 }
 

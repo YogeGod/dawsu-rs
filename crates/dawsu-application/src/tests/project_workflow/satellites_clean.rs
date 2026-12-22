@@ -63,7 +63,7 @@ fn satellites_from_empty_pack_to_65_hits_without_the_export_folder() {
         ] {
             drums.apply_action_and_sync(&mut app, &hs, action).unwrap();
         }
-        rows.push(PackRow { name: name.into(), note: Some(note), channel: 9, target: project::lane_identity(key), velocity: 100, gain_db: 0. });
+        rows.push(PackRow { name: name.into(), note: Some(note), channel: 9, target: project::lane_identity(key), velocity: 100, gain_db: 0., extra: false });
     }
     assert!(voices(&app).is_empty());
     assert_eq!(fs::read_dir(&mapset).unwrap().count(), 3, "new difficulty must start without hit samples");

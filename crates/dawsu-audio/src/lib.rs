@@ -8,6 +8,7 @@ mod directsound;
 pub mod dll;
 mod engine;
 mod fx_graph;
+pub mod hit_start;
 mod mixer;
 #[cfg(windows)]
 mod mme;
@@ -22,6 +23,7 @@ pub mod telemetry;
 pub mod true_peak;
 #[cfg(windows)]
 mod wasapi_low_latency;
+mod wav_title;
 
 pub use decode::{decode, decode_bytes, decode_prefix, decode_prefix_with_cancel, decode_with_cancel};
 pub use dll::{AudioClockDll, ClockSnapshot, ClockSnapshotSlot, monotonic_now_ns, monotonic_rel_ns};
@@ -38,6 +40,7 @@ pub use stream_render::{PreparedLoad, RtBenchHarness};
 pub use stretcher::{SYNC_RATE_MAX, SYNC_RATE_MIN, clamp_sync_rate_ratio, pitch_time_stretch_clip, stretch};
 pub use telemetry::AudioTelemetryHandle;
 pub use true_peak::{bessel_i0, true_peak_4x_interleaved};
+pub use wav_title::{add_wav_title, read_wav_title};
 
 #[derive(Debug, Clone)]
 pub struct AudioClip {

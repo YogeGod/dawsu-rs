@@ -165,7 +165,7 @@ impl Application {
         }
         match self.editor_view.sample_editor.target.as_ref()? {
             SampleEditTarget::Lane { lane, .. } => Some(lane),
-            SampleEditTarget::StandaloneFile { .. } => None,
+            SampleEditTarget::StandaloneFile { .. } | SampleEditTarget::KitSound { .. } => None,
         }
     }
 
@@ -423,7 +423,7 @@ impl Application {
                     }
                     (Some(map_path.clone()), Some(lane.clone()), *doc_generation)
                 }
-                Some(SampleEditTarget::StandaloneFile { .. }) => {
+                Some(SampleEditTarget::StandaloneFile { .. } | SampleEditTarget::KitSound { .. }) => {
                     return Err("Standalone files cannot replace a lane directly; use Bounce to new lane or Save WAV copy.".into());
                 }
                 None => return Err("Open a sample in the Sample Editor first.".into()),
@@ -711,7 +711,7 @@ impl Application {
     pub fn sample_editor_bounce_replace_lane(&mut self, allow_silent: bool) -> Result<SampleIdentity, String> {
         let (map_path, doc_generation, expected_lane, can_replace) = match self.editor_view.sample_editor.target.as_ref() {
             Some(SampleEditTarget::Lane { map_path, doc_generation, lane, can_replace, .. }) => (map_path.clone(), *doc_generation, lane.clone(), *can_replace),
-            Some(SampleEditTarget::StandaloneFile { .. }) => {
+            Some(SampleEditTarget::StandaloneFile { .. } | SampleEditTarget::KitSound { .. }) => {
                 return Err("Standalone files cannot replace a lane directly; use Bounce to new lane or Save WAV copy.".into());
             }
             None => return Err("Open a sample in the Sample Editor first.".into()),

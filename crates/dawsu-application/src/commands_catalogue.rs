@@ -37,6 +37,15 @@ pub(crate) fn bind_navigation_and_tools(registry: &mut CommandRegistry<Applicati
         Some(|app| app.doc_session.document.is_some()),
     );
     registry.bind(
+        &CommandDefinition::new("removeUnusedSounds", "Remove unused sounds…"),
+        areas::HS_LANES,
+        |app| {
+            app.editor_view.edit_dialog = Some("removeUnusedSounds");
+            Ok(())
+        },
+        Some(|app| app.doc_session.document.is_some()),
+    );
+    registry.bind(
         &CommandDefinition::new("rebuildFromInstrument", "Rebuild drum map from instrument…"),
         areas::HS_LANES,
         |app| {

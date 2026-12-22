@@ -8,9 +8,9 @@ use std::path::Path;
 pub(crate) use dawsu_vst3::execute_vst3_drum_export_with;
 pub use dawsu_vst3::{
     AUTO_TRIM_MINUS_60_DBFS, BlacklistEntry, BounceCancelToken, BounceFormat, BounceOptions, BounceOutput, InstalledVst3, LoadedPluginSummary, MidiPreviewNote,
-    PluginRole, PluginWarningQueue, SCAN_CACHE_FILE, ScanError, ScanSkip, SilenceCheck, VelocityExportMode, Vst3Blacklist, Vst3BounceJob, Vst3DrumExportPlan,
-    Vst3DrumHit, Vst3Error, Vst3HitAssignment, Vst3Manager, Vst3PickDone, Vst3PickFor, Vst3PluginInfo, Vst3RenderTarget, Vst3ScanReport, default_vst3_dirs,
-    discover_vst3_paths_in, execute_vst3_drum_export_with_options, list_installed_vst3, list_installed_vst3_in, plan_vst3_drum_export,
+    OfflineRenderer, PluginRole, PluginWarningQueue, SCAN_CACHE_FILE, ScanError, ScanSkip, SilenceCheck, VelocityExportMode, Vst3Blacklist, Vst3BounceJob,
+    Vst3DrumExportPlan, Vst3DrumHit, Vst3Error, Vst3HitAssignment, Vst3Manager, Vst3PickDone, Vst3PickFor, Vst3PluginInfo, Vst3RenderTarget, Vst3ScanReport,
+    default_vst3_dirs, discover_vst3_paths_in, execute_vst3_drum_export_with_options, list_installed_vst3, list_installed_vst3_in, plan_vst3_drum_export,
     render_midi_batches_standalone, resolve_vst3_binary, run_offline_drum_export, scan_dirs_with_blacklist, scan_plugin, try_scan_moduleinfo, uids_equivalent,
 };
 

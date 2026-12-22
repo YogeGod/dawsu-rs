@@ -30,7 +30,10 @@ pub(crate) fn right_sound_table(
             let sample = scene_lane.and_then(|l| l.sample.clone());
             let label = match sample {
                 Some(sample) if !item.name.contains(&sample) => format!("{} ({sample})", item.name),
-                _ => item.name.clone(),
+                Some(_) => item.name.clone(),
+                None => drum_setup_slots::lane_slot_stem(&item.key)
+                    .filter(|stem| drum_setup_slots::stem_file(stem) != stem)
+                    .map_or_else(|| item.name.clone(), |stem| drum_setup_slots::stem_label(&stem)),
             };
             let set = scene_lane.and_then(|l| l.group).map(str::to_string);
             (item.key.clone(), label, set)
@@ -708,7 +711,7 @@ fn lane_cell(
                     }
                 }
                 ui.separator();
-                if let Some((set, sound, index)) = drum_setup_slots::osu_slot_grid(ui, row.index, active_stem.as_deref(), &used_slots) {
+                if let Some((set, sound, index)) = drum_setup_slots::osu_slot_grid(ui, row.index, active_stem.as_deref(), &used_slots, 0) {
                     let target = dawsu_application::drum_library::drum_osu_target(set, sound, index);
                     if let Some(key) = app.ensure_drum_target_lane(&target) {
                         for &idx in targets {

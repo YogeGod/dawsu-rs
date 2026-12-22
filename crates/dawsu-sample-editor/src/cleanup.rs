@@ -10,8 +10,6 @@ use dawsu_audio::{AudioClip, true_peak_4x_interleaved};
 
 /// Leading silence detection threshold: -60 dBFS.
 const LEADING_SILENCE_LINEAR: f32 = 0.001;
-/// Anti-click pre-attack margin preserved before the first audible sample (ms).
-const LEADING_SILENCE_MARGIN_MS: f64 = 0.5;
 /// Zero-crossing snap search radius (ms).
 const ZERO_CROSS_RADIUS_MS: f64 = 5.0;
 /// osu! Ranking Criteria safe true-peak ceiling: -0.3 dBTP.
@@ -259,14 +257,13 @@ fn compute_trim_bounds(clip: &AudioClip, recipe: &SampleEditRecipe) -> (usize, u
         None => total_frames,
     };
 
-    if recipe.remove_leading_silence && start < end {
-        let margin = ((LEADING_SILENCE_MARGIN_MS * sr) / 1000.0).round() as usize;
-        if let Some(first_audible) = (start..end).find(|&f| {
-            let base = f * ch;
-            (0..ch).any(|c| clip.samples[base + c].abs() >= LEADING_SILENCE_LINEAR)
-        }) {
-            start = first_audible.saturating_sub(margin).max(start);
-        }
+    // No margin: Mapset Verifier shows half a ms as a delay. A few frames are the wave's own start.
+    let audible = |f: &usize| clip.samples[f * ch..(f + 1) * ch].iter().any(|s| s.abs() >= LEADING_SILENCE_LINEAR);
+    if recipe.remove_leading_silence
+        && let Some(first) = (start..end).find(audible)
+        && first > start + dawsu_audio::hit_start::ON_TIME_FRAMES
+    {
+        start = first;
     }
 
     let start = start.min(total_frames.saturating_sub(1));

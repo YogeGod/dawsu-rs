@@ -436,6 +436,7 @@ mod tests {
     #[test]
     fn folder_sort_orders_by_top_folder_then_name() {
         let entry = |rel: &str| MediaSampleEntry {
+            title: None,
             rel_path: rel.into(),
             file_name: rel.rsplit('/').next().unwrap().into(),
             size_bytes: 0,
@@ -455,6 +456,7 @@ mod tests {
 
     fn dated(rel: &str, mtime_ms: i128) -> MediaSampleEntry {
         MediaSampleEntry {
+            title: None,
             rel_path: rel.into(),
             file_name: rel.rsplit('/').next().unwrap().into(),
             size_bytes: 0,

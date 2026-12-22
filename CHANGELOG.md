@@ -6,6 +6,15 @@
 
 - **Make hitsound pack from kit** lets cymbals ring out for up to 10 seconds. The old default cut every sound at 3 seconds. Set **Max length** to keep a sound shorter.
 - The cut-off warning now also catches quiet cymbals.
+- **Make hitsound pack from kit** has a new, bigger window. Select several sounds with Shift+click, Ctrl+click or Ctrl+A and change them together. Volume and velocity changes keep the balance between the sounds.
+- The full Sample Editor now opens inside that window: pitch, length, attack, compressor, equalizer, trim and fades. Undo and redo work there too.
+- Sounds in the pack window play at once when you click Play. dawsu! loads the kit one time and gets the other sounds ready in the background.
+- The osu! file of a sound is picked in the same slot grid as in Drum Map Setup.
+- Open a drum with its arrow to add a **Ghost note** or another **Articulation** of the same drum as its own file.
+- **Make pack…** saves into a new folder named after the pack in your sample library folder. **Other folder…** still lets you pick one.
+- Sounds dawsu! makes no longer get half a millisecond of silence before the hit, which Mapset Verifier listed as a 1 ms delay. This covers Save, kit packs, drum renders, keysounds and **Start at hit**. The hit itself is never changed.
+- Songs now play 25 ms earlier by default, so the music lines up with the hitsounds as in osu!. The default was 0 ms since 2.0.0-beta.2. Maps saved at 0 ms move to -25 ms one time; any other offset you set stays.
+- **Edit > Remove unused sounds…** lists the lanes without hits and the audio files that no difficulty or storyboard plays, and removes the ones you tick. dawsu! copies the files to its own folder first.
 
 ## 2.4.0-beta.1 (2026-12-21)
 

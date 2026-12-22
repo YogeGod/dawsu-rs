@@ -94,6 +94,7 @@ impl Application {
         }
     }
     pub(crate) fn clear_live_drum_vst(&mut self) {
+        self.jobs.async_jobs.vst3_pack_preview.unload_kit();
         if let Some(a) = &self.playback.audio {
             a.clear_live_source();
         }

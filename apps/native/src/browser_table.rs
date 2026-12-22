@@ -555,7 +555,8 @@ fn sample_table_row(
     } else {
         let font = if primary { crate::theme::semibold(12.) } else { FontId::proportional(12.) };
         let short = facets.and_then(|f| f.slot).filter(|_| l.wave_w < 42.).map(|s| slot_name(&s.label(), s.index));
-        let label = drum_label.or(short.as_deref()).unwrap_or(&entry.file_name);
+        let titled = drum_label.filter(|_| entry.title.is_some()).map(|name| format!("{name} - {}", entry.file_name));
+        let label = titled.as_deref().or(drum_label).or(short.as_deref()).unwrap_or(&entry.file_name);
         let name = crate::browser_preview::fit(ui, label, &font, l.name_w);
         text_at(ui, name, font, name_color, x, rect.center().y, l.name_w, false);
     }
