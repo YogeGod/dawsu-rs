@@ -87,6 +87,7 @@ fn drums_tab_inspector_replaces_selected_drum_lane_sample_with_undo() {
         harness.query_all_by_label(shown_file).any(|n| n.rect().right() <= header_rect.left()),
         "Sample & Routing should display the slot filename {shown_file}"
     );
+    assert!(harness.query_by_label("drum-hitfinish5 ▾").is_some(), "osu! slot names the lane's own slot");
     let clip = harness.state().app.lane_clip(&after_id).expect("replaced clip is decoded and registered");
     assert!((clip.samples[0] - 0.5).abs() < 0.02, "registered clip must contain the replacement WAV audio, got {}", clip.samples[0]);
 

@@ -153,6 +153,12 @@ fn exported_pack_files_show_their_instrument_with_the_osu_sound_after_it() {
     for label in ["Kick", "Snare", "normal-hitclap.wav"] {
         assert!(h.query_all_by_role(egui::accesskit::Role::Button).any(|b| b.accesskit_node().label().as_deref() == Some(label)), "{label}");
     }
+    let (roles, names): (Vec<_>, Vec<_>) = {
+        let source = h.state().1.source.as_ref().unwrap();
+        source.entries.as_slice().iter().zip(&source.facets.samples).map(|(e, f)| (f.role, e.title.clone())).unzip()
+    };
+    assert_eq!(names, [Some("Kick".to_owned()), None, Some("Snare".to_owned())]);
+    assert_eq!((roles[0], roles[2]), (Role::Kick, Role::Snare), "the role follows the instrument");
     h.state_mut().1.query.search = "kick".into();
     wide_until(&mut h, "a search by instrument", |(_, b)| b.query_cache.as_ref().is_some_and(|c| c.result.rows.len() == 1));
     let entries = h.state().1.source.as_ref().unwrap().entries.clone();

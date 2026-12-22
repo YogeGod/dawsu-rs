@@ -30,7 +30,10 @@ pub(crate) fn right_sound_table(
             let sample = scene_lane.and_then(|l| l.sample.clone());
             let label = match sample {
                 Some(sample) if !item.name.contains(&sample) => format!("{} ({sample})", item.name),
-                _ => item.name.clone(),
+                Some(_) => item.name.clone(),
+                None => drum_setup_slots::lane_slot_stem(&item.key)
+                    .filter(|stem| drum_setup_slots::stem_file(stem) != stem)
+                    .map_or_else(|| item.name.clone(), |stem| drum_setup_slots::stem_label(&stem)),
             };
             let set = scene_lane.and_then(|l| l.group).map(str::to_string);
             (item.key.clone(), label, set)

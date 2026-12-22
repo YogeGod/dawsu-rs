@@ -302,6 +302,37 @@ fn copying_long_name_map_truncates_utf16_safely_within_128_units() {
     assert_eq!(copy2.maps.iter().filter(|m| !m.builtin).count(), 3);
 }
 
+/// Index 1 picked in the slot grid, without its file: the row keeps its lane when a sample lands.
+#[test]
+fn a_drum_on_index_1_keeps_its_lane_when_it_gets_a_sample() {
+    let scratch = Scratch::new("drum-index-1-sample");
+    let folder = scratch.path("mapset");
+    std::fs::create_dir_all(&folder).unwrap();
+    let kick = scratch.path("new_kick.wav");
+    wav(&kick, 8000);
+    let map_path = folder.join("Test - Index1 (Me) [Hard].osu");
+    std::fs::write(&map_path, "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nArtist:Test\nTitle:Index1\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,3:0:0:0:\n").unwrap();
+    let mut app = Application::headless_with_projects(scratch.path("data"));
+    open(&mut app, map_path);
+    let map = app.document().unwrap().path.clone();
+    let mut drums = DrumView::for_editor();
+    drums.sync_on_document_open(&mut app);
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::NewMap).unwrap();
+
+    let one = crate::drum_library::drum_osu_target(SampleSet::Drum, Hitsound::Normal, 1);
+    let key = app.ensure_drum_target_lane(&one).unwrap();
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::AssignRow { row_index: 0, lane_key: Some(key) }).unwrap();
+    assert!(drums.build_view(&app, true).unwrap().drum_view.rows[0].assigned);
+
+    let row = app.document().unwrap().composer.lanes.iter().position(|l| *l == one).unwrap();
+    app.set_active_lane(row);
+    app.replace_lane_sample(&map, &one, &kick).unwrap();
+    drums.sync_on_document_open(&mut app);
+    let view = drums.build_view(&app, true).unwrap();
+    assert!(view.drum_view.rows[0].assigned, "{:?}", view.drum_view.rows[0].lane_key);
+    assert_eq!(view.drum_view.rows[0].sample_label.as_deref(), Some("drum-hitnormal.wav"));
+}
+
 #[test]
 fn replace_lane_sample_in_drums_view_preserves_mapping_sample_label_and_vst_routing() {
     let scratch = Scratch::new("drum-replace-sample-routing");

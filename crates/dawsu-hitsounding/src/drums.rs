@@ -313,7 +313,7 @@ impl LaneKeys {
 
     fn find(&self, key: &str) -> Option<usize> {
         self.keys.iter().position(|k| k == key).or_else(|| {
-            let name = folder_name(key.strip_prefix("BeatmapFile|")?);
+            let name = folder_name(key.strip_prefix("BeatmapFile|").or_else(|| numbered_file(key))?);
             let sample = [".wav", ".mp3", ".ogg"].iter().find_map(|ending| name.strip_suffix(ending)).unwrap_or(&name);
             // R12: the sample's name as it is, then with each ending, as `rules::beatmap_file` tries them.
             ["", ".wav", ".mp3", ".ogg"].iter().find_map(|ending| {
@@ -322,6 +322,15 @@ impl LaneKeys {
             })
         })
     }
+}
+
+/// The file of a numbered sample whose key was made while the file was missing: `soft-hitclap2` for
+/// `Skin|soft-hitclap2`, and `soft-hitclap` for index 1, whose file has no number. The row keeps
+/// its lane when the file arrives. The skin's own sound (`Skin|soft-hitclap`) never names a file.
+fn numbered_file(key: &str) -> Option<&str> {
+    let name = key.strip_prefix("Skin|").filter(|name| name.ends_with(|c: char| c.is_ascii_digit()))?;
+    let is_sample = |name: &str| read_sample_file_name(&format!("{name}.wav")).is_some();
+    if is_sample(name) { Some(name) } else { name.strip_suffix('1').filter(|name| is_sample(name)) }
 }
 
 /// A file name as the folder lookup reads it (`find_case_insensitive`): in lower case, with `/`

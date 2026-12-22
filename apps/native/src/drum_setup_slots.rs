@@ -36,6 +36,24 @@ pub(crate) fn stem_file(stem: &str) -> &str {
     stem.strip_suffix('1').filter(|s| is_osu_sound(s)).unwrap_or(stem)
 }
 
+/// The [`lane_slot_stem`] of a lane in the scene.
+pub(crate) fn scene_slot_stem(lane: &dawsu_application::view::SceneLane) -> String {
+    let name = lane.name.to_ascii_lowercase();
+    match lane.index {
+        Some(1) if is_osu_sound(&name) => format!("{name}1"),
+        Some(_) => name,
+        None => name.rsplit_once('.').map_or(name.clone(), |(stem, _)| stem.to_owned()),
+    }
+}
+
+/// A [`lane_slot_stem`] as text: index 1 has the skin sound's name, so it says which it is.
+pub(crate) fn stem_label(stem: &str) -> String {
+    match stem_file(stem) {
+        file if file != stem => format!("{file} (index 1)"),
+        file => file.to_owned(),
+    }
+}
+
 /// Builds a map of normalized osu! slot stem -> first drum row name using it, excluding `exclude_rows`.
 pub(crate) fn used_slots_map(rows: &[DrumSetupRow], exclude_rows: &[usize]) -> std::collections::HashMap<String, String> {
     let mut map = std::collections::HashMap::new();
@@ -383,6 +401,8 @@ mod tests {
             (lane_slot_stem("BeatmapFile|kick1.wav").as_deref(), stem_file("kick1"), stem_file("drum-hitclap11")),
             (Some("kick1"), "kick1", "drum-hitclap11")
         );
+
+        assert_eq!((stem_label(&one), stem_label("drum-hitnormal")), ("drum-hitnormal (index 1)".to_owned(), "drum-hitnormal".to_owned()));
 
         let mut used = std::collections::HashMap::new();
         assert_eq!(next_free_slot(&used, 1), (SampleSet::Normal, Hitsound::Normal, 1), "a pack starts at 1");

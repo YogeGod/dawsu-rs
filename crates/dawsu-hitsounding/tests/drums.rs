@@ -782,6 +782,22 @@ fn an_exact_name_wins_and_other_spellings_never_cross_a_sample_or_an_index() {
 }
 
 #[test]
+fn a_row_on_a_numbered_sample_keeps_its_lane_when_the_file_arrives() {
+    let lanes = vec![skin(SampleSet::Drum, Hitsound::Normal, 0), file("drum-hitnormal.wav"), file("drum-hitnormal2.ogg"), file("drum-hitnormal11.wav")];
+    for (key, lane) in [
+        ("Skin|drum-hitnormal", Some(0)),
+        ("Skin|drum-hitnormal1", Some(1)),
+        ("Skin|drum-hitnormal2", Some(2)),
+        ("Skin|drum-hitnormal11", Some(3)),
+        ("Skin|drum-hitnormal3", None),
+        ("Skin|drum-hitclap1", None),
+    ] {
+        assert_eq!(lane_for_key(key, &lanes), lane, "{key}");
+    }
+    assert_eq!(lane_for_key("Skin|drum-hitnormal1", &lanes[..1]), None, "the skin's sound is not index 1");
+}
+
+#[test]
 fn another_spelling_names_the_file_osu_plays_for_the_sample() {
     // The decompiler finds a hit's file as osu! does (R12): the row for the sample names the lane
     // of the same file, whichever order the lanes come in.

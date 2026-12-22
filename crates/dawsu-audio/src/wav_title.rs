@@ -33,6 +33,10 @@ pub fn add_wav_title(wav: &mut Vec<u8>, title: &str) {
     let mut list = b"INFO".to_vec();
     push_text(&mut list, b"ISFT", SOFTWARE);
     push_text(&mut list, b"INAM", &title.as_bytes()[..end]);
+    // A RIFF size is 32 bits.
+    if u32::try_from(wav.len() + 1 + 8 + list.len()).is_err() {
+        return;
+    }
     if wav.len() % 2 == 1 {
         wav.push(0);
     }
@@ -78,7 +82,10 @@ fn own_title(list: &[u8]) -> Option<String> {
         let text = &text[..text.iter().position(|&b| b == 0).unwrap_or(text.len())];
         match &rest[..4] {
             b"ISFT" => ours = text == SOFTWARE,
-            b"INAM" => title = std::str::from_utf8(text).ok().map(str::trim).filter(|t| !t.is_empty()).map(str::to_owned),
+            b"INAM" if text.len() <= MAX_TITLE_BYTES => {
+                let text = std::str::from_utf8(text).ok()?;
+                title = Some(text.trim().to_owned()).filter(|t| !t.is_empty() && !t.contains(char::is_control));
+            }
             _ => {}
         }
         rest = rest.get(8 + size + size % 2..).unwrap_or(&[]);
