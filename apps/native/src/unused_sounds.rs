@@ -12,6 +12,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 #[derive(Default)]
 pub struct UnusedSoundsDialog {
     pub open: bool,
+    map: Option<std::path::PathBuf>,
     checking: Option<Receiver<Result<UnusedSounds, String>>>,
     found: Option<UnusedSounds>,
     lanes: BTreeSet<usize>,
@@ -21,7 +22,7 @@ pub struct UnusedSoundsDialog {
 
 impl UnusedSoundsDialog {
     pub fn start(&mut self, app: &Application) {
-        *self = Self { open: true, ..Self::default() };
+        *self = Self { open: true, map: app.document().map(|d| d.path.clone()), ..Self::default() };
         match app.unused_sounds_request() {
             Ok(request) => {
                 let (send, receive) = channel();
@@ -53,6 +54,10 @@ impl UnusedSoundsDialog {
 
     pub fn show(&mut self, ctx: &egui::Context, app: &mut Application) {
         if !self.open {
+            return;
+        }
+        if app.document().map(|d| &d.path) != self.map.as_ref() {
+            *self = Self::default();
             return;
         }
         self.poll(ctx);

@@ -111,6 +111,7 @@ fn vst3_pack_dialog_group_edits_in_the_sample_editor() {
 fn escape_while_typing_keeps_the_pack_maker_open() {
     let scratch = Scratch::new("kittest-vst3-pack-escape");
     let mut harness = harness_with_a_drum_vst_kit(&scratch, "dawsu! - Pack Escape (Tests) [Test].osu");
+    settle_jobs(&mut harness, "before opening pack dialog");
     harness.get_by_label("Save samples as preset…").click_accesskit();
     harness.run_steps(3);
     harness.query_all_by_role(egui::accesskit::Role::TextInput).find(|n| n.accesskit_node().value().as_deref() == Some("GGD P5")).expect("Preset name").click();

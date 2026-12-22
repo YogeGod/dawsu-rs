@@ -311,7 +311,8 @@ impl PackDialog {
                 self.selected.clear();
             }
             // The first row stays in the editor, so the next Shift+click still starts there.
-            self.selected.extend(from.min(i)..=from.max(i));
+            let range: Vec<usize> = (from.min(i)..=from.max(i)).filter(|&row| self.is_visible(row)).collect();
+            self.selected.extend(range);
             return;
         }
         if modifiers.command {
@@ -329,12 +330,16 @@ impl PackDialog {
     }
 
     pub(super) fn select_all(&mut self, on: bool) {
+        if on {
+            // Every selected lane shows, so no change to a hidden one goes unnoticed.
+            self.show_lanes(0..self.rows.len());
+        }
         self.selected = if on { (0..self.rows.len()).collect() } else { self.selected_row.into_iter().collect() };
     }
 
     /// Up and Down in the list.
     pub(super) fn step_row(&mut self, down: bool) {
-        let shown = |i: &usize| !self.rows[*i].extra || self.expanded.contains(&self.ordinal(*i));
+        let shown = |i: &usize| self.is_visible(*i);
         let next = match self.selected_row {
             None => 0,
             Some(i) if down => (i + 1..self.rows.len()).find(shown).unwrap_or(i),
@@ -442,11 +447,32 @@ impl PackDialog {
         let drum = self.ordinal(i);
         if !self.expanded.remove(&drum) {
             self.expanded.insert(drum);
-        } else if let Some(row) = self.selected_row.filter(|&row| row != i && self.drum_of(row) == i) {
-            // The shown sound is about to be hidden: show its drum.
+            return;
+        }
+        // A hidden lane is never selected: a group edit would change it unseen.
+        let hidden: Vec<usize> = self.selected.iter().copied().filter(|&row| !self.is_visible(row)).collect();
+        for row in hidden {
             self.selected.remove(&row);
+            if self.selected_row == Some(row) {
+                self.selected_row = Some(i);
+            }
+        }
+        if self.selected.is_empty() || self.selected_row == Some(i) {
             self.selected.insert(i);
             self.selected_row = Some(i);
+        }
+    }
+
+    fn is_visible(&self, i: usize) -> bool {
+        !self.rows[i].extra || self.expanded.contains(&self.ordinal(i))
+    }
+
+    /// Opens the drums of the extra lanes in `rows`.
+    pub(super) fn show_lanes(&mut self, rows: impl IntoIterator<Item = usize>) {
+        for i in rows {
+            if self.rows[i].extra {
+                self.expanded.insert(self.ordinal(i));
+            }
         }
     }
 
@@ -494,6 +520,8 @@ impl PackDialog {
         let at = self.insert_lane(drum, row);
         self.click(at, egui::Modifiers::NONE);
         self.scroll_to = Some(at);
+        // Row numbers moved: a later drag must not count from the old ones.
+        self.commit();
     }
 
     fn remove_lane(&mut self, i: usize) {
@@ -501,6 +529,7 @@ impl PackDialog {
         self.rows.remove(i);
         self.click(drum, egui::Modifiers::NONE);
         self.drop_unused_edits();
+        self.commit();
     }
 
     /// Copies every selected sound to a free file and selects the copies.
@@ -527,5 +556,6 @@ impl PackDialog {
             self.scroll_to = Some(first);
             self.selected = added.into_iter().collect();
         }
+        self.commit();
     }
 }

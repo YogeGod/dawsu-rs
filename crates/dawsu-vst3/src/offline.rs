@@ -180,7 +180,9 @@ pub fn render_midi_batches_standalone(
         offline: true,
         sample_rate_hz: if sample_rate > 0 { sample_rate } else { 44_100 },
     };
-    OfflineRenderer::open(config, state_b64.as_deref(), warnings)?.render(&tmp_dir, batches, cancel, warnings)
+    let mut renderer = OfflineRenderer::open(config, state_b64.as_deref(), warnings)?;
+    let result = renderer.render(&tmp_dir, batches, cancel);
+    renderer.silence.finish(result, &renderer.config.plugin_path, warnings)
 }
 
 /// An offline host with the instrument and its settings loaded, for many renders: loading a large
@@ -189,31 +191,20 @@ pub struct OfflineRenderer {
     session: HostSession<ProcessTransport>,
     silence: SilenceCheck,
     config: Vst3HostConfig,
-    checked: bool,
 }
 
 impl OfflineRenderer {
     pub fn open(config: Vst3HostConfig, state_b64: Option<&str>, warnings: &PluginWarningQueue) -> Result<Self, Vst3Error> {
         let (session, silence) = warnings.spawn_offline(&config, state_b64)?;
-        Ok(Self { session, silence, config, checked: false })
+        Ok(Self { session, silence, config })
     }
 
-    /// One stereo clip per batch, without its silent tail.
-    pub fn render(
-        &mut self,
-        tmp_dir: &Path,
-        batches: &[Vec<MidiEvent>],
-        cancel: Option<&BounceCancelToken>,
-        warnings: &PluginWarningQueue,
-    ) -> Result<Vec<Vec<f32>>, Vst3Error> {
+    /// One stereo clip per batch, without its silent tail. A silent clip is the caller's to report.
+    pub fn render(&mut self, tmp_dir: &Path, batches: &[Vec<MidiEvent>], cancel: Option<&BounceCancelToken>) -> Result<Vec<Vec<f32>>, Vst3Error> {
         let _ = std::fs::create_dir_all(tmp_dir);
         let result = self.render_batches(tmp_dir, batches, cancel);
         let _ = std::fs::remove_dir_all(tmp_dir);
-        // A kit without any sound is reported once, not for each of its sounds.
-        if std::mem::replace(&mut self.checked, true) {
-            return result;
-        }
-        self.silence.finish(result, &self.config.plugin_path, warnings)
+        result
     }
 
     fn render_batches(&mut self, tmp_dir: &Path, batches: &[Vec<MidiEvent>], cancel: Option<&BounceCancelToken>) -> Result<Vec<Vec<f32>>, Vst3Error> {

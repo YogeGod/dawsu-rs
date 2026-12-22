@@ -8,6 +8,8 @@ pub(super) fn silent(pcm: &[f32]) -> bool {
 }
 use std::sync::{Arc, Mutex};
 
+pub(super) const KIT_CHANGED: &str = "The drum kit changed or its settings are unavailable. Reopen the pack dialog and preview again.";
+
 #[derive(Default)]
 pub(super) struct Cache {
     context: Option<(String, String, [u8; 128])>,
@@ -19,7 +21,7 @@ impl Cache {
         if self.context.as_ref().is_some_and(|(id, saved, groups)| id == instance && Some(saved.as_str()) == state && *groups == choke) {
             return Ok(self.takes.clone());
         }
-        Err("The drum kit changed or its settings are unavailable. Reopen the pack dialog and preview again.".into())
+        Err(KIT_CHANGED.into())
     }
 
     pub(super) fn for_kit(&mut self, instance: &str, state: Option<&str>, choke: [u8; 128]) -> Arc<Mutex<Takes>> {

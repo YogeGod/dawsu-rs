@@ -57,7 +57,7 @@ impl Native {
             }
             Some("removeUnusedSounds") if editing => {
                 self.app.take_requested_edit();
-                self.unused_sounds.start(&self.app);
+                self.edit_dialog.unused.start(&self.app);
             }
             _ => {}
         }

@@ -120,6 +120,12 @@ impl PackDialog {
         self.live_plan().into_iter().find(|f| f.file_name == name)
     }
 
+    /// Keeps a finished render; an earlier failure of that file no longer counts.
+    fn rendered(&mut self, file_name: String, signature: Vec<(u8, u8, u8)>, raw_layers: Vec<Vec<f32>>) {
+        self.failed.retain(|(failed, _)| failed.file_name != file_name);
+        self.preview_cache.insert(file_name, signature, raw_layers);
+    }
+
     /// Why `file` could not be rendered with its current instruments and velocities.
     fn render_error(&self, file: &PackFile) -> Option<&str> {
         let request = RenderRequest::new(file);
@@ -204,6 +210,7 @@ impl PackDialog {
         self.selected.retain(|&i| i < count);
         self.selected_row = self.selected_row.filter(|&i| i < count).or(self.selected.first().copied()).or((count > 0).then_some(0));
         self.selected.extend(self.selected_row);
+        self.show_lanes(self.selected.clone());
     }
 
     /// The pack maker's keys, while no text field or value has the keyboard.
@@ -234,7 +241,7 @@ impl PackDialog {
 
     #[cfg(test)]
     pub(crate) fn seed_preview_cache(&mut self, file_name: &str, sig: Vec<(u8, u8, u8)>, raw_layers: Vec<Vec<f32>>) {
-        self.preview_cache.insert(file_name.to_owned(), sig, raw_layers);
+        self.rendered(file_name.to_owned(), sig, raw_layers);
     }
 }
 
@@ -371,7 +378,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &DrumView, slot: 
         let request = dialog.rendering.take();
         match outcome.result {
             Ok(render) => {
-                dialog.preview_cache.insert(render.file_name, render.render_signature, render.raw_layers);
+                dialog.rendered(render.file_name, render.render_signature, render.raw_layers);
             }
             Err(err) => dialog.failed.extend(request.map(|request| (request, err))),
         }
@@ -419,8 +426,10 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &DrumView, slot: 
                 let make = crate::chrome::primary_button(ui, "Make pack…", ready)
                     .on_hover_text("Render the sounds into a new folder in your sample library folder and save them as a sample preset")
                     .on_disabled_hover_text(why);
-                // Without a sample library folder the user picks one.
-                let library = app.preferences().hitsound_library.clone();
+                // Without a usable sample library folder the user picks one.
+                let mapset = app.document().and_then(|d| d.path.parent()).map(dawsu_foundation::path::plain_os_path);
+                let outside = |folder: &PathBuf| mapset.as_ref().is_none_or(|mapset| !dawsu_foundation::path::plain_os_path(folder).starts_with(mapset));
+                let library = app.preferences().hitsound_library.clone().filter(|folder| make.clicked() && folder.is_dir() && outside(folder));
                 let new_folder = library.is_some();
                 if make.clicked()
                     && let Some(folder) = library.or_else(pick_folder)
@@ -771,11 +780,21 @@ mod tests {
         dialog.step_row(true);
         assert_eq!((names(dialog), dialog.live_plan().len()), (vec!["Sub Kick"], 5));
 
+        // A range over the closed drum leaves its hidden lanes alone, and closing one drops them.
+        dialog.click(0, Modifiers::NONE);
+        dialog.click(4, Modifiers::SHIFT);
+        assert_eq!(names(dialog), ["Kick", "Snare", "Sub Kick"]);
+        dialog.select_all(true);
+        assert_eq!(names(dialog).len(), 6);
+        h.run_steps(2);
+        click(&mut h, "Hide extra lanes of Snare", Modifiers::NONE);
+        assert_eq!(names(&h.state().1), ["Kick", "Snare", "Sub Kick", "Hat"]);
+
         click(&mut h, "Show extra lanes of Snare", Modifiers::NONE);
         click(&mut h, "Remove Snare ghost", Modifiers::NONE);
         let dialog = &mut h.state_mut().1;
         assert_eq!((dialog.rows.len(), names(dialog)), (5, vec!["Snare"]));
-        dialog.commit();
+        assert_eq!(dialog.last.rows, dialog.rows, "a step of its own");
         dialog.step_history(true);
         assert_eq!(dialog.rows[2].name, "Snare ghost");
     }

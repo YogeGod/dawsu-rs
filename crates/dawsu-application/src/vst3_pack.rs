@@ -370,6 +370,9 @@ pub(crate) struct PackPreviewJobState {
     /// The kit loaded for renders while the pack maker is open. Only workers lock it.
     host: std::sync::Arc<std::sync::Mutex<Option<crate::vst3::OfflineRenderer>>>,
     preview_open: bool,
+    /// The instrument and its settings the open pack maker renders with. Asking the plug-in for
+    /// them blocks the editor, so that happens once.
+    kit: Option<(String, String)>,
     generation: u64,
     in_flight_file: Option<String>,
     cancel: Option<bounce_plan::BounceCancelToken>,
@@ -387,6 +390,19 @@ impl PackPreviewJobState {
         choke: [u8; 128],
     ) -> Result<std::sync::Arc<std::sync::Mutex<pack_takes::Takes>>, String> {
         if self.preview_open { self.cache.checked(instance, state, choke) } else { Ok(self.cache.for_kit(instance, state, choke)) }
+    }
+
+    /// Stops the render under way and closes the host. A pack maker still open keeps its kit, so
+    /// it reports a changed one instead of mixing two.
+    pub(crate) fn unload_kit(&mut self) {
+        if let Some(cancel) = self.cancel.take() {
+            cancel.cancel();
+        }
+        // Closing the host waits for it to quit: not on the editor thread.
+        if std::sync::Arc::strong_count(&self.host) > 1 || self.host.try_lock().is_ok_and(|host| host.is_some()) {
+            let host = std::mem::take(&mut self.host);
+            std::thread::spawn(move || drop(host));
+        }
     }
 
     pub(crate) fn is_active(&self) -> bool {
@@ -537,7 +553,11 @@ impl Application {
         let instance_id = self.plugins.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or("Load a Drum VST3 instrument first.")?;
         let (plugin_path, plugin_uid) =
             self.plugins.vst3.instance_info(&instance_id).ok_or_else(|| format!("VST3 plug-in instance '{instance_id}' is not loaded."))?;
-        let state_b64 = self.plugins.vst3.get_plugin_state(&instance_id).ok().filter(|s| !s.is_empty());
+        let state_b64 = match &self.jobs.async_jobs.vst3_pack_preview.kit {
+            Some((instance, state)) if *instance == instance_id => Some(state.clone()),
+            Some(_) => return Err(pack_takes::KIT_CHANGED.into()),
+            None => self.plugins.vst3.get_plugin_state(&instance_id).ok().filter(|s| !s.is_empty()),
+        };
         let choke = self.plugins.drum_vst.as_ref().unwrap().choke_snapshot();
         let takes = self.jobs.async_jobs.vst3_pack_preview.takes_for_request(&instance_id, state_b64.as_deref(), choke)?;
         let host_exe = self.plugins.vst3.host_executable().map_err(|e| e.to_string())?;
@@ -550,6 +570,7 @@ impl Application {
         }
         let slot = &mut self.jobs.async_jobs.vst3_pack_preview;
         slot.preview_open = true;
+        slot.kit = state_b64.clone().map(|state| (instance_id, state));
         if let Some(prev) = slot.cancel.take() {
             prev.cancel();
         }
@@ -586,7 +607,7 @@ impl Application {
                             crate::vst3::OfflineRenderer::open(config, state_b64.as_deref(), &warnings).map_err(|e| e.to_string())?
                         }
                     };
-                    let clips = renderer.render(&tmp_dir, batches, Some(&worker_cancel), &warnings).map_err(|e| e.to_string())?;
+                    let clips = renderer.render(&tmp_dir, batches, Some(&worker_cancel)).map_err(|e| e.to_string())?;
                     *host = Some(renderer);
                     Ok(clips)
                 })
@@ -642,12 +663,8 @@ impl Application {
     pub fn cancel_vst3_pack_preview(&mut self) {
         let slot = &mut self.jobs.async_jobs.vst3_pack_preview;
         slot.preview_open = false;
-        // Closing the host waits for it to quit: not on the editor thread.
-        let host = std::mem::take(&mut slot.host);
-        std::thread::spawn(move || drop(host));
-        if let Some(cancel) = slot.cancel.take() {
-            cancel.cancel();
-        }
+        slot.kit = None;
+        slot.unload_kit();
         slot.rx = None;
         slot.in_flight_file = None;
         slot.ready = None;

@@ -29,7 +29,7 @@ const SKIN_SOUNDS: [&str; 34] = [
     "loading",
     "match-",
     "menu",
-    "metronomelow",
+    "metronome",
     "multi-skipped",
     "nightcore-",
     "pause-",
@@ -81,6 +81,8 @@ pub struct UnusedSoundsRequest {
     data_root: PathBuf,
     project_root: Option<PathBuf>,
     hit_files: BTreeSet<String>,
+    /// The loaded drum stem's file name, wherever it is.
+    stem: Option<String>,
     undo_files: BTreeSet<String>,
     /// The keysound tracks as text: an instrument may play a file of the mapset.
     keysounds: String,
@@ -114,7 +116,7 @@ fn without_extension(name: &str) -> &str {
 /// a file is never listed because its user could not be read.
 #[allow(clippy::disallowed_methods)] // The whole folder: storyboards play files in subfolders.
 pub fn find_unused_sounds(request: UnusedSoundsRequest) -> Result<UnusedSounds, String> {
-    let UnusedSoundsRequest { root, data_root, project_root, hit_files, undo_files, keysounds, presence, mut found } = request;
+    let UnusedSoundsRequest { root, data_root, project_root, hit_files, stem, undo_files, keysounds, presence, mut found } = request;
     if presence.as_deref().is_some_and(pending::Presence::others_live) {
         return Err(OTHER_SESSION.into());
     }
@@ -127,7 +129,12 @@ pub fn find_unused_sounds(request: UnusedSoundsRequest) -> Result<UnusedSounds, 
             songs.insert(song.trim().replace('\\', "/").trim_start_matches("./").to_ascii_lowercase());
         }
     }
-    let copies = recovery::copies_play(&data_root, &root)?;
+    let mut copies = recovery::copies_play(&data_root, &root)?;
+    for copy in &mut copies {
+        if let SampleIdentity::File(name) = copy {
+            *name = name.replace('\\', "/");
+        }
+    }
     let mut projects = project_texts(project_root.as_deref(), &root, Some(&found.map));
     projects.push(keysounds);
     let rules = KeepRules { used: &used, other_mode_indexes: &other_mode_indexes, projects: &projects, own_project: None, copies: &copies };
@@ -138,6 +145,8 @@ pub fn find_unused_sounds(request: UnusedSoundsRequest) -> Result<UnusedSounds, 
         let named = [lower.as_str(), base, without_extension(&lower), without_extension(base)];
         if songs.contains(&lower)
             || named.iter().any(|name| used.contains(*name) || hit_files.contains(*name))
+            || stem.as_deref() == Some(base)
+            || is_kept_by_rules(&lower, &lower, &rules, false, false)
             || is_kept_by_rules(base, base, &rules, false, false)
             || SKIN_SOUNDS.iter().any(|skin| base.starts_with(skin))
         {
@@ -156,8 +165,9 @@ impl Application {
     pub fn unused_sounds_request(&self) -> Result<UnusedSoundsRequest, String> {
         let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
         let hits = document.composer.hitsounds();
-        let hit_files = pending::hit_files(hits);
-        let undo_files = document.composer.history.states().flat_map(pending::hit_files).filter(|name| !hit_files.contains(name)).collect();
+        let files = |hits| pending::hit_files(hits).into_iter().map(|name| name.replace('\\', "/"));
+        let hit_files: BTreeSet<String> = files(hits).collect();
+        let undo_files = document.composer.history.states().flat_map(files).filter(|name| !hit_files.contains(name)).collect();
         let lanes = document
             .composer
             .lanes
@@ -170,6 +180,7 @@ impl Application {
             data_root: self.shell.data_root.clone(),
             project_root: self.doc_session.project_root.clone(),
             hit_files,
+            stem: self.drum_stem_path().and_then(Path::file_name).map(|name| name.to_string_lossy().to_ascii_lowercase()),
             undo_files,
             keysounds: serde_json::to_string(&self.keysound.keysounds.document).map_err(|e| e.to_string())?.to_ascii_lowercase(),
             presence: document.presence.clone(),
@@ -285,6 +296,31 @@ mod tests {
         // soft-hitwhistle2 shares index 2 with a played clap, but nothing plays it.
         assert_eq!(names(&find(&app)), ["old kick.wav", "sb/bang.wav", "soft-hitclap4.wav", "soft-hitwhistle2.wav"]);
         assert_eq!(dawsu_osu_format::list_folder(&scratch.path("mapset")).unwrap(), before);
+    }
+
+    #[test]
+    fn a_stem_an_unsaved_hit_and_a_recovery_copy_keep_their_files_in_subfolders_too() {
+        let (scratch, mut app) = mapset("unused-kept");
+        assert!(names(&find(&app)).contains(&"sb/bang.wav".into()));
+        app.playback.drum_stem_path = Some(scratch.path("mapset").join("Old Kick.wav"));
+        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
+        composer.add(1000.0, SampleIdentity::File("sb\\bang.wav".into()), 70, 1.0);
+        let left = names(&find(&app));
+        assert!(!left.contains(&"sb/bang.wav".into()) && !left.contains(&"old kick.wav".into()), "{left:?}");
+
+        let rules = KeepRules {
+            used: &BTreeSet::new(),
+            other_mode_indexes: &BTreeSet::new(),
+            projects: &[],
+            own_project: None,
+            copies: &[SampleIdentity::File("sb/bang.wav".into())],
+        };
+        assert!(is_kept_by_rules("sb/bang.wav", "sb/bang.wav", &rules, false, false));
+
+        let dir = scratch.path("mapset");
+        let request = app.unused_sounds_request().unwrap();
+        let _other = pending::Presence::enter(&scratch.path("data"), &dir.canonicalize().unwrap()).unwrap();
+        assert_eq!(find_unused_sounds(request).unwrap_err(), OTHER_SESSION);
     }
 
     #[test]

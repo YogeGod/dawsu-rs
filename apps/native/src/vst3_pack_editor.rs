@@ -161,6 +161,10 @@ pub(super) fn sync(ctx: &egui::Context, app: &mut Application, dialog: &mut Pack
         return;
     };
     if dialog.editor_key.as_ref() != Some(&key) || !app.sample_editor_is_kit_sound() {
+        if dialog.render_error(&file).is_some() {
+            dialog.play_when_ready = false;
+            return;
+        }
         let samples = vst3_pack::pack_source(&file, raw, PACK_SAMPLE_RATE, dialog.export_settings).pcm_stereo;
         dialog.source_frames = samples.len() / 2;
         let recipe = vst3_pack::fitted_recipe(&file.recipe, dialog.source_frames, PACK_SAMPLE_RATE);
