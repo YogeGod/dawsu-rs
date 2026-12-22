@@ -214,6 +214,7 @@ impl Application {
         if self.is_busy() || self.is_stroke_open() {
             return Err("Finish the current operation before writing sounds.".into());
         }
+        self.ensure_no_effect_loads()?;
         let current = self.document().map(|document| (document.path.clone(), self.document_generation()));
         let write = self.plugins.mixer_write.as_ref().ok_or("Open \"Write into sounds…\" again.")?;
         if current != Some((write.map.clone(), write.generation)) {
@@ -443,6 +444,25 @@ mod tests {
         let strips = app.mixer_fx_snapshot().strips;
         assert_eq!(strips.keys().collect::<Vec<_>>(), [&strip], "and nothing of the version that is gone");
         assert_eq!(strips[&strip].iter().map(|slot| (slot.name.as_str(), slot.bypassed)).collect::<Vec<_>>(), [("Off", true)]);
+    }
+
+    /// A name that is free again can still have the fader and effects of the file that is gone.
+    #[test]
+    fn a_new_version_does_not_start_with_the_fader_and_effects_of_a_deleted_file() {
+        use crate::mixer_fx::tests::{MockHostHandle, MockHostState};
+        let (_scratch, mut app) = open("mixer-write-name");
+        app.install_mock_fx_host(Box::new(MockHostHandle { inner: Arc::new(std::sync::Mutex::new(MockHostState::new(0))) }));
+        let gone = SampleIdentity::File("normal-hitnormal3.wav".into());
+        app.set_lane_gain(gone.clone(), 0.5);
+        app.mixer_fx_add_insert(&lane_strip(&gone), "Old.vst3".into(), None, None).unwrap();
+        app.set_lane_gain(SampleIdentity::File("normal-hitnormal2.wav".into()), 0.25);
+        app.start_mixer_write().unwrap();
+        wait(&mut app, rendered);
+        let kick = app.mixer_write().unwrap().iter().position(|sound| crate::lane_name(&sound.lane) == "normal-hitnormal2").unwrap();
+        assert_eq!(app.write_mixer_sounds(&[kick]), Ok(1));
+        assert!(app.document().unwrap().composer.hitsounds().lanes().iter().any(|lane| lane.plays_as() == gone), "the new version has the free name");
+        assert_eq!((app.lane_gain(&gone), app.mixer_fx_snapshot().strips.len()), (1.0, 0));
+        assert!((heard(&app, "normal-hitnormal2") - 0.125).abs() < 0.001);
     }
 
     /// The effect that is on leaves the Mixer although the file gets the same bytes, and one that

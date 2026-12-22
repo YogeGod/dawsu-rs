@@ -28,6 +28,7 @@
 - Every effect in the Mixer has its own button above the fader. Click it to open the effect, right-click it to turn it on or off, and drag it to another strip to copy it.
 - **Write into sounds…** in the Mixer makes new versions of your sounds with the fader volume and the effects in them, because osu! plays the sounds without the Mixer. Listen to each sound before and after. <kbd>Ctrl</kbd>+<kbd>Z</kbd> brings the old sounds back.
 - The Sample Editor and the Mixer now show the same effects for a lane. An effect you add in one shows in the other, and stays when you close the Sample Editor. **Bounce & Replace lane** writes the effects that are on into the sound; they then leave the list. The fader keeps its place.
+- What you set in an effect's own window is now saved with the map, also when you close that window with its X or quit dawsu!.
 - Drum sounds get the right drum more often when dawsu! sorts them by how they sound, above all toms, hi-hats and cymbals. dawsu! listens to your sounds once again for this.
 - **Import MIDI…** with a drum kit on puts the notes on the kit's drums. Before, kick, snare, hat and crash could land on the plain osu! lanes. Pick a drum for each note the kit does not know, or leave it out.
 - **Sound sets** are now called **Saved hits** in menus and messages. Your saved files stay the same.

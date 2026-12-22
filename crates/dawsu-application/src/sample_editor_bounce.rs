@@ -59,6 +59,7 @@ impl Application {
         if self.editor_view.sample_editor.vst.is_bouncing() {
             return Err("A sample bounce is already in progress.".into());
         }
+        self.ensure_no_effect_loads()?;
         self.editor_view.sample_editor.vst.pending_silent_bounce = None;
         self.editor_view.sample_editor.error = None;
 

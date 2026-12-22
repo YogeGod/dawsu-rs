@@ -647,6 +647,7 @@ Version: Normal
             app.poll();
             assert_eq!(loaded.is_err(), closes);
             assert_eq!(app.jobs.async_jobs.is_adding_mixer_fx(), !closes, "the next difficulty can add effects at once");
+            assert_eq!(app.ensure_no_effect_loads().is_err(), !closes, "a bounce waits for the effect that is being added");
             if !closes {
                 assert_eq!(app.mixer_fx_snapshot().strips["master"][0].unavailable_reason.as_deref(), Some("the file is gone"), "the load counts");
             }

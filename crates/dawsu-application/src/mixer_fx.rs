@@ -34,6 +34,24 @@ impl Application {
         self.plugins.mixer_versions.insert(new);
     }
 
+    /// Drops the fader and effects kept for `sound`, a file that is new now: they are left from a
+    /// deleted file of the same name.
+    pub(crate) fn forget_fader_and_effects(&mut self, sound: &SampleIdentity) {
+        if self.playback.lane_gains.contains_key(sound) {
+            self.set_lane_gain(sound.clone(), 1.0);
+        }
+        let mutation = self.plugins.mixer_fx.forget_strip(&lane_strip(sound));
+        if mutation.changed {
+            self.apply_mixer_fx_mutation(mutation);
+        }
+    }
+
+    /// Refuses to put the Mixer into a sound while an effect is being added: it would land on the
+    /// sound that goes away.
+    pub(crate) fn ensure_no_effect_loads(&self) -> Result<(), String> {
+        if self.jobs.async_jobs.is_adding_mixer_fx() { Err("Wait until the effect is loaded, then try again.".into()) } else { Ok(()) }
+    }
+
     /// Whether `sound` is a version that no lane has now, so that only Undo or Redo brings it back.
     pub(crate) fn is_for_undo_only(&self, hits: &Hitsounds, sound: &SampleIdentity) -> bool {
         self.plugins.mixer_versions.contains(sound)
@@ -491,6 +509,33 @@ Version: Diff
         assert_eq!(swapped.strips["song"].iter().map(|slot| slot.editor_open).collect::<Vec<_>>(), [false, true]);
         let on = app.plugins.mixer_fx.effects_that_are_on(&mut app.plugins.vst3, "song");
         assert_eq!(on[0].state_a_b64.as_deref(), Some("turned"), "a render has the settings the user hears");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn what_is_set_in_an_open_window_is_kept_by_a_save_and_by_quitting() {
+        let (root, osu) = make_temp_mapset("window-save");
+        let mock = Arc::new(Mutex::new(MockHostState::new(0)));
+        let mut app = open_test_app(&root, &osu, Arc::clone(&mock));
+        let all = app.mixer_fx_add_insert("song", "C:/Plugins/Eq.vst3".into(), None, None).unwrap();
+        app.mixer_fx_open_editor("song", &all.strips["song"][0].slot_id).unwrap();
+        let path = app.document().unwrap().path.clone();
+        let turn = |to: &str| mock.lock().unwrap().plugins.values_mut().for_each(|plugin| plugin.state = to.into());
+        let stored = |app: &Application| {
+            let project = crate::project::Project::load(app.doc_session.project_root.as_ref().unwrap(), None, &path).unwrap();
+            project.settings.mixer_fx.unwrap().strips["song"][0].state_a_b64.clone().unwrap()
+        };
+        turn("turned");
+        app.save_with_backups(root.join("backups"));
+        while app.is_busy() {
+            app.poll();
+        }
+        assert_eq!((stored(&app), app.error()), ("turned".into(), None));
+        // Quitting saves the session before it closes the map.
+        turn("again");
+        app.save_session().unwrap();
+        app.close_document();
+        assert_eq!(stored(&app), "again");
         let _ = std::fs::remove_dir_all(root);
     }
 

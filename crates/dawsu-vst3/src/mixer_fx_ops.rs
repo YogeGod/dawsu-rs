@@ -138,6 +138,31 @@ impl MixerFxManager {
         }
     }
 
+    /// Stores what every plug-in with an open window is set to in the session. True when that
+    /// changed it. A window closed with its own X is only hidden, so it still counts as open.
+    pub fn keep_open_window_settings(&mut self, vst3: &mut Vst3Manager) -> bool {
+        let slots = |(strip, slots): (&String, &Vec<FxSlotConfig>)| slots.iter().map(|slot| (strip.clone(), slot.slot_id.clone())).collect::<Vec<_>>();
+        let slots: Vec<(String, String)> = self.session.strips.iter().flat_map(slots).collect();
+        let before = self.session.clone();
+        for (strip, slot_id) in slots {
+            self.keep_window_settings(vst3, &strip, &slot_id);
+        }
+        let changed = self.session != before;
+        if changed {
+            self.revision = self.revision.wrapping_add(1);
+        }
+        changed
+    }
+
+    /// Empties `strip`, without an undo step: its name belongs to another sound now.
+    pub fn forget_strip(&mut self, strip: &str) -> MixerFxMutation {
+        let Some(slots) = self.session.strips.remove(strip) else { return MixerFxMutation::default() };
+        self.rebuild_lane_strip_ids();
+        self.revision = self.revision.wrapping_add(1);
+        let unload_after_graph = slots.into_iter().map(|slot| slot.slot_id).collect();
+        MixerFxMutation { changed: true, rebuild_graph: true, resync_cues: true, unload_after_graph }
+    }
+
     /// The effects of `strip` that are not bypassed, in order, with their current settings. Only an
     /// open plug-in window can have newer ones than the session: closing it keeps them there.
     pub fn effects_that_are_on(&mut self, vst3: &mut Vst3Manager, strip: &str) -> Vec<FxSlotConfig> {

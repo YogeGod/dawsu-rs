@@ -32,8 +32,7 @@ pub fn show(button: &egui::Response, app: &mut Application, mixer: &mut Mixer, k
 /// Runs what an insert button above the fader of strip `key` asked for.
 pub(super) fn insert_ask(app: &mut Application, mixer: &mut Mixer, key: &str, ask: StripAsk) {
     let result = match ask {
-        StripAsk::OpenInsert { slot_id, open: true } => app.mixer_fx_open_editor(key, &slot_id),
-        StripAsk::OpenInsert { slot_id, open: false } => app.mixer_fx_close_editor(key, &slot_id),
+        StripAsk::OpenInsert { slot_id } => app.mixer_fx_open_editor(key, &slot_id),
         StripAsk::BypassInsert { slot_id, bypassed } => app.mixer_fx_set_bypass(key, &slot_id, bypassed),
         StripAsk::CopyInsert(drag) => {
             let from = mixer.fx.as_ref().and_then(|fx| fx.strips.iter().find(|(_, slots)| slots.iter().any(|s| s.slot_id == drag.slot_id)));

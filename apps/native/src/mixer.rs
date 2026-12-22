@@ -249,10 +249,10 @@ enum StripAsk {
     /// The "e" button on lane strips to open the Sample Editor for that lane.
     EditSample,
     Select,
-    /// An insert button above the fader: open or close its window, or turn it on or off.
+    /// An insert button above the fader: show its window, or turn it on or off. The window's own X
+    /// only hides it without telling, so the button never closes it.
     OpenInsert {
         slot_id: String,
-        open: bool,
     },
     BypassInsert {
         slot_id: String,
@@ -743,7 +743,7 @@ mod tests {
                         let asks = strip(ui, name, size, name, None, ("", ""), StripIcon::Hitsounds, None, state, 1.0, (0.0, 2.0), 0.0, Some(slots), None);
                         for ask in asks {
                             match ask {
-                                StripAsk::OpenInsert { slot_id, open: true } => asked.push((name, format!("open {slot_id}"))),
+                                StripAsk::OpenInsert { slot_id } => asked.push((name, format!("open {slot_id}"))),
                                 StripAsk::BypassInsert { slot_id, bypassed: true } => asked.push((name, format!("off {slot_id}"))),
                                 StripAsk::CopyInsert(drag) => asked.push((name, format!("copy {}", drag.slot_id))),
                                 _ => {}

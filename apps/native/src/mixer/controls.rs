@@ -90,7 +90,7 @@ fn insert_buttons(ui: &mut egui::Ui, r: Rect, id: egui::Id, strip: &str, slots: 
             crate::browser::paint_drag_chip(ui.ctx(), id, pos, format!("Copy {}", slot.name));
         }
         if resp.clicked() {
-            asks.push(StripAsk::OpenInsert { slot_id: slot.slot_id.clone(), open: !slot.editor_open });
+            asks.push(StripAsk::OpenInsert { slot_id: slot.slot_id.clone() });
         }
         if resp.secondary_clicked() {
             asks.push(StripAsk::BypassInsert { slot_id: slot.slot_id.clone(), bypassed: !slot.bypassed });

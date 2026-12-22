@@ -8,8 +8,9 @@ use crate::sweep::{KeepRules, is_kept_by_rules, map_stamps, project_texts, sweep
 use crate::{Application, layers, pending, recovery};
 use dawsu_foundation::SampleIdentity;
 use std::collections::BTreeSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
 const OTHER_SESSION: &str = "Another dawsu! window has this mapset open. Close it first.";
@@ -164,12 +165,33 @@ pub fn find_unused_sounds(request: UnusedSoundsRequest) -> Result<UnusedSounds, 
     Ok(found)
 }
 
+/// The files the open difficulty plays as it is on disk. Working them out reads the whole
+/// difficulty, and Media asks after each edit, so they are kept until the file or the list of
+/// files in its folder changes.
+#[derive(Default)]
+pub(crate) struct PlayedOnDisk(Mutex<Option<(u64, BTreeSet<String>)>>);
+
+impl PlayedOnDisk {
+    fn names(&self, document: &crate::Document) -> BTreeSet<String> {
+        let mut hasher = DefaultHasher::new();
+        (document.file.original_bytes(), &document.files).hash(&mut hasher);
+        let of = hasher.finish();
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, names)) = kept.as_ref().filter(|(kept_of, _)| *kept_of == of) {
+            return names.clone();
+        }
+        let names = pending::played_names(&document.file, &document.files);
+        *kept = Some((of, names.clone()));
+        names
+    }
+}
+
 impl Application {
     /// The mapset files the open difficulty plays, lowercased: those of the hits and sliders shown
     /// now, and those of its file on disk, which also plays blank hitnormals and mixes.
     pub fn played_files(&self) -> BTreeSet<String> {
         let Some(document) = self.doc_session.document.as_ref() else { return BTreeSet::new() };
-        let on_disk = pending::played_names(&document.file, &document.files);
+        let on_disk = self.doc_session.played_on_disk.names(document);
         let names = pending::hit_files(document.composer.hitsounds()).into_iter().chain(on_disk);
         names.map(|name| name.replace('\\', "/").to_ascii_lowercase()).collect()
     }

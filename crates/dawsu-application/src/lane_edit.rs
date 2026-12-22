@@ -27,6 +27,7 @@ impl Application {
         // as a separate row. Once bound it inherits the logical slot's visibility.
         let new_lane = !d.composer.lanes.contains(&lane);
         d.pending.add(&name, &staged.bytes)?;
+        self.forget_fader_and_effects(&SampleIdentity::File(name.clone()));
         self.register_samples(vec![(name, staged.clip)], false);
         if new_lane {
             self.doc_session.document.as_mut().expect("open document").composer.history.update_external(|hits| hits.set_lane_hidden(&lane, true));

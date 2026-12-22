@@ -472,18 +472,21 @@ impl Application {
         Ok(())
     }
 
-    /// Saves what is picked inside the loaded VST3 instruments: the Drum VST3 state goes into
-    /// the map's session, the keysound track states into the Keysound project. Call before the
-    /// map is saved, closed or switched, and when a plug-in window may have closed.
+    /// Saves what is picked inside the loaded VST3 plug-ins: the Drum VST3 state and the settings
+    /// of the Mixer's effects go into the map's session, the keysound track states into the
+    /// Keysound project. Call before the map is saved, closed or switched, and when a plug-in
+    /// window may have closed.
     pub fn remember_vst3_instruments(&mut self) {
+        let mut session_changed = self.plugins.mixer_fx.keep_open_window_settings(&mut self.plugins.vst3);
         if let Some(instance_id) = self.plugins.drum_vst.as_ref().map(|v| v.instance_id.clone())
             && let Some(state) = read_state(self, &instance_id)
             && self.plugins.drum_vst_state_b64.as_deref() != Some(state.as_str())
         {
             self.plugins.drum_vst_state_b64 = Some(state);
-            if let Err(err) = self.write_session(None, None, None, None) {
-                self.shell.status = err;
-            }
+            session_changed = true;
+        }
+        if session_changed && let Err(err) = self.write_session(None, None, None, None) {
+            self.shell.status = err;
         }
         if self.capture_keysound_vst3_states() {
             let history = &mut self.keysound.keysound_history;

@@ -121,6 +121,7 @@ impl Application {
                 external_osu_changed: false,
                 sample_watch: sample_watch::Watch::default(),
                 osu_watch: osu_watch::OsuWatch::default(),
+                played_on_disk: Default::default(),
             },
             playback: PlaybackState {
                 audio,

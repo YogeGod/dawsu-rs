@@ -141,6 +141,7 @@ pub(crate) struct DocSessionState {
     pub(crate) external_osu_changed: bool,
     pub(crate) sample_watch: sample_watch::Watch,
     pub(crate) osu_watch: osu_watch::OsuWatch,
+    pub(crate) played_on_disk: crate::unused_sounds::PlayedOnDisk,
 }
 
 pub(crate) struct PlaybackState {
