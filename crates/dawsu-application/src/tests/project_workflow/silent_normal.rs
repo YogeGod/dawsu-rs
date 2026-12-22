@@ -129,6 +129,26 @@ fn shown(app: &Application) -> Vec<(i64, String, i32)> {
     hits.moments().iter().flat_map(|m| m.hits().map(|lane| (m.time().ms() as i64, project::lane_key(lane), m.hit_volume(lane)))).collect()
 }
 
+/// The volumes of the first slider's start and of the slider itself.
+fn slider_volumes(app: &Application) -> (i32, i32) {
+    let hits = app.document().unwrap().composer.hitsounds();
+    (hits.moment(MomentId(0)).volume(), hits.bodies()[0].volume())
+}
+
+/// What a recovery copy brings back after one more edit, on the last hit.
+fn recovered(mut app: Application) -> Application {
+    let last = app.document().unwrap().composer.hitsounds().moments().len() - 1;
+    draw(&mut app, last, 33, &[skin(SampleSet::Soft, Hitsound::Normal)]);
+    app.poll();
+    let offer = app.write_recovery_copy().unwrap().unwrap();
+    let mut restored = Application::create(crate::Preferences::default(), false, None, None, false, app.shell.data_root.clone());
+    restored.doc_session.project_root = app.doc_session.project_root.clone();
+    restored.restore_recovery(&offer.id).unwrap();
+    wait(&mut restored);
+    assert!(restored.shell.error.is_none(), "{:?}", restored.shell.error);
+    restored
+}
+
 /// The blanks dawsu! made are no sounds the mapper drew, so the timeline has no lane for them.
 fn assert_no_lane_for_blanks(app: &Application) {
     let hits = app.document().unwrap().composer.hitsounds();
@@ -199,10 +219,6 @@ fn silent_normal_on_a_slider_start_saves_the_slider_volume_too() {
         hits.set_body_volume(0, 40);
         hits.set_moment_state(MomentId(0), 40, [(clap.clone(), 40)]);
     });
-    let volumes = |app: &Application| {
-        let hits = app.document().unwrap().composer.hitsounds();
-        (hits.moment(MomentId(0)).volume(), hits.bodies()[0].volume())
-    };
     let drawn = shown(&app);
     save_through_summary(&mut app, scratch.path("backups"));
     assert!(app.output_problems().is_empty(), "nothing is left out of the difficulty");
@@ -212,25 +228,37 @@ fn silent_normal_on_a_slider_start_saves_the_slider_volume_too() {
     let bytes = fs::read(&path).unwrap();
 
     // A recovery copy taken after that Save makes the same difficulty again.
-    let recovers = |mut app: Application| {
-        draw(&mut app, 2, 33, &[skin(SampleSet::Soft, Hitsound::Normal)]);
-        app.poll();
-        let offer = app.write_recovery_copy().unwrap().unwrap();
-        let mut restored = Application::create(crate::Preferences::default(), false, None, None, false, app.shell.data_root.clone());
-        restored.doc_session.project_root = app.doc_session.project_root.clone();
-        restored.restore_recovery(&offer.id).unwrap();
-        wait(&mut restored);
-        assert!(restored.shell.error.is_none(), "{:?}", restored.shell.error);
-        assert_eq!(volumes(&restored), (40, 40));
-    };
-    recovers(app);
+    assert_eq!(slider_volumes(&recovered(app)), (40, 40));
 
     let mut app = opened(&scratch, &path);
-    assert_eq!((shown(&app), volumes(&app)), (drawn, (40, 40)));
+    assert_eq!((shown(&app), slider_volumes(&app)), (drawn, (40, 40)));
     save_through_summary(&mut app, scratch.path("backups"));
     assert_eq!(fs::read(&path).unwrap(), bytes);
     // So does one taken after a Save that found the blank and the clap already in place.
-    recovers(app);
+    assert_eq!(slider_volumes(&recovered(app)), (40, 40));
+}
+
+#[test]
+fn silent_normal_already_on_a_slider_start_lets_the_slider_take_another_volume() {
+    let scratch = Scratch::new("silent-normal-slider-in-place");
+    let (dir, path, _) = one_map(&scratch, "");
+    fs::write(dir.join("soft-hitnormal5.wav"), crate::STANDARD_SILENT_WAV).unwrap();
+    let slider = "256,192,2000,2,0,L|356:192,1,100,8|0,2:3|2:0,0:0:0:0:\n256,192,6000,1,0,0:0:0:0:\n";
+    fs::write(&path, format!("{}{slider}", MAP.replace("4,2,0,80", "4,2,5,80"))).unwrap();
+    let mut app = opened(&scratch, &path);
+    // Without the mapper's own blank the start needs one again, and that is what it has already.
+    app.doc_session.document.as_mut().unwrap().composer.apply("Quieter slider", |hits| {
+        let blank = dawsu_hitsounding::rules::read_sample_file_name("soft-hitnormal5.wav").unwrap();
+        assert!(hits.moment(MomentId(0)).has_hit(&blank));
+        hits.remove_hit(MomentId(0), &blank);
+        hits.set_body_volume(0, 40);
+        hits.set_volume(MomentId(0), 80);
+    });
+    save_through_summary(&mut app, scratch.path("backups"));
+    assert!(app.output_problems().is_empty(), "nothing is left out of the difficulty");
+    assert_eq!(slider_volumes(&recovered(app)), (80, 40));
+    assert_eq!(slider_volumes(&opened(&scratch, &path)), (80, 40));
+    assert_eq!(count(&osu_plays(&path), "drum-", "hitclap5"), 1);
 }
 
 #[test]

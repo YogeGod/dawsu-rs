@@ -16,7 +16,7 @@ use dawsu_hitsounding::{
     Compiled, Decompiled, Hitsounds, Lane, LaneSource, MomentId, Place, Placement, ProblemKind, SaveProblem, compile, compile::merge_roles, decompile,
 };
 use dawsu_osu_format::{FolderIndex, OsuFile};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -94,9 +94,6 @@ pub(crate) fn stage_in_file_with_options(
         Decompiled::Cancelled => return Err("Sample mix preparation cancelled".into()),
         Decompiled::UnsupportedMode { .. } => return Err("Cannot mix this difficulty".into()),
     };
-    if let Some(drawn) = drawn {
-        hits.set_body_volumes_beside_mixes(drawn, problems);
-    }
     let mut files = MixFiles::default();
     if let Some(settings) = settings {
         // Generate always masters its mixes: the Auto-fix box only re-encodes single-sound copies,
@@ -136,6 +133,13 @@ pub(crate) fn stage_in_file_with_options(
             silent,
             cancel,
         )?;
+    }
+    if let Some(drawn) = drawn {
+        // A start that has its mix already stays as it is, and its slider too: the mapper may have
+        // given the slider a volume of its own since, as beside any other hit that is there already.
+        let changed: HashSet<_> = hits.moments().iter().filter(|m| m.is_changed()).map(|m| m.place()).collect();
+        let changed: Vec<_> = problems.iter().filter(|problem| changed.contains(&problem.place)).cloned().collect();
+        hits.set_body_volumes_beside_mixes(drawn, &changed);
     }
     match compile(&file, &hits, placement, cancel, &mut |_, _| {}) {
         Compiled::Done { file, problems } if problems.is_empty() => {
