@@ -227,6 +227,13 @@ pub fn icon_toggle(ui: &mut Ui, icon: &str, size: egui::Vec2, icon_size: f32, on
     response
 }
 
+/// `button` lit like the tools of the toolbar while it is `on`. While it is off, egui draws the
+/// outline, which follows the mouse and the keyboard: a set `stroke` would replace that.
+pub fn lit(button: egui::Button<'_>, on: bool) -> egui::Button<'_> {
+    let (fill, edge, _) = crate::ribbon::active_face(&palette());
+    if on { button.fill(fill).stroke(edge) } else { button.fill(Color32::TRANSPARENT) }
+}
+
 /// The width the two tabs of the bottom panel take from the lane names' column.
 pub fn panel_tabs_width(names_w: f32) -> f32 {
     names_w - 25.

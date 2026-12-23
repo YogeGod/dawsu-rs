@@ -330,7 +330,7 @@ pub fn show_popover(
     let p = crate::theme::palette();
     let screen = ctx.content_rect();
     let pop_w = 300.0;
-    let pop_h = if keys_mode { 146.0 } else { 200.0 };
+    let pop_h = if keys_mode { 146.0 } else { 210.0 };
     let pos = Pos2::new(
         anchor.x.clamp(screen.left() + 8.0, (screen.right() - pop_w - 8.0).max(screen.left() + 8.0)),
         anchor.y.clamp(screen.top() + 8.0, (screen.bottom() - pop_h - 8.0).max(screen.top() + 8.0)),

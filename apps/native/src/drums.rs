@@ -415,13 +415,13 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
     // 140 px, then ▾; lit while an instrument plays the kit.
     let p = crate::theme::palette();
     let short = if name.chars().count() > 18 { format!("{}…", name.chars().take(17).collect::<String>()) } else { name.clone() };
-    let (fill, edge, ink) = if active.is_some() { crate::ribbon::active_face(&p) } else { (egui::Color32::TRANSPARENT, egui::Stroke::NONE, p.text) };
+    let ink = if active.is_some() { crate::ribbon::active_face(&p).2 } else { p.text };
     let text = (egui::RichText::new(&short).size(12.0).color(ink), crate::controls::arrow(crate::controls::Way::Down, ink));
     let button = match crate::chrome::icon(ui.ctx(), "Piano") {
         Some(t) => egui::Button::new((egui::Image::new((t.id(), egui::vec2(13.0, 13.0))).tint(ink), text)),
         None => egui::Button::new(text),
     };
-    let button = button.fill(fill).stroke(edge).corner_radius(RADIUS_SMALL).min_size(egui::vec2(0.0, 26.0));
+    let button = crate::controls::lit(button, active.is_some()).corner_radius(RADIUS_SMALL).min_size(egui::vec2(0.0, 26.0));
     let stay = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
     let force = state.force_open_picker;
     let list = |ui: &mut egui::Ui| {
@@ -523,6 +523,9 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
         menu
     };
     crate::controls::named_list(ui, &menu.0, &short);
+    if active.is_some() {
+        crate::controls::focus_ring(ui, menu.0.rect, &menu.0);
+    }
     // The ribbon clears the request once a kept pass opened the list (see `opened_picker`).
     state.opened_picker |= force;
     state.held_open = force || menu.1.is_some();

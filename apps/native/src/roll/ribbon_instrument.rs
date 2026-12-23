@@ -225,7 +225,7 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
         use crate::controls::{Way, arrow};
         ui.spacing_mut().button_padding.x = 5.0;
         let p = crate::theme::palette();
-        let (fill, edge, ink) = if has_external { crate::ribbon::active_face(&p) } else { (Color32::TRANSPARENT, egui::Stroke::NONE, p.text) };
+        let ink = if has_external { crate::ribbon::active_face(&p).2 } else { p.text };
         let button = if compact {
             match crate::chrome::icon(ui.ctx(), "Piano") {
                 Some(t) => egui::Button::image(egui::Image::new((t.id(), vec2(13.0, 13.0))).tint(ink)).min_size(vec2(24.0, 26.0)),
@@ -239,7 +239,7 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
                 None => egui::Button::new(text).min_size(vec2(0.0, 26.0)),
             }
         };
-        let button = button.fill(fill).stroke(edge).corner_radius(crate::theme::RADIUS_SMALL);
+        let button = crate::controls::lit(button, has_external).corner_radius(crate::theme::RADIUS_SMALL);
         let stay = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
         let menu = egui::containers::menu::MenuButton::from_button(button).config(stay).ui(ui, |ui| {
             if let Some(ref summary) = summary {
@@ -249,6 +249,9 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
             }
         });
         menu.0.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Track instrument"));
+        if has_external {
+            crate::controls::focus_ring(ui, menu.0.rect, &menu.0);
+        }
         menu.0.on_hover_text(format!("Keysounds instrument: {full_name}. Click to choose Built-in synth, VST3, or SFZ/SF2"));
 
         if !compact {

@@ -66,6 +66,45 @@ fn every_lit_toolbar_button_is_the_same_soft_blue() {
     }
 }
 
+/// The outline of the button `label`.
+fn outline(harness: &Harness<'_, Native>, label: &str) -> egui::Stroke {
+    let at = harness.get_by_label(label).rect();
+    let found = shapes(harness).filter_map(|s| match s {
+        Shape::Rect(r) if (r.rect.center() - at.center()).length() < 1.0 && (r.rect.size() - at.size()).length() < 3.0 => Some(r.stroke),
+        _ => None,
+    });
+    found.last().unwrap_or_default()
+}
+
+/// The instrument buttons are soft blue with an instrument in them. Without one they have the
+/// outline of a normal button, which follows the mouse and the keyboard.
+#[test]
+fn the_instrument_buttons_light_up_and_still_follow_the_mouse() {
+    let _palette = palette_lock();
+    let scratch = Scratch::new("screens-instrument");
+    let mut harness = open(&scratch, WIDE);
+    harness.get_by_label("Drums").click();
+    harness.run_steps(4);
+    let follows = |harness: &mut Harness<'_, Native>, label: &str| {
+        harness.hover_at(egui::pos2(800.0, 500.0));
+        harness.run_steps(12);
+        let still = outline(harness, label);
+        let at = harness.get_by_label(label).rect().center();
+        harness.hover_at(at);
+        harness.run_steps(12);
+        let pointed = outline(harness, label);
+        assert!(still.width > 0.0 && still.color.a() > 0 && pointed != still, "{label}: {still:?}, then {pointed:?}");
+    };
+    follows(&mut harness, "Lane samples ▾");
+    super::ux_wave3::install_silent_drum_vst(&mut harness.state_mut().app, true);
+    harness.run_steps(4);
+    let (fill, edge, _) = crate::ribbon::active_face(&theme::palette());
+    assert_eq!((fill_of(&harness, harness.get_by_label("GGD P5 ▾").rect()), outline(&harness, "GGD P5 ▾")), (Some(fill), edge));
+    harness.state_mut().open_keysounds_mode();
+    harness.run_steps(4);
+    follows(&mut harness, "Track instrument");
+}
+
 /// One icon, one meaning: the stacked layers are Default hitsounding.
 #[test]
 fn ghosts_has_an_icon_of_its_own() {
