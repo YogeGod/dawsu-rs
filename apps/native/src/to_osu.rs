@@ -159,7 +159,7 @@ fn body(ui: &mut egui::Ui, app: &Application, window: &ToOsu, asked: &mut Asked)
         spinner(ui, "Comparing with osu!…");
     } else if let Some(plan) = window.plan() {
         if plan.unknown_map {
-            let text = "This looks like another map: nothing in this folder is from the project. If it is the right one, switch on its difficulties.";
+            let text = "This looks like another map: no difficulty here has a file name from the project. If it is the right map, switch them on.";
             ui.label(RichText::new(text).color(p.warning));
         }
         difficulties(ui, plan, idle, asked);
@@ -242,32 +242,37 @@ fn details(row: &Row) -> Option<String> {
 }
 
 fn sounds(ui: &mut egui::Ui, plan: &Plan, idle: bool, asked: &mut Asked) {
-    let p = crate::theme::palette();
-    let mut line = |title: &str, names: &[String], color| {
-        if !names.is_empty() {
-            ui.label(RichText::new(format!("{title}: {}", some_of(names))).size(12.5).color(color));
-        }
-    };
-    line("New sounds", &plan.added, p.secondary);
-    line("Replaced sounds", &plan.replaced, p.secondary);
-    line("These sounds are different in osu!, and not from this project", &plan.conflicts, p.warning);
-    for other in &plan.affected {
-        let text = format!("{} stays as it is, but these sounds change in it", other.difficulty);
-        line(&text, &other.sounds, p.warning);
-    }
+    // A big mapset can name hundreds. The buttons under them stay in the window.
+    egui::ScrollArea::vertical().id_salt("to-osu-sounds").max_height(180.0).auto_shrink([false, true]).show(ui, |ui| sound_lists(ui, plan));
     if !plan.to_agree().is_empty() {
         let mut on = !plan.blocked();
         if ui.add_enabled(idle, egui::Checkbox::new(&mut on, AGREE)).changed() {
             asked.agree = Some(on);
         }
     }
-    let mut line = |title: &str, names: &[String], color| {
+}
+
+fn sound_lists(ui: &mut egui::Ui, plan: &Plan) {
+    let p = crate::theme::palette();
+    let mut line = |title: &str, names: &[String], shown: String, color| {
         if !names.is_empty() {
-            ui.label(RichText::new(format!("{title}: {}", some_of(names))).size(12.5).color(color));
+            ui.label(RichText::new(format!("{title}: {shown}")).size(12.5).color(color));
         }
     };
-    line("These sounds play in osu! but are not in the project. Delete them there if you do not want them", &plan.still_play, p.warning);
-    line("Not in the project any more, still in osu!", &plan.leftovers, p.muted);
+    // The mapper agrees to the first two, so every name is there.
+    line("These sounds are different in osu!, and not from this project", &plan.conflicts, plan.conflicts.join(", "), p.warning);
+    for other in &plan.affected {
+        let title = format!("{} stays as it is, but these sounds change in it", other.difficulty);
+        line(&title, &other.sounds, other.sounds.join(", "), p.warning);
+    }
+    for (title, names, color) in [
+        ("These sounds play in osu! but are not in the project. Delete them there if you do not want them", &plan.still_play, p.warning),
+        ("New sounds", &plan.added, p.secondary),
+        ("Replaced sounds", &plan.replaced, p.secondary),
+        ("Not in the project any more, still in osu!", &plan.leftovers, p.muted),
+    ] {
+        line(title, names, some_of(names), color);
+    }
 }
 
 fn some_of(names: &[String]) -> String {

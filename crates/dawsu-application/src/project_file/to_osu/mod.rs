@@ -68,7 +68,7 @@ impl Row {
     }
 }
 
-/// A difficulty that is not exported, but plays a sound that is.
+/// A difficulty or storyboard that is not exported, but plays a sound that is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Affected {
     pub difficulty: String,
@@ -96,6 +96,9 @@ pub struct Plan {
     pub leftovers: Vec<String>,
     agreed: BTreeSet<String>,
     writes: Vec<FileWrite>,
+    /// The difficulties and storyboards in osu! that are not written, with the SHA-256 they had. What
+    /// the window says about them holds only for that.
+    stays: Vec<(PathBuf, String)>,
     /// The difficulties written as a whole: the file name in the project, and the path in osu!.
     whole: Vec<(String, PathBuf)>,
     exported: Exported,
@@ -171,5 +174,14 @@ pub(crate) fn check_folder(data: &Path, folder: &Path) -> Result<PathBuf, String
 }
 
 fn is_difficulty(name: &str) -> bool {
-    !name.contains('/') && Path::new(name).extension().is_some_and(|e| e.eq_ignore_ascii_case("osu"))
+    has_ending(name, "osu")
+}
+
+fn is_storyboard(name: &str) -> bool {
+    has_ending(name, "osb")
+}
+
+/// A file right in the map's folder.
+fn has_ending(name: &str, ending: &str) -> bool {
+    !name.contains('/') && Path::new(name).extension().is_some_and(|e| e.eq_ignore_ascii_case(ending))
 }

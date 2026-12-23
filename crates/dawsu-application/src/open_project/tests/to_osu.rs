@@ -130,6 +130,22 @@ fn agreeing_to_replace_a_sound_counts_for_one_export() {
         assert_eq!(app.to_osu().unwrap().error(), None);
         assert_eq!(std::fs::read(&sound).unwrap(), wave(2000));
     }
+    // One that stops counts, too: the mapper did not see the newest sound.
+    std::fs::write(&sound, wave(5000)).unwrap();
+    app.check_to_osu_again();
+    app.poll();
+    check(&mut app);
+    app.agree_in_osu(true);
+    app.poll();
+    check(&mut app);
+    std::fs::write(&sound, wave(6000)).unwrap();
+    app.export_to_osu();
+    settle(&mut app);
+    check(&mut app);
+    let window = app.to_osu().unwrap();
+    assert!(window.error().unwrap().contains("changed since the check"), "{:?}", window.error());
+    assert!(window.plan().unwrap().blocked());
+    assert_eq!(std::fs::read(&sound).unwrap(), wave(6000));
 }
 
 /// So the first Export does not take them for the mapper's own.

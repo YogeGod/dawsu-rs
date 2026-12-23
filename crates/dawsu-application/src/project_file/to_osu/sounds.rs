@@ -35,10 +35,13 @@ pub(super) fn played(file: &OsuFile, names: &[String]) -> BTreeSet<String> {
     if !matches!(mode, 0 | 2)
         && let Ok((indexes, used)) = layers::reservations_in([("difficulty.osu", &Read { file: file.clone(), warnings: Vec::new() })])
     {
+        let used: BTreeSet<String> = used.iter().map(|name| stem(name)).collect();
         let can_play = |name: &str| {
             let name = name.to_lowercase();
             let standard = read_sample_file_name(name.strip_prefix("taiko-").unwrap_or(&name));
-            used.contains(&name) || matches!(standard, Some(SampleIdentity::Standard { index, .. }) if indexes.contains(&index.get()))
+            // `used` has no folders.
+            used.contains(&stem(name.rsplit('/').next().unwrap_or(&name)))
+                || matches!(standard, Some(SampleIdentity::Standard { index, .. }) if indexes.contains(&index.get()))
         };
         sounds.extend(names.iter().filter(|name| is_sound(name) && can_play(name)).cloned());
     }
@@ -136,13 +139,13 @@ mod tests {
 
     #[test]
     fn taiko_and_mania_play_every_sound_with_an_index_or_name_they_use() {
-        let names = ["key.wav", "other.wav", "soft-hitclap2.wav", "soft-hitclap3.wav", "taiko-drum-hitnormal2.wav"].map(str::to_owned);
+        let names = ["other.wav", "soft-hitclap2.wav", "soft-hitclap3.wav", "sounds/Key.ogg", "taiko-drum-hitnormal2.wav"].map(str::to_owned);
         for mode in [1, 3] {
             let map = format!(
-                "osu file format v14\n\n[General]\nMode: {mode}\n\n[TimingPoints]\n0,500,4,2,2,70,1,0\n\n[HitObjects]\n64,192,1000,1,0,0:0:0:0:key.wav\n"
+                "osu file format v14\n\n[General]\nMode: {mode}\n\n[TimingPoints]\n0,500,4,2,2,70,1,0\n\n[HitObjects]\n64,192,1000,1,0,0:0:0:0:sounds/key.wav\n"
             );
             let sounds = played(&OsuFile::read(map.into_bytes()).file, &names);
-            assert_eq!(sounds, BTreeSet::from(["key.wav", "soft-hitclap2.wav", "taiko-drum-hitnormal2.wav"].map(str::to_owned)), "mode {mode}");
+            assert_eq!(sounds, BTreeSet::from(["soft-hitclap2.wav", "sounds/Key.ogg", "taiko-drum-hitnormal2.wav"].map(str::to_owned)), "mode {mode}");
         }
     }
 }

@@ -1,6 +1,6 @@
 //! What an Export would do to each difficulty and sound. Nothing is written here.
 
-use super::{CANCELLED, Cancel, Choices, FileWrite, Plan, Request, Row, State, copy, is_difficulty, sounds};
+use super::{CANCELLED, Cancel, Choices, FileWrite, Plan, Request, Row, State, copy, is_difficulty, is_storyboard, sounds};
 use crate::project_file::links::{self, ExportedDifficulty};
 use crate::{original_snapshot, output, pending, practice};
 use dawsu_foundation::digest::sha256_hex;
@@ -93,14 +93,15 @@ pub(crate) fn plan(request: &Request<'_>, choices: &Choices, cancel: Cancel<'_>,
     }
     let imported: BTreeMap<String, &String> = origin.imported.iter().map(|(name, sha256)| (name.to_lowercase(), sha256)).collect();
     let is_imported = |name: &str, sha256: &str| imported.get(&name.to_lowercase()).is_some_and(|known| **known == sha256);
-    // Any map can have a difficulty named Hard, so that alone does not make it this one.
+    // Any map can have a difficulty named Hard, or a sound that the project has, too.
     let ours: HashSet<String> = project.names.iter().filter(|name| is_difficulty(name)).map(|name| name.to_lowercase()).collect();
-    let as_imported = |name: &str| imported.contains_key(&name.to_lowercase()) && osu.read(name).is_ok_and(|bytes| is_imported(name, &sha256_hex(&bytes)));
-    let unknown_map = !known_folder && !osu.names.iter().any(|name| ours.contains(&name.to_lowercase())) && !osu.names.iter().any(|name| as_imported(name));
+    let unknown_map = !known_folder && !osu.names.iter().any(|name| ours.contains(&name.to_lowercase()));
 
     let mut plan = Plan { unknown_map, agreed: choices.agreed.clone(), exported: last.clone(), ..Plan::default() };
     plan.exported.folder = folder.to_path_buf();
-    let (pairs, only_in_osu) = pair(project.difficulties()?, osu.difficulties()?);
+    let theirs = osu.difficulties()?;
+    plan.stays = theirs.iter().map(|theirs| (osu.path(&theirs.name), sha256_hex(&theirs.bytes))).collect();
+    let (pairs, only_in_osu) = pair(project.difficulties()?, theirs);
     let (mut written, mut mixes, mut writes, total) = (Vec::new(), Vec::new(), Vec::new(), pairs.len());
     // What osu! has and this Export does not write.
     let mut others: Vec<(String, OsuFile)> = Vec::new();
@@ -168,10 +169,16 @@ pub(crate) fn plan(request: &Request<'_>, choices: &Choices, cancel: Cancel<'_>,
         plan.difficulties.push(Row::new(name, label.clone(), State::OnlyInOsu));
         others.push((label, file));
     }
+    for name in osu.names.iter().filter(|name| is_storyboard(name)) {
+        let bytes = osu.read(name)?;
+        plan.stays.push((osu.path(name), sha256_hex(&bytes)));
+        others.push((name.clone(), OsuFile::read(bytes).file));
+    }
 
     let ours = |name: &str, sha256: &str| is_imported(name, sha256) || last.sounds.get(name).is_some_and(|known| known == sha256);
     sounds::plan(&mut plan, &project, &osu, &written, &others, &mixes, &ours)?;
     // The sounds are there before a difficulty plays them.
     plan.writes.append(&mut writes);
+    plan.stays.retain(|(path, _)| !plan.writes.iter().any(|file| file.path == *path));
     if cancel() { Err(CANCELLED.into()) } else { Ok(plan) }
 }

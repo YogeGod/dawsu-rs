@@ -252,12 +252,11 @@ impl Application {
             result => result.unwrap_or_else(|_| Err("The Export stopped unexpectedly.".into())),
         };
         window.write = None;
-        // Checked again: the window then shows what is left to do.
+        // Checked again: the window then shows what is left to do, and the next Export asks again.
         window.checked = None;
+        window.choices.agreed.clear();
         self.shell.status = match result {
             Ok(()) => {
-                // The next Export asks again.
-                window.choices.agreed.clear();
                 window.done = Some(std::mem::take(&mut window.writes));
                 window.done.clone().unwrap_or_default()
             }

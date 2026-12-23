@@ -38,6 +38,11 @@ pub(crate) fn write(request: &Request<'_>, plan: &Plan, backups: &Path, cancel: 
     let mut journal = Journal::new(roots.data)?;
     journal.folder(roots.data, folder)?;
     journal.ledger(Some(&ledger))?;
+    for (path, sha256) in &plan.stays {
+        if optional(path)?.as_deref().map(sha256_hex).as_ref() != Some(sha256) {
+            return Err(changed(path));
+        }
+    }
     for FileWrite { path, before, after } in &plan.writes {
         if optional(path)? != *before {
             return Err(changed(path));
