@@ -199,6 +199,7 @@ mod tests {
             hidden_lanes: BTreeSet::new(),
             placements: Vec::new(),
             lane_colors: BTreeMap::new(),
+            object_xs: Default::default(),
         }
     }
 

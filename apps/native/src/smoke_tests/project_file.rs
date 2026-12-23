@@ -105,6 +105,32 @@ fn recent_lists_the_project_and_one_click_opens_it() {
     assert_eq!(later.state().app.project_file(), Some(target.as_path()));
 }
 
+/// The question about unsaved work can stand for long: the project still takes the list's place.
+#[test]
+fn a_project_with_unsaved_work_opens_from_the_list_after_the_question() {
+    let scratch = Scratch::new("kittest-project-list-question");
+    let (mut harness, target) = with_project(&scratch);
+    bookmark(&mut harness.state_mut().app);
+    step_until(&mut harness, WAIT, |n| n.app.project_unsaved());
+    harness.state_mut().app.save_session().unwrap();
+    drop(harness);
+
+    let mut later = build_harness(&scratch);
+    let map = scratch.path("mapset").join("dawsu! - Journey (Tests) [Hitsounds].osu");
+    open_copied_map(&mut later, map);
+    later.state_mut().start.home = true;
+    let ctx = later.ctx.clone();
+    later.state_mut().open_from_list(&ctx, target.clone());
+    step_until(&mut later, WAIT, |n| n.app.project_question().is_some());
+    later.run_steps(20);
+    assert!(later.state().start.home, "the list stays while it asks");
+    later.state_mut().app.answer_project_question(Some(true));
+    step_until(&mut later, WAIT, |n| !n.app.is_busy() && n.app.project_file().is_some());
+    later.run_steps(3);
+    assert!(!later.state().start.home, "the project shows, not the list");
+    assert_eq!(marks(&later), 1);
+}
+
 #[test]
 fn a_close_during_a_project_save_waits_until_the_file_is_written() {
     let scratch = Scratch::new("kittest-project-close-waits");

@@ -464,7 +464,9 @@ fn render_guided_tour_shots() {
     std::fs::create_dir_all(&copy).expect("scratch mapset");
     let mut osu = None;
     for entry in std::fs::read_dir(&map_dir).expect("read mapset").flatten() {
-        if !entry.file_type().is_ok_and(|t| t.is_file()) {
+        // The tour is about dawsu!, not about the map: without its artwork.
+        let is_picture = entry.path().extension().is_some_and(|e| ["jpg", "jpeg", "png"].iter().any(|p| e.eq_ignore_ascii_case(p)));
+        if is_picture || !entry.file_type().is_ok_and(|t| t.is_file()) {
             continue;
         }
         let dst = copy.join(entry.file_name());
@@ -479,11 +481,7 @@ fn render_guided_tour_shots() {
 
     let readme_dir = repo.join("docs/screenshots/readme");
     std::fs::create_dir_all(&readme_dir).expect("readme shots dir");
-    {
-        let mut h_start = build_harness_with_size(&scratch, egui::vec2(1600.0, 900.0));
-        h_start.run_steps(6);
-        h_start.render().expect("render start screen").save(readme_dir.join("start-screen.png")).expect("save start-screen.png");
-    }
+    // `zz_screenshot_capture` takes the README's song list and Overview.
 
     let mut harness = build_harness_with_size(&scratch, egui::vec2(1440.0, 810.0));
     if let Some(p) = packs_opt.clone() {
@@ -618,12 +616,6 @@ fn render_guided_tour_shots() {
     });
     crate::export::smoke::open_first_row(&mut h);
     h.render().expect("render export-review").save(readme_dir.join("export-review.png")).expect("save export-review.png");
-    h.state_mut().export.open = false;
-    h.run_steps(3);
-
-    h.state_mut().overview.screen = crate::overview_screen::Screen::Overview;
-    h.run_steps(8);
-    h.render().expect("render overview").save(readme_dir.join("overview.png")).expect("save overview.png");
 }
 
 #[test]

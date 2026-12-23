@@ -184,6 +184,58 @@ fn stable_tick_changes_reach_cues_but_lazer_keeps_start() {
     assert_eq!((cues[0].time().ms(), cues[0].gain()), (2000.0, 0.4));
 }
 
+fn slide_map(lines: &str, folder: &[&str], edit: impl Fn(&mut dawsu_hitsounding::Hitsounds)) -> dawsu_hitsounding::Hitsounds {
+    use dawsu_hitsounding::{Decompiled, decompile};
+    let file = map(&format!("0,500,4,2,2,80,1,0{lines}"), "256,192,1000,2,0,L|556:192,1,300");
+    let folder: Vec<String> = folder.iter().map(|name| name.to_string()).collect();
+    let Decompiled::Done(mut h) = decompile(&file, &folder, &|| false, &mut |_, _| {}) else { unreachable!() };
+    edit(&mut h);
+    h
+}
+
+/// Each looped part of the slide with its start, its end, its file and its gain.
+fn slide_parts(h: &dawsu_hitsounding::Hitsounds) -> Vec<(f64, f64, String, f64)> {
+    let name = |sample: &dawsu_foundation::SampleIdentity| match sample {
+        dawsu_foundation::SampleIdentity::File(name) => name.clone(),
+        other => format!("{other:?}"),
+    };
+    let cues = dawsu_hitsounding::cue_list(h, &[], &[]);
+    cues.iter().filter_map(|cue| Some((cue.time().ms(), cue.loop_end()?.ms().round(), name(cue.sample()), cue.gain()))).collect()
+}
+
+const SLIDES: [&str; 2] = ["soft-sliderslide2.wav", "soft-sliderslide4.wav"];
+
+/// Recorded on 23 December 2026: a green line inside a slider gives osu!stable another slide file at
+/// once, at the volume of the slider's start.
+#[test]
+fn a_line_with_another_number_changes_the_slide() {
+    let (two, four) = (|from: f64, to: f64| (from, to, SLIDES[0].to_owned(), 0.8), |from: f64, to: f64| (from, to, SLIDES[1].to_owned(), 0.8));
+    let slides = |lines: &str| slide_parts(&slide_map(lines, &SLIDES, |_| {}));
+    let changed = "\r\n1700,-100,4,2,4,40,0,0";
+    assert_eq!(slides(changed), [two(1000.0, 1700.0), four(1700.0, 2071.0)]);
+    let back = "\r\n1300,-100,4,2,4,80,0,0\r\n1700,-100,4,2,2,80,0,0";
+    assert_eq!(slides(back), [two(1000.0, 1300.0), four(1300.0, 1700.0), two(1700.0, 2071.0)]);
+    // Only the volume, and the short line dawsu! writes for one tick.
+    for lines in ["\r\n1700,-100,4,2,2,40,0,0", "\r\n1500,-100,4,2,4,40,0,0\r\n1505,-100,4,2,2,80,0,0"] {
+        assert_eq!(slides(lines), [two(1000.0, 2071.0)], "{lines}");
+    }
+    // A volume ramp of short lines that all have the new number.
+    let ramp: String = (0..40).map(|i| format!("\r\n{},-100,4,2,4,{},0,0", 1300 + i * 5, 80 - i)).collect();
+    assert_eq!(slides(&ramp), [two(1000.0, 1300.0), four(1300.0, 2071.0)]);
+}
+
+#[test]
+fn a_slide_goes_on_where_the_new_number_has_nothing_else_to_play() {
+    use dawsu_foundation::SampleSet;
+    let changed = "\r\n1700,-100,4,2,4,40,0,0";
+    // Drum has no file with number 4, and the model no lane for it.
+    let drum = slide_map(changed, &[SLIDES[0], SLIDES[1], "drum-sliderslide2.wav"], |h| h.set_body_set(0, SampleSet::Drum));
+    assert_eq!(slide_parts(&drum), [(1000.0, 2071.0, "drum-sliderslide2.wav".to_owned(), 0.8)]);
+    // Neither number has a file: the skin's slide plays for both, without a new start.
+    let skin = slide_parts(&slide_map(changed, &[], |_| {}));
+    assert_eq!(skin.iter().map(|part| (part.0, part.1)).collect::<Vec<_>>(), [(1000.0, 2071.0)]);
+}
+
 #[test]
 fn readback_rejects_an_unplanned_tick_index_or_volume_even_with_skin_fallback() {
     use dawsu_hitsounding::{Decompiled, decompile, verify_compiled_osu};

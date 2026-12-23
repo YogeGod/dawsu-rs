@@ -50,6 +50,24 @@ Before **Export** overwrites any mapset file or writes a **Hitsound-only folder*
 
 ---
 
+### Why are some hitsounds quieter in playback than their volume?
+
+Because osu!stable plays them that way, and playback in dawsu! sounds like osu!stable. It changes only what you hear, never the map.
+
+| | Plays at |
+| --- | --- |
+| Hitnormal | 80% of its volume |
+| Whistle and clap | 85% of its volume |
+| Finish, slider sounds, files named on a circle | Its own volume |
+| A volume under 8% | Counts as 8% |
+| Object at the left or right edge | The far ear gets 60% |
+| One file many times at once | The last 8 ring, the oldest stops |
+| Green line inside a slider | Ticks take its number and volume, the slide only its number |
+
+The numbers come from recordings of osu!stable, played with Auto. Left and right was recorded for circles, and dawsu! plays the start, reverses and end of a slider the same way. Slides and ticks stay in the middle. Sounds from a VST3 drum instrument are never turned down and stay in the middle.
+
+osu!lazer is different: it plays every sound at its own volume, lets fewer copies of one file ring, and ignores green lines inside a slider.
+
 ## Stems & Ranking Criteria
 
 ### Does AI drum stem separation upload my music anywhere?

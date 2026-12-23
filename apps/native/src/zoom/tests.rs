@@ -192,8 +192,14 @@ fn cancel_at_unsaved_changes_stays_in_the_list() {
     open(&mut harness, &other);
     harness.run_steps(40);
     assert_eq!(way(harness.state()), "asked", "nothing moves before the answer");
-    let pause = harness.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay;
-    assert!(pause > Duration::from_millis(20), "it draws no frames for nothing: {pause:?}");
+    // Once the pictures and rows that are still being read are there, it draws no frames for nothing.
+    let end = std::time::Instant::now() + WAIT;
+    while harness.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay < Duration::from_millis(20) {
+        assert!(std::time::Instant::now() < end, "it never rests");
+        std::thread::sleep(Duration::from_millis(5));
+        harness.step();
+    }
+    assert_eq!(way(harness.state()), "asked");
     harness.state_mut().app.clear_pending_open();
     harness.run_steps(8);
     assert_eq!(way(harness.state()), "none");
@@ -255,6 +261,24 @@ fn reduced_motion_goes_straight_there() {
     harness.state_mut().app.clear_pending_open();
     harness.run_steps(8);
     assert!(harness.state().start.home && harness.state().start.leaving.is_none());
+    // Save first: the list stays until the other map is there, not the saved one.
+    let hard = map.with_file_name("dawsu! - Journey (Tests) [Hard].osu");
+    harness.state_mut().app.command("undo");
+    harness.state_mut().app.command("selectAll");
+    harness.state_mut().app.selection_volume(13, false);
+    open(&mut harness, &hard);
+    assert!(harness.state().app.has_pending_open());
+    harness.state_mut().app.save();
+    let end = std::time::Instant::now() + WAIT;
+    while harness.state().start.home {
+        let app = &harness.state().app;
+        let state =
+            (app.is_busy(), app.has_pending_open(), app.error(), app.status(), app.document().map(|d| d.path.clone()), harness.state().start.leaving.is_some());
+        assert!(std::time::Instant::now() < end, "the other map did not open: {state:?}");
+        harness.step();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(harness.state().app.document().unwrap().path.file_name(), hard.file_name());
 }
 
 #[test]

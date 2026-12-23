@@ -190,7 +190,9 @@ fn cue_times_equal_the_oracle_s_object_and_nested_object_times() {
                 other => panic!("{name}: {other}"),
             }
         }
-        let mut ours: Vec<f64> = cue_list(&h, &[], &[]).iter().map(|c| c.time().ms()).collect();
+        // A slide that changes at a line starts again there. osu!lazer has no object for that.
+        let starts = |c: &dawsu_foundation::Cue| c.loop_end().is_none() || h.bodies().iter().any(|b| b.start() == c.time());
+        let mut ours: Vec<f64> = cue_list(&h, &[], &[]).iter().filter(|c| starts(c)).map(|c| c.time().ms()).collect();
         for v in [&mut ours, &mut expected] {
             v.sort_by(f64::total_cmp);
             v.dedup();
@@ -210,7 +212,7 @@ fn the_cue_list_applies_the_played_volume_and_leaves_out_muted_and_unsoloed_lane
     h.add_hit(MomentId(0), clap.clone());
     let cues = cue_list(&h, &[], &[]);
     assert_eq!(cues.len(), 3, "two hitnormals and the unsaved clap");
-    assert!(cues.iter().all(|c| c.gain() == 0.05), "volume 3 plays at 5%");
+    assert!(cues.iter().all(|c| c.gain() == 0.06), "volume 3 counts as 8%, turned down to 80 or 85%, in whole percent");
     let normal = std(SampleSet::Soft, Hitsound::Normal, 1);
     assert_eq!(cue_list(&h, std::slice::from_ref(&normal), &[]).len(), 1, "muted hitnormals");
     let soloed = cue_list(&h, &[], std::slice::from_ref(&clap));

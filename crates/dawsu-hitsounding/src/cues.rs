@@ -1,8 +1,8 @@
 //! The cue list (hitsound domain Responsibility 23): what the audio engine plays for a difficulty,
-//! built from its lanes, hits and moments with unsaved edits included, at the rules' played volume.
+//! built from its lanes, hits and moments with unsaved edits included, as loud as osu!stable plays them.
 
-use crate::model::Hitsounds;
-use crate::rules::played_volume;
+use crate::listen::{CENTRE_X, gain, sides};
+use crate::model::{Hitsounds, Place};
 use dawsu_foundation::{Cue, SampleIdentity};
 
 /// The cues of `hitsounds`, in time order. Lanes in `muted` are left out, and while `soloed` is
@@ -21,30 +21,51 @@ pub fn cue_list_filtered(
 ) -> Vec<Cue> {
     let audible = |lane: &SampleIdentity| !muted.contains(lane) && (soloed.is_empty() || soloed.contains(lane));
     let plays = |lane: &SampleIdentity| hitsounds.lane(lane).map_or_else(|| lane.clone(), |l| l.plays_as());
-    let gain = |volume: i32| f64::from(played_volume(volume)) / 100.0;
 
     let mut cues = Vec::new();
     for (moment_idx, m) in hitsounds.moments().iter().enumerate() {
+        let sides = sides(place_x(hitsounds, m.place()));
         for lane in m.hits().filter(|l| audible(l) && !is_hit_muted(moment_idx, l)) {
-            cues.push(Cue::new(m.time(), plays(lane), gain(m.hit_volume(lane)), None));
+            cues.push(Cue::new(m.time(), plays(lane), gain(lane, m.hit_volume(lane)), None).with_sides(sides));
         }
     }
     for b in hitsounds.bodies() {
         if audible(b.slide()) {
-            cues.push(Cue::new(b.start(), plays(b.slide()), gain(b.volume()), Some(b.end())));
+            let mut parts = vec![(b.start(), plays(b.slide()))];
+            // The slide goes on where the new number has no lane, or plays the same sample.
+            for (at, lane) in b.slide_changes() {
+                if let Some(sample) = hitsounds.lane(&lane).map(|lane| lane.plays_as()).filter(|sample| *sample != parts[parts.len() - 1].1) {
+                    parts.push((at, sample));
+                }
+            }
+            let ends: Vec<_> = parts.iter().skip(1).map(|(at, _)| *at).chain([b.end()]).collect();
+            for ((start, sample), end) in parts.into_iter().zip(ends) {
+                cues.push(Cue::new(start, sample, gain(b.slide(), b.volume()), Some(end)));
+            }
         }
         let whistle = b.whistle_lane();
         if b.whistle() && audible(&whistle) {
-            cues.push(Cue::new(b.start(), plays(&whistle), gain(b.volume()), Some(b.end())));
+            cues.push(Cue::new(b.start(), plays(&whistle), gain(&whistle, b.volume()), Some(b.end())));
         }
         for (time, lane, volume) in b.tick_events() {
             if audible(lane) {
-                cues.push(Cue::new(time, plays(lane), gain(volume), None));
+                cues.push(Cue::new(time, plays(lane), gain(lane, volume), None));
             }
         }
     }
     cues.sort_by(|a, b| a.time().ms().total_cmp(&b.time().ms()));
     cues
+}
+
+/// Recorded for circles. A slider's start, reverses and end are taken to do the same; its slide and
+/// ticks stay in the middle.
+fn place_x(hitsounds: &Hitsounds, place: Place) -> f32 {
+    let (object, end) = match place {
+        Place::Circle(object) | Place::SpinnerEnd(object) => (object, 0),
+        Place::SliderNode { object, node } => (object, node % 2),
+        Place::NoObject => return CENTRE_X,
+    };
+    hitsounds.object_xs.get(&object).map_or(CENTRE_X, |xs| xs[end])
 }
 
 #[cfg(test)]
@@ -107,11 +128,11 @@ Mode: 0
         assert_eq!(actual, expected);
 
         // At moment 0 (1000 ms), clap2 (40%) was listen-muted, while clap3 (80%) — which resolves
-        // to the exact same physical sample — must still play at 80%.
+        // to the exact same physical sample — must still play, at 85% of its 80%.
         let skin_clap = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(0) };
         let m0_claps: Vec<_> = actual.iter().filter(|c| c.time().ms() == 1000.0 && c.sample() == &skin_clap).collect();
         assert_eq!(m0_claps.len(), 1);
-        assert_eq!(m0_claps[0].gain(), 0.8);
+        assert_eq!(m0_claps[0].gain(), 0.68);
 
         // Lane mute/solo still applies alongside listen-mute.
         let normal = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(0) };

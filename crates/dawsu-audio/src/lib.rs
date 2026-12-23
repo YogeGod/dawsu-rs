@@ -29,7 +29,7 @@ pub use decode::{decode, decode_bytes, decode_prefix, decode_prefix_with_cancel,
 pub use dll::{AudioClockDll, ClockSnapshot, ClockSnapshotSlot, monotonic_now_ns, monotonic_rel_ns};
 pub use engine::AudioEngine;
 pub use fx_graph::{AudioEffectProcessor, FxInsertSpec, FxStripSpec, MixerFxGraph, STRIP_DRY, STRIP_HITSOUNDS, STRIP_LANE_BASE, STRIP_MASTER, STRIP_SONG};
-pub use mixer::{LiveAudioSource, MASTER_LIMITER_CEILING, Mixer, ScheduledSound};
+pub use mixer::{LiveAudioSource, MASTER_LIMITER_CEILING, Mixer, ScheduledSound, Shape};
 pub use output::{OutputBackend, OutputDevice, buffer_ms_range, validate_buffer_ms};
 pub use pdc::{DelayLine, PdcEdgeDelay, PdcNode, PdcPlan, compute_pdc};
 pub use probe::{AudioCodec, AudioFileMetadata, probe_metadata};

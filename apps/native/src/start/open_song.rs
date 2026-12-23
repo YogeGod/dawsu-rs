@@ -221,7 +221,12 @@ fn picture(ui: &egui::Ui, l: &Layout, song: &Open<'_>, p: &Palette) -> Option<Cl
         .collect();
     let widths: Vec<f32> = pairs.iter().map(|(restore, discard)| restore.width(ui) + GAP + discard.width(ui)).collect();
     let left = l.picture.left() + INSET;
-    let (places, hidden) = in_two_lines(&widths, x, left, l.picture.right() - INSET);
+    let right = l.picture.right() - INSET;
+    let (mut places, mut hidden) = in_two_lines(&widths, x, left, [right, right]);
+    if hidden > 0 {
+        // The second line leaves room for how many more there are.
+        (places, hidden) = in_two_lines(&widths, x, left, [right, right - MORE_W]);
+    }
     for ((offer, (restore, discard)), (x, line)) in song.recovery.iter().zip(&pairs).zip(places) {
         let at = pos2(x, y + line as f32 * (theme::BUTTON_H + GAP));
         let tip = format!("dawsu! closed with unsaved changes. This copy is from {}.", super::created_text(offer.created_ms));
@@ -244,6 +249,8 @@ fn picture(ui: &egui::Ui, l: &Layout, song: &Open<'_>, p: &Palette) -> Option<Cl
 
 /// The space between two buttons.
 const GAP: f32 = 8.0;
+/// The room for "12 more unsaved copies".
+const MORE_W: f32 = 160.0;
 
 /// "Restore [Hard]" and what a screen reader calls its Discard. Two copies of one difficulty get
 /// their age too.
@@ -257,16 +264,17 @@ fn copy_names(copies: &[RecoveryOffer], now_ms: u64) -> Vec<(String, String)> {
     copies.iter().map(name).collect()
 }
 
-/// Where parts of these widths go: from `first` to `right`, then on a second line from `left`.
-/// Returns the left edge and the line of each one that fits, and how many do not.
-fn in_two_lines(widths: &[f32], first: f32, left: f32, right: f32) -> (Vec<(f32, usize)>, usize) {
+/// Where parts of these widths go: from `first`, then on a second line from `left`; `right` is
+/// where each line ends. Returns the left edge and the line of each one that fits, and how many do
+/// not.
+fn in_two_lines(widths: &[f32], first: f32, left: f32, right: [f32; 2]) -> (Vec<(f32, usize)>, usize) {
     let (mut x, mut line) = (first, 0);
     let mut out = Vec::new();
     for w in widths {
-        if x + w > right && line == 0 {
+        if x + w > right[0] && line == 0 {
             (x, line) = (left, 1);
         }
-        if x + w > right {
+        if x + w > right[line] {
             break;
         }
         out.push((x, line));
@@ -396,12 +404,14 @@ mod tests {
     #[test]
     fn unsaved_copies_go_on_in_a_second_line_and_the_rest_is_counted() {
         let widths = [200.0; 6];
-        let (places, hidden) = in_two_lines(&widths, 390.0, 20.0, 1004.0);
+        let (places, hidden) = in_two_lines(&widths, 390.0, 20.0, [1004.0; 2]);
         assert_eq!(places, [(390.0, 0), (598.0, 0), (20.0, 1), (228.0, 1), (436.0, 1), (644.0, 1)]);
         assert_eq!(hidden, 0);
-        let (places, hidden) = in_two_lines(&widths, 390.0, 20.0, 600.0);
+        let (places, hidden) = in_two_lines(&widths, 390.0, 20.0, [600.0; 2]);
         assert_eq!((places, hidden), (vec![(390.0, 0), (20.0, 1), (228.0, 1)], 3));
-        assert_eq!(in_two_lines(&[], 390.0, 20.0, 600.0), (vec![], 0));
+        let (places, hidden) = in_two_lines(&widths, 390.0, 20.0, [600.0, 400.0]);
+        assert_eq!((places, hidden), (vec![(390.0, 0), (20.0, 1)], 4), "room for the count at the end of the second line");
+        assert_eq!(in_two_lines(&[], 390.0, 20.0, [600.0; 2]), (vec![], 0));
     }
 
     #[test]
