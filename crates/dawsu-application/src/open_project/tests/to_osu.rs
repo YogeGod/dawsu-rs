@@ -103,6 +103,47 @@ fn a_choice_starts_a_new_check() {
 }
 
 #[test]
+fn agreeing_to_replace_a_sound_counts_for_one_export() {
+    let desk = Desk::new("open-project-to-osu-agree");
+    let mut app = desk.project();
+    add_clap(&mut app);
+    save(&mut app);
+    let sound = desk.map.with_file_name("soft-hitclap2.wav");
+    app.open_to_osu();
+    for theirs in [3000, 4000] {
+        std::fs::write(&sound, wave(theirs)).unwrap();
+        app.check_to_osu_again();
+        app.poll();
+        check(&mut app);
+        assert!(app.to_osu().unwrap().plan().unwrap().blocked(), "the mapper is asked every time");
+        app.export_to_osu();
+        assert_eq!(std::fs::read(&sound).unwrap(), wave(theirs));
+        app.agree_in_osu(true);
+        app.poll();
+        check(&mut app);
+        assert!(app.can_export_to_osu());
+        app.export_to_osu();
+        settle(&mut app);
+        check(&mut app);
+        assert_eq!(app.to_osu().unwrap().error(), None);
+        assert_eq!(std::fs::read(&sound).unwrap(), wave(2000));
+    }
+}
+
+/// So the first Export does not take them for the mapper's own.
+#[test]
+fn a_new_project_remembers_the_timed_samples_that_osu_has() {
+    let desk = Desk::new("open-project-to-osu-timed");
+    let events = "[Events]\r\nSample,1200,0,\"soft-hitclap2.wav\",70\r\n\r\n[TimingPoints]";
+    std::fs::write(&desk.map, MAP.replace("[TimingPoints]", events)).unwrap();
+    let app = desk.project();
+    let id = app.doc_session.project_file.as_ref().unwrap().state.origin.project_id.clone();
+    let exported = links::read(&desk.scratch.path("data"), &id).unwrap().exported.unwrap();
+    assert_eq!(exported.difficulties["hard.osu"].timed.len(), 1);
+    assert!(exported.difficulties["easy.osu"].timed.is_empty());
+}
+
+#[test]
 fn a_project_without_a_known_map_asks_for_the_folder_once() {
     let desk = Desk::new("open-project-to-osu-folder");
     let mut app = desk.project();

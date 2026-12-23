@@ -1,9 +1,15 @@
 //! Tasks 13, 14 and 16 of the project file plan: what Export to osu! does to each difficulty and
 //! sound, and a write that stops halfway. The window's own steps are in `open_project`.
 
+use super::no_paths::use_every_path;
 use super::round_trip::wave;
 use super::*;
-use crate::project_file::to_osu::{self, Choices, Plan, Request, State};
+use crate::original_snapshot;
+use crate::pending::{Pending, PendingSample};
+use crate::project_file::to_osu::{self, Affected, Choices, Plan, Request, State};
+use crate::tick_sounds::put_tick_sound;
+use dawsu_foundation::{SampleSet, digest::sha256_hex};
+use dawsu_hitsounding::tick_render::{TickSound, tick_pairs_at};
 use dawsu_osu_format::OsuFile;
 use std::cell::Cell;
 
@@ -17,6 +23,10 @@ struct Desk {
     scratch: Scratch,
     computer: Computer,
     origin: Origin,
+    /// The folder in osu! that the Export goes to.
+    target: &'static str,
+    /// Where the keysounds of the Hard are, when it is open and they are not in dawsu!'s own place.
+    keysounds: Option<PathBuf>,
 }
 
 impl Desk {
@@ -37,9 +47,11 @@ impl Desk {
                 std::fs::write(scratch.path(folder).join(name), bytes).unwrap();
             }
         }
-        let imported = files.iter().map(|(name, bytes)| ((*name).to_owned(), dawsu_foundation::digest::sha256_hex(bytes))).collect();
+        let imported = files.iter().map(|(name, bytes)| ((*name).to_owned(), sha256_hex(bytes))).collect();
         let origin = Origin { project_id: "01234567-89ab-4cde-8f01-23456789abcd".into(), imported, left_out_videos: Vec::new() };
-        Self { scratch, computer, origin }
+        let made = to_osu::made_from(&scratch.path("osu"), &scratch.path("project"), &origin).unwrap();
+        links::remember_export(&computer.data, &origin.project_id, made).unwrap();
+        Self { scratch, computer, origin, target: "osu", keysounds: None }
     }
 
     fn project(&self, name: &str) -> PathBuf {
@@ -47,7 +59,12 @@ impl Desk {
     }
 
     fn osu(&self, name: &str) -> PathBuf {
-        self.scratch.path("osu").join(name)
+        self.scratch.path(self.target).join(name)
+    }
+
+    /// The folder in osu! as dawsu!'s own lists name it.
+    fn folder(&self) -> PathBuf {
+        self.scratch.path(self.target).canonicalize().unwrap()
     }
 
     /// Changes a text file.
@@ -58,9 +75,10 @@ impl Desk {
     }
 
     fn with<T>(&self, run: impl FnOnce(&Request<'_>) -> T) -> T {
-        let (project, folder) = (self.scratch.path("project").canonicalize().unwrap(), self.scratch.path("osu").canonicalize().unwrap());
+        let (project, folder) = (self.scratch.path("project").canonicalize().unwrap(), self.folder());
         let defaults = self.scratch.path("defaults");
-        run(&Request { project: &project, folder: &folder, origin: &self.origin, roots: self.computer.roots(), defaults: &defaults })
+        let open_keysounds = self.keysounds.as_deref().map(|path| ("hard.osu", path));
+        run(&Request { project: &project, folder: &folder, origin: &self.origin, roots: self.computer.roots(), defaults: &defaults, open_keysounds })
     }
 
     fn plan(&self, choices: &Choices) -> Plan {
@@ -84,7 +102,12 @@ fn states(plan: &Plan) -> Vec<(&str, State, bool)> {
 }
 
 fn on(difficulty: &str) -> Choices {
-    Choices { difficulties: BTreeMap::from([(difficulty.to_owned(), true)]), replace_sounds: false }
+    Choices { difficulties: BTreeMap::from([(difficulty.to_owned(), true)]), ..Choices::default() }
+}
+
+/// The mapper agrees to everything that `plan` names.
+fn agreed(plan: &Plan) -> Choices {
+    Choices { agreed: plan.to_agree(), ..Choices::default() }
 }
 
 fn text(path: &Path) -> String {
@@ -168,16 +191,105 @@ fn new_missing_and_renamed_difficulties() {
 fn timed_sounds_of_the_project_follow_and_those_of_osu_stay() {
     let desk = Desk::new("to-osu-timed");
     std::fs::write(desk.osu("theirs.wav"), wave(900)).unwrap();
-    desk.edit(&desk.osu("hard.osu"), "\"tick.wav\",70\n", "\"tick.wav\",70\nSample,1300,0,\"theirs.wav\",70\n");
-    desk.edit(&desk.project("hard.osu"), "Sample,1250,0,\"tick.wav\",70\n", "Sample,1375,0,\"tick.wav\",40\n");
-    for _ in 0..2 {
-        desk.export();
+    // In osu!, the mapper added two: one with an own sound, and one with a sound of the project.
+    let added = "\"tick.wav\",70\nSample,1300,0,\"theirs.wav\",70\nSample,1310,0,\"tick.wav\",70\n";
+    desk.edit(&desk.osu("hard.osu"), "\"tick.wav\",70\n", added);
+    let mut ours = "Sample,1250,0,\"tick.wav\",70\n".to_owned();
+    for moved in ["Sample,1375,0,\"tick.wav\",40\n", "Sample,1400.5,0,\"tick.wav\",40\n", "Sample,1400.5,0,\"tick.wav\",40\n"] {
+        if ours != moved {
+            desk.edit(&desk.project("hard.osu"), &ours, moved);
+        }
+        let plan = desk.export();
+        assert_eq!(plan.difficulties[1].timed_in_osu, 2, "the mapper sees that two stay");
         let hard = text(&desk.osu("hard.osu"));
-        let events: Vec<&str> = hard.lines().filter(|line| line.starts_with("Sample,")).collect();
-        assert_eq!(events.len(), 2, "{events:?}");
-        assert!(events.iter().any(|line| line.starts_with("Sample,1300,0,\"theirs.wav\"")), "{events:?}");
-        assert!(events.iter().any(|line| line.starts_with("Sample,1375,0,\"tick.wav\",40")), "{events:?}");
+        let mut events: Vec<&str> = hard.lines().filter(|line| line.starts_with("Sample,")).collect();
+        events.sort_unstable();
+        assert_eq!(events, ["Sample,1300,0,\"theirs.wav\",70", "Sample,1310,0,\"tick.wav\",70", moved.trim_end()]);
+        assert_eq!(desk.plan(&Choices::default()).changed_difficulties(), 0);
+        ours = moved.to_owned();
     }
+}
+
+#[test]
+fn sliders_kiai_and_tick_sounds_go_with_only_the_hitsounds() {
+    let desk = Desk::new("to-osu-sliders");
+    // One second long, with a tick in the middle.
+    let slider = "100,100,2000,2,0,L|380:100,1,280,0|0,0:0|0:0,0:0:0:0:\n";
+    let map = format!("{HEAD}{PLAIN}{slider}");
+    std::fs::write(desk.osu("hard.osu"), map.replace("0,500,4,2,0,70,1,0\n", "0,500,4,2,0,70,1,0\n1800,-100,4,2,0,70,0,1\n")).unwrap();
+    let sound = TickSound { sample_set: SampleSet::Soft, custom_index: 2, volume: 60 };
+    let project = |edges: &str, tick: Option<TickSound>| {
+        let mut file = OsuFile::read(map.replace("280,0|0,0:0|0:0", edges).into_bytes()).file;
+        put_tick_sound(&mut file, 2500.0, tick);
+        std::fs::write(desk.project("hard.osu"), file.to_bytes()).unwrap();
+    };
+    std::fs::write(desk.project("soft-slidertick2.wav"), wave(400)).unwrap();
+    for (edges, claps, tick) in [("280,8|0,2:2|0:0", true, Some(sound)), ("280,0|0,0:0|0:0", false, None), ("280,8|0,2:2|0:0", true, Some(sound))] {
+        project(edges, tick);
+        let plan = desk.export();
+        let hard = &plan.difficulties[1];
+        assert_eq!((hard.state, hard.no_object, hard.left_out, &hard.problem), (State::Changed, 0, 0, &None));
+        let file = OsuFile::read(std::fs::read(desk.osu("hard.osu")).unwrap()).file;
+        let ticks: Vec<TickSound> = tick_pairs_at(&file, &[2500.0]).into_iter().map(|(_, pair)| pair.sound).collect();
+        assert_eq!(ticks, Vec::from_iter(tick));
+        let hard = text(&desk.osu("hard.osu"));
+        assert_eq!(hard.contains("L|380:100,1,280,8|0,"), claps, "{hard}");
+        assert!(hard.contains("1800,-100,4,2,0,70,0,1"), "the kiai of osu! stays: {hard}");
+        assert_eq!(desk.plan(&Choices::default()).changed_difficulties(), 0, "a second Export has nothing to do");
+    }
+    assert!(desk.osu("soft-slidertick2.wav").exists());
+}
+
+#[test]
+fn a_difficulty_can_sit_out_an_export() {
+    let desk = Desk::new("to-osu-sits-out");
+    let clapped = "256,192,1500,1,8,2:2:2:0:\n";
+    desk.edit(&desk.project("hard.osu"), PLAIN, clapped);
+    desk.export();
+    let hard = text(&desk.osu("hard.osu"));
+    desk.edit(&desk.project("hard.osu"), "Sample,1250,", "Sample,1260,");
+    desk.edit(&desk.project("easy.osu"), PLAIN, clapped);
+    let without = Choices { difficulties: BTreeMap::from([("hard.osu".to_owned(), false)]), ..Choices::default() };
+    desk.write(&desk.plan(&without), RUN).unwrap();
+    assert_eq!(text(&desk.osu("hard.osu")), hard, "it stays as it is");
+    let plan = desk.export();
+    assert_eq!(states(&plan), [("Easy", State::Same, true), ("Hard", State::Same, true)], "it is still known");
+    assert_eq!(text(&desk.osu("hard.osu")), text(&desk.project("hard.osu")));
+}
+
+#[test]
+fn a_second_folder_and_back_never_overwrites_a_whole_difficulty() {
+    let mut desk = Desk::new("to-osu-two-folders");
+    desk.edit(&desk.project("hard.osu"), PLAIN, "256,192,1500,1,8,2:2:2:0:\n");
+    desk.export();
+    std::fs::create_dir_all(desk.scratch.path("second")).unwrap();
+    for (name, bytes) in tree(&desk.scratch.path("osu")) {
+        std::fs::write(desk.scratch.path("second").join(name), bytes).unwrap();
+    }
+    desk.target = "second";
+    desk.edit(&desk.project("hard.osu"), "1500,1,8,", "1500,1,4,");
+    desk.export();
+    desk.target = "osu";
+    let plan = desk.export();
+    assert_eq!(states(&plan), [("Easy", State::Same, true), ("Hard", State::Changed, true)], "what is there is not known any more");
+    assert!(text(&desk.osu("hard.osu")).contains("256,192,1500,1,4,"), "the hitsounds still arrive");
+}
+
+#[test]
+fn a_folder_of_another_map_starts_with_nothing_chosen() {
+    let mut desk = Desk::new("to-osu-other-map");
+    desk.target = "other";
+    std::fs::create_dir_all(desk.scratch.path("other")).unwrap();
+    std::fs::write(desk.osu("Other - Map (Mapper) [Hard].osu"), format!("{HEAD}{PLAIN}")).unwrap();
+    std::fs::write(desk.osu("audio.mp3"), b"another song").unwrap();
+    let plan = desk.plan(&Choices::default());
+    assert!(plan.unknown_map && !plan.can_export());
+    assert_eq!(states(&plan), [("Easy", State::Missing, false), ("Hard", State::Changed, false)]);
+    assert!(desk.plan(&on("hard.osu")).can_export(), "the mapper can know better");
+    // The song of the project is there: it is this map, with other file names.
+    std::fs::write(desk.osu("audio.mp3"), b"song").unwrap();
+    let plan = desk.plan(&Choices::default());
+    assert!(!plan.unknown_map && plan.difficulties[1].chosen);
 }
 
 // Task 14: sounds.
@@ -209,12 +321,78 @@ fn another_sound_in_osu_stops_the_export_until_the_mapper_replaces_it() {
     assert!(desk.write(&plan, RUN).is_err());
     assert_eq!(tree(&desk.scratch.path("osu")), before);
 
-    let plan = desk.plan(&Choices { replace_sounds: true, ..Choices::default() });
+    let agreed = agreed(&plan);
+    std::fs::write(desk.osu("tick.wav"), wave(998)).unwrap();
+    assert!(desk.plan(&agreed).blocked(), "the mapper did not see this one yet");
+    std::fs::write(desk.osu("tick.wav"), wave(100)).unwrap();
+    let plan = desk.plan(&agreed);
     assert!(plan.can_export());
     desk.write(&plan, RUN).unwrap();
     assert_eq!(std::fs::read(desk.osu("soft-hitclap2.wav")).unwrap(), wave(200));
     assert!(tree(&desk.scratch.path("data/backups")).values().any(|file| *file == wave(999)), "the other sound is in the backups");
     assert!(desk.plan(&Choices::default()).conflicts.is_empty());
+}
+
+#[test]
+fn a_difficulty_that_stays_is_named_before_it_sounds_different() {
+    let desk = Desk::new("to-osu-guest");
+    std::fs::write(desk.osu("guest.osu"), format!("{HEAD}{CLAP}").replace("Version:Hard", "Version:Guest")).unwrap();
+    assert!(desk.plan(&Choices::default()).can_export(), "the same sounds change nothing in it");
+    // Its clap changes, and under it plays a hitnormal that was osu!'s own before.
+    std::fs::write(desk.project("soft-hitclap2.wav"), wave(210)).unwrap();
+    std::fs::write(desk.project("soft-hitnormal2.wav"), wave(211)).unwrap();
+    let plan = desk.plan(&Choices::default());
+    let sounds = vec!["soft-hitclap2.wav".to_owned(), "soft-hitnormal2.wav".to_owned()];
+    assert_eq!(plan.affected, [Affected { difficulty: "Guest".into(), sounds: sounds.clone() }]);
+    assert!(plan.blocked() && plan.conflicts.is_empty());
+    assert!(desk.write(&plan, RUN).is_err());
+    assert!(!desk.osu("soft-hitnormal2.wav").exists());
+
+    // The same for a difficulty of the project that is switched off.
+    desk.edit(&desk.project("easy.osu"), PLAIN, CLAP);
+    let mut without = Choices { difficulties: BTreeMap::from([("hard.osu".to_owned(), false)]), ..Choices::default() };
+    let plan = desk.plan(&without);
+    let affected = ["Hard", "Guest"].map(|name| Affected { difficulty: name.into(), sounds: sounds.clone() });
+    assert_eq!(plan.affected, affected);
+    without.agreed = plan.to_agree();
+    let guest = text(&desk.osu("guest.osu"));
+    desk.write(&desk.plan(&without), RUN).unwrap();
+    assert_eq!(std::fs::read(desk.osu("soft-hitclap2.wav")).unwrap(), wave(210));
+    assert_eq!(text(&desk.osu("guest.osu")), guest);
+}
+
+#[test]
+fn the_keysounds_come_along_and_a_place_that_works_is_never_lost() {
+    let mut desk = Desk::new("to-osu-keysounds");
+    let mut keysounds = dawsu_keysounding::KeysoundProject::new("", "Mine");
+    keysounds.document.add_track("Elsewhere", 0, false);
+    let elsewhere = desk.scratch.path("mine.dawsuks");
+    std::fs::write(&elsewhere, keysounds.to_json().unwrap()).unwrap();
+    desk.keysounds = Some(elsewhere);
+    desk.export();
+    let there = |desk: &Desk| stores::keysounds_path(&desk.computer.roots(), &desk.folder().join("hard.osu"));
+    assert!(text(&there(&desk)).contains("Elsewhere"), "also when they are not in dawsu!'s own place");
+    assert!(!stores::keysounds_path(&desk.computer.roots(), &desk.folder().join("easy.osu")).exists(), "and only for the open difficulty");
+
+    // The map in osu! plays plug-ins and files that the project can only name.
+    std::fs::remove_file(there(&desk)).unwrap();
+    use_every_path(&desk.computer, &desk.osu("hard.osu"), &desk.scratch.path("Grand Piano.sf2"), &desk.scratch.path("drums.ogg"));
+    let (session, saved) = (desk.computer.session(&desk.osu("hard.osu")), text(&there(&desk)));
+    let working = desk.project("hard.osu").canonicalize().unwrap();
+    use_every_path(&desk.computer, &working, &desk.scratch.path("Grand Piano.sf2"), &desk.scratch.path("drums.ogg"));
+    desk.computer.save_session(&working, |settings| {
+        crate::project_file::session_without_paths(settings);
+        settings.wave_gain = Some(2.0);
+    });
+    let ours = stores::keysounds_path(&desk.computer.roots(), &working);
+    let named = crate::project_file::keysounds_without_paths(&std::fs::read(&ours).unwrap()).unwrap();
+    std::fs::write(&ours, named).unwrap();
+    desk.keysounds = None;
+    desk.export();
+    let after = desk.computer.session(&desk.osu("hard.osu"));
+    assert_eq!(after.wave_gain, Some(2.0), "the rest of the session comes along");
+    assert_eq!((after.drum_vst, after.mixer_fx, after.drum_stem_path), (session.drum_vst, session.mixer_fx, session.drum_stem_path));
+    assert_eq!(text(&there(&desk)), saved);
 }
 
 #[test]
@@ -264,6 +442,7 @@ fn an_export_that_stops_halfway_puts_everything_back() {
     }
     // A record that cannot be written stops it, too, after all the files.
     let links = desk.scratch.path("data/project-links");
+    std::fs::remove_dir_all(&links).unwrap();
     std::fs::write(&links, b"a file where the folder should be").unwrap();
     assert!(desk.write(&plan, RUN).is_err());
     assert_eq!(tree(&desk.scratch.path("osu")), before);
@@ -284,6 +463,62 @@ fn a_file_that_osu_saved_after_the_check_is_never_overwritten() {
     let error = desk.write(&plan, RUN).unwrap_err();
     assert!(error.contains("hard.osu changed since the check"), "{error}");
     assert_eq!(tree(&desk.scratch.path("osu")), before);
+}
+
+#[test]
+fn a_file_that_osu_saves_during_the_export_stays_and_the_rest_goes_back() {
+    let desk = Desk::new("to-osu-meanwhile");
+    std::fs::write(desk.project("soft-hitclap2.wav"), wave(210)).unwrap();
+    for name in ["easy.osu", "hard.osu"] {
+        desk.edit(&desk.project(name), PLAIN, "256,192,1500,1,8,2:2:2:0:\n");
+    }
+    let mut before = tree(&desk.scratch.path("osu"));
+    let (plan, asked) = (desk.plan(&Choices::default()), Cell::new(0));
+    // The sound, the Easy, and then the Hard.
+    let error = desk
+        .write(&plan, &|| {
+            asked.set(asked.get() + 1);
+            if asked.get() == 3 {
+                desk.edit(&desk.osu("hard.osu"), PLAIN, "300,192,1500,1,0,0:0:0:0:\n");
+            }
+            false
+        })
+        .unwrap_err();
+    assert_eq!(asked.get(), 3);
+    assert!(error.contains("hard.osu changed since the check") && !error.contains("Recovery required"), "{error}");
+    before.insert("hard.osu".into(), format!("{HEAD}{CLAP}300,192,1500,1,0,0:0:0:0:\n").into_bytes());
+    assert_eq!(tree(&desk.scratch.path("osu")), before, "what osu! saved stays, and the rest is as it was");
+    let plan = desk.export();
+    assert_eq!(states(&plan), [("Easy", State::Same, true), ("Hard", State::Changed, true)]);
+}
+
+#[test]
+fn revert_to_original_and_its_undo_still_work_after_an_export() {
+    let desk = Desk::new("to-osu-revert");
+    let (data, folder) = (desk.computer.data.clone(), desk.folder());
+    original_snapshot::capture_once(&data, &folder).unwrap();
+    // dawsu! made the clap when the map was open there, before it was a project.
+    let made = PendingSample { name: "soft-hitclap2.wav".into(), sha256: sha256_hex(&wave(200)) };
+    Pending::for_mapset(&data, &folder).ledger().unwrap().add(&[made]).unwrap();
+    let original = text(&desk.osu("hard.osu"));
+    desk.edit(&desk.project("hard.osu"), PLAIN, "256,192,1500,1,8,2:2:2:0:\n");
+    std::fs::write(desk.project("soft-hitclap2.wav"), wave(210)).unwrap();
+    desk.export();
+    let exported = tree(&folder);
+
+    original_snapshot::restore(&data, &folder).unwrap();
+    assert_eq!(text(&desk.osu("hard.osu")), original);
+    original_snapshot::undo_revert(&data, &folder).unwrap();
+    assert_eq!(tree(&folder), exported);
+
+    // An Export of only a sound comes between the two.
+    original_snapshot::restore(&data, &folder).unwrap();
+    std::fs::write(desk.project("hard.osu"), &original).unwrap();
+    std::fs::write(desk.project("soft-hitclap2.wav"), wave(220)).unwrap();
+    assert_eq!(desk.export().changed_difficulties(), 0);
+    assert_eq!(std::fs::read(desk.osu("soft-hitclap2.wav")).unwrap(), wave(220));
+    original_snapshot::undo_revert(&data, &folder).unwrap();
+    assert_eq!(tree(&folder), exported);
 }
 
 #[test]

@@ -19,7 +19,7 @@ pub(crate) mod working;
 pub use open::{OpenRequest, Opened, open_project};
 pub use pack::{Expected, PackRequest, Packed, pack_project, save_project};
 pub(crate) use pack::{Finished, check_target, pack_beside};
-pub(crate) use paths::{find_missing, is_missing_file, keysounds_without_paths, session_without_paths};
+pub(crate) use paths::{find_missing, is_missing_file, keep_places, keysounds_lack_files, keysounds_without_paths, session_without_paths};
 pub(crate) use stores::{records_of_map, records_of_mapset};
 
 use crate::vst3::Vst3PluginInfo;

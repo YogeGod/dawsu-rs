@@ -81,11 +81,20 @@ struct Job {
     origin: Origin,
     roots: Roots,
     defaults: PathBuf,
+    /// The open difficulty, and its keysound project when that is not in dawsu!'s own place.
+    open_keysounds: Option<(String, PathBuf)>,
 }
 
 impl Job {
     fn request(&self) -> Request<'_> {
-        Request { project: &self.project, folder: &self.folder, origin: &self.origin, roots: self.roots.as_ref(), defaults: &self.defaults }
+        Request {
+            project: &self.project,
+            folder: &self.folder,
+            origin: &self.origin,
+            roots: self.roots.as_ref(),
+            defaults: &self.defaults,
+            open_keysounds: self.open_keysounds.as_ref().map(|(difficulty, path)| (difficulty.as_str(), path.as_path())),
+        }
     }
 }
 
@@ -136,9 +145,11 @@ impl Application {
         });
     }
 
-    /// Whether sounds in osu! that are not the project's are replaced, too.
-    pub fn replace_sounds_in_osu(&mut self, on: bool) {
-        self.change_to_osu(|window| window.choices.replace_sounds = on);
+    /// The mapper agrees to what the window shows now ([`Plan::to_agree`]), or takes that back.
+    pub fn agree_in_osu(&mut self, on: bool) {
+        self.change_to_osu(|window| {
+            window.choices.agreed = window.plan.as_ref().filter(|_| on).map(Plan::to_agree).unwrap_or_default();
+        });
     }
 
     fn change_to_osu(&mut self, change: impl FnOnce(&mut ToOsu)) {
@@ -245,6 +256,8 @@ impl Application {
         window.checked = None;
         self.shell.status = match result {
             Ok(()) => {
+                // The next Export asks again.
+                window.choices.agreed.clear();
                 window.done = Some(std::mem::take(&mut window.writes));
                 window.done.clone().unwrap_or_default()
             }
@@ -269,6 +282,7 @@ impl Application {
         let project = self.doc_session.project_file.as_ref()?;
         Some(Job {
             project: self.doc_session.document.as_ref()?.path.parent()?.to_path_buf(),
+            open_keysounds: self.open_difficulty_name().zip(self.keysounds_elsewhere()),
             folder: self.to_osu()?.folder.clone()?,
             origin: project.state.origin.clone(),
             roots: self.project_roots()?,

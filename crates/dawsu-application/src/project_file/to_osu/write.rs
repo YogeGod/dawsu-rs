@@ -2,13 +2,18 @@
 //! failure puts them back, and after a crash they are still there.
 
 use super::{CANCELLED, Cancel, FileWrite, Plan, Request, is_difficulty};
-use crate::export::transaction::Journal;
-use crate::original_snapshot::{self, recovery_set::optional};
+use crate::export::transaction::{self, Journal};
+use crate::original_snapshot::{
+    self,
+    recovery_set::{self, optional},
+};
+use crate::pending::{Ledger, Pending};
 use crate::project::Project;
-use crate::project_file::{is_missing_file, links, stores};
+use crate::project_file::{keep_places, keysounds_lack_files, links, stores};
 use dawsu_foundation::digest::sha256_hex;
 use dawsu_foundation::safe_write::{self, BackupPolicy, WriteOutcome};
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 const KEPT_BACKUPS: usize = 20;
 
@@ -26,37 +31,50 @@ pub(crate) fn write(request: &Request<'_>, plan: &Plan, backups: &Path, cancel: 
         return Err("There is nothing to export.".into());
     }
     let _lock = original_snapshot::writer(roots.data, folder)?;
+    let ledger = Pending::for_mapset(roots.data, folder).ledger().ok_or("The list of dawsu!'s own sounds has no place.")?;
     let mut journal = Journal::new(roots.data)?;
     journal.folder(roots.data, folder)?;
+    journal.ledger(Some(&ledger))?;
     for FileWrite { path, before, after } in &plan.writes {
         if optional(path)? != *before {
             return Err(changed(path));
         }
         journal.track(path, Some(sha256_hex(after)))?;
     }
+    let mut records = vec![];
     for (_, map) in &plan.whole {
-        for record in Project::files(roots.projects, map).into_iter().chain([stores::keysounds_path(&roots, map)]) {
-            journal.track(&record, None)?;
-        }
+        records.extend(Project::files(roots.projects, map).into_iter().chain([stores::keysounds_path(&roots, map)]));
     }
-    journal.track(&links::path(roots.data, &origin.project_id)?, None)?;
+    records.push(links::path(roots.data, &origin.project_id)?);
+    for record in &records {
+        journal.track(record, None)?;
+    }
     journal.arm()?;
+    let mut done = 0;
     let written = (|| {
         let policy = BackupPolicy::new(backups, KEPT_BACKUPS);
-        for (done, file) in plan.writes.iter().enumerate() {
+        for file in &plan.writes {
             if cancel() {
                 return Err(CANCELLED.to_owned());
             }
             put(file, &policy)?;
-            progress(done + 1, plan.writes.len());
+            done += 1;
+            progress(done, plan.writes.len());
         }
         for (name, map) in &plan.whole {
-            take_session(request, &request.project.join(name), map)?;
+            take_session(request, name, map)?;
         }
+        update_lists(roots.data, folder, &ledger, plan)?;
         links::remember_export(roots.data, &origin.project_id, plan.exported.clone())
             .map_err(|e| format!("Writing down what was exported: {e}"))
-            .and_then(|()| record_difficulties(roots.data, plan))
+            .and_then(|()| record_difficulties(roots.data, folder, plan))
     })();
+    if let Some(stopped) = plan.writes.get(done) {
+        // What this Export did not write is not put back: osu! can have saved it just now. The file
+        // it stopped at can still hold the project's bytes, when only the last step of it failed.
+        let arrived = optional(&stopped.path).is_ok_and(|now| now.as_deref() == Some(stopped.after.as_slice()));
+        journal.skip_unwritten(records.len() + plan.writes.len() - done - usize::from(arrived));
+    }
     journal.finish(written, None)
 }
 
@@ -71,31 +89,63 @@ fn put(FileWrite { path, before, after }: &FileWrite, policy: &BackupPolicy) -> 
     }
 }
 
+/// A sound that dawsu! made there earlier stays on dawsu!'s own lists, with what it holds now.
+/// Else Revert to original and Undo revert take it for a change from outside, and refuse.
+fn update_lists(data: &Path, folder: &Path, ledger: &Ledger, plan: &Plan) -> Result<(), String> {
+    let written: BTreeMap<String, String> = plan
+        .writes
+        .iter()
+        .filter(|file| file.path.parent() == Some(folder))
+        .filter_map(|file| Some((file.path.file_name()?.to_str()?.to_ascii_lowercase(), sha256_hex(&file.after))))
+        .collect();
+    ledger.update(|entries| {
+        for entry in entries {
+            if let Some(sha256) = written.get(&entry.name.to_ascii_lowercase()) {
+                entry.sha256.clone_from(sha256);
+            }
+        }
+    })?;
+    let mut manifest = transaction::strict(data, folder)?;
+    let mut listed = false;
+    for (name, sha256) in &mut manifest.owned_samples {
+        if let Some(now) = written.get(&name.to_ascii_lowercase()) {
+            sha256.clone_from(now);
+            listed = true;
+        }
+    }
+    if listed { crate::export_manifest::save_manifest(data, folder, &manifest) } else { Ok(()) }
+}
+
 /// For Revert to original, which also undoes an Export.
-fn record_difficulties(data: &Path, plan: &Plan) -> Result<(), String> {
+fn record_difficulties(data: &Path, folder: &Path, plan: &Plan) -> Result<(), String> {
     let difficulties = plan.writes.iter().filter(|file| file.path.file_name().and_then(|name| name.to_str()).is_some_and(is_difficulty));
     for file in difficulties {
         original_snapshot::record_map(data, &file.path, file.before.is_none())?;
     }
-    Ok(())
+    // Also when only sounds were written.
+    recovery_set::update_records(data, folder)
 }
 
-/// The map in osu! gets the lanes, mixer and keysounds of the project, so that opening it in dawsu!
-/// shows the same.
-fn take_session(request: &Request<'_>, from: &Path, map: &Path) -> Result<(), String> {
-    let roots = request.roots;
-    let session = Project::load(roots.projects, roots.legacy, from)?;
+/// The map in osu! gets the lanes, mixer and keysounds of the difficulty `name` of the project, so
+/// that opening it in dawsu! shows the same.
+fn take_session(request: &Request<'_>, name: &str, map: &Path) -> Result<(), String> {
+    let (roots, from) = (request.roots, request.project.join(name));
+    let session = Project::load(roots.projects, roots.legacy, &from)?;
     if session.has_saved_file {
+        let mut there = Project::load(roots.projects, None, map)?;
         let mut settings = session.settings;
-        // In a project this names a stem that this computer does not have.
-        settings.drum_stem_path = settings.drum_stem_path.filter(|path| !is_missing_file(path));
-        Project::load(roots.projects, None, map)?.save(settings)?;
+        keep_places(&mut settings, &there.settings);
+        there.save(settings)?;
     }
+    let opened = request.open_keysounds.filter(|(open, _)| *open == name).map(|(_, path)| path.to_path_buf());
+    let from: PathBuf = opened.unwrap_or_else(|| stores::keysounds_path(&roots, &from));
     let to = stores::keysounds_path(&roots, map);
-    match (stores::read(&stores::keysounds_path(&roots, from))?, stores::read(&to)?) {
+    match (stores::read(&from)?, stores::read(&to)?) {
         (None, _) => Ok(()),
         (Some(after), None) => stores::create(&to, &after),
         (Some(after), Some(before)) if after == before => Ok(()),
+        // The keysounds there can still play what this project cannot find on this computer.
+        (Some(after), Some(_)) if keysounds_lack_files(&after)? => Ok(()),
         (Some(after), before) => put(&FileWrite { path: to, before, after }, &BackupPolicy::new(roots.data.join("backups").join("keysounds"), KEPT_BACKUPS)),
     }
 }

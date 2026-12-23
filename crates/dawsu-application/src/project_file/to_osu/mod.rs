@@ -14,8 +14,9 @@ mod write;
 pub(crate) use plan::plan;
 pub(crate) use write::write;
 
-use super::links::Exported;
+use super::links::{Exported, ExportedDifficulty};
 use super::{DataRoots, Origin};
+use dawsu_osu_format::OsuFile;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -103,7 +104,7 @@ pub struct Plan {
 impl Plan {
     /// What the Export changes in osu! besides the project's own things. The mapper has to agree.
     pub fn to_agree(&self) -> BTreeSet<String> {
-        let affected = self.affected.iter().flat_map(|other| other.sounds.iter().map(|sound| format!("{sound} in {}", other.difficulty)));
+        let affected = self.affected.iter().flat_map(|other| other.sounds.iter().map(move |sound| format!("{sound} in {}", other.difficulty)));
         self.conflicts.iter().cloned().chain(affected).collect()
     }
 
@@ -146,6 +147,18 @@ pub(crate) struct Request<'a> {
 type Cancel<'a> = &'a dyn Fn() -> bool;
 
 const CANCELLED: &str = "Export was cancelled.";
+
+/// What `folder` holds when its map becomes the project in `project`: the same as after an Export,
+/// so that the first one knows which timed sounds there are the project's.
+pub(crate) fn made_from(folder: &Path, project: &Path, origin: &Origin) -> Result<Exported, String> {
+    let mut difficulties = BTreeMap::new();
+    for (name, sha256) in origin.imported.iter().filter(|(name, _)| is_difficulty(name)) {
+        let bytes = std::fs::read(project.join(name)).map_err(|e| format!("Reading {name}: {e}"))?;
+        let timed = copy::timed(&OsuFile::read(bytes).file);
+        difficulties.insert(name.clone(), ExportedDifficulty { sha256: sha256.clone(), whole: true, timed });
+    }
+    Ok(Exported { folder: folder.to_path_buf(), difficulties, sounds: BTreeMap::new() })
+}
 
 /// The canonical `folder`, when it is there and not one that dawsu! keeps for itself. [`plan`]
 /// refuses one without a difficulty.

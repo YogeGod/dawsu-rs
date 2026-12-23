@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 const WIDTH: f32 = 620.0;
 /// More names than this end in "and 12 more".
 const NAMES: usize = 8;
+pub(crate) const AGREE: &str = "Export these sounds anyway. dawsu! keeps a backup of every sound it replaces.";
 
 impl Native {
     /// Export… goes to osu! while a project is open. Else it copies to the other difficulties.
@@ -67,7 +68,7 @@ fn pick_folder() -> Option<PathBuf> {
 struct Asked {
     folder: bool,
     choose: Option<(String, bool)>,
-    replace: Option<bool>,
+    agree: Option<bool>,
     save: bool,
     export: bool,
     again: bool,
@@ -104,8 +105,8 @@ fn show(ctx: &egui::Context, app: &mut Application) -> bool {
     if let Some((difficulty, on)) = asked.choose {
         app.choose_for_osu(&difficulty, on);
     }
-    if let Some(on) = asked.replace {
-        app.replace_sounds_in_osu(on);
+    if let Some(on) = asked.agree {
+        app.agree_in_osu(on);
     }
     if asked.again {
         app.check_to_osu_again();
@@ -157,9 +158,21 @@ fn body(ui: &mut egui::Ui, app: &Application, window: &ToOsu, asked: &mut Asked)
     } else if window.is_checking() {
         spinner(ui, "Comparing with osu!…");
     } else if let Some(plan) = window.plan() {
+        if plan.unknown_map {
+            let text = "This looks like another map: nothing in this folder is from the project. If it is the right one, switch on its difficulties.";
+            ui.label(RichText::new(text).color(p.warning));
+        }
         difficulties(ui, plan, idle, asked);
         sounds(ui, plan, idle, asked);
     }
+    if let Some(videos) = without_videos(app.left_out_videos()) {
+        ui.label(RichText::new(videos).size(12.5).color(p.muted));
+    }
+}
+
+/// What an `.osz` of the project lacks, said before the mapper exports one.
+fn without_videos(videos: &[String]) -> Option<String> {
+    (!videos.is_empty()).then(|| format!("A project has no video, so an .osz of it does not have {}.", some_of(videos)))
 }
 
 fn spinner(ui: &mut egui::Ui, text: &str) {
@@ -185,6 +198,12 @@ fn difficulties(ui: &mut egui::Ui, plan: &Plan, idle: bool, asked: &mut Asked) {
                         ui.label(RichText::new(what_happens(row)).size(12.0).color(if row.problem.is_some() { p.error } else { p.muted }));
                     });
                 });
+                if let Some(details) = details(row) {
+                    ui.horizontal(|ui| {
+                        ui.add_space(24.0);
+                        ui.label(RichText::new(details).size(12.0).color(p.warning));
+                    });
+                }
             }
         });
     });
@@ -195,27 +214,31 @@ fn what_happens(row: &Row) -> String {
     if let Some(problem) = &row.problem {
         return problem.clone();
     }
-    let hits = |n: usize| if n == 1 { "1 hit".to_owned() } else { format!("{n} hits") };
-    let mut parts = vec![
-        match (row.state, row.chosen, row.changes) {
-            (State::OnlyInOsu, ..) => "Only in osu!, stays as it is",
-            (State::Missing, true, _) => "Will be added",
-            (State::Missing, false, _) => "Not in osu!",
-            (_, false, _) => "Stays as it is",
-            (State::Changed, true, false) => "Changed in osu!, has these hitsounds already",
-            (State::Same, true, false) => "osu! has it already",
-            (State::Same, true, true) => "Will be replaced",
-            (State::Changed, true, true) => "Changed in osu!, gets only the hitsounds",
-        }
-        .to_owned(),
-    ];
-    if row.no_object > 0 {
-        parts.push(format!("{} without an object there", hits(row.no_object)));
+    match (row.state, row.chosen, row.changes) {
+        (State::OnlyInOsu, ..) => "Only in osu!, stays as it is",
+        (State::Missing, true, _) => "Will be added",
+        (State::Missing, false, _) => "Not in osu!",
+        (_, false, _) => "Stays as it is",
+        (State::Changed, true, false) => "Changed in osu!, has these hitsounds already",
+        (State::Same, true, false) => "osu! has it already",
+        (State::Same, true, true) => "Will be replaced",
+        (State::Changed, true, true) => "Changed in osu!, gets only the hitsounds",
     }
-    if row.left_out > 0 {
-        parts.push(format!("{} not fitting there", hits(row.left_out)));
-    }
-    parts.join(" · ")
+    .to_owned()
+}
+
+/// Where osu! will not have the same hitsounds as the project.
+fn details(row: &Row) -> Option<String> {
+    let count = |n: usize, one: &str, more: &str| (n > 0).then(|| if n == 1 { format!("1 {one}") } else { format!("{n} {more}") });
+    let parts: Vec<String> = [
+        count(row.no_object, "hit without an object there", "hits without an object there"),
+        count(row.left_out, "hit not fitting there", "hits not fitting there"),
+        count(row.timed_in_osu, "timed sample that is only in osu! stays", "timed samples that are only in osu! stay"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 fn sounds(ui: &mut egui::Ui, plan: &Plan, idle: bool, asked: &mut Asked) {
@@ -228,10 +251,14 @@ fn sounds(ui: &mut egui::Ui, plan: &Plan, idle: bool, asked: &mut Asked) {
     line("New sounds", &plan.added, p.secondary);
     line("Replaced sounds", &plan.replaced, p.secondary);
     line("These sounds are different in osu!, and not from this project", &plan.conflicts, p.warning);
-    if !plan.conflicts.is_empty() {
+    for other in &plan.affected {
+        let text = format!("{} stays as it is, but these sounds change in it", other.difficulty);
+        line(&text, &other.sounds, p.warning);
+    }
+    if !plan.to_agree().is_empty() {
         let mut on = !plan.blocked();
-        if ui.add_enabled(idle, egui::Checkbox::new(&mut on, "Replace them with the project's sounds. dawsu! keeps a backup.")).changed() {
-            asked.replace = Some(on);
+        if ui.add_enabled(idle, egui::Checkbox::new(&mut on, AGREE)).changed() {
+            asked.agree = Some(on);
         }
     }
     let mut line = |title: &str, names: &[String], color| {
@@ -275,13 +302,21 @@ mod tests {
 
     #[test]
     fn a_row_says_what_happens_and_what_is_lost() {
-        let row =
-            |state, chosen, changes| Row { file: "hard.osu".into(), name: "Hard".into(), state, chosen, changes, no_object: 0, left_out: 0, problem: None };
+        let row = |state, chosen, changes| Row { chosen, changes, ..Row::new("hard.osu".into(), "Hard".into(), state) };
         assert_eq!(what_happens(&row(State::Same, true, false)), "osu! has it already");
         assert_eq!(what_happens(&row(State::Missing, false, false)), "Not in osu!");
-        let changed = Row { no_object: 1, left_out: 2, ..row(State::Changed, true, true) };
-        assert_eq!(what_happens(&changed), "Changed in osu!, gets only the hitsounds · 1 hit without an object there · 2 hits not fitting there");
+        assert_eq!(details(&row(State::Same, true, true)), None);
+        let changed = Row { no_object: 1, left_out: 2, timed_in_osu: 1, ..row(State::Changed, true, true) };
+        assert_eq!(what_happens(&changed), "Changed in osu!, gets only the hitsounds");
+        let all = "1 hit without an object there · 2 hits not fitting there · 1 timed sample that is only in osu! stays";
+        assert_eq!(details(&changed).as_deref(), Some(all));
         assert_eq!(what_happens(&Row { problem: Some("No.".into()), ..row(State::Changed, false, false) }), "No.");
+    }
+
+    #[test]
+    fn an_osz_without_its_video_is_no_surprise() {
+        assert_eq!(without_videos(&[]), None);
+        assert_eq!(without_videos(&["video.mp4".into()]).as_deref(), Some("A project has no video, so an .osz of it does not have video.mp4."));
     }
 
     #[test]

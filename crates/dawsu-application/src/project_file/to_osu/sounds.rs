@@ -4,9 +4,11 @@
 use super::plan::{Folder, Written};
 use super::{Affected, FileWrite, Plan};
 use crate::mixes::StagedMix;
-use crate::pending;
+use crate::{layers, pending};
+use dawsu_foundation::SampleIdentity;
 use dawsu_foundation::digest::sha256_hex;
-use dawsu_osu_format::{OsuFile, find_case_insensitive};
+use dawsu_hitsounding::rules::read_sample_file_name;
+use dawsu_osu_format::{OsuFile, Read, find_case_insensitive};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -25,9 +27,21 @@ fn stem(name: &str) -> String {
     }
 }
 
-/// The files of `names` that `file` plays, with its timed sounds.
+/// The files of `names` that `file` plays, with its timed sounds. dawsu! does not follow the hits
+/// of taiko and mania: there it is every sound with an index or a name that the difficulty uses.
 pub(super) fn played(file: &OsuFile, names: &[String]) -> BTreeSet<String> {
     let mut sounds = pending::played_names(file, names);
+    let mode = file.general("Mode").and_then(|mode| mode.trim().parse::<i32>().ok()).unwrap_or(0);
+    if !matches!(mode, 0 | 2)
+        && let Ok((indexes, used)) = layers::reservations_in([("difficulty.osu", &Read { file: file.clone(), warnings: Vec::new() })])
+    {
+        let can_play = |name: &str| {
+            let name = name.to_lowercase();
+            let standard = read_sample_file_name(name.strip_prefix("taiko-").unwrap_or(&name));
+            used.contains(&name) || matches!(standard, Some(SampleIdentity::Standard { index, .. }) if indexes.contains(&index.get()))
+        };
+        sounds.extend(names.iter().filter(|name| is_sound(name) && can_play(name)).cloned());
+    }
     for sample in file.storyboard_samples() {
         let found = find_case_insensitive(names, &sample.path).map(str::to_owned);
         sounds.extend(found.or_else(|| names.iter().find(|name| is_sound(name) && stem(name) == stem(&sample.path)).cloned()));
@@ -118,5 +132,17 @@ mod tests {
         let file = OsuFile::read(map.as_bytes().to_vec()).file;
         assert_eq!(played(&file, &names), BTreeSet::from(["SB/Boom.ogg".to_owned()]));
         assert_eq!(stem("a.b/soft-hitclap2"), "a.b/soft-hitclap2");
+    }
+
+    #[test]
+    fn taiko_and_mania_play_every_sound_with_an_index_or_name_they_use() {
+        let names = ["key.wav", "other.wav", "soft-hitclap2.wav", "soft-hitclap3.wav", "taiko-drum-hitnormal2.wav"].map(str::to_owned);
+        for mode in [1, 3] {
+            let map = format!(
+                "osu file format v14\n\n[General]\nMode: {mode}\n\n[TimingPoints]\n0,500,4,2,2,70,1,0\n\n[HitObjects]\n64,192,1000,1,0,0:0:0:0:key.wav\n"
+            );
+            let sounds = played(&OsuFile::read(map.into_bytes()).file, &names);
+            assert_eq!(sounds, BTreeSet::from(["key.wav", "soft-hitclap2.wav", "taiko-drum-hitnormal2.wav"].map(str::to_owned)), "mode {mode}");
+        }
     }
 }

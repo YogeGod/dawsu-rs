@@ -4,7 +4,7 @@
 use super::content::Reading;
 use super::{OpenProject, Roots};
 use crate::project_file::working::{self, Earlier, State, WorkingFolder};
-use crate::project_file::{self, Expected, Finished, LocalPlaces, NeededFile, OpenRequest, Opened, Origin, PackRequest, links, records_of_map};
+use crate::project_file::{self, Expected, Finished, LocalPlaces, NeededFile, OpenRequest, Opened, Origin, PackRequest, links, records_of_map, to_osu};
 use crate::recovery;
 use crate::vst3::Vst3PluginInfo;
 use dawsu_foundation::safe_write;
@@ -228,8 +228,11 @@ impl Here {
                 std::fs::create_dir_all(record.parent().ok_or("A record has no folder.")?).map_err(|e| e.to_string())?;
                 safe_write::write_new(&record, keysounds).map_err(|e| e.to_string())?;
             }
-            let map_folder = request.origin.is_none().then_some(source);
-            links::remember(&roots.data, &id, &places, map_folder)?;
+            links::remember(&roots.data, &id, &places)?;
+            if request.origin.is_none() {
+                let working = opened.map.parent().ok_or("Missing mapset folder")?;
+                links::remember_export(&roots.data, &id, to_osu::made_from(source, working, &opened.origin)?)?;
+            }
             request.checkpoint.map(|copy| copy.moved_to(&opened.map).write(&roots.data)).transpose()
         })();
         match made {

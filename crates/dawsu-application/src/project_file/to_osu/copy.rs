@@ -99,13 +99,7 @@ pub(super) fn hitsounds(
     let mut file = plan.files.pop().ok_or("Nothing was copied.")?.file;
     let ticks_without_object = put_ticks(&mut file, &our_ticks, &their_ticks, &project.names, cancel)?;
     let timed_in_osu = timed(&file).difference(&our_timed).count();
-    Ok(Copied {
-        file,
-        no_object: counts.no_object + ticks_without_object,
-        left_out: counts.left_out + counts.others_left_out,
-        timed_in_osu,
-        mixes: plan.mixes,
-    })
+    Ok(Copied { file, no_object: counts.no_object + ticks_without_object, left_out: counts.left_out + counts.others_left_out, timed_in_osu, mixes: plan.mixes })
 }
 
 /// Every slider tick of a difficulty, and the sound dawsu! gave it.

@@ -3,7 +3,7 @@
 use super::project_file::{WAIT, bookmark, shoot, with_project};
 use super::{build_harness, copy_synthetic_multi_diff, open_copied_map, step_until};
 use crate::Native;
-use crate::to_osu::PICK_FOR_TEST;
+use crate::to_osu::{AGREE, PICK_FOR_TEST};
 use dawsu_test_support::Scratch;
 use eframe::egui::accesskit::Role;
 use egui_kittest::Harness;
@@ -58,13 +58,14 @@ fn export_in_a_project_lists_every_difficulty_and_writes_them() {
     std::fs::write(osu.join("drum-hitfinish.wav"), wave(200)).unwrap();
     harness.state_mut().app.check_to_osu_again();
     checked(&mut harness);
-    assert!(says(&harness, "gets only the hitsounds · 1 hit without an object there"));
+    assert!(says(&harness, "gets only the hitsounds") && says(&harness, "1 hit without an object there"));
     assert!(says(&harness, "Only in osu!, stays as it is"));
     assert!(says(&harness, "different in osu!") && says(&harness, "drum-hitfinish.wav"));
-    assert!(!harness.state().app.can_export_to_osu(), "the sound is in the way");
+    assert!(says(&harness, "Insane stays as it is, but these sounds change in it"));
+    assert!(!harness.state().app.can_export_to_osu(), "the mapper has to agree first");
     shoot(&mut harness, "to-osu-plan");
 
-    harness.get_by_role_and_label(Role::CheckBox, "Replace them with the project's sounds. dawsu! keeps a backup.").click();
+    harness.get_by_role_and_label(Role::CheckBox, AGREE).click();
     harness.run_steps(2);
     checked(&mut harness);
     harness.get_by_role_and_label(Role::Button, EXPORT).click();

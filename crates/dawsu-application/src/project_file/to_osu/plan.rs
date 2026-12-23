@@ -85,7 +85,7 @@ pub(crate) fn plan(request: &Request<'_>, choices: &Choices, cancel: Cancel<'_>,
     let _lock = original_snapshot::lock(roots.data, folder)?;
     let last = links::read(roots.data, &origin.project_id)?.exported;
     let last = last.filter(|last| practice::same_normalized_path(&last.folder, folder));
-    let was_exported = last.is_some();
+    let known_folder = last.is_some();
     let last = last.unwrap_or_default();
     let (project, osu) = (Folder::list(request.project)?, Folder::list(folder)?);
     if !osu.names.iter().any(|name| is_difficulty(name)) {
@@ -96,7 +96,7 @@ pub(crate) fn plan(request: &Request<'_>, choices: &Choices, cancel: Cancel<'_>,
     // Any map can have a difficulty named Hard, so that alone does not make it this one.
     let ours: HashSet<String> = project.names.iter().filter(|name| is_difficulty(name)).map(|name| name.to_lowercase()).collect();
     let as_imported = |name: &str| imported.contains_key(&name.to_lowercase()) && osu.read(name).is_ok_and(|bytes| is_imported(name, &sha256_hex(&bytes)));
-    let unknown_map = !was_exported && !osu.names.iter().any(|name| ours.contains(&name.to_lowercase())) && !osu.names.iter().any(|name| as_imported(name));
+    let unknown_map = !known_folder && !osu.names.iter().any(|name| ours.contains(&name.to_lowercase())) && !osu.names.iter().any(|name| as_imported(name));
 
     let mut plan = Plan { unknown_map, agreed: choices.agreed.clone(), exported: last.clone(), ..Plan::default() };
     plan.exported.folder = folder.to_path_buf();

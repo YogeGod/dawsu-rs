@@ -22,7 +22,7 @@ pub(crate) struct Links {
     files: Vec<LocalFile>,
 }
 
-/// What Export to osu! last wrote.
+/// What Export to osu! last wrote. Before the first one, the map that the project was made from.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Exported {
     /// The osu! folder it went to. It says nothing about another folder.
@@ -73,15 +73,12 @@ pub(crate) fn read(data: &Path, project_id: &str) -> Result<Links, String> {
     if links.version != VERSION { Err(format!("Unsupported version {}.", links.version)) } else { Ok(links) }
 }
 
-/// Remembers where the project's files and, when given, its map are.
-pub(crate) fn remember(data: &Path, project_id: &str, places: &BTreeMap<NeededFile, PathBuf>, map_folder: Option<&Path>) -> Result<(), String> {
+/// Remembers where the project's files are.
+pub(crate) fn remember(data: &Path, project_id: &str, places: &BTreeMap<NeededFile, PathBuf>) -> Result<(), String> {
     change(data, project_id, |links| {
         for (file, path) in places {
             links.files.retain(|here| here.file != *file);
             links.files.push(LocalFile { file: file.clone(), path: path.clone() });
-        }
-        if let Some(folder) = map_folder {
-            links.map_folder = Some(folder.to_path_buf());
         }
     })
 }
