@@ -299,3 +299,151 @@ fn write_new_waits_for_another_program_that_briefly_holds_the_target() {
     assert_eq!(fs::read(&target).unwrap(), b"new");
     assert_eq!(files_in(&s.0), vec!["preferences.json"], "no temporary file is left");
 }
+
+// ---------------------------------------------------------------- publish: a finished file
+
+/// A finished file beside `Song.dawsuhs`, as a packer leaves it.
+fn finished(s: &Scratch, bytes: &[u8]) -> PathBuf {
+    let temp = s.path(".project.partial");
+    fs::write(&temp, bytes).unwrap();
+    temp
+}
+
+#[test]
+fn publish_puts_a_new_file_in_place_without_a_backup() {
+    let s = Scratch::new("publish-new");
+    let target = s.path("Song.dawsuhs");
+    let temp = finished(&s, b"v1");
+
+    let outcome = safe_write::publish(&temp, &target, &|| Ok(true), &BackupPolicy::new(s.path("backups"), 5)).unwrap();
+
+    assert_eq!(outcome, WriteOutcome::Saved { warnings: vec![] });
+    assert_eq!(fs::read(&target).unwrap(), b"v1");
+    assert_eq!(files_in(&s.0), vec!["Song.dawsuhs"], "no temporary file and no backup");
+}
+
+#[test]
+fn publish_keeps_the_five_versions_before_the_new_one() {
+    let s = Scratch::new("publish-five");
+    let target = s.path("Song.dawsuhs");
+    let policy = BackupPolicy::new(s.path("backups"), 5);
+    for i in 0..8 {
+        let temp = finished(&s, format!("v{i}").as_bytes());
+        safe_write::publish(&temp, &target, &|| Ok(true), &policy).unwrap();
+    }
+    assert_eq!(fs::read(&target).unwrap(), b"v7");
+    let mut kept: Vec<Vec<u8>> = all_backups(&s.path("backups")).iter().map(|p| fs::read(p).unwrap()).collect();
+    kept.sort();
+    assert_eq!(kept, [b"v2", b"v3", b"v4", b"v5", b"v6"].map(|v| v.to_vec()));
+}
+
+#[test]
+fn a_publish_that_fails_keeps_no_extra_copy_that_would_push_out_an_older_version() {
+    let s = Scratch::new("publish-fails-often");
+    let target = s.path("Song.dawsuhs");
+    let policy = BackupPolicy::new(s.path("backups"), 5);
+    for i in 0..6 {
+        safe_write::publish(&finished(&s, format!("v{i}").as_bytes()), &target, &|| Ok(true), &policy).unwrap();
+    }
+    for _ in 0..5 {
+        assert!(safe_write::publish(&s.path("missing"), &target, &|| Ok(true), &policy).is_err());
+    }
+    safe_write::publish(&finished(&s, b"v6"), &target, &|| Ok(true), &policy).unwrap();
+    let mut kept: Vec<Vec<u8>> = all_backups(&s.path("backups")).iter().map(|p| fs::read(p).unwrap()).collect();
+    kept.sort();
+    assert_eq!(kept, [b"v1", b"v2", b"v3", b"v4", b"v5"].map(|v| v.to_vec()));
+}
+
+#[test]
+fn publish_refuses_a_target_that_is_no_longer_the_opened_one() {
+    let s = Scratch::new("publish-changed");
+    let target = s.path("Song.dawsuhs");
+    fs::write(&target, b"from the other computer").unwrap();
+    let temp = finished(&s, b"mine");
+
+    let outcome = safe_write::publish(&temp, &target, &|| Ok(false), &BackupPolicy::new(s.path("backups"), 5)).unwrap();
+
+    assert_eq!(outcome, WriteOutcome::ChangedOnDisk);
+    assert_eq!(fs::read(&target).unwrap(), b"from the other computer");
+    assert_eq!(files_in(&s.0), vec!["Song.dawsuhs"], "no backup and no temporary file is left");
+}
+
+#[test]
+fn publish_checks_the_target_again_after_the_backup() {
+    let s = Scratch::new("publish-late-change");
+    let target = s.path("Song.dawsuhs");
+    fs::write(&target, b"old").unwrap();
+    let temp = finished(&s, b"mine");
+    let checks = AtomicU32::new(0);
+    let first_only = || Ok(checks.fetch_add(1, Ordering::SeqCst) == 0);
+
+    let outcome = safe_write::publish(&temp, &target, &first_only, &BackupPolicy::new(s.path("backups"), 5)).unwrap();
+
+    assert_eq!(outcome, WriteOutcome::ChangedOnDisk);
+    assert_eq!(fs::read(&target).unwrap(), b"old");
+    assert_eq!(files_in(&s.0), vec!["Song.dawsuhs", "backups"], "no temporary file is left");
+}
+
+#[test]
+fn publish_keeps_the_old_file_when_the_backup_or_the_check_fails() {
+    let s = Scratch::new("publish-backup-fails");
+    let target = s.path("Song.dawsuhs");
+    fs::write(&target, b"old").unwrap();
+    // The backup folder cannot be created: a file sits where it should be.
+    fs::write(s.path("backups"), b"not a folder").unwrap();
+    let policy = BackupPolicy::new(s.path("backups"), 5);
+
+    assert!(safe_write::publish(&finished(&s, b"new"), &target, &|| Ok(true), &policy).is_err());
+    assert_eq!(fs::read(&target).unwrap(), b"old");
+    assert_eq!(files_in(&s.0), vec!["Song.dawsuhs", "backups"], "no temporary file is left");
+
+    let unreadable = || Err(std::io::Error::other("injected"));
+    assert!(safe_write::publish(&finished(&s, b"new"), &target, &unreadable, &policy).is_err());
+    assert_eq!(fs::read(&target).unwrap(), b"old");
+    assert_eq!(files_in(&s.0), vec!["Song.dawsuhs", "backups"], "no temporary file is left");
+}
+
+#[test]
+fn publish_without_its_finished_file_keeps_the_old_one() {
+    let s = Scratch::new("publish-no-temp");
+    let target = s.path("Song.dawsuhs");
+    fs::write(&target, b"old").unwrap();
+    assert!(safe_write::publish(&s.path("missing"), &target, &|| Ok(true), &BackupPolicy::new(s.path("backups"), 5)).is_err());
+    assert_eq!(fs::read(&target).unwrap(), b"old");
+}
+
+#[cfg(windows)]
+#[test]
+fn publish_gives_up_cleanly_when_the_target_stays_held() {
+    let s = Scratch::new("publish-held");
+    let target = s.path("Song.dawsuhs");
+    fs::write(&target, b"old").unwrap();
+    let temp = finished(&s, b"new");
+    let handle = hold_without_delete_sharing(&target);
+
+    let outcome = safe_write::publish(&temp, &target, &|| Ok(true), &BackupPolicy::new(s.path("backups"), 5));
+    drop(handle);
+
+    assert!(outcome.is_err(), "expected an error, got {outcome:?}");
+    assert_eq!(fs::read(&target).unwrap(), b"old");
+    assert_eq!(files_in(&s.0), vec!["Song.dawsuhs", "backups"], "no temporary file is left");
+}
+
+// ---------------------------------------------------------------- hashing without holding a file
+
+#[test]
+fn a_streamed_sha256_matches_the_whole_one_for_every_split() {
+    use dawsu_foundation::digest::{Sha256, sha256_hex};
+    assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "the published test value");
+    assert_eq!(sha256_hex(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    let two_blocks = b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+    assert_eq!(sha256_hex(two_blocks), "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+    let bytes: Vec<u8> = (0..1000u32).map(|i| (i % 251) as u8).collect();
+    for len in [0, 1, 55, 56, 63, 64, 65, 119, 120, 128, 1000] {
+        for step in [1, 7, 63, 64, 65, 1000] {
+            let mut hash = Sha256::new();
+            bytes[..len].chunks(step).for_each(|part| hash.update(part));
+            assert_eq!(hash.finish_hex(), sha256_hex(&bytes[..len]), "{len} bytes in steps of {step}");
+        }
+    }
+}

@@ -65,6 +65,12 @@ fn safe_part(part: &str) -> bool {
     !device
 }
 
+/// Whether every `/` part of `name` is a plain name on every system, as it stands: unlike
+/// [`entry_path`], nothing is repaired.
+pub(crate) fn safe_name(name: &str) -> bool {
+    !name.contains('\\') && name.split('/').all(safe_part)
+}
+
 /// An entry name as a relative path with `/`, or `None` when it is unsafe. Both slashes separate.
 ///
 /// Legacy `.osz` packagers on non-Unicode Windows locales often replaced unmappable characters in
@@ -88,7 +94,7 @@ fn entry_path(name: &str) -> Option<String> {
 
 /// Decodes a ZIP entry's filename, preferring valid UTF-8 raw bytes even when a legacy `.osz`
 /// packager omitted ZIP general-purpose bit 11 (UTF-8 flag).
-fn decode_entry_name(entry: &zip::read::ZipFile<'_, fs::File>) -> Result<String, String> {
+pub(crate) fn decode_entry_name(entry: &zip::read::ZipFile<'_, fs::File>) -> Result<String, String> {
     if let Ok(utf8) = std::str::from_utf8(entry.name_raw()) {
         return Ok(utf8.to_owned());
     }
@@ -311,7 +317,7 @@ fn is_internal_staging(name: &str, is_dir: bool) -> bool {
 
 /// Every plain file under `dir` as a relative `/` path; symlinks and internal temporary/staging
 /// entries are skipped.
-fn collect(dir: &Path, prefix: &str, out: &mut Vec<String>) -> Result<(), Error> {
+pub(crate) fn collect(dir: &Path, prefix: &str, out: &mut Vec<String>) -> Result<(), Error> {
     for entry in fs::read_dir(dir).map_err(|e| Error::io("listing the folder", dir, e))? {
         let entry = entry.map_err(|e| Error::io("listing the folder", dir, e))?;
         let kind = entry.file_type().map_err(|e| Error::io("listing the folder", entry.path(), e))?;

@@ -56,14 +56,22 @@ pub(super) fn previous(receipt_path: Option<&Path>, target: &Path) -> Result<Opt
 }
 
 fn read(path: &Path) -> Result<Option<Receipt>, String> {
-    let Some(bytes) = read_bytes(path)? else {
-        return Ok(None);
-    };
-    let record: Receipt = serde_json::from_slice(&bytes).map_err(|error| format!("Reading previous Generate tracking: {error}"))?;
+    read_bytes(path)?.map(|bytes| parse(&bytes)).transpose()
+}
+
+pub(super) fn parse(bytes: &[u8]) -> Result<Receipt, String> {
+    let record: Receipt = serde_json::from_slice(bytes).map_err(|error| format!("Reading previous Generate tracking: {error}"))?;
     if record.version != VERSION {
         return Err("The previous Generate tracking has an unsupported version.".into());
     }
-    Ok(Some(record))
+    Ok(record)
+}
+
+impl Receipt {
+    /// The files it names, all in the mapset folder itself.
+    pub(super) fn names(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(&self.file_name).chain(&self.mixes).map(String::as_str)
+    }
 }
 
 fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {

@@ -170,6 +170,51 @@ pub fn replace(target: &Path, read_bytes: &[u8], new_bytes: &[u8], backups: &Bac
     Ok(WriteOutcome::Saved { warnings })
 }
 
+/// Puts the finished file `temp`, written beside `target`, in place: check, backup, check again,
+/// replace, prune, as [`replace`] does, but without holding either file in memory. `is_current`
+/// says whether `target` is still the file the caller means to replace (or is still absent).
+/// `temp` is used up: it becomes the target, or it is removed and the target stays as it was.
+pub fn publish(temp: &Path, target: &Path, is_current: &dyn Fn() -> std::io::Result<bool>, backups: &BackupPolicy) -> Result<WriteOutcome, Error> {
+    let result = publish_checked(temp, target, is_current, backups);
+    if !matches!(result, Ok(WriteOutcome::Saved { .. })) {
+        let _ = fs::remove_file(temp);
+    }
+    result
+}
+
+fn publish_checked(temp: &Path, target: &Path, is_current: &dyn Fn() -> std::io::Result<bool>, backups: &BackupPolicy) -> Result<WriteOutcome, Error> {
+    let current = || is_current().map_err(|e| Error::io("reading the target", target, e));
+    if !current()? {
+        return Ok(WriteOutcome::ChangedOnDisk);
+    }
+    let backup_dir = backup_folder_for(target, backups.folder());
+    let name = file_name(target);
+    let kept = match File::open(target) {
+        Ok(mut old) => Some(keep_backup_with(&backup_dir, &name, |file| std::io::copy(&mut old, file).map(|_| ()))?),
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) => return Err(Error::io("reading the target", target, e)),
+    };
+    let mut waits = REPLACE_WAITS.iter();
+    loop {
+        // Again just before replacing, and before every retry.
+        if !current()? {
+            return Ok(WriteOutcome::ChangedOnDisk);
+        }
+        match fs::rename(temp, target) {
+            Ok(()) => break,
+            Err(e) if wait_if_held(&e, &mut waits) => continue,
+            Err(e) => {
+                // The target is still there, so its copy would only push an older version out.
+                if let Some(kept) = kept {
+                    let _ = fs::remove_file(kept);
+                }
+                return Err(Error::io("replacing the target", target, e));
+            }
+        }
+    }
+    Ok(WriteOutcome::Saved { warnings: prune(&backup_dir, &name, backups.keep()) })
+}
+
 /// How long `replace` and `write_new` wait before each retry of a replace that another program blocked:
 /// about 3 s in total. Only Windows keeps other programs from replacing an open file.
 #[cfg(windows)]
@@ -264,17 +309,27 @@ fn existing_backups(dir: &Path, name: &str) -> Vec<(u64, PathBuf)> {
 }
 
 fn keep_backup(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), Error> {
+    keep_backup_with(dir, name, |file| file.write_all(bytes)).map(|_| ())
+}
+
+/// Keeps a new backup and returns where it is.
+fn keep_backup_with(dir: &Path, name: &str, write: impl FnOnce(&mut File) -> std::io::Result<()>) -> Result<PathBuf, Error> {
     fs::create_dir_all(dir).map_err(|e| Error::io("creating the backup folder", dir, e))?;
     let mut next = existing_backups(dir, name).last().map_or(1, |(n, _)| n + 1);
     loop {
         let path = dir.join(format!("{name}.{next}.bak"));
         // create_new: a new backup never replaces an existing one (invariant 5).
         match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(file) => {
-                return write_and_sync(file, bytes).map_err(|e| {
-                    let _ = fs::remove_file(&path);
-                    Error::io("writing the backup", &path, e)
-                });
+            Ok(mut file) => {
+                let written = write(&mut file).and_then(|()| file.sync_all());
+                drop(file);
+                return match written {
+                    Ok(()) => Ok(path),
+                    Err(e) => {
+                        let _ = fs::remove_file(&path);
+                        Err(Error::io("writing the backup", &path, e))
+                    }
+                };
             }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => next += 1,
             Err(e) => return Err(Error::io("creating the backup", &path, e)),
@@ -322,11 +377,6 @@ fn write_temporary_with(target: &Path, write: impl Fn(&mut File) -> std::io::Res
         }
     }
     unreachable!("the attempt counter is unbounded")
-}
-
-fn write_and_sync(mut file: File, bytes: &[u8]) -> std::io::Result<()> {
-    file.write_all(bytes)?;
-    file.sync_all()
 }
 
 #[cfg(test)]

@@ -55,6 +55,11 @@ impl SampleInstrument {
 
     /// Loads an `.sfz` or `.sf2` file from disk.
     pub fn load(path: &Path) -> Result<Self, String> {
+        // A project file names a SoundFont without its folder. Such a name must not open whatever
+        // has that name in the current folder.
+        if !path.is_absolute() {
+            return Err(format!("'{}' was not found on this computer.", path.file_name().unwrap_or_default().to_string_lossy()));
+        }
         let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
         match ext.as_str() {
             "sfz" => Ok(Self::Sfz(SfzInstrument::from_file(path)?)),
