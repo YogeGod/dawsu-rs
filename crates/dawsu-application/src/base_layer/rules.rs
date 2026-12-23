@@ -1,3 +1,8 @@
+// `apply_rules_to_map` is adapted from hitsounds-rs
+// (https://github.com/SEApodEErman/hitsounds-rs) at 5dc0850d3480b1e04f636806f78c5d7b850aee2b:
+//   crates/hs-core/src/diff.rs (apply_overrides)
+// Copyright (c) 2026 hitsounds-rs contributors. Licensed under the MIT Licence; see THIRD-PARTY-NOTICES.md.
+
 use super::{BaseHit, BaseMoment, BaseRule, MomentSnapshot, TimeRangeMs};
 use crate::project::{lane_identity, lane_key};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
