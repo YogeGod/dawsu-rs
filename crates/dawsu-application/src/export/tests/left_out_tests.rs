@@ -42,6 +42,11 @@ fn set(name: &str, source: &str, targets: &[(&str, String)], sounds: &[&str]) ->
 }
 
 impl Set {
+    /// Makes a sound file unreadable.
+    fn damage(&self, name: &str) {
+        write_new(&self.scratch.path(name), b"not a sound").unwrap();
+    }
+
     fn text(&self, target: usize) -> String {
         std::fs::read_to_string(&self.targets[target]).unwrap()
     }
@@ -178,7 +183,7 @@ fn a_hit_whose_sound_file_is_gone_is_left_out() {
     let target = difficulty(0, "Hard", SKIN, &["100,100,1000,1,2,0:0:0:0:", "100,100,2000,1,0,0:0:0:0:"]);
     let sounds = ["soft-hitnormal3.wav", "drum-hitnormal4.wav"];
     let mut set = set("export-sound-gone", &difficulty(0, "HS", SKIN, &hits), &[("hard", target.clone())], &sounds);
-    std::fs::write(set.scratch.path("drum-hitnormal4.wav"), b"not a sound").unwrap();
+    set.damage("drum-hitnormal4.wav");
     let id = set.preview();
     assert_eq!(set.counts(), [HitCounts { left_out: 2, ..fits(1) }]);
     let problems = set.app.export_status().problems;
@@ -262,12 +267,14 @@ fn a_new_hitsound_difficulty_leaves_out_a_hit_that_does_not_fit() {
     let hard = difficulty(0, "Hard", SKIN, &["100,100,1000,1,0,0:0:0:0:", "100,100,2000,1,0,0:0:0:0:"]);
     let sounds = ["soft-hitnormal3.wav", "drum-hitnormal4.wav"];
     let mut set = set("export-base-left-out", &difficulty(0, "HS", SKIN, &hits), &[("hard", hard)], &sounds);
-    std::fs::write(set.scratch.path("drum-hitnormal4.wav"), b"not a sound").unwrap();
+    set.damage("drum-hitnormal4.wav");
     let id = set.preview_with(ExportOptions { targets: set.targets.clone(), base: true, ..ExportOptions::default() });
     let plan = set.plan();
     let base = plan.generated_file().unwrap().to_path_buf();
     let counts = plan.hit_counts();
     assert_eq!(counts, [(base.clone(), HitCounts { left_out: 2, ..fits(1) }), (set.targets[0].clone(), HitCounts { no_object: 2, ..fits(1) })]);
+    // It never had a sound there, so none is kept.
+    assert_eq!(output::Exported::of(plan, 0).notes(), ["2 of 4 hits.", "2 are not in [Hitsounds]."]);
     let (_, moments) = plan.moments.iter().find(|(path, _)| *path == base).unwrap();
     assert!(matches!(moments[1].outcome, MomentOutcome::DoesNotFit { target_time, .. } if target_time.ms() == 3000.0), "{moments:?}");
     set.write(id);
@@ -306,7 +313,7 @@ fn a_sound_dawsu_cannot_read_is_still_exported_beside_a_blank() {
         // Two sounds of different numbers: this one needs a mix of both.
         hits.set_moment_state(dawsu_hitsounding::MomentId(1), 70, [(lane("soft-hitclap5.wav"), 70), (lane("drum-hitclap6.wav"), 70)]);
     });
-    std::fs::write(set.scratch.path("soft-hitclap5.wav"), b"not a sound").unwrap();
+    set.damage("soft-hitclap5.wav");
     set.preview();
     assert_eq!((set.counts(), set.listed()), (vec![HitCounts { left_out: 1, ..fits(1) }], vec![2000.0]));
 }

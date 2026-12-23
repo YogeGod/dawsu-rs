@@ -2,7 +2,7 @@
 //! keeps what it plays there now, and every other hit is still copied.
 
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
-use dawsu_hitsounding::copy::{CopyCollisionPolicy, CopyOptions, CopyOutcome, MomentOutcome, TargetOutcome, TargetPlan, copy_hitsounds};
+use dawsu_hitsounding::copy::{CopyCollisionPolicy, CopyMode, CopyOptions, CopyOutcome, MomentOutcome, TargetOutcome, TargetPlan, copy_hitsounds};
 use dawsu_hitsounding::{Compiled, Decompiled, Hitsounds, Place, Placement, ProblemKind, compile, decompile, verify_compiled_osu};
 use dawsu_osu_format::OsuFile;
 
@@ -174,7 +174,7 @@ fn a_report_has_the_sounds_of_its_hit() {
 /// green line cannot hold the start's number and the slide's. The slide gets a line of its own.
 #[test]
 fn a_slider_with_its_own_slide_sound_takes_the_hit_on_its_start() {
-    let folder: Vec<String> = ["soft-hitclap.wav", "soft-sliderslide.wav", "soft-sliderslide2.wav", "soft-slidertick2.wav"].map(String::from).to_vec();
+    let folder = SLIDE.map(String::from).to_vec();
     let source = map("0,500,4,2,1,70,1,0", &["256,192,1000,1,8,0:0:0:0:"]);
     let target = map("0,500,4,2,2,40,1,0", &["100,100,1000,2,0,L|300:100,1,200"]);
     let refused = plan_in(&source, &target, &folder, &CopyOptions::default());
@@ -190,6 +190,51 @@ fn a_slider_with_its_own_slide_sound_takes_the_hit_on_its_start() {
     assert_eq!((sounds, start.volume()), (vec![soft(Hitsound::Normal), soft(Hitsound::Clap)], 70));
     let (was, body) = (&before.bodies()[0], &after.bodies()[0]);
     assert_eq!((body.slide(), body.tick(), body.volume()), (was.slide(), was.tick(), 70), "the slide keeps its own sounds, at the hit's volume");
+}
+
+const SLIDE: [&str; 4] = ["soft-hitclap.wav", "soft-sliderslide.wav", "soft-sliderslide2.wav", "soft-slidertick2.wav"];
+
+/// The slide's own line sits just after the start. Kiai goes on, and the reverse arrow, the end and
+/// the object right after the slider play what they played.
+#[test]
+fn the_slide_s_own_line_changes_nothing_else() {
+    let folder = SLIDE.map(String::from).to_vec();
+    let source = map("0,500,4,2,1,70,1,0", &["256,192,1000,1,8,0:0:0:0:"]);
+    let target = map("0,500,4,2,2,40,1,1", &["100,100,1000,2,0,L|300:100,2,70", "200,100,1510,1,0,0:0:0:0:"]);
+    let options = CopyOptions { mode: CopyMode::OverwriteOnlyDefined, ..leaving_out() };
+    let plan = plan_in(&source, &target, &folder, &options);
+    assert!(plan.problems.is_empty() && plan.left_out.is_empty(), "{:?} {:?}", plan.problems, plan.left_out);
+    verify_compiled_osu(&plan.file.to_bytes(), &plan.expected_hitsounds, &folder).unwrap();
+    let plays =
+        |file: &OsuFile| dec_in(file, &folder).moments().iter().map(|m| (m.time().ms(), m.hits().cloned().collect::<Vec<_>>(), m.volume())).collect::<Vec<_>>();
+    let (before, after) = (plays(&target), plays(&plan.file));
+    assert_eq!(before.iter().map(|(time, ..)| *time).collect::<Vec<_>>(), [1000.0, 1250.0, 1500.0, 1510.0]);
+    assert_ne!(before[0], after[0]);
+    assert_eq!(before[1..], after[1..]);
+    let lines = plan.file.timing_points();
+    assert!(lines.len() > 2 && lines.iter().all(|line| line.effects() == Some(1)), "{lines:?}");
+}
+
+/// A circle that would read the slide's line needs the old volume, so the hit is left out. A few ms
+/// later there is room to go back to it first.
+#[test]
+fn a_slide_s_own_line_never_reaches_the_next_object() {
+    let folder = SLIDE.map(String::from).to_vec();
+    let source = map("0,500,4,2,1,70,1,0", &["256,192,1000,1,8,0:0:0:0:"]);
+    let options = CopyOptions { mode: CopyMode::OverwriteOnlyDefined, ..leaving_out() };
+    for (time, left_out) in [(1001, vec![1000.0]), (1006, vec![])] {
+        let circle = format!("200,100,{time},1,0,0:0:0:0:");
+        let target = map("0,500,4,2,2,40,1,0", &["100,100,1000,2,0,L|300:100,1,70", &circle]);
+        let plan = plan_in(&source, &target, &folder, &options);
+        assert!(plan.problems.is_empty(), "{:?}", plan.problems);
+        assert_eq!(plan.left_out.iter().map(|problem| problem.time.ms()).collect::<Vec<_>>(), left_out);
+        verify_compiled_osu(&plan.file.to_bytes(), &plan.expected_hitsounds, &folder).unwrap();
+        assert_eq!(plan.file.to_bytes() == target.original_bytes(), !left_out.is_empty());
+        let circle = |file: &OsuFile| {
+            dec_in(file, &folder).moments().iter().filter(|m| m.time().ms() == time as f64).map(|m| (m.volume(), m.hits().count())).collect::<Vec<_>>()
+        };
+        assert_eq!(circle(&plan.file), circle(&target));
+    }
 }
 
 /// The start's own green line has no room, but the slider's whistle needs none.

@@ -9,8 +9,10 @@ pub struct Exported {
     /// The difficulties that already are as planned. They are not written and get no backup.
     pub unchanged: usize,
     pub skipped: usize,
-    /// The hits of all planned difficulties together.
+    /// The hits of all planned difficulties together, without the next number.
     pub hits: HitCounts,
+    /// The hits the new hitsound difficulty has no circle for. It has no older sound to keep.
+    pub not_in_base: usize,
     /// The files with only a default sound that were left out.
     pub default_sounds: usize,
 }
@@ -23,15 +25,16 @@ pub(crate) fn difficulties(count: usize) -> String {
 impl Exported {
     pub(crate) fn of(plan: &WritePlan, default_sounds: usize) -> Self {
         let unchanged = plan.files.iter().filter(|planned| planned.expected.as_deref() == Some(planned.file.to_bytes().as_slice())).count();
-        let mut hits = HitCounts::default();
-        for (_, counts) in plan.hit_counts() {
+        let (mut hits, mut not_in_base) = (HitCounts::default(), 0);
+        for (path, counts) in plan.hit_counts() {
             hits.written += counts.written;
-            hits.left_out += counts.left_out;
+            let left_out = if plan.generated_file() == Some(path.as_path()) { &mut not_in_base } else { &mut hits.left_out };
+            *left_out += counts.left_out;
             hits.replaced += counts.replaced;
             hits.no_object += counts.no_object;
             hits.others_left_out += counts.others_left_out;
         }
-        Self { written: plan.files.len() - unchanged, unchanged, skipped: plan.skipped.len(), hits, default_sounds }
+        Self { written: plan.files.len() - unchanged, unchanged, skipped: plan.skipped.len(), hits, not_in_base, default_sounds }
     }
 
     /// "exported to 2 difficulties".
@@ -45,14 +48,16 @@ impl Exported {
         if self.unchanged > 0 {
             notes.push(format!("{} already up to date.", difficulties(self.unchanged)));
         }
+        let left_out = self.hits.left_out + self.not_in_base;
+        if left_out > 0 {
+            notes.push(format!("{} of {} hits.", self.hits.written, self.hits.written + left_out));
+        }
         if self.hits.left_out > 0 {
             let keep = if self.hits.left_out == 1 { "keeps" } else { "keep" };
-            notes.push(format!(
-                "{} of {} hits. {} {keep} the sound the map had.",
-                self.hits.written,
-                self.hits.written + self.hits.left_out,
-                self.hits.left_out
-            ));
+            notes.push(format!("{} {keep} the sound the map had.", self.hits.left_out));
+        }
+        if self.not_in_base > 0 {
+            notes.push(format!("{} {} not in [Hitsounds].", self.not_in_base, if self.not_in_base == 1 { "is" } else { "are" }));
         }
         if self.hits.others_left_out > 0 {
             let keep = if self.hits.others_left_out == 1 { "other object keeps its sound" } else { "other objects keep their sound" };

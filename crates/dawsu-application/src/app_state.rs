@@ -141,6 +141,9 @@ pub(crate) struct DocSessionState {
     pub(crate) external_osu_changed: bool,
     pub(crate) sample_watch: sample_watch::Watch,
     pub(crate) osu_watch: osu_watch::OsuWatch,
+    /// Whether the open difficulty has hits the Silent hitnormals switch decides on, at that view
+    /// revision, history version and Hitsounds mode.
+    pub(crate) silent_switch_decides: std::cell::Cell<Option<((u64, u64, bool), bool)>>,
 }
 
 pub(crate) struct PlaybackState {

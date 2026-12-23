@@ -82,11 +82,22 @@ impl Application {
     }
 
     /// The switch was flipped since the open difficulty was opened or saved, and it has hits that
-    /// the next Save writes another way.
+    /// the next Save writes another way. The window asks many times per frame, so the hits are
+    /// looked through once for each change.
     pub(crate) fn silent_switch_unsaved(&self) -> bool {
-        self.doc_session.document.as_ref().is_some_and(|document| {
-            document.silent_hitnormals != self.shell.preferences.silent_hitnormals && count(document.composer.hitsounds(), document.hs_mode) > 0
-        })
+        let Some(document) = self.doc_session.document.as_ref() else { return false };
+        if document.silent_hitnormals == self.shell.preferences.silent_hitnormals {
+            return false;
+        }
+        let now = (self.editor_view.view_revision, document.composer.history.version(), document.hs_mode);
+        match self.doc_session.silent_switch_decides.get() {
+            Some((at, decides)) if at == now => decides,
+            _ => {
+                let decides = count(document.composer.hitsounds(), document.hs_mode) > 0;
+                self.doc_session.silent_switch_decides.set(Some((now, decides)));
+                decides
+            }
+        }
     }
 
     /// What Export and Copy hitsounds put under a hit without a hitnormal: the switch goes before

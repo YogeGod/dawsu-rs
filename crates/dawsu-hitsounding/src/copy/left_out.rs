@@ -54,8 +54,11 @@ pub(super) fn compile_target(
 /// A slider with slide or tick files of its own cannot share the green line of its start when the
 /// start plays at another number. It then gets one of its own. False when no slider here can.
 fn separate_bodies(to: &mut Hitsounds, blocked: &[SaveProblem]) -> bool {
-    let shared = blocked.iter().filter(|problem| problem.kind == ProblemKind::BodyVolumeNeedsHead);
-    shared.fold(false, |moved, problem| to.separate_body(problem.place) || moved)
+    let mut moved = false;
+    for problem in blocked.iter().filter(|problem| problem.kind == ProblemKind::BodyVolumeNeedsHead) {
+        moved |= to.separate_body(problem.place);
+    }
+    moved
 }
 
 /// Puts the objects of `failed` back in `to` to what the target plays now and lists each once.

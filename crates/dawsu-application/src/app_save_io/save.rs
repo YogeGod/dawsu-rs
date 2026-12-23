@@ -96,28 +96,23 @@ impl Application {
             self.bump_view_revision();
             return;
         }
-        if self.edit_disputed() {
-            self.shell.error = Some("Resolve the osu! hitsound conflicts before saving.".into());
-            self.bump_view_revision();
-            return;
-        }
-        if self.is_stroke_open()
+        let changed = self.is_stroke_open()
             || self.doc_session.document_generation != review.document_generation
             || !self
                 .doc_session
                 .document
                 .as_ref()
                 .is_some_and(|doc| doc.path == review.plan.path && doc.composer.history.version() == review.version && doc.hs_mode == review.hs)
-            || self.shell.preferences.silent_hitnormals != review.plan.silent_hitnormals
-        {
-            self.shell.error = Some("The difficulty changed. Review Save again.".into());
-            self.bump_view_revision();
-            return;
-        }
-        if let Some((_, revision)) = &review.keysound
-            && (self.keysound.keysound_history.revision != *revision || !self.has_dirty_keysounds())
-        {
-            self.shell.error = Some("The Keysound project changed. Review Save again.".into());
+            || self.shell.preferences.silent_hitnormals != review.plan.silent_hitnormals;
+        let keysounds_changed =
+            review.keysound.as_ref().is_some_and(|(_, revision)| self.keysound.keysound_history.revision != *revision || !self.has_dirty_keysounds());
+        let refused = [
+            (self.edit_disputed(), "Resolve the osu! hitsound conflicts before saving."),
+            (changed, "The difficulty changed. Review Save again."),
+            (keysounds_changed, "The Keysound project changed. Review Save again."),
+        ];
+        if let Some((_, reason)) = refused.into_iter().find(|(refused, _)| *refused) {
+            self.shell.error = Some(self.save_ended(review.then_export, reason));
             self.bump_view_revision();
             return;
         }
@@ -227,11 +222,13 @@ impl Application {
         let beat_divisor_override =
             self.plugins.live_sync.pending_beat_divisor.or_else(|| crate::live_sync_ops::changed_osu_file_beat_divisor(&d.compile_base, &d.file));
         let pending = d.pending.clone();
-        let then_export = crate::save_job::ThenExport { by_hand, dropped: if review { None } else { self.drop_export_on_save() } };
+        // A question about the Save before this one goes, and what that one knew comes along.
+        let waiting = self.save_export.pending_save_review.take().and_then(|review| review.then_export.dropped);
+        let dropped = if review { None } else { self.drop_export_on_save() }.or(waiting);
+        let then_export = crate::save_job::ThenExport { by_hand, dropped };
         let (send, receive) = mpsc::channel();
         self.jobs.jobs = Some(receive);
         self.jobs.busy = true;
-        self.save_export.pending_save_review = None;
         self.save_export.save_problem_review = false;
         self.save_export.output_problems.clear();
         self.save_export.output_problem_revision = Some((version, hs));

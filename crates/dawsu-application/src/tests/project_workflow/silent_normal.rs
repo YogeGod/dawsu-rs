@@ -311,7 +311,7 @@ fn silent_normal_files_of_another_mapper_are_reused_and_never_claimed() {
     let theirs = crate::sample_checks::silent_wav_44(44100, 2);
     fs::write(dir.join("soft-hitnormal5.wav"), &theirs).unwrap();
     let line = "186,85,1000,1,8,2:3:0:0:";
-    let text = format!("{}{line}\n256,192,2000,1,0,3:0:0:0:\n", MAP.replace("4,2,0,80", "4,2,5,80"));
+    let text = format!("{}{line}\n256,192,2000,1,0,2:0:0:0:\n", MAP.replace("4,2,0,80", "4,2,5,80"));
     fs::write(&path, &text).unwrap();
     let before = osu_plays(&path);
     let mut app = opened(&scratch, &path);
@@ -327,7 +327,7 @@ fn silent_normal_files_of_another_mapper_are_reused_and_never_claimed() {
     let mut app = opened(&scratch, &path);
     assert_eq!(shown(&app), drawn);
     assert!(app.warnings().is_empty(), "a blank is meant to be silent: {:?}", app.warnings());
-    draw(&mut app, 1, 80, &[skin(SampleSet::Drum, Hitsound::Normal)]);
+    draw(&mut app, 1, 80, &[dawsu_hitsounding::rules::read_sample_file_name("soft-hitnormal5.wav").unwrap()]);
     save_through_summary(&mut app, scratch.path("backups"));
     assert_eq!(osu_plays(&path), before);
     assert_eq!(fs::read(dir.join("soft-hitnormal5.wav")).unwrap(), theirs);
@@ -390,7 +390,7 @@ fn silent_normal_sits_beside_a_mix_of_skin_and_custom_additions() {
 
 /// Previews and runs an Export; gives how many sound files it uses and how many copies of default
 /// sounds it asks about, or what went wrong.
-fn export(app: &mut Application, scratch: &Scratch, options: crate::ExportOptions) -> Result<(usize, usize), String> {
+pub(super) fn export(app: &mut Application, scratch: &Scratch, options: crate::ExportOptions) -> Result<(usize, usize), String> {
     let id = app.request_export_preview(options)?;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
@@ -412,7 +412,7 @@ fn export(app: &mut Application, scratch: &Scratch, options: crate::ExportOption
     app.export_status().write_error.map_or(Ok(files), |error| Err(error.to_string()))
 }
 
-fn to(targets: &[&PathBuf]) -> crate::ExportOptions {
+pub(super) fn to(targets: &[&PathBuf]) -> crate::ExportOptions {
     crate::ExportOptions { targets: targets.iter().map(|path| path.canonicalize().unwrap()).collect(), base: false, ..Default::default() }
 }
 
@@ -537,20 +537,55 @@ fn silent_normal_hit_with_a_deleted_sample_is_not_reopened_as_replaced() {
 
 #[test]
 fn silent_normal_copy_hitsounds_adds_the_blank_as_export_does() {
-    let scratch = Scratch::new("silent-normal-copy");
-    let (dir, path, clap) = one_map(&scratch, "186,85,1000,1,0,0:0:0:0:\n");
-    let target = dir.join("target.osu");
-    fs::write(&target, format!("{MAP}100,100,1000,1,0,0:0:0:0:\n")).unwrap();
-    let mut app = opened(&scratch, &path);
-    draw(&mut app, 0, 80, std::slice::from_ref(&clap));
-    app.copy_hitsounds(to(&[&target]).targets, Default::default());
-    while app.is_busy() {
-        app.poll();
-        std::thread::sleep(std::time::Duration::from_millis(2));
+    for number in ["", "5"] {
+        let scratch = Scratch::new("silent-normal-copy");
+        let (dir, path, _) = one_map(&scratch, "186,85,1000,1,0,0:0:0:0:\n");
+        let target = dir.join("target.osu");
+        fs::write(&target, format!("{MAP}100,100,1000,1,0,0:0:0:0:\n")).unwrap();
+        let clap = format!("drum-hitclap{number}.wav");
+        wav(&dir.join(&clap), 4096);
+        let mut app = opened(&scratch, &path);
+        draw(&mut app, 0, 80, &[dawsu_hitsounding::rules::read_sample_file_name(&clap).unwrap()]);
+        app.copy_hitsounds(to(&[&target]).targets, Default::default());
+        while app.is_busy() {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let plan = app.save_export.output_review.as_ref().unwrap_or_else(|| panic!("{:?}", app.shell.error));
+        let made: Vec<_> = plan.mix_paths().map(|path| path.file_name().unwrap().to_str().unwrap().to_owned()).collect();
+        assert_eq!(made, [format!("soft-hitnormal{number}.wav")]);
     }
-    let plan = app.save_export.output_review.as_ref().unwrap_or_else(|| panic!("{:?}", app.shell.error));
-    let made: Vec<_> = plan.mix_paths().map(|path| path.file_name().unwrap().to_str().unwrap().to_owned()).collect();
-    assert_eq!(made, ["soft-hitnormal5.wav"]);
+}
+
+fn skin_at_one(set: SampleSet) -> SampleIdentity {
+    SampleIdentity::Standard { set, sound: dawsu_foundation::Sound::Hit(Hitsound::Normal), index: dawsu_foundation::CustomIndex::new(1) }
+}
+
+/// The blank beside a sound without a number has none either. A hit at that number that is heard
+/// from the skin keeps its sound.
+#[test]
+fn silent_normal_export_adds_a_blank_beside_a_sound_without_a_number() {
+    for (base, skin_kick) in [(false, false), (true, false), (false, true), (true, true)] {
+        let scratch = Scratch::new("silent-normal-no-number");
+        let (dir, path, _) = one_map(&scratch, "186,85,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n");
+        wav(&dir.join("drum-hitclap.wav"), 4096);
+        let (easy, hard) = (dir.join("easy.osu"), dir.join("hard.osu"));
+        let second = if skin_kick { "100,100,2000,1,0,0:0:0:0:\n" } else { "" };
+        for target in [&easy, &hard] {
+            fs::write(target, format!("{MAP}100,100,1000,1,0,0:0:0:0:\n{second}")).unwrap();
+        }
+        let mut app = opened(&scratch, &path);
+        draw(&mut app, 0, 80, &[dawsu_hitsounding::rules::read_sample_file_name("drum-hitclap.wav").unwrap()]);
+        if skin_kick {
+            draw(&mut app, 1, 80, &[skin_at_one(SampleSet::Soft)]);
+        }
+        export(&mut app, &scratch, crate::ExportOptions { base, ..to(&[&easy, &hard]) }).unwrap();
+        let mut expected = vec!["drum-hitclap.wav", if skin_kick { "normal-hitnormal.wav" } else { "soft-hitnormal.wav" }];
+        let blank = expected[1];
+        expected.extend(skin_kick.then_some("skin soft-hitnormal"));
+        assert_eq!([osu_plays(&easy), osu_plays(&hard)], [expected.clone(), expected], "base {base}");
+        assert_eq!(fs::read(dir.join(blank)).unwrap(), crate::STANDARD_SILENT_WAV);
+    }
 }
 
 /// One target needs a blank, another plays that hitnormal from the skin, and neither is saved yet.

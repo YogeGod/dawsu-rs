@@ -110,6 +110,11 @@ impl Application {
     /// holds the map.
     pub(crate) fn open_after_export(&mut self, path: PathBuf) -> bool {
         let Some(run) = self.save_export.on_save.as_mut() else { return false };
+        if let Step::Opening(next) = &mut run.step {
+            // Nothing opens yet, so the last map asked for is the one.
+            *next = path;
+            return true;
+        }
         if self.jobs.busy && run.open_next.is_none() && !matches!(run.step, Step::Writing(_)) {
             return false;
         }
@@ -231,10 +236,8 @@ impl Application {
         if let Some(path) = open_next {
             self.save_export.on_save = Some(OnSave { saved, options: ExportOptions::default(), step: Step::Opening(path), open_next: None });
         } else if !saved.newer_edits {
+            // Live Sync saves newer edits by itself, and osu! loads the difficulty after that.
             self.on_live_sync_save_finished(&saved.path, true, saved.version);
-        } else {
-            // Live Sync follows the newer edits by itself, but osu! still has to load this Save.
-            self.reload_saved_in_osu(&saved.path);
         }
         self.bump_view_revision();
     }

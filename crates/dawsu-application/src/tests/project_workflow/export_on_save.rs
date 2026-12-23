@@ -356,6 +356,24 @@ fn another_map_opens_after_the_export() {
     }
 }
 
+/// Without a clean-up after the export the window is free for one frame before the map opens.
+#[test]
+fn a_second_map_asked_for_before_the_first_one_opens_is_the_one_that_opens() {
+    let set = set("on-save-open-twice");
+    let mut app = set.opened();
+    set.draw(&mut app, 0);
+    let document = app.doc_session.document.as_mut().unwrap();
+    document.presence = None;
+    document.export_choices.as_mut().unwrap().auto_cleanup_stale = false;
+    save_only(&mut app);
+    app.request_open(set.path("Easy"));
+    wait(&mut app);
+    assert!(app.exports_after_save(), "[Easy] has not started to open: {}", app.status());
+    app.request_open(set.path("Hard"));
+    settle(&mut app);
+    assert!(app.document().unwrap().path.ends_with("test [Hard].osu"), "{}", app.status());
+}
+
 /// Save in "Save changes before opening?" exports first too.
 #[test]
 fn save_and_open_exports_before_it_opens() {
@@ -464,10 +482,10 @@ fn a_second_save_that_is_not_written_says_that_the_first_was_not_exported() {
     assert!(set.claps("Hard").is_empty());
 }
 
-/// Also when the question about hits that do not fit is answered with Cancel.
-#[test]
-fn a_cancelled_question_says_that_the_first_save_was_not_exported() {
-    let set = set("on-save-question");
+/// [HS] after a Save whose export made way for a second one, which waits with a question: a skin
+/// clap at 3000 that does not fit.
+fn questioned(name: &str) -> (Set, Application) {
+    let set = set(name);
     // The mapper's line at 3005 ms sits where the skin sounds at 3000 need one of their own.
     let crowded = HEAD.replace("NAME", "HS").replace("0,500,4,2,0,80,1,0\n", "0,500,4,2,2,80,1,0\n3005,-100,4,2,2,80,0,0\n");
     fs::write(set.path("HS"), format!("{crowded}{CIRCLES}")).unwrap();
@@ -480,10 +498,39 @@ fn a_cancelled_question_says_that_the_first_save_was_not_exported() {
         hits.set_moment_state(MomentId(2), 80, [(skin(Hitsound::Normal), 80), (skin(Hitsound::Clap), 80)]);
     });
     save_only(&mut app);
-    assert!(app.save_problem_review() && !app.exports_after_save());
+    assert!(app.save_problem_review() && app.save_review_pending() && !app.exports_after_save());
+    (set, app)
+}
+
+/// Also when the question about hits that do not fit is answered with Cancel.
+#[test]
+fn a_cancelled_question_says_that_the_first_save_was_not_exported() {
+    let (set, mut app) = questioned("on-save-question");
     app.dismiss_save_problem_review();
     assert_eq!(app.status(), "Save cancelled. The Save before it was not exported to your other difficulties.");
     assert!(set.claps("Hard").is_empty());
+}
+
+/// And when the answer comes too late.
+#[test]
+fn an_outdated_question_says_that_the_first_save_was_not_exported() {
+    let (set, mut app) = questioned("on-save-question-late");
+    set.draw(&mut app, 1);
+    app.answer_save_review(true);
+    let text = "The difficulty changed. Review Save again. The Save before it was not exported to your other difficulties.";
+    assert_eq!(app.error(), Some(text));
+    assert!(set.claps("Hard").is_empty());
+}
+
+/// A new Save instead of an answer: its message tells about the first one too.
+#[test]
+fn a_save_that_replaces_a_question_still_knows_the_first_one() {
+    let (set, mut app) = questioned("on-save-question-again");
+    assert!(app.doc_session.document.as_mut().unwrap().composer.history.undo());
+    app.save();
+    settle(&mut app);
+    assert_eq!((app.error(), set.claps("Hard")), (None, vec![1000]));
+    assert!(app.status().starts_with("Saved [HS] and exported to 2 difficulties."), "{}", app.status());
 }
 
 /// The numbers are those of all difficulties together.

@@ -217,7 +217,9 @@ pub(crate) fn prepare_save(
                 Decompiled::UnsupportedMode { .. } => return Err("Cannot mix this difficulty".into()),
             };
             target.set_body_volumes_beside_mixes(effective, &mixable);
-            if let Err(error) = mix_files.prepare_by_role(effective, &mut target, &mixable, root, defaults, &expected, pending, silent_hitnormals, cancel) {
+            if let Err(error) =
+                mix_files.prepare_by_role(effective, &mut target, &pass.out, &mixable, root, defaults, &expected, pending, silent_hitnormals, cancel)
+            {
                 diagnostics.extend(mixable.iter().map(|problem| OutputProblem::new(problem, path, path).with_message(&error)));
                 return Err(error);
             }

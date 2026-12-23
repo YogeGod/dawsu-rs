@@ -336,7 +336,7 @@ mod tests {
         let listing = dawsu_osu_format::list_folder(folder).unwrap();
         let Decompiled::Done(mut target) = decompile(&file, &listing, &|| false, &mut |_, _| {}) else { panic!("decompile") };
         let mut mixes = MixFiles::default();
-        mixes.prepare_by_role(hits, &mut target, &problems, folder, Path::new(""), expected.as_bytes(), &Pending::default(), true, &|| false).unwrap();
+        mixes.prepare_by_role(hits, &mut target, &file, &problems, folder, Path::new(""), expected.as_bytes(), &Pending::default(), true, &|| false).unwrap();
         let staged = mixes.staged.iter().map(|m| (m.path.file_name().unwrap().to_string_lossy().into_owned(), m.wav_bytes().to_vec(), m.is_reused())).collect();
         (staged, target.moments()[0].volume())
     }

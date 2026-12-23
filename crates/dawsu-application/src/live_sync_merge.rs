@@ -309,11 +309,7 @@ impl Application {
         }
         self.plugins.live_sync.auto_push_due = None;
         self.plugins.live_sync.beat_divisor_push_due = None;
-        self.reload_saved_in_osu(saved_path);
-    }
 
-    /// Has osu! load the saved difficulty again when Live Sync still waits for that.
-    pub(crate) fn reload_saved_in_osu(&mut self, saved_path: &Path) {
         if self.doc_session.document.as_ref().is_some_and(|doc| doc.path == saved_path && doc.delivery.unconfirmed) {
             self.arm_saved_reload();
             self.plugins.live_sync.bump_coarse_revision();

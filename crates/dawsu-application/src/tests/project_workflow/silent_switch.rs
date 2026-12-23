@@ -17,11 +17,15 @@ struct Map {
 }
 
 fn map(name: &str) -> Map {
+    map_with(name, &format!("{MAP}{OBJECTS}"))
+}
+
+fn map_with(name: &str, text: &str) -> Map {
     let scratch = Scratch::new(name);
     let dir = scratch.path("map");
     fs::create_dir(&dir).unwrap();
     let path = dir.join("test [Hard].osu");
-    fs::write(&path, format!("{MAP}{OBJECTS}")).unwrap();
+    fs::write(&path, text).unwrap();
     wav(&dir.join("drum-hitclap5.wav"), 4096);
     let clap = dawsu_hitsounding::rules::read_sample_file_name("drum-hitclap5.wav").unwrap();
     Map { scratch, dir, path, clap }
@@ -37,9 +41,13 @@ impl Map {
 
     /// The clap alone on the first circle and on the slider's end.
     fn draw(&self, app: &mut Application) {
+        self.draw_at(app, &[1000.0, 2500.0]);
+    }
+
+    fn draw_at(&self, app: &mut Application, times: &[f64]) {
         app.doc_session.document.as_mut().unwrap().composer.apply("Claps", |hits| {
-            let end = hits.moments().iter().position(|m| m.time().ms() == 2500.0).unwrap();
-            for id in [0, end] {
+            for time in times {
+                let id = hits.moments().iter().position(|m| m.time().ms() == *time).unwrap();
                 hits.set_moment_state(MomentId(id), 80, [(self.clap.clone(), 80)]);
             }
         });
@@ -65,6 +73,11 @@ impl Map {
             plays.iter().filter(|name| name.starts_with("drum-hitclap")).count(),
         )
     }
+
+    /// How many hitnormals of `set` osu! plays from the skin.
+    fn skin_hitnormals(&self, set: &str) -> usize {
+        super::silent_normal::osu_plays(&self.path).iter().filter(|name| name.starts_with(&format!("skin {set}-hitnormal"))).count()
+    }
 }
 
 /// The objects' lines, without the time and place.
@@ -89,10 +102,12 @@ fn the_switch_decides_what_plays_under_a_hit_drawn_alone() {
     assert!(app.shell.status.starts_with("Saved with backup. 2 hits play alone, with a silent hitnormal."), "{}", app.shell.status);
 }
 
+/// Also for objects with a sample set of their own: off, they get the hitnormal of that set back.
 #[test]
 fn on_off_and_on_again_gives_the_same_file() {
-    for reopen in [false, true] {
-        let map = map("silent-switch-same");
+    let own_set = OBJECTS.replacen("0:0:0:0:", "3:0:0:0:", 1).replace("|0,0:0|0:0,", "|0,0:0|3:0,");
+    for (reopen, objects, drums) in [(false, OBJECTS, 0), (true, OBJECTS, 0), (false, own_set.as_str(), 2), (true, own_set.as_str(), 2)] {
+        let map = map_with("silent-switch-same", &format!("{MAP}{objects}"));
         let mut app = map.open(true);
         map.draw(&mut app);
         let on = map.save(&mut app);
@@ -112,6 +127,7 @@ fn on_off_and_on_again_gives_the_same_file() {
         assert!(app.is_dirty());
         let off = map.save(&mut app);
         assert_eq!((map.plays(), map.blanks()), ((6, 2), 0), "reopen {reopen}: {off}");
+        assert_eq!(map.skin_hitnormals("drum"), drums, "reopen {reopen}: {off}");
         let mut app = next(app, true);
         assert_eq!(map.save(&mut app), on, "reopen {reopen}");
         assert_eq!((map.plays(), map.blanks()), ((4, 2), 1));
@@ -179,12 +195,35 @@ fn recovery_copies_follow_edits_and_not_the_switch() {
     assert_eq!((map.plays(), changed_lines(&off, &edited).len()), ((6, 2), 1), "{edited}");
 }
 
+/// The first Save after a reopen adds green lines, so an object is on another line of the file now
+/// than when it was opened. Its hitnormal is still that of its own timing line.
+#[test]
+fn green_lines_added_since_the_difficulty_was_opened_change_no_hitnormal() {
+    // A skin hitnormal at the clap's number takes the soft name, so the blanks are normal ones.
+    let map = map_with("silent-switch-lines", &format!("{MAP}{OBJECTS}186,85,7000,1,0,2:0:5:0:\n"));
+    let mut app = map.open(true);
+    map.draw_at(&mut app, &[1000.0]);
+    map.save(&mut app);
+    drop(app);
+    let mut app = map.open(true);
+    map.draw_at(&mut app, &[2500.0]);
+    map.save(&mut app);
+    assert!(app.shell.status.contains("Added 2 green lines"), "{}", app.shell.status);
+    assert_eq!((map.skin_hitnormals("soft"), map.blanks()), (5, 1));
+    app.set_silent_hitnormals(false);
+    let off = map.save(&mut app);
+    assert_eq!((map.skin_hitnormals("soft"), map.skin_hitnormals("normal"), map.blanks()), (7, 0, 0), "{off}");
+}
+
 /// Hits with a hitnormal, and hits with only the skin's additions, are not the switch's.
 #[test]
 fn the_switch_leaves_every_other_hit_alone() {
     let map = map("silent-switch-others");
     let mut app = map.open(true);
-    app.doc_session.document.as_mut().unwrap().composer.apply("Both", |hits| hits.add_hit(MomentId(0), map.clap.clone()));
+    app.doc_session.document.as_mut().unwrap().composer.apply("Both", |hits| {
+        hits.add_hit(MomentId(0), map.clap.clone());
+        hits.set_moment_state(MomentId(3), 80, [(skin(SampleSet::Drum, Hitsound::Whistle), 80)]);
+    });
     let on = map.save(&mut app);
     app.set_silent_hitnormals(false);
     assert!(!app.is_dirty());
@@ -263,42 +302,60 @@ fn export_follows_the_switch_and_keeps_the_choice_of_the_map() {
     assert_eq!(preview(&mut app, Silent), Difficulty, "a map without another choice plays its own hitnormal");
 }
 
-/// A blank hitnormal from an earlier Export says nothing about the difficulty's own set.
+/// A blank hitnormal has the set of its object, or another one when that name was in use. Both ways
+/// the object gets back the hitnormal it had before the first Export.
 #[test]
 fn export_without_the_switch_gives_back_the_difficulty_s_own_hitnormal() {
-    let map = map("silent-switch-export-off");
-    let other = map.dir.join("test [Other].osu");
-    // A skin hitnormal at the clap's number takes the soft name, so the blank is a normal one.
-    let head = MAP.replace("Version:Hard", "Version:Other");
-    fs::write(&other, format!("{head}186,85,1000,1,0,0:0:0:0:\n186,85,7000,1,0,2:0:5:0:\n")).unwrap();
-    let before = super::silent_normal::osu_plays(&other);
-    let mut app = map.open(true);
+    let cases = [
+        (["0", "0"], false, ["soft", "soft"]),
+        (["0", "0"], true, ["normal", "normal"]),
+        (["3", "0"], false, ["drum", "soft"]),
+        (["1", "0"], false, ["normal", "soft"]),
+        (["3", "0"], true, ["drum", "normal"]),
+    ];
+    for ([first, second], soft_in_use, blanks) in cases {
+        let map = map("silent-switch-export-off");
+        let other = map.dir.join("test [Other].osu");
+        let objects = format!("186,85,1000,1,0,{first}:0:0:0:\n186,85,2500,1,0,{second}:0:0:0:\n");
+        fs::write(&other, format!("{}{objects}", MAP.replace("Version:Hard", "Version:Other"))).unwrap();
+        if soft_in_use {
+            // A third difficulty plays that number's soft hitnormal from the skin.
+            fs::write(map.dir.join("third.osu"), format!("{}186,85,7000,1,0,2:0:5:0:\n", MAP.replace("Version:Hard", "Version:Third"))).unwrap();
+        }
+        let hitnormals = || {
+            let mut plays = super::silent_normal::osu_plays(&other);
+            plays.retain(|name| name.contains("hitnormal"));
+            plays.iter().map(|name| name.replace('5', "")).collect::<Vec<_>>()
+        };
+        let before = hitnormals();
+        let mut app = map.open(true);
+        map.draw(&mut app);
+        let export = |app: &mut Application, silent| {
+            app.set_silent_hitnormals(silent);
+            map.save(app);
+            super::silent_normal::export(app, &map.scratch, super::silent_normal::to(&[&other])).unwrap();
+            fs::read_to_string(&other).unwrap()
+        };
+        let on = export(&mut app, true);
+        assert_eq!(hitnormals(), blanks.map(|set| format!("{set}-hitnormal.wav")), "{objects}{on}");
+        let off = export(&mut app, false);
+        assert_eq!(hitnormals(), before, "{objects}{off}");
+        assert_eq!(export(&mut app, true), on, "{objects}");
+    }
+}
+
+/// The new hitsound difficulty has the open one's timing line, and its hitnormal too, also when the
+/// mapset has a blank file for that.
+#[test]
+fn a_new_hitsound_difficulty_without_the_switch_plays_the_line_s_own_hitnormal() {
+    let map = map_with("silent-switch-export-base", &format!("{}{OBJECTS}", MAP.replace("4,2,0,80", "4,2,5,80")));
+    fs::write(map.dir.join("soft-hitnormal5.wav"), crate::STANDARD_SILENT_WAV).unwrap();
+    let mut app = map.open(false);
     map.draw(&mut app);
-    let export = |app: &mut Application, silent| {
-        app.set_silent_hitnormals(silent);
-        map.save(app);
-        let targets = app.export_targets();
-        let id = app.request_export_preview(crate::ExportOptions { targets, ..Default::default() }).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while app.export_status().running || app.export_status().waiting || app.export_status().writing || app.is_busy() {
-            app.poll();
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        app.run_export_in(id, map.scratch.path("backups")).unwrap();
-        while app.export_status().writing || app.is_busy() {
-            app.poll();
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert_eq!(app.export_status().write_error, None);
-        super::silent_normal::osu_plays(&other)
-    };
-    let on = export(&mut app, true);
-    assert!(on.contains(&"normal-hitnormal5.wav".to_string()), "{on:?}");
-    let off = export(&mut app, false);
-    let hitnormals = |plays: &[String]| plays.iter().filter(|name| name.contains("hitnormal")).cloned().collect::<Vec<_>>();
-    assert_eq!(hitnormals(&off), hitnormals(&before), "{off:?}");
+    super::silent_normal::export(&mut app, &map.scratch, crate::ExportOptions { base: true, ..super::silent_normal::to(&[]) }).unwrap();
+    let made = fs::read_dir(&map.dir).unwrap().flatten().map(|e| e.path()).find(|p| p.to_string_lossy().contains("[Hitsounds]")).unwrap();
+    let plays = super::silent_normal::osu_plays(&made);
+    assert_eq!(plays.iter().filter(|name| name.starts_with("skin soft-hitnormal")).count(), 2, "{plays:?}");
 }
 
 /// Copy hitsounds and the new hitsound difficulty follow the switch as Save does.

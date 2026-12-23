@@ -359,6 +359,24 @@ mod tests {
         assert!(!second.exists());
     }
 
+    /// The check after a write must see that a new file changes a hit that took that sound from the
+    /// skin, so only a hit with a mix finds it.
+    #[test]
+    fn a_new_file_that_another_hit_would_play_is_not_expected() {
+        let map = "osu file format v14\n[General]\nMode:0\nSampleSet:Soft\n[TimingPoints]\n0,500,4,2,1,80,1,0\n[HitObjects]\n";
+        let objects = "256,192,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n";
+        let Decompiled::Done(hits) = decompile(&OsuFile::read(format!("{map}{objects}").into_bytes()).file, &[], &|| false, &mut |_, _| {}) else { panic!() };
+        let blank = [StagedMix::indexed_bytes(Path::new("map"), "soft-hitnormal.wav", 1, crate::STANDARD_SILENT_WAV.to_vec())];
+        let place = |id| mix_place(hits.moment(MomentId(id)).place()).unwrap();
+        let hitnormal = dawsu_hitsounding::rules::read_sample_file_name("soft-hitnormal.wav").unwrap();
+        for (places, found) in [(BTreeSet::from([place(0)]), false), (BTreeSet::from([place(0), place(1)]), true)] {
+            let mut expected = hits.clone();
+            stage::add_new_files(&mut expected, &places, blank.iter());
+            let source = &expected.lane(&hitnormal).unwrap().source;
+            assert_eq!(*source == dawsu_hitsounding::LaneSource::File("soft-hitnormal.wav".into()), found, "{source:?}");
+        }
+    }
+
     #[test]
     fn a_mix_never_takes_a_pending_only_index_or_name() {
         let scratch = dawsu_test_support::Scratch::new("mix-skips-pending");
