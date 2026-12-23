@@ -22,6 +22,7 @@ fn summary(path: &str, status: RowStatus) -> DiffSummary {
         status,
         is_hs: false,
         hits: Vec::new(),
+        sounds: Default::default(),
         stamp: None,
         revision: 1,
         source: RowSource::Disk,
