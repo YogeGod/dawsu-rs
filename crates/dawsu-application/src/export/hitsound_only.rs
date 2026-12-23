@@ -93,5 +93,5 @@ fn write(preview: &ExportPreview, data_root: &Path, cancelled: &dyn Fn() -> bool
             Some((name, mix.wav_bytes().to_vec()))
         })
         .collect();
-    write_hitsound_only_directory(mapset, &output_dir, &osu_files, &samples, cancelled)
+    write_hitsound_only_directory(mapset, &output_dir, &osu_files, &samples, &[], cancelled)
 }
