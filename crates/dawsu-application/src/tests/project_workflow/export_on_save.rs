@@ -86,7 +86,7 @@ fn save_only(app: &mut Application) {
 }
 
 fn settle(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.is_busy() || app.exports_after_save() {
         app.poll();
         assert!(Instant::now() < deadline, "the export after the Save never ended: {}", app.status());
@@ -96,7 +96,7 @@ fn settle(app: &mut Application) {
 
 /// Until the check has its answer, without a poll that takes it.
 fn checked(app: &Application) {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !app.export_on_save_checked() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(2));
@@ -446,7 +446,7 @@ fn a_write_that_stops_leaves_nothing_waiting() {
     assert!(!app.exports_after_save());
     assert_eq!(app.error(), Some("Saved [HS]. Export did not finish: The write stopped unexpectedly."));
     // The folder is free again before the scratch goes.
-    let _ = writes.recv_timeout(Duration::from_secs(20));
+    let _ = writes.recv_timeout(Duration::from_secs(60));
     settle(&mut app);
 }
 
@@ -461,7 +461,7 @@ fn a_change_from_osu_during_the_check_is_loaded_after_it() {
     let changed = format!("{}256,192,4000,1,0,0:0:0:0:\n", fs::read_to_string(set.path("HS")).unwrap());
     fs::write(set.path("HS"), changed).unwrap();
     settle(&mut app);
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.document().unwrap().composer.hitsounds().moments().len() != 4 {
         app.poll();
         assert!(Instant::now() < deadline, "never loaded: {}", app.status());

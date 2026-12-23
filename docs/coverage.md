@@ -44,7 +44,7 @@ The reports themselves are not committed.
 - The warm re-run gave 82.04% lines (20 592 uncovered, against 20 582 in the first run); the numbers below come
   from the first run.
 - Disk: `E:/dawsu-build/cov-target` is **14.5 GB** after the run. Delete it when it is no longer needed.
-- There is no `[profile.test]`, so `test` inherits `[profile.dev]` (`opt-level = 1`, dependencies `opt-level = 3`,
+- There was no `[profile.test]` when these numbers were measured, so `test` inherited `[profile.dev]` (`opt-level = 1`, dependencies `opt-level = 3`,
   debuginfo on). Cargo prints it as `optimized + debuginfo`. All runs used it.
 
 ## Totals
