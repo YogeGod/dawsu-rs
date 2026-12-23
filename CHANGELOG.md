@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- **Export…** lets you choose what to save as: the **.osu files** of your mapset, or one **.osz file** with the whole mapset and the new hitsounds. The .osz leaves your mapset as it is.
 - A lane's **Mixer** fader no longer changes how hard a loaded VST3 drum instrument is hit. The hit's own volume, or its recorded strength, sets the velocity. The instrument sends all its drums as one sound, so the fader does nothing on a lane it plays: set the loudness of a single drum inside the instrument.
 - **Make hitsound pack from kit** lets cymbals ring out for up to 10 seconds. The old default cut every sound at 3 seconds. Set **Max length** to keep a sound shorter.
 - The cut-off warning now also catches quiet cymbals.

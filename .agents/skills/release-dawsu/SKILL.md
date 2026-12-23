@@ -31,12 +31,12 @@ Authoritative scripts and workflow: `tools/bump-version.ps1`, `tools/semver-pe.p
 
 1. Run the full workspace verification gate on the release commit:
    ```powershell
-   node tools/verify-handoff.mjs --auto
+   node tools/verify-handoff.mjs
    ```
    Follow the repo's independent pre-merge review gate (`/ready-review`) before merging or tagging.
 2. From the clean, verified commit, build the matching Release sidecar against Steinberg VST 3 SDK `v3.8.1_build_84` (see `.agents/skills/vst3-host-dev/SKILL.md`). Copy it to `$env:CARGO_TARGET_DIR\release\dawsu_vst3_host.exe` (default `target\release`). Record its hash and the commit.
 
-**Done when:** `node tools/verify-handoff.mjs --auto` and `/ready-review` are green on the release commit, and `dawsu_vst3_host.exe` (built from the same commit against SDK `v3.8.1_build_84`) is copied to the release target directory with its SHA-256 and commit SHA recorded.
+**Done when:** `node tools/verify-handoff.mjs` (without `--auto`, so it checks everything) and `/ready-review` are green on the release commit, and `dawsu_vst3_host.exe` (built from the same commit against SDK `v3.8.1_build_84`) is copied to the release target directory with its SHA-256 and commit SHA recorded.
 
 ## 3. Windows packaging & flat-ZIP verification
 

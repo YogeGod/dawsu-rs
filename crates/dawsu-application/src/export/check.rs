@@ -49,7 +49,8 @@ impl Application {
             projects: self.doc_session.project_root.clone(),
             envelopes: self.export_envelopes(options),
             data: self.shell.data_root.clone(),
-            cleanup_keeps: (options.auto_cleanup_stale && options.write_mode == ExportWriteMode::Direct).then(|| (self.document_keeps(), self.keep_context())),
+            cleanup_keeps: (options.auto_cleanup_stale && options.write_mode != ExportWriteMode::HitsoundOnly)
+                .then(|| (self.document_keeps(), self.keep_context())),
         }
     }
 }

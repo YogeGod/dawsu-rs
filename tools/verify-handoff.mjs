@@ -16,6 +16,13 @@
 //       dawsu-test-helper with --features dawsu-native/test-helper (the GUI Test Helper, test
 //       builds only; the steps above never build it)
 //      Steps 2-4d are skipped with --ui-only, or with --auto when no Rust/Cargo file changed.
+//      With --auto and changes inside crates/ and apps/ only, the slow steps shrink to what the change
+//      can break: step 3 tests the changed crates, every crate that uses them, and dawsu-application
+//      (its tests scan the whole workspace); step 4 is a cargo check; the 4d tests run only when
+//      helper code changed. GitHub's checks.yml always runs every step in full, and so does this
+//      script without --auto (use that for a release).
+//      A green run on a clean tree is noted in the shared .git folder. The next --auto run on a later
+//      commit of the branch checks only what changed since then.
 //   4c. node --test tools/verify-handoff.test.mjs and node --test tools/mv-oracle/oracle.test.mjs
 //       (skipped with --ui-only only: the first file runs this script with --ui-only)
 //   5. --with-everyday: reports SKIP (headless UI smoke runs via egui_kittest inside cargo test;
@@ -24,9 +31,9 @@
 //      and an informational reminder when crates/ count changes.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -39,6 +46,9 @@ export function resolveTargetDir({ envTargetDir = "", metadataTargetDir = "", re
   return join(repoDir, "target");
 }
 
+// Embedded by a dawsu-test-helper test, although it sits outside every crate.
+const MOCKUP_TEMPLATE = ".agents/skills/test-helper/mockup-template.html";
+
 export function isRustAffectingPath(filePath) {
   const normalized = String(filePath ?? "")
     .replaceAll("\\", "/")
@@ -48,24 +58,16 @@ export function isRustAffectingPath(filePath) {
   if (/(?:^|\/)(?:Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|\.?clippy\.toml)$/.test(normalized)) return true;
   if (normalized.startsWith(".cargo/")) return true;
   if (
-    normalized.startsWith("apps/native/assets/") ||
-    normalized.startsWith("apps/native/icons/") ||
-    normalized.startsWith("apps/native/src/cases/") ||
+    // Tests read or embed all kinds of files here: icons, sounds, CSV cases, the VST3 host source.
+    (/^(?:crates|apps|native)\//.test(normalized) && !normalized.endsWith(".md")) ||
+    normalized === MOCKUP_TEMPLATE ||
     normalized.startsWith("assets/osu-defaults-cc-by-nc/") ||
     normalized === "installer/dawsu.iss" ||
     normalized === "tools/semver-pe.ps1"
   ) {
     return true;
   }
-  if (
-    !normalized.endsWith(".md") &&
-    (normalized.startsWith("crates/dawsu-hitsounding/drum-map-presets/") ||
-      normalized.startsWith("tests/fixtures/") ||
-      /^(?:crates|apps)\/[^/]+\/tests\//.test(normalized))
-  ) {
-    return true;
-  }
-  return false;
+  return normalized.startsWith("tests/fixtures/") && !normalized.endsWith(".md");
 }
 
 // The builds without default features (step 4b). The workspace check alone is not enough: apps/ui-workbench
@@ -111,6 +113,84 @@ export function nodeTestLabel(file) {
 // An empty change set means HEAD is the base itself (e.g. the full gate on main): check everything.
 export function autoSkipsRustChecks(changedPaths) {
   return changedPaths.length > 0 && !changedPaths.some(isRustAffectingPath);
+}
+
+// Test code only: a change here cannot break another crate.
+export function isTestOnlyPath(filePath) {
+  const inCrate = String(filePath).replaceAll("\\", "/").match(/^(?:crates|apps)\/[^/]+\/(.+\.rs)$/)?.[1];
+  return Boolean(inCrate) && /(?:^|\/)(?:smoke_)?tests\/|(?:^|[/_])tests\.rs$/.test(inCrate);
+}
+
+// The crates whose tests a change can break, or null for "test everything".
+// packages: [{ name, dir, deps }], dir relative to the repo ("crates/dawsu-audio").
+export function affectedPackages(changedPaths, packages) {
+  const byDir = new Map(packages.map(pkg => [pkg.dir, pkg.name]));
+  const affected = new Set();
+  const addWithUsers = name => {
+    const queue = [name];
+    const seen = new Set(queue);
+    while (queue.length > 0) {
+      const current = queue.pop();
+      affected.add(current);
+      for (const pkg of packages) {
+        if (pkg.deps.includes(current) && !seen.has(pkg.name)) {
+          seen.add(pkg.name);
+          queue.push(pkg.name);
+        }
+      }
+    }
+  };
+  for (const changed of changedPaths) {
+    const path = String(changed).replaceAll("\\", "/");
+    // Embedded by dawsu-test-helper, which does not depend on the crate or folder they sit in.
+    if (path === MOCKUP_TEMPLATE || path.startsWith("apps/native/assets/fonts/")) return null;
+    const dir = path.match(/^(?:crates|apps)\/[^/]+(?=\/)/)?.[0];
+    if (!dir) {
+      if (path.endsWith(".md") || /^(?:docs|\.claude|\.agents|\.github)\//.test(path)) continue;
+      return null; // Cargo.toml, Cargo.lock, tests/fixtures, assets, native, tools and the like
+    }
+    const name = byDir.get(dir);
+    if (!name || /\/(?:Cargo\.toml|build\.rs)$/.test(path)) return null;
+    if (path.endsWith(".md") || isTestOnlyPath(path)) affected.add(name);
+    else addWithUsers(name);
+  }
+  if (affected.size === 0) return null;
+  affected.add("dawsu-application"); // its tests read the source of every other crate
+  return [...affected].sort();
+}
+
+// True when a change touches code that only exists with the GUI Test Helper's feature on.
+export function touchesTestHelper(changedPaths, readText) {
+  return changedPaths.some(changed => {
+    const path = String(changed).replaceAll("\\", "/");
+    if (path.startsWith("crates/dawsu-test-helper/") || path.includes("/test_helper")) return true;
+    return /^(?:apps\/native|crates\/dawsu-application)\/.*\.rs$/.test(path) && /(?:test|beta)-helper|HelperPreferences/.test(readText(path));
+  });
+}
+
+// The newest commit of the branch (newest first) that already passed.
+export function lastPassedCommit(branchCommits, passed) {
+  return branchCommits.find(commit => passed.has(commit)) ?? null;
+}
+
+// Steps 2-4d. affected: null runs every step in full.
+export function rustSteps({ affected = null, helperTouched = true, nextest = false } = {}) {
+  const scope = affected ? affected.flatMap(name => ["-p", name]) : ["--workspace"];
+  const testArgs = [...(nextest ? ["nextest", "run"] : ["test"]), ...scope, "--locked", "--no-fail-fast"];
+  const [helperLints, helperTests] = featureOnChecks({ nextest });
+  return [
+    {
+      label: "Clippy lints (cargo clippy --workspace --all-targets --locked -- -D warnings)",
+      args: ["clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"],
+    },
+    { label: `Rust tests (cargo ${testArgs.join(" ")})`, args: testArgs },
+    affected
+      ? { label: "Editor check (cargo check -p dawsu-native --locked)", args: ["check", "-p", "dawsu-native", "--locked"] }
+      : { label: "Editor build (cargo build -p dawsu-native --locked)", args: ["build", "-p", "dawsu-native", "--locked"] },
+    ...FEATURE_OFF_CHECKS,
+    helperLints,
+    affected && !helperTouched ? { ...helperTests, skip: "no changed file names the GUI Test Helper; GitHub runs them" } : helperTests,
+  ];
 }
 
 export function parsePorcelainZ(output) {
@@ -165,7 +245,7 @@ function printHelp() {
   console.log(`Usage: node tools/verify-handoff.mjs [options]
 
 Options:
-  --auto           Run the format check, but skip Clippy, Rust tests, the editor build, the feature-off checks and the GUI Test Helper checks when no Rust/Cargo files changed
+  --auto           Check only what the change can break: skip the Rust checks when no Rust/Cargo files changed, test only the affected crates otherwise, and start from the last commit of the branch that passed. Leave it out to check everything (releases)
   --ui-only        Unconditionally skip the format check, Clippy, Rust tests, the editor build, the feature-off checks, the GUI Test Helper checks and the node tests
   --with-everyday  Report SKIP reminder for manual native checklist (egui_kittest runs in cargo test)
   --nextest        Use cargo nextest run --workspace --locked --no-fail-fast for Rust tests (auto-detected by default when installed)
@@ -233,6 +313,41 @@ function runCommand(label, command, args, options = {}) {
   const ok = result.status === 0;
   console.log(`${ok ? "PASS" : "FAIL"}: ${label} (${seconds}s, exit ${result.status ?? "signal"})`);
   return { label, status: ok ? "PASS" : "FAIL", seconds };
+}
+
+function workspacePackages() {
+  const res = spawnSync("cargo", ["metadata", "--no-deps", "--format-version", "1", "--locked"], {
+    cwd: repo,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (res.status !== 0) return null;
+  const { packages } = JSON.parse(res.stdout);
+  return packages.map(pkg => ({
+    name: pkg.name,
+    dir: relative(repo, dirname(pkg.manifest_path)).replaceAll("\\", "/"),
+    deps: pkg.dependencies.map(dep => dep.name),
+  }));
+}
+
+// One commit per line, shared by all worktrees of this clone. Never committed.
+function passedCommitsFile() {
+  const res = git(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  return res.status === 0 ? join(res.stdout.trim(), "dawsu-gate-passed.txt") : null;
+}
+
+function readPassedCommits() {
+  const file = passedCommitsFile();
+  if (!file || !existsSync(file)) return new Set();
+  return new Set(readFileSync(file, "utf8").split(/\r?\n/).filter(Boolean));
+}
+
+function readRepoText(path) {
+  try {
+    return readFileSync(join(repo, path), "utf8");
+  } catch {
+    return ""; // deleted file
+  }
 }
 
 function countCratesAtRef(ref) {
@@ -339,16 +454,38 @@ function main() {
   }
   const dirtyPaths = statusOk ? parsePorcelainZ(uallStatusRes.stdout) : [];
 
+  // --auto: an earlier commit of this branch that passed is a nearer base than origin/main.
+  const fullHead = git(["rev-parse", "HEAD"]).stdout?.trim() ?? "";
+  let changedPaths = [...new Set([...committedFiles, ...dirtyPaths])];
+  let passedBase = null;
+  if (opts.auto && !opts.uiOnly && baseRef && diffOk && statusOk) {
+    const branchCommits = git(["rev-list", "--first-parent", `${baseRef}..HEAD`]).stdout?.split(/\r?\n/).filter(Boolean) ?? [];
+    const candidate = lastPassedCommit(branchCommits, readPassedCommits());
+    const sinceRes = candidate ? git(["diff", "--name-only", "--no-renames", "-z", candidate, "HEAD"]) : null;
+    if (sinceRes?.status === 0) {
+      passedBase = candidate;
+      changedPaths = [...new Set([...sinceRes.stdout.split("\0").filter(Boolean), ...dirtyPaths])];
+      console.log(`Commit ${candidate.slice(0, 8)} of this branch already passed; checking the ${changedPaths.length} file(s) changed since.`);
+    }
+  }
+
   let skipRustChecks = false;
   let skipReason = "";
+  let affected = null;
   if (opts.uiOnly) {
     skipRustChecks = true;
     skipReason = "--ui-only passed";
   } else if (opts.auto && baseRef && diffOk && statusOk) {
-    const changedPaths = [...new Set([...committedFiles, ...dirtyPaths])];
-    if (autoSkipsRustChecks(changedPaths)) {
+    if (passedBase && changedPaths.length === 0) {
       skipRustChecks = true;
-      skipReason = "no Rust/Cargo files changed vs base";
+      skipReason = "this commit already passed";
+    } else if (autoSkipsRustChecks(changedPaths)) {
+      skipRustChecks = true;
+      skipReason = `no Rust/Cargo files changed vs ${passedBase ? passedBase.slice(0, 8) : "base"}`;
+    } else if (changedPaths.length > 0) {
+      const packages = workspacePackages();
+      affected = packages && affectedPackages(changedPaths, packages);
+      console.log(affected ? `Crates to test: ${affected.join(", ")}` : "The change can affect every crate: running every step in full.");
     }
   }
 
@@ -372,36 +509,16 @@ function main() {
   };
 
   const useNextest = resolveUseNextest(opts.nextest, skipRustChecks ? false : isNextestInstalled(rustEnv));
-  const clippyLabel = "Clippy lints (cargo clippy --workspace --all-targets --locked -- -D warnings)";
-  const testLabel = useNextest
-    ? "Rust tests (cargo nextest run --workspace --locked --no-fail-fast)"
-    : "Rust tests (cargo test --workspace --locked --no-fail-fast)";
-
-  const buildLabel = "Editor build (cargo build -p dawsu-native --locked)";
-  const helperChecks = featureOnChecks({ nextest: useNextest });
-  if (skipRustChecks) {
-    section("Rust Clippy, Workspace Tests & Editor Build");
-    for (const label of [clippyLabel, testLabel, buildLabel, ...[...FEATURE_OFF_CHECKS, ...helperChecks].map(check => check.label)]) {
-      console.log(`SKIP: ${label} (${skipReason})`);
-      results.push({ label, status: "SKIP", seconds: "0.0" });
-    }
-  } else {
-    startSccacheOnce();
-    results.push(
-      runCommand(
-        clippyLabel,
-        "cargo",
-        ["clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"],
-        { env: rustEnv }
-      )
-    );
-    const testArgs = useNextest
-      ? ["nextest", "run", "--workspace", "--locked", "--no-fail-fast"]
-      : ["test", "--workspace", "--locked", "--no-fail-fast"];
-    results.push(runCommand(testLabel, "cargo", testArgs, { env: rustEnv }));
-    results.push(runCommand(buildLabel, "cargo", ["build", "-p", "dawsu-native", "--locked"], { env: rustEnv }));
-    for (const check of [...FEATURE_OFF_CHECKS, ...helperChecks]) {
-      results.push(runCommand(check.label, "cargo", check.args, { env: rustEnv }));
+  const steps = rustSteps({ affected, helperTouched: !affected || touchesTestHelper(changedPaths, readRepoText), nextest: useNextest });
+  if (skipRustChecks) section("Rust Clippy, Workspace Tests & Editor Build");
+  else startSccacheOnce();
+  for (const step of steps) {
+    const reason = skipRustChecks ? skipReason : step.skip;
+    if (reason) {
+      console.log(`SKIP: ${step.label} (${reason})`);
+      results.push({ label: step.label, status: "SKIP", seconds: "0.0" });
+    } else {
+      results.push(runCommand(step.label, "cargo", step.args, { env: rustEnv }));
     }
   }
 
@@ -486,6 +603,19 @@ function main() {
 
   if (failed.length > 0) {
     process.exitCode = 1;
+    return;
+  }
+
+  // Note the pass only for exactly the commit that was checked: clean before, clean and unmoved after.
+  // Never after skipped Rust checks: the next run must still look at the files this one left out.
+  const endStatus = git(["status", "--porcelain"]);
+  const clean = statusRes.status === 0 && dirtyLines.length === 0 && endStatus.status === 0 && endStatus.stdout.trim() === "";
+  const passedFile = passedCommitsFile();
+  if (skipRustChecks || !fullHead || !passedFile) return;
+  if (clean && git(["rev-parse", "HEAD"]).stdout?.trim() === fullHead) {
+    if (!readPassedCommits().has(fullHead)) appendFileSync(passedFile, `${fullHead}\n`);
+  } else {
+    console.log("NOTE: files or HEAD changed before or during this run, so the next --auto run cannot start from it.");
   }
 }
 

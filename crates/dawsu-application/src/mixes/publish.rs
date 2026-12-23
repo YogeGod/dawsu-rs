@@ -30,14 +30,8 @@ pub(crate) struct PublishedMixes<'a> {
     ledger: Option<(crate::pending::Ledger, Vec<String>, Vec<crate::pending::PendingSample>)>,
 }
 
-/// Writes the staged files, all or none. With a `ledger`, every file this publish creates is listed
-/// there before it is created, so dawsu! knows it made the file.
-pub(crate) fn publish<'a>(
-    staged: impl IntoIterator<Item = &'a StagedMix>,
-    ledger: Option<&crate::pending::Ledger>,
-    cancel: &dyn Fn() -> bool,
-) -> Result<PublishedMixes<'a>, String> {
-    let staged: Vec<&'a StagedMix> = staged.into_iter().collect();
+/// Refuses staged files whose name or index is taken by another sound.
+fn check_places(staged: &[&StagedMix]) -> Result<(), String> {
     // One index holds one sound per file: a file staged twice in a plan must be the same
     // reused WAV, never two different sounds or two new writes.
     let mut files = HashMap::<String, &StagedMix>::new();
@@ -69,6 +63,36 @@ pub(crate) fn publish<'a>(
             return Err(format!("{} is now used in this mapset. Review again before applying.", collision.path.display()));
         }
     }
+    Ok(())
+}
+
+/// The refusals of `publish` for files that go into an archive of the mapset and not into its folder.
+pub(crate) fn check_for_archive<'a>(staged: impl IntoIterator<Item = &'a StagedMix>) -> Result<(), String> {
+    let staged: Vec<&'a StagedMix> = staged.into_iter().collect();
+    check_places(&staged)?;
+    for mix in staged {
+        let fits = match (fs::read(&mix.path), &mix.overwrite_digest) {
+            (Ok(bytes), _) if mix.reuse => bytes == mix.wav,
+            (Ok(bytes), Some(expected)) => dawsu_foundation::digest::sha256_hex(&bytes) == *expected,
+            (Err(error), None) if !mix.reuse => error.kind() == std::io::ErrorKind::NotFound,
+            _ => false,
+        };
+        if !fits {
+            return Err(format!("{} changed since the last check. Try again.", dawsu_foundation::display_path(&mix.path)));
+        }
+    }
+    Ok(())
+}
+
+/// Writes the staged files, all or none. With a `ledger`, every file this publish creates is listed
+/// there before it is created, so dawsu! knows it made the file.
+pub(crate) fn publish<'a>(
+    staged: impl IntoIterator<Item = &'a StagedMix>,
+    ledger: Option<&crate::pending::Ledger>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<PublishedMixes<'a>, String> {
+    let staged: Vec<&'a StagedMix> = staged.into_iter().collect();
+    check_places(&staged)?;
     let ledger = match ledger {
         Some(ledger) => {
             let overwrites: HashMap<_, _> = staged.iter().filter_map(|mix| Some((mix.path.file_name()?.to_str()?, mix.overwrite_digest.as_ref()?))).collect();
