@@ -115,7 +115,9 @@ pub(super) fn reports(matches: &Matches, from: &[&Moment], before: &[Moment]) ->
 /// replaced there. Two objects can share a time, so the place decides.
 pub(super) fn mark_left_out(reports: &mut [MomentReport], left_out: &[SaveProblem]) {
     for report in reports {
-        if let MomentOutcome::Matched { target_time, target_place, .. } | MomentOutcome::DisplacedByLaterMoment { target_time, target_place } = report.outcome
+        if let MomentOutcome::Matched { target_time, target_place, .. }
+        | MomentOutcome::KeptChange { target_time, target_place }
+        | MomentOutcome::DisplacedByLaterMoment { target_time, target_place } = report.outcome
             && let Some(problem) = left_out.iter().find(|problem| problem.place == target_place)
         {
             report.outcome = MomentOutcome::DoesNotFit { target_time, target_place, reason: problem.kind.clone() };

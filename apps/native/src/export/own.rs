@@ -2,6 +2,7 @@
 //! there since the last one. An open row lists it and can let the export have it, for this Export.
 
 use super::hit_timeline::Sounds;
+use super::words::Tone;
 use super::{rows, words};
 use dawsu_application::OwnChoices;
 use dawsu_application::output::OwnHits;
@@ -19,7 +20,7 @@ const KEEP_MINE: &str = "Keep mine";
 /// What the check found.
 #[derive(Default)]
 pub(super) struct Own {
-    /// Hits with hitsounds, when dawsu! never exported to this difficulty.
+    /// Objects with hitsounds of their own, when dawsu! knows no Export into this difficulty.
     pub(super) unknown: usize,
     kept: Vec<Change>,
 }
@@ -103,6 +104,17 @@ pub(super) fn choose(choices: &mut OwnChoices, path: &Path, ask: Ask) {
     }
 }
 
+/// What the closed row says about it. `writes`: Export changes the file in the mapset.
+pub(super) fn status(own: &Own, chosen: Chosen, writes: bool) -> Option<(Tone, String)> {
+    if chosen.drop_all || chosen.dropped > 0 && own.count() == 0 {
+        return Some((Tone::Warning, "your changes give way".into()));
+    }
+    if own.count() > 0 {
+        return Some((Tone::Good, words::own_kept(own.count())));
+    }
+    (own.unknown > 0 && !chosen.keep_all && writes).then(|| (Tone::Warning, "replaces the hitsounds it has".into()))
+}
+
 pub(super) fn draw(ui: &mut egui::Ui, own: &Own, chosen: Chosen) -> Option<Ask> {
     if chosen.drop_all {
         return line(ui, "The export replaces your changes here.", KEEP_MINE).then_some(Ask::DropAll(false));
@@ -129,11 +141,14 @@ fn line(ui: &mut egui::Ui, text: &str, button: &str) -> bool {
     let p = crate::theme::palette();
     let mut clicked = false;
     rows::bar(ui, p.focus, |ui| {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            clicked = rows::small_button(ui, button, false, 0.0).clicked();
-            ui.add_space(8.0);
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.add(egui::Label::new(RichText::new(text).size(12.5).color(p.text)).truncate());
+        // The row is as tall as the button, where a layout alone takes all the height there is.
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                clicked = rows::small_button(ui, button, false, 0.0).clicked();
+                ui.add_space(8.0);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(RichText::new(text).size(12.5).color(p.text)).truncate());
+                });
             });
         });
     });
@@ -184,8 +199,8 @@ mod tests {
     fn a_choice_belongs_to_one_difficulty_and_can_be_taken_back() {
         let (easy, hard) = (Path::new("easy.osu"), Path::new("hard.osu"));
         let mut choices = OwnChoices::default();
-        choose(&mut choices, easy, Ask::Drop((1000, 0)));
-        choose(&mut choices, easy, Ask::Drop((2000, 1)));
+        choose(&mut choices, easy, Ask::Drop((1000, 0, 0)));
+        choose(&mut choices, easy, Ask::Drop((2000, 0, 1)));
         choose(&mut choices, hard, Ask::DropAll(true));
         assert_eq!(Chosen::of(&choices, easy), Chosen { dropped: 2, ..Chosen::default() });
         assert_eq!(Chosen::of(&choices, hard), Chosen { drop_all: true, ..Chosen::default() });
@@ -193,7 +208,7 @@ mod tests {
         choose(&mut choices, hard, Ask::DropAll(false));
         assert_eq!(choices, OwnChoices::default());
         choose(&mut choices, easy, Ask::KeepAll(true));
-        choose(&mut choices, easy, Ask::Drop((1000, 0)));
+        choose(&mut choices, easy, Ask::Drop((1000, 0, 0)));
         choose(&mut choices, easy, Ask::KeepAll(false));
         assert_eq!(choices, OwnChoices::default(), "all of it follows the export");
     }

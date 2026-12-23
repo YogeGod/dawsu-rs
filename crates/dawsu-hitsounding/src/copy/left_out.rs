@@ -124,6 +124,7 @@ impl TargetPlan {
         self.changed = self.changed.saturating_sub(before - changed(to));
         Written { file: self.file, problems: self.problems, left_out: self.left_out, pile_ups: self.pile_ups } = written;
         matching::mark_left_out(&mut self.moments, &self.left_out);
+        self.kept_changes.retain(|change| !self.left_out.iter().any(|problem| problem.place == change.place));
         true
     }
 }

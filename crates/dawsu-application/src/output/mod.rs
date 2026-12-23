@@ -89,8 +89,10 @@ pub struct OwnHits {
     pub path: PathBuf,
     /// The hits that stay different from the open difficulty.
     pub kept: Vec<dawsu_hitsounding::copy::own_changes::KeptChange>,
-    /// How many hits have hitsounds of their own, when no Export into this difficulty is known.
+    /// How many objects have hitsounds of their own, when no Export into this difficulty is known.
     pub unknown: usize,
+    /// The times of new objects that get the sound of the open difficulty instead of their own.
+    pub gave_way: Vec<dawsu_foundation::SongTime>,
     /// For the record of this Export.
     pub(crate) changes: dawsu_hitsounding::copy::own_changes::OwnChanges,
 }

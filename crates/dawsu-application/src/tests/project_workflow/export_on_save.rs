@@ -659,6 +659,24 @@ fn a_difficulty_with_hitsounds_of_its_own_waits_for_the_first_export() {
     assert!(app.status().starts_with("Saved [HS]. Easy has hitsounds of its own."), "{}", app.status());
 }
 
+/// A guest mapper sends a new version under the same name after an Export. Its hitsounds are safe too.
+#[test]
+fn a_replaced_difficulty_waits_for_the_first_export_again() {
+    let set = set("on-save-replaced");
+    let mut app = set.opened();
+    set.draw(&mut app, 0);
+    app.save();
+    settle(&mut app);
+    assert_eq!(set.claps("Easy"), [1000]);
+    let new = format!("{}10,10,1250,1,4,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n10,10,3250,1,2,0:0:0:0:\n", HEAD.replace("NAME", "Easy"));
+    fs::write(set.path("Easy"), &new).unwrap();
+    set.draw(&mut app, 1);
+    app.save();
+    settle(&mut app);
+    assert_eq!((app.error(), set.bytes("Easy"), set.claps("Hard")), (None, new.into_bytes(), vec![1000, 2000]));
+    assert!(app.status().contains("Easy has hitsounds of its own."), "{}", app.status());
+}
+
 /// The file already is as planned, but the next Save has to know that.
 #[test]
 fn an_export_that_changes_no_file_is_remembered_too() {

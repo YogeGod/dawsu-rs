@@ -29,7 +29,7 @@ mod storyboard;
 use matching::{Matches, match_moments};
 pub use matching::{MomentOutcome, MomentReport};
 use mute::mute_ends;
-use own_changes::{KeptChange, OwnChanges};
+use own_changes::{KeptChange, Merged, OwnChanges};
 
 /// What happens to target moments the source has nothing for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +95,14 @@ impl FallbackSound {
 
     pub fn clamped_volume(self) -> i32 {
         self.volume.clamp(MINIMUM_PLAYED_VOLUME, 100)
+    }
+
+    fn lanes(self) -> Vec<SampleIdentity> {
+        let mut lanes = vec![hitnormal(self.set, 0)];
+        if self.sound != Hitsound::Normal {
+            lanes.push(SampleIdentity::Standard { set: self.set, sound: Sound::Hit(self.sound), index: CustomIndex::new(0) });
+        }
+        lanes
     }
 }
 
@@ -315,8 +323,10 @@ pub struct TargetPlan {
     pub moments: Vec<MomentReport>,
     /// The changes of `CopyOptions::own_changes` that still differ, for the next Export.
     pub own_changes: OwnChanges,
-    /// The same, to show.
+    /// The hits that stay different from the source because of them, to show.
     pub kept_changes: Vec<KeptChange>,
+    /// New objects whose own sounds a source hit replaces.
+    pub gave_way: Vec<SongTime>,
 }
 
 #[derive(Debug, Clone)]
@@ -593,18 +603,28 @@ fn plan_target(
         let mut overrides = None;
         let (lanes, volume) = match matched.get(&i) {
             found if own.has_hit(m.place(), found.is_some()) => {
-                let planned = match found {
-                    Some(found) => own_changes::layers(found.iter().map(|&s| from[s]), options, (target_state.set, target_state.index)),
-                    None => {
+                // An end that is muted gets no fallback sound.
+                let mutes = options.slider_end_mute.enabled || options.mute_slider_ends;
+                let end = mutes && matches!(m.place(), Place::SliderNode { node: 1.., .. } | Place::SpinnerEnd(_));
+                let planned = match (found, options.fallback_sound.filter(|_| !end)) {
+                    (Some(found), _) => own_changes::layers(found.iter().map(|&s| from[s]), options, (target_state.set, target_state.index)),
+                    (None, Some(fallback)) => fallback.lanes().into_iter().map(|lane| (lane, fallback.clamped_volume())).collect(),
+                    (None, None) => {
                         let state = if options.copy_sample_sets { &source_state } else { &target_state };
                         vec![(hitnormal(state.set, state.index), source_state.volume)]
                     }
                 };
-                let mut merged = own.merge(m, &planned, !options.copy_volumes || preserve_volume);
-                if !merged.whole {
-                    apply_addition_only_normal(&mut merged.lanes, target_state.set, options.addition_only_normal, &folder);
+                match own.merge(m, &planned, !options.copy_volumes || preserve_volume) {
+                    Merged::Stays => continue,
+                    Merged::Mix(layers) => {
+                        problems.push(SaveProblem { time: m.time(), place: m.place(), kind: mix_problem(&layers) });
+                        continue;
+                    }
+                    Merged::Plays(mut lanes, volume) => {
+                        apply_addition_only_normal(&mut lanes, target_state.set, options.addition_only_normal, &folder);
+                        (lanes, volume)
+                    }
                 }
-                (merged.lanes, merged.volume)
             }
             Some(sources) if sources.len() > 1 => {
                 // Multiple source moments (simultaneous or merged within the leniency window) land on this target moment.
@@ -739,11 +759,7 @@ fn plan_target(
         && let Some(fb) = options.fallback_sound
     {
         let fb_volume = fb.clamped_volume();
-        let fb_lanes = if fb.sound == Hitsound::Normal {
-            vec![hitnormal(fb.set, 0)]
-        } else {
-            vec![hitnormal(fb.set, 0), SampleIdentity::Standard { set: fb.set, sound: Sound::Hit(fb.sound), index: CustomIndex::new(0) }]
-        };
+        let fb_lanes = fb.lanes();
         for (i, m) in before.iter().enumerate() {
             if matched_indices.contains(&i) || muted_indices.contains(&i) || matches!(m.place(), Place::NoObject) {
                 continue;
@@ -758,7 +774,7 @@ fn plan_target(
         copy_bodies(source, &mut to, &before, &matched, &from, options);
     }
     own.keep_bodies(&mut to);
-    let (own_changes, kept_changes) = own.finish(&before);
+    let own_changes::Finished { changes: own_changes, kept: kept_changes, gave_way } = own.finish(&before, &to);
 
     let storyboard = left_out::Storyboard { source_file, target_times: &target_times, folder_files, options };
     let left_out::Written { file, problems, left_out, pile_ups } = left_out::compile_target(target, &mut to, problems, &storyboard, Vec::new(), cancel)?;
@@ -791,6 +807,7 @@ fn plan_target(
         moments,
         own_changes,
         kept_changes,
+        gave_way,
     })))
 }
 

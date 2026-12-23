@@ -2,7 +2,7 @@
 //! since the last Export, over any number of Exports, and copies everything else.
 
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, Sound};
-use dawsu_hitsounding::copy::own_changes::{OwnChanges, Parts};
+use dawsu_hitsounding::copy::own_changes::{OwnChanges, Parts, Since};
 use dawsu_hitsounding::copy::{CopyOptions, CopyOutcome, FallbackSound, SliderEndMuteOptions, TargetOutcome, TargetPlan, copy_hitsounds};
 use dawsu_hitsounding::{Decompiled, Hitsounds, Place, decompile, verify_compiled_osu};
 use dawsu_osu_format::OsuFile;
@@ -20,6 +20,13 @@ fn map(timing: &str, objects: &[&str]) -> OsuFile {
 fn hits(file: &OsuFile) -> Hitsounds {
     match decompile(file, &[], &|| false, &mut |_, _| {}) {
         Decompiled::Done(hits) => hits,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn changes(last: &OsuFile, carried: &OwnChanges, now: &OsuFile) -> OwnChanges {
+    match OwnChanges::since(last, carried, now, &[], &|| false) {
+        Since::Changes(changes) => changes,
         other => panic!("{other:?}"),
     }
 }
@@ -42,7 +49,7 @@ impl Easy {
 
     fn own(&self) -> OwnChanges {
         let Some((last, carried)) = &self.last else { return OwnChanges::default() };
-        OwnChanges::since(last, carried, &self.file, &[], &|| false).unwrap()
+        changes(last, carried, &self.file)
     }
 
     /// An Export of `source`, as the editor does it: what it remembers comes from the file it wrote.
@@ -304,8 +311,68 @@ fn moving_an_object_is_no_change_of_its_sound() {
     assert!(easy.own().is_empty(), "{:?}", easy.own());
     // Its own change moves along.
     easy.edit("100,100,2900,1,8,", "100,100,2900,1,0,");
-    let own = easy.own();
-    assert_eq!(own.entries().map(|(spot, _)| spot).collect::<Vec<_>>(), [(2, 0)]);
+    assert_eq!(easy.own().entries().collect::<Vec<_>>(), [((2, 0), Parts::CLAP)], "the clap alone, not the volume of its new place");
+}
+
+/// All of them look for their partner between the same neighbours.
+#[test]
+fn several_objects_that_move_in_a_row_keep_their_changes() {
+    let object = |i: usize, ms: usize, sound: u8| format!("{},100,{ms},1,{sound},0:0:0:0:", 100 + 20 * (i % 5));
+    let file = |objects: Vec<String>| map(SKIN, &objects.iter().map(String::as_str).collect::<Vec<_>>());
+    for (count, shift) in [(5, 4), (2, 125)] {
+        let mut easy = Easy { file: file((0..20).map(|i| object(i, 1000 + 500 * i, 0)).collect()), ..Easy::new(&PLAIN) };
+        easy.export(&file((0..20).map(|i| object(i, 1000 + 500 * i, 8)).collect()));
+        let moved = |i: usize| (8..8 + count).contains(&i);
+        easy.file = file((0..20).map(|i| object(i, 1000 + 500 * i + if moved(i) { shift } else { 0 }, if moved(i) { 0 } else { 8 })).collect());
+        assert_eq!(easy.own().entries().collect::<Vec<_>>(), (8..8 + count).map(|i| ((i, 0), Parts::CLAP)).collect::<Vec<_>>());
+    }
+}
+
+/// A new offset must not hide a change of the lines.
+#[test]
+fn a_new_offset_and_a_quieter_section_together_keep_the_section() {
+    let mut easy = Easy::new(&PLAIN);
+    easy.export(&map(SKIN, &CLAPS));
+    easy.file = map("12,500,4,2,0,70,1,0\r\n1912,-100,4,2,0,40,0,0", &["100,100,1012,1,8,0:0:0:0:", "100,100,2012,1,8,0:0:0:0:", "100,100,3012,1,8,0:0:0:0:"]);
+    assert_eq!(easy.own().entries().collect::<Vec<_>>(), [((1, 0), Parts::VOLUME), ((2, 0), Parts::VOLUME)]);
+}
+
+/// The ends of sliders and spinners read the line at their own time.
+#[test]
+fn an_end_that_moves_to_another_line_is_no_change_of_its_sound() {
+    const LINES: &str = "0,500,4,2,0,70,1,0\r\n1990,-100,4,2,0,40,0,0\r\n2500,-100,4,2,0,70,0,0\r\n4490,-100,4,2,0,40,0,0";
+    let slider = |length: u32| format!("100,100,1000,2,0,L|400:100,1,{length},0|0,0:0|0:0,0:0:0:0:");
+    let mut easy = Easy::timed(LINES, &[&slider(280), "256,192,3000,12,0,4500,0:0:0:0:"]);
+    assert_eq!([easy.at(2000.0), easy.at(4500.0)], ["Soft Normal 40"; 2]);
+    let source = map(LINES, &[&slider(280), "256,192,3000,12,0,4500,0:0:0:0:"]);
+    easy.export(&source);
+    easy.edit(",1,280,", ",1,140,");
+    easy.edit(",12,0,4500,", ",12,0,4000,");
+    assert_eq!([easy.at(1500.0), easy.at(4000.0)], ["Soft Normal 70"; 2]);
+    assert!(easy.own().is_empty(), "{:?}", easy.own());
+    easy.export(&map(LINES, &["256,192,1500,1,8,0:0:0:55:", "256,192,4000,1,8,0:0:0:55:"]));
+    assert_eq!([easy.at(1500.0), easy.at(4000.0)], ["Soft Normal + Soft Clap 55"; 2]);
+}
+
+#[test]
+fn a_circle_that_becomes_a_slider_keeps_its_change() {
+    let mut easy = Easy::new(&PLAIN);
+    easy.export(&map(SKIN, &CLAPS));
+    easy.edit(&easy.line("100,100,2000,"), "100,100,2000,2,0,L|200:100,1,70");
+    for _ in 0..2 {
+        assert_eq!(kept(&easy.export(&map(SKIN, &CLAPS))), [2000.0]);
+        assert_eq!(easy.at(2000.0), "Soft Normal 70");
+    }
+}
+
+/// A guest mapper sends a new version: what Export wrote says nothing about it.
+#[test]
+fn a_difficulty_with_other_objects_has_no_changes() {
+    let mut easy = Easy::new(&PLAIN);
+    easy.export(&map(SKIN, &CLAPS));
+    let (last, own) = easy.last.clone().unwrap();
+    let other = map(SKIN, &["10,10,1250,1,2,0:0:0:0:", "20,10,2250,1,0,0:0:0:0:", PLAIN[2]]);
+    assert_eq!(OwnChanges::since(&last, &own, &other, &[], &|| false), Since::OtherObjects);
 }
 
 #[test]
@@ -315,10 +382,54 @@ fn a_new_object_keeps_its_sound_where_no_hit_lands() {
     let last = easy.line("100,100,3000,");
     easy.edit(&last, &format!("{last}\r\n100,100,4000,1,4,0:0:0:0:\r\n100,100,5000,1,4,0:0:0:0:"));
     let source = map(SKIN, &[CLAPS[0], CLAPS[1], CLAPS[2], "256,192,4000,1,8,0:0:0:0:"]);
-    for _ in 0..2 {
-        assert_eq!(kept(&easy.export(&source)), [5000.0]);
+    for told in [vec![4000.0], vec![]] {
+        let plan = easy.export(&source);
+        assert_eq!(kept(&plan), [5000.0]);
+        assert_eq!(plan.gave_way.iter().map(|time| time.ms()).collect::<Vec<_>>(), told, "the finish at 4000 is gone, which is said once");
         assert_eq!([easy.at(4000.0), easy.at(5000.0)], ["Soft Normal + Soft Clap 70", "Soft Normal + Soft Finish 70"]);
     }
+}
+
+#[test]
+fn a_new_slider_keeps_its_slide_where_no_hit_lands() {
+    let mut easy = Easy::new(&PLAIN);
+    easy.export(&map(SKIN, &CLAPS));
+    let last = easy.line("100,100,3000,");
+    easy.edit(&last, &format!("{last}\r\n100,100,4000,2,2,L|300:100,1,140,0|0,0:0|0:0,0:0:0:0:"));
+    for _ in 0..2 {
+        easy.export(&map(SKIN, &CLAPS));
+        assert!(hits(&easy.file).bodies()[0].whistle());
+    }
+}
+
+/// With Copy volumes off the volumes are not compared, so nothing is known about them.
+#[test]
+fn an_export_without_volumes_keeps_a_changed_volume_in_mind() {
+    let mut easy = Easy::new(&PLAIN);
+    easy.export(&map(SKIN, &CLAPS));
+    easy.edit(&easy.line("100,100,2000,"), "100,100,2000,1,8,0:0:0:35:");
+    easy.options.copy_volumes = false;
+    easy.export(&map(SKIN, &CLAPS));
+    easy.options.copy_volumes = true;
+    easy.export(&map(SKIN, &CLAPS));
+    assert_eq!(easy.at(2000.0), "Soft Normal + Soft Clap 35");
+}
+
+#[test]
+fn two_objects_at_one_time_are_given_up_one_by_one() {
+    let mut easy = Easy::new(&["100,100,1000,1,0,0:0:0:0:", "300,100,1000,1,0,0:0:0:0:"]);
+    let source = map(SKIN, &["100,100,1000,1,8,0:0:0:0:", "300,100,1000,1,8,0:0:0:0:"]);
+    easy.export(&source);
+    easy.edit("100,100,1000,1,8,", "100,100,1000,1,0,");
+    easy.edit("300,100,1000,1,8,", "300,100,1000,1,0,");
+    let plan = easy.export(&source);
+    assert_eq!(kept(&plan), [1000.0, 1000.0]);
+    let (last, mut own) = easy.last.take().unwrap();
+    own.forget(&easy.file, &BTreeSet::from([plan.kept_changes[1].key]));
+    easy.last = Some((last, own));
+    easy.export(&source);
+    let sounds = |line: &str| easy.line(line).split(',').nth(4).unwrap().to_owned();
+    assert_eq!([sounds("100,100,1000,"), sounds("300,100,1000,")], ["0", "8"]);
 }
 
 /// The section plays another sample number, which no single object shows.
@@ -417,6 +528,15 @@ fn muted_ends_and_the_fallback_sound_leave_changes_alone() {
         easy.export(&source);
         assert_eq!([easy.at(1500.0), easy.at(3000.0)], ["Soft Normal 45", "Soft Normal 80"]);
     }
+    // A volume alone leaves the fallback sound in its place.
+    let mut easy = Easy { options: easy.options.clone(), ..Easy::new(&[SLIDER, "100,100,3000,1,0,0:0:0:0:"]) };
+    easy.export(&source);
+    let hit = easy.line("100,100,3000,");
+    easy.edit(&hit, &hit.replace(":60:", ":80:"));
+    for _ in 0..2 {
+        assert_eq!(kept(&easy.export(&source)), [3000.0]);
+        assert_eq!(easy.at(3000.0), "Drum Normal 80");
+    }
 }
 
 #[test]
@@ -436,7 +556,7 @@ fn the_first_export_can_keep_every_hitsound() {
     // A whistle, and a sample number, a volume and a set of its own. The section's number is none.
     let own = ["100,100,1000,1,2,0:0:0:0:", "100,100,3000,1,0,0:0:3:0:", "100,100,4000,1,0,0:0:0:40:", "100,100,5000,1,0,3:0:0:0:"];
     let mut easy = Easy::timed("0,500,4,2,2,70,1,0", &[own[0], PLAIN[1], own[1], own[2], own[3]]);
-    let all = OwnChanges::all_hitsounds(&easy.file, &[], &|| false).unwrap();
+    let all = OwnChanges::all_hitsounds(&easy.file, &[], &|| false);
     assert_eq!(all.entries().map(|((object, _), _)| object).collect::<Vec<_>>(), [0, 2, 3, 4]);
     // As if nothing had changed since an Export that left them all as they are.
     easy.last = Some((easy.file.clone(), all));
@@ -448,6 +568,37 @@ fn the_first_export_can_keep_every_hitsound() {
         }
         assert_eq!(easy.at(2000.0), "Soft Normal + Soft Clap 70");
     }
+}
+
+/// Green lines hitsound a difficulty too: a quiet part, and a part with another set.
+#[test]
+fn the_first_export_can_keep_what_green_lines_give() {
+    let lines = "0,500,4,2,0,70,1,0\r\n3900,-100,4,2,0,40,0,0\r\n4900,-100,4,3,0,70,0,0\r\n5900,-100,4,2,0,70,0,0";
+    let plain = |ms: u32| format!("100,100,{ms},1,0,0:0:0:0:");
+    let objects: Vec<String> = [1000, 2000, 3000, 4000, 5000, 6000].map(plain).to_vec();
+    let mut easy = Easy::timed(lines, &objects.iter().map(String::as_str).collect::<Vec<_>>());
+    let all = OwnChanges::all_hitsounds(&easy.file, &[], &|| false);
+    assert_eq!(all.entries().collect::<Vec<_>>(), [((3, 0), Parts::VOLUME), ((4, 0), Parts::NORMAL)]);
+    easy.last = Some((easy.file.clone(), all));
+    let claps: Vec<String> = objects.iter().map(|line| line.replace(",1,0,", ",1,8,")).collect();
+    let source = map(SKIN, &claps.iter().map(String::as_str).collect::<Vec<_>>());
+    for _ in 0..2 {
+        assert_eq!(kept(&easy.export(&source)), [4000.0, 5000.0]);
+        assert_eq!(
+            [easy.at(3000.0), easy.at(4000.0), easy.at(5000.0)],
+            ["Soft Normal + Soft Clap 70", "Soft Normal + Soft Clap 40", "Soft Clap + Drum Normal 70"]
+        );
+    }
+}
+
+/// The slide belongs to the start of its slider.
+#[test]
+fn the_first_export_can_keep_a_slider_with_its_slide() {
+    let mut easy = Easy::new(&["100,100,1000,2,0,L|300:100,1,140,8|0,0:0|0:0,0:0:0:0:", PLAIN[1], PLAIN[2]]);
+    easy.last = Some((easy.file.clone(), OwnChanges::all_hitsounds(&easy.file, &[], &|| false)));
+    easy.export(&map(SKIN, &["256,192,1000,2,2,L|300:100,1,140,4|0,0:0|0:0,0:0:0:0:"]));
+    assert_eq!(easy.at(1000.0), "Soft Normal + Soft Clap 70");
+    assert!(!hits(&easy.file).bodies()[0].whistle());
 }
 
 #[test]
@@ -490,7 +641,7 @@ fn five_thousand_objects_are_quick_to_compare() {
         now[2500] = now[2500].replace(",1,8,", ",1,0,");
         let now = file(&now);
         let start = std::time::Instant::now();
-        let own = OwnChanges::since(&last, &OwnChanges::default(), &now, &[], &|| false).unwrap();
+        let own = changes(&last, &OwnChanges::default(), &now);
         println!("offset {offset}: {:?}", start.elapsed());
         assert_eq!(own.entries().map(|(spot, _)| spot).collect::<Vec<_>>(), [(2500, 0)]);
     }

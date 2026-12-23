@@ -186,11 +186,7 @@ impl Export {
         self.writing = None;
         match status.write_error {
             Some(error) if status.write_id == Some(id) => self.error = Some(error.to_owned()),
-            _ => {
-                self.open = false;
-                // What was written says it the next time.
-                self.choices.own = Default::default();
-            }
+            _ => self.open = false,
         }
     }
 
@@ -283,6 +279,8 @@ impl Export {
         (self.was_open, self.open) = (false, false);
         (self.wanted, self.checked, self.writing, self.write_next) = (None, None, None, false);
         (self.error, self.listen_error) = (None, None);
+        // Unlike the settings, a choice about the mapper's own changes counts for what was on screen.
+        self.choices.own = Default::default();
         self.look = Look::default();
         self.sections.clear();
     }
@@ -492,6 +490,7 @@ fn list(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[Pa
             replaces: is_new && export.choices.write_mode == ExportWriteMode::Direct && planned.is_some_and(|file| file.expected.is_some()),
             slider_sounds: is_new.then_some(export.choices.slider_audio),
             chosen: own::Chosen::of(&export.choices.own, path),
+            into_mapset: export.choices.write_mode == ExportWriteMode::Direct,
         };
         if let Some(ask) = rows::draw(ui, &row, &mut export.look, at, &mut export.sections) {
             asked.row = Some((path.clone(), is_new, ask));

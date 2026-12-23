@@ -83,6 +83,9 @@ impl Results {
             kept.extend(others.into_iter().map(|(reason, times)| Kept { text: words::others_keep(times.len(), &reason), times }));
             let failed = plan.files.iter().find(|file| file.path == *path).and_then(|file| file.verification()).filter(|check| !check.passed);
             let own = plan.own.iter().find(|own| own.path == *path);
+            if let Some(times) = own.map(|own| own.gave_way.iter().map(|time| time.ms()).collect::<Vec<_>>()).filter(|times| !times.is_empty()) {
+                kept.push(Kept { text: words::gave_way(times.len()), times });
+            }
             let counts = plan.targets.iter().find(|target| target.path == *path);
             rows.insert(
                 path.clone(),

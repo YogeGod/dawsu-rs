@@ -200,7 +200,9 @@ impl Application {
         let backups = self.backups_folder();
         let commit = self.manifest_commit(&mut plan, options, &backups)?;
         self.write_reviewed(plan, backups, Some((commit, stamp)));
-        self.shell.status = format!("Exporting to {}…", difficulties(exported.written));
+        if exported.written > 0 {
+            self.shell.status = format!("Exporting to {}…", difficulties(exported.written));
+        }
         Ok((exported, true))
     }
 

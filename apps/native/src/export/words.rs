@@ -57,9 +57,8 @@ pub(super) fn status(found: &Found) -> Vec<(Tone, String)> {
         return vec![(Tone::Quiet, why.clone())];
     }
     let HitCounts { written, left_out, kept, replaced, no_object, .. } = found.hits;
-    let own = own_status(found);
     let fit = match (written, left_out) {
-        (0, 0) if kept > 0 => return own.into_iter().collect(),
+        (0, 0) if kept > 0 => return Vec::new(),
         (0, 0) if no_object + replaced == 0 => return vec![(Tone::Quiet, "no hits to copy".into())],
         (0, 0) => {
             let near = found.nearest_ms.map(|ms| format!("no hits land here, the nearest object is {ms:.0} ms away"));
@@ -76,17 +75,12 @@ pub(super) fn status(found: &Found) -> Vec<(Tone, String)> {
     if replaced > 0 {
         parts.push((Tone::Quiet, counted(replaced, "gave way to a later hit", "gave way to later hits")));
     }
-    parts.extend(own);
     parts
 }
 
-/// "12 changes of yours kept", or that the first Export replaces the hitsounds of this difficulty.
-fn own_status(found: &Found) -> Option<(Tone, String)> {
-    match (found.own.count(), found.own.unknown) {
-        (0, 0) => None,
-        (0, _) => Some((Tone::Warning, "replaces the hitsounds it has".into())),
-        (kept, _) => Some((Tone::Good, counted(kept, "change of yours kept", "changes of yours kept"))),
-    }
+/// "12 changes of yours kept"
+pub(super) fn own_kept(count: usize) -> String {
+    counted(count, "change of yours kept", "changes of yours kept")
 }
 
 /// "12 changes of yours stay"
@@ -101,12 +95,18 @@ pub(super) fn own_dropped(count: usize) -> String {
 
 /// Before the first Export into a difficulty with hitsounds.
 pub(super) fn unknown(count: usize) -> String {
-    let has = counted(count, "object here has hitsounds of its own", "objects here have hitsounds of their own");
-    format!("{has}. This first Export replaces them.")
+    let has = counted(count, "object here has its own sound or volume", "objects here have their own sound or volume");
+    format!("{has}. This first Export replaces {}.", if count == 1 { "it" } else { "them" })
+}
+
+/// "2 new objects had their own sound. They get the one of the open difficulty."
+pub(super) fn gave_way(count: usize) -> String {
+    let had = counted(count, "new object had its own sound. It gets", "new objects had their own sound. They get");
+    format!("{had} the one of the open difficulty.")
 }
 
 /// Why an object with a change takes none of the new sounds.
-pub(super) const OWN_WHOLE: &str = "The new sound does not go together with yours on one object, so only yours plays.";
+pub(super) const OWN_WHOLE: &str = "The new sounds do not go together with your change on one object, so it stays as it is.";
 /// A mark for a change of the mapper.
 pub(super) const OWN: &str = "You changed this object, so your sounds stay.";
 

@@ -10,7 +10,7 @@ use crate::original_snapshot::recovery_set::optional;
 use crate::output::{SkippedTarget, difficulty_label};
 use crate::project::path_digest;
 use dawsu_foundation::{digest::sha256_hex, safe_write};
-use dawsu_hitsounding::copy::own_changes::{OwnChanges, Parts};
+use dawsu_hitsounding::copy::own_changes::{OwnChanges, Parts, Since};
 use dawsu_osu_format::OsuFile;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -105,7 +105,7 @@ pub(crate) fn is_current(data: &Path, difficulty: &Path, record: &[u8]) -> bool 
 pub(super) struct Own {
     /// In the order of the targets.
     pub(super) changes: Vec<OwnChanges>,
-    /// The targets no Export is known for, and how many of their hits have hitsounds of their own.
+    /// The targets no Export is known for, and how many of their objects have hitsounds of their own.
     pub(super) unknown: Vec<(PathBuf, usize)>,
     /// The targets that `options.own.skip_unknown` took out.
     pub(super) skipped: Vec<SkippedTarget>,
@@ -128,17 +128,23 @@ pub(super) fn read(data: &Path, options: &mut ExportOptions, folder_files: &[Str
         };
         let now = OsuFile::read(bytes).file;
         let path = target.canonicalize().unwrap_or_else(|_| target.clone());
-        let mut changes = match optional(&self::path(data, &path)?)?.as_deref().and_then(decode) {
-            Some((last, carried)) => OwnChanges::since(&last, &carried, &now, folder_files, cancel).unwrap_or_default(),
-            None => {
-                let all = OwnChanges::all_hitsounds(&now, folder_files, cancel).unwrap_or_default();
+        let since = match optional(&self::path(data, &path)?)?.as_deref().and_then(decode) {
+            Some((last, carried)) => OwnChanges::since(&last, &carried, &now, folder_files, cancel),
+            // Without a record it is as if every object were another one.
+            None => Since::OtherObjects,
+        };
+        let mut changes = match since {
+            Since::Changes(changes) => changes,
+            Since::NotRead => OwnChanges::default(),
+            Since::OtherObjects => {
+                let all = OwnChanges::all_hitsounds(&now, folder_files, cancel);
                 if !all.is_empty() && options.own.skip_unknown {
                     let reason = "It has hitsounds of its own.".into();
                     own.skipped.push(SkippedTarget { name: difficulty_label(&now, &path), path, reason, unknown: true });
                     continue;
                 }
                 if !all.is_empty() {
-                    own.unknown.push((path, all.len()));
+                    own.unknown.push((path, all.objects()));
                 }
                 if options.own.keep_all.contains(&target) { all } else { OwnChanges::default() }
             }

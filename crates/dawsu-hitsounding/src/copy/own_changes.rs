@@ -6,11 +6,13 @@
 //! files. That is why the list goes from one Export to the next ([`OwnChanges::entries`]).
 
 use super::{CopyMode, CopyOptions, retarget, state_at};
-use crate::decompile::{Decompiled, decompile};
+use crate::decompile::{Decompiled, decompile, lane_of};
 use crate::lazer::control_points::{CONTROL_POINT_LENIENCY, ControlPoints, offset_for};
+use crate::lazer::samples::LegacySample;
 use crate::model::{BodyState, Hitsounds, Moment, ObjectId, Place, SliderBody};
+use crate::rules::{part_samples, played_volume};
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, SongTime, Sound};
-use dawsu_osu_format::{ObjectKind, OsuFile};
+use dawsu_osu_format::{HitObject, HitSample, ObjectKind, OsuFile};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The parts of one object that are the mapper's own.
@@ -18,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 pub struct Parts(u8);
 
 impl Parts {
+    /// The hitnormal, or the sound file that plays instead of it.
     pub const NORMAL: Parts = Parts(1);
     pub const WHISTLE: Parts = Parts(2);
     pub const FINISH: Parts = Parts(4);
@@ -28,7 +31,6 @@ impl Parts {
     pub const BODY_VOLUME: Parts = Parts(64);
     const SOUNDS: [(Hitsound, Parts); 4] =
         [(Hitsound::Normal, Self::NORMAL), (Hitsound::Whistle, Self::WHISTLE), (Hitsound::Finish, Self::FINISH), (Hitsound::Clap, Self::CLAP)];
-    const ALL_SOUNDS: Parts = Parts(15);
     /// Everything a hit plays, without the slide.
     const HIT: Parts = Parts(31);
 
@@ -54,9 +56,10 @@ impl Parts {
     fn without(self, other: Parts) -> Parts {
         Parts(self.0 & !other.0)
     }
-    fn of(lane: &SampleIdentity) -> Option<Parts> {
-        let SampleIdentity::Standard { sound: Sound::Hit(role), .. } = lane else { return None };
-        Self::SOUNDS.iter().find(|(sound, _)| sound == role).map(|(_, part)| *part)
+    /// A sound file plays in the place of the hitnormal.
+    fn of(lane: &SampleIdentity) -> Parts {
+        let SampleIdentity::Standard { sound: Sound::Hit(role), .. } = lane else { return Self::NORMAL };
+        Self::SOUNDS.iter().find(|(sound, _)| sound == role).map_or(Self::NORMAL, |(_, part)| *part)
     }
 }
 
@@ -64,9 +67,9 @@ impl Parts {
 /// and a slider's start. Export adds lines to a file but no objects, so the number stays.
 pub type Spot = (usize, usize);
 
-/// A hit by the time its object starts, in ms, and the part of the slider. For a choice of the mapper,
-/// which outlives a change of the file.
-pub type Key = (i64, usize);
+/// A hit by the time its object starts, in ms, which of the objects at that time it is, and the part of
+/// the slider. For a choice of the mapper, which outlives a change of the file.
+pub type Key = (i64, usize, usize);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Change {
@@ -89,8 +92,19 @@ pub struct KeptChange {
     pub place: Place,
     /// What the object plays now.
     pub lanes: Vec<SampleIdentity>,
-    /// It keeps all its sounds, because one object cannot play the mapper's and the new ones together.
+    /// It stays as it is, because one object cannot play the mapper's and the new sounds together.
     pub whole: bool,
+}
+
+/// What a difficulty has of the mapper since the last Export into it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Since {
+    Changes(OwnChanges),
+    /// Most of its objects are others now, as when a guest mapper sends a new version. What Export
+    /// wrote then tells nothing about it.
+    OtherObjects,
+    /// Stopped, or a game mode without hitsounds to copy.
+    NotRead,
 }
 
 /// A difficulty read for comparing.
@@ -103,32 +117,27 @@ struct Read {
 struct Object {
     time: f64,
     kind: std::mem::Discriminant<ObjectKind>,
+    is_spinner: bool,
     at: (f32, f32),
-    /// The part of its line that makes its sounds.
-    sounds: String,
+    /// The samples of each part from the object's own line, before its timing line.
+    parts: Vec<Vec<LegacySample>>,
+    /// What makes the sounds of a slide.
+    slide: (i32, Option<HitSample>),
 }
 
 impl Read {
     fn new(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> bool) -> Option<Read> {
         let Decompiled::Done(hits) = decompile(file, folder_files, cancel, &mut |_, _| {}) else { return None };
-        let offset = offset_for(file.format_version());
-        let objects = file.hit_objects().into_iter().map(|object| {
-            let line = file.line_text(object.line()).unwrap_or_default();
-            // The curve, the slides and the length of a slider, and the end of a spinner, make no sound.
-            let shape = match object.kind() {
-                ObjectKind::Slider(_) => 5..8,
-                ObjectKind::Circle => 5..5,
-                _ => 5..6,
-            };
-            let fields = line.split(',').enumerate().filter(|(i, _)| *i >= 4 && !shape.contains(i));
-            Object {
-                time: object.time() + offset,
-                kind: std::mem::discriminant(object.kind()),
-                at: (object.x(), object.y()),
-                sounds: fields.map(|(_, field)| field.trim()).collect::<Vec<_>>().join(","),
-            }
-        });
-        Some(Read { hits, objects: objects.collect(), lines: ControlPoints::from_file(file) })
+        let (offset, lines) = (offset_for(file.format_version()), ControlPoints::from_file(file));
+        let object = |object: HitObject| Object {
+            time: object.time() + offset,
+            kind: std::mem::discriminant(object.kind()),
+            is_spinner: matches!(object.kind(), ObjectKind::Spinner { .. } | ObjectKind::Hold { .. }),
+            at: (object.x(), object.y()),
+            parts: part_samples(&object, lines.client),
+            slide: (object.hitsound(), object.hit_sample().cloned()),
+        };
+        Some(Read { objects: file.hit_objects().into_iter().map(object).collect(), hits, lines })
     }
 
     fn moments(&self, numbers: &HashMap<ObjectId, usize>) -> BTreeMap<Spot, &Moment> {
@@ -138,11 +147,42 @@ impl Read {
     fn bodies(&self, numbers: &HashMap<ObjectId, usize>) -> HashMap<usize, &SliderBody> {
         self.hits.bodies().iter().filter_map(|body| Some((*numbers.get(&body.object())?, body))).collect()
     }
+
+    /// What the part at `spot` would play at `ms`, under the timing lines of this file.
+    fn heard_at(&self, spot: Spot, ms: f64) -> Option<Heard> {
+        let point = self.lines.sample_point_at(ms + CONTROL_POINT_LENIENCY);
+        let samples: Vec<_> = self.objects.get(spot.0)?.parts.get(spot.1)?.iter().map(|sample| sample.apply(point)).collect();
+        Some(Heard { volume: samples.first()?.volume, lanes: samples.iter().map(lane_of).collect() })
+    }
 }
 
-fn starts(file: &OsuFile) -> Vec<i64> {
+/// What a hit plays.
+struct Heard {
+    lanes: BTreeSet<SampleIdentity>,
+    volume: i32,
+}
+
+impl Heard {
+    fn of(moment: &Moment) -> Heard {
+        Heard { lanes: moment.hits().cloned().collect(), volume: moment.volume() }
+    }
+
+    fn part(&self, part: Parts) -> impl Iterator<Item = &SampleIdentity> {
+        self.lanes.iter().filter(move |lane| Parts::of(lane) == part)
+    }
+}
+
+/// The start of each object, and how many objects before it start at the same time.
+fn starts(file: &OsuFile) -> Vec<(i64, usize)> {
     let offset = offset_for(file.format_version());
-    file.hit_objects().iter().map(|object| (object.time() + offset).round() as i64).collect()
+    let mut seen: HashMap<i64, usize> = HashMap::new();
+    let start = |object: &HitObject| {
+        let ms = (object.time() + offset).round() as i64;
+        let before = seen.entry(ms).or_default();
+        *before += 1;
+        (ms, *before - 1)
+    };
+    file.hit_objects().iter().map(start).collect()
 }
 
 fn numbers(file: &OsuFile) -> HashMap<ObjectId, usize> {
@@ -162,10 +202,11 @@ fn spot(numbers: &HashMap<ObjectId, usize>, place: Place) -> Option<Spot> {
 fn pairs(last: &[Object], now: &[Object]) -> BTreeMap<usize, usize> {
     let mut paired = pairs_at(last, now, 0.0);
     if paired.len() * 2 < last.len().min(now.len()) {
-        // Most objects moved: a new offset moves them all by the same time.
+        // Most objects moved: a new offset moves them all by the same time, and none on the screen. The
+        // same shift of other objects comes from the beat they share.
         let mut votes: HashMap<i64, usize> = HashMap::new();
         for new in now.iter().step_by(now.len().div_ceil(200)) {
-            for old in last {
+            for old in last.iter().filter(|old| old.kind == new.kind && old.at == new.at) {
                 *votes.entry((new.time - old.time).round() as i64).or_default() += 1;
             }
         }
@@ -177,17 +218,13 @@ fn pairs(last: &[Object], now: &[Object]) -> BTreeMap<usize, usize> {
         }
     }
     // An object that moved in time alone keeps its place on the screen, between the same neighbours.
+    let neighbours = paired.clone();
     let mut taken: BTreeSet<usize> = paired.values().copied().collect();
-    let (mut before, mut open) = (None, Vec::new());
-    for number in 0..now.len() {
-        match paired.get(&number) {
-            Some(old) => before = Some(*old),
-            None => open.push((number, before.map_or(0, |old| old + 1))),
-        }
-    }
-    for (number, from) in open {
-        let same = |old: &Object| old.kind == now[number].kind && old.at == now[number].at;
-        if let Some(old) = (from..last.len()).take_while(|old| !taken.contains(old)).find(|old| same(&last[*old])) {
+    for number in (0..now.len()).filter(|number| !neighbours.contains_key(number)) {
+        let from = neighbours.range(..number).next_back().map_or(0, |(_, old)| old + 1);
+        let to = neighbours.range(number..).next().map_or(last.len(), |(_, old)| *old);
+        let same = |old: &usize| !taken.contains(old) && last[*old].kind == now[number].kind && last[*old].at == now[number].at;
+        if let Some(old) = (from..to).find(same) {
             taken.insert(old);
             paired.insert(number, old);
         }
@@ -195,8 +232,8 @@ fn pairs(last: &[Object], now: &[Object]) -> BTreeMap<usize, usize> {
     paired
 }
 
-/// The objects at the same time, `shift` later, and of the same kind. Of several at one time, the one
-/// at the same place on the screen comes first.
+/// The objects at the same time, `shift` later. Of several at one time, the one of the same kind at the
+/// same place on the screen comes first. A circle that became a slider in its place is the same object.
 fn pairs_at(last: &[Object], now: &[Object], shift: f64) -> BTreeMap<usize, usize> {
     let mut at: HashMap<i64, Vec<usize>> = HashMap::new();
     for (number, object) in last.iter().enumerate() {
@@ -204,15 +241,16 @@ fn pairs_at(last: &[Object], now: &[Object], shift: f64) -> BTreeMap<usize, usiz
     }
     let mut paired = BTreeMap::new();
     let mut taken = BTreeSet::new();
-    for same_place in [true, false] {
+    let alike: [fn(&Object, &Object) -> bool; 3] =
+        [|a, b| a.kind == b.kind && a.at == b.at, |a, b| a.kind == b.kind, |a, b| a.at == b.at && !a.is_spinner && !b.is_spinner];
+    for alike in alike {
         for (number, object) in now.iter().enumerate() {
             if paired.contains_key(&number) {
                 continue;
             }
             let ms = object.time.round() as i64;
             let mut found = [ms, ms - 1, ms + 1].into_iter().filter_map(|ms| at.get(&ms)).flatten().copied();
-            let fits = |old: &usize| !taken.contains(old) && last[*old].kind == object.kind && (!same_place || last[*old].at == object.at);
-            if let Some(old) = found.find(fits) {
+            if let Some(old) = found.find(|old| !taken.contains(old) && alike(&last[*old], object)) {
                 taken.insert(old);
                 paired.insert(number, old);
             }
@@ -221,107 +259,138 @@ fn pairs_at(last: &[Object], now: &[Object], shift: f64) -> BTreeMap<usize, usiz
     paired
 }
 
-fn plays(moment: &Moment, part: Parts) -> BTreeSet<&SampleIdentity> {
-    moment.hits().filter(|lane| Parts::of(lane) == Some(part)).collect()
-}
-
-fn named_files(moment: &Moment) -> BTreeSet<&SampleIdentity> {
-    moment.hits().filter(|lane| Parts::of(lane).is_none()).collect()
-}
-
 /// The sounds a mapper put on a hit: a whistle, finish, clap or sound file.
 fn own_sounds(moment: &Moment) -> Parts {
-    if !named_files(moment).is_empty() {
-        return Parts::HIT;
-    }
-    moment.hits().filter_map(Parts::of).fold(Parts::default(), Parts::with).without(Parts::NORMAL)
+    let is_own = |lane: &&SampleIdentity| matches!(lane, SampleIdentity::File(_)) || Parts::of(lane) != Parts::NORMAL;
+    moment.hits().filter(is_own).map(Parts::of).fold(Parts::default(), Parts::with)
 }
 
-fn changed_hit(old: &Moment, new: &Moment) -> Parts {
-    if named_files(old) != named_files(new) {
-        return Parts::HIT;
-    }
-    let sounds = Parts::SOUNDS.into_iter().map(|(_, part)| part).filter(|part| plays(old, *part) != plays(new, *part));
+/// The parts of `now` that are like none of `before`.
+fn changed_hit(before: &[Heard], now: &Heard) -> Parts {
+    let sounds = Parts::SOUNDS.into_iter().map(|(_, part)| part).filter(|part| !before.iter().any(|old| old.part(*part).eq(now.part(*part))));
     let parts = sounds.fold(Parts::default(), Parts::with);
-    if old.volume() == new.volume() { parts } else { parts.with(Parts::VOLUME) }
+    if before.iter().any(|old| old.volume == now.volume) { parts } else { parts.with(Parts::VOLUME) }
 }
 
 fn sounds_of(state: &BodyState) -> (Option<SampleSet>, bool, Option<SampleSet>, &SampleIdentity) {
     (state.set, state.whistle, state.whistle_set, &state.whistle_lane)
 }
 
-fn changed_body(old: &SliderBody, new: &SliderBody) -> Parts {
+/// What changed of the slide of an object that was `was` in `last` and is `is` in `now`.
+fn changed_body((last, was, old): (&Read, usize, &SliderBody), (now, is, new): (&Read, usize, &SliderBody)) -> Parts {
+    let (was, is) = (&last.objects[was], &now.objects[is]);
     let (old, new) = (old.state(), new.state());
-    let parts = if sounds_of(&old) == sounds_of(&new) { Parts::default() } else { Parts::BODY_SOUNDS };
-    if old.volume == new.volume { parts } else { parts.with(Parts::BODY_VOLUME) }
+    // At another time a slide plays under another line, which is no change of the mapper. It has only
+    // its own whistle and sets, never a number or volume of its own.
+    let moved = (was.time - is.time).abs() > SAME_TIME;
+    let line = |read: &Read| read.lines.sample_point_at(is.time + CONTROL_POINT_LENIENCY + 1.0).map(|p| (p.bank.clone(), p.custom_sample_bank, p.volume));
+    let (line_before, line_now) = (line(last), line(now));
+    let same_line = line_before.as_ref().map(|line| (&line.0, line.1)) == line_now.as_ref().map(|line| (&line.0, line.1));
+    let same_sounds = sounds_of(&old) == sounds_of(&new) || (moved && was.slide == is.slide && same_line);
+    let same_volume = old.volume == new.volume || (moved && line_before.is_some_and(|line| line.2 == new.volume));
+    let parts = if same_sounds { Parts::default() } else { Parts::BODY_SOUNDS };
+    if same_volume { parts } else { parts.with(Parts::BODY_VOLUME) }
 }
+
+/// Parts at most this far apart, in ms, are at the same time: programs round it.
+const SAME_TIME: f64 = 1.5;
 
 impl OwnChanges {
     /// What differs in `now` from `last`, with the changes `carried` from the Exports before, which
-    /// name their objects by their number in `last`. `None` when cancelled or not a readable mode.
-    pub fn since(last: &OsuFile, carried: &OwnChanges, now: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> bool) -> Option<OwnChanges> {
+    /// name their objects by their number in `last`.
+    pub fn since(last: &OsuFile, carried: &OwnChanges, now: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> bool) -> Since {
         if last.to_bytes() == now.to_bytes() {
-            return Some(carried.clone());
+            return Since::Changes(carried.clone());
         }
         let (old_numbers, new_numbers) = (numbers(last), numbers(now));
-        let (last, now) = (Read::new(last, folder_files, cancel)?, Read::new(now, folder_files, cancel)?);
+        let (Some(last), Some(now)) = (Read::new(last, folder_files, cancel), Read::new(now, folder_files, cancel)) else { return Since::NotRead };
         let (before, after) = (last.moments(&old_numbers), now.moments(&new_numbers));
         let (bodies_before, bodies_after) = (last.bodies(&old_numbers), now.bodies(&new_numbers));
         let paired = pairs(&last.objects, &now.objects);
+        if paired.len() * 2 < last.objects.len() {
+            return Since::OtherObjects;
+        }
         let mut found = BTreeMap::new();
         for (spot, new) in after {
-            let was = paired.get(&spot.0).copied();
-            let Some((was, old)) = was.and_then(|was| Some((was, *before.get(&(was, spot.1))?))) else {
+            let body = bodies_after.get(&spot.0).filter(|_| spot.1 == 0);
+            let was = paired.get(&spot.0).map(|was| (*was, spot.1));
+            let Some((was, old)) = was.and_then(|was| Some((was, *before.get(&was)?))) else {
                 let parts = own_sounds(new);
+                let parts = if body.is_some_and(|body| body.whistle()) { parts.with(Parts::BODY_SOUNDS) } else { parts };
                 found.insert(spot, Change { parts, fresh: parts, new: true });
                 continue;
             };
-            let (was_object, object) = (&last.objects[was], &now.objects[spot.0]);
-            // An object at another time plays under another line, which is not a change of its sounds.
-            let only_moved = (was_object.time - object.time).abs() > 1.5 && was_object.sounds == object.sounds;
-            let mut fresh = if only_moved { Parts::default() } else { changed_hit(old, new) };
-            let mut kept = carried.0.get(&(was, spot.1)).map(|change| change.parts).unwrap_or_default();
-            match (bodies_before.get(&was), bodies_after.get(&spot.0)) {
-                (Some(old), Some(new)) if spot.1 == 0 => {
-                    if !only_moved {
-                        fresh = fresh.with(changed_body(old, new));
-                    }
-                }
+            // What it played before, and at another time also what it would play there without a change.
+            let mut heard = vec![Heard::of(old)];
+            if (old.time().ms() - new.time().ms()).abs() > SAME_TIME {
+                heard.extend(last.heard_at(was, new.time().ms()));
+            }
+            let mut fresh = changed_hit(&heard, &Heard::of(new));
+            let mut kept = carried.0.get(&was).map(|change| change.parts).unwrap_or_default();
+            match (bodies_before.get(&was.0), body) {
+                (Some(old), Some(new)) => fresh = fresh.with(changed_body((&last, was.0, old), (&now, spot.0, new))),
                 _ => kept = kept.and(Parts::HIT),
             }
             found.insert(spot, Change { parts: kept.with(fresh), fresh, new: false });
         }
         found.retain(|_, change| !change.parts.is_empty());
-        Some(OwnChanges(found))
+        Since::Changes(OwnChanges(found))
     }
 
-    /// Every object of `now` that has hitsounds of its own: a whistle, finish, clap or sound file, or a
-    /// sample number, volume or set that its timing line does not have. For the first Export into a
-    /// difficulty whose hitsounds the mapper keeps.
-    pub fn all_hitsounds(now: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> bool) -> Option<OwnChanges> {
+    /// Every hit of `now` that differs from a plain one, for the first Export into a difficulty whose
+    /// hitsounds the mapper keeps. A whistle, finish, clap or sound file counts, and so does a sample
+    /// number, volume or set of its own: on the object, or from a green line that differs from the
+    /// lines most hits play under.
+    pub fn all_hitsounds(now: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> bool) -> OwnChanges {
         let objects = now.hit_objects();
         let numbers = numbers(now);
-        let now = Read::new(now, folder_files, cancel)?;
-        let mut found = BTreeMap::new();
-        for (spot, moment) in now.moments(&numbers) {
+        let Some(now) = Read::new(now, folder_files, cancel) else { return OwnChanges::default() };
+        let line_of = |moment: &Moment| {
             // As Copy reads it: 5 ms later, so a line just after the hit counts.
             let line = state_at(&now.lines, moment.time().ms() + CONTROL_POINT_LENIENCY);
+            (line.set, line.index, line.volume)
+        };
+        let mut lines: HashMap<_, usize> = HashMap::new();
+        for moment in now.hits.moments() {
+            *lines.entry(line_of(moment)).or_default() += 1;
+        }
+        let Some((most, _)) = lines.into_iter().max_by_key(|(line, hits)| (*hits, *line)) else { return OwnChanges::default() };
+        let mut found = BTreeMap::new();
+        for (spot, moment) in now.moments(&numbers) {
+            let line = line_of(moment);
             let differs = |own: i32, line: i32| own > 0 && own != line;
-            let own_line = objects[spot.0]
-                .hit_sample()
-                .is_some_and(|sample| differs(sample.index, i32::try_from(line.index).unwrap_or(0)) || differs(sample.volume, line.volume));
-            let own_set = plays(moment, Parts::NORMAL).into_iter().any(|lane| matches!(lane, SampleIdentity::Standard { set, .. } if *set != line.set));
+            let own_line =
+                objects[spot.0].hit_sample().is_some_and(|sample| differs(sample.index, i32::try_from(line.1).unwrap_or(0)) || differs(sample.volume, line.2));
+            let own_set = moment.hits().any(|lane| matches!(lane, SampleIdentity::Standard { set, .. } if Parts::of(lane) == Parts::NORMAL && *set != line.0));
+            let mut parts = Parts::default();
             if own_line || own_set || !own_sounds(moment).is_empty() {
-                found.insert(spot, Change { parts: Parts::HIT, ..Change::default() });
+                parts = Parts::HIT;
+            }
+            if (line.0, line.1) != (most.0, most.1) {
+                parts = parts.with(Parts::NORMAL);
+            }
+            if line.2 != most.2 {
+                parts = parts.with(Parts::VOLUME);
+            }
+            found.insert(spot, parts);
+        }
+        for (object, body) in now.bodies(&numbers) {
+            // The slide belongs to the start of its slider.
+            let head = found.entry((object, 0)).or_default();
+            if body.whistle() || head.has(Parts::NORMAL) {
+                *head = head.with(Parts::BODY_SOUNDS);
+            }
+            if head.has(Parts::VOLUME) {
+                *head = head.with(Parts::BODY_VOLUME);
             }
         }
-        for (object, _) in now.bodies(&numbers).into_iter().filter(|(_, body)| body.whistle()) {
-            let change = found.entry((object, 0)).or_default();
-            change.parts = change.parts.with(Parts::BODY_SOUNDS);
-        }
-        Some(OwnChanges(found))
+        OwnChanges::from_entries(found)
     }
 
+    /// How many objects have a change.
+    pub fn objects(&self) -> usize {
+        self.0.keys().map(|(object, _)| object).collect::<BTreeSet<_>>().len()
+    }
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -340,7 +409,7 @@ impl OwnChanges {
     /// Lets the export have the hits `keys` of the difficulty `now`.
     pub fn forget(&mut self, now: &OsuFile, keys: &BTreeSet<Key>) {
         let starts = starts(now);
-        self.0.retain(|(object, node), _| starts.get(*object).is_none_or(|start| !keys.contains(&(*start, *node))));
+        self.0.retain(|(object, node), _| starts.get(*object).is_none_or(|(start, nth)| !keys.contains(&(*start, *nth, *node))));
     }
     /// Without the volumes, for a difficulty whose volumes a curve sets.
     pub fn without_volumes(mut self) -> OwnChanges {
@@ -356,25 +425,36 @@ impl OwnChanges {
 /// The changes of one target while it is planned.
 pub(super) struct Own {
     numbers: HashMap<ObjectId, usize>,
-    starts: Vec<i64>,
+    starts: Vec<(i64, usize)>,
     changes: BTreeMap<Spot, Change>,
-    /// The hits that stay different from the open difficulty, and whether all their sounds stay.
+    /// The hits that stay different from the open difficulty, and whether they stay as they are.
     shown: BTreeMap<Spot, bool>,
+    /// New objects that a hit lands on, with the sounds they had.
+    gave_way: BTreeMap<Spot, Parts>,
 }
 
 /// What a hit with a change of the mapper plays.
-pub(super) struct Merged {
-    pub(super) lanes: Vec<SampleIdentity>,
-    pub(super) volume: i32,
-    /// All its sounds are the mapper's.
-    pub(super) whole: bool,
+pub(super) enum Merged {
+    /// What it plays now.
+    Stays,
+    Plays(Vec<SampleIdentity>, i32),
+    /// Only sounds of the export, which need a mix.
+    Mix(Vec<(SampleIdentity, i32)>),
+}
+
+/// The changes after planning.
+pub(super) struct Finished {
+    /// For the next Export.
+    pub(super) changes: OwnChanges,
+    pub(super) kept: Vec<KeptChange>,
+    pub(super) gave_way: Vec<SongTime>,
 }
 
 impl Own {
     pub(super) fn new(options: &CopyOptions, index: usize, target: &OsuFile) -> Own {
         let own = options.own_changes.get(index).filter(|own| !own.is_empty() && options.copy_hitsounds && options.mode == CopyMode::OverwriteEverything);
         let (numbers, starts, changes) = own.map(|own| (numbers(target), starts(target), own.0.clone())).unwrap_or_default();
-        Own { numbers, starts, changes, shown: BTreeMap::new() }
+        Own { numbers, starts, changes, shown: BTreeMap::new(), gave_way: BTreeMap::new() }
     }
 
     fn change(&self, place: Place) -> Change {
@@ -387,6 +467,7 @@ impl Own {
         let change = self.change(place);
         if change.new && lands {
             self.set(place, Change::default());
+            self.gave_way.extend(spot(&self.numbers, place).map(|spot| (spot, change.parts)));
             return false;
         }
         change.parts.has(Parts::HIT)
@@ -419,48 +500,63 @@ impl Own {
         }
     }
 
-    /// What the changed hit `now` plays when Export wants `planned` there: each part from its owner. All
-    /// its sounds stay when one object cannot play that, so a sound never ends up in a mix as another.
+    /// What the changed hit `now` plays when Export wants `planned` there: each part from its owner. It
+    /// stays as it is when that would need a mix with a sound or volume of the mapper: in a mix a sound
+    /// can end up as another one, and the volume is inside the file.
     pub(super) fn merge(&mut self, now: &Moment, planned: &[(SampleIdentity, i32)], keep_volume: bool) -> Merged {
-        let place = now.place();
+        let (place, heard) = (now.place(), Heard::of(now));
         let parts = self.change(place).parts;
-        let mut volumes: Vec<i32> = planned.iter().map(|(_, volume)| *volume).collect();
-        volumes.dedup();
-        let wanted = if let ([volume], false) = (&volumes[..], keep_volume) { *volume } else { now.volume() };
-        let named = planned.iter().any(|(lane, _)| Parts::of(lane).is_none()) || !named_files(now).is_empty();
-        let (mut lanes, mut mine_plays, mut equal) = (Vec::new(), false, Parts::default());
+        let own_volume = parts.has(Parts::VOLUME);
+        let (mut mine, mut theirs, mut equal) = (Vec::new(), Vec::new(), Parts::default());
         for (_, part) in Parts::SOUNDS {
-            let new: BTreeSet<_> = planned.iter().map(|(lane, _)| lane).filter(|lane| Parts::of(lane) == Some(part)).collect();
-            let mine = plays(now, part);
-            if mine == new {
+            let new: Vec<_> = planned.iter().filter(|(lane, _)| Parts::of(lane) == part).cloned().collect();
+            if heard.part(part).eq(new.iter().map(|(lane, _)| lane).collect::<BTreeSet<_>>()) {
                 equal = equal.with(part);
             }
-            if parts.has(part) {
-                mine_plays |= !mine.is_empty();
-                lanes.extend(mine.into_iter().cloned());
-            } else {
-                lanes.extend(new.into_iter().cloned());
-            }
+            if parts.has(part) { mine.extend(heard.part(part).cloned()) } else { theirs.extend(new) }
         }
-        if now.volume() == wanted {
+        let volumes = |hits: &[(SampleIdentity, i32)]| hits.iter().map(|(_, volume)| *volume).collect::<BTreeSet<_>>();
+        let wanted = volumes(if theirs.is_empty() { planned } else { &theirs });
+        if !keep_volume && wanted.iter().eq([&heard.volume]) {
             equal = equal.with(Parts::VOLUME);
         }
-        let new: BTreeSet<_> = planned.iter().map(|(lane, _)| lane).collect();
-        let mut whole = named || volumes.len() != 1 || lanes.is_empty() || (mine_plays && !is_one_hit(&lanes));
-        if !parts.has(Parts::ALL_SOUNDS) && !new.is_empty() {
-            // Only the volume is the mapper's, which goes with every sound.
-            (whole, lanes) = (false, new.iter().map(|lane| (*lane).clone()).collect());
-        }
-        if whole {
-            lanes = now.hits().cloned().collect();
-        }
-        let own_volume = parts.has(Parts::VOLUME);
-        let volume = if own_volume { now.volume() } else { wanted };
-        if volume != wanted || (own_volume && volumes.len() > 1) || lanes.iter().collect::<BTreeSet<_>>() != new {
-            self.show(place, whole);
-        }
         self.agree(place, equal);
-        Merged { lanes, volume, whole }
+
+        let lanes: BTreeSet<_> = mine.iter().chain(theirs.iter().map(|(lane, _)| lane)).cloned().collect();
+        let repeated = lanes.len() < mine.len() + theirs.len();
+        let mut merged = if lanes.is_empty() {
+            Merged::Stays
+        } else if mine.is_empty() && !own_volume && !keep_volume && (repeated || wanted.len() > 1) {
+            Merged::Mix(theirs)
+        } else {
+            let one_volume = own_volume || keep_volume || wanted.len() == 1;
+            let in_a_mix = Parts::SOUNDS.iter().any(|(_, part)| lanes.iter().filter(|lane| Parts::of(lane) == *part).count() > 1);
+            let fits = lanes == heard.lanes || mine.is_empty() || is_one_hit(&lanes);
+            if repeated || !one_volume || !fits || (own_volume && in_a_mix) {
+                Merged::Stays
+            } else {
+                let volume = if own_volume || keep_volume { heard.volume } else { *wanted.first().unwrap_or(&heard.volume) };
+                Merged::Plays(lanes.iter().cloned().collect(), volume)
+            }
+        };
+        let as_planned = |lanes: &BTreeSet<SampleIdentity>, volume: i32| {
+            planned.iter().map(|(lane, _)| lane).collect::<BTreeSet<_>>() == lanes.iter().collect() && (keep_volume || volumes(planned).iter().eq([&volume]))
+        };
+        match &merged {
+            // Nothing of the mapper is left in it, or it plays both.
+            Merged::Plays(_, volume) if as_planned(&lanes, *volume) => {}
+            Merged::Mix(theirs) if theirs.len() == planned.len() => {}
+            Merged::Stays if as_planned(&heard.lanes, heard.volume) => {}
+            Merged::Stays => self.show(place, true),
+            _ => self.show(place, false),
+        }
+        if let Merged::Plays(lanes, volume) = &merged
+            && *volume == heard.volume
+            && lanes.iter().eq(&heard.lanes)
+        {
+            merged = Merged::Stays;
+        }
+        merged
     }
 
     /// Puts the mapper's slider bodies back after the copy.
@@ -485,27 +581,37 @@ impl Own {
         }
     }
 
-    /// The changes for the next Export, and the hits to show. `before` holds the target's hits.
-    pub(super) fn finish(self, before: &[Moment]) -> (OwnChanges, Vec<KeptChange>) {
-        let shown = before.iter().filter_map(|moment| {
-            let spot = spot(&self.numbers, moment.place())?;
-            let whole = *self.shown.get(&spot)?;
-            Some(KeptChange { key: (self.starts[spot.0], spot.1), time: moment.time(), place: moment.place(), lanes: moment.hits().cloned().collect(), whole })
-        });
-        let mut shown: Vec<_> = shown.collect();
-        shown.sort_by(|a, b| a.time.ms().total_cmp(&b.time.ms()));
-        (OwnChanges::from_entries(OwnChanges(self.changes).entries()), shown)
+    /// `before` holds the target's hits, and `to` the planned ones.
+    pub(super) fn finish(self, before: &[Moment], to: &Hitsounds) -> Finished {
+        let (mut kept, mut gave_way) = (Vec::new(), Vec::new());
+        for (moment, planned) in before.iter().zip(to.moments()) {
+            let Some(spot) = spot(&self.numbers, moment.place()) else { continue };
+            if let Some(whole) = self.shown.get(&spot) {
+                let (start, nth) = self.starts[spot.0];
+                kept.push(KeptChange {
+                    key: (start, nth, spot.1),
+                    time: moment.time(),
+                    place: moment.place(),
+                    lanes: moment.hits().cloned().collect(),
+                    whole: *whole,
+                });
+            }
+            if self.gave_way.get(&spot).is_some_and(|own| !own.and(Parts::HIT).without(own_sounds(planned)).is_empty()) {
+                gave_way.push(moment.time());
+            }
+        }
+        Finished { changes: OwnChanges::from_entries(OwnChanges(self.changes).entries()), kept, gave_way }
     }
 }
 
 /// Whether one object plays `lanes` without a mix: one hitnormal, one set for the other sounds, and one
 /// sample number for all.
-fn is_one_hit(lanes: &[SampleIdentity]) -> bool {
+fn is_one_hit(lanes: &BTreeSet<SampleIdentity>) -> bool {
     let (mut normals, mut sets, mut indexes) = (0, BTreeSet::new(), BTreeSet::new());
     for lane in lanes {
-        let SampleIdentity::Standard { set, sound, index } = lane else { return false };
+        let SampleIdentity::Standard { set, index, .. } = lane else { return false };
         indexes.insert(index);
-        if *sound == Sound::Hit(Hitsound::Normal) {
+        if Parts::of(lane) == Parts::NORMAL {
             normals += 1;
         } else {
             sets.insert(set);
@@ -514,14 +620,18 @@ fn is_one_hit(lanes: &[SampleIdentity]) -> bool {
     normals == 1 && sets.len() <= 1 && indexes.len() == 1
 }
 
-/// The sounds of `sources` as they land on a target whose timing line gives `set` and `index`.
+/// The sounds of `sources` as they land on a target whose timing line gives `set` and `index`, as Copy
+/// plans them: hits at one time pile up, and hits near each other become one of each.
 pub(super) fn layers<'a>(sources: impl Iterator<Item = &'a Moment>, options: &CopyOptions, (set, index): (SampleSet, u32)) -> Vec<(SampleIdentity, i32)> {
+    let sources: Vec<&Moment> = sources.collect();
+    let same_time = sources.iter().all(|moment| moment.time() == sources[0].time());
     let mut layers = Vec::new();
-    for moment in sources {
+    for moment in &sources {
         let own: Vec<SampleIdentity> = moment.hits().cloned().collect();
         let volumes: Vec<i32> = own.iter().map(|lane| moment.hit_volume(lane)).collect();
-        for layer in if options.copy_sample_sets { own } else { retarget(&own, set, index) }.into_iter().zip(volumes) {
-            if !layers.contains(&layer) {
+        for (lane, volume) in if options.copy_sample_sets { own } else { retarget(&own, set, index) }.into_iter().zip(volumes) {
+            let layer = (lane, if sources.len() > 1 { played_volume(volume) } else { volume });
+            if same_time || !layers.contains(&layer) {
                 layers.push(layer);
             }
         }

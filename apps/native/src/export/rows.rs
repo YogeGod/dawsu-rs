@@ -37,6 +37,8 @@ pub(super) struct Row<'a> {
     pub(super) slider_sounds: Option<bool>,
     /// What the mapper chose about the own hitsounds of this difficulty.
     pub(super) chosen: Chosen,
+    /// Export writes into the mapset, not into a folder of its own.
+    pub(super) into_mapset: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -66,6 +68,10 @@ impl Row<'_> {
         match self.found {
             Some(found) if !self.checking || found.skipped.is_some() => {
                 let mut parts = words::status(found);
+                if found.skipped.is_none() && found.failed.is_none() {
+                    let writes = self.into_mapset && self.changes.is_none_or(|changes| !changes.is_empty());
+                    parts.extend(own::status(&found.own, self.chosen, writes));
+                }
                 if self.replaces {
                     parts.push((Tone::Quiet, "replaces the one made earlier".into()));
                 }

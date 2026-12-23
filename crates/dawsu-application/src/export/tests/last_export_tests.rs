@@ -183,6 +183,71 @@ fn a_folder_of_its_own_and_the_new_hitsound_difficulty_leave_no_record() {
     assert_eq!(records, [set.record()], "only [Easy]");
 }
 
+/// Two sounds at one time become one file with their volume inside, and the object plays it at 100 %.
+/// A volume of the mapper there must not be read as the volume of the sounds.
+#[test]
+fn a_changed_volume_on_a_mixed_hit_stays_the_same_at_every_export() {
+    let source = ["256,192,1000,1,0,2:0:0:70:", "256,192,2000,1,0,2:0:3:70:", "300,192,2000,1,0,3:0:4:70:"];
+    let source = difficulty(0, "HS", SKIN, &source);
+    let mut set = set("own-mix-volume", &source, &[("easy", difficulty(0, "Easy", SKIN, &PLAIN))], &["soft-hitnormal3.wav", "drum-hitnormal4.wav"]);
+    set.export();
+    let mixed = line(&set.text(0), "100,100,2000,").to_owned();
+    assert!(mixed.contains(":100:dawsu-mix-"), "{mixed}");
+    let quieter = mixed.replace(":100:", ":50:");
+    set.edit(&mixed, &quieter);
+    for _ in 0..3 {
+        let id = set.preview();
+        assert_eq!(set.kept(), [2000.0]);
+        set.write(id);
+        assert_eq!(line(&set.text(0), "100,100,2000,"), quieter);
+    }
+    // A sound beside the file leaves its volume alone too.
+    set.edit(&quieter, &mixed.replace(",1,0,", ",1,2,"));
+    set.export();
+    assert_eq!(line(&set.text(0), "100,100,2000,"), mixed.replace(",1,0,", ",1,2,"));
+}
+
+/// Sounds with different numbers get one number together, each in a file of its own. Their volume is
+/// the object's, so a change of it goes with new sounds.
+#[test]
+fn a_changed_volume_goes_with_sounds_of_different_numbers() {
+    use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
+    let lane = |role, index| SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(role), index: CustomIndex::new(index) };
+    let source = difficulty(0, "HS", SKIN, &["256,192,1000,1,0,0:0:0:0:", "256,192,2000,1,0,0:0:0:0:"]);
+    let sounds = ["soft-hitnormal3.wav", "soft-hitclap4.wav", "soft-hitwhistle5.wav"];
+    let mut set = set("own-numbers-volume", &source, &[("easy", difficulty(0, "Easy", SKIN, &PLAIN))], &sounds);
+    // Beside the mapset, as in use: the folder watch would take in the sounds that the clean-up moves away.
+    let data = Scratch::new("own-numbers-volume-data");
+    set.app.shell.data_root = data.path("data");
+    set.app.doc_session.project_root = Some(data.path("data/projects"));
+    let draw = |set: &mut Set, second: SampleIdentity| {
+        set.app.doc_session.document.as_mut().unwrap().composer.apply("Draw", |hits| {
+            hits.set_moment_state(dawsu_hitsounding::MomentId(1), 70, [(lane(Hitsound::Normal, 3), 70), (second, 70)]);
+        });
+    };
+    draw(&mut set, lane(Hitsound::Clap, 4));
+    set.export();
+    let written = line(&set.text(0), "100,100,2000,").to_owned();
+    assert_eq!(written.split(',').nth(4), Some("8"), "{written}");
+    let volume = |line: &str| line.split(':').nth(3).unwrap().to_owned();
+    let mut fields: Vec<&str> = written.split(':').collect();
+    fields[3] = "35";
+    set.edit(&written, &fields.join(":"));
+    for sound in ["8", "8"] {
+        set.export();
+        let text = set.text(0);
+        let hit = line(&text, "100,100,2000,");
+        assert_eq!((hit.split(',').nth(4), volume(hit).as_str()), (Some(sound), "35"), "{hit}");
+    }
+    draw(&mut set, lane(Hitsound::Whistle, 5));
+    for _ in 0..2 {
+        set.export();
+        let text = set.text(0);
+        let hit = line(&text, "100,100,2000,");
+        assert_eq!((hit.split(',').nth(4), volume(hit).as_str()), (Some("2"), "35"), "{hit}");
+    }
+}
+
 /// The curve sets the volume at each Export, so a volume cannot be the mapper's too.
 #[test]
 fn with_a_volume_curve_the_sounds_stay_and_the_volume_follows() {

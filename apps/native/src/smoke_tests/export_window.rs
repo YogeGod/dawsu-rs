@@ -415,6 +415,8 @@ fn a_change_of_the_mapper_stays_until_the_export_may_have_it() {
     open_copied_map(&mut harness, source);
     open_export(&mut harness);
     export(&mut harness, ONE);
+    // Its clean-up reads the difficulty again, and stops with a message when it changed meanwhile.
+    step_until(&mut harness, Duration::from_secs(10), |native| !native.app.is_busy() && !native.app.export_status().cleaning_up);
     let exported = fs::read_to_string(&target).unwrap();
     silence(&target, 1000);
     silence(&target, 2500);
@@ -434,10 +436,21 @@ fn a_change_of_the_mapper_stays_until_the_export_may_have_it() {
     shows(&harness, &["1 change of yours stays.", "1 change of yours gives way to the export."]);
     harness.get_by_role_and_label(Role::Button, "Use the export instead").click();
     ready(&mut harness, ONE);
-    shows(&harness, &["✓ all 4 hits", "The export replaces your changes here."]);
+    shows(&harness, &["✓ all 4 hits · your changes give way", "The export replaces your changes here."]);
+    // The choice is for what is on screen: the window asks again the next time.
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+    assert!(!harness.state().export.open);
+    open_export(&mut harness);
+    open_first_row(&mut harness);
+    shows(&harness, &["✓ 2 hits · 2 changes of yours kept"]);
+    harness.get_by_role_and_label(Role::Button, "Use the export at 00:01.000").click();
+    ready(&mut harness, ONE);
+    harness.get_by_role_and_label(Role::Button, "Use the export instead").click();
+    ready(&mut harness, ONE);
     harness.get_by_role_and_label(Role::Button, "Keep mine").click();
     ready(&mut harness, ONE);
-    shows(&harness, &["1 change of yours stays."]);
+    shows(&harness, &["1 change of yours stays.", "✓ 3 hits · 1 change of yours kept"]);
     harness.get_by_role_and_label(Role::Button, "Use the export instead").click();
     ready(&mut harness, ONE);
     export(&mut harness, ONE);
@@ -455,7 +468,7 @@ fn the_first_export_to_a_difficulty_with_hitsounds_asks_whose_stay() {
     open_copied_map(&mut harness, source);
     open_export(&mut harness);
     open_first_row(&mut harness);
-    shows(&harness, &["✓ all 4 hits · replaces the hitsounds it has", "1 object here has hitsounds of its own. This first Export replaces them."]);
+    shows(&harness, &["✓ all 4 hits · replaces the hitsounds it has", "1 object here has its own sound or volume. This first Export replaces it."]);
     harness.get_by_role_and_label(Role::Button, "Keep mine").click();
     ready(&mut harness, ONE);
     shows(&harness, &["✓ 3 hits · 1 change of yours kept"]);
