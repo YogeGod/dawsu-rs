@@ -20,10 +20,10 @@ One paste = one run of this drill. Same steps, same ledger, every time. The past
 ## 3. Dedupe against the project
 For each tactic, search what already exists before calling it new. Check in this order and stop at the first hit:
 1. `docs/research/idea-mining-ledger.md` (already mined from an earlier source → mark `dup-of <SRC/T>`).
-2. Agent rules: `AGENTS.md`, `CLAUDE.md`, `CLAUDE.queue.md`, `crates/*/AGENTS.md`, `apps/native/AGENTS.md`, `.claude/rules/`.
+2. Agent rules: `AGENTS.md`, `CLAUDE.md`, `crates/*/AGENTS.md`, `apps/native/AGENTS.md`, `.claude/rules/`.
 3. Skills and agents: `.claude/skills/`, `.agents/skills/`, `.agents/agents/`, `.claude/agents/`.
-4. Tooling and gates: `tools/`, `crates/*/tests/architecture.rs`, `.config/nextest.toml`, `queue.config.json`, `.ravenseat/`.
-5. Plans and queue: `ravenseat plan show --search "<keywords>"`, `ravenseat show`, `docs/plans/`, `docs/research/`.
+4. Tooling and gates: `tools/`, `crates/*/tests/architecture.rs`, `.config/nextest.toml`.
+5. Plans and backlog: `<vault>/backlog.md`, `<vault>/now.md` and `<vault>/plans/` (`<vault>`: `DAWSU_VAULT` or `AGENTS.local.md`), `docs/plans/`, `docs/research/`.
 6. Code, only when the tactic is about product behaviour: Grep for the feature name.
 
 Use Grep with 2-3 keyword variants. With more than about 15 tactics, fan the search out to read-only Explore agents (one batch of tactics each) and keep only their conclusions.
@@ -36,7 +36,7 @@ Exactly one decision per tactic:
 | `exists` | The project already does it | Cite file:line. Nothing else. |
 | `dup` | Already mined from another source | Cite the ledger row. Nothing else. |
 | `easy-win` | Fits the project, **≤10 min**, text/config only (a rule line, skill step, doc note, checklist item), no Rust code, no behaviour change | Apply it in step 5. |
-| `queue` | Worth doing, but code, tests, or more than 10 min | `ravenseat add` (concrete task) or `ravenseat plan new` (idea, maturity `idea`, priority `owner`). Cite the id. |
+| `backlog` | Worth doing, but code, tests, or more than 10 min | Add one `- [ ]` line under `## Product ideas` in `<vault>/backlog.md` with the source id. Older ledger rows call this `queue`. |
 | `ask` | Conflicts with an owner decision or a guardrail, or the value is unclear | Owner question with a recommendation. Do not act. |
 | `reject` | Does not fit (wrong stack, against osu! RC rules, already ruled out, no value) | One-sentence reason. |
 
@@ -47,7 +47,7 @@ Hard limits:
 
 ## 5. Apply the easy wins
 - Before editing, record the starting Git status and any existing edits in the files you will touch.
-- Smallest edit that delivers the tactic. One commit per source on a branch matching `push.allowBranches` (for example `docs/idea-mine-<src-id>`), committed with a pathspec: `git commit -- <files>`.
+- Smallest edit that delivers the tactic. One commit per source on its own branch (for example `docs/idea-mine-<src-id>`), committed with a pathspec: `git commit -- <files>`.
 - Every change to main goes through a PR. Open it only when the owner says so; never merge in the same step.
 - No easy wins → no branch.
 
@@ -62,12 +62,12 @@ Append to `docs/research/idea-mining-ledger.md` (create it with the header below
 | SRC-2026-12-05-1 T3 | Run targeted crate tests before the full gate | exists | AGENTS.md:31 |
 ```
 
-Under the table, keep a `## Sources` list: `SRC-… — <title/speaker>, <URL or "pasted">, <date mined>, <n tactics: x easy-win, y queue, …>`.
+Under the table, keep a `## Sources` list: `SRC-… — <title/speaker>, <URL or "pasted">, <date mined>, <n tactics: x easy-win, y backlog, …>`.
 
 ## 7. Verify and report
-Reopen the ledger. For each new source, verify one row per tactic and one Sources entry with matching decision counts. Compare your changes (including any commits) with the starting state. Only the ledger and intended easy wins should have changed from your work. Preserve unrelated edits.
+Reopen the ledger. For each new source, verify one row per tactic and one Sources entry with matching decision counts. Compare your changes (including any commits) with the starting state. Only the ledger, your backlog lines and intended easy wins should have changed from your work. Preserve unrelated edits.
 
 Short, ranked, recommendation first:
 1. Easy wins applied (file:line, branch).
-2. Queued items (ids) and owner questions (one line each, with recommendation).
+2. Backlog items added and owner questions (one line each, with recommendation).
 3. Counts per decision, and the ledger path.

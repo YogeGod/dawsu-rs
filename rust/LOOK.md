@@ -1,6 +1,6 @@
 # Visual Parity Log (Historical, 2026-12-01)
 
-> **Status (2026-12-03):** Historical side-by-side visual parity log from the completed native `egui 0.37` cutover (`apps/native`). Active visual standards live in [docs/DESIGN.md](../docs/DESIGN.md); polish work is in the plan register (`ravenseat plan show`).
+> **Status (2026-12-03):** Historical side-by-side visual parity log from the completed native `egui 0.37` cutover (`apps/native`). Active visual standards live in [docs/DESIGN.md](../docs/DESIGN.md); polish work is in the design vault's `backlog.md`.
 
 Captured 2026-12-01 during the cutover. Both builds opened the scratch [Dignity] with the same data
 folder. Each window's client area was sized to 1600 × 900 and grabbed with PrintWindow; no key or

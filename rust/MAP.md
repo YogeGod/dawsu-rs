@@ -1,6 +1,6 @@
 # MAP: dawsu! Pure-Rust Migration Log (Completed)
 
-> **Status (2026-12-03):** Migration completed and shipped in `v1.6.0-alpha.1` (`apps/native` sole frontend). For the active plan see the plan register (`ravenseat plan show`); for how the code fits together today see [docs/code-tour.md](../docs/code-tour.md). The wave table below is preserved as historical record.
+> **Status (2026-12-03):** Migration completed and shipped in `v1.6.0-alpha.1` (`apps/native` sole frontend). For the active plan see `now.md` in the design vault; for how the code fits together today see [docs/code-tour.md](../docs/code-tour.md). The wave table below is preserved as historical record.
 
 Goal (historical): `apps/native` (egui) replaces the legacy frontend. Decisions: [DECISIONS.md](DECISIONS.md) (ADR-001 to ADR-007).
 Inventory and risks from `rust-anything analyze`: [research/analyze-2026-11-29.md](research/analyze-2026-11-29.md).
