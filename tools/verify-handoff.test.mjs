@@ -212,7 +212,7 @@ test("Windows is the only active build and release target during the platform pa
 test("every outside GitHub action is locked to an exact commit", () => {
   const dir = join(repoRoot, ".github", "workflows");
   const uses = readdirSync(dir).flatMap(name => readFileSync(join(dir, name), "utf8").split(/\r?\n/)
-    .filter(line => /^\s*(?:- )?uses:/.test(line)).map(line => `${name}: ${line.trim()}`));
+    .filter(line => /^[^#]*\buses["']?\s*:/.test(line) && !/uses: \.\//.test(line)).map(line => `${name}: ${line.trim()}`));
   assert.ok(uses.length > 0);
   // A tag such as v5 can be moved to other code later; a commit cannot. The tag stays as a comment.
   assert.deepEqual(uses.filter(line => !/uses: [\w.-]+\/[\w./-]+@[0-9a-f]{40} # v\d\S*$/.test(line)), []);
