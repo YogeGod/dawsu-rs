@@ -31,8 +31,8 @@ impl Look {
         Self {
             line: p.accent_text_on(p.volume),
             alt: p.warning,
-            box_fill: p.accent_text_on(p.volume).gamma_multiply(0.08),
-            box_edge: p.accent_text_on(p.volume).gamma_multiply(0.65),
+            box_fill: p.hit_selection_text(p.volume).gamma_multiply(0.08),
+            box_edge: p.hit_selection_text(p.volume).gamma_multiply(0.65),
             pill: p.chrome,
             pill_edge: p.selected,
             pill_lit,

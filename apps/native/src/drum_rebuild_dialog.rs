@@ -117,7 +117,7 @@ fn velocity_row(ui: &mut egui::Ui, app: &Application, group: &str, item: &mut Re
 
 fn split_button(ui: &mut egui::Ui, group: &str, item: &mut RebuildKitItem) {
     let can = item.included && item.zones.can_split();
-    let split = crate::controls::add_enabled(ui, can, egui::Button::new(RichText::new("+ Split").size(11.0)).small());
+    let split = crate::controls::add_enabled(ui, can, egui::Button::new(RichText::new("+ Split").size(11.0)).min_size(egui::vec2(0.0, 24.0)));
     split.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, can, format!("Split {}", item.display_name)));
     let why = if item.included { "This note has no room for another sound" } else { "Tick this sound first" };
     if split.on_hover_text("Make another sound from part of the velocities").on_disabled_hover_text(why).clicked() {
@@ -128,7 +128,7 @@ fn split_button(ui: &mut egui::Ui, group: &str, item: &mut RebuildKitItem) {
 /// Plays one kit sound on the loaded instrument, then its MIDI note at the row's right end.
 fn note_and_play(ui: &mut egui::Ui, app: &Application, item: &RebuildKitItem, muted: egui::Color32) {
     let vst = app.drum_vst().filter(|v| v.is_enabled());
-    let play = crate::controls::add_enabled(ui, vst.is_some(), egui::Button::new(RichText::new("▶").size(10.5)).small());
+    let play = crate::controls::add_enabled(ui, vst.is_some(), egui::Button::new(RichText::new("▶").size(10.5)).min_size(egui::vec2(28.0, 24.0)));
     play.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, vst.is_some(), format!("Play {}", item.display_name)));
     if play.on_disabled_hover_text("Turn the drum instrument on to hear this").clicked()
         && let Some(vst) = vst
@@ -311,7 +311,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
                                     let way = if expanded { crate::controls::Way::Down } else { crate::controls::Way::Right };
                                     let toggle_label = format!("{} {}", if expanded { "Collapse" } else { "Expand" }, group.name);
                                     let resp =
-                                        ui.add(egui::Button::new(crate::controls::arrow(way, p.secondary)).frame(false).min_size(egui::vec2(20.0, 20.0)));
+                                        ui.add(egui::Button::new(crate::controls::arrow(way, p.secondary)).frame(false).min_size(egui::vec2(24.0, 24.0)));
                                     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &toggle_label));
                                     if resp.on_hover_text(toggle_label).clicked() {
                                         if expanded {
@@ -321,7 +321,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
                                         }
                                     }
                                 } else {
-                                    ui.add_space(20.0 + ui.spacing().item_spacing.x);
+                                    ui.add_space(24.0 + ui.spacing().item_spacing.x);
                                 }
 
                                 let cb = ui.add(egui::Checkbox::new(&mut group_checked, RichText::new(&group.name).strong().size(12.0)).indeterminate(partial));

@@ -67,7 +67,7 @@ impl SoundSets {
         self.error = None;
         let Some(id) = scene.and_then(|s| s.placement) else {
             crate::toasts::show(crate::toasts::Input {
-                tone: "info",
+                tone: "warning",
                 title: "Saved hit placement".into(),
                 body: "Select a placed saved hit first.".into(),
                 ..Default::default()

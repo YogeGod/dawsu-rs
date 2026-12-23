@@ -127,13 +127,8 @@ pub fn show_top_bar(ui: &mut egui::Ui, app: &mut Application, state: &mut Browse
             fingerprints.invalidate(&root);
         }
 
-        let (f_fill, f_ink, f_stroke) = if state.filters_open {
-            (p.accent, p.accent_ink, Stroke::new(1.0, p.accent))
-        } else if active_filters > 0 {
-            (p.selected, p.accent_text_on(p.selected), Stroke::new(1.0, p.accent))
-        } else {
-            (p.control, p.secondary, Stroke::new(1.0, p.border))
-        };
+        let (f_fill, f_stroke, f_ink) =
+            if state.filters_open || active_filters > 0 { crate::ribbon::active_face(&p) } else { (p.control, Stroke::new(1.0, p.border), p.secondary) };
         let filters_btn = ui.add(
             egui::Button::new(RichText::new(filter_label).size(11.0).color(f_ink))
                 .fill(f_fill)

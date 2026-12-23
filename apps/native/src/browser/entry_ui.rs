@@ -108,7 +108,7 @@ fn breadcrumb(ui: &mut egui::Ui, state: &mut Browser, root: Option<&Path>, dim: 
         ui.spacing_mut().item_spacing.x = 2.0;
         let menu_w = 22.0;
         ui.set_max_width(ui.available_width());
-        ui.allocate_ui_with_layout(egui::vec2(ui.available_width() - menu_w - 4.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.allocate_ui_with_layout(egui::vec2(ui.available_width() - menu_w - 4.0, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             for (i, (name, path)) in parts.iter().enumerate() {
                 if i > 0 {
                     ui.label(RichText::new("/").size(11.0).color(dim));
@@ -117,8 +117,9 @@ fn breadcrumb(ui: &mut egui::Ui, state: &mut Browser, root: Option<&Path>, dim: 
                     ui.label(RichText::new(name).size(11.0).color(dim));
                     continue;
                 }
+                let text = ui.add(egui::Label::new(RichText::new(name).size(11.0).underline()).truncate());
                 let crumb = ui
-                    .add(egui::Label::new(RichText::new(name).size(11.0).underline()).sense(egui::Sense::click()).truncate())
+                    .interact(text.rect.expand2(egui::vec2(1.0, 6.0)), text.id.with("open"), egui::Sense::click())
                     .on_hover_text(format!("Open the sample browser at {name}"))
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
                 crumb.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Open the browser at {name}")));

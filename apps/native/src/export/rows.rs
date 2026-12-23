@@ -150,6 +150,9 @@ pub(crate) fn switch_name_status(ui: &mut egui::Ui, name: &str, file: &str, on: 
     let p = crate::theme::palette();
     ui.spacing_mut().item_spacing.x = 0.0;
     let switch = crate::controls::enabled_ui(ui, can_switch, |ui| crate::chrome::switch(ui, on)).inner;
+    // A near miss would open the card instead: 44 × 32 px take the click.
+    let sense = if can_switch { Sense::CLICK } else { Sense::hover() };
+    let beside = ui.interact(switch.rect.expand2(vec2(8.0, 8.0)), switch.id.with("beside"), sense);
     switch.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, can_switch, on, format!("Include {name}")));
     ui.add_space(12.0);
     let mut status = egui::text::LayoutJob::default();
@@ -170,7 +173,7 @@ pub(crate) fn switch_name_status(ui: &mut egui::Ui, name: &str, file: &str, on: 
     if !status.is_empty() {
         ui.label(status);
     }
-    switch.clicked()
+    switch.clicked() || beside.clicked()
 }
 
 /// Points down on a closed row and up on an open one.

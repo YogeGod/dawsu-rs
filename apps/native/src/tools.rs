@@ -169,6 +169,7 @@ pub fn show_compact(
                             let more_pill = crate::chrome::Pill {
                                 font: if compact { 11.0 } else { 12.0 },
                                 icon_size: 13.0,
+                                lit: true,
                                 ..crate::chrome::Pill::new(other.then(|| icon_of(tool)), "▾", other)
                             };
                             // Keep the overflow arrow visible (`pill_compact` never hides text when `icon.is_none()`,
@@ -314,10 +315,8 @@ pub fn show_compact(
                     if value_menu {
                         ui.spacing_mut().button_padding.x = 2.;
                     }
-                    // Tauri's mode pill: the accent outline and a faint accent fill when on (small radius, one radius rule).
-                    let text = egui::RichText::new(pill).size(if compact_snap { 11. } else { 13. }).family(crate::theme::semi_family()).color(p.text);
-                    let fill = if objects { p.accent.gamma_multiply(0.16) } else { p.control };
-                    let stroke = egui::Stroke::new(1.0, if objects { p.accent } else { p.border });
+                    let (fill, stroke, ink) = if objects { crate::ribbon::active_face(&p) } else { (p.control, egui::Stroke::new(1.0, p.border), p.text) };
+                    let text = egui::RichText::new(pill).size(if compact_snap { 11. } else { 13. }).family(crate::theme::semi_family()).color(ink);
                     let mode_w = if compact {
                         if keys || crate::ribbon::small_row(ui) { 40.0 } else { 46.0 }
                     } else if compact_snap {
@@ -431,16 +430,19 @@ pub fn show_compact(
             crate::popovers::request_focus_filter();
         }
         if !keys && ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
-            // Under the timeline corner's Lane options button when that opened it, else under the grid.
+            // Under the timeline corner's Lane options button, else under the grid.
             let corner = crate::timeline::corner::lane_options_anchor_id();
             let at = ui.data(|d| d.get_temp::<egui::Pos2>(corner)).unwrap_or(grid.rect.left_bottom() + egui::vec2(0.0, 4.0));
-            let area = egui::Area::new(open_id.with("area")).order(egui::Order::Foreground).fixed_pos(at).show(ui.ctx(), |ui| {
-                crate::theme::popover().show(ui, |ui| lanes_changed = crate::popovers::lane_options(ui, app, scene, lanes, lane_options));
-            });
+            let area = egui::Area::new(open_id.with("area"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(at)
+                .constrain_to(ui.ctx().content_rect().shrink(8.0))
+                .show(ui.ctx(), |ui| {
+                    crate::theme::popover().show(ui, |ui| lanes_changed = crate::popovers::lane_options(ui, app, scene, lanes, lane_options));
+                });
             let outside = !opening && ui.input(|i| i.pointer.any_pressed()) && !area.response.contains_pointer();
             if outside || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 ui.data_mut(|d| d.remove::<bool>(open_id));
-                ui.data_mut(|d| d.remove::<egui::Pos2>(corner));
             }
         }
     });

@@ -250,7 +250,7 @@ pub fn show_setup_window(
             ui.add_space(6.0);
             drum_defaults::open_button(ui, &mut state.setup_ui.defaults);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if crate::chrome::primary_button(ui, "Done", true).clicked() {
+                if crate::chrome::secondary_button(ui, "Done", true).clicked() {
                     close_now = true;
                 }
             });

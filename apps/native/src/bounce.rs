@@ -183,7 +183,8 @@ fn tell_bounce_error(title: &str, error: String, cancelled: bool) {
     if cancelled {
         crate::toasts::show(crate::toasts::Input { tone: "info", title: "Bounce cancelled".into(), body: "Nothing was written.".into(), ..Default::default() });
     } else {
-        crate::toasts::show(crate::toasts::Input { tone: "error", title: title.into(), body: error, ..Default::default() });
+        let tone = crate::toasts::error_tone(&error);
+        crate::toasts::show(crate::toasts::Input { tone, title: title.into(), body: error, sticky: true, ..Default::default() });
     }
 }
 

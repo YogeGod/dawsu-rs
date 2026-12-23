@@ -630,7 +630,7 @@ fn lane_cell(
     let active_stem = row.lane_key.as_deref().filter(|_| row.assigned).and_then(drum_setup_slots::lane_slot_stem);
     let used_slots = drum_setup_slots::used_slots_map(all_rows, targets);
     let collision_owner = active_stem.as_deref().and_then(|stem| used_slots.get(stem)).cloned();
-    let pill_accent = if collision_owner.is_some() { p.warning } else { lane_pill_accent(row.lane_set.as_deref(), row.assigned, &p) };
+    let pill_accent = if collision_owner.is_some() { p.warning } else { p.border };
     let display_text = match &collision_owner {
         _ if missing.is_some() => "Missing · Relink…".into(),
         Some(_) => format!("⚠ {shown}"),
@@ -682,18 +682,6 @@ fn lane_cell(
             resp.response.on_hover_text(format!("Slot collision: also used by {owner}"));
         }
     });
-}
-
-fn lane_pill_accent(set: Option<&str>, assigned: bool, p: &crate::theme::Palette) -> Color32 {
-    if !assigned {
-        return p.border;
-    }
-    match set {
-        Some("Drum") => p.accent,
-        Some("Normal") => p.warning,
-        Some("Soft") => p.play,
-        _ => p.clap,
-    }
 }
 
 fn paint_grip_dots(painter: &egui::Painter, rect: Rect, color: Color32) {

@@ -293,7 +293,7 @@ pub fn inline_swatch_grid(
         }
         if let Some(hint) = footer_hint {
             ui.add_space(6.0);
-            ui.label(RichText::new(hint).size(10.5).color(p.muted));
+            ui.add(egui::Label::new(RichText::new(hint).size(10.5).color(p.muted)).wrap());
         }
     });
 
@@ -329,8 +329,8 @@ pub fn show_popover(
     }
     let p = crate::theme::palette();
     let screen = ctx.content_rect();
-    let pop_w = 276.0;
-    let pop_h = if keys_mode { 136.0 } else { 190.0 };
+    let pop_w = 300.0;
+    let pop_h = if keys_mode { 146.0 } else { 210.0 };
     let pos = Pos2::new(
         anchor.x.clamp(screen.left() + 8.0, (screen.right() - pop_w - 8.0).max(screen.left() + 8.0)),
         anchor.y.clamp(screen.top() + 8.0, (screen.bottom() - pop_h - 8.0).max(screen.top() + 8.0)),
@@ -354,7 +354,7 @@ pub fn show_popover(
     let mut chosen: Option<Option<String>> = None;
     let area = egui::Area::new(egui::Id::unique("cubase-color-popover")).order(egui::Order::Foreground).fixed_pos(pos).interactable(true).show(ctx, |ui| {
         crate::theme::surface().inner_margin(12).show(ui, |ui| {
-            ui.set_min_width(pop_w - 24.0);
+            ui.set_width(pop_w - 24.0);
             ui.horizontal(|ui| {
                 ui.label(RichText::new(target.heading()).size(12.5).family(crate::theme::semi_family()).color(p.text));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

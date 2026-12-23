@@ -180,7 +180,9 @@ fn drums_with_inline_kit(
 
     let sense = if open { Sense::click() } else { Sense::hover() };
     let drums_resp = ui.interact(drums_rect, ui.make_persistent_id("mode-pill-drums"), sense);
-    let kit_resp = ui.interact(kit_rect, ui.make_persistent_id("mode-pill-kit"), sense);
+    // The whole part right of the line takes the click, not only the drawing.
+    let kit_hit = Rect::from_min_max(pos2(drums_rect.right() + divider_w, pill_rect.top()), pill_rect.max);
+    let kit_resp = ui.interact(kit_hit, ui.make_persistent_id("mode-pill-kit"), sense);
 
     paint_pill_frame(ui, pill_rect, Mode::Drums, drums_on, drums_resp.hovered(), open, compact);
     let icon_x = drums_rect.left() + pad_l;

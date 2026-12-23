@@ -216,6 +216,61 @@ pub fn toggle<'a>(on: bool, label: impl Into<RichText>) -> egui::Button<'a> {
     egui::Button::new(label.color(ink)).selected(true).fill(fill).stroke(Stroke::new(1., ink))
 }
 
+/// A button of the toolbar with only an icon, lit like every other one while it is on.
+pub fn icon_toggle(ui: &mut Ui, icon: &str, size: egui::Vec2, icon_size: f32, on: bool) -> Response {
+    let p = palette();
+    let (fill, edge, lit) = crate::ribbon::active_face(&p);
+    let response = crate::chrome::icon_button(ui, icon, size, icon_size, Color32::TRANSPARENT, fill, on, if on { lit } else { p.secondary });
+    if on && ui.is_enabled() {
+        crate::chrome::squircle_stroke(ui.painter(), response.rect.shrink(2.), theme::CONTROL, edge);
+    }
+    response
+}
+
+/// `button` lit like the tools of the toolbar while it is `on`. While it is off, egui draws the
+/// outline, which follows the mouse and the keyboard: a set `stroke` would replace that.
+pub fn lit(button: egui::Button<'_>, on: bool) -> egui::Button<'_> {
+    let (fill, edge, _) = crate::ribbon::active_face(&palette());
+    if on { button.fill(fill).stroke(edge) } else { button.fill(Color32::TRANSPARENT) }
+}
+
+/// The width the two tabs of the bottom panel take from the lane names' column.
+pub fn panel_tabs_width(names_w: f32) -> f32 {
+    names_w - 25.
+}
+
+/// The two tabs of the bottom panel, Volume (or Velocity) and Mixer, in `area`. They look the same
+/// and stand in the same corner whichever is open. Returns the one you clicked: true for the Mixer.
+pub fn panel_tabs(ui: &Ui, painter: &egui::Painter, area: Rect, lane: (&str, &str), mixer_on: bool) -> Option<bool> {
+    painter.rect_filled(area, theme::RADIUS_SMALL, palette().chrome);
+    let width = (area.width() - 6.) / 2.;
+    let mut picked = None;
+    for (i, (name, tip)) in [lane, ("Mixer", "The mixer in this panel")].into_iter().enumerate() {
+        let tab = Rect::from_min_size(area.min + vec2(2. + i as f32 * (width + 2.), 2.), vec2(width, area.height() - 4.));
+        let on = (i == 1) == mixer_on;
+        if panel_tab(ui, painter, tab, name, on).on_hover_text(tip).clicked() && !on {
+            picked = Some(i == 1);
+        }
+    }
+    picked
+}
+
+/// One of [`panel_tabs`].
+pub fn panel_tab(ui: &Ui, painter: &egui::Painter, tab: Rect, name: &str, on: bool) -> Response {
+    let p = palette();
+    let response = ui.interact(tab, ui.scope_id().with(("panel-tab", name)), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, name));
+    if on {
+        painter.rect_filled(tab, theme::RADIUS_SMALL, p.selected);
+        painter.hline(tab.left() + 4. ..=tab.right() - 4., tab.bottom() - 1., Stroke::new(2., p.accent));
+    } else if response.hovered() {
+        painter.rect_filled(tab, theme::RADIUS_SMALL, p.hover);
+    }
+    let (font, ink) = if on { (theme::semibold(12.5), p.accent_text_on(p.selected)) } else { (egui::FontId::proportional(12.5), p.secondary) };
+    painter.text(tab.center(), egui::Align2::CENTER_CENTER, name, font, ink);
+    response
+}
+
 /// A slider: a filled line up to a round knob. `set` adds the steps, the unit or a name.
 pub fn slider<Num: egui::emath::Numeric>(
     ui: &mut Ui,

@@ -32,37 +32,26 @@ pub fn playhead_group_compact(ui: &mut egui::Ui, app: &mut Application, follow: 
             ui.label(RichText::new("Playhead").font(crate::theme::medium(13.0)).color(p.secondary));
             ui.add_space(4.0);
         }
-        let toggle = |ui: &mut egui::Ui, enabled: bool, name: &str, label: &str, on: bool, on_fill: egui::Color32, tip: &str, disabled_tip: &str| {
+        let toggle = |ui: &mut egui::Ui, enabled: bool, name: &str, label: &str, on: bool, paused: bool, tip: &str, disabled_tip: &str| {
             crate::controls::enabled_ui(ui, enabled, |ui| {
-                let btn = crate::chrome::icon_button(
-                    ui,
-                    name,
-                    egui::vec2(26.0, 26.0),
-                    15.0,
-                    egui::Color32::TRANSPARENT,
-                    on_fill,
-                    on,
-                    if !on {
-                        p.secondary
-                    } else if on_fill == p.warning {
-                        egui::Color32::BLACK
-                    } else {
-                        p.accent_ink
-                    },
-                );
+                let size = egui::vec2(26.0, 26.0);
+                let btn = if paused {
+                    crate::chrome::icon_button(ui, name, size, 15.0, egui::Color32::TRANSPARENT, p.warning, true, egui::Color32::BLACK)
+                } else {
+                    crate::controls::icon_toggle(ui, name, size, 15.0, on)
+                };
                 btn.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, on, label));
                 btn.on_hover_text(tip).on_disabled_hover_text(disabled_tip).clicked()
             })
             .inner
         };
         let busy_tip = if app.document().is_none() { "Open a map difficulty first." } else { "Wait for the current background operation to finish." };
-        let follow_fill = if suspended { p.warning } else { p.accent };
         let follow_tip = if suspended {
             "Follow paused during timeline edit. Click to resume (stopping also resumes)."
         } else {
             "Follow: scroll the timeline to keep the playhead visible"
         };
-        if toggle(ui, ready, "LocateFixed", "Follow", follow_lit, follow_fill, follow_tip, busy_tip) {
+        if toggle(ui, ready, "LocateFixed", "Follow", follow_lit, suspended, follow_tip, busy_tip) {
             follow.on_follow_clicked(app);
         }
         let center_disabled_tip = if !ready { busy_tip } else { "Turn on Follow first to center the playhead." };
@@ -72,13 +61,13 @@ pub fn playhead_group_compact(ui: &mut egui::Ui, app: &mut Application, follow: 
             "Crosshair",
             "Center",
             follow.centre,
-            p.accent,
+            false,
             "Center: keep the playhead in the middle while following",
             center_disabled_tip,
         ) {
             follow.on_centre_clicked();
         }
-        if toggle(ui, ready, "UndoDot", "Return on stop", returns, p.accent, "Return to the playback start when stopping", busy_tip) {
+        if toggle(ui, ready, "UndoDot", "Return on stop", returns, false, "Return to the playback start when stopping", busy_tip) {
             crate::menus::set_toggle(app, "returnOnStop", !returns);
         }
     });
@@ -429,7 +418,7 @@ pub fn show(
                                     selection_cell(ui, stamp, state.selection_summary, compact_selection);
                                 }
                                 None => {
-                                    cell(ui, "No selection", "SELECTION", 13.0, p.disabled);
+                                    cell(ui, "No selection", "SELECTION", 13.0, p.muted);
                                 }
                             }
                             ui.add_space(0.0);
@@ -448,11 +437,12 @@ fn selection_cell(ui: &mut egui::Ui, stamp: &str, summary: Option<(usize, f64)>,
         Some((count, start)) => (if count == 1 { "1 hit".to_owned() } else { format!("{count} hits") }, clock(start)),
         None => ("Selection".to_owned(), parse_time(stamp).map(clock).unwrap_or_else(|| short_stamp(stamp))),
     };
-    let title = ui.painter().layout_no_wrap(caption, crate::theme::semibold(12.), p.accent_text());
+    let pink = p.hit_selection_text(p.ruler);
+    let title = ui.painter().layout_no_wrap(caption, crate::theme::semibold(12.), pink);
     let readout = ui.painter().layout_no_wrap(time, egui::FontId::monospace(if compact { 12. } else { 13. }), p.text);
     let width = title.size().x.max(readout.size().x).max(if compact { 66. } else { 80. });
     let (rect, value) = ui.allocate_exact_size(egui::vec2(width, 34.), egui::Sense::click());
-    ui.painter().galley(rect.left_center() - egui::vec2(0., 8. + title.size().y / 2.), title, p.accent_text());
+    ui.painter().galley(rect.left_center() - egui::vec2(0., 8. + title.size().y / 2.), title, pink);
     ui.painter().galley(rect.left_center() + egui::vec2(0., 8. - readout.size().y / 2.), readout, p.text);
     // A screen reader hears the full stamp and what a click does, not the cut readout.
     let action = if compact { "Copy selection" } else { "Copy" };

@@ -84,6 +84,13 @@
 - The Overview and the Sample Editor zoom with the same magnifiers and **Fit** as the timeline.
 - Every search box has a magnifier. The one in **Media** says what you can type.
 - **Undo revert**, **Review hitsound pack** and three other windows have their buttons at the bottom right, like the rest.
+- **Lit buttons share one soft blue** in the toolbar, also **Follow**, **Center**, **Ghosts** and **Typing**. The number of selected hits is pink wherever it shows, and so is the box around them in the Volume lane.
+- In the Overview, a lit box around the speaker shows which difficulty you hear: blue for the open one, yellow for the one you picked with <kbd>S</kbd>.
+- **Ghosts** in Keysounds has its own icon, a note with a faded note behind it. **Export to Hitsounds** is blue, like the main button of every window.
+- **Preferences** keeps its size on every page. The **Volume** and **Mixer** tabs stay in the same place when you switch.
+- Small buttons are easier to hit: the kit button beside **Drums**, ▶ and **+ Split** in **Rebuild from instrument**, the star and the folder arrows in **Media**, and the switches in **Export**.
+- In a small window, **Lane options** and the color box stay inside, and the names of the slider lanes are no longer cut off.
+- Messages that only tell you what to do first are yellow. Red is for errors.
 
 ## 2.4.0-beta.1 (2026-12-21)
 

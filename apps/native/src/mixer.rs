@@ -191,6 +191,8 @@ pub struct Mixer {
     pub(crate) compact: bool,
     pub(crate) compact_expanded: bool,
     pub(crate) keysounds: bool,
+    /// The width of the lane names' column, which its tabs share with the Volume lane's.
+    pub(crate) names_w: f32,
     /// When enabled (or while holding Shift+Alt), dragging one selected lane's fader scales all
     /// selected lanes together (Cubase-style Q-Link).
     pub(crate) q_link: bool,

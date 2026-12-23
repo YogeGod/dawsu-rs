@@ -507,17 +507,18 @@ pub(super) fn default_hitsound_mode_well(ui: &mut egui::Ui, app: &mut Applicatio
 
 fn compact_toggle_button(ui: &mut egui::Ui, compact: bool) -> egui::Response {
     let p = theme::palette();
+    let (lit_fill, lit_edge, lit_ink) = active_face(&p);
     let (rect, resp) = ui.allocate_exact_size(COMPACT_BTN_SIZE, Sense::click());
     let fill = if compact {
-        p.accent
+        lit_fill
     } else if resp.hovered() {
         p.hover
     } else {
         p.control
     };
-    let stroke = if compact { Stroke::NONE } else { Stroke::new(1.0, p.border) };
+    let stroke = if compact { lit_edge } else { Stroke::new(1.0, p.border) };
     let ink = if compact {
-        p.accent_ink
+        lit_ink
     } else if resp.hovered() {
         p.text
     } else {
@@ -583,7 +584,7 @@ pub(super) fn keysounds_toggles_well(ui: &mut egui::Ui, app: &mut Application, r
     group_row(ui, |ui| {
         let ghosts = chrome::pill_compact(
             ui,
-            chrome::Pill { font: 12.0, icon_size: 13.0, accent_border: true, ..chrome::Pill::new(Some("Layers"), "Ghosts", roll.ghosts) },
+            chrome::Pill { font: 12.0, icon_size: 13.0, lit: true, ..chrome::Pill::new(Some("Ghosts"), "Ghosts", roll.ghosts) },
             compact,
         );
         if ghosts.on_hover_text("The other tracks' notes, greyed").clicked() {
@@ -597,7 +598,7 @@ pub(super) fn keysounds_toggles_well(ui: &mut egui::Ui, app: &mut Application, r
         };
         let typing = chrome::pill_compact(
             ui,
-            chrome::Pill { font: 12.0, icon_size: 13.0, accent_border: true, ..chrome::Pill::new(Some("Keyboard"), &typing_label, roll.typing.enabled) },
+            chrome::Pill { font: 12.0, icon_size: 13.0, lit: true, ..chrome::Pill::new(Some("Keyboard"), &typing_label, roll.typing.enabled) },
             compact,
         );
         if typing.on_hover_text(typing_tip).clicked() {
