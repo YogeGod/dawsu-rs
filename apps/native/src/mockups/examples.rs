@@ -21,8 +21,11 @@ pub(crate) const OVERVIEW: Mockup = Mockup { name: "overview", size: SIZE, setup
 /// markers). P3-03 S6 has shipped, so this is the real UI, not an overlay.
 pub(crate) const OVERVIEW_INTEGRITY: Mockup = Mockup { name: "overview-integrity", size: SIZE, setup: overview_integrity, overlay: None };
 
+/// (c) Drum lanes that unfold: Hats open with a lane for each sound, Ride folded.
+pub(crate) const DRUM_PIECES: Mockup = Mockup { name: "drum-pieces", size: SIZE, setup: drum_pieces, overlay: None };
+
 /// Every gallery mockup; `DAWSU_MOCKUP` names are checked against this list.
-pub(crate) const ALL: &[&Mockup] = &[&OVERVIEW, &OVERVIEW_INTEGRITY];
+pub(crate) const ALL: &[&Mockup] = &[&OVERVIEW, &OVERVIEW_INTEGRITY, &DRUM_PIECES];
 
 fn overview(h: &mut Harness<'static, Native>) {
     open_practice(h);
@@ -70,4 +73,57 @@ pub(crate) fn overlay_area(ui: &egui::Ui, id: &str, rect: egui::Rect, add: impl 
             add(ui);
         });
     });
+}
+
+/// The real Drums view of a Garstka kit on a copied map, with hits drawn by the editor's own tools.
+fn drum_pieces(h: &mut Harness<'static, Native>) {
+    use dawsu_application::drum_view::DrumMapAction;
+    let folder = data_root_path().join("mockup-drums");
+    std::fs::create_dir_all(&folder).expect("create the mockup mapset folder");
+    let map = folder.join("dawsu! - Unfolding Drums (Tests) [Hitsounds].osu");
+    std::fs::write(&map, dawsu_test_support::save_pack_bytes("synthetic/custom-samples-and-edges.osu")).expect("copy the map");
+    crate::smoke_tests::open_copied_map(h, map);
+    h.get_by_label("Drums").click();
+    h.run_steps(3);
+    crate::smoke_tests::build_silent_kit(h.state_mut(), "GGD Matt Garstka");
+    h.run_steps(3);
+    let native = h.state_mut();
+    native.drum_ui.setup = false;
+    native.app.reset_fresh_open_for_tests();
+    let path = native.app.document().expect("a map is open").path.clone();
+    let rows_named = |native: &Native, name: &str| -> Vec<usize> {
+        let map = native.drums.active_map(&native.app).expect("the kit");
+        (0..map.rows.len()).filter(|&i| map.rows[i].name.starts_with(name)).take(3).collect()
+    };
+    // The hats go to the top and the ride under them, so both are in the picture.
+    let pieces = ["Hats", "Ride"].map(|piece| {
+        for (row, velocity) in rows_named(native, piece).into_iter().zip([80, 30, 118]) {
+            native.drums.set_row_dynamics(&mut native.app, &path, row, Some(velocity), None).expect("set the velocity");
+        }
+        let top = if piece == "Hats" { 0 } else { 3 };
+        let moves = rows_named(native, piece).into_iter().zip(top..).collect();
+        native.drums.apply_action_and_sync(&mut native.app, &path, DrumMapAction::MoveRows { moves }).expect("move the drum up");
+        let rows = rows_named(native, piece);
+        native.drums.apply_action_and_sync(&mut native.app, &path, DrumMapAction::GroupRows { rows }).expect("group the sounds");
+        native.drums.active_map(&native.app).expect("the kit").rows[top].piece.clone().expect("a group has a name")
+    });
+    let fold = |native: &mut Native, folded: &[String]| {
+        let mut layout = native.app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();
+        layout.collapsed_families = folded.iter().map(|piece| dawsu_application::drum_view::piece_fold_key(piece)).collect();
+        native.app.set_lane_layout(layout).expect("fold the lanes");
+    };
+    fold(native, &[]);
+    h.run_steps(3);
+    // Draw a pattern on every sound, as the step toggle does. Then fold the ride.
+    let native = h.state_mut();
+    let lanes: Vec<(String, usize)> = native.lanes.rows.iter().map(|r| (r.name.clone(), r.scene_row)).collect();
+    for (at, (name, row)) in lanes.iter().enumerate().take(12) {
+        for step in (0..32).filter(|step| (step * 5 + at * 3) % (4 + at % 5) == 0) {
+            assert!(native.app.toggle_step_hit(*row, 500.0 + f64::from(step as u32) * 250.0), "a hit on {name}");
+        }
+    }
+    fold(native, &pieces[1..]);
+    h.run_steps(5);
+    let arrow = |label: String| h.query_by_label(&label).is_some();
+    assert!(arrow(format!("Hide the sounds of {}", pieces[0])) && arrow(format!("Show the sounds of {}", pieces[1])), "{pieces:?}");
 }

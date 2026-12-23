@@ -519,7 +519,7 @@ fn section(
                         .on_hover_text(format!("{title_text}\nAlt-click to choose track color"));
                     if title_resp.clicked() && ui.input(|i| i.modifiers.alt) {
                         asked = Some(Ask::TrackColor {
-                            keys: row.member_colour_keys.clone(),
+                            keys: row.own_colour_keys(),
                             label: row.name.clone(),
                             current: row.colour.clone(),
                             at: title_resp.rect.left_bottom(),
@@ -579,7 +579,7 @@ fn section(
                             .on_hover_text("Click or Alt-click to choose track color");
                         if pill_resp.clicked() {
                             asked = Some(Ask::TrackColor {
-                                keys: row.member_colour_keys.clone(),
+                                keys: row.own_colour_keys(),
                                 label: row.name.clone(),
                                 current: row.colour.clone(),
                                 at: pill_resp.rect.left_bottom(),
@@ -906,6 +906,7 @@ mod tests {
             volumes: volumes.to_vec(),
             selected: selected.to_vec(),
             hit_colors: vec![None; volumes.len()],
+            piece: None,
         }
     }
 
@@ -919,6 +920,7 @@ mod tests {
             ],
             header: Vec::new(),
             hidden_skin: 0,
+            pieces: Vec::new(),
             folder_colours: Default::default(),
             others: Default::default(),
             overview: Vec::new(),
@@ -930,6 +932,7 @@ mod tests {
             rows: vec![row("Clap", "Soft", &[Some(60)], &[false])],
             header: Vec::new(),
             hidden_skin: 0,
+            pieces: Vec::new(),
             folder_colours: Default::default(),
             others: Default::default(),
             overview: Vec::new(),
@@ -941,6 +944,7 @@ mod tests {
             rows: vec![row("Snare 2", "", &[Some(100)], &[true])],
             header: Vec::new(),
             hidden_skin: 0,
+            pieces: Vec::new(),
             folder_colours: Default::default(),
             others: Default::default(),
             overview: Vec::new(),

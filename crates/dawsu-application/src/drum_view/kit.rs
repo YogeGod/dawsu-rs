@@ -81,7 +81,8 @@ impl DrumView {
                 self.sync_vst(app);
                 changed = true;
             }
-            if history_version != self.last_history_version {
+            // Folding a piece is no edit, but the next click must already act on what shows.
+            if history_version != self.last_history_version || self.last_folded != super::pieces::folded_keys(app) {
                 self.last_history_version = history_version;
                 if self.active_map(app).is_some() {
                     self.sync_app(app);

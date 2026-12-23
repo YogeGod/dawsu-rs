@@ -6,9 +6,10 @@ use crate::timeline_paint::DiamondBatch;
 use dawsu_application::Application;
 use dawsu_application::wheel::{WheelAction, WheelKeys};
 use dawsu_foundation::SampleIdentity;
+use dawsu_hitsounding::copy::own_changes::KeptChange;
 use dawsu_hitsounding::copy::{MomentOutcome, MomentReport};
 use eframe::egui::{self, Color32, Rect, Sense, Stroke, pos2, vec2};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 const NAMES_W: f32 = 112.0;
 const RULER_H: f32 = 24.0;
@@ -32,6 +33,8 @@ pub(super) enum Fate {
     /// The difficulty has no object for it.
     NoObject,
     Copied,
+    /// The mapper changed the object, so it keeps its sounds.
+    Yours,
     /// The object cannot hold it, so the difficulty keeps the sound it has there.
     DoesNotFit,
 }
@@ -40,6 +43,7 @@ impl Fate {
     pub(super) fn of(outcome: &MomentOutcome) -> Self {
         match outcome {
             MomentOutcome::Matched { .. } | MomentOutcome::OnSliderBody { .. } => Fate::Copied,
+            MomentOutcome::KeptChange { .. } => Fate::Yours,
             MomentOutcome::DoesNotFit { .. } => Fate::DoesNotFit,
             MomentOutcome::OutsideTolerance { .. } | MomentOutcome::NoTarget | MomentOutcome::DisplacedByLaterMoment { .. } => Fate::NoObject,
         }
@@ -50,6 +54,7 @@ impl Fate {
         let p = crate::theme::palette();
         match self {
             Fate::Copied => (6.0, p.play, Stroke::NONE),
+            Fate::Yours => (7.0, p.focus, Stroke::new(1.5, p.text)),
             Fate::DoesNotFit => (7.5, p.canvas, Stroke::new(2.0, p.warning)),
             Fate::NoObject => (4.0, p.canvas, Stroke::new(1.2, p.muted)),
         }
@@ -86,7 +91,7 @@ impl Sounds {
         Self(document.composer.lanes.iter().enumerate().map(line).collect())
     }
 
-    fn line_of(&self, lane: &SampleIdentity) -> (usize, String) {
+    pub(super) fn line_of(&self, lane: &SampleIdentity) -> (usize, String) {
         self.0.get(lane).cloned().unwrap_or_else(|| (usize::MAX, dawsu_application::lane_name(lane)))
     }
 }
@@ -100,7 +105,8 @@ pub(super) struct HitTimeline {
 }
 
 impl HitTimeline {
-    pub(super) fn of(moments: &[MomentReport], sounds: &Sounds, why: impl Fn(&MomentOutcome) -> String) -> Self {
+    /// `own`: the changes of the mapper that stay. They have marks where no hit lands too.
+    pub(super) fn of(moments: &[MomentReport], own: &[KeptChange], sounds: &Sounds, why: impl Fn(&MomentOutcome) -> String) -> Self {
         let mut lines: BTreeMap<(usize, String), Vec<Mark>> = BTreeMap::new();
         let (mut first_ms, mut last_ms) = (f64::INFINITY, f64::NEG_INFINITY);
         for moment in moments.iter().filter(|moment| !moment.lanes.is_empty()) {
@@ -109,6 +115,20 @@ impl HitTimeline {
             let why = (fate != Fate::Copied).then(|| why(&moment.outcome));
             for lane in &moment.lanes {
                 lines.entry(sounds.line_of(lane)).or_default().push(Mark { ms, fate, why: why.clone() });
+            }
+        }
+        let met: HashSet<_> = moments
+            .iter()
+            .filter_map(|moment| match moment.outcome {
+                MomentOutcome::KeptChange { target_place, .. } if !moment.lanes.is_empty() => Some(target_place),
+                _ => None,
+            })
+            .collect();
+        for change in own.iter().filter(|change| !met.contains(&change.place)) {
+            let ms = change.time.ms();
+            (first_ms, last_ms) = (first_ms.min(ms), last_ms.max(ms));
+            for lane in super::own::shown_lanes(change) {
+                lines.entry(sounds.line_of(lane)).or_default().push(Mark { ms, fate: Fate::Yours, why: Some(super::words::OWN.into()) });
             }
         }
         let lines = lines.into_iter().map(|((_, name), mut marks)| {
@@ -455,7 +475,7 @@ fn paint_marks(painter: &egui::Painter, time: Rect, timeline: &HitTimeline, look
     let painter = painter.with_clip_rect(time.intersect(painter.clip_rect()));
     let shown: Vec<_> = timeline.lines.iter().map(|line| line.in_view(look)).collect();
     // The marks that matter most are drawn last, over their neighbours.
-    for fate in [Fate::NoObject, Fate::Copied, Fate::DoesNotFit] {
+    for fate in [Fate::NoObject, Fate::Copied, Fate::Yours, Fate::DoesNotFit] {
         let (half, fill, edge) = fate.look();
         let mut batch = DiamondBatch::with_capacity(shown.iter().map(Vec::len).sum());
         for (line, marks) in shown.iter().enumerate() {

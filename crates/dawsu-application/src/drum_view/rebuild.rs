@@ -323,6 +323,7 @@ impl DrumView {
                 input_velocity: None,
                 snap_divisor: None,
                 muted: false,
+                piece: None,
             });
         }
         if rows.is_empty() {

@@ -13,6 +13,7 @@ mod choices;
 pub(crate) mod default_copies;
 mod found;
 mod hit_timeline;
+mod own;
 mod rows;
 mod settings_panel;
 #[cfg(test)]
@@ -305,6 +306,8 @@ impl Export {
         (self.was_open, self.open) = (false, false);
         (self.wanted, self.checked, self.writing, self.write_next) = (None, None, None, false);
         (self.error, self.listen_error) = (None, None);
+        // Unlike the settings, a choice about the mapper's own changes counts for what was on screen.
+        self.choices.own = Default::default();
         self.look = Look::default();
         self.sections.clear();
     }
@@ -327,6 +330,7 @@ impl Export {
             }
             Ask::Command(command) => app.command(command),
             Ask::SliderSounds(on) => self.choices.slider_audio = on,
+            Ask::Own(ask) => own::choose(&mut self.choices.own, path, ask),
             Ask::Listen => {
                 let playing = self.listening.as_ref().is_some_and(|(target, _)| target == path);
                 self.stop_listening(app);
@@ -523,6 +527,8 @@ fn list(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[Pa
             changes: planned.map(|file| file.diff_summary()),
             replaces: is_new && export.choices.write_mode == ExportWriteMode::Direct && planned.is_some_and(|file| file.expected.is_some()),
             slider_sounds: is_new.then_some(export.choices.slider_audio),
+            chosen: own::Chosen::of(&export.choices.own, path),
+            into_mapset: export.choices.write_mode != ExportWriteMode::HitsoundOnly,
         };
         if let Some(ask) = rows::draw(ui, &row, &mut export.look, at, &mut export.sections) {
             asked.row = Some((path.clone(), is_new, ask));

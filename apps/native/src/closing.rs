@@ -36,16 +36,21 @@ fn tidy(app: &mut Application) {
 /// Holds a close the app is not ready for, and asks about unsaved changes. True while asking.
 pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, update_state: &crate::updater::StagedUpdate, update_armed: &mut bool) -> bool {
     if state.pending_close_after_save && !state.allowed {
-        if app.is_busy() || app.has_disk_write_in_flight() || app.save_problem_review() || app.save_review_files().is_some() {
-            // Wait for the async save, any Save review prompt and any file-writing job to finish.
-        } else if !app.is_dirty() && app.error().is_none() {
-            state.pending_close_after_save = false;
-            tidy(app);
-            state.allowed = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            return false;
+        if app.save_problem_review() || app.save_review_files().is_some() {
+            // The Save asks something itself. Cancelling that is no reason for the question here.
+            state.waits_for_export = false;
+        } else if app.is_busy() || app.has_disk_write_in_flight() {
+            // Wait for the async save and any file-writing job to finish.
         } else {
+            // What changed while it saved is not in the project's file yet.
+            app.check_project_now();
             state.pending_close_after_save = false;
+            if !app.is_dirty() && app.error().is_none() {
+                tidy(app);
+                state.allowed = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return false;
+            }
             state.asking = std::mem::take(&mut state.waits_for_export) && app.error().is_none();
             if !state.asking {
                 // Save failed or was cancelled: stay open and disarm any staged update.
@@ -55,8 +60,11 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
         }
     }
     if ctx.input(|i| i.viewport().close_requested()) && !state.allowed {
+        if !app.is_busy() {
+            app.check_project_now();
+        }
         // A bounce or sound set save still writes files: `is_busy` does not count them.
-        if app.exports_after_save() {
+        if app.exports_after_save() || app.is_saving_project() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             state.pending_close_after_save = true;
             state.waits_for_export = true;
@@ -76,17 +84,17 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
     if !state.asking {
         return false;
     }
-    let beatmap = app.has_dirty_beatmap();
+    let what = match app.project_name() {
+        Some(project) => format!("Save or discard your changes to {project} before quitting."),
+        None if app.has_dirty_beatmap() => "Save or discard the current difficulty before quitting.".to_owned(),
+        None => "Save or discard unsaved Keysound changes before quitting.".to_owned(),
+    };
     let mut answer = None;
     let spec = crate::chrome::ModalSpec::new("closing", "Quit with unsaved changes?", 460.);
     let mut open = true;
     state.dialog_rect = Some(crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
         m.body(|ui| {
-            ui.label(if beatmap {
-                "Save or discard the current difficulty before quitting."
-            } else {
-                "Save or discard unsaved Keysound changes before quitting."
-            });
+            ui.label(what);
         });
         m.footer(|ui| {
             // Right to left, as the other dialogs: Cancel | Quit without saving | Save.
@@ -110,6 +118,7 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
         Some("discard") => {
             state.asking = false;
             state.pending_close_after_save = false;
+            app.drop_project_work();
             tidy(app);
             state.allowed = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -118,6 +127,8 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
         Some("save") => {
             state.asking = false;
             state.pending_close_after_save = true;
+            // A project can change while its file is written. That gets the question again.
+            state.waits_for_export = app.project_file().is_some();
             app.clear_error();
             app.save();
         }

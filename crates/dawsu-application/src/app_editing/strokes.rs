@@ -1,4 +1,5 @@
 use super::target::resolve_volume_lanes;
+use crate::drum_editing::PaintRow;
 use crate::{Application, refusals};
 use dawsu_editor::tempo::SnapSpacing;
 use dawsu_editor::tools::ToolKind;
@@ -237,9 +238,9 @@ impl Application {
         let Some(d) = self.doc_session.document.as_mut() else {
             return 0;
         };
-        let (target_row, placed) = if let Some(members) = self.editor_view.drum_row_groups.as_ref().and_then(|g| g.members_for_row(row)).filter(|m| m.len() > 1)
-        {
-            (members[0], crate::drum_editing::paint_hits_on_group(&mut d.composer, &d.file, members, start_ms, end_ms))
+        let strike = |row: usize| self.editor_view.drum_inputs.as_ref()?.1.defaults.get(d.composer.lanes.get(row)?).cloned();
+        let (target_row, placed) = if let Some(group) = self.editor_view.drum_row_groups.as_ref().and_then(|g| PaintRow::of(g, row, strike)) {
+            (group.members[0], crate::drum_editing::paint_hits_on_group(&mut d.composer, &d.file, &group, start_ms, end_ms))
         } else {
             (row, d.composer.paint_hits_on_lane(row, start_ms, end_ms))
         };
@@ -259,12 +260,12 @@ impl Application {
         let Some(d) = self.doc_session.document.as_mut() else {
             return false;
         };
-        let (target_row, changed) =
-            if let Some(members) = self.editor_view.drum_row_groups.as_ref().and_then(|g| g.members_for_row(row)).filter(|m| m.len() > 1) {
-                (members[0], crate::drum_editing::toggle_step_hit_group(&mut d.composer, &d.file, members, ms))
-            } else {
-                (row, d.composer.toggle_step_hit(row, ms))
-            };
+        let strike = |row: usize| self.editor_view.drum_inputs.as_ref()?.1.defaults.get(d.composer.lanes.get(row)?).cloned();
+        let (target_row, changed) = if let Some(group) = self.editor_view.drum_row_groups.as_ref().and_then(|g| PaintRow::of(g, row, strike)) {
+            (group.members[0], crate::drum_editing::toggle_step_hit_group(&mut d.composer, &d.file, &group, ms))
+        } else {
+            (row, d.composer.toggle_step_hit(row, ms))
+        };
         if !changed {
             return false;
         }

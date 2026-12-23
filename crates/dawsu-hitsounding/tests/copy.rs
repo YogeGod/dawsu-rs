@@ -104,6 +104,7 @@ const ONLY_DEFINED: CopyOptions = CopyOptions {
     addition_only_normal: dawsu_hitsounding::index_packing::AdditionOnlyNormal::Difficulty,
     silent_normal_index: None,
     keep_volumes: Vec::new(),
+    own_changes: Vec::new(),
     leave_out: false,
 };
 

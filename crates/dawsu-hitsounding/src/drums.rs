@@ -15,6 +15,7 @@ pub use crate::drums_kits::{
     DRUM_FAMILY_SOUNDS, DrumFamily, GGD_HEADER, INSTRUMENT_KIT_PRESETS, default_osu_lanes, drum_family, general_midi_drum_name, general_midi_kit, ggd_invasion,
     ggd_kit, ggd_matt_garstka, ggd_p5, instrument_kit_by_name, match_instrument_kit,
 };
+pub use crate::drums_piece::{PieceError, clean_piece_name, same_piece};
 pub use crate::drums_render::{RenderHit, drum_render_plan, render_keys};
 use crate::model::{Lane, LaneSource};
 use crate::rules::{read_sample_file_name, set_word, sound_word};
@@ -62,6 +63,8 @@ pub struct DrumRow {
     pub snap_divisor: Option<u32>,
     /// Row-level mute state (synced with mapped osu! lanes when assigned).
     pub muted: bool,
+    /// The kit piece whose sounds share one Drums lane ("Snare"); see [`crate::drums_piece`].
+    pub piece: Option<String>,
     /// The instrument the row plays; new rows take [`DrumKind::from_name`].
     pub kind: DrumKind,
     /// The row's own color (`#rrggbb`); `None` shows the kind's standard color.
@@ -188,6 +191,9 @@ impl DrumMap {
             }
             if r.snap_divisor.is_some_and(|d| !VALID_SNAP_DIVISORS.contains(&d)) {
                 return Err(invalid(format!("row \"{}\" has an unsupported snap divisor", r.name)));
+            }
+            if r.piece.as_deref().is_some_and(|p| clean_piece_name(p).as_deref() != Some(p)) {
+                return Err(invalid(format!("row \"{}\" has a kit piece name that cannot be used", r.name)));
             }
             for key in [&r.lane, &r.slot].into_iter().flatten() {
                 check_key(key)?;
@@ -455,6 +461,7 @@ pub fn default_drum_maps(new_id: &mut dyn FnMut() -> String) -> DrumMaps {
                 input_velocity: None,
                 snap_divisor: None,
                 muted: false,
+                piece: None,
                 kind: DrumKind::from_name(n),
                 color: None,
             })
@@ -692,6 +699,7 @@ pub fn drum_map_from_kit(name: &str, kit: &[Articulation], include_chokes: bool,
                 input_velocity: None,
                 snap_divisor: None,
                 muted: false,
+                piece: None,
             }
         })
         .collect();

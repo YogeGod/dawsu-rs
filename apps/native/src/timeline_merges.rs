@@ -238,6 +238,7 @@ mod tests {
             on_object: Vec::new(),
             selected: Vec::new(),
             hit_colors: Vec::new(),
+            piece: None,
         }
     }
 

@@ -645,8 +645,8 @@ impl Native {
                         if let Some(rows) = drum_rows {
                             let moves =
                                 self.scene.as_ref().map(|s| timeline_dnd::drum_rows_moves(rows, s, &moving_keys, &target_key, after)).unwrap_or_default();
-                            for (from_index, to_index) in moves {
-                                drums::act(&mut self.app, &mut self.drums, dawsu_application::drum_view::DrumMapAction::MoveRow { from_index, to_index });
+                            if !moves.is_empty() {
+                                drums::act(&mut self.app, &mut self.drums, dawsu_application::drum_view::DrumMapAction::MoveRows { moves });
                             }
                         } else {
                             timeline_dnd::commit_lanes_reorder(&mut self.app, self.scene.as_ref(), &moving_keys, &target_key, after);

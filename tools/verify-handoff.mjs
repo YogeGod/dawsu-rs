@@ -21,6 +21,9 @@
 //      (its tests scan the whole workspace); step 4 is left out (Clippy and 4b already type-check the
 //      editor); the 4d tests run only when helper code changed. GitHub's checks.yml always runs every
 //      step in full, and so does this script without --auto (use that for a release).
+//      dawsu-test-support runs first, on its own: it takes seconds and finds files over the size cap.
+//      When the format check, Clippy or those structure tests fail, --auto leaves out the steps after
+//      it: the fix changes the code, so they would have to run again anyway.
 //      A green run on a clean tree is noted in the shared .git folder. The next --auto run on a later
 //      commit of the branch checks only what changed since then.
 //   4c. node --test tools/verify-handoff.test.mjs and node --test tools/mv-oracle/oracle.test.mjs
@@ -176,17 +179,27 @@ export function lastPassedCommit(branchCommits, passed) {
   return branchCommits.find(commit => passed.has(commit)) ?? null;
 }
 
+// Why --auto stops before the next Rust step, or "" to go on. results: the steps so far.
+export function stopEarlyReason(results, auto) {
+  const failed = auto && results.find(item => item.status === "FAIL" && /^(?:Format check|Clippy lints|Structure tests)/.test(item.label));
+  return failed ? `${failed.label.split(" (")[0]} failed: fix it and run again` : "";
+}
+
 // Steps 2-4d. affected: null runs every step in full.
 export function rustSteps({ affected = null, helperTouched = true, nextest = false } = {}) {
-  const scope = affected ? affected.flatMap(name => ["-p", name]) : ["--workspace"];
-  const testArgs = [...(nextest ? ["nextest", "run"] : ["test"]), ...scope, "--locked", "--no-fail-fast"];
+  const testStep = (name, scope) => {
+    const args = [...(nextest ? ["nextest", "run"] : ["test"]), ...scope, "--locked", "--no-fail-fast"];
+    return { label: `${name} (cargo ${args.join(" ")})`, args };
+  };
+  const others = affected?.filter(name => name !== "dawsu-test-support") ?? [];
   const [helperLints, helperTests] = featureOnChecks({ nextest });
   return [
     {
       label: "Clippy lints (cargo clippy --workspace --all-targets --locked -- -D warnings)",
       args: ["clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"],
     },
-    { label: `Rust tests (cargo ${testArgs.join(" ")})`, args: testArgs },
+    ...(affected ? [testStep("Structure tests", ["-p", "dawsu-test-support"])] : [testStep("Rust tests", ["--workspace"])]),
+    ...(others.length > 0 ? [testStep("Rust tests", others.flatMap(name => ["-p", name]))] : []),
     affected
       ? { ...EDITOR_BUILD, skip: "Clippy and the checks below type-check the editor; GitHub builds it" }
       : EDITOR_BUILD,
@@ -555,7 +568,7 @@ async function main() {
   if (skipRustChecks) section("Rust Clippy, Workspace Tests & Editor Build");
   else startSccacheOnce();
   for (const step of steps) {
-    const reason = skipRustChecks ? skipReason : step.skip;
+    const reason = skipRustChecks ? skipReason : step.skip || stopEarlyReason(results, opts.auto);
     if (reason) {
       console.log(`SKIP: ${step.label} (${reason})`);
       results.push({ label: step.label, status: "SKIP", seconds: "0.0" });

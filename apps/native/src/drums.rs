@@ -830,7 +830,7 @@ mod tests {
             .map(|h| match h {
                 HeaderRow::Lane(i) => lanes.rows[*i].name.clone(),
                 HeaderRow::Drum { name, .. } => name.clone(),
-                HeaderRow::Folder { .. } | HeaderRow::Divider => panic!("no folders in the Drums view"),
+                HeaderRow::Folder { .. } | HeaderRow::Divider | HeaderRow::Piece(_) => panic!("no folders in the Drums view"),
             })
             .collect();
         let want: Vec<String> =
@@ -918,6 +918,8 @@ mod tests {
             rows: vec![primary, slider_idx],
             color: None,
             standard_color: None,
+            piece: None,
+            strength: None,
         }];
         let mixed_lanes = drum_lanes_of(&scene, &mixed);
         assert!(!mixed_lanes.rows[0].can_replace, "merged drum row with a slider-body lane must not be replaceable");

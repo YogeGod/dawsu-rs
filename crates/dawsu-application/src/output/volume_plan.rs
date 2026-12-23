@@ -46,6 +46,8 @@ impl WritePlan {
             targets: Vec::new(),
             moments: Vec::new(),
             left_out: Vec::new(),
+            own: Vec::new(),
+            recorded: false,
             skipped: Vec::new(),
             starter: None,
             hs_mode_targets: Vec::new(),

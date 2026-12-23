@@ -20,6 +20,7 @@ pub(crate) use execute::copy_report;
 pub use exported::Exported;
 pub(crate) use exported::difficulties;
 pub use left_out::{HitCounts, SkippedTarget};
+pub(crate) use plan::difficulty_label;
 #[cfg(test)]
 pub(crate) use plan::generate_report;
 #[cfg(test)]
@@ -82,6 +83,20 @@ pub struct TargetCounts {
     pub fallback_applied: usize,
 }
 
+/// The mapper's own hitsounds in one target of an Export.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OwnHits {
+    pub path: PathBuf,
+    /// The hits that stay different from the open difficulty.
+    pub kept: Vec<dawsu_hitsounding::copy::own_changes::KeptChange>,
+    /// How many objects have hitsounds of their own, when no Export into this difficulty is known.
+    pub unknown: usize,
+    /// The times of new objects that get the sound of the open difficulty instead of their own.
+    pub gave_way: Vec<dawsu_foundation::SongTime>,
+    /// For the record of this Export.
+    pub(crate) changes: dawsu_hitsounding::copy::own_changes::OwnChanges,
+}
+
 pub struct WritePlan {
     pub label: String,
     pub files: Vec<PlannedFile>,
@@ -106,6 +121,10 @@ pub struct WritePlan {
     pub(crate) moments: Vec<(PathBuf, Vec<dawsu_hitsounding::copy::MomentReport>)>,
     /// Per difficulty: the objects that keep their sound, because the new one does not fit.
     pub(crate) left_out: Vec<(PathBuf, Vec<dawsu_hitsounding::SaveProblem>)>,
+    /// The mapper's own hitsounds in the Copy targets, in target order.
+    pub own: Vec<OwnHits>,
+    /// Whether the records of the last Export already say what this one would.
+    pub(crate) recorded: bool,
     /// The chosen difficulties Export does not write.
     pub skipped: Vec<SkippedTarget>,
     pub(crate) starter: Option<(PathBuf, Box<crate::project::SessionSettings>)>,
@@ -130,6 +149,13 @@ impl WritePlan {
 
     pub fn includes_slider_audio(&self) -> bool {
         self.include_slider_audio
+    }
+
+    /// What a later Export needs to know about each target: its path and its record
+    /// ([`crate::export`]'s `last_export`).
+    pub(crate) fn records(&self) -> Result<Vec<(&Path, Vec<u8>)>, String> {
+        let targets = self.own.iter().filter_map(|own| Some((own, self.files.iter().find(|planned| planned.path == own.path)?)));
+        targets.map(|(own, planned)| Ok((own.path.as_path(), crate::export::last_export::encode(&planned.file.to_bytes(), &own.changes)?))).collect()
     }
 
     /// The base hitsound difficulty this plan writes, if Generate is part of it.
@@ -284,8 +310,6 @@ impl WritePlan {
 
 #[cfg(test)]
 use dawsu_hitsounding::copy::CopyOptions;
-#[cfg(test)]
-use plan::difficulty_label;
 
 #[cfg(test)]
 mod tests {
@@ -323,6 +347,8 @@ mod tests {
             targets: Vec::new(),
             moments: Vec::new(),
             left_out: Vec::new(),
+            own: Vec::new(),
+            recorded: false,
             skipped: Vec::new(),
             starter: None,
             hs_mode_targets: Vec::new(),

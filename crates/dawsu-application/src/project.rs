@@ -276,6 +276,9 @@ pub struct LaneLayout {
     pub plain_list: bool,
 }
 
+/// A folded drum piece among [`LaneLayout::collapsed_families`]: this, then its name in lower case.
+pub(crate) const PIECE_FOLD_PREFIX: &str = "drum:";
+
 const SAMPLE_FOLDERS: [&str; 3] = ["normal", "soft", "drum"];
 
 impl LaneLayout {
@@ -309,8 +312,11 @@ impl LaneLayout {
         self.folder_order.extend(SAMPLE_FOLDERS.into_iter().filter(|group| !seen.contains(*group)).map(str::to_string));
         // "other" is the timeline's "Other lanes in this map" group.
         self.collapsed_folders.retain(|group| SAMPLE_FOLDERS.contains(&group.as_str()) || group == "other");
-        self.collapsed_families =
-            self.collapsed_families.iter().filter_map(|family| lane_identity(&format!("Skin|{family}")).map(|lane| super::lane_name(&lane))).collect();
+        let family = |family: &String| match family.strip_prefix(PIECE_FOLD_PREFIX) {
+            Some(piece) => dawsu_hitsounding::drums::clean_piece_name(piece).map(|_| family.to_lowercase()),
+            None => lane_identity(&format!("Skin|{family}")).map(|lane| super::lane_name(&lane)),
+        };
+        self.collapsed_families = self.collapsed_families.iter().filter_map(family).collect();
     }
 }
 
@@ -488,9 +494,11 @@ impl Project {
         &self.path
     }
 
-    /// Every file a save of this session makes.
-    pub(crate) fn files(&self) -> Vec<PathBuf> {
-        std::iter::once(self.path.clone()).chain(OFFSET_MARKERS.map(|marker| self.path.with_extension(marker))).collect()
+    /// Every file a save of the session of `map` makes.
+    pub(crate) fn files(root: &Path, map: &Path) -> Vec<PathBuf> {
+        let path = root.join(format!("{}.json", path_digest(map)));
+        let markers = OFFSET_MARKERS.map(|marker| path.with_extension(marker));
+        std::iter::once(path).chain(markers).collect()
     }
 
     pub(super) fn check_current(&self) -> Result<(), String> {

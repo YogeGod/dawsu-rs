@@ -1,4 +1,7 @@
 use super::{load, recorded_pending};
+use crate::app_state::Loaded;
+use crate::open_project::{Choice, Found, OpenFailed};
+use crate::project_file::is_project_file;
 use crate::{Application, JobProgress, JobResult, OpenSource, ReloadPreserve, pending, recovery, refusals, safe_child, sweep};
 use dawsu_audio::AudioEngine;
 use std::path::{Path, PathBuf};
@@ -11,7 +14,7 @@ impl Application {
             return;
         }
         self.remember_vst3_instruments();
-        if self.is_dirty() {
+        if self.asks_before_opening(&path) {
             self.shell.pending_open = Some(path);
             self.bump_view_revision();
             return;
@@ -32,6 +35,7 @@ impl Application {
         if self.is_mapset_busy() {
             return;
         }
+        self.check_project_now();
         if self.is_dirty() {
             self.shell.error = Some("Save or discard your changes before importing multiple maps.".into());
             self.bump_view_revision();
@@ -47,6 +51,7 @@ impl Application {
         if self.is_mapset_busy() || self.is_stroke_open() {
             return;
         }
+        self.check_project_now();
         if self.is_dirty() {
             self.shell.error = Some("Save or discard your changes before opening the practice mapset.".into());
             self.bump_view_revision();
@@ -88,6 +93,7 @@ impl Application {
         }
         if let Some(path) = self.shell.pending_open.take() {
             self.bump_view_revision();
+            self.drop_project_work();
             self.open_now(OpenSource::Map(path));
         }
     }
@@ -147,6 +153,7 @@ impl Application {
         self.jobs.sweep_after_open = false;
         self.cancel_timeline_edit();
         if keep_settings && let Err(error) = self.save_session() {
+            self.keep_project_work();
             self.shell.error = Some(error);
             self.bump_view_revision();
             return;
@@ -185,7 +192,10 @@ impl Application {
         let project_root = self.doc_session.project_root.clone();
         let data_root = self.shell.data_root.clone();
         let imports = self.shell.data_root.join("imports");
-        let legacy_root = self.shell.persist_preferences.then(crate::data_folder::legacy_editor_folder).flatten().map(|base| base.join("projects"));
+        let here = self.project_place();
+        let legacy_root = here.roots.as_ref().and_then(|roots| roots.legacy.clone());
+        let progress = JobProgress { label: "Opening the project…", unit: "files", current: Arc::new(Mutex::new(None)) };
+        self.jobs.job_progress = Some(progress.clone());
         let (send, receive) = mpsc::channel();
         self.jobs.jobs = Some(receive);
         self.jobs.busy = true;
@@ -198,7 +208,8 @@ impl Application {
         }
         self.bump_view_revision();
         std::thread::spawn(move || {
-            let result = (|| {
+            let cancelled = || cancel.load(Ordering::Relaxed);
+            let result = (|| -> Result<Loaded, OpenFailed> {
                 let resolve_osz = |path: PathBuf| -> Result<PathBuf, String> {
                     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("osz")) {
                         std::fs::create_dir_all(&imports).map_err(|e| e.to_string())?;
@@ -217,11 +228,19 @@ impl Application {
                         Ok(path)
                     }
                 };
-                let (path, recovery, extra_imported, batch_warnings) = match source {
-                    OpenSource::Map(path) => (resolve_osz(path)?, None, Vec::new(), Vec::new()),
+                let (mut extra_imported, mut batch_warnings) = (Vec::new(), Vec::new());
+                let direct = |map: PathBuf, recovery: Option<PathBuf>| -> Result<Found, String> {
+                    let belongs = here.belongs(&map, recovery.is_some())?;
+                    Ok(Found::new(map, recovery, belongs))
+                };
+                let mut report = |done, total| progress.report(done, total);
+                let mut found = match source {
+                    OpenSource::Map(path) if is_project_file(&path) => here.open_file(&path, Choice::Ask, &cancelled, &mut report)?,
+                    OpenSource::Map(path) => direct(resolve_osz(path)?, None)?,
+                    OpenSource::Project(path, choice) => here.open_file(&path, choice, &cancelled, &mut report)?,
+                    OpenSource::SaveAs(request) => here.save_as(*request, &cancelled, &mut report)?,
                     OpenSource::MapBatch(paths) => {
                         let mut ok_paths = Vec::new();
-                        let mut batch_warnings = Vec::new();
                         let mut first_err: Option<String> = None;
                         for p in paths {
                             if cancel.load(Ordering::Relaxed) {
@@ -239,22 +258,35 @@ impl Application {
                             }
                         }
                         if ok_paths.is_empty() {
-                            return Err(first_err.unwrap_or_else(|| "No valid maps selected.".into()));
+                            return Err(first_err.unwrap_or_else(|| "No valid maps selected.".into()).into());
                         }
                         let first = ok_paths.remove(0);
-                        (first, None, ok_paths, batch_warnings)
+                        extra_imported = ok_paths;
+                        if is_project_file(&first) { here.open_file(&first, Choice::Ask, &cancelled, &mut report)? } else { direct(first, None)? }
                     }
-                    OpenSource::Recovery(path) => {
-                        let copy = recovery::read_copy(&path)?;
-                        (resolve_osz(copy.source().to_owned())?, Some(copy), Vec::new(), Vec::new())
-                    }
-                    OpenSource::Practice => (crate::practice::materialize_practice_mapset(outgoing_mapset.as_deref())?, None, Vec::new(), Vec::new()),
+                    OpenSource::Recovery(copy) => direct(recovery::read_copy(&copy)?.source().to_owned(), Some(copy))?,
+                    OpenSource::Practice => direct(crate::practice::materialize_practice_mapset(outgoing_mapset.as_deref())?, None)?,
                 };
-                let is_practice = crate::practice::is_practice_mapset_path(&path);
-                let practice_project_root = is_practice.then(|| crate::practice::practice_project_root_for(&path)).flatten();
+                let is_practice = crate::practice::is_practice_mapset_path(&found.map);
+                let practice_project_root = is_practice.then(|| crate::practice::practice_project_root_for(&found.map)).flatten();
                 let effective_project_root = if is_practice { practice_project_root.as_deref() } else { project_root.as_deref() };
                 let effective_legacy_root = if is_practice { None } else { legacy_root.as_deref() };
-                let mut loaded = load(&path, &defaults, &data_root, &cancel, effective_project_root, effective_legacy_root, recovery)?;
+                let loaded = found
+                    .recovery
+                    .as_deref()
+                    .map(recovery::read_copy)
+                    .transpose()
+                    .and_then(|copy| load(&found.map, &defaults, &data_root, &cancel, effective_project_root, effective_legacy_root, copy))
+                    .and_then(|loaded| found.loaded().map(|()| loaded));
+                let mut loaded = match loaded {
+                    Ok(loaded) => loaded,
+                    Err(error) => {
+                        found.abandon(here.roots.as_ref());
+                        return Err(error.into());
+                    }
+                };
+                loaded.warnings.extend(found.warning);
+                loaded.belongs = found.belongs;
                 loaded.extra_imported = extra_imported;
                 loaded.warnings.extend(batch_warnings);
                 loaded.outgoing_keep = outgoing_mapset.filter(|_| !outgoing_had_autosave).and_then(|mapset| {
@@ -269,6 +301,9 @@ impl Application {
             // Housekeeping of dawsu!'s data folder, after the open so it never delays it.
             pending::prune_kept_copies(&data_root, project_root.as_deref(), pending::PRUNE_MIN_AGE);
             pending::cap_removed_samples(&data_root, std::time::Duration::from_secs(pending::REMOVED_SAMPLES_DAYS * 24 * 3600), pending::REMOVED_SAMPLES_BYTES);
+            if let Some(roots) = &here.roots {
+                crate::project_file::working::clean_up(&roots.as_ref());
+            }
         });
     }
     pub fn cancel_job(&mut self) {

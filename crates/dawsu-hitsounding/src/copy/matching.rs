@@ -2,6 +2,7 @@
 //! half to even, with the collision policy deciding what several nearby source moments do.
 
 use super::CopyCollisionPolicy;
+use super::own_changes::KeptChange;
 use crate::{Moment, Place, ProblemKind, SaveProblem};
 use dawsu_foundation::{SampleIdentity, SongTime};
 use std::collections::{BTreeMap, HashMap};
@@ -54,6 +55,11 @@ pub enum MomentOutcome {
         target_time: SongTime,
         target_place: Place,
         reason: ProblemKind,
+    },
+    /// It matched a target moment that keeps a change of the mapper (`CopyOptions::own_changes`).
+    KeptChange {
+        target_time: SongTime,
+        target_place: Place,
     },
     OutsideTolerance {
         nearest_target: SongTime,
@@ -109,10 +115,23 @@ pub(super) fn reports(matches: &Matches, from: &[&Moment], before: &[Moment]) ->
 /// replaced there. Two objects can share a time, so the place decides.
 pub(super) fn mark_left_out(reports: &mut [MomentReport], left_out: &[SaveProblem]) {
     for report in reports {
-        if let MomentOutcome::Matched { target_time, target_place, .. } | MomentOutcome::DisplacedByLaterMoment { target_time, target_place } = report.outcome
+        if let MomentOutcome::Matched { target_time, target_place, .. }
+        | MomentOutcome::KeptChange { target_time, target_place }
+        | MomentOutcome::DisplacedByLaterMoment { target_time, target_place } = report.outcome
             && let Some(problem) = left_out.iter().find(|problem| problem.place == target_place)
         {
             report.outcome = MomentOutcome::DoesNotFit { target_time, target_place, reason: problem.kind.clone() };
+        }
+    }
+}
+
+/// Marks the source moments whose target moment keeps a change of the mapper.
+pub(super) fn mark_kept(reports: &mut [MomentReport], kept: &[KeptChange]) {
+    for report in reports {
+        if let MomentOutcome::Matched { target_time, target_place, .. } = report.outcome
+            && kept.iter().any(|change| change.place == target_place)
+        {
+            report.outcome = MomentOutcome::KeptChange { target_time, target_place };
         }
     }
 }

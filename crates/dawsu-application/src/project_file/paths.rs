@@ -11,8 +11,8 @@ use crate::project::{DrumVstSession, SessionSettings};
 use dawsu_audio_instruments::scanner::uids_equivalent;
 use dawsu_keysounding::{InstrumentSettings, KeysoundProject};
 use dawsu_vst3::FxSlotConfig;
-use std::collections::BTreeSet;
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 const TOKEN: &str = "dawsuhs:";
 
@@ -43,12 +43,16 @@ fn is_plugin(path: &str) -> bool {
 pub(super) struct Needed {
     pub plugins: BTreeSet<NeededPlugin>,
     pub files: BTreeSet<NeededFile>,
+    /// Packing only: where those files are on this computer.
+    pub places: BTreeMap<NeededFile, PathBuf>,
 }
 
 /// The two directions: out of this computer into the file, and out of the file into this computer.
 pub(super) enum Direction<'a> {
     Pack(LocalPlaces<'a>),
     Open(LocalPlaces<'a>),
+    /// In a project that is open: only what has no place yet. A full path is the mapper's own choice.
+    Find(LocalPlaces<'a>),
 }
 
 pub(super) struct Cleaner<'a> {
@@ -62,9 +66,16 @@ impl<'a> Cleaner<'a> {
         Self { direction, needed: Needed::default() }
     }
 
-    fn plugin(&mut self, path: &mut String, uid: &mut Option<String>, label: Option<&str>) {
+    /// Nothing to clean: no path at all, or one that stays as it is.
+    fn is_done(&self, path: &mut String) -> bool {
         if path.trim().is_empty() {
             path.clear();
+        }
+        path.is_empty() || matches!(self.direction, Direction::Find(_)) && Path::new(path.as_str()).is_absolute()
+    }
+
+    fn plugin(&mut self, path: &mut String, uid: &mut Option<String>, label: Option<&str>) {
+        if self.is_done(path) {
             return;
         }
         let name = file_name(path).to_owned();
@@ -80,7 +91,7 @@ impl<'a> Cleaner<'a> {
                 self.needed.plugins.insert(NeededPlugin { uid: uid.clone(), name: shown });
                 *path = name;
             }
-            Direction::Open(places) => {
+            Direction::Open(places) | Direction::Find(places) => {
                 let same_file = |p: &&crate::vst3::Vst3PluginInfo| p.path.file_name().is_some_and(|f| f.to_string_lossy().eq_ignore_ascii_case(&name));
                 let found = match uid.as_deref() {
                     // One file can hold several plug-ins, and one plug-in can be installed twice.
@@ -102,8 +113,7 @@ impl<'a> Cleaner<'a> {
     }
 
     fn file(&mut self, path: &mut String) {
-        if path.trim().is_empty() {
-            path.clear();
+        if self.is_done(path) {
             return;
         }
         let known = read_token(path);
@@ -111,10 +121,13 @@ impl<'a> Cleaner<'a> {
             Direction::Pack(_) => {
                 let file =
                     known.unwrap_or_else(|| NeededFile { name: file_name(path).to_owned(), size: std::fs::metadata(path.as_str()).map_or(0, |m| m.len()) });
+                if Path::new(path.as_str()).is_absolute() {
+                    self.needed.places.insert(file.clone(), PathBuf::from(path.as_str()));
+                }
                 *path = token(&file);
                 self.needed.files.insert(file);
             }
-            Direction::Open(places) => {
+            Direction::Open(places) | Direction::Find(places) => {
                 let file = known.unwrap_or_else(|| NeededFile { name: file_name(path).to_owned(), size: 0 });
                 match places.files.and_then(|files| files.get(&file)).filter(|p| p.is_absolute()) {
                     Some(here) => *path = here.to_string_lossy().into_owned(),
@@ -195,6 +208,36 @@ impl<'a> Cleaner<'a> {
             }
         }
     }
+}
+
+/// Whether a saved path stands for a SoundFont or stem that is not on this computer.
+pub(crate) fn is_missing_file(path: &str) -> bool {
+    read_token(path).is_some()
+}
+
+/// The session as a project file holds it.
+pub(crate) fn session_without_paths(settings: &mut SessionSettings) {
+    Cleaner::new(Direction::Pack(LocalPlaces::default())).session(settings);
+}
+
+/// The keysound project as a project file holds it.
+pub(crate) fn keysounds_without_paths(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let mut keysounds = KeysoundProject::from_json(std::str::from_utf8(bytes).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    Cleaner::new(Direction::Pack(LocalPlaces::default())).keysounds(&mut keysounds);
+    keysounds.to_json().map(String::into_bytes).map_err(|e| e.to_string())
+}
+
+/// Puts the plug-ins and files that this computer has now in an open project that lacked them, and
+/// returns the names of those that are still missing.
+pub(crate) fn find_missing(settings: &mut SessionSettings, keysounds: &mut KeysoundProject, here: LocalPlaces<'_>) -> Vec<String> {
+    let mut cleaner = Cleaner::new(Direction::Find(here));
+    cleaner.session(settings);
+    // It also clears a name that nothing reads, which is no part of this.
+    let song_path = std::mem::take(&mut keysounds.song_path);
+    cleaner.keysounds(keysounds);
+    keysounds.song_path = song_path;
+    let Needed { plugins, files, places: _ } = cleaner.needed;
+    plugins.into_iter().map(|plugin| plugin.name).chain(files.into_iter().map(|file| file.name)).collect()
 }
 
 #[cfg(test)]

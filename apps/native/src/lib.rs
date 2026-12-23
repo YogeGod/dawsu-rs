@@ -54,6 +54,7 @@ mod inspector_selection;
 mod inspector_track_header;
 mod keysound_keys;
 mod keysounds;
+mod lane_actions;
 mod lane_menu;
 mod lane_select;
 mod lanes;
@@ -76,6 +77,7 @@ mod popovers;
 mod prefs;
 mod preview;
 mod problems;
+mod project_title;
 mod prompts;
 mod quasimode;
 mod quick_start;
@@ -410,34 +412,6 @@ impl Native {
         }
     }
 
-    fn pick_and_open_map(&mut self) {
-        #[cfg(test)]
-        {
-            self.open_map_dialog_requests += 1;
-        }
-        #[cfg(not(test))]
-        if let Some(map) = rfd::FileDialog::new().add_filter("osu! difficulty", &["osu"]).pick_file() {
-            self.app.request_open(map);
-            self.overview.arm_origin();
-            self.start.home = false;
-        }
-    }
-
-    fn pick_and_import_osz(&mut self) {
-        #[cfg(test)]
-        {
-            self.import_osz_dialog_requests += 1;
-        }
-        #[cfg(not(test))]
-        if let Some(paths) = rfd::FileDialog::new().set_title("Import .osz archives").add_filter("osu! beatmap archive", &["osz"]).pick_files()
-            && !paths.is_empty()
-        {
-            self.app.request_open_many(paths);
-            self.overview.arm_origin();
-            self.start.home = false;
-        }
-    }
-
     pub(crate) fn pick_and_attach_drum_stem(&mut self) {
         #[cfg(test)]
         {
@@ -477,104 +451,6 @@ fn mix(app: &mut Application, keys: &[String], operation: &str) {
     dawsu_application::presentation::mix_lanes(app, lanes, operation, clicked);
 }
 
-impl Native {
-    /// Saves a change to the lane layout (names, order) with the session, as the folder fold does.
-    fn edit_layout(&mut self, change: impl FnOnce(&mut dawsu_application::LaneLayout)) {
-        let mut layout = self.app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();
-        change(&mut layout);
-        if let Err(error) = self.app.set_lane_layout(layout).and_then(|()| self.app.save_session()) {
-            self.app.set_error(Some(error));
-        }
-    }
-
-    /// Deletes the lane with this scene source key, in one undo step (the − button, Delete lane…).
-    fn remove_lane(&mut self, key: &str) {
-        let found = self.app.document().and_then(|d| {
-            let lane = d.composer.hitsounds().lanes().iter().find(|l| dawsu_application::presentation::scene_lane_key(&l.identity) == key)?.identity.clone();
-            Some((d.path.clone(), lane, d.composer.history.version()))
-        });
-        let result = found
-            .ok_or_else(|| "A chosen lane no longer exists. Pick the lanes again.".to_string())
-            .and_then(|(map, lane, revision)| self.app.delete_lane(&map, &lane, revision));
-        if let Err(error) = result {
-            self.app.set_error(Some(error));
-        }
-    }
-
-    /// Tauri `deleteActiveLane`: a lane without hits goes at once, else after a question.
-    fn ask_delete(&mut self, source_key: String, name: String, hits: usize) {
-        if hits == 0 {
-            self.remove_lane(&source_key);
-        } else if !self.app.is_busy()
-            && !self.app.is_stroke_open()
-            && let Some(map) = self.app.document().map(|d| d.path.clone())
-        {
-            self.lane_menu.delete = Some((lane_menu::Target { map, source_key }, name, hits));
-        }
-    }
-
-    /// Runs a lane menu item on `self.lanes.rows[row]` (Tauri `runMenuEntry`'s lane and onLane rows).
-    fn lane_item(&mut self, item: lane_menu::Item, row: usize) {
-        use lane_menu::Item;
-        let (Some(lane), Some(map)) = (self.lanes.rows.get(row).cloned(), self.app.document().map(|d| d.path.clone())) else { return };
-        let target = lane_menu::Target { map: map.clone(), source_key: lane.source_key.clone() };
-        let result = match item {
-            Item::Rename => {
-                let alias = self.app.document().and_then(|d| d.lane_layout()).and_then(|l| l.lane_names.get(&lane.colour_key).cloned()).unwrap_or_default();
-                self.lane_menu.rename = Some((target, lane.colour_key.clone(), lane.default_name.clone(), alias));
-                Ok(())
-            }
-            Item::MoveUp | Item::MoveDown => {
-                let dir = if item == Item::MoveUp { -1 } else { 1 };
-                if let Some(adjacent) =
-                    lane_menu::adjacent_for_move(&self.lanes, row, dir, self.inspector.mode.is_drums()).map(|a| self.lanes.rows[a].colour_key.clone())
-                {
-                    timeline_dnd::commit_lane_reorder(&mut self.app, self.scene.as_ref(), &lane.colour_key, &adjacent, dir > 0);
-                }
-                Ok(())
-            }
-            Item::EditSample => self.app.open_sample_editor_for_lane(lane.scene_row),
-            Item::ReplaceSample => {
-                // `replace_lane_sample` works on the active lane.
-                self.app.set_active_lane(lane.scene_row);
-                let identity = self.app.document().and_then(|d| d.composer.lanes.get(lane.scene_row).cloned());
-                if let Some(identity) = identity {
-                    let files = crate::inspector_track_header::pick_sample_files();
-                    if !files.is_empty() {
-                        crate::inspector_track_header::apply_picked_sample_files(&mut self.app, &map, Some(&identity), &files);
-                    }
-                }
-                Ok(())
-            }
-            Item::Colour => {
-                self.lane_menu.colour_instrument = self.drums.instrument_color_of_colour_keys(&self.app, self.scene.as_ref(), &lane.member_colour_keys);
-                self.lane_menu.colour = Some((map, lane.member_colour_keys.clone(), lane.name.clone()));
-                Ok(())
-            }
-            Item::AddLayer => {
-                if !self.app.is_busy() {
-                    self.app.set_active_lane(lane.scene_row);
-                    self.app.command("addNumberedLayer");
-                }
-                Ok(())
-            }
-            Item::Clone => self.app.clone_sample_variant(lane.scene_row).map(|_| ()),
-            Item::Alternate => self.app.alternate_variants(lane.scene_row, lane.scene_row + 1).map(|_| ()),
-            Item::AddLane => {
-                self.add_lane.open(&mut self.app);
-                Ok(())
-            }
-            Item::Delete => {
-                self.ask_delete(target.source_key, lane.name.clone(), lane.hit_count);
-                Ok(())
-            }
-        };
-        if let Err(error) = result {
-            self.app.set_error(Some(error));
-        }
-    }
-}
-
 impl eframe::App for Native {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.draw_ui(ui);
@@ -603,6 +479,7 @@ impl Native {
         }
         self.roll.poll_background(&ctx, &mut self.app);
         let closing = closing::guard(&ctx, &mut self.app, &mut self.closing, &self.update_state, &mut self.prefs.update_armed);
+        project_title::update(&ctx, &self.app);
         let path = self.app.document().map(|d| d.path.clone());
         perf_probe::probe_end!(other_jobs);
         // Edits, undo and mutes change the view state: the lanes are read again when it does.
@@ -1441,6 +1318,7 @@ impl Native {
             drum_view: self.inspector.mode.is_drums(),
             selection: self.scene.as_ref().and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count),
             lane_count: self.scene.as_ref().map_or(0, |s| s.lanes.len()),
+            picked_drums: lane_select::drum_rows_of(self.scene.as_ref(), &lane_select::selected_rows(&self.app)).len(),
         };
         if self.bulk_delete.as_ref().is_some_and(|d| d.show(&ctx, &mut self.app)) {
             self.bulk_delete = None;
