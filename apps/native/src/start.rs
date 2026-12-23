@@ -18,6 +18,7 @@ use std::sync::mpsc;
 
 mod action_card;
 mod layout;
+mod pick;
 mod recent;
 mod recent_ui;
 mod songs_empty;
