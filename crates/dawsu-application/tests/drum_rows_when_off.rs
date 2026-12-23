@@ -16,7 +16,7 @@
 //! `app_editing.rs:942`, fixed in R-I129-FU2).
 //!
 //! The check scans the non-test code of the preset modules and the bodies of the lane
-//! replacement helpers as text, like `tests/busy_guard.rs`.
+//! replacement helpers as text, like `crates/dawsu-test-support/tests/busy_guard.rs`.
 
 use dawsu_test_support::workspace_root;
 use std::fs;
