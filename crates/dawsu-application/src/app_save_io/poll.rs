@@ -210,7 +210,8 @@ impl Application {
                     self.forget_unneeded_pending(keep);
                     self.enter_project(loaded.belongs);
                     let mut checkpoint = (!is_practice || loaded.recovery.is_some()).then(|| recovery::Checkpoint::new(&loaded.document));
-                    let restored_id = match (loaded.recovery, checkpoint.as_mut()) {
+                    let unsaved_keysounds = loaded.recovery.as_ref().and_then(recovery::RecoveryCopy::unsaved_keysounds);
+                    let mut restored_id = match (loaded.recovery, checkpoint.as_mut()) {
                         (Some(copy), Some(checkpoint)) => Some(copy.resume(checkpoint, &mut self.editor_view.tick_overrides, self.doc_session.opens + 1)),
                         _ => None,
                     };
@@ -293,6 +294,9 @@ impl Application {
                     }
                     self.playback.samples = loaded.samples;
                     self.shell.warnings = loaded.warnings;
+                    if unsaved_keysounds.is_some_and(|saved| !keysound_session::restore_unsaved_keysounds(self, &saved)) {
+                        restored_id = None;
+                    }
                     self.shell.opened = Some(loaded.note);
                     if let Some(error) = preserve.as_ref().and_then(|p| p.unsaved_session.as_ref()) {
                         self.shell.warnings.push(format!("The session could not be saved before the reload: {error}"));
@@ -433,10 +437,13 @@ impl Application {
                         self.save_preferences();
                     }
                     self.recovery.checkpoint = checkpoint;
-                    self.recovery.restored_recovery = restored_id;
                     // The restored copy already holds this state: no timed copy until an edit.
-                    if self.recovery.restored_recovery.is_some() {
+                    if restored_id.is_some() {
                         self.recovery.autosaved_key = self.autosave_key();
+                    }
+                    // A reload keeps the restored keysounds, so their copy still goes away at Save.
+                    if preserve.as_ref().is_none_or(|p| p.forced && !self.has_dirty_keysounds()) {
+                        self.recovery.restored_recovery = restored_id;
                     }
                     self.project_difficulty_opened();
                     self.ask_about_set_versions();

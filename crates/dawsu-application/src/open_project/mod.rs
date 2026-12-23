@@ -223,9 +223,11 @@ impl Application {
     }
 
     /// Puts the recovery copy that the open difficulty came from away.
-    fn archive_restored_copy(&self) {
-        if let Some(id) = &self.recovery.restored_recovery {
-            let _ = recovery::archive(&self.shell.data_root, id);
+    pub(crate) fn archive_restored_copy(&mut self) {
+        if let Some(id) = &self.recovery.restored_recovery
+            && recovery::archive(&self.shell.data_root, id).is_ok()
+        {
+            self.recovery.restored_recovery = None;
         }
     }
 

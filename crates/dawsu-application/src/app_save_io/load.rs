@@ -36,6 +36,8 @@ pub(crate) fn load(
     mut recovery: Option<recovery::RecoveryCopy>,
 ) -> Result<Loaded, String> {
     let mut document = Document::read_matching(path, recovery.as_ref())?;
+    // Unsaved keysounds alone wait until the difficulty is open, which then opens as usual.
+    let only_keysounds = recovery.take_if(|copy| copy.only_keysounds());
     let mapset = document.path.parent().ok_or("Missing mapset folder")?.to_path_buf();
     document.pending = pending::Pending::for_mapset(data_root, &mapset);
     document.presence = Some(
@@ -380,7 +382,7 @@ pub(crate) fn load(
         samples,
         warnings,
         note,
-        recovery,
+        recovery: recovery.or(only_keysounds),
         outgoing_keep: None,
         extra_imported: Vec::new(),
         belongs: crate::open_project::Belongs::Map,

@@ -145,6 +145,18 @@ pub(crate) fn reset_for_map(app: &mut Application, map_path: Option<&Path>) {
     app.spawn_keysound_vst3_restore();
 }
 
+/// The keysounds are on disk. Unless hits still wait for a Save, no recovery copy is needed any more:
+/// not the timed one, and not the one that was restored.
+fn keysounds_saved(app: &mut Application, path: PathBuf, bytes: Vec<u8>) -> PathBuf {
+    let own = default_dawsuks_path(app).as_ref() == Some(&path);
+    app.keysound.keysound_history.mark_saved(path.clone(), bytes);
+    if own && !app.has_unsaved_edits() {
+        app.drop_autosave();
+        app.archive_restored_copy();
+    }
+    path
+}
+
 /// Saves the open Keysound project safely using optimistic concurrency against `saved_bytes`.
 pub(crate) fn save_dawsuks_to(app: &mut Application, explicit_path: Option<PathBuf>, allow_overwrite_unloaded: bool) -> Result<PathBuf, String> {
     let path = match explicit_path {
@@ -183,16 +195,12 @@ pub(crate) fn save_dawsuks_to(app: &mut Application, explicit_path: Option<PathB
         };
         let policy = BackupPolicy::new(app.shell.data_root.join("backups"), 10);
         match replace(&path, &expected_bytes, &json_bytes, &policy).map_err(|e| e.to_string())? {
-            WriteOutcome::Saved { .. } => {
-                app.keysound.keysound_history.mark_saved(path.clone(), json_bytes);
-                Ok(path)
-            }
+            WriteOutcome::Saved { .. } => Ok(keysounds_saved(app, path, json_bytes)),
             WriteOutcome::ChangedOnDisk => Err(CHANGED.into()),
         }
     } else {
         safe_write::create(&path, &json_bytes).map_err(|e| e.to_string())?;
-        app.keysound.keysound_history.mark_saved(path.clone(), json_bytes);
-        Ok(path)
+        Ok(keysounds_saved(app, path, json_bytes))
     }
 }
 

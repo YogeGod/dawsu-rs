@@ -3,6 +3,8 @@
 
 use super::persistence::{default_dawsuks_path, unload_instruments};
 use crate::Application;
+use crate::recovery::SavedKeysounds;
+use dawsu_foundation::digest::sha256_hex;
 use dawsu_keysounding::{KeysoundDocument, KeysoundProject};
 
 pub(super) const DAMAGED: &str = "The keysounds saved here before could not be read. Save replaces them and keeps the old file in the backups folder.";
@@ -27,6 +29,25 @@ pub(super) fn replace_document(app: &mut Application, document: KeysoundDocument
     app.keysound.keysound_history.active_track_id = app.keysound.keysounds.document.tracks.first().map(|t| t.id);
     restart_instruments(app);
     Replaced { changed: true, damaged_file }
+}
+
+/// Brings back the unsaved keysounds of a recovery copy, over the saved ones that were just loaded.
+/// Returns false when the copy has to stay on the start screen: it could not be read and holds
+/// nothing else.
+pub(crate) fn restore_unsaved_keysounds(app: &mut Application, saved: &SavedKeysounds) -> bool {
+    let Some(project) = saved.project() else {
+        app.shell.warnings.push("The keysounds in this recovery copy could not be read. The copy is kept.".into());
+        return !saved.is_alone();
+    };
+    let on_disk = app.keysound.keysound_history.saved_bytes.as_deref().map(sha256_hex);
+    let replaced = replace_document(app, project.document);
+    if replaced.damaged_file {
+        app.shell.warnings.push(DAMAGED.into());
+    } else if replaced.changed && on_disk.is_some() && on_disk.as_deref() != saved.saved() {
+        let newer = "These keysounds were saved again after this copy was made. Press Ctrl+Z in Keysounds to see the saved ones.";
+        app.shell.warnings.push(newer.into());
+    }
+    true
 }
 
 /// Undo or Redo. A step that replaced all tracks also starts the plug-ins again.

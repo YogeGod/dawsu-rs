@@ -41,6 +41,7 @@ pub(crate) use persistence::{
     save_dawsuks_to,
 };
 pub(crate) use render::{PreparedKeysoundRenderJob, prepare_keysound_render_job, render_manifest_clips, render_manifest_clips_standalone, synth_note_clip};
+pub(crate) use replace::restore_unsaved_keysounds;
 pub(crate) use staged::{StagedKeysoundGenerate, commit_staged_keysounds, write_staged};
 
 pub(crate) const KEYSOUND_RENDER_RATE: u32 = 48_000;

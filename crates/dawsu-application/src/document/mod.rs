@@ -140,6 +140,7 @@ impl Document {
         if let Some(copy) = recovery {
             copy.verify_source(&canonical, &bytes)?;
         }
+        let recovery = recovery.filter(|copy| !copy.only_keysounds());
         let path = canonical;
         let last_synced_sha256 = dawsu_foundation::digest::sha256_hex(&bytes);
         let read = OsuFile::read(bytes);

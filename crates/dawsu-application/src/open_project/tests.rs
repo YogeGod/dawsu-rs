@@ -988,6 +988,22 @@ fn live_sync_rests_while_a_project_is_open() {
     assert!(!app.live_sync_view().paused);
 }
 
+#[test]
+fn unsaved_keysounds_after_a_crash_come_back_inside_the_project() {
+    let desk = Desk::new("open-project-crash-keysounds");
+    let mut app = desk.project();
+    app.keysounds_action(&serde_json::json!({ "kind": "add_track", "name": "Lead" })).unwrap();
+    app.autosave_recovery_now();
+    let mut app = crash_and_continue(&desk, app);
+    assert_eq!(app.keysound.keysounds.document.tracks.len(), 1);
+    assert!(app.has_dirty_keysounds() && !app.has_dirty_beatmap() && app.is_dirty());
+    app.save();
+    settle(&mut app);
+    assert!(!app.is_dirty() && app.recovery_offers().unwrap().is_empty(), "{}", app.status());
+    drop(app);
+    assert_eq!(desk.open(&desk.target).keysound.keysounds.document.tracks.len(), 1);
+}
+
 /// Another difficulty is saved in between, so the project packs the tracks from their own place.
 #[test]
 fn keysounds_opened_from_a_file_stay_with_their_difficulty_in_the_project() {

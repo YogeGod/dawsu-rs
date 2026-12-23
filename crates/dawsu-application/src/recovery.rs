@@ -575,7 +575,7 @@ impl RecoveryCopy {
         if path != self.source() {
             return Err("The difficulty has moved. Put it back at its original path and retry. Use Discard to remove this card.".into());
         }
-        if sha256_hex(bytes) != self.checkpoint.digest {
+        if !self.only_keysounds() && sha256_hex(bytes) != self.checkpoint.digest {
             return Err("The difficulty changed on disk. The recovery copy was kept. Use Discard to remove this card.".into());
         }
         Ok(())
@@ -684,10 +684,14 @@ impl RecoveryCopy {
     }
 
     pub(super) fn resume(self, checkpoint: &mut Checkpoint, log: &mut crate::slider_body::TickOverrideUndoLog, opens: u64) -> String {
+        let as_saved = self.only_keysounds();
         if self.checkpoint.working.dirty {
             log.restore_ticks(opens, self.checkpoint.restored_ticks);
         }
-        checkpoint.last_save = self.checkpoint.last_save.map(Arc::new);
+        // A difficulty that opened as usual has its last save on disk.
+        if !as_saved {
+            checkpoint.last_save = self.checkpoint.last_save.map(Arc::new);
+        }
         self.offer.id
     }
 }

@@ -10,6 +10,40 @@ pub(crate) struct SavedKeysounds {
     project: String,
     /// The SHA-256 of the difficulty's keysound file that the session started from.
     saved: Option<String>,
+    /// The copy holds nothing else.
+    #[serde(skip)]
+    alone: bool,
+}
+
+impl SavedKeysounds {
+    /// `None` when the text can't be read.
+    pub(crate) fn project(&self) -> Option<KeysoundProject> {
+        KeysoundProject::from_json(&self.project).ok()
+    }
+
+    pub(crate) fn saved(&self) -> Option<&str> {
+        self.saved.as_deref()
+    }
+
+    pub(crate) fn is_alone(&self) -> bool {
+        self.alone
+    }
+}
+
+impl RecoveryCopy {
+    /// Unsaved keysounds and nothing else that is unsaved, by the rule that makes a copy
+    /// (`Application::has_unsaved_edits`). Such a copy needs nothing from the map: the difficulty
+    /// opens as usual, also when osu! saved it since. Kept sample files do not count, because the
+    /// session brings them back.
+    pub(crate) fn only_keysounds(&self) -> bool {
+        let data = &self.checkpoint;
+        data.keysounds.is_some() && !data.working.dirty && data.replacements.is_empty()
+    }
+
+    pub(crate) fn unsaved_keysounds(&self) -> Option<SavedKeysounds> {
+        let keysounds = self.checkpoint.keysounds.clone()?;
+        Some(SavedKeysounds { alone: self.only_keysounds(), ..keysounds })
+    }
 }
 
 /// Unsaved keysounds on the way to the thread that writes the copy.
@@ -26,6 +60,6 @@ impl UnsavedKeysounds {
 
     pub(super) fn into_saved(self) -> Result<SavedKeysounds, String> {
         let project = self.project.to_json().map_err(|error| error.to_string())?;
-        Ok(SavedKeysounds { project, saved: self.saved_bytes.as_deref().map(sha256_hex) })
+        Ok(SavedKeysounds { project, saved: self.saved_bytes.as_deref().map(sha256_hex), alone: false })
     }
 }
