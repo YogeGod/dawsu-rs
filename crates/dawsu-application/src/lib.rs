@@ -87,6 +87,7 @@ pub mod osu_link;
 pub mod osz_budget;
 pub mod output;
 mod pending;
+mod played;
 mod playhead_snap;
 pub mod practice;
 pub mod presentation;

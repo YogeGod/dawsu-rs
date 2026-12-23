@@ -1,6 +1,8 @@
 use super::ExportPreview;
-use crate::Application;
+use crate::{Application, pending, played};
 use dawsu_export::{HitsoundOnlyExportResult, write_hitsound_only_directory};
+use dawsu_osu_format::OsuFile;
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -93,5 +95,24 @@ fn write(preview: &ExportPreview, data_root: &Path, cancelled: &dyn Fn() -> bool
             Some((name, mix.wav_bytes().to_vec()))
         })
         .collect();
-    write_hitsound_only_directory(mapset, &output_dir, &osu_files, &samples, &[], cancelled)
+    let kept = kept_files(preview, mapset, &samples)?;
+    write_hitsound_only_directory(mapset, &output_dir, &osu_files, &samples, &kept, cancelled)
+}
+
+/// The files of the mapset that the exported difficulties need, without the new `samples`.
+fn kept_files(preview: &ExportPreview, mapset: &Path, samples: &[(String, Vec<u8>)]) -> Result<Vec<String>, String> {
+    let mut names = pending::listing(mapset, &Default::default())?;
+    let is_storyboard = |name: &&String| !name.contains('/') && name.to_ascii_lowercase().ends_with(".osb");
+    let storyboards: Vec<(String, OsuFile)> = names
+        .iter()
+        .filter(is_storyboard)
+        .map(|name| Ok((name.clone(), OsuFile::read(std::fs::read(mapset.join(name)).map_err(|error| format!("Could not read {name}: {error}"))?).file)))
+        .collect::<Result<_, String>>()?;
+    let new: BTreeSet<String> = samples.iter().map(|(name, _)| name.to_lowercase()).collect();
+    names.extend(samples.iter().map(|(name, _)| name.clone()));
+    names.sort();
+    names.dedup();
+    let files: Vec<&OsuFile> = preview.plan.files.iter().map(|planned| &planned.file).collect();
+    let needed = played::needed_alone(&files, &storyboards, &names);
+    Ok(needed.into_iter().filter(|name| !new.contains(&name.to_lowercase())).collect())
 }

@@ -546,7 +546,12 @@ pub fn lane_identity(key: &str) -> Option<SampleIdentity> {
 /// Every resolved sample of every hit object of `file` (including slider parts, tails, slides,
 /// and slider whistle), in osu!lazer's order.
 pub fn object_samples(file: &OsuFile, folder: &[String]) -> Vec<Sample> {
-    let Answer::Objects(objects) = answer(file, folder) else { return Vec::new() };
+    object_samples_for(file, folder, ClientRules::Stable)
+}
+
+/// [`object_samples`] by the rules of `client`.
+pub fn object_samples_for(file: &OsuFile, folder: &[String], client: ClientRules) -> Vec<Sample> {
+    let Answer::Objects(objects) = answer_for(file, folder, client) else { return Vec::new() };
     let mut out = Vec::new();
     for object in objects {
         out.extend(object.samples);

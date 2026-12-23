@@ -113,6 +113,13 @@ fn is_audio(name: &str) -> bool {
     Path::new(name).extension().and_then(|e| e.to_str()).is_some_and(|e| ["wav", "ogg", "mp3", "flac"].iter().any(|a| e.eq_ignore_ascii_case(a)))
 }
 
+/// Whether osu! plays the file `name` of a mapset without a hit or an event that asks for it.
+pub(crate) fn plays_by_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    // The same names have pictures.
+    is_audio(name) && !name.contains(['/', '\\']) && SKIN_SOUNDS.iter().any(|skin| lower.starts_with(skin))
+}
+
 fn without_extension(name: &str) -> &str {
     name.rsplit_once('.').map_or(name, |(stem, _)| stem)
 }
