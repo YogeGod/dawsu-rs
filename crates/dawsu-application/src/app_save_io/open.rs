@@ -135,6 +135,7 @@ impl Application {
         };
         self.doc_session.external_osu_changed = false;
         self.doc_session.keep_edits = None;
+        self.doc_session.lost_sliders = None;
         self.start_open_inner(OpenSource::Map(path), false, Some(preserve));
     }
 

@@ -9,6 +9,8 @@ use eframe::egui::{self, RichText};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+mod keep_edits;
+
 /// The first line of the review's Default sound copies section.
 const COPIES_INTRO: &str = "These files would hold only osu!'s default sounds. They are left out unless you choose Write the copy.";
 
@@ -421,16 +423,7 @@ pub struct PromptCache {
 pub fn show(ctx: &egui::Context, app: &mut Application, cache: &mut PromptCache) -> bool {
     let p = &crate::theme::palette();
     if let Some(error) = app.error().map(str::to_string) {
-        if modal(
-            ctx,
-            "Editor message",
-            |ui| {
-                ui.label(&error);
-            },
-            &["OK"],
-        )
-        .is_some()
-        {
+        if modal(ctx, "Editor message", |ui| drop(ui.label(&error)), &["OK"]).is_some() {
             app.clear_error();
         }
         return true;
@@ -554,6 +547,9 @@ pub fn show(ctx: &egui::Context, app: &mut Application, cache: &mut PromptCache)
             Some(_) => app.answer_project_question(None),
             None => {}
         }
+        return true;
+    }
+    if keep_edits::show(ctx, app) {
         return true;
     }
     // While a project is being saved, what opens next waits for it without a question.

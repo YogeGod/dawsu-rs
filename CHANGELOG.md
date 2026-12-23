@@ -5,6 +5,8 @@
 ## Unreleased
 
 - **Save the map in osu! and your layered hits stay separate in dawsu!**, also after a new offset. Hits that Save left out, links to saved hits and the circles dawsu! made come back too. When osu! changed some of the hits, dawsu! names their times and keeps a copy of your version.
+- **Keep my edits** works. When you save the map in osu! while you have unsaved hits in dawsu!, it puts them on the new version, and **Ctrl+S** works after it. Before, every Save was refused. dawsu! says how many of your hits have no object any more, and asks before the sound of a slider that moved is dropped.
+- With Live Sync, a hitsound difficulty no longer gets a second circle at a time where you drew a hit.
 - Time signatures, bookmarks and the song offset stay when dawsu! reloads a map that you saved in osu!. Before, changes since the last Save went back.
 - **Save your project as one file.** **File > Save project as…** makes a `.dawsuhs` file with the whole mapset, the song, your samples, lanes, effects, kit, Shared Base, volume curves and keysounds. Open it on any computer and go on where you were. Plug-ins, SoundFonts and videos are not in it: dawsu! names the ones that are missing and keeps their settings.
 - While a project is open, **Ctrl+S** saves into the file and the map in osu! stays as it is. dawsu! keeps the last five versions.

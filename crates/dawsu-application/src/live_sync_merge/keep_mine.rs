@@ -125,6 +125,16 @@ fn plan_bodies(doc: &Document, known: &Known, incoming: &Hitsounds, reanchor: &R
     }
 }
 
+/// When the sliders start that lose an unsaved sound: their own, or that of a tick (`lost_ticks`).
+pub(super) fn lost_sliders(doc: &Document, kept: &Kept, lost_ticks: &[f64]) -> Vec<f64> {
+    let bodies = doc.composer.hitsounds().bodies();
+    let start = |tick: &f64| bodies.iter().find(|body| (body.start().ms()..=body.end().ms()).contains(tick)).map_or(*tick, |body| body.start().ms());
+    let mut times: Vec<_> = kept.lost_sliders.iter().copied().chain(lost_ticks.iter().map(start)).collect();
+    times.sort_by(f64::total_cmp);
+    times.dedup();
+    times
+}
+
 /// Moves `written`, what counts as saved, onto osu!'s version. Only what osu! changed there is
 /// taken over, so layers that are saved stay saved. `reanchor` has moved the drawn hits.
 pub(super) fn move_written(written: &mut Hitsounds, reanchor: &mut Reanchor<'_>, known: &Known, incoming: &Hitsounds, own: &OwnCircles) {

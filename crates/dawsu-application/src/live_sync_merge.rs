@@ -133,6 +133,7 @@ impl Application {
             return;
         }
         let keep = self.keeping_my_edits();
+        let given_up = self.given_up_sliders();
         let (plan, said, path, changed_beat_divisor) = {
             let doc = self.doc_session.document.as_mut().expect("verified open document");
             let changed_beat_divisor = crate::live_sync_ops::changed_osu_file_beat_divisor(&doc.file, &parsed.file);
@@ -143,13 +144,16 @@ impl Application {
             let own = own_circles::find(doc, &known, &parsed.file, &parsed.hits);
             let mut reanchor = Reanchor::new(&parsed.hits).with_own_circles(&parsed.file, own.anchors());
             let partners = reanchor.body_partners(doc.composer.hitsounds());
+            let mut local_tick_changes = crate::tick_sounds::unsaved_tick_changes(doc);
+            let lost_ticks = crate::tick_sounds::retain_for_hits(&mut local_tick_changes, &parsed.hits);
             let mut said = Merged::default();
             // Loose hits whose circle osu! changed or does not have: the map still needs them.
             let mut unwritten = false;
             let (plan, bodies) = if keep {
                 let kept = keep_mine::plan(doc, &known, &parsed.hits, &reanchor, &own);
-                if !kept.lost_sliders.is_empty() {
-                    return self.stop_merge();
+                let lost = keep_mine::lost_sliders(doc, &kept, &lost_ticks);
+                if lost.iter().any(|time| !given_up.contains(time)) {
+                    return self.ask_about_sliders(lost);
                 }
                 doc.delivery.move_bodies(&partners, Some(kept.body_conflicts));
                 reanchor = reanchor.dropping(&doc.written, kept.staying);
@@ -167,8 +171,6 @@ impl Application {
                 unwritten = changed > 0 || !without.is_empty();
                 (plan, retained)
             };
-            let mut local_tick_changes = crate::tick_sounds::unsaved_tick_changes(doc);
-            crate::tick_sounds::retain_for_hits(&mut local_tick_changes, &parsed.hits);
             let was_clean = !doc.composer.history.is_dirty();
             let played_before = played(doc.composer.hitsounds());
             let hits = doc.composer.hitsounds();
@@ -278,7 +280,7 @@ impl Application {
         self.bump_view_revision();
     }
 
-    /// An unsaved slider sound has no slider in osu!'s version, so nothing is merged.
+    /// A changed slider has no slider in osu!'s version, so Live Sync merges nothing.
     fn stop_merge(&mut self) {
         self.doc_session.external_osu_changed = true;
         self.plugins.live_sync.auto_push_due = None;

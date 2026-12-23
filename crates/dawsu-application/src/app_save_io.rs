@@ -14,7 +14,7 @@ mod folder_watch;
 mod follow;
 mod hs_diff;
 mod keep_edits;
-pub(crate) use keep_edits::{KeepEdits, Merged};
+pub(crate) use keep_edits::{KeepEdits, LostSliders, Merged};
 mod load;
 mod midi_and_instruments;
 mod open;

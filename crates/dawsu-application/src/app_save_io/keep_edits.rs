@@ -7,7 +7,27 @@ use crate::Application;
 /// `document_generation`: another map, a reload or a merge ends it.
 pub(crate) struct KeepEdits {
     generation: u64,
+    /// The sliders, by when they start, whose unsaved sound may go ([`LostSliders`]).
+    without: Vec<f64>,
 }
+
+/// Unsaved slider sounds that have no slider in the new version. Nothing is merged before the
+/// answer. The question ends like [`KeepEdits`].
+pub(crate) struct LostSliders {
+    generation: u64,
+    times: Vec<f64>,
+}
+
+/// The question about them for the screen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeepEditsQuestion {
+    pub sliders: usize,
+    /// When they start, in words.
+    pub times: String,
+}
+
+/// How many times the question names before it only counts the rest.
+const NAMED: usize = 5;
 
 /// What a merge says about itself.
 #[derive(Default)]
@@ -50,7 +70,7 @@ impl Application {
     pub fn can_keep_my_edits(&self) -> bool {
         self.doc_session.document.is_some()
             && self.doc_session.external_osu_changed
-            && !self.keeping_my_edits()
+            && !(self.keeping_my_edits() || self.keep_edits_question().is_some())
             && !(self.is_busy() || self.is_mapset_busy() || self.is_stroke_open())
             && !(self.edit_disputed() || self.has_pending_open() || self.project_question().is_some())
             && !(self.save_review_pending() || self.save_problem_review_requested() || self.doc_session.revert_requested)
@@ -61,9 +81,50 @@ impl Application {
         if !self.can_keep_my_edits() {
             return;
         }
-        self.doc_session.keep_edits = Some(KeepEdits { generation: self.doc_session.document_generation });
+        self.start_keeping(Vec::new());
+    }
+
+    fn start_keeping(&mut self, without: Vec<f64>) {
+        self.doc_session.keep_edits = Some(KeepEdits { generation: self.doc_session.document_generation, without });
         // Live Sync may be reading it already. That one is as good.
         self.spawn_live_sync_disk_parse();
+        self.bump_view_revision();
+    }
+
+    fn lost_sliders(&self) -> Option<&LostSliders> {
+        let open = self.doc_session.document.is_some();
+        self.doc_session.lost_sliders.as_ref().filter(|lost| open && lost.generation == self.doc_session.document_generation)
+    }
+
+    pub fn keep_edits_question(&self) -> Option<KeepEditsQuestion> {
+        let lost = self.lost_sliders()?;
+        let mut times = lost.times.iter().take(NAMED).map(|time| dawsu_sound_sets::links::clock(*time)).collect::<Vec<_>>().join(", ");
+        if lost.times.len() > NAMED {
+            times.push_str(&format!(" and {} more", lost.times.len() - NAMED));
+        }
+        Some(KeepEditsQuestion { sliders: lost.times.len(), times })
+    }
+
+    /// `go_on` merges without the sounds that were asked about. Else nothing changes.
+    pub fn answer_keep_edits(&mut self, go_on: bool) {
+        let times = self.lost_sliders().map(|lost| lost.times.clone());
+        self.doc_session.lost_sliders = None;
+        self.bump_view_revision();
+        // The file is read again: osu! may have saved it once more since.
+        if let Some(times) = times.filter(|_| go_on) {
+            self.start_keeping(times);
+        }
+    }
+
+    /// The sliders, by when they start, whose unsaved sound the mapper gave up.
+    pub(crate) fn given_up_sliders(&self) -> Vec<f64> {
+        self.doc_session.keep_edits.as_ref().map(|keep| keep.without.clone()).unwrap_or_default()
+    }
+
+    /// `times`: the sliders that lose their unsaved sound. The merge has to wait.
+    pub(crate) fn ask_about_sliders(&mut self, times: Vec<f64>) {
+        self.doc_session.keep_edits = None;
+        self.doc_session.lost_sliders = Some(LostSliders { generation: self.doc_session.document_generation, times });
         self.bump_view_revision();
     }
 

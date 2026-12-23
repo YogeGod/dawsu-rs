@@ -429,3 +429,68 @@ fn reload_ends_the_choice() {
     osu_saves(&mut app, &path, |text| text.replace("300,50,9000", "300,50,9500"));
     assert!(app.can_keep_my_edits() && has_clap(&app, 1000.));
 }
+
+const SLIDERS: &str = "100,100,1000,1,0,0:0:0:0:\n100,100,2000,2,0,L|660:100,1,560\n100,100,6000,2,0,L|240:100,1,140\n";
+
+#[test]
+fn an_unsaved_slider_sound_without_a_slider_asks_first() {
+    for tick in [false, true] {
+        let scratch = Scratch::new("keep-slider-asks");
+        let (mut app, path) = plain(&scratch, SLIDERS);
+        edit(&mut app, |hits| hits.add_hit(MomentId(0), clap()));
+        if tick {
+            wav(&scratch.path("map/soft-slidertick3.wav"), 5000);
+            app.set_slider_tick_override(0, 2500., Some((SampleSet::Soft, 3))).unwrap();
+        } else {
+            edit(&mut app, |hits| hits.set_body_whistle(0, true));
+        }
+        osu_saves(&mut app, &path, |text| text.replace("100,100,2000,", "100,100,2100,"));
+        for go_on in [false, true] {
+            let (before, generation) = (voices(&app), app.document_generation());
+            app.keep_my_edits();
+            until(&mut app, "the question", |app| app.keep_edits_question().is_some());
+            let question = app.keep_edits_question().unwrap();
+            assert_eq!((question.sliders, question.times.as_str()), (1, "00:02.000"), "tick {tick}");
+            assert!(!app.can_keep_my_edits() && app.external_osu_changed());
+            assert_eq!((voices(&app), app.document_generation()), (before, generation), "nothing merges before the answer");
+            app.answer_keep_edits(go_on);
+            assert!(app.keep_edits_question().is_none());
+            assert_eq!(app.can_keep_my_edits(), !go_on, "Cancel leaves the notice");
+        }
+        until(&mut app, "the merge", |app| !app.external_osu_changed());
+        assert!(has_clap(&app, 1000.));
+        save(&mut app, &scratch);
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("100,100,1000,1,8,") && text.contains("100,100,2100,2,0,"), "{text}");
+    }
+}
+
+#[test]
+fn a_slider_sound_that_was_saved_is_no_question() {
+    let scratch = Scratch::new("keep-slider-saved");
+    let (mut app, path) = plain(&scratch, SLIDERS);
+    edit(&mut app, |hits| hits.set_body_whistle(0, true));
+    save(&mut app, &scratch);
+    edit(&mut app, |hits| hits.add_hit(MomentId(0), clap()));
+    let slider = fs::read_to_string(&path).unwrap().lines().find(|line| line.starts_with("100,100,2000,")).unwrap().to_owned();
+    osu_saves(&mut app, &path, |text| text.lines().filter(|line| *line != slider).map(|line| format!("{line}\n")).collect());
+    keep(&mut app);
+    assert!(app.keep_edits_question().is_none() && has_clap(&app, 1000.));
+    save(&mut app, &scratch);
+}
+
+#[test]
+fn an_unsaved_slider_sound_stays_on_its_slider() {
+    let scratch = Scratch::new("keep-slider-stays");
+    let (mut app, path) = plain(&scratch, SLIDERS);
+    edit(&mut app, |hits| hits.set_body_set(1, SampleSet::Drum));
+    save(&mut app, &scratch);
+    // Back to how the map was opened: an edit, though it looks like none.
+    edit(&mut app, |hits| hits.set_body_set(1, SampleSet::Normal));
+    osu_saves(&mut app, &path, |text| text + AWAY);
+    keep(&mut app);
+    let set = |app: &Application| app.document().unwrap().composer.hitsounds().bodies()[1].set();
+    assert_eq!(set(&app), Some(SampleSet::Normal));
+    save(&mut app, &scratch);
+    assert_eq!(set(&cold(&scratch, &path)), Some(SampleSet::Normal));
+}
