@@ -78,6 +78,20 @@ pub fn rename_waiting(from: &Path, to: &Path) -> Result<(), Error> {
     }
 }
 
+/// Removes `path`, waiting a moment and trying again while another program holds it, as replaces do.
+/// A file that is not there counts as removed.
+pub fn remove_waiting(path: &Path) -> Result<(), Error> {
+    let mut waits = REPLACE_WAITS.iter();
+    loop {
+        match fs::remove_file(path) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(e) if wait_if_held(&e, &mut waits) => continue,
+            Err(e) => return Err(Error::io("removing", path, e)),
+        }
+    }
+}
+
 /// Publishes a new file atomically without replacing an existing destination.
 /// Falls back to `create_new` when the filesystem (e.g. FAT32/exFAT) does not support hard links.
 pub fn create(target: &Path, bytes: &[u8]) -> Result<(), Error> {

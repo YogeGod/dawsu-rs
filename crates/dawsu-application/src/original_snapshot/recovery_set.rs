@@ -145,12 +145,14 @@ pub(super) fn apply(data: &Path, folder: &Path, backup: &Path, changes: Vec<Chan
         }
         Ok(())
     })();
-    if result.is_err() {
+    if let Err(cause) = &result {
         for (path, old, new) in changes[..done].iter().rev() {
-            replace(path, new, old)?;
+            replace(path, new, old)
+                .map_err(|detail| format!("{cause}. Disk changes may remain ({detail}). Recovery required: {}", dawsu_foundation::display_path(&marker)))?;
         }
     }
-    fs::remove_file(marker).map_err(err)?;
+    // The files are as they should be: a marker that another program holds waits for the next look.
+    let _ = safe_write::remove_waiting(&marker);
     result
 }
 type MapChange = (String, Vec<u8>, Option<Vec<u8>>);

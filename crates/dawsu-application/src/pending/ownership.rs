@@ -132,7 +132,12 @@ impl Ownership {
             safe_write::write_new(&self.history, &serde_json::to_vec(&state).map_err(err)?).map_err(err)?;
         }
         if own_marker {
-            std::fs::remove_file(marker).map_err(err)?;
+            // Everything is written: a marker that another program holds waits for the next look.
+            // The editor thread does not wait for it.
+            let _ = match self.access {
+                Access::Worker => safe_write::remove_waiting(&marker).map_err(err),
+                Access::Interactive => std::fs::remove_file(&marker).map_err(err),
+            };
         }
         Ok(())
     }

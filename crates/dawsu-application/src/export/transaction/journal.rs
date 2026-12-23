@@ -123,7 +123,7 @@ impl Journal {
             if let Err(e) = safe_write::create(marker, &bytes) {
                 self.armed = true;
                 for prior in &self.markers[..i] {
-                    fs::remove_file(prior).map_err(err)?;
+                    safe_write::remove_waiting(prior).map_err(err)?;
                 }
                 self.armed = false;
                 return Err(err(e));
@@ -133,13 +133,16 @@ impl Journal {
         Ok(())
     }
 
-    fn release(&mut self) -> Result<(), String> {
+    /// The files are as they should be, so a marker that another program holds is no failure: it and
+    /// the copies stay, and the next look clears them. Its receipt goes first, because a marker
+    /// beside one waits for the same Save.
+    fn release(&mut self) {
+        let mut held = false;
         for marker in &self.markers {
-            fs::remove_file(marker).map_err(|e| format!("Could not clear {}: {e}", marker.display()))?;
-            let _ = fs::remove_file(marker.with_extension("retry"));
+            let _ = safe_write::remove_waiting(&marker.with_extension("retry"));
+            held |= safe_write::remove_waiting(marker).is_err();
         }
-        self.armed = false;
-        Ok(())
+        self.armed = held;
     }
 
     fn interrupted(&self, cause: String, detail: String) -> String {
@@ -163,7 +166,7 @@ impl Journal {
                 return Err(self.interrupted(cause, detail));
             }
         }
-        self.release()?;
+        self.release();
         Err(cause)
     }
 
@@ -186,10 +189,10 @@ impl Journal {
             if let Err(detail) = rollback {
                 return Err(self.interrupted(cause, detail));
             }
-            self.release()?;
+            self.release();
             return Err(cause);
         }
-        self.release().map_err(|e| format!("Files written. {e}"))?;
+        self.release();
         result
     }
 }
