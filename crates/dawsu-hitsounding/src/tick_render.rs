@@ -1,6 +1,6 @@
-// `TickPolicy` is adapted from hitsounds-rs
+// `TickPolicy`, `TICK_REVERT_MS` and the record of written ticks (`SliderEditHistory`) are adapted from hitsounds-rs
 // (https://github.com/SEApodEErman/hitsounds-rs) at 5dc0850d3480b1e04f636806f78c5d7b850aee2b:
-//   crates/hs-core/src/diff.rs
+//   crates/hs-core/src/diff.rs, crates/hs-export/src/slider.rs
 // Copyright (c) 2026 hitsounds-rs contributors. Licensed under the MIT Licence; see THIRD-PARTY-NOTICES.md.
 
 //! Native `.osu` green-line slider tick hitsound rendering (`TickPolicy::Render`) and rollback history.

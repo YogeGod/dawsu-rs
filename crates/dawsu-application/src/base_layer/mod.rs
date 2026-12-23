@@ -1,3 +1,8 @@
+// `TimeRangeMs` and `BaseRule` are adapted from hitsounds-rs
+// (https://github.com/SEApodEErman/hitsounds-rs) at 5dc0850d3480b1e04f636806f78c5d7b850aee2b:
+//   crates/hs-core/src/diff.rs (TimeRange, Override)
+// Copyright (c) 2026 hitsounds-rs contributors. Licensed under the MIT Licence; see THIRD-PARTY-NOTICES.md.
+
 mod apply;
 mod ops;
 mod rules;
