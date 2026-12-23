@@ -198,7 +198,7 @@ impl Application {
             if !plan.has_conflicts() && doc.delivery.body_conflicts.is_empty() && local_tick_changes.is_empty() {
                 let matches_disk =
                     doc.composer.hitsounds().moments().iter().all(|m| !m.is_changed()) && doc.composer.hitsounds().bodies().iter().all(|b| !b.is_changed());
-                said.nothing_left = keep && keep_mine::nothing_left_to_save(doc);
+                said.nothing_left = keep && said.loose.is_empty() && keep_mine::nothing_left_to_save(doc);
                 if said.nothing_left || !keep && !unwritten && ((was_clean && plan.orphaned_count == 0) || matches_disk) {
                     doc.composer.history.mark_clean();
                 }
@@ -230,6 +230,8 @@ impl Application {
 
             doc.owned_hs_circles = own.lines;
             doc.saved_circles = None;
+            // The hits have the volumes of an unsaved line. Written as a line, it would go over osu!'s.
+            doc.volume_line_envelope = None;
             doc.file = parsed.file.clone();
             doc.compile_base = parsed.file;
             // Keep the existing Undo keys: this merge changes generation, not opens.
@@ -266,7 +268,10 @@ impl Application {
         self.plugins.live_sync.bump_coarse_revision();
 
         let done = if self.edit_disputed() {
-            format!("Resolve {} conflict(s) before saving.", self.dispute_count())
+            match self.dispute_count() {
+                1 => "1 hit is different in osu! and dawsu!. Pick Take osu! or Keep dawsu! before you save.".into(),
+                n => format!("{n} hits are different in osu! and dawsu!. Pick Take osu! or Keep dawsu! before you save."),
+            }
         } else if keep {
             said.done().into()
         } else if plan.orphaned_count > 0 {

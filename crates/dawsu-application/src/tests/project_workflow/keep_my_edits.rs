@@ -120,6 +120,100 @@ fn a_hitsounds_difficulty_has_one_circle_at_each_time() {
 }
 
 #[test]
+fn a_circle_of_this_session_that_osu_moved_on_the_screen_is_no_second_hit() {
+    // Dragged somewhere else, or one ms later.
+    for moved in ["100,100,1000,", "256,192,1001,"] {
+        let scratch = Scratch::new("keep-own-dragged");
+        let (mut app, path) = fixture(&scratch, "1000,Snare,100\n1500,Ride Bow,70", false);
+        save(&mut app, &scratch);
+        draw(&mut app, 2000., KICK, 80);
+        let sounds = |app: &Application| voices(app).into_iter().map(|voice| (voice.1, voice.2)).collect::<Vec<_>>();
+        let expected = sounds(&app);
+        osu_saves(&mut app, &path, |text| text.replace("256,192,1000,", moved));
+        keep(&mut app);
+        assert!(!app.shell.status.contains("no object"), "{moved} {}", app.shell.status);
+        save(&mut app, &scratch);
+        assert_eq!(objects(&path).len(), 3, "{moved}");
+        assert!(fs::read_to_string(&path).unwrap().contains(moved), "the circle stays where osu! has it");
+        assert_eq!(sounds(&cold(&scratch, &path)), expected, "{moved}");
+        // It is the mapper's now: emptied, it stays in the map.
+        let time = if moved.contains("1001") { 1001. } else { 1000. };
+        let id = at(&app, time);
+        edit(&mut app, |hits| hits.remove_hit(id, &project::lane_identity(SNARE).unwrap()));
+        save(&mut app, &scratch);
+        assert_eq!(objects(&path).len(), 3, "{moved}");
+    }
+}
+
+#[test]
+fn two_hits_in_one_millisecond_move_with_the_map_after_reopening() {
+    let scratch = Scratch::new("keep-one-ms-moved");
+    let (mut app, path) = fixture(&scratch, "1000,Snare,100\n1500,Ride Bow,70\n2500,Kick R,35\n3700,Kick R,60", false);
+    draw(&mut app, 3000., KICK, 80);
+    draw(&mut app, 3000.25, KICK, 40);
+    save(&mut app, &scratch);
+    drop(app);
+    let mut app = cold(&scratch, &path);
+    draw(&mut app, 8000., KICK, 80);
+    osu_saves(&mut app, &path, |text| moved_in_osu(&text, 10));
+    keep(&mut app);
+    save(&mut app, &scratch);
+    assert_eq!(objects(&path), [1010, 1510, 2510, 3010, 3710, 8000]);
+}
+
+#[test]
+fn a_hit_whose_own_circle_is_gone_still_has_to_be_saved() {
+    let scratch = Scratch::new("keep-own-deleted");
+    let (mut app, path) = fixture(&scratch, "1000,Snare,100\n1500,Ride Bow,70", false);
+    save(&mut app, &scratch);
+    draw(&mut app, 2000., KICK, 80);
+    let id = at(&app, 2000.);
+    edit(&mut app, |hits| hits.remove_hit(id, &project::lane_identity(KICK).unwrap()));
+    assert!(app.is_dirty());
+    osu_saves(&mut app, &path, |text| text.lines().filter(|line| !line.starts_with("256,192,1000,")).map(|line| format!("{line}\n")).collect());
+    keep(&mut app);
+    assert!(app.is_dirty(), "{}", app.shell.status);
+    save(&mut app, &scratch);
+    assert_eq!(objects(&path), [1000, 1500]);
+}
+
+#[test]
+fn an_unsaved_volume_line_leaves_the_volumes_of_osu_alone() {
+    use dawsu_hitsounding::volume_envelope::{CurveKind, VolumeEnvelope, VolumePoint};
+    let scratch = Scratch::new("keep-volume-line");
+    let (mut app, path) = plain(&scratch, TWO);
+    let point = |time_ms, volume| VolumePoint { time_ms, volume, curve: CurveKind::Step };
+    assert!(app.apply_editor_volume_line(VolumeEnvelope::new(vec![point(1000, 70), point(2000, 40)]), "Volume line"));
+    osu_saves(&mut app, &path, |text| text + "300,50,9000,1,0,0:0:0:90:\n");
+    keep(&mut app);
+    let expected = voices(&app);
+    assert!(expected.iter().any(|voice| voice.0 == 2000 && voice.2 == 40), "{expected:?}");
+    assert!(expected.iter().any(|voice| voice.0 == 9000 && voice.2 == 90), "{expected:?}");
+    save(&mut app, &scratch);
+    assert_eq!(voices(&cold(&scratch, &path)), expected);
+}
+
+#[test]
+fn a_crash_after_keep_brings_the_hits_back() {
+    let scratch = Scratch::new("keep-crash");
+    let (mut app, path) = fixture(&scratch, "1500,Ride Bow,70", false);
+    draw(&mut app, 1000.25, KICK, 80);
+    save(&mut app, &scratch);
+    draw(&mut app, 2000., KICK, 80);
+    osu_saves(&mut app, &path, |text| text + AWAY);
+    keep(&mut app);
+    let expected = voices(&app);
+    app.autosave_recovery_now();
+    let id = app.recovery.autosave_id.clone().unwrap();
+    drop(app);
+    let mut app = Application::headless_with_projects(scratch.path("data"));
+    app.restore_recovery(&id).unwrap();
+    wait(&mut app);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+    assert_eq!(voices(&app), expected);
+}
+
+#[test]
 fn undo_after_the_merge_has_no_second_circle_either() {
     let scratch = Scratch::new("keep-undo");
     let (mut app, path) = fixture(&scratch, "1000,Snare,100", false);

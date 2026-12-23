@@ -48,6 +48,20 @@ fn circle_moments(hits: &Hitsounds) -> HashMap<LineId, usize> {
     hits.moments().iter().enumerate().filter_map(line).collect()
 }
 
+/// When each object of `file` is, in the whole ms that loose hits are grouped by.
+fn group_times(file: &OsuFile) -> HashMap<LineId, i64> {
+    file.hit_objects().iter().map(|object| (object.line(), object.time().round_ties_even() as i64)).collect()
+}
+
+/// The loose hits, by the time of the circle that a Save makes for them.
+fn loose_hits(doc: &Document) -> BTreeMap<i64, Vec<&Moment>> {
+    let mut loose = BTreeMap::<_, Vec<_>>::new();
+    for moment in doc.composer.hitsounds().moments().iter().filter(|m| m.place() == Place::NoObject && m.hits().next().is_some()) {
+        loose.entry(hs_group_time(&doc.compile_base, moment.time())).or_default().push(moment);
+    }
+    loose
+}
+
 fn texts(file: &OsuFile) -> HashMap<LineId, &[u8]> {
     file.lines().map(|line| (line.id(), line.content())).collect()
 }
@@ -77,7 +91,7 @@ pub(super) fn find(doc: &Document, known: &Known, disk: &OsuFile, incoming: &Hit
         }
     }
     let (before, after) = (circle_moments(&known.hits), circle_moments(incoming));
-    let group: HashMap<_, _> = known.file.hit_objects().iter().map(|object| (object.line(), object.time().round_ties_even() as i64)).collect();
+    let group = group_times(&known.file);
     let made: Vec<_> = wanted
         .iter()
         .filter(|circle| circle.made)
@@ -88,7 +102,9 @@ pub(super) fn find(doc: &Document, known: &Known, disk: &OsuFile, incoming: &Hit
         .collect();
     let lines = wanted.iter().filter_map(|circle| Some(circle.found?.0)).collect();
     let known_of = known_of(&known.hits, incoming, &made);
-    OwnCircles { made, lines, known_of }
+    let mut own = OwnCircles { made, lines, known_of };
+    own.find_elsewhere(&loose_hits(doc), &known.hits, incoming);
+    own
 }
 
 fn points(known: &Known) -> Vec<follow::Point> {
@@ -105,8 +121,14 @@ fn wanted(doc: &Document, known: &Known) -> Vec<Wanted> {
     if mine.is_empty() {
         return Vec::new();
     }
+    let (hits, loose) = (doc.composer.hitsounds(), loose_hits(doc));
+    let (moments, times) = (circle_moments(hits), group_times(&doc.compile_base));
+    // Two hits in one ms are loose beside their empty circle: the one in the file is made for them.
+    let is_empty = |line: &LineId| moments.get(line).is_none_or(|index| hits.moments()[*index].hits().next().is_none());
+    let stands_for_loose = |line: &LineId| is_empty(line) && times.get(line).is_some_and(|time| loose.contains_key(time));
     let opened = circles_by_time(&doc.compile_base);
-    let opened = |time: &i64| opened.get(time).map_or(0, |lines| lines.iter().filter(|line| doc.owned_hs_circles.contains(line)).count());
+    let on_a_hit = |line: &&LineId| doc.owned_hs_circles.contains(line) && !stands_for_loose(line);
+    let opened = |time: &i64| opened.get(time).map_or(0, |lines| lines.iter().filter(on_a_hit).count());
     let mut wanted = Vec::new();
     for (time, lines) in circles_by_time(&known.file) {
         let on_hits = opened(&time);
@@ -137,6 +159,23 @@ fn known_of(known: &Hitsounds, incoming: &Hitsounds, made: &[Made]) -> Vec<Optio
 }
 
 impl OwnCircles {
+    /// osu! may have moved a circle on the screen, or by one ms. Then it is the one that is left
+    /// near its time. Save may not take it out of the map there, so it must have one hit to hold.
+    fn find_elsewhere(&mut self, loose: &BTreeMap<i64, Vec<&Moment>>, known: &Hitsounds, incoming: &Hitsounds) {
+        let holds_one = |circle: &Made| circle.now.is_none() && loose.get(&circle.group).is_some_and(|hits| hits.len() == 1);
+        let missing: Vec<_> = self.made.iter_mut().filter(|circle| holds_one(circle)).collect();
+        let then: Vec<_> = missing.iter().map(|circle| known.moments()[circle.known].clone()).collect();
+        let taken = self.known_of.iter().enumerate().filter_map(|(index, known)| known.map(|_| index)).collect();
+        let found = match_moments_except(&then, incoming.moments(), &taken);
+        for ((circle, then), found) in missing.into_iter().zip(&then).zip(found) {
+            if let Some(moment) = found {
+                let step = (incoming.moments()[moment].time().ms() - then.time().ms()).round() as i64;
+                circle.now = Some(OwnCircle { moment, step });
+                self.known_of[moment] = Some(circle.known);
+            }
+        }
+    }
+
     /// For [`dawsu_hitsounding::reanchor::Reanchor::with_own_circles`].
     pub(super) fn anchors(&self) -> BTreeMap<i64, OwnCircle> {
         self.made.iter().filter_map(|circle| Some((circle.group, circle.now?))).collect()
@@ -153,10 +192,7 @@ impl OwnCircles {
         if self.made.is_empty() {
             return (0, Vec::new());
         }
-        let mut loose = BTreeMap::<i64, Vec<&Moment>>::new();
-        for moment in doc.composer.hitsounds().moments().iter().filter(|m| m.place() == Place::NoObject && m.hits().next().is_some()) {
-            loose.entry(hs_group_time(&doc.compile_base, moment.time())).or_default().push(moment);
-        }
+        let loose = loose_hits(doc);
         let (mut changed, mut without) = (0, Vec::new());
         for circle in &self.made {
             let hits = loose.get(&circle.group).map_or(&[][..], Vec::as_slice);
