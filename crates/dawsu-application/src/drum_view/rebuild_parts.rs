@@ -110,7 +110,9 @@ impl DrumView {
         let confirmed = preview.source == RebuildKitSource::Confirmed;
         for group in &mut preview.groups {
             for item in &mut group.items {
-                let alone = same_kit && notes[usize::from(item.midi_note.min(127))] == 1;
+                // In a kit with another name, an extra sound needs its own name too: the same note can be another drum.
+                let known = same_name || (same_kit && (item.included || on_note(item.midi_note).any(|row| named(row, item))));
+                let alone = known && notes[usize::from(item.midi_note.min(127))] == 1;
                 // A remembered split is only news to a map that has the note as one other sound.
                 if confirmed
                     && alone

@@ -261,7 +261,8 @@ fn rebuild_checklist_modal_filters_pieces_preserves_midi_and_upserts_preset_in_p
     harness.run_steps(3);
 
     let view2 = harness.state().drum_view.as_ref().expect("active drum view");
-    assert_eq!(view2.rows.len(), 34, "28 main hits + 6 chokes");
+    assert_eq!(view2.rows.len(), 32, "the 26 hits the map has + 6 chokes");
+    assert!(!view2.rows.iter().any(|r| r.name == "Mini FX Left" || r.name == "Stick Click"), "an unticked sound does not come back");
     let custom_presets2: Vec<_> = view2.maps.iter().filter(|m| !m.builtin).collect();
     assert_eq!(custom_presets2.len(), 1, "updating existing preset must not create a duplicate");
     assert_eq!(custom_presets2[0].id, saved_id, "updated custom preset must keep its original GUID");

@@ -8,6 +8,7 @@
 - Drawing on the folded lane places its main sound, the top one. Unfold it and pick **Make main sound** to change it, or **Take out of this drum** to give a sound its own lane again. Each sound keeps its own sample. Older versions of dawsu! show the sounds as separate lanes and forget the group when they save.
 - **Rebuild from instrument** splits one note into several sounds by velocity, such as a ghost note, a medium hit and a hard hit. Tick a sound and click **+ Split**. Drag the edges on the bar to say where each sound starts, and click anywhere on it to hear that velocity. The line in each part sets the velocity its hits play at.
 - **Rebuild from instrument** puts the sounds of one drum on one lane that unfolds. Untick **One lane that unfolds** at a drum for separate lanes.
+- Opening **Rebuild from instrument** again ticks the sounds your map has. A sound you left out before no longer comes back by itself.
 - **Make hitsound pack from kit** keeps the balance between sounds on one lane that unfolds, so a ghost note stays softer than the main hit. Before, every file got the same peak. Sounds on lanes of their own still do.
 - A hit you drag to a drum with its own velocity now plays at that velocity. Painted hits and step hits use it too.
 - **Export…** lets you choose what to save as: the **.osu files** of your mapset, or one **.osz file** with the whole mapset and the new hitsounds. The .osz leaves your mapset as it is.
