@@ -6,6 +6,7 @@ use crate::original_snapshot::{META_FILE, capture_once, snapshot_dir};
 use crate::project::HsCircleOwnership;
 use crate::project_file::moved::find::{Same, same};
 use crate::project_file::moved::{Answer, Moved, MovedQuestion, STOP_AFTER, Search, Was};
+use dawsu_foundation::safe_write::{self, BackupPolicy};
 use dawsu_osu_format::OsuFile;
 use std::fs;
 
@@ -329,6 +330,29 @@ fn a_chain_of_new_names_gives_each_difficulty_its_own() {
 }
 
 #[test]
+fn a_chain_with_a_difficulty_that_was_never_opened_mixes_nothing_up() {
+    let (hard, normal) = (map_text("Hard", 0, hard()), map_text("Normal", 0, normal()));
+    for opened in ["Insane", "Hard"] {
+        let set = Set::new("moved-chain-unopened", &[("Hard", hard.clone(), -77.), ("Normal", normal.clone(), -5.)]);
+        for file in Project::files(&set.here.projects, &set.map("Normal")) {
+            let _ = fs::remove_file(file);
+        }
+        set.rename("Hard", "Insane", &hard);
+        set.rename("Normal", "Hard", &normal);
+        set.opens(opened);
+        assert_eq!((set.offset("Insane"), set.offset("Hard")), (Some(-77.), None), "{opened} first");
+    }
+    // A difficulty that was only deleted changes nothing for the others.
+    let set = Set::new("moved-only-deleted", &[("Hard", hard, -77.), ("Normal", normal, -5.)]);
+    for file in Project::files(&set.here.projects, &set.map("Normal")) {
+        let _ = fs::remove_file(file);
+    }
+    fs::remove_file(set.map("Normal")).unwrap();
+    assert!(set.opens("Hard").maps.is_empty());
+    assert_eq!(set.offset("Hard"), Some(-77.));
+}
+
+#[test]
 fn a_typo_and_back_shows_the_newest_work() {
     let text = map_text("Hard", 0, hard());
     let set = Set::new("moved-typo", &[("Hard", text.clone(), -77.)]);
@@ -420,7 +444,7 @@ fn a_record_at_the_new_name_is_never_replaced() {
     let moved = set.opens("Insane");
     assert_eq!((keysounds(&set, "Hard"), keysounds(&set, "Insane")), (Some("of hard".into()), Some("there already".into())));
     assert_eq!(set.offset("Insane"), Some(-77.));
-    assert!(moved.notices.iter().any(|note| note.stays && note.body.contains("The older work for [Hard] is still kept")), "{:?}", moved.notices);
+    assert!(moved.notices.iter().any(|note| note.stays && note.body.contains("The work for [Hard] is still kept")), "{:?}", moved.notices);
 }
 
 /// Two difficulties with every record that dawsu! can keep.
@@ -533,7 +557,7 @@ fn work_at_the_new_place_stays_and_the_rest_comes_along() {
     assert_eq!(set.offset_at(&old.join(set.map("Hard").file_name().unwrap())), Some(-77.), "the older work is kept");
     let [note] = &moved.notices[..] else { panic!("{:?}", moved.notices) };
     assert_eq!((note.title.as_str(), note.stays), ("Some difficulties already have work here", true));
-    assert_eq!(note.body, "dawsu! did not replace it. The older work for [Hard] is still kept for the old folder.");
+    assert_eq!(note.body, "dawsu! did not replace it. The work for [Hard] is still kept for the old folder.");
 }
 
 #[test]
@@ -681,6 +705,14 @@ fn from_a_disk_that_is_not_connected_the_work_is_copied() {
     }
 }
 
+/// As v2.4.0-beta.1 wrote a session: it does not say which map it is for.
+fn without_its_map(set: &Set, map: &Path) {
+    let file = Project::files(&set.here.projects, map).swap_remove(0);
+    let mut session: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    session.as_object_mut().unwrap().remove("map").unwrap();
+    fs::write(&file, serde_json::to_vec(&session).unwrap()).unwrap();
+}
+
 /// Keysounds and the original files are named after the exact text of a path.
 #[cfg(windows)]
 #[test]
@@ -691,10 +723,7 @@ fn records_are_found_under_every_spelling_of_the_old_path() {
     let plain = dawsu_foundation::path::plain_os_path(&old);
     assert_ne!(plain, old);
     for version in ["Easy", "Hard"] {
-        let file = Project::files(&set.here.projects, &old.join(set.map(version).file_name().unwrap())).swap_remove(0);
-        let mut session: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-        session.as_object_mut().unwrap().remove("map").unwrap();
-        fs::write(&file, serde_json::to_vec(&session).unwrap()).unwrap();
+        without_its_map(&set, &old.join(set.map(version).file_name().unwrap()));
     }
     set.recent = vec![plain.join(set.map("Hard").file_name().unwrap())];
     let moved = set.opens("Hard");
@@ -829,6 +858,34 @@ fn the_sample_numbers_of_a_difficulty_that_waits_for_the_question_stay_reserved(
 }
 
 #[test]
+fn the_sounds_of_a_renamed_difficulty_stay_when_an_older_dawsu_wrote_its_session() {
+    let set = Set::new("moved-reserved-older", &[("Hard", map_text("Hard", 0, hard()), -77.), ("Easy", map_text("Easy", 0, normal()), -5.)]);
+    wants(&set, "Hard", "soft-hitclap9.wav");
+    without_its_map(&set, &set.map("Hard"));
+    set.rename("Hard", "Insane", &half_changed("Hard", hard()));
+    assert_eq!(reserved(&set), ["soft-hitclap9.wav"]);
+    let clean_up = crate::sweep::project_texts(Some(&set.here.projects), &set.here.data, &set.folder, Some(&set.map("Easy")));
+    assert!(clean_up.iter().any(|text| text.contains("soft-hitclap9.wav")));
+}
+
+#[test]
+fn a_difficulty_that_waits_after_a_move_is_still_known_by_its_last_version() {
+    let mut set = Set::new("moved-waits-proof", &[("Hard", map_text("Hard", 0, hard()), -77.), ("Easy", map_text("Easy", 0, normal()), -5.)]);
+    // Every circle is somewhere else since the first open.
+    let remapped = || hard().map(|(time, x)| (time, x + 60));
+    let backups = BackupPolicy::new(set.here.data.join("backups"), 20);
+    safe_write::keep_version(&set.map("Hard"), map_text("Hard", 0, remapped()).as_bytes(), &backups).unwrap();
+    set.rename("Hard", "Insane", &half_changed("Hard", remapped()));
+    // A stranger: neither the first nor the last version of [Hard].
+    fs::write(set.map("Other"), map_text("Other", 0, (0..40).map(|n| (90_000 + 700 * n, 300)))).unwrap();
+    set.move_to("Elsewhere/1 Artist - Song");
+    set.opens("Easy");
+    assert_eq!(called(&set.asks("Insane")), ["Hard"]);
+    set.opens("Other");
+    assert_eq!((set.offset("Hard"), set.offset("Other")), (Some(-77.), None));
+}
+
+#[test]
 fn that_all_difficulties_have_their_work_is_only_said_when_it_is_true() {
     let all = "Its folder was moved or renamed. All difficulties have their lanes, hits and keysounds again.";
     for has_base in [false, true] {
@@ -851,7 +908,7 @@ fn a_difficulty_with_other_work_under_its_new_name_says_so() {
     assert_eq!((set.offset("Hard"), set.offset("Hard2")), (Some(-77.), Some(-5.)));
     let [note] = &moved.notices[..] else { panic!("{:?}", moved.notices) };
     assert_eq!((note.title.as_str(), note.stays), ("Some difficulties already have work here", true));
-    assert_eq!(note.body, "dawsu! did not replace it. The older work for [Hard2] is still kept under its old name.");
+    assert_eq!(note.body, "dawsu! did not replace it. The work for [Hard2] is still kept under its old name.");
     let reload = Search { may_ask: false, ..set.search() };
     assert!(reload.run(&set.map("Hard"), None).unwrap().notices.is_empty(), "not at each reload");
 }

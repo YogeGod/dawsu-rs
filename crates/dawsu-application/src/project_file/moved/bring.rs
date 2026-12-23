@@ -45,6 +45,13 @@ pub(super) fn bring(roots: &DataRoots<'_>, search: &Search, plan: &Plan, opened:
         for (from, to) in &plan.pairs {
             keep_version(from, to, &versions)?;
         }
+        // No file has the name of one that waits, so its last version is all there is to know it by.
+        for (from, to) in &plan.waiting {
+            let last = if from.is_file() { Some(from.clone()) } else { safe_write::newest_backup(from, versions.folder()) };
+            if let Some(last) = last {
+                keep_version(to, &last, &versions)?;
+            }
+        }
         if old.whole {
             for (from, to) in stores::places_of_mapset(roots, &old.folder, folder) {
                 brought.mapset_stayed |= !carry(&from, &to, copies)?;

@@ -307,13 +307,11 @@ fn in_folder(search: &Search, roots: &DataRoots<'_>, folder: &Path, gone: Vec<Pa
     let mut olds: Vec<Old> = gone.iter().map(old).collect();
     let mut open: Vec<bool> = files.iter().map(|now| now.free).collect();
     // [Hard] became [Insane] and [Normal] became [Hard]: the work under [Hard] is of [Insane].
-    if !olds.is_empty() {
-        for (now, open) in files.iter().zip(&mut open).filter(|(now, _)| !now.free) {
-            let old = old(&now.map);
-            if !old.versions.is_empty() && old.answers(std::iter::once(now)) == [Same::No] {
-                *open = true;
-                olds.push(old);
-            }
+    for (now, open) in files.iter().zip(&mut open).filter(|(now, _)| !now.free) {
+        let old = old(&now.map);
+        if !old.versions.is_empty() && old.answers(std::iter::once(now)) == [Same::No] {
+            *open = true;
+            olds.push(old);
         }
     }
     (Table::new(olds, files, &[snapshot]), open)
@@ -326,9 +324,11 @@ pub(super) fn plan(search: &Search, roots: &DataRoots<'_>, map: &Path, answer: O
     let known = search.recent.iter().cloned().chain(if is_new { maps_with_work(roots.projects) } else { Vec::new() });
     let known: Vec<PathBuf> = known.filter(|map| is_difficulty(map) && map.is_absolute()).collect();
     let mut gone = gone(roots, folder, &names, &known);
+    // Without work of its own, a name that is gone still says that another one can have its place.
+    let is_none_gone = gone.is_empty();
     gone.retain(|map| has_work(roots, map) || has_export(roots, map));
     let former = former::folders(search, roots, map, &names, &known, is_new, answer);
-    if names.len() > MAX_FILES || gone.is_empty() && former.is_empty() {
+    if names.len() > MAX_FILES || is_none_gone && former.is_empty() {
         return Ok(Plan::default());
     }
 

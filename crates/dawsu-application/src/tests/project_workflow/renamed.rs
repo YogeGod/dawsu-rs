@@ -91,9 +91,9 @@ fn the_sounds_stay_when_the_rename_happens_while_another_one_is_open() {
     let mut other = cold(&scratch, &path.with_file_name("test [Hard].osu"));
     let new = renamed(&path, "Hitsounds");
     let folder = path.parent().unwrap().canonicalize().unwrap();
-    assert_eq!(crate::project_file::moved::gone_difficulties(&scratch.path("data/projects"), &folder), [folder.join("test [HS].osu")]);
+    assert_eq!(crate::project_file::moved::gone_difficulties(&scratch.path("data/projects"), &scratch.path("data"), &folder), [folder.join("test [HS].osu")]);
     // A clean-up keeps what the work under the old name still uses.
-    let used = crate::sweep::project_texts(Some(&scratch.path("data/projects")), &folder, Some(&folder.join("test [Hard].osu")));
+    let used = crate::sweep::project_texts(Some(&scratch.path("data/projects")), &scratch.path("data"), &folder, Some(&folder.join("test [Hard].osu")));
     assert!(used.iter().any(|text| text.contains("standard|soft-hitclap20.wav")));
     other.doc_session.document.as_mut().unwrap().composer.apply("Louder", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 44));
     save_through_summary(&mut other, scratch.path("data/backups"));

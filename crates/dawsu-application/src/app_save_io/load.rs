@@ -396,7 +396,7 @@ pub(crate) fn load(
 /// difficulties, or a recovery copy not yet restored. Lowercased names. `None` when a recovery
 /// copy can't be read: it could list any name. A difficulty that osu! renamed counts under its old name.
 pub(crate) fn recorded_pending(project_root: Option<&Path>, data_root: &Path, mapset: &Path) -> Option<BTreeSet<String>> {
-    let gone = project_root.map(|root| crate::project_file::moved::gone_difficulties(root, mapset));
+    let gone = project_root.map(|root| crate::project_file::moved::gone_difficulties(root, data_root, mapset));
     pending_in(project_root, data_root, mapset, gone.unwrap_or_default())
 }
 

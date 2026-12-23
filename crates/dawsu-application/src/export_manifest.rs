@@ -196,7 +196,7 @@ pub(crate) fn run_commit_cleanup(mut job: CommitCleanup) -> StaleCleanupReport {
         let candidates = if job.take_over_samples { takeover_candidates(&files) } else { BTreeSet::new() };
         released_by_sweep_rules(&job.data_root, root, candidates, true, &job.keep)
     });
-    keep_project_named(root, &job.manifest, &job.keep, &mut job.retained);
+    keep_project_named(&job.data_root, root, &job.manifest, &job.keep, &mut job.retained);
     let before = job.manifest.owned_samples.clone();
     let Ok(canonical) = root.canonicalize() else { return failed(CLEANUP_UNCHECKED) };
     let marker = job.data_root.join("mapset-locks").join(crate::pending::mapset_key(&canonical)).with_extension("journal");
@@ -459,7 +459,7 @@ pub(crate) fn preview_cleanup(
     let Some(files) = folder_keeps(data_root, root, &planned, &mut keeps) else {
         return StaleCleanupPlan::default();
     };
-    keep_project_named(root, manifest, keep, &mut keeps);
+    keep_project_named(data_root, root, manifest, keep, &mut keeps);
     let candidates = if take_over_samples {
         // The folder's names are the unwritten map's; `folder_keeps` read the planned text.
         let Some(released) = released_by_sweep_rules(data_root, root, takeover_candidates(&files), false, keep) else {
@@ -490,11 +490,11 @@ impl KeepContext {
 
 /// Adds to `retained` the dawsu! mixes `manifest` owns that another difficulty's dawsu! project
 /// names, as the sweep keeps them. While the difficulty is open its own project does not count.
-pub(crate) fn keep_project_named(root: &Path, manifest: &ExportOwnershipManifest, keep: &KeepContext, retained: &mut BTreeSet<String>) {
+pub(crate) fn keep_project_named(data: &Path, root: &Path, manifest: &ExportOwnershipManifest, keep: &KeepContext, retained: &mut BTreeSet<String>) {
     if manifest.owned_samples.is_empty() {
         return;
     }
-    let projects = crate::sweep::project_texts(keep.project_root.as_deref(), root, Some(&keep.open));
+    let projects = crate::sweep::project_texts(keep.project_root.as_deref(), data, root, Some(&keep.open));
     let (used, other_mode_indexes) = (BTreeSet::new(), BTreeSet::new());
     let rules = crate::sweep::KeepRules { used: &used, other_mode_indexes: &other_mode_indexes, projects: &projects, own_project: None, copies: &[] };
     retained.extend(manifest.owned_samples.keys().filter(|name| crate::sweep::is_kept_by_rules(name, name, &rules, false, false)).cloned());
@@ -517,7 +517,7 @@ pub(crate) fn released_by_sweep_rules(
     }
     let (disk_used, other_mode_indexes) = crate::sweep::sweep_uses(data, root).ok()?;
     let used = if after_write { disk_used } else { BTreeSet::new() };
-    let projects = crate::sweep::project_texts(keep.project_root.as_deref(), root, Some(&keep.open));
+    let projects = crate::sweep::project_texts(keep.project_root.as_deref(), data, root, Some(&keep.open));
     let rules = crate::sweep::KeepRules { used: &used, other_mode_indexes: &other_mode_indexes, projects: &projects, own_project: None, copies: &[] };
     Some(candidates.into_iter().filter(|name| !crate::sweep::is_kept_by_rules(name, name, &rules, false, false)).collect())
 }

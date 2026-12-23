@@ -12,7 +12,9 @@ pub(in crate::project_file) use bring::STOP_AFTER;
 
 use crate::export::transaction::settle::{self, Look};
 use crate::open_project::{OpenFailed, Roots};
+use crate::original_snapshot::snapshot_dir;
 use crate::preferences::recent_key as text;
+use crate::project::Project;
 use dawsu_foundation::display_path;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -93,10 +95,18 @@ pub(crate) fn is_same_path(a: &Path, b: &Path) -> bool {
 }
 
 /// The difficulties of `folder` that are gone while dawsu! still has work for them. Until one opens
-/// under its new name, that work needs its sounds.
-pub(crate) fn gone_difficulties(projects: &Path, folder: &Path) -> Vec<PathBuf> {
+/// under its new name, that work needs its sounds. The session of an older dawsu! does not say which
+/// map it is for, so it is looked for under the names of the original files.
+pub(crate) fn gone_difficulties(projects: &Path, data: &Path, folder: &Path) -> Vec<PathBuf> {
     let mut maps = find::maps_with_work(projects);
-    maps.retain(|map| map.parent().is_some_and(|parent| is_same_path(parent, folder)) && matches!(map.try_exists(), Ok(false)));
+    maps.retain(|map| map.parent().is_some_and(|parent| is_same_path(parent, folder)));
+    for name in find::difficulties(&snapshot_dir(data, folder)) {
+        let map = folder.join(name);
+        if !maps.iter().any(|known| is_same_path(known, &map)) && Project::files(projects, &map)[0].is_file() {
+            maps.push(map);
+        }
+    }
+    maps.retain(|map| matches!(map.try_exists(), Ok(false)));
     maps
 }
 
@@ -182,7 +192,7 @@ fn notices(plan: &find::Plan, brought: &bring::Brought, map: &Path, has_work: bo
         let place = if plan.folder.is_some() { "for the old folder" } else { "under its old name" };
         notices.push(Notice {
             title: "Some difficulties already have work here".into(),
-            body: format!("dawsu! did not replace it. The older work for {} is still kept {place}.", kept.join(", ")),
+            body: format!("dawsu! did not replace it. The work for {} is still kept {place}.", kept.join(", ")),
             stays: true,
         });
     }
