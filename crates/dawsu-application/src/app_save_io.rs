@@ -4,6 +4,7 @@
 //! - `open`: open, reload, revert and job cancel.
 //! - `poll`: the per-frame poll of background jobs and audition bursts.
 //! - `save`: output problems, the Save review, Save, Generate, Copy hitsounds and Apply output.
+//! - `save_done`: what follows a finished Save job.
 //! - `hs_diff`: creating a Hitsounds difficulty.
 //! - `folder_watch`: mapset sample folder and `.osu` watch, sample registration.
 //! - `load`: the open worker that reads a difficulty and restores its project.
@@ -17,6 +18,7 @@ pub(crate) mod osz_export;
 mod poll;
 mod save;
 pub(crate) use save::loose_rows;
+mod save_done;
 mod session;
 
 pub use load::problem_description;

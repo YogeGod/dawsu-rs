@@ -183,7 +183,7 @@ impl crate::Application {
         self.plugins.live_sync.last_error = None;
         self.plugins.live_sync.bump_coarse_revision();
         self.save_preferences();
-        if self.shell.preferences.live_sync_enabled && self.plugins.live_sync.spawned_tosu.is_none() {
+        if self.live_sync_runs() && self.plugins.live_sync.spawned_tosu.is_none() {
             self.spawn_tosu_auto_launch();
         }
     }

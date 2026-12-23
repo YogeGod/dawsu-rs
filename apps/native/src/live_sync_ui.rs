@@ -71,6 +71,7 @@ pub fn top_bar_pill(ui: &mut egui::Ui, app: &mut Application, icon_only: bool) -
 
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Live Sync"));
     let tip = match &view.status {
+        LiveSyncStatus::Off if view.paused => PAUSED.to_owned(),
         LiveSyncStatus::Off => "osu!stable Live Sync (off): configure".to_owned(),
         LiveSyncStatus::WaitingForTosu if view.direct_reader_available => {
             "Live Sync: waiting for osu!stable. Open a beatmap in osu!stable's editor.".to_owned()
@@ -91,6 +92,8 @@ pub fn top_bar_pill(ui: &mut egui::Ui, app: &mut Application, icon_only: bool) -
     response
 }
 
+const PAUSED: &str = "Live Sync is off while a project is open: osu! has the map open, not the project.";
+
 /// Popover body for Live Sync settings and actions (shared between the top-bar pill and narrow-window `…` menu).
 pub fn popover_contents(ui: &mut egui::Ui, app: &mut Application) {
     let p = crate::theme::palette();
@@ -105,7 +108,7 @@ pub fn popover_contents(ui: &mut egui::Ui, app: &mut Application) {
         ui.label(RichText::new("osu!stable Live Sync").font(crate::theme::semibold(13.5)).color(p.text));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let mut enabled = view.enabled;
-            if ui.checkbox(&mut enabled, "Enable Live Sync").changed() {
+            if ui.add_enabled(!view.paused, egui::Checkbox::new(&mut enabled, "Enable Live Sync")).on_disabled_hover_text(PAUSED).changed() {
                 app.set_live_sync_enabled(enabled);
             }
         });
@@ -268,6 +271,9 @@ pub fn conflict_banner(ui: &mut egui::Ui, app: &mut Application) {
 fn status_section(ui: &mut egui::Ui, app: &mut Application, view: &LiveSyncView) {
     let p = crate::theme::palette();
     match &view.status {
+        LiveSyncStatus::Off if view.paused => {
+            ui.label(RichText::new(PAUSED).small().color(p.muted));
+        }
         LiveSyncStatus::Off => {
             ui.label(RichText::new("Off. Enable to follow osu!stable editor transport and merge .osu saves.").small().color(p.muted));
         }

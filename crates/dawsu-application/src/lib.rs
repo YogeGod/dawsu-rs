@@ -78,6 +78,8 @@ mod mix_notes;
 pub mod mixer_fx;
 pub mod mixer_write;
 mod mixes;
+mod open_project;
+pub use open_project::ProjectQuestion;
 mod original_snapshot;
 pub mod osu_link;
 pub mod osz_budget;

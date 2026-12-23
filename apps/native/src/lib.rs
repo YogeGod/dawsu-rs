@@ -76,6 +76,7 @@ mod popovers;
 mod prefs;
 mod preview;
 mod problems;
+mod project_title;
 mod prompts;
 mod quasimode;
 mod quick_start;
@@ -410,34 +411,6 @@ impl Native {
         }
     }
 
-    fn pick_and_open_map(&mut self) {
-        #[cfg(test)]
-        {
-            self.open_map_dialog_requests += 1;
-        }
-        #[cfg(not(test))]
-        if let Some(map) = rfd::FileDialog::new().add_filter("osu! difficulty", &["osu"]).pick_file() {
-            self.app.request_open(map);
-            self.overview.arm_origin();
-            self.start.home = false;
-        }
-    }
-
-    fn pick_and_import_osz(&mut self) {
-        #[cfg(test)]
-        {
-            self.import_osz_dialog_requests += 1;
-        }
-        #[cfg(not(test))]
-        if let Some(paths) = rfd::FileDialog::new().set_title("Import .osz archives").add_filter("osu! beatmap archive", &["osz"]).pick_files()
-            && !paths.is_empty()
-        {
-            self.app.request_open_many(paths);
-            self.overview.arm_origin();
-            self.start.home = false;
-        }
-    }
-
     pub(crate) fn pick_and_attach_drum_stem(&mut self) {
         #[cfg(test)]
         {
@@ -603,6 +576,7 @@ impl Native {
         }
         self.roll.poll_background(&ctx, &mut self.app);
         let closing = closing::guard(&ctx, &mut self.app, &mut self.closing, &self.update_state, &mut self.prefs.update_armed);
+        project_title::update(&ctx, &self.app);
         let path = self.app.document().map(|d| d.path.clone());
         perf_probe::probe_end!(other_jobs);
         // Edits, undo and mutes change the view state: the lanes are read again when it does.

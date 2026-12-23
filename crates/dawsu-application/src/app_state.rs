@@ -3,8 +3,8 @@
 use crate::{
     Document, KeyMap, OutputProblem, PlatformRequest, Preferences, SelectionVolumeScope, WaveBin, WaveLevels, async_jobs, base_layer, bounce_plan, controller,
     default_copies, drum_editing, drum_view, drum_vst, export, export_manifest, keysound_live, keysound_ops, keysound_session, keysound_vst, lane_selection,
-    live_sync, media_preview, midi_record, mixer_fx, original_snapshot, osu_watch, output, preview_skin_audio, problems, project, recovery, sample_editor,
-    sample_watch,
+    live_sync, media_preview, midi_record, mixer_fx, open_project, original_snapshot, osu_watch, output, preview_skin_audio, problems, project, recovery,
+    sample_editor, sample_watch,
     save_job::{PendingSave, SaveEvents, SaveJob},
     skin_only, slider_body, song_object_select, sound_sets, stem_separation, sweep, volume_line, vst3,
 };
@@ -32,13 +32,18 @@ pub(crate) struct Loaded {
     pub(crate) outgoing_keep: Option<BTreeSet<String>>,
     /// Additional difficulties imported in a multi-file `.osz`/map batch (added to Recent).
     pub(crate) extra_imported: Vec<PathBuf>,
+    pub(crate) belongs: open_project::Belongs,
 }
 
 pub(crate) enum OpenSource {
+    /// A difficulty, an `.osz` or a project file.
     Map(PathBuf),
     MapBatch(Vec<PathBuf>),
     Recovery(PathBuf),
     Practice,
+    /// A project file, once the question about its unsaved work is answered.
+    Project(PathBuf, open_project::Choice),
+    SaveAs(Box<open_project::SaveAs>),
 }
 
 pub(crate) struct ReloadPreserve {
@@ -63,7 +68,7 @@ pub(crate) type OutputJobResult = (usize, Option<String>, Vec<String>, Option<st
 pub(crate) enum JobResult {
     Restore(u64, PathBuf, Box<Result<original_snapshot::Completion, String>>),
     Created(u64, Arc<AtomicBool>, Result<PathBuf, String>),
-    Open(Option<u64>, bool, Option<ReloadPreserve>, Result<Box<Loaded>, String>),
+    Open(Option<u64>, bool, Option<ReloadPreserve>, Result<Box<Loaded>, open_project::OpenFailed>),
     SongReady {
         generation: u64,
         song: Option<Arc<AudioClip>>,
@@ -126,7 +131,11 @@ pub(crate) type PendingLocators = ((f64, f64), (f64, Option<f64>, bool));
 pub(crate) struct DocSessionState {
     pub(crate) document: Option<Document>,
     pub(crate) project_root: Option<PathBuf>,
+    /// The difficulty's session. The project file (`.dawsuhs`) is `project_file`.
     pub(crate) project: Option<project::Project>,
+    pub(crate) project_file: Option<open_project::OpenProject>,
+    pub(crate) project_question: Option<open_project::ProjectQuestion>,
+    pub(crate) project_save: Option<open_project::ProjectSave>,
     pub(crate) base_layer: base_layer::SharedBaseRuntime,
     /// Counts loads and Saves of the open difficulty, for the Export preview's identity.
     pub(crate) document_generation: u64,

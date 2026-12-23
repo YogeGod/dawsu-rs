@@ -6,15 +6,20 @@
 //! No full path is ever in the file ([`paths`] takes them out when packing and again when
 //! opening), and [`stores`] is the one list of what goes in.
 
+pub(crate) mod links;
 mod open;
 mod pack;
 mod paths;
 mod stores;
 #[cfg(test)]
 mod tests;
+pub(crate) mod working;
 
 pub use open::{OpenRequest, Opened, open_project};
 pub use pack::{Expected, PackRequest, Packed, pack_project, save_project};
+pub(crate) use pack::{Finished, check_target, pack_beside};
+pub(crate) use paths::{find_missing, is_missing_file, keysounds_without_paths, session_without_paths};
+pub(crate) use stores::{records_of_map, records_of_mapset};
 
 use crate::vst3::Vst3PluginInfo;
 use dawsu_osu_format::{ArchiveError, OszLimits, ProjectArchive};
@@ -46,7 +51,7 @@ pub struct DataRoots<'a> {
 
 /// What a project remembers about the map it was made from. It stays the same at every save, but
 /// for a video that was added later.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Origin {
     pub project_id: String,
     /// SHA-256 of every map file as it came in, by its path in the mapset.
@@ -150,8 +155,25 @@ fn read_manifest(archive: &mut ProjectArchive) -> Result<Manifest, String> {
     Ok(manifest)
 }
 
+/// Which project a file holds, and which version of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Ids {
+    pub(crate) project: String,
+    pub(crate) save: String,
+}
+
+pub(crate) fn ids(path: &Path) -> Result<Ids, String> {
+    let mut archive = ProjectArchive::open(path, OszLimits::default()).map_err(text)?;
+    let manifest = read_manifest(&mut archive)?;
+    Ok(Ids { project: manifest.project_id, save: manifest.save_id })
+}
+
 /// The save ID of the project file at `path`: which version of the project it is.
 pub fn save_id(path: &Path) -> Result<String, String> {
-    let mut archive = ProjectArchive::open(path, OszLimits::default()).map_err(text)?;
-    Ok(read_manifest(&mut archive)?.save_id)
+    Ok(ids(path)?.save)
+}
+
+/// Whether `path` is named like a project file.
+pub fn is_project_file(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION))
 }

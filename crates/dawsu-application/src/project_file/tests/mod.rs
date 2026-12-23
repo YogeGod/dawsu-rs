@@ -13,6 +13,7 @@ mod other_defaults;
 mod round_trip;
 mod saving;
 mod store_list;
+mod working_folder;
 
 const RUN: &dyn Fn() -> bool = &|| false;
 

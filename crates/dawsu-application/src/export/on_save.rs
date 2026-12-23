@@ -105,7 +105,10 @@ impl Application {
         self.shell.status = format!("Saved [{}]. Exporting to your other difficulties…", self.version_name());
         let step = Step::Checking(self.export_check(source, &options).start());
         self.save_export.on_save = Some(OnSave { saved, options, step, open_next: None });
-        if let Some(path) = self.shell.pending_open.take() {
+        // A project first writes its file, and then opens it.
+        if self.doc_session.project_file.is_none()
+            && let Some(path) = self.shell.pending_open.take()
+        {
             self.open_after_export(path);
         }
         self.bump_view_revision();
@@ -114,6 +117,12 @@ impl Application {
     /// Opens `path` once the running export is done. False when none runs, or when another job
     /// holds the map.
     pub(crate) fn open_after_export(&mut self, path: PathBuf) -> bool {
+        // A project first writes its file, and then opens it.
+        if self.doc_session.project_file.is_some() && self.exports_after_save() {
+            self.shell.pending_open = Some(path);
+            self.bump_view_revision();
+            return true;
+        }
         let Some(run) = self.save_export.on_save.as_mut() else { return false };
         if let Step::Opening(next) = &mut run.step {
             // Nothing opens yet, so the last map asked for is the one.
