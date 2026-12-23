@@ -19,6 +19,8 @@ const KEYED_BY_MAP: &[&str] = &[
     "dawsu-application/src/pending.rs",
     "dawsu-application/src/pending/ownership.rs",
     "dawsu-application/src/project.rs",
+    // The list itself.
+    "dawsu-application/src/project_file/stores.rs",
     "dawsu-sound-sets/src/snapshot.rs",
 ];
 

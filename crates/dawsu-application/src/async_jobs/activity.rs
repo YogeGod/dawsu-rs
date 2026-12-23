@@ -16,6 +16,8 @@ impl Application {
             || self.media_preview_has_active_work()
             || self.playback.preview_skin_audio.is_active()
             || self.editor_view.sample_editor.has_active_work()
+            || self.doc_session.project_save.is_some()
+            || self.project_check_waits()
     }
 
     pub fn is_busy(&self) -> bool {
@@ -25,6 +27,7 @@ impl Application {
             || self.jobs.async_jobs.shared_base_apply_all.is_some()
             || self.save_export.export.cleaning_up()
             || self.editor_view.sample_editor.is_bouncing()
+            || self.is_saving_project()
     }
     pub(crate) fn is_mapset_busy(&self) -> bool {
         self.jobs.busy
@@ -32,5 +35,6 @@ impl Application {
             || self.jobs.async_jobs.shared_base_apply_all.is_some()
             || self.save_export.export.cleaning_up()
             || self.exports_after_save()
+            || self.is_saving_project()
     }
 }

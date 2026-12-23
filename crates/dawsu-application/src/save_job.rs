@@ -97,6 +97,11 @@ impl Application {
     }
 
     pub(crate) fn record_beatmap_save(&mut self, outcome: BeatmapSaveOutcome) {
+        // The map in osu! did not change, so there is nothing to reload there. The project's own
+        // message comes once its file is written.
+        if self.doc_session.project_file.is_some() {
+            return;
+        }
         self.save_export.saves.beatmap_revision = self.save_export.saves.beatmap_revision.wrapping_add(1);
         self.save_export.saves.outcome = Some(outcome);
         self.bump_view_revision();

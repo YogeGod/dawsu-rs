@@ -105,7 +105,10 @@ impl Application {
         self.shell.status = format!("Saved [{}]. Exporting to your other difficulties…", self.version_name());
         let step = Step::Checking(self.export_check(source, &options).start());
         self.save_export.on_save = Some(OnSave { saved, options, step, open_next: None });
-        if let Some(path) = self.shell.pending_open.take() {
+        // A project first writes its file, and then opens it.
+        if self.doc_session.project_file.is_none()
+            && let Some(path) = self.shell.pending_open.take()
+        {
             self.open_after_export(path);
         }
         self.bump_view_revision();

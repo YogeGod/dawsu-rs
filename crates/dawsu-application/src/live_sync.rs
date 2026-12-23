@@ -28,6 +28,8 @@ use std::time::Instant;
 #[derive(Clone, Debug, PartialEq)]
 pub struct LiveSyncView {
     pub enabled: bool,
+    /// Off because a project file is open.
+    pub paused: bool,
     pub status: LiveSyncStatus,
     pub direction: SyncDirection,
     pub audio_routing: SyncAudioRouting,
@@ -56,6 +58,8 @@ pub(crate) struct LiveSyncHandle {
     #[cfg(feature = "sync-diagnostics")]
     pub(crate) trace: diagnostics::Trace,
     source: Option<LiveSyncSource>,
+    /// A project file is open (`Application::pause_live_sync`).
+    pub(crate) paused: bool,
     pub(crate) simulated_source: bool,
     wake: Option<WakeCallback>,
     pub(crate) clock_lock: ClockLock,
@@ -115,6 +119,7 @@ impl Default for LiveSyncHandle {
             #[cfg(feature = "sync-diagnostics")]
             trace: diagnostics::Trace::default(),
             source: None,
+            paused: false,
             simulated_source: false,
             wake: None,
             clock_lock: ClockLock::new(),
@@ -243,7 +248,7 @@ impl LiveSyncHandle {
     }
 
     pub(crate) fn recompute_status(&mut self, prefs: &Preferences, doc: Option<&Document>) -> bool {
-        let next = compute_status(prefs.live_sync_enabled, self.connected_v2, self.connected_precise, self.latest_snapshot.as_ref(), doc);
+        let next = compute_status(prefs.live_sync_enabled && !self.paused, self.connected_v2, self.connected_precise, self.latest_snapshot.as_ref(), doc);
         if next != self.status {
             let left_synced = self.status == LiveSyncStatus::Synced && next != LiveSyncStatus::Synced;
             #[cfg(feature = "sync-diagnostics")]
@@ -316,7 +321,8 @@ impl Application {
             _ => (None, None),
         };
         LiveSyncView {
-            enabled: self.shell.preferences.live_sync_enabled,
+            enabled: self.live_sync_runs(),
+            paused: self.plugins.live_sync.paused,
             status: self.plugins.live_sync.status.clone(),
             direction: self.shell.preferences.live_sync_direction,
             audio_routing: self.shell.preferences.live_sync_audio_routing,
@@ -378,7 +384,33 @@ impl Application {
         }
     }
 
+    /// Switched on, and not paused by an open project.
+    pub(crate) fn live_sync_runs(&self) -> bool {
+        self.shell.preferences.live_sync_enabled && !self.plugins.live_sync.paused
+    }
+
+    /// osu! has the map open, never the project's copy of it, so Live Sync rests while a project
+    /// file is open. The mapper's choice stays for the next map.
+    pub(crate) fn pause_live_sync(&mut self, paused: bool) {
+        if self.plugins.live_sync.paused == paused {
+            return;
+        }
+        let enabled = self.shell.preferences.live_sync_enabled;
+        self.plugins.live_sync.paused = false;
+        if enabled {
+            self.set_live_sync_enabled(!paused);
+            // That also wrote the switch down as the mapper's choice.
+            self.shell.preferences.live_sync_enabled = true;
+            self.save_preferences();
+        }
+        self.plugins.live_sync.paused = paused;
+        self.plugins.live_sync.bump_coarse_revision();
+    }
+
     pub fn set_live_sync_enabled(&mut self, enabled: bool) {
+        if self.plugins.live_sync.paused {
+            return;
+        }
         if self.shell.preferences.live_sync_enabled == enabled && self.plugins.live_sync.source.is_some() == enabled {
             return;
         }
@@ -534,7 +566,7 @@ impl Application {
         self.poll_live_sync_tosu_launch();
         self.poll_live_sync_disk_merge();
 
-        if !self.shell.preferences.live_sync_enabled {
+        if !self.live_sync_runs() {
             self.plugins.live_sync.last_observed_seek_rev = self.playback.playhead_seek_revision;
             self.plugins.live_sync.pending_outbound_uri = None;
             return;

@@ -50,13 +50,14 @@ impl Application {
         let Some(document) = &self.doc_session.document else {
             return;
         };
+        let live_sync = self.live_sync_runs();
         if !cfg!(test) {
-            self.doc_session.osu_watch.set_live_sync_fast(self.shell.preferences.live_sync_enabled);
+            self.doc_session.osu_watch.set_live_sync_fast(live_sync);
         }
         if !self.doc_session.osu_watch.poll(&document.path, document.file.original_bytes()) {
             return;
         }
-        if self.shell.preferences.live_sync_enabled {
+        if live_sync {
             self.spawn_live_sync_disk_parse();
             return;
         }

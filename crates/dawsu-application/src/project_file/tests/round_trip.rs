@@ -100,7 +100,7 @@ fn a_project_opens_on_another_computer_with_the_same_hits_and_lanes() {
     assert_eq!(tree(&scratch.path("Songs")), songs, "packing changes nothing in the map's folder");
     assert_eq!(records(), data, "and nothing in the data folder");
 
-    let opened = there.open(&file, &scratch.path("there/open-projects/one")).unwrap();
+    let opened = there.open(&file, &scratch.path("there/opened/one")).unwrap();
     assert_eq!(there.session(&opened.map), here.session(&map), "the whole session");
     let after = open_app(&there, &defaults, &opened.map);
     let (a, b) = (before.document().unwrap(), after.document().unwrap());
@@ -131,7 +131,7 @@ fn every_record_comes_back_for_the_new_folder() {
     let file = scratch.path("Song.dawsuhs");
     let packed = here.pack(&map, &file).unwrap();
     assert!(packed.missing_sounds.is_empty());
-    let opened = there.open(&file, &scratch.path("there/open-projects/one")).unwrap();
+    let opened = there.open(&file, &scratch.path("there/opened/one")).unwrap();
     assert_eq!(opened.save_id, packed.save_id);
     assert_eq!(opened.origin, packed.origin);
 

@@ -2,6 +2,7 @@
 
 use super::paths::{Cleaner, Direction};
 use super::stores::{self, MapsetStore};
+use super::working;
 use super::{DataRoots, Difficulty, EXTENSION, FORMAT, KEPT_VERSIONS, LocalPlaces, MANIFEST, MAP, Manifest, NeededFile, NeededPlugin, Origin, text};
 use crate::pending::PendingSample;
 use crate::project::Project;
@@ -37,6 +38,8 @@ pub struct Packed {
     pub save_id: String,
     pub needed_plugins: Vec<NeededPlugin>,
     pub needed_files: Vec<NeededFile>,
+    /// Where those files are on this computer. Not in the file.
+    pub places: BTreeMap<NeededFile, PathBuf>,
     /// Sounds a session names whose kept copy was gone already, so they are not in the file.
     pub missing_sounds: Vec<String>,
 }
@@ -164,6 +167,7 @@ fn write_entries(
         save_id: new_id("save"),
         needed_plugins: needed.plugins.into_iter().collect(),
         needed_files: needed.files.into_iter().collect(),
+        places: needed.places,
         missing_sounds,
     };
     let manifest = Manifest {
@@ -229,16 +233,12 @@ pub fn save_project(
     cancel: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<(Packed, WriteOutcome), String> {
-    if !has_extension(&file_name(target)?, &[EXTENSION]) {
-        return Err(format!("A dawsu! project file ends in .{EXTENSION}."));
-    }
-    let folder = target.parent().filter(|p| !p.as_os_str().is_empty()).ok_or("Choose a folder for the project file.")?;
-    let folder = folder.canonicalize().map_err(|e| format!("Opening {}: {e}", folder.display()))?;
-    let mapset = request.map.parent().ok_or("Missing mapset folder")?.canonicalize().map_err(|e| e.to_string())?;
-    if folder.starts_with(&mapset) {
-        return Err("Save the project outside the map's own folder.".into());
-    }
-    let temp = temporary(&folder, &file_name(target)?);
+    let folder = check_target(request.roots.data, request.map, target)?;
+    let name = file_name(target)?;
+    working::remove_left_behind(&folder, |left| {
+        left.strip_prefix('.').and_then(|left| left.strip_prefix(&name)).and_then(|left| left.strip_prefix(PARTIAL)).is_some_and(super::valid_id)
+    });
+    let temp = temporary(&folder, &name);
     let packed = pack_project(request, &temp, cancel, progress)?;
     let is_current = || match expected {
         Expected::Anything => Ok(true),
@@ -253,7 +253,27 @@ pub fn save_project(
     Ok((packed, written))
 }
 
+/// The canonical folder of `target`. Refuses a place where dawsu! would later pack the project file
+/// into itself, or remove it.
+pub(crate) fn check_target(data: &Path, map: &Path, target: &Path) -> Result<PathBuf, String> {
+    if !super::is_project_file(target) {
+        return Err(format!("A dawsu! project file ends in .{EXTENSION}."));
+    }
+    let folder = target.parent().filter(|p| !p.as_os_str().is_empty()).ok_or("Choose a folder for the project file.")?;
+    let folder = folder.canonicalize().map_err(|e| format!("Opening {}: {e}", dawsu_foundation::display_path(folder)))?;
+    let mapset = map.parent().ok_or("Missing mapset folder")?.canonicalize().map_err(|e| e.to_string())?;
+    if folder.starts_with(&mapset) {
+        return Err("Save the project outside the map's own folder.".into());
+    }
+    if working::is_inside(data, &folder) {
+        return Err("Save the project outside dawsu!'s own data folder.".into());
+    }
+    Ok(folder)
+}
+
+const PARTIAL: &str = ".partial-";
+
 /// A free name beside the target that an `.osz` export and the next pack leave out.
 fn temporary(folder: &Path, name: &str) -> PathBuf {
-    folder.join(format!(".{name}.partial-{}", new_id("pack")))
+    folder.join(format!(".{name}{PARTIAL}{}", new_id("pack")))
 }

@@ -367,6 +367,14 @@ impl Checkpoint {
         }
     }
 
+    /// The same edit on `map`, a copy of the difficulty in a folder that can lack some files.
+    pub(super) fn moved_to(mut self, map: &Path) -> Self {
+        let folder = map.parent().unwrap_or(map);
+        self.files.retain(|name| folder.join(name).exists());
+        self.source = map.to_path_buf();
+        self
+    }
+
     pub(super) fn autosave_key(&self) -> AutosaveKey {
         (self.revision, self.pending_revision, self.working.hs_mode)
     }
@@ -485,6 +493,14 @@ impl WorkingHits {
 impl RecoveryCopy {
     pub(super) fn source(&self) -> &Path {
         &self.checkpoint.source
+    }
+
+    pub(super) fn id(&self) -> &str {
+        &self.offer.id
+    }
+
+    pub(super) fn created_ms(&self) -> u64 {
+        self.offer.created_ms
     }
 
     pub(super) fn files(&self) -> &[String] {

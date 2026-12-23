@@ -55,8 +55,11 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
         }
     }
     if ctx.input(|i| i.viewport().close_requested()) && !state.allowed {
+        if !app.is_busy() {
+            app.check_project_now();
+        }
         // A bounce or sound set save still writes files: `is_busy` does not count them.
-        if app.exports_after_save() {
+        if app.exports_after_save() || app.is_saving_project() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             state.pending_close_after_save = true;
             state.waits_for_export = true;
@@ -76,17 +79,17 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
     if !state.asking {
         return false;
     }
-    let beatmap = app.has_dirty_beatmap();
+    let what = match app.project_name() {
+        Some(project) => format!("Save or discard your changes to {project} before quitting."),
+        None if app.has_dirty_beatmap() => "Save or discard the current difficulty before quitting.".to_owned(),
+        None => "Save or discard unsaved Keysound changes before quitting.".to_owned(),
+    };
     let mut answer = None;
     let spec = crate::chrome::ModalSpec::new("closing", "Quit with unsaved changes?", 460.);
     let mut open = true;
     state.dialog_rect = Some(crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
         m.body(|ui| {
-            ui.label(if beatmap {
-                "Save or discard the current difficulty before quitting."
-            } else {
-                "Save or discard unsaved Keysound changes before quitting."
-            });
+            ui.label(what);
         });
         m.footer(|ui| {
             // Right to left, as the other dialogs: Cancel | Quit without saving | Save.
@@ -110,6 +113,7 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
         Some("discard") => {
             state.asking = false;
             state.pending_close_after_save = false;
+            app.drop_project_work();
             tidy(app);
             state.allowed = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);

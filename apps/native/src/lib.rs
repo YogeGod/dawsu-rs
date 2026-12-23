@@ -76,6 +76,7 @@ mod popovers;
 mod prefs;
 mod preview;
 mod problems;
+mod project_title;
 mod prompts;
 mod quasimode;
 mod quick_start;
@@ -416,7 +417,7 @@ impl Native {
             self.open_map_dialog_requests += 1;
         }
         #[cfg(not(test))]
-        if let Some(map) = rfd::FileDialog::new().add_filter("osu! difficulty", &["osu"]).pick_file() {
+        if let Some(map) = rfd::FileDialog::new().add_filter("osu! difficulty or dawsu! project", &["osu", "dawsuhs"]).pick_file() {
             self.app.request_open(map);
             self.overview.arm_origin();
             self.start.home = false;
@@ -603,6 +604,7 @@ impl Native {
         }
         self.roll.poll_background(&ctx, &mut self.app);
         let closing = closing::guard(&ctx, &mut self.app, &mut self.closing, &self.update_state, &mut self.prefs.update_armed);
+        project_title::update(&ctx, &self.app);
         let path = self.app.document().map(|d| d.path.clone());
         perf_probe::probe_end!(other_jobs);
         // Edits, undo and mutes change the view state: the lanes are read again when it does.

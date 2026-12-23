@@ -1,0 +1,453 @@
+//! The project file (`.dawsuhs`) that is open. The map being edited is then in the project's working
+//! folder, so everything else in dawsu! treats it as a normal map, and Save also writes the file.
+
+mod content;
+mod load;
+mod save;
+#[cfg(test)]
+mod tests;
+
+pub use load::ProjectQuestion;
+pub(crate) use load::{Belongs, Choice, Found, Here, OpenFailed, SaveAs};
+pub(crate) use save::ProjectSave;
+
+use crate::app_state::Loaded;
+use crate::project::SessionSettings;
+use crate::project_file::working::{State, WorkingFolder};
+use crate::project_file::{self, DataRoots, LocalPlaces, links};
+use crate::{Application, OpenSource, recovery};
+use content::{Content, Reading};
+use dawsu_keysounding::KeysoundProject;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+/// How often a change is compared with the project file.
+const CHECK_INTERVAL: Duration = Duration::from_secs(1);
+
+/// [`DataRoots`] for a worker thread.
+#[derive(Clone, Debug)]
+pub(crate) struct Roots {
+    pub(crate) data: PathBuf,
+    pub(crate) projects: PathBuf,
+    pub(crate) legacy: Option<PathBuf>,
+}
+
+impl Roots {
+    pub(crate) fn as_ref(&self) -> DataRoots<'_> {
+        DataRoots { data: &self.data, projects: &self.projects, legacy: self.legacy.as_deref() }
+    }
+}
+
+/// The open project.
+pub(crate) struct OpenProject {
+    folder: WorkingFolder,
+    state: State,
+    /// What the project file holds. `None` when that is not known: after a crash, and until a new
+    /// project is saved. It then has unsaved work until the next Save.
+    packed: Option<Content>,
+    /// The working folder was made for this open, which removes it again if it fails.
+    fresh: bool,
+    /// The working folder with older work that the mapper chose to drop for this one.
+    replaces: Option<PathBuf>,
+    /// The mapper chose to drop the unsaved work.
+    let_go: bool,
+    check: Check,
+}
+
+#[derive(Default)]
+struct Check {
+    running: Option<mpsc::Receiver<Content>>,
+    /// The view revision of the last check.
+    seen: Option<u64>,
+    last: Option<Instant>,
+}
+
+impl OpenProject {
+    fn new(folder: WorkingFolder, state: State) -> Self {
+        Self { folder, state, packed: None, fresh: false, replaces: None, let_go: false, check: Check::default() }
+    }
+
+    fn name(&self) -> String {
+        self.state.file.file_name().unwrap_or_default().to_string_lossy().into_owned()
+    }
+
+    /// For an open that did not go through.
+    fn abandon(self, roots: &Roots) {
+        if self.fresh {
+            let _ = self.folder.remove(&roots.as_ref());
+        }
+    }
+}
+
+impl Belongs {
+    pub(crate) fn abandon(self, roots: Option<&Roots>) {
+        if let (Self::Project(project), Some(roots)) = (self, roots) {
+            project.abandon(roots);
+        }
+    }
+}
+
+impl Application {
+    /// The `.dawsuhs` that is open. The title and Recent show it instead of the map.
+    pub fn project_file(&self) -> Option<&Path> {
+        self.doc_session.project_file.as_ref().map(|project| project.state.file.as_path())
+    }
+
+    /// Its file name.
+    pub fn project_name(&self) -> Option<String> {
+        self.doc_session.project_file.as_ref().map(OpenProject::name)
+    }
+
+    /// The project has work that is not in its file, besides unsaved hits and keysounds.
+    pub fn project_unsaved(&self) -> bool {
+        self.doc_session.project_file.as_ref().is_some_and(|project| project.state.unsaved)
+    }
+
+    /// The question about earlier unsaved work, while it waits for an answer.
+    pub fn project_question(&self) -> Option<&ProjectQuestion> {
+        self.doc_session.project_question.as_ref()
+    }
+
+    /// `Some(true)` goes on with the unsaved work, `Some(false)` drops it and opens the file.
+    pub fn answer_project_question(&mut self, go_on: Option<bool>) {
+        if self.is_mapset_busy() {
+            return;
+        }
+        let Some(ProjectQuestion { file, folder, .. }) = self.doc_session.project_question.take() else { return };
+        self.bump_view_revision();
+        match go_on {
+            Some(true) => self.open_now(OpenSource::Project(file, Choice::Continue(folder))),
+            Some(false) => self.open_now(OpenSource::Project(file, Choice::Saved(folder))),
+            None => self.keep_project_work(),
+        }
+    }
+
+    pub(crate) fn project_roots(&self) -> Option<Roots> {
+        let legacy = self.shell.persist_preferences.then(crate::data_folder::legacy_editor_folder).flatten().map(|base| base.join("projects"));
+        self.doc_session.project_root.clone().map(|projects| Roots { data: self.shell.data_root.clone(), projects, legacy })
+    }
+
+    pub(crate) fn project_place(&self) -> Here {
+        Here {
+            roots: self.project_roots(),
+            plugins: self.plugins.vst3.scanned_plugins().to_vec(),
+            own: self.doc_session.project_file.as_ref().map(|project| project.folder.path().to_path_buf()),
+        }
+    }
+
+    /// Whether opening `path` stays in the open project.
+    fn stays_in_project(&self, path: &Path) -> bool {
+        self.doc_session.project_file.as_ref().is_some_and(|project| project.folder.holds(path))
+    }
+
+    /// Whether opening `path` would lose work, so that dawsu! asks first. Another difficulty of
+    /// the same project keeps everything but the unsaved hits and keysounds.
+    pub(crate) fn asks_before_opening(&mut self, path: &Path) -> bool {
+        self.check_project_now();
+        self.has_unsaved_map() || self.project_unsaved() && !self.stays_in_project(path)
+    }
+
+    /// The mapper drops the unsaved work: the next close, or open of something else, leaves it.
+    pub fn drop_project_work(&mut self) {
+        if let Some(project) = &mut self.doc_session.project_file {
+            project.let_go = true;
+        }
+    }
+
+    /// The close or open did not happen after all.
+    pub(crate) fn keep_project_work(&mut self) {
+        if let Some(project) = &mut self.doc_session.project_file {
+            project.let_go = false;
+        }
+    }
+
+    /// The map just opened belongs to this. Leaves the project that was open when it is another.
+    pub(crate) fn enter_project(&mut self, belongs: Belongs) {
+        let saving_as = matches!(self.doc_session.project_save, Some(ProjectSave::Opening));
+        match belongs {
+            Belongs::SameProject => {}
+            Belongs::Map => self.leave_project(),
+            Belongs::Project(mut project) => {
+                if saving_as {
+                    // Its unsaved work went along to the new project.
+                    self.drop_project_work();
+                }
+                self.leave_project();
+                if let Some(folder) = project.replaces.take() {
+                    let_go(&self.shell.data_root, &folder);
+                }
+                project.fresh = false;
+                self.doc_session.project_file = Some(*project);
+            }
+        }
+        self.pause_live_sync(self.doc_session.project_file.is_some());
+        if !saving_as {
+            self.doc_session.project_save = None;
+        }
+    }
+
+    /// The map closes, and its project with it. Live Sync rests until the next map opens: a window
+    /// that closes must not start it again.
+    pub(crate) fn close_project(&mut self) {
+        self.leave_project();
+        self.doc_session.project_save = None;
+    }
+
+    /// Lets the working folder go. Unsaved work is offered again at the next open, unless the
+    /// mapper dropped it.
+    fn leave_project(&mut self) {
+        let Some(mut project) = self.doc_session.project_file.take() else { return };
+        if project.let_go {
+            if let Some(id) = &self.recovery.restored_recovery {
+                let _ = recovery::archive(&self.shell.data_root, id);
+            }
+            archive_copies(&self.shell.data_root, project.folder.path());
+            project.state.unsaved = false;
+            let _ = project.folder.write_state(&project.state);
+        }
+        self.bump_view_revision();
+    }
+
+    /// The open ended without a map. Returns the error to show; a question shows none.
+    pub(crate) fn project_open_failed(&mut self, failed: OpenFailed) -> Option<String> {
+        self.keep_project_work();
+        let saving_as = matches!(self.doc_session.project_save, Some(ProjectSave::Opening));
+        if saving_as {
+            self.doc_session.project_save = None;
+        }
+        match failed {
+            OpenFailed::Error(error) if saving_as => Some(format!("The project was not saved: {error}")),
+            OpenFailed::Error(error) => Some(error),
+            OpenFailed::Ask(question) => {
+                self.shell.status = "This project has unsaved work.".into();
+                self.doc_session.project_question = Some(question);
+                None
+            }
+        }
+    }
+
+    /// What was loaded is not opened after all. True when it was for Save project as….
+    pub(crate) fn give_up_open(&mut self, loaded: Loaded) -> bool {
+        self.keep_project_work();
+        let saving_as = matches!(self.doc_session.project_save, Some(ProjectSave::Opening));
+        if saving_as {
+            if let Some(copy) = &loaded.recovery {
+                recovery::remove_copy(&self.shell.data_root, copy.id());
+            }
+            self.doc_session.project_save = None;
+        }
+        loaded.belongs.abandon(self.project_roots().as_ref());
+        saving_as
+    }
+
+    /// The outgoing difficulty was edited while the next one loaded: nothing is opened yet.
+    pub(crate) fn put_off_open(&mut self, loaded: Loaded) {
+        let next = match &loaded.belongs {
+            Belongs::Project(project) => project.state.file.clone(),
+            _ => loaded.document.path.clone(),
+        };
+        if self.give_up_open(loaded) {
+            self.shell.error = Some("The project was not saved: the map changed meanwhile. Try again.".into());
+            return;
+        }
+        self.shell.pending_open = Some(next);
+        self.shell.status = "The outgoing difficulty changed. Review your edits before switching.".into();
+    }
+
+    /// Puts what was opened in Recent: the project file, not the map in its working folder. A new
+    /// project comes there once it is saved.
+    pub(crate) fn remember_opened(&mut self, map: PathBuf) {
+        let opened = match &self.doc_session.project_file {
+            Some(project) if project.state.save_id.is_none() => return,
+            Some(project) => project.state.file.clone(),
+            None => map,
+        };
+        crate::preferences::remember_recent(&mut self.shell.preferences.recent, opened);
+    }
+
+    /// Everything about the project that the opened difficulty changes, once its session is in
+    /// place.
+    pub(crate) fn project_difficulty_opened(&mut self) {
+        if self.doc_session.project_file.is_none() {
+            return;
+        }
+        let Some(open) = self.open_difficulty_name() else { return };
+        let on_disk = self.doc_session.project.as_ref().filter(|session| session.has_saved_file);
+        let on_disk = on_disk.and_then(|session| content::session_mark(&session.settings).ok());
+        let live = self.live_session_mark();
+        let revision = self.editor_view.view_revision;
+        let Some(project) = &mut self.doc_session.project_file else { return };
+        // Opening a difficulty fills in what its session did not say. That is not the mapper's work.
+        if let (Some(packed), Some(live)) = (&mut project.packed, live)
+            && packed.session(&open) == on_disk.as_ref()
+        {
+            packed.set_session(&open, live);
+        }
+        project.check.seen = Some(revision);
+        project.check.last = Some(Instant::now());
+        project.state.open_difficulty = open;
+        if let Err(error) = project.folder.write_state(&project.state) {
+            self.shell.warnings.push(error);
+        }
+        self.shell.warnings.extend(self.missing_in_project());
+    }
+
+    fn open_difficulty_name(&self) -> Option<String> {
+        self.doc_session.document.as_ref()?.path.file_name()?.to_str().map(str::to_owned)
+    }
+
+    fn live_session_mark(&self) -> Option<String> {
+        self.session_settings(None, None, None, None).and_then(|settings| content::session_mark(&settings).ok())
+    }
+
+    /// Names the plug-ins, SoundFonts and stem of the open difficulty that are not on this computer.
+    fn missing_in_project(&self) -> Option<String> {
+        let (_, _, missing) = self.project_with_places()?;
+        (!missing.is_empty()).then(|| format!("Not on this computer: {}. Their settings stay in the project.", missing.join(", ")))
+    }
+
+    /// The live session and keysounds with everything that is on this computer now, and the names
+    /// of what is not.
+    fn project_with_places(&self) -> Option<(SessionSettings, KeysoundProject, Vec<String>)> {
+        let project = self.doc_session.project_file.as_ref()?;
+        let places = links::read(&self.shell.data_root, &project.state.origin.project_id).map(|links| links.places()).unwrap_or_default();
+        let here = LocalPlaces { plugins: self.plugins.vst3.scanned_plugins(), files: Some(&places) };
+        let (mut settings, mut keysounds) = (self.session_settings(None, None, None, None)?, self.keysound.keysounds.clone());
+        let missing = project_file::find_missing(&mut settings, &mut keysounds, here);
+        Some((settings, keysounds, missing))
+    }
+
+    /// After a plug-in scan: loads the plug-ins that the open project lacked and that are there now.
+    pub(crate) fn find_project_plugins(&mut self) {
+        let Some((settings, keysounds, _)) = self.project_with_places() else { return };
+        let is_lacking = |path: &str| !path.is_empty() && !Path::new(path).is_absolute();
+        if let Some(kit) = settings.drum_vst
+            && self.plugins.drum_vst_saved.as_ref().is_some_and(|saved| is_lacking(&saved.plugin_path))
+            && !is_lacking(&kit.plugin_path)
+        {
+            self.plugins.drum_vst_saved = Some(kit.clone());
+            self.spawn_drum_vst_restore(kit);
+        }
+        let effects = self.session_settings(None, None, None, None).and_then(|now| now.mixer_fx);
+        if settings.mixer_fx != effects {
+            self.spawn_restore_mixer_fx_from_session(settings.mixer_fx);
+        }
+        if keysounds != self.keysound.keysounds {
+            self.keysound.keysounds = keysounds;
+            self.spawn_keysound_vst3_restore();
+        }
+        self.bump_view_revision();
+    }
+
+    fn project_reading(&self) -> Option<Reading> {
+        self.doc_session.project_file.as_ref()?;
+        let map = &self.doc_session.document.as_ref()?.path;
+        Some(Reading {
+            roots: self.project_roots()?,
+            folder: map.parent()?.to_path_buf(),
+            open: self.open_difficulty_name().zip(self.live_session_mark()),
+            open_keysounds: self.keysounds_elsewhere(),
+        })
+    }
+
+    /// The open keysound project, when it is not in dawsu!'s own place for this map.
+    fn keysounds_elsewhere(&self) -> Option<PathBuf> {
+        let map = &self.doc_session.document.as_ref()?.path;
+        let open = self.keysound.keysound_history.project_path.clone()?;
+        (open != crate::keysound_session::default_dawsuks_path_for(&self.shell.data_root, map)).then_some(open)
+    }
+
+    /// Compares the project with its file now, before a question depends on it.
+    pub fn check_project_now(&mut self) {
+        if self.doc_session.project_file.as_ref().is_none_or(|project| project.packed.is_none()) {
+            return;
+        }
+        let Some(reading) = self.project_reading() else { return };
+        self.compare_project(&reading.read());
+    }
+
+    /// After a change, compares the project with its file on a worker, at most once a second.
+    pub(crate) fn poll_project(&mut self) {
+        self.poll_project_save();
+        let revision = self.editor_view.view_revision;
+        let idle = !self.jobs.busy && self.doc_session.project_save.is_none() && !self.is_stroke_open();
+        let Some(project) = &mut self.doc_session.project_file else { return };
+        if let Some(running) = &project.check.running {
+            match running.try_recv() {
+                Ok(content) => {
+                    project.check.running = None;
+                    if idle {
+                        self.compare_project(&content);
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => project.check.running = None,
+            }
+            return;
+        }
+        let due = project.packed.is_some() && project.check.seen != Some(revision) && project.check.last.is_none_or(|last| last.elapsed() >= CHECK_INTERVAL);
+        if !idle || !due {
+            return;
+        }
+        project.check.seen = Some(revision);
+        project.check.last = Some(Instant::now());
+        let Some(reading) = self.project_reading() else { return };
+        let (send, receive) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = send.send(reading.read());
+        });
+        if let Some(project) = &mut self.doc_session.project_file {
+            project.check.running = Some(receive);
+        }
+    }
+
+    /// A change waits to be compared, so the window has to keep drawing.
+    pub(crate) fn project_check_waits(&self) -> bool {
+        self.doc_session
+            .project_file
+            .as_ref()
+            .is_some_and(|project| project.check.running.is_some() || project.packed.is_some() && project.check.seen != Some(self.editor_view.view_revision))
+    }
+
+    fn compare_project(&mut self, now: &Content) {
+        let Some(packed) = self.doc_session.project_file.as_ref().and_then(|project| project.packed.as_ref()) else { return };
+        let changed = packed != now;
+        if let Err(error) = self.set_project_unsaved(changed) {
+            self.shell.status = error;
+        }
+    }
+
+    /// Also writes it down, so that a crash loses nothing.
+    fn set_project_unsaved(&mut self, unsaved: bool) -> Result<(), String> {
+        let Some(project) = &mut self.doc_session.project_file else { return Ok(()) };
+        if project.state.unsaved == unsaved {
+            return Ok(());
+        }
+        project.state.unsaved = unsaved;
+        let written = project.folder.write_state(&project.state);
+        self.bump_view_revision();
+        // The bump is not a change to compare again.
+        if let Some(project) = &mut self.doc_session.project_file {
+            project.check.seen = Some(self.editor_view.view_revision);
+        }
+        written
+    }
+}
+
+/// Marks the work in `folder` as not wanted. A folder that another window took meanwhile stays.
+fn let_go(data: &Path, folder: &Path) {
+    if let Ok(Some((held, mut state))) = WorkingFolder::enter(folder) {
+        archive_copies(data, folder);
+        state.unsaved = false;
+        let _ = held.write_state(&state);
+    }
+}
+
+/// Puts the recovery copies of a working folder away, so the start screen does not offer work that
+/// the mapper dropped.
+fn archive_copies(data: &Path, folder: &Path) {
+    for copy in recovery::mapset_copies(data, &folder.join("map")).unwrap_or_default() {
+        let _ = recovery::archive(data, copy.id());
+    }
+}

@@ -231,6 +231,18 @@ impl ExportOszDialog {
     }
 }
 
+/// "5 minutes ago", for a question about older work.
+fn age_text(age: std::time::Duration) -> String {
+    let minutes = age.as_secs() / 60;
+    let (count, unit) = match minutes {
+        0 => return "just now".into(),
+        1..60 => (minutes, "minute"),
+        60..1440 => (minutes / 60, "hour"),
+        _ => (minutes / 1440, "day"),
+    };
+    format!("{count} {unit}{} ago", if count == 1 { "" } else { "s" })
+}
+
 /// A modal window with `title`, explicit width/max_height, its body and its buttons (the last one is the default).
 fn modal_sized(
     ctx: &egui::Context,
@@ -264,7 +276,7 @@ fn modal_sized(
                 ui.spacing_mut().item_spacing.x = 8.0;
                 for (i, label) in buttons.iter().enumerate().rev() {
                     let is_primary = i + 1 == buttons.len();
-                    let is_danger = matches!(*label, "Discard" | "Revert");
+                    let is_danger = matches!(*label, "Discard" | "Revert" | "Drop it");
                     let resp = if is_danger && is_primary {
                         crate::chrome::danger_button(ui, label, true, true)
                     } else if is_danger {
@@ -520,12 +532,37 @@ pub fn show(ctx: &egui::Context, app: &mut Application, cache: &mut PromptCache)
         }
         return true;
     }
-    if app.has_pending_open() {
+    if let Some(question) = app.project_question() {
+        let name = question.file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let age = question.written.elapsed().map_or_else(|_| "just now".to_owned(), age_text);
+        match modal(
+            ctx,
+            "Continue your unsaved work?",
+            |ui| {
+                ui.label(format!("{name} has work from {age} that was never saved in the file."));
+                ui.add_space(4.0);
+                ui.label("Continue with it, or drop it and open the file as it was last saved.");
+            },
+            &["Cancel", "Drop it", "Continue"],
+        ) {
+            Some(2) => app.answer_project_question(Some(true)),
+            Some(1) => app.answer_project_question(Some(false)),
+            Some(_) => app.answer_project_question(None),
+            None => {}
+        }
+        return true;
+    }
+    // While a project is being saved, what opens next waits for it without a question.
+    if app.has_pending_open() && !app.is_saving_project() {
+        let what = match app.project_name() {
+            Some(project) => format!("{project} has unsaved changes."),
+            None => "The open difficulty has unsaved changes.".to_owned(),
+        };
         match modal(
             ctx,
             "Save changes before opening?",
             |ui| {
-                ui.label("The open difficulty has unsaved changes.");
+                ui.label(what);
             },
             &["Cancel", "Discard", "Save"],
         ) {
