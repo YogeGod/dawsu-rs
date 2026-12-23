@@ -1,0 +1,128 @@
+//! The open mapset's background picture, read and shrunk by a worker. One picture at a time.
+
+use eframe::egui::{self, Color32, TextureHandle, TextureId, Vec2, vec2};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+
+/// The picture is shrunk to this width: enough for the widest window it fills.
+const MAX_WIDTH: u32 = 1920;
+/// Larger files are left out (the largest ranked backgrounds are a few MB).
+const MAX_BYTES: u64 = 32 * 1024 * 1024;
+/// How long the picture takes to fade in, in seconds.
+const FADE_S: f32 = 0.25;
+/// How often to look while the worker reads.
+const POLL: std::time::Duration = std::time::Duration::from_millis(40);
+
+struct Decoded {
+    size: [usize; 2],
+    rgba: Vec<u8>,
+    tint: Option<Color32>,
+}
+
+#[derive(Default)]
+pub(crate) struct Background {
+    /// The `.osu` file the picture was asked for.
+    of: Option<PathBuf>,
+    job: Option<mpsc::Receiver<Option<Decoded>>>,
+    texture: Option<TextureHandle>,
+    tint: Option<Color32>,
+}
+
+impl std::fmt::Debug for Background {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Background").field("of", &self.of).field("reading", &self.job.is_some()).field("tint", &self.tint).finish()
+    }
+}
+
+/// What to draw this frame.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Picture {
+    pub(crate) texture: Option<(TextureId, Vec2)>,
+    pub(crate) tint: Option<Color32>,
+    /// 0 to 1 while it fades in.
+    pub(crate) shown: f32,
+}
+
+impl Background {
+    /// The background of the mapset `osu` is in. The first call for a mapset starts the worker;
+    /// difficulties of one folder share the picture. `None` lets go of it.
+    pub(crate) fn show(&mut self, ctx: &egui::Context, osu: Option<&Path>, still: bool) -> Picture {
+        if self.of.as_deref().and_then(Path::parent) != osu.and_then(Path::parent) {
+            *self = Self { of: osu.map(Path::to_path_buf), ..Self::default() };
+            if let Some(osu) = osu.map(Path::to_path_buf) {
+                let (send, receive) = mpsc::channel();
+                std::thread::spawn(move || send.send(decode(&osu)));
+                self.job = Some(receive);
+            }
+        }
+        if let Some(job) = &self.job {
+            match job.try_recv() {
+                Ok(decoded) => {
+                    self.job = None;
+                    if let Some(d) = decoded {
+                        let image = egui::ColorImage::from_rgba_unmultiplied(d.size, &d.rgba);
+                        self.texture = Some(ctx.load_texture("mapset-background", image, egui::TextureOptions::LINEAR));
+                        self.tint = d.tint;
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(POLL),
+                Err(mpsc::TryRecvError::Disconnected) => self.job = None,
+            }
+        }
+        // One id for each mapset, so every picture fades in from nothing.
+        let id = egui::Id::unique(("mapset-background-shown", self.of.as_deref().and_then(Path::parent)));
+        let shown = ctx.animate_bool_with_time(id, self.texture.is_some(), if still { 0.0 } else { FADE_S });
+        let texture = self.texture.as_ref().map(|t| (t.id(), t.size_vec2()));
+        Picture { texture, tint: self.tint, shown }
+    }
+}
+
+fn decode(osu: &Path) -> Option<Decoded> {
+    let path = dawsu_application::view::resolve_mapset_background_path(osu)?;
+    let meta = std::fs::metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_BYTES {
+        return None;
+    }
+    let mut picture = image::load_from_memory(&std::fs::read(&path).ok()?).ok()?;
+    if picture.width() > MAX_WIDTH {
+        picture = picture.thumbnail(MAX_WIDTH, u32::MAX);
+    }
+    let rgba = picture.into_rgba8();
+    let size = [rgba.width() as usize, rgba.height() as usize];
+    let rgba = rgba.into_raw();
+    Some(Decoded { size, tint: super::hue::of_picture(&rgba), rgba })
+}
+
+/// The part of a picture of `size` that fills an area of `area`, as texture coordinates: nothing
+/// is stretched, and what does not fit is cut from both sides, a little more from the bottom.
+pub(crate) fn cover(size: Vec2, area: Vec2) -> egui::Rect {
+    if size.x <= 0.0 || size.y <= 0.0 || area.x <= 0.0 || area.y <= 0.0 {
+        return egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1.0, 1.0));
+    }
+    let scale = (area.x / size.x).max(area.y / size.y);
+    let part = area / (size * scale);
+    egui::Rect::from_min_size(egui::pos2((1.0 - part.x) * 0.5, (1.0 - part.y) * 0.4), part)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_fills_the_area_without_stretching() {
+        for (size, area) in [(vec2(1920.0, 1080.0), vec2(1600.0, 172.0)), (vec2(500.0, 900.0), vec2(1024.0, 118.0)), (vec2(4000.0, 300.0), vec2(800.0, 200.0))]
+        {
+            let uv = cover(size, area);
+            let shown = uv.size() * size;
+            assert!((shown.x / shown.y - area.x / area.y).abs() < 1e-3, "{size:?} in {area:?}: {uv:?}");
+            assert!(uv.min.x >= 0.0 && uv.min.y >= 0.0 && uv.max.x <= 1.0001 && uv.max.y <= 1.0001);
+            assert!((uv.width() - 1.0).abs() < 1e-4 || (uv.height() - 1.0).abs() < 1e-4, "one side is whole");
+        }
+        assert_eq!(cover(Vec2::ZERO, vec2(10.0, 10.0)).size(), vec2(1.0, 1.0));
+    }
+
+    #[test]
+    fn a_missing_picture_is_no_picture() {
+        assert!(decode(Path::new("no such folder/map.osu")).is_none());
+    }
+}

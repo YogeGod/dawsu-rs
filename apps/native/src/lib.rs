@@ -59,6 +59,7 @@ mod lane_select;
 mod lanes;
 mod list_filter;
 mod live_sync_ui;
+mod map_scene;
 mod menu_requests;
 mod menus;
 mod menus_data;
@@ -86,6 +87,7 @@ mod roll;
 mod roll_tracks;
 mod sample_editor;
 pub mod schemes;
+mod screens;
 mod shared_base;
 mod skin;
 mod slider_lanes;
@@ -1402,33 +1404,7 @@ impl Native {
         timeline_paint::drum_guides::sync(ui.ctx(), &mut self.app);
         self.sample_editor_ui.drum_name = sample_editor::drum_name(&self.app, self.scene.as_ref());
         sample_editor::show(ui, &mut self.app, &mut self.sample_editor_ui);
-        let mut picker_opened_by_editor = false;
-        if showing_start {
-            let _ = self.transport.take_jumped_ms();
-            self.mixer_rect = None;
-            self.zones = workspace_zones::ZoneRects::default();
-            self.view.mixer = false;
-            let opening = self.app.is_busy() || self.app.has_pending_open();
-            egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::palette().canvas)).show(ui, |ui| {
-                self.revert.start_button(ui, &mut self.app);
-                if let Some(start::Ask::Preferences(tab)) = start::show(ui, &mut self.app, &mut self.start) {
-                    self.prefs.show_tab(tab);
-                }
-            });
-            if !opening && (self.app.is_busy() || self.app.has_pending_open()) {
-                self.overview.arm_origin();
-            }
-        } else if !self.overview.is_editor() {
-            // The Overview screen in place of the editor body (plan § 8.2 M3, M5).
-            self.mixer_rect = None;
-            self.zones = workspace_zones::ZoneRects::default();
-            self.show_overview(ui, overview_ask);
-        } else {
-            let picker_before = self.tool_picker.is_some();
-            perf_probe::probe!("show_editor");
-            self.show_editor(ui, &ctx, &path, other_modal);
-            picker_opened_by_editor = !picker_before && self.tool_picker.is_some();
-        }
+        let picker_opened_by_editor = self.show_screen(ui, showing_start, overview_ask, &path, other_modal);
         perf_probe::probe!(windows = "windows");
         let editing_text = ctx.text_edit_focused();
         ctx.data_mut(|d| d.insert_temp(text_focus, editing_text));

@@ -2,7 +2,7 @@
 //! hand; one undo step per gesture; 6-100 %; no `.osu` change; no seek or open), and P3-05 S7: the
 //! Group header and the "Write volume curves…" button.
 
-use super::overview_screen::{click_at, four_diff_mapset, history_version, osu_bytes, row_rect};
+use super::overview_screen::{click_at, four_diff_mapset, history_version, names_w, osu_bytes, row_rect};
 use super::*;
 use crate::overview_screen::Screen;
 use crate::overview_screen::volume_header;
@@ -33,10 +33,19 @@ fn open_at(scratch: &Scratch, rows: usize, size: egui::Vec2) -> (Harness<'static
     (harness, fs::canonicalize(&hard).unwrap())
 }
 
-/// Unfolds `version`'s lane and waits until its curves are loaded (or read-only).
+/// Selects `version`, so its row unfolds.
+fn select(harness: &mut Harness<'_, Native>, version: &str) {
+    let row = row_rect(harness, version);
+    click_at(harness, egui::pos2(row.right() - 40.0, row.center().y), 1);
+}
+
+/// Selects `version`, shows its volume lane and waits until its curves are loaded (or read-only).
 fn unfold(harness: &mut Harness<'_, Native>, version: &str) {
-    let at = harness.get_by_label(&format!("Vol: {version}")).rect().center();
-    click_at(harness, at, 1);
+    select(harness, version);
+    if harness.query_by_label(&format!("Vol lane: {version}")).is_none() {
+        let at = harness.get_by_label(&format!("Vol: {version}")).rect().center();
+        click_at(harness, at, 1);
+    }
     assert!(harness.query_by_label(&format!("Vol lane: {version}")).is_some(), "the {version} lane unfolds");
     step_until(harness, Duration::from_secs(10), |n| n.app.volume_curves().load_state() != CurveLoad::Loading);
     harness.run_steps(2);
@@ -49,8 +58,8 @@ fn lane_rect(harness: &Harness<'_, Native>, version: &str) -> egui::Rect {
 /// A point in `version`'s lane at `fraction` of the visible song and `volume` %.
 fn lane_at(harness: &Harness<'_, Native>, version: &str, fraction: f32, volume: f32) -> egui::Pos2 {
     let rect = lane_rect(harness, version);
-    let left = rect.left() + crate::overview_screen::HEADER_W;
-    let (top, bottom) = (rect.top() + 5.0, rect.bottom() - 5.0);
+    let left = rect.left() + names_w(harness);
+    let (top, bottom) = (rect.top() + 8.0, rect.bottom() - 8.0);
     egui::pos2(left + (rect.right() - left) * fraction, bottom - volume / 100.0 * (bottom - top))
 }
 
@@ -111,31 +120,35 @@ fn add_point(harness: &mut Harness<'_, Native>, hard: &std::path::Path) -> Volum
 
 fn point_pos(harness: &Harness<'_, Native>, version: &str, p: VolumePoint) -> egui::Pos2 {
     let rect = lane_rect(harness, version);
-    let left = rect.left() + crate::overview_screen::HEADER_W;
+    let left = rect.left() + names_w(harness);
     let m = harness.state().overview.view.mapping(left, rect.right() - left, harness.state().app.duration_ms());
-    let (top, bottom) = (rect.top() + 5.0, rect.bottom() - 5.0);
+    let (top, bottom) = (rect.top() + 8.0, rect.bottom() - 8.0);
     egui::pos2(m.x_of(p.time_ms as f64), bottom - p.volume as f32 / 100.0 * (bottom - top))
 }
 
+/// The unfolded row's Volume button shows the lane under it; the lane follows the selection, and a
+/// second click folds it.
 #[test]
-fn vol_toggle_unfolds_lane_for_that_row_only() {
+fn volume_button_shows_the_lane_under_the_selected_row() {
     let scratch = Scratch::new("vol-lane-toggle");
     let (mut harness, _) = open(&scratch, 4);
-    for v in ["Hitsounds", "Hard", "Normal", "Easy"] {
-        assert!(harness.query_by_label(&format!("Vol: {v}")).is_some(), "{v} has a Vol toggle");
-        assert!(harness.query_by_label(&format!("Vol lane: {v}")).is_none(), "{v} starts folded");
-    }
+    let all = ["Hitsounds", "Hard", "Normal", "Easy"];
+    assert!(all.iter().all(|v| harness.query_by_label(&format!("Vol lane: {v}")).is_none()), "every lane starts folded");
+    assert!(harness.query_by_label("Vol: Hard").is_some() && harness.query_by_label("Vol: Easy").is_none(), "only the unfolded row has the button");
     let hard_row = row_rect(&harness, "Hard");
     unfold(&mut harness, "Hard");
-    for v in ["Hitsounds", "Normal", "Easy"] {
-        assert!(harness.query_by_label(&format!("Vol lane: {v}")).is_none(), "only Hard unfolds, not {v}");
-    }
-    assert_eq!(row_rect(&harness, "Hard"), hard_row, "the row itself is unchanged");
+    let lanes =
+        |harness: &Harness<'_, Native>| -> Vec<&str> { all.into_iter().filter(|v| harness.query_by_label(&format!("Vol lane: {v}")).is_some()).collect() };
+    assert_eq!(lanes(&harness), ["Hard"], "only Hard's lane shows");
+    let row = row_rect(&harness, "Hard");
+    assert!(row.height() >= hard_row.height() - 0.5, "the hits keep their height: {hard_row:?} then {row:?}");
     let lane = lane_rect(&harness, "Hard");
-    assert!((lane.height() - volume_lane::LANE_H).abs() < 0.5 && lane.top() >= hard_row.bottom(), "a 48 px lane under the row");
-    let at = harness.get_by_label("Vol: Hard").rect().center();
+    assert!((lane.height() - crate::map_scene::layout::VOLUME_H).abs() < 0.5 && (lane.top() - row.bottom()).abs() < 0.5, "right under the row: {lane:?}");
+    select(&mut harness, "Easy");
+    assert_eq!(lanes(&harness), ["Easy"], "the lane goes with the selection");
+    let at = harness.get_by_label("Vol: Easy").rect().center();
     click_at(&mut harness, at, 1);
-    assert!(harness.query_by_label("Vol lane: Hard").is_none(), "the toggle folds it again");
+    assert!(lanes(&harness).is_empty(), "a second click folds it again");
 }
 
 #[test]
@@ -175,9 +188,9 @@ fn one_undo_for_all_lanes_reverts_the_last_edit_and_names_its_row() {
     let normal = hard.with_file_name("dawsu! - Journey (Tests) [Normal].osu");
     assert!(harness.query_by_label("Undo volume change").is_none(), "no curve Undo while every lane is folded");
     unfold(&mut harness, "Hard");
-    unfold(&mut harness, "Normal");
     let at = lane_at(&harness, "Hard", 0.3, 50.0);
     click_at(&mut harness, at, 1);
+    unfold(&mut harness, "Normal");
     let at = lane_at(&harness, "Normal", 0.5, 70.0);
     click_at(&mut harness, at, 1);
     assert_eq!((curve(&harness, &hard).len(), curve(&harness, &normal).len()), (1, 1));
@@ -288,8 +301,10 @@ fn lane_hidden_for_taiko_row() {
     let scratch = Scratch::new("vol-lane-taiko");
     let (mut harness, _) = open(&scratch, 5);
     assert!(harness.query_by_label("Overview: Taiko").is_some(), "the taiko row is listed");
-    assert!(harness.query_by_label("Vol: Taiko").is_none(), "no Vol toggle on a taiko row");
-    assert!(harness.query_by_label("Vol: Hard").is_some(), "osu!standard rows keep theirs");
+    assert!(harness.query_by_label("Vol: Hard").is_some(), "an osu!standard row has a Volume button");
+    unfold(&mut harness, "Hard");
+    select(&mut harness, "Taiko");
+    assert!(harness.query_by_label("Vol: Taiko").is_none() && harness.query_by_label("Vol lane: Taiko").is_none(), "a taiko row has no button and no lane");
     let taiko = harness.state().app.mapset_overview().rows.iter().find(|r| r.version == "Taiko").unwrap().clone();
     assert!(!volume_lane::supported(&taiko));
     let n = harness.state().app.volume_curves().curves().len();
@@ -305,15 +320,19 @@ fn lane_hidden_for_taiko_row() {
 /// A lane on its own, with curves in the given state; records what it asks.
 fn lane_alone(diff: DiffSummary, curves: VolumeCurvesState) -> Harness<'static, (LaneState, Vec<Act>)> {
     let mut lanes = LaneState::default();
-    lanes.open.insert(diff.path.clone());
+    lanes.on = true;
     Harness::builder().with_size(egui::vec2(1000.0, 200.0)).with_step_dt(1.0 / 60.0).allow_missing_glyphs().build_ui_state(
         move |ui, (lanes, acts): &mut (LaneState, Vec<Act>)| {
-            let view = crate::overview_screen::view::View::default();
-            acts.extend(volume_lane::show(ui, &curves, &view, lanes, &diff, 10_000.0, &|ms, _| ms));
+            let rect = egui::Rect::from_min_size(ui.max_rect().min, egui::vec2(900.0, 84.0));
+            let mapping = crate::overview_screen::view::View::default().mapping(rect.left() + ALONE_NAMES_W, rect.width() - ALONE_NAMES_W, 10_000.0);
+            let place = volume_lane::Place { rect, names_w: ALONE_NAMES_W, mapping, hits: &[], main: None };
+            acts.extend(volume_lane::show(ui, &curves, lanes, &diff, &place, &|ms, _| ms));
         },
         (lanes, Vec::new()),
     )
 }
+
+const ALONE_NAMES_W: f32 = 340.0;
 
 fn painted_text(harness: &Harness<'_, (LaneState, Vec<Act>)>) -> Vec<String> {
     harness
@@ -337,7 +356,7 @@ fn lane_shows_loading_until_curves_load() {
     alone.run_steps(2);
     assert!(painted_text(&alone).iter().any(|t| t == "Loading volume curves…"), "{:?}", painted_text(&alone));
     let rect = alone.get_by_label("Vol lane: Hard").rect();
-    let at = egui::pos2(rect.left() + crate::overview_screen::HEADER_W + 200.0, rect.center().y);
+    let at = egui::pos2(rect.left() + ALONE_NAMES_W + 200.0, rect.center().y);
     alone.input_mut().events.push(egui::Event::PointerMoved(at));
     alone.step();
     for pressed in [true, false] {
@@ -488,7 +507,7 @@ fn status_note_never_covers_points() {
     assert_eq!(points.len(), 1, "{points:?}");
     let dot = point_pos(&harness, "Hard", points[0]);
     harness.run_steps(1);
-    let area_left = lane_rect(&harness, "Hard").left() + crate::overview_screen::HEADER_W;
+    let area_left = lane_rect(&harness, "Hard").left() + names_w(&harness);
     let shapes = harness.output().shapes.clone();
     let circle = shapes.iter().rposition(|c| matches!(&c.shape, egui::Shape::Circle(s) if s.center.distance(dot) < 1.5)).expect("the point is painted");
     for c in &shapes[circle + 1..] {
@@ -572,12 +591,12 @@ fn group_relative_edit_keeps_row_offsets() {
     let scratch = Scratch::new("vol-group-relative");
     let (mut harness, hard) = open(&scratch, 4);
     let easy = row_path(&harness, "Easy");
-    unfold(&mut harness, "Hard");
-    unfold(&mut harness, "Easy");
     // Group off: each click changes only its own row.
-    let at = lane_at(&harness, "Hard", 0.3, 80.0);
-    click_at(&mut harness, at, 1);
+    unfold(&mut harness, "Easy");
     let at = lane_at(&harness, "Easy", 0.3, 40.0);
+    click_at(&mut harness, at, 1);
+    unfold(&mut harness, "Hard");
+    let at = lane_at(&harness, "Hard", 0.3, 80.0);
     click_at(&mut harness, at, 1);
     let (h0, e0) = (curve(&harness, &hard), curve(&harness, &easy));
     assert!(h0.len() == 1 && e0.len() == 1 && h0[0].time_ms == e0[0].time_ms, "one point each at the same time: {h0:?} {e0:?}");
@@ -707,32 +726,60 @@ fn bound_group_key_toggles_group_on_the_overview() {
     assert_eq!(harness.state().overview.screen, Screen::Overview, "the Overview stays");
 }
 
+/// In a small window no volume control covers another one or leaves its place.
 #[test]
-fn header_controls_clear_the_legend_in_a_cramped_window() {
+fn volume_controls_fit_a_cramped_window() {
     let scratch = Scratch::new("vol-header-cramped");
     let (mut harness, _) = open_at(&scratch, 4, CRAMPED_SIZE);
-    // A control clears the legend when it starts right of it or sits below the header row.
-    let clear = |harness: &Harness<'_, Native>, label: &str| {
-        let (kiai, rect) = (harness.get_by_label("Kiai").rect(), harness.get_by_label(label).rect());
-        assert!(rect.left() > kiai.right() || rect.top() > kiai.bottom(), "{label} {rect:?} clears the legend {kiai:?}");
-    };
-    clear(&harness, volume_header::WRITE);
     unfold(&mut harness, "Hard");
     click_label(&mut harness, "Group");
     harness.run_steps(2);
-    for label in ["Undo volume change", "Group", "Relative", "Absolute", volume_header::WRITE] {
-        clear(&harness, label);
+    let lane = lane_rect(&harness, "Hard");
+    let names = egui::Rect::from_min_max(lane.min, egui::pos2(lane.left() + names_w(&harness), lane.bottom()));
+    let of = |label: &str| harness.get_by_label(label).rect();
+    let controls = ["Undo volume change", "Redo volume change", "Group", "Relative", "Absolute"].map(of);
+    for (i, a) in controls.iter().enumerate() {
+        assert!(names.contains_rect(*a), "{a:?} in the names column {names:?}");
+        assert!(controls[i + 1..].iter().all(|b| !a.shrink(0.5).intersects(b.shrink(0.5))), "{a:?} covers another control: {controls:?}");
     }
-    // The lane still takes a point under a header with two rows.
+    assert_label_in_viewport(&harness, volume_header::WRITE, "Write volume curves at 1024x640");
+    // The lane still takes a point.
     let hard = row_path(&harness, "Hard");
     let at = lane_at(&harness, "Hard", 0.5, 50.0);
     click_at(&mut harness, at, 1);
     assert_eq!(curve(&harness, &hard).len(), 1, "a click in the lane adds a point");
-    // The default window keeps every control on the header row.
-    let wide_scratch = Scratch::new("vol-header-wide");
-    let (wide, _) = open(&wide_scratch, 4);
-    let (kiai, write) = (wide.get_by_label("Kiai").rect(), wide.get_by_label(volume_header::WRITE).rect());
-    assert!((write.center().y - kiai.center().y).abs() < 8.0, "one header row at the default size: {write:?} {kiai:?}");
+}
+
+/// Drawing a volume curve changes the colors and heights of the hits at once, and no `.osu` file.
+#[test]
+fn drawing_volume_previews_on_the_hits_without_touching_a_file() {
+    let scratch = Scratch::new("vol-preview");
+    let (mut harness, hard) = open(&scratch, 4);
+    let before = osu_bytes(&hard);
+    unfold(&mut harness, "Hitsounds");
+    let colors = |harness: &Harness<'_, Native>| -> Vec<egui::Color32> {
+        let row = row_rect(harness, "Hitsounds");
+        let bands = crate::overview_screen::LEGEND.map(|(v, ..)| crate::timeline::overview_colour(v));
+        let meshes = harness.output().shapes.iter().filter_map(|c| match &c.shape {
+            egui::Shape::Mesh(mesh) if row.contains(mesh.calc_bounds().center()) => Some(mesh.clone()),
+            _ => None,
+        });
+        meshes.flat_map(|m| m.vertices.chunks(4).map(|v| v[0].color).filter(|c| bands.contains(c)).collect::<Vec<_>>()).collect()
+    };
+    let loud = crate::timeline::overview_colour(80);
+    let soft = crate::timeline::overview_colour(20);
+    assert!(colors(&harness).contains(&loud) && !colors(&harness).contains(&soft), "the hits play loud: {:?}", colors(&harness));
+    for fraction in [0.02, 0.98] {
+        let at = lane_at(&harness, "Hitsounds", fraction, 20.0);
+        click_at(&mut harness, at, 1);
+    }
+    harness.run_steps(1);
+    assert!(!colors(&harness).is_empty() && colors(&harness).iter().all(|c| *c == soft), "every hit under the curve looks soft: {:?}", colors(&harness));
+    assert_eq!(osu_bytes(&hard), before, "drawing changes no .osu file");
+    // With the lane folded the hits show what the files have.
+    let at = harness.get_by_label("Vol: Hitsounds").rect().center();
+    click_at(&mut harness, at, 1);
+    assert!(colors(&harness).contains(&loud), "the files' own volumes again");
 }
 
 #[test]

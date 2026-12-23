@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::overview_screen::Screen;
+use dawsu_application::mapset_overview::integrity::RowIntegrity;
 use std::collections::HashMap;
 
 fn screen(harness: &Harness<'_, Native>) -> Screen {
@@ -44,6 +45,11 @@ pub(super) fn history_version(harness: &Harness<'_, Native>) -> u64 {
     harness.state().app.document().unwrap().composer.history.version()
 }
 
+/// The width of the names column beside the lanes.
+pub(super) fn names_w(harness: &Harness<'_, Native>) -> f32 {
+    crate::map_scene::layout::names_width(harness.ctx.content_rect().width())
+}
+
 pub(super) fn row_rect(harness: &Harness<'_, Native>, version: &str) -> egui::Rect {
     harness.get_by_label(&format!("Overview: {version}")).rect()
 }
@@ -68,7 +74,7 @@ pub(super) fn click_at(harness: &mut Harness<'_, Native>, pos: egui::Pos2, click
 /// A point in a row's lane at `fraction` of the song.
 fn lane_point(harness: &Harness<'_, Native>, version: &str, fraction: f32) -> egui::Pos2 {
     let rect = row_rect(harness, version);
-    let left = rect.left() + 220.0;
+    let left = rect.left() + names_w(harness);
     egui::pos2(left + (rect.right() - left) * fraction, rect.center().y)
 }
 
@@ -545,8 +551,9 @@ fn open_four_diffs(scratch: &Scratch) -> Harness<'static, Native> {
     harness
 }
 
-fn builds(harness: &Harness<'_, Native>) -> usize {
-    crate::overview_screen::rows::state(&harness.ctx).lock().unwrap().builds
+/// The rows whose marks were built, in that order.
+fn built(harness: &Harness<'_, Native>) -> Vec<PathBuf> {
+    crate::overview_screen::rows::state(&harness.ctx).lock().unwrap().built.clone()
 }
 
 /// The overview rows top to bottom, by their screen-reader labels.
@@ -602,27 +609,45 @@ fn lists_every_diff_in_order() {
     assert_eq!(row_labels(&harness), ["Hitsounds", "Hard", "Normal", "Easy"]);
     set_stars(&mut harness, &[("Easy", 4.8), ("Normal", 2.3), ("Hard", 3.4)]);
     assert_eq!(row_labels(&harness), ["Hitsounds", "Easy", "Hard", "Normal"], "rated rows go by star rating, highest first");
-    // R-OVX-REGIONS: no Song row (no waveform); the pinned [Hitsounds] row heads the screen.
-    assert!(harness.query_by_label("Overview: Song").is_none(), "no Song row");
-    let master = harness.get_by_label("Overview: Hitsounds").rect();
-    assert!(master.height() >= 39.0 && master.top() < 200.0, "{master:?}");
+    // The song's waveform stands over the rows, and the main difficulty heads them.
+    let song = harness.get_by_label(crate::overview_screen::screen::SONG).rect();
+    let main = row_rect(&harness, "Hitsounds");
+    assert!(main.height() >= 34.0 && (main.top() - song.bottom()).abs() < 1.0, "{main:?} under the song {song:?}");
 }
 
 #[test]
 fn row_marks_rebuild_only_when_the_row_changes() {
     let scratch = Scratch::new("overview-uploads");
     let mut harness = open_four_diffs(&scratch);
-    assert_eq!(builds(&harness), 4, "4 difficulties at open (no Song row)");
+    // A row is built when it is read, and once more when its comparison with the main one is in.
+    let settled = |n: &Native| {
+        let ov = n.app.mapset_overview();
+        ov.rows.iter().all(|r| !matches!(n.app.mapset_row_integrity(&r.path), RowIntegrity::Pending))
+    };
+    step_until(&mut harness, Duration::from_secs(20), settled);
+    harness.run_steps(3);
+    let open = harness.state().app.document().map(|d| d.path.clone()).unwrap();
+    let at_open = built(&harness);
+    for row in &harness.state().app.mapset_overview().rows {
+        let times = at_open.iter().filter(|path| **path == row.path).count();
+        assert!((1..=2).contains(&times), "{}: built {times} times", row.version);
+    }
     harness.run_steps(10);
-    assert_eq!(builds(&harness), 4, "no rebuild per frame");
+    assert_eq!(built(&harness), at_open, "no rebuild per frame");
 
     // An edit inside the song: only the open row rebuilds, after the debounce.
     let revision = open_row_revision(harness.state());
     add_hit_at(&mut harness, 0.0);
     harness.run_steps(2);
-    assert_eq!(builds(&harness), 4, "nothing inside the debounce");
+    // Unsaved work is not compared, so the row loses its comparison at once.
+    let inside = built(&harness);
+    assert!(inside.len() <= at_open.len() + 1 && inside[at_open.len()..].iter().all(|path| *path == open), "nothing else inside the debounce");
     wait_debounce(&mut harness, |n| open_row_revision(n) != revision);
-    assert_eq!(builds(&harness), 5, "+1 after the edit and the debounce");
+    step_until(&mut harness, Duration::from_secs(20), settled);
+    harness.run_steps(3);
+    let after_edit = built(&harness);
+    let new = &after_edit[at_open.len()..];
+    assert!((1..=2).contains(&new.len()) && new.iter().all(|path| *path == open), "only the edited row: {new:?}");
 
     // An edit past the song end moves the duration: the marks are drawn against the new
     // duration live, so only the edited row rebuilds.
@@ -631,9 +656,13 @@ fn row_marks_rebuild_only_when_the_row_changes() {
     add_hit_at(&mut harness, duration + 1000.0);
     assert!(harness.state().app.duration_ms() > duration);
     wait_debounce(&mut harness, |n| open_row_revision(n) != revision);
-    assert_eq!(builds(&harness), 6, "+1: a new duration alone rebuilds nothing");
+    step_until(&mut harness, Duration::from_secs(20), settled);
+    harness.run_steps(3);
+    let after_longer = built(&harness);
+    let new = &after_longer[after_edit.len()..];
+    assert_eq!(new, [open], "a new duration alone rebuilds nothing");
     harness.run_steps(10);
-    assert_eq!(builds(&harness), 6);
+    assert_eq!(built(&harness), after_longer);
 }
 
 /// Every row's marks are one mesh (no texture), whatever the hit count.
@@ -644,6 +673,8 @@ fn draw_is_one_mesh_per_row() {
     harness.run_steps(1);
     for version in ["Hitsounds", "Hard", "Normal", "Easy"] {
         let row = row_rect(&harness, version);
+        // The names beside the lanes have the Listen icon, a mesh of its own.
+        let row = egui::Rect::from_min_max(egui::pos2(row.left() + names_w(&harness), row.top()), row.max);
         let meshes: Vec<&egui::Mesh> = harness
             .output()
             .shapes
@@ -814,35 +845,66 @@ fn leaves_room_at_1024x640() {
     assert!(!harness.state().view.header_rects.is_empty(), "the timeline paints lane rows at 1024x640");
 }
 
-#[test]
-fn overview_row_height_resizes_master_and_difficulties_without_retiming() {
-    let scratch = Scratch::new("overview-row-zoom");
-    let (mut h, _) = open_overview(&scratch);
-    let initial = row_rect(&h, "Hard");
-    let master = row_rect(&h, "Hitsounds");
-    let zoom = h.state().overview.view.zoom;
-    let history = history_version(&h);
-    h.get_by_label("Taller rows").click();
-    h.run_steps(4);
-    assert!(row_rect(&h, "Hard").height() > initial.height());
-    assert!(row_rect(&h, "Hitsounds").height() > master.height());
-    h.get_by_label("Shorter rows").click();
-    h.run_steps(4);
-    assert_eq!(row_rect(&h, "Hard").height(), initial.height());
-    let scroll = h.state().overview.view.scroll;
-    h.event(egui::Event::PointerMoved(initial.center()));
+fn wheel(h: &mut Harness<'_, Native>, at: egui::Pos2, turn: f32, modifiers: egui::Modifiers) {
+    h.event(egui::Event::PointerMoved(at));
     h.event(egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Line,
-        delta: egui::vec2(0., 1.),
+        delta: egui::vec2(0., turn),
         phase: egui::TouchPhase::Move,
         source: egui::MouseWheelSource::Unknown,
-        modifiers: egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
+        modifiers,
     });
     h.run_steps(4);
-    assert!(row_rect(&h, "Hard").height() > initial.height(), "Ctrl+Shift+wheel changes row height");
-    assert_eq!(h.state().overview.view.scroll, scroll);
-    assert_eq!(h.state().overview.view.zoom, zoom);
+}
+
+#[test]
+fn ctrl_shift_wheel_resizes_every_row_without_retiming() {
+    let scratch = Scratch::new("overview-row-zoom");
+    let (mut h, _) = open_overview(&scratch);
+    let (normal, main) = (row_rect(&h, "Normal"), row_rect(&h, "Hitsounds"));
+    let view = h.state().overview.view;
+    let history = history_version(&h);
+    let both = egui::Modifiers::CTRL | egui::Modifiers::SHIFT;
+    let at = lane_point(&h, "Normal", 0.5);
+    wheel(&mut h, at, 1., both);
+    assert!(row_rect(&h, "Normal").height() > normal.height(), "Ctrl+Shift+wheel makes the rows taller");
+    assert!(row_rect(&h, "Hitsounds").height() > main.height(), "the main row too");
+    wheel(&mut h, at, -1., both);
+    assert_eq!(row_rect(&h, "Normal").height(), normal.height(), "and shorter again");
+    assert_eq!(h.state().overview.view, view, "the song does not zoom or scroll");
     assert_eq!(history_version(&h), history);
+}
+
+/// Ctrl+wheel zooms the song and keeps the time under the pointer there, to the pixel.
+#[test]
+fn ctrl_wheel_zooms_at_the_pointer() {
+    let scratch = Scratch::new("overview-wheel-zoom");
+    let (mut h, _) = open_overview(&scratch);
+    let rows = ["Hitsounds", "Hard", "Normal", "Easy"].map(|v| row_rect(&h, v));
+    let duration = h.state().app.duration_ms();
+    let time_at = |h: &Harness<'_, Native>, x: f32| {
+        let row = row_rect(h, "Normal");
+        let left = row.left() + names_w(h);
+        let m = h.state().overview.view.mapping(left, row.right() - left, duration);
+        (m.ms_at(x), m.ms_per_px())
+    };
+    for fraction in [0.2, 0.5, 0.8] {
+        let at = lane_point(&h, "Normal", fraction);
+        let (before, _) = time_at(&h, at.x);
+        for turn in [1., 1., -1.] {
+            let zoom = h.state().overview.view.zoom;
+            wheel(&mut h, at, turn, egui::Modifiers::CTRL);
+            assert_ne!(h.state().overview.view.zoom, zoom, "a turn of {turn} zooms");
+            let (now, ms_per_px) = time_at(&h, at.x);
+            assert!((now - before).abs() < ms_per_px, "the time under the pointer moved {} px at {fraction}", (now - before).abs() / ms_per_px);
+        }
+    }
+    assert_eq!(["Hitsounds", "Hard", "Normal", "Easy"].map(|v| row_rect(&h, v)), rows, "the whole-song strip moves no row");
+    for _ in 0..12 {
+        let at = lane_point(&h, "Normal", 0.5);
+        wheel(&mut h, at, -1., egui::Modifiers::CTRL);
+    }
+    assert_eq!(h.state().overview.view.zoom, crate::overview_screen::view::MIN_ZOOM, "out to the whole song");
 }
 
 #[test]
@@ -856,9 +918,7 @@ fn overview_edit_routes_open_the_selected_difficulty() {
             open_copied_map_to_overview(&mut harness, hard);
             settle_overview(&mut harness);
             assert_eq!(screen(&harness), Screen::Overview);
-            for label in ["Open in editor", "Read-only", "Double-click a difficulty or press Enter to edit"] {
-                assert_label_in_viewport(&harness, label, route);
-            }
+            assert_label_in_viewport(&harness, "Open in editor", route);
             let point = lane_point(&harness, "Easy", 0.4);
             if route == "double-click" {
                 click_at(&mut harness, point, 2);

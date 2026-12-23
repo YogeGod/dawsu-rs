@@ -117,7 +117,7 @@ Every sample in your mapset becomes a lane, grouped into **Normal**, **Soft**, a
 <li>Switch the Volume controller between <b>Per-note</b> bars and a continuous <b>Volume Line</b> curve (snapping to unsnapped objects too), or mute, solo, and balance lanes with live meters in the <b>Mixer</b>.</li>
 <li><b>0 ms osu! BASS-matched audio sync</b> for MP3 and Ogg Vorbis tracks, plus ruler looping/skipping and pitch-preserving slowdown down to 25%.</li>
 <li>Flip on <b>Skin sounds only</b> to hear how the map feels for players who turn on <i>Ignore beatmap hitsounds</i>.</li>
-<li>Press <kbd>F2</kbd> for the <b>Overview</b>: every diff in the spread colored by star rating, with its hitsounds drawn inside. Click to listen, double-click to edit.</li>
+<li>Press <kbd>F2</kbd> for the <b>Overview</b>: every diff of the spread under the song, with its hitsounds as diamonds and what differs from your main diff. Click a row to unfold it, double-click to edit.</li>
 </ul>
 </td>
 </tr>

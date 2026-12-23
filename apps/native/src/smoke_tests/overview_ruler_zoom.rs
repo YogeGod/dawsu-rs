@@ -1,9 +1,10 @@
 //! P3-02b SCR-1b: the Overview ruler, zoom, hover, follow and info strip. The ruler and follow are
 //! the editor's own since R-OVX-SHARED-RULER.
 
-use super::overview_screen::{click_at, four_diff_mapset, history_version, osu_bytes, row_labels, row_rect, set_stars, settle_overview};
+use super::overview_screen::{click_at, four_diff_mapset, history_version, names_w, osu_bytes, row_labels, row_rect, set_stars, settle_overview};
 use super::*;
-use crate::overview_screen::{HEADER_W, LEGEND, MASTER, Screen, info_text, ruler, view};
+use crate::overview_screen::row::{hover_text, info_text};
+use crate::overview_screen::{LEGEND, Screen, marks, ruler, view};
 use dawsu_application::mapset_overview::sections::SectionKind;
 use dawsu_editor::{FollowMode, FollowStyle};
 
@@ -33,10 +34,10 @@ fn texts_in(harness: &Harness<'_, Native>, rect: egui::Rect) -> Vec<(f32, String
         .collect()
 }
 
-/// The hit marks drawn over `rect`: the rects (4 vertices each) of the row meshes in an
-/// `overview_colour` band, with their left edge.
+/// The hit marks drawn over `rect`: the inner corners (4 vertices) of each diamond in an
+/// `overview_colour` band, and of each grey dot after the last hitsound.
 fn marks_in(harness: &Harness<'_, Native>, rect: egui::Rect) -> Vec<egui::Rect> {
-    let bands: Vec<_> = LEGEND.iter().map(|(v, _)| crate::timeline::overview_colour(*v)).collect();
+    let bands: Vec<_> = LEGEND.iter().map(|(v, ..)| crate::timeline::overview_colour(*v)).chain([theme::palette().muted]).collect();
     shapes(harness)
         .iter()
         .filter_map(|s| match s {
@@ -72,7 +73,7 @@ fn open(scratch: &Scratch) -> (Harness<'static, Native>, PathBuf) {
 /// A row's lane (right of the header column).
 fn lane(harness: &Harness<'_, Native>, version: &str) -> egui::Rect {
     let rect = row_rect(harness, version);
-    egui::Rect::from_min_max(egui::pos2(rect.left() + HEADER_W, rect.top()), rect.max)
+    egui::Rect::from_min_max(egui::pos2(rect.left() + names_w(harness), rect.top()), rect.max)
 }
 
 fn duration(harness: &Harness<'_, Native>) -> f64 {
@@ -91,7 +92,9 @@ fn set_view(harness: &mut Harness<'_, Native>, zoom: f32, start_ms: f64) {
 /// Each hit of the row with the number of lane rows it draws on.
 fn marks_of(harness: &Harness<'_, Native>, version: &str) -> Vec<(f64, usize)> {
     let row = harness.state().app.mapset_overview().rows.iter().find(|r| r.version == version).unwrap().clone();
-    row.hits.iter().map(|h| (h.0, crate::overview_screen::rows::mark_rows(h, row.lane_count()).len())).collect()
+    // A dot after the last hitsound has no lane.
+    let dot = |ms: f64| row.sounds.last_hitsound_ms.is_none_or(|last| ms > last);
+    row.hits.iter().map(|h| (h.0, if dot(h.0) { 1 } else { marks::mark_rows(h, row.lane_count()).len() })).collect()
 }
 
 /// The row's hits, sorted by time.
@@ -119,20 +122,22 @@ fn shift_wheel(harness: &mut Harness<'_, Native>, at: egui::Pos2, delta_y: f32) 
 fn legend_bands_match_overview_colour() {
     let scratch = Scratch::new("overview-legend");
     let (harness, _) = open(&scratch);
-    assert_eq!(LEGEND.map(|(v, _)| v), [20, 60, 100]);
+    assert_eq!(LEGEND.map(|(v, ..)| v), [20, 60, 100]);
     let ruler_top = harness.get_by_label(ruler::LABEL).rect().top();
     let swatches: Vec<egui::Color32> = shapes(&harness)
         .iter()
         .filter_map(|s| match s {
-            egui::Shape::Rect(r) if r.rect.top() < ruler_top && (r.rect.width() - 10.0).abs() < 0.5 && (r.rect.height() - 10.0).abs() < 0.5 => Some(r.fill),
+            egui::Shape::Path(path) if path.points.len() == 4 && path.points[0].y < ruler_top => Some(path.fill),
             _ => None,
         })
         .collect();
-    for (volume, text) in LEGEND {
-        assert!(swatches.contains(&crate::timeline::overview_colour(volume)), "{text} swatch is overview_colour({volume}): {swatches:?}");
+    for (volume, text, _) in LEGEND {
+        assert!(swatches.contains(&crate::timeline::overview_colour(volume)), "{text} diamond is overview_colour({volume}): {swatches:?}");
         assert!(harness.query_by_label(text).is_some(), "legend text {text}");
     }
-    assert!(swatches.contains(&crate::overview_screen::rows::KIAI), "kiai swatch in the ruler's kiai colour");
+    for text in ["Missing", "Different", "Object"] {
+        assert!(harness.query_by_label(text).is_some(), "legend text {text}");
+    }
 }
 
 /// At every zoom each row is one mesh holding one mark per visible hit per lane row, the mark's
@@ -145,8 +150,8 @@ fn zoom_draws_one_mesh_per_row_with_the_visible_hits() {
     for zoom in [1.0, 2.0, 4.0, 8.0] {
         set_view(&mut harness, zoom, 900.0);
         for v in versions {
-            let row = row_rect(&harness, v);
-            let meshes = shapes(&harness).into_iter().filter(|s| matches!(s, egui::Shape::Mesh(mesh) if row.contains(mesh.calc_bounds().center()))).count();
+            let lane = lane(&harness, v);
+            let meshes = shapes(&harness).into_iter().filter(|s| matches!(s, egui::Shape::Mesh(mesh) if lane.contains(mesh.calc_bounds().center()))).count();
             assert_eq!(meshes, 1, "one mesh in the {v} row at {zoom}x");
         }
         let view = harness.state().overview.view;
@@ -172,12 +177,8 @@ fn zoom_draws_one_mesh_per_row_with_the_visible_hits() {
 #[test]
 fn zoom_8x_keeps_hits_within_2px_of_their_time() {
     let scratch = Scratch::new("overview-zoom-8x");
-    // A fixed 1024 px lane: measure the window margin first.
-    let margin = {
-        let (harness, _) = open(&Scratch::new("overview-zoom-8x-measure"));
-        DEFAULT_SIZE.x - lane(&harness, "Hard").width()
-    };
-    let (mut harness, _) = open_with(&scratch, egui::vec2(1024.0 + margin, DEFAULT_SIZE.y), |t| t);
+    // A window whose lanes are 1024 px wide beside the names.
+    let (mut harness, _) = open_with(&scratch, egui::vec2(1442.0, DEFAULT_SIZE.y), |t| t);
     let lane_rect = lane(&harness, "Hard");
     assert!((lane_rect.width() - 1024.0).abs() < 0.5, "lane is 1024 px: {lane_rect:?}");
     set_view(&mut harness, 8.0, 950.0);
@@ -186,7 +187,7 @@ fn zoom_8x_keeps_hits_within_2px_of_their_time() {
     let marks: Vec<f32> = marks_in(&harness, row_rect(&harness, "Hard")).iter().map(|r| r.center().x).collect();
     let mut checked = 0;
     for (ms, _) in hits_of(&harness, "Hard") {
-        let x = lane_rect.left() as f64 + (ms / d - scroll) * 8.0 * 1024.0;
+        let x = lane_rect.left() as f64 + (ms / d - scroll) * 8.0 * f64::from(lane_rect.width());
         if !(lane_rect.left() as f64..=lane_rect.right() as f64).contains(&x) {
             continue;
         }
@@ -204,8 +205,8 @@ fn ruler_draws_the_editors_bar_numbers_at_every_zoom() {
     let (mut harness, _) =
         open_with(&scratch, DEFAULT_SIZE, |t| t.replace("0,500,4,1,0,100,1,0", "0,500,4,1,0,100,1,0\n1200,150,7,1,0,100,1,0\n2600,300,3,1,0,100,1,0"));
     let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
-    let lane_left = ruler_rect.left() + HEADER_W;
-    let lane_w = ruler_rect.width() - HEADER_W;
+    let lane_left = ruler_rect.left() + names_w(&harness);
+    let lane_w = ruler_rect.width() - names_w(&harness);
     assert_eq!(ruler::sections(&harness.state().app).len(), 3);
     let spec = crate::grid::Spec::of(harness.state().app.document().unwrap());
     for tenth in [10, 15, 20, 30, 40, 55, 70, 80] {
@@ -263,8 +264,8 @@ fn ruler_click_seeks_without_editing() {
     let app = &harness.state().app;
     let cycle = (app.locator_left(), app.locator_right(), app.cycle_enabled());
     let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
-    let lane_left = ruler_rect.left() + HEADER_W;
-    let lane_w = ruler_rect.width() - HEADER_W;
+    let lane_left = ruler_rect.left() + names_w(&harness);
+    let lane_w = ruler_rect.width() - names_w(&harness);
     let d = duration(&harness);
     // The editor's playhead band, under the cycle strip and above the bookmark pins.
     let at = |f: f32| egui::pos2(lane_left + lane_w * f, ruler_rect.top() + 20.0);
@@ -320,7 +321,7 @@ fn kiai_band_spans_kiai_section() {
     assert_eq!(kiai.len(), 1, "{sections:?}");
     let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
     let view = harness.state().overview.view;
-    let m = view.mapping(ruler_rect.left() + HEADER_W, ruler_rect.width() - HEADER_W, duration(&harness));
+    let m = view.mapping(ruler_rect.left() + names_w(&harness), ruler_rect.width() - names_w(&harness), duration(&harness));
     let bands: Vec<egui::Rect> = shapes(&harness)
         .iter()
         .filter_map(|s| match s {
@@ -364,7 +365,7 @@ fn hover_shows_nearest_hit_time_and_volume() {
     let (ms, volume) = hits_of(&harness, "Hard")[0];
     harness.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(m.x_of(ms) + 4.0, lane_rect.center().y)));
     harness.run_steps(2);
-    let expected = crate::overview_screen::hover_text((ms, volume));
+    let expected = hover_text((ms, volume));
     assert!(
         expected.contains(&crate::transport::clock(ms))
             && expected.contains(&format!("Volume {volume}%"))
@@ -488,20 +489,33 @@ fn overview_header_has_the_editors_follow_toggle() {
     harness.state_mut().app.set_simulated_playing_for_tests(None);
 }
 
+/// The rows with the gold edge of the main difficulty.
+fn gold_rows(harness: &Harness<'_, Native>) -> Vec<String> {
+    let gold = theme::palette().warning;
+    let all = shapes(harness);
+    let edge = |rect: egui::Rect| {
+        all.iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.fill == gold && r.rect.width() < 6.0 && (r.rect.left() - rect.left()).abs() < 0.1 && rect.contains(r.rect.center())))
+    };
+    row_labels(harness).into_iter().filter(|version| edge(row_rect(harness, version))).collect()
+}
+
+/// The main difficulty has a gold edge and rim, a gold diamond in place of the rating, and says
+/// what it is for.
 #[test]
-fn master_row_has_amber_border_and_badge() {
+fn main_row_is_gold_and_says_what_it_is_for() {
     let _palette = palette_lock();
     let scratch = Scratch::new("overview-master");
     let (harness, _) = open(&scratch);
-    let p = theme::palette();
+    let gold = theme::palette().warning;
+    assert_eq!(gold_rows(&harness), ["Hitsounds"]);
     let all = shapes(&harness);
     for version in ["Hitsounds", "Hard", "Normal", "Easy"] {
         let rect = row_rect(&harness, version);
-        let border = all.iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.fill == p.warning && (r.rect.width() - 3.0).abs() < 0.1 && (r.rect.left() - rect.left()).abs() < 0.1 && rect.contains(r.rect.center())));
-        let badge = texts_in(&harness, rect).iter().any(|(_, t)| t == MASTER);
-        let master = version == "Hitsounds";
-        assert_eq!(border, master, "{version}: 3 px amber border");
-        assert_eq!(badge, master, "{version}: Master badge");
+        let main = version == "Hitsounds";
+        let rim = all.iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.stroke.color == gold && r.stroke.width == 2.0 && rect.contains(r.rect.center())));
+        let diamond = all.iter().any(|s| matches!(s, egui::Shape::Path(path) if path.points.len() == 4 && path.fill == gold && rect.contains(path.points[0])));
+        let says = texts_in(&harness, rect).iter().any(|(_, t)| t.contains("the others copy from this one"));
+        assert_eq!((rim, diamond, says), (main, main, main), "{version}: rim, diamond, words");
     }
 }
 
@@ -511,9 +525,10 @@ fn unrated_row_shows_dash_and_sorts_by_hits() {
     let (mut harness, _) = open(&scratch);
     assert_eq!(row_labels(&harness), ["Hitsounds", "Hard", "Normal", "Easy"], "unrated: by hit count (4, 3, 2)");
     let dash = |harness: &Harness<'_, Native>, version: &str| texts_in(harness, row_rect(harness, version)).iter().any(|(_, t)| t == "–");
-    for version in ["Hitsounds", "Hard", "Normal", "Easy"] {
+    for version in ["Hard", "Normal", "Easy"] {
         assert!(dash(&harness, version), "{version} shows –");
     }
+    assert!(!dash(&harness, "Hitsounds"), "the main difficulty has its gold diamond there");
     set_stars(&mut harness, &[("Easy", 2.0)]);
     assert_eq!(row_labels(&harness), ["Hitsounds", "Easy", "Hard", "Normal"], "rated first, the unrated rest by hits");
     assert!(!dash(&harness, "Easy"));
@@ -526,8 +541,9 @@ fn header_with_zoom_fits_at_1024x640() {
     let (harness, _) = open_with(&scratch, CRAMPED_SIZE, |t| t);
     let viewport = harness.ctx.content_rect();
     assert_label_in_viewport(&harness, "Open in editor", "Overview header at 1024x640");
-    let zoom = harness.query_all_by_label_contains("Zoom").next().expect("zoom slider").rect();
-    assert_rect_in_viewport(zoom, viewport, "zoom slider at 1024x640");
+    for label in ["Songs", "Zoom out", "Zoom in", "Follow", crate::overview_screen::volume_header::WRITE] {
+        assert_rect_in_viewport(harness.get_by_label(label).rect(), viewport, label);
+    }
     let info = harness.query_by_label_contains("Hard: 4 moments").expect("info strip for the anchor row").rect();
     assert_rect_in_viewport(info, viewport, "info strip at 1024x640");
 }
@@ -544,7 +560,7 @@ fn bookmark_at_or_inside_kiai_keeps_its_pin_and_divider() {
     let starts: Vec<_> = sections.iter().filter(|s| s.start == 1000.0 || s.start == 1500.0).collect();
     assert!(starts.len() == 2 && starts.iter().all(|s| s.kind == SectionKind::Kiai), "both bookmarks start kiai sections: {sections:?}");
     let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
-    let m = harness.state().overview.view.mapping(ruler_rect.left() + HEADER_W, ruler_rect.width() - HEADER_W, duration(&harness));
+    let m = harness.state().overview.view.mapping(ruler_rect.left() + names_w(&harness), ruler_rect.width() - names_w(&harness), duration(&harness));
     let pins = pin_xs(&harness, ruler_rect);
     let lane_top = ruler_rect.top() + crate::timeline::RULER_H;
     let secondary = theme::palette().secondary;
@@ -567,7 +583,7 @@ fn sections_lane_shows_separate_named_sections() {
     let sections = harness.state().app.overview_sections();
     assert!(sections.len() >= 3, "{sections:?}");
     let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
-    let lane = egui::Rect::from_min_max(egui::pos2(ruler_rect.left() + HEADER_W, ruler_rect.top() + crate::timeline::RULER_H), ruler_rect.max);
+    let lane = egui::Rect::from_min_max(egui::pos2(ruler_rect.left() + names_w(&harness), ruler_rect.top() + crate::timeline::RULER_H), ruler_rect.max);
     let m = harness.state().overview.view.mapping(lane.left(), lane.width(), duration(&harness));
     let p = theme::palette();
     let all = shapes(&harness);
@@ -625,7 +641,8 @@ fn tab_never_focuses_the_ruler() {
     let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
     // Not focusable at all: egui offers the Focus action only for focusable senses.
     assert!(!harness.get_by_label(ruler::LABEL).accesskit_node().data().supports_action(egui::accesskit::Action::Focus), "the ruler is not focusable");
-    click_at(&mut harness, egui::pos2(ruler_rect.left() + HEADER_W + 40.0, ruler_rect.center().y), 1);
+    let at = egui::pos2(ruler_rect.left() + names_w(&harness) + 40.0, ruler_rect.center().y);
+    click_at(&mut harness, at, 1);
     for _ in 0..40 {
         harness.key_press(egui::Key::Tab);
         harness.run_steps(2);
@@ -654,8 +671,8 @@ fn zoom_drag_released_while_moving_keeps_its_anchor() {
     let scratch = Scratch::new("overview-zoom-release");
     let (mut harness, _) = open(&scratch);
     let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
-    let lane_left = ruler_rect.left() + HEADER_W;
-    let lane_w = ruler_rect.width() - HEADER_W;
+    let lane_left = ruler_rect.left() + names_w(&harness);
+    let lane_w = ruler_rect.width() - names_w(&harness);
     let d = duration(&harness);
     for moves_before in [0, 2] {
         set_view(&mut harness, 1.0, 0.0);
@@ -702,8 +719,8 @@ fn middle_drag_on_ruler_scrolls_and_holds_follow() {
     harness.run_steps(2);
     let position = harness.state().app.position_ms();
     let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
-    let lane_w = ruler_rect.width() - HEADER_W;
-    let from = egui::pos2(ruler_rect.left() + HEADER_W + lane_w * 0.75, ruler_rect.center().y);
+    let lane_w = ruler_rect.width() - names_w(&harness);
+    let from = egui::pos2(ruler_rect.left() + names_w(&harness) + lane_w * 0.75, ruler_rect.center().y);
     drag(&mut harness, egui::PointerButton::Middle, from, from - egui::vec2(200.0, 0.0));
     let v = harness.state().overview.view;
     let moved = v.scroll * f64::from(lane_w) * 8.0;
@@ -717,27 +734,41 @@ fn middle_drag_on_ruler_scrolls_and_holds_follow() {
 }
 
 #[test]
-fn dragging_zoom_slider_zooms_and_keeps_screen_keys() {
-    let scratch = Scratch::new("overview-zoom-slider");
+fn zoom_buttons_zoom_and_keep_the_screen_keys() {
+    let scratch = Scratch::new("overview-zoom-buttons");
     let (mut harness, _) = open_with(&scratch, CRAMPED_SIZE, |t| t);
-    let slider = harness.get_by_role_and_label(egui::accesskit::Role::Slider, "Zoom").rect();
-    let kiai = harness.get_by_label("Kiai").rect();
-    assert!(!slider.intersects(kiai), "the slider {slider:?} never covers the Kiai legend {kiai:?}");
-    drag(&mut harness, egui::PointerButton::Primary, egui::pos2(slider.left() + 1.0, slider.center().y), egui::pos2(slider.right() - 1.0, slider.center().y));
+    let click = |harness: &mut Harness<'_, Native>, label: &str| {
+        let at = harness.get_by_label(label).rect().center();
+        click_at(harness, at, 1);
+    };
+    assert!(harness.get_by_label("Zoom out").accesskit_node().is_disabled(), "the whole song shows: no zoom out");
+    click(&mut harness, "Zoom in");
     let zoom = harness.state().overview.view.zoom;
-    assert!(zoom > 7.0, "dragging to the right end zooms in: {zoom}");
-    assert!(harness.query_by_label(&format!("{zoom:.1}×")).is_some(), "the value label shows {zoom:.1}×");
-    // The screen keys still work after the drag: Space plays, Down selects a row, Enter opens it.
+    assert!(zoom > 1.0, "+ zooms in: {zoom}");
+    assert!(harness.query_by_label(&format!("{zoom:.1}×")).is_some(), "the number shows {zoom:.1}×");
+    assert!(harness.query_by_label(crate::overview_screen::strip::LABEL).is_some(), "the whole-song strip shows while zoomed in");
+    click(&mut harness, "Zoom out");
+    assert_eq!(harness.state().overview.view.zoom, view::MIN_ZOOM);
+    for _ in 0..8 {
+        click(&mut harness, "Zoom in");
+    }
+    assert_eq!(harness.state().overview.view.zoom, view::MAX_ZOOM);
+    assert!(harness.get_by_label("Zoom in").accesskit_node().is_disabled());
+    // The number goes back to the whole song.
+    click(&mut harness, "8.0×");
+    assert_eq!(harness.state().overview.view, view::View::default());
+    assert!(harness.query_by_label(crate::overview_screen::strip::LABEL).is_none(), "the strip goes away with the zoom");
+    // The screen keys still work after the clicks: Space plays, Down selects a row, Enter opens it.
     harness.state_mut().app.set_simulated_playing_for_tests(Some(false));
     harness.key_press(egui::Key::Space);
     harness.step();
-    assert!(harness.state().app.is_playing(), "Space plays after the slider drag");
+    assert!(harness.state().app.is_playing(), "Space plays after a zoom button");
     harness.state_mut().app.set_simulated_playing_for_tests(None);
     let before = harness.state().overview.selected.clone();
     harness.key_press(egui::Key::ArrowDown);
     harness.run_steps(2);
     let selected = harness.state().overview.selected.clone();
-    assert!(selected.is_some() && selected != before, "Down moves the selection after the slider drag: {selected:?}");
+    assert!(selected.is_some() && selected != before, "Down moves the selection after a zoom button: {selected:?}");
     let path = selected.unwrap();
     harness.key_press(egui::Key::Enter);
     step_until(&mut harness, Duration::from_secs(10), |n| {
@@ -746,42 +777,44 @@ fn dragging_zoom_slider_zooms_and_keeps_screen_keys() {
     assert_eq!(harness.state().overview.screen, Screen::Editor, "Enter opens the selected row");
 }
 
-// R-OVX-REGIONS: the pinned hitsound row's divider, the Master hit count, bookmark labels.
-
-/// The full-width divider rects (`DIVIDER_H` tall, in the border color) of the last frame.
-fn dividers(harness: &Harness<'_, Native>) -> Vec<egui::Rect> {
-    let border = theme::palette().border;
-    shapes(harness)
-        .iter()
-        .filter_map(|s| match s {
-            egui::Shape::Rect(r) if r.fill == border && (r.rect.height() - crate::overview_screen::DIVIDER_H).abs() < 0.1 => Some(r.rect),
-            _ => None,
-        })
-        .collect()
+/// The frame on the whole-song strip moves along the song, and never edits.
+#[test]
+fn whole_song_strip_moves_the_view() {
+    let scratch = Scratch::new("overview-strip");
+    let (mut harness, hard) = open(&scratch);
+    let bytes = osu_bytes(&hard);
+    let position = harness.state().app.position_ms();
+    set_view(&mut harness, 4.0, 0.0);
+    let strip = harness.get_by_label(crate::overview_screen::strip::LABEL).rect();
+    let from = egui::pos2(strip.left() + strip.width() * 0.125, strip.center().y);
+    drag(&mut harness, egui::PointerButton::Primary, from, from + egui::vec2(strip.width() * 0.5, 0.0));
+    let v = harness.state().overview.view;
+    assert!(v.zoom == 4.0 && (v.scroll - 0.5).abs() < 0.01, "half the song later, the same zoom: {v:?}");
+    // A click beside the frame jumps there.
+    click_at(&mut harness, egui::pos2(strip.left() + strip.width() * 0.2, strip.center().y), 1);
+    let v = harness.state().overview.view;
+    assert!((v.scroll + v.span() / 2.0 - 0.2).abs() < 0.01, "the view stands around the click: {v:?}");
+    assert_eq!(harness.state().app.position_ms(), position, "the playhead stays");
+    assert_eq!(osu_bytes(&hard), bytes, "no file changes");
 }
 
 #[test]
-fn hitsound_row_gets_a_divider_from_the_top_bar() {
+fn main_row_stands_right_under_the_song() {
     let _palette = palette_lock();
-    let scratch = Scratch::new("overview-divider");
+    let scratch = Scratch::new("overview-main-on-top");
     let (harness, _) = open(&scratch);
-    let master = row_rect(&harness, "Hitsounds");
-    let first = ["Hard", "Normal", "Easy"].map(|v| row_rect(&harness, v)).into_iter().min_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
     let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
-    let found = dividers(&harness);
-    assert_eq!(found.len(), 1, "one divider: {found:?}");
-    let divider = found[0];
-    assert!(divider.top() >= master.bottom() - 0.5 && divider.bottom() <= first.top() + 0.5, "between the Master row {master:?} and {first:?}: {divider:?}");
-    // It runs the full width, header column included, like the ruler (the top bar) above it.
-    assert!((divider.left() - ruler_rect.left()).abs() < 0.5 && (divider.right() - ruler_rect.right()).abs() < 0.5, "{divider:?} vs ruler {ruler_rect:?}");
-    // The Master row sits right under the ruler, so the top bar runs on into it.
-    assert!((master.top() - ruler_rect.bottom()).abs() < 0.5, "Master row {master:?} under the ruler {ruler_rect:?}");
+    let song = harness.get_by_label(crate::overview_screen::screen::SONG).rect();
+    let main = row_rect(&harness, "Hitsounds");
+    let first = ["Hard", "Normal", "Easy"].map(|v| row_rect(&harness, v).top()).into_iter().fold(f32::INFINITY, f32::min);
+    assert!((song.top() - ruler_rect.bottom()).abs() < 0.5 && (main.top() - song.bottom()).abs() < 0.5, "{ruler_rect:?} {song:?} {main:?}");
+    assert!((first - main.bottom()).abs() < 0.5, "the others follow without a gap: {first} under {main:?}");
 }
 
 #[test]
-fn no_hitsound_row_no_divider() {
+fn no_main_difficulty_no_gold_row() {
     let _palette = palette_lock();
-    let scratch = Scratch::new("overview-no-divider");
+    let scratch = Scratch::new("overview-no-main");
     let (_, hard) = four_diff_mapset(&scratch);
     let hs = hard.with_file_name("dawsu! - Journey (Tests) [Hitsounds].osu");
     let text = fs::read_to_string(&hs).unwrap().replace("Version:Hitsounds", "Version:Insane");
@@ -791,11 +824,11 @@ fn no_hitsound_row_no_divider() {
     open_copied_map_to_overview(&mut harness, hard);
     settle_overview(&mut harness);
     assert!(harness.state().app.mapset_overview().rows.iter().all(|r| !r.is_hs), "no hitsound row");
-    assert!(dividers(&harness).is_empty(), "no divider without a hitsound row");
+    assert!(gold_rows(&harness).is_empty(), "no gold row without a main difficulty");
 }
 
 #[test]
-fn master_header_shows_its_hit_count() {
+fn main_row_shows_its_moment_count() {
     let scratch = Scratch::new("overview-master-hits");
     let (harness, _) = open(&scratch);
     let rect = row_rect(&harness, "Hitsounds");
@@ -806,27 +839,17 @@ fn master_header_shows_its_hit_count() {
     let open_path = app.document().expect("a map is open").path.clone();
     let open_row = app.mapset_overview().rows.iter().find(|r| r.path == open_path).expect("the open difficulty's row");
     assert_eq!(open_row.hits.len(), crate::status::moment_count(app), "Overview and the status bar count the same moments");
-    let tag = shapes(&harness)
-        .iter()
-        .find_map(|s| match s {
-            egui::Shape::Text(t) if t.galley.text() == MASTER && rect.contains(t.visual_bounding_rect().center()) => Some(t.visual_bounding_rect()),
-            _ => None,
-        })
-        .expect("Master tag");
-    // The text and the clip it draws under: the hit count must be inside the clip, not under the tag.
+    // The count comes first and is drawn whole, in the names column.
+    let names = egui::Rect::from_min_max(rect.min, egui::pos2(rect.left() + names_w(&harness), rect.bottom()));
     let shown = harness.output().shapes.iter().find_map(|c| match &c.shape {
-        egui::Shape::Text(t) if t.galley.text().contains(&wanted) && rect.contains(t.visual_bounding_rect().center()) => {
-            Some((t.pos.x, t.galley.text().to_string(), c.clip_rect))
+        egui::Shape::Text(t) if t.galley.text().contains(&wanted) && names.contains_rect(t.visual_bounding_rect()) => {
+            Some((t.galley.text().to_string(), t.galley.elided, t.visual_bounding_rect(), c.clip_rect))
         }
         _ => None,
     });
-    let (left, text, clip) = shown.unwrap_or_else(|| panic!("the Master header names {wanted}"));
-    assert!(text.starts_with(&wanted), "the count comes first: {text:?}");
-    let font = egui::FontId::proportional(11.0);
-    let width = harness.ctx.fonts_mut(|f| f.layout_no_wrap(wanted.clone(), font, egui::Color32::WHITE).size().x);
-    let count_rect = egui::Rect::from_min_size(egui::pos2(left, rect.bottom() - 20.0), egui::vec2(width, 12.0));
-    assert!(clip.contains_rect(egui::Rect::from_x_y_ranges(count_rect.x_range(), clip.y_range())), "{wanted} {count_rect:?} inside its clip {clip:?}");
-    assert!(count_rect.right() <= rect.left() + HEADER_W && !count_rect.intersects(tag), "{wanted} {count_rect:?} beside the Master tag {tag:?}");
+    let (text, elided, drawn, clip) = shown.unwrap_or_else(|| panic!("the main row names {wanted}"));
+    assert!(text.starts_with(&wanted) && !elided, "the count comes first: {text:?}");
+    assert!(clip.contains_rect(drawn), "{drawn:?} inside its clip {clip:?}");
 }
 
 #[test]
@@ -839,7 +862,7 @@ fn bookmarks_are_the_editors_pins_without_labels() {
     let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
     // No "Bookmark n" text can overlap the bar numbers: the ruler has none.
     assert!(texts_in(&harness, ruler_rect).iter().all(|(_, t)| !t.starts_with("Bookmark")), "no bookmark labels on the ruler");
-    let m = harness.state().overview.view.mapping(ruler_rect.left() + HEADER_W, ruler_rect.width() - HEADER_W, duration(&harness));
+    let m = harness.state().overview.view.mapping(ruler_rect.left() + names_w(&harness), ruler_rect.width() - names_w(&harness), duration(&harness));
     let pins = pin_xs(&harness, ruler_rect);
     for ms in [1000.0, 1050.0, 1100.0, 2500.0] {
         let x = m.x_of(ms).round() + 0.5;
@@ -864,7 +887,7 @@ fn overview_edit_primary_contrast_in_every_scheme() {
     for (scheme, _, _) in SCHEMES {
         let p = native_palette(&ColorConfig { scheme: scheme.into(), ..Default::default() });
         crate::theme::set_palette(&harness.ctx, p);
-        let button = harness.get_by_label("Open in editor").rect();
+        let button = harness.get_by_label_contains("Open [").rect();
         for (pointer, fill) in [(egui::Pos2::ZERO, p.accent), (button.center(), p.focus)] {
             harness.input_mut().events.push(egui::Event::PointerMoved(pointer));
             harness.run_steps(2);
@@ -877,7 +900,7 @@ fn overview_edit_primary_contrast_in_every_scheme() {
             let ink = painted
                 .iter()
                 .find_map(|s| match s {
-                    egui::Shape::Text(t) if t.galley.text() == "Open in editor" && button.contains(t.pos) => {
+                    egui::Shape::Text(t) if t.galley.text().starts_with("Open [") && button.contains(t.pos) => {
                         Some(t.override_text_color.unwrap_or(t.galley.job.sections[0].format.color))
                     }
                     _ => None,

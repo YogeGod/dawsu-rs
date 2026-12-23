@@ -1,40 +1,35 @@
-//! P3-05 S6: the `Vol` lane under an Overview row. A row's `Vol` toggle unfolds a 48 px lane
-//! where the mapper draws that difficulty's volume curve by hand: click to add a point, drag to
-//! move it (`Shift` keeps its time, `Escape` cancels), right-click to delete, double-click to
-//! switch Ramp and Step. Values stay in 6-100 % (P3-05 § 8.1 M1).
+//! P3-05 S6: the volume curve under the unfolded Overview row. The row's Volume button unfolds it;
+//! there the mapper draws that difficulty's volume by hand: click to add a point, drag to move it
+//! (`Shift` keeps its time, `Escape` cancels), right-click to delete, double-click to switch Ramp
+//! and Step. Values stay in 6-100 % (P3-05 § 8.1 M1). Behind the curve stand the hits with the
+//! volume they play at, and the main difficulty's curve as a dashed line.
 //!
 //! The lane only edits the curves state in `dawsu-application` (one `CurveEdit` per gesture, one
 //! undo step); no `.osu` file changes. Every point is placed by hand: nothing is read from the
 //! audio (osu! Ranking Criteria). The lane takes its own clicks, so it never seeks or opens a row.
 
-use super::view::{Mapping, View};
-use super::{Ask, HEADER_W};
+use super::button;
+use super::view::{self, Mapping};
 use dawsu_application::Application;
 use dawsu_application::mapset_overview::volume_curves::{CURVE_HISTORY_CAP, CurveLoad, VolumeCurvesState};
 use dawsu_application::mapset_overview::{DiffSummary, RowStatus};
 use dawsu_hitsounding::volume_envelope::{CurveKind, LEVEL_MIN_VOLUME, MAX_ENVELOPE_VOLUME, VolumeEnvelope, VolumePoint};
 use dawsu_hitsounding::volume_group::CurveEdit;
-use eframe::egui::{self, Pos2, Rect, Sense, pos2, vec2};
-use std::collections::HashSet;
+use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Shape, Stroke, pos2, vec2};
 use std::path::{Path, PathBuf};
 
-/// The unfolded lane's height (plan § 3.7).
-pub(crate) const LANE_H: f32 = 48.0;
 /// The curve's inset from the lane's top and bottom.
-const INSET: f32 = 5.0;
+const INSET: f32 = 8.0;
 /// A point's radius, and how near (px) a press must be to take a point.
 const POINT_R: f32 = 4.0;
 const HIT_PX: f32 = 7.0;
-/// The small header buttons (Vol, Undo, Redo).
-const BUTTON: egui::Vec2 = vec2(34.0, 16.0);
-/// The Overview header's curve Undo and Redo buttons.
-const HEADER_BUTTON: egui::Vec2 = vec2(76.0, 18.0);
-const HINT: &str = "Click to add a point · drag to move it (Shift keeps its time, Esc cancels) · right-click to delete · double-click to switch Ramp and Step";
+pub(super) const HINT: &str =
+    "Click to add a point · drag to move it (Shift keeps its time, Esc cancels) · right-click to delete · double-click to switch Ramp and Step";
 
-/// Which rows show their lane, and the drag in progress (native only).
+/// Whether the unfolded row shows its lane, and the drag in progress (native only).
 #[derive(Debug, Default)]
 pub(crate) struct LaneState {
-    pub(crate) open: HashSet<PathBuf>,
+    pub(crate) on: bool,
     pub(crate) drag: Option<Drag>,
     /// The last click on a point `(row, point time, input time)`, for the Ramp/Step double-click.
     last_click: Option<(PathBuf, i64, f64)>,
@@ -98,30 +93,27 @@ pub(crate) fn apply(app: &mut Application, lanes: &mut LaneState, act: Act) -> b
     }
 }
 
-/// The one Undo and Redo pair for the curve history of the whole mapset, in the Overview header
-/// (right to left) while any lane is open. The hover names the difficulty the step changes.
-pub(crate) fn header_buttons(ui: &mut egui::Ui, curves: &VolumeCurvesState, lanes: &mut LaneState) -> Option<Act> {
+/// The one Undo and Redo pair for the curve history of the whole mapset, beside the lane's name.
+/// The hover names the difficulty the step changes.
+fn history_buttons(ui: &egui::Ui, at: Pos2, curves: &VolumeCurvesState, lanes: &mut LaneState) -> Option<Act> {
     if !curves.can_undo() {
         lanes.undo_names.clear();
     }
     if !curves.can_redo() {
         lanes.redo_names.clear();
     }
-    if lanes.open.is_empty() {
-        return None;
-    }
+    let p = crate::theme::palette();
     let hover = |what: &str, name: Option<&String>| match name.filter(|n| !n.is_empty()) {
         Some(name) => format!("{what} the last volume change ({name})"),
         None => format!("{what} the last volume change"),
     };
     let mut act = None;
-    for (text, label, enabled, tip, ask) in [
-        ("Redo volume", "Redo volume change", curves.can_redo(), hover("Redo", lanes.redo_names.last()), Act::Redo),
-        ("Undo volume", "Undo volume change", curves.can_undo(), hover("Undo", lanes.undo_names.last()), Act::Undo),
+    for (i, icon, label, enabled, tip, ask) in [
+        (0.0, "Undo2", "Undo volume change", curves.can_undo(), hover("Undo", lanes.undo_names.last()), Act::Undo),
+        (1.0, "Redo2", "Redo volume change", curves.can_redo(), hover("Redo", lanes.redo_names.last()), Act::Redo),
     ] {
-        let (rect, _) = ui.allocate_exact_size(HEADER_BUTTON, Sense::hover());
-        let response = small_button(ui, rect, egui::Id::unique(("overview-vol-history", label)), text, label, None, enabled);
-        if response.on_hover_text(&tip).on_disabled_hover_text(&tip).clicked() {
+        let rect = Rect::from_center_size(at + vec2(28.0 * i, 0.0), vec2(24.0, 24.0));
+        if button::icon(ui, rect, egui::Id::unique(("overview-vol-history", label)), icon, label, enabled, &p).on_hover_text(&tip).clicked() {
             act = Some(ask);
         }
     }
@@ -200,111 +192,102 @@ fn point_near(points: &[VolumePoint], at: Pos2, m: &Mapping, axis: &Axis) -> Opt
         .map(|(p, _)| p)
 }
 
-/// A small painted button that never takes keyboard focus (focus would block the screen's keys).
-/// `toggle`: `Some(on)` for an on/off button, which tells screen readers its state.
-fn small_button(ui: &egui::Ui, rect: Rect, id: egui::Id, text: &str, label: &str, toggle: Option<bool>, enabled: bool) -> egui::Response {
-    let p = crate::theme::palette();
-    let response = ui.interact(rect, id, if enabled { Sense::CLICK } else { Sense::hover() });
-    response.widget_info(|| match toggle {
-        Some(on) => egui::WidgetInfo::selected(egui::Role::Button, enabled, on, label),
-        None => egui::WidgetInfo::labeled(egui::Role::Button, enabled, label),
-    });
-    let on = toggle == Some(true);
-    let fill = if on {
-        p.accent
-    } else if response.hovered() && enabled {
-        p.hover
+/// Draws a curve over `area`; a main difficulty's curve is `dashed`. Nothing outside its points.
+pub(crate) fn paint_curve(painter: &egui::Painter, env: &VolumeEnvelope, m: &Mapping, axis: &Axis, stroke: Stroke, dashed: bool) {
+    let line = polyline(&env.points, |ms| m.x_of(ms), |v| axis.y_of(v));
+    if line.len() < 2 {
+        return;
+    }
+    if dashed {
+        painter.extend(Shape::dashed_line(&line, stroke, 6.0, 4.0));
     } else {
-        p.canvas
-    };
-    let ink = if on {
-        p.accent_ink
-    } else if enabled {
-        p.text
-    } else {
-        p.disabled
-    };
-    let painter = ui.painter_at(rect);
-    painter.rect(rect, crate::theme::RADIUS_SMALL, fill, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
-    painter.text(rect.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(10.0), ink);
-    response
+        painter.add(Shape::line(line, stroke));
+    }
 }
 
-/// The row header's `Vol` toggle (bottom right of the header). Returns its rect so the header
-/// text stops before it.
-pub(crate) fn toggle(ui: &egui::Ui, row: Rect, diff: &DiffSummary, lanes: &mut LaneState) -> Rect {
-    let rect = Rect::from_min_size(pos2(row.left() + HEADER_W - 8.0 - BUTTON.x, row.bottom() - 6.0 - BUTTON.y), BUTTON);
-    let open = lanes.open.contains(&diff.path);
-    let id = egui::Id::unique(("overview-vol", &diff.path));
-    let response = small_button(ui, rect, id, "Vol", &format!("Vol: {}", diff.version), Some(open), true);
-    if response.on_hover_text(if open { "Hide the volume curve" } else { "Show this difficulty's volume curve" }).clicked() {
-        if open {
-            lanes.open.remove(&diff.path);
-        } else {
-            lanes.open.insert(diff.path.clone());
+/// Thin bars as high as each visible hit plays, in its volume's color; one for each pixel.
+fn bars(hits: &[(f64, u8)], env: &VolumeEnvelope, m: &Mapping, axis: &Axis) -> egui::Mesh {
+    let mut mesh = egui::Mesh::default();
+    let (start, end) = m.window();
+    let mut last = f32::NEG_INFINITY;
+    for &(ms, volume) in view::visible(hits, start, end) {
+        let x = m.x_of(ms).round();
+        if x - last < 2.0 {
+            continue;
         }
+        last = x;
+        let volume = env.level_at(ms).unwrap_or(f64::from(volume));
+        let color = crate::timeline::overview_colour(volume.round() as i32).gamma_multiply(0.5);
+        mesh.add_colored_rect(Rect::from_min_max(pos2(x - 0.5, axis.y_of(volume)), pos2(x + 0.5, axis.bottom)), color);
     }
-    rect
+    mesh
 }
 
-/// The lane under a row whose `Vol` toggle is on; nothing for a folded or unsupported row.
-pub(crate) fn under_row(ui: &mut egui::Ui, app: &Application, view: &View, lanes: &mut LaneState, diff: &DiffSummary, duration: f64) -> Option<Ask> {
-    if !supported(diff) || !lanes.open.contains(&diff.path) {
-        return None;
-    }
-    show(ui, app.volume_curves(), view, lanes, diff, duration, &|ms, exact| app.snap_playhead_ms(ms, exact)).map(Ask::Curve)
+/// The curve of `diff` as it looks now, with the point being dragged where it is.
+pub(crate) fn curve_now(curves: &VolumeCurvesState, lanes: &LaneState, diff: &Path) -> VolumeEnvelope {
+    let drag = lanes.drag.as_ref().filter(|d| d.path == diff);
+    previewed(curves.curve(diff).unwrap_or(&VolumeEnvelope::default()), drag)
 }
 
-/// Draws one lane and turns its gestures into one ask. `snap(ms, exact)` snaps a time to the
+/// What the lane stands on.
+pub(crate) struct Place<'a> {
+    pub(crate) rect: Rect,
+    /// The names column's width.
+    pub(crate) names_w: f32,
+    pub(crate) mapping: Mapping,
+    /// The difficulty's hits, sorted by time.
+    pub(crate) hits: &'a [(f64, u8)],
+    /// The main difficulty's curve, when this is another one.
+    pub(crate) main: Option<&'a VolumeEnvelope>,
+}
+
+/// Draws the lane and turns its gestures into one ask. `snap(ms, exact)` snaps a time to the
 /// editor grid when snapping is on (`exact`: Ctrl held, no snap).
 pub(crate) fn show(
     ui: &mut egui::Ui,
     curves: &VolumeCurvesState,
-    view: &View,
     lanes: &mut LaneState,
     diff: &DiffSummary,
-    duration: f64,
+    place: &Place<'_>,
     snap: &dyn Fn(f64, bool) -> f64,
 ) -> Option<Act> {
     let p = crate::theme::palette();
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), LANE_H), Sense::CLICK | Sense::DRAG);
+    let rect = place.rect;
+    let response = ui.interact(rect, egui::Id::unique(("overview-vol-lane", &diff.path)), Sense::CLICK | Sense::DRAG);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, format!("Vol lane: {}", diff.version)));
-    let area = Rect::from_min_max(pos2(rect.left() + HEADER_W, rect.top()), rect.max);
-    let m = view.mapping(area.left(), area.width(), duration);
+    let area = Rect::from_min_max(pos2(rect.left() + place.names_w, rect.top()), rect.max);
+    let m = place.mapping;
     let axis = Axis::of(area);
     let state = curves.load_state();
     let editable = state == CurveLoad::Ready && m.valid();
     let painter = ui.painter_at(rect);
-    // The same fill as the editor's volume lanes.
-    painter.rect_filled(rect, 0.0, p.volume);
-    // The header column names the lane; Undo and Redo are in the Overview header (one pair for
-    // the mapset-wide curve history).
-    painter.text(pos2(rect.left() + 8.0, rect.top() + 12.0), egui::Align2::LEFT_CENTER, "Volume curve", crate::theme::semibold(11.0), p.secondary);
+    // The same fill as the editor's volume lanes; the names column stays the unfolded row's.
+    painter.rect_filled(area, 0.0, p.volume);
+    painter.rect_filled(Rect::from_min_max(rect.min, area.left_bottom()), 0.0, p.control);
+    painter.hline(rect.x_range(), rect.top() + 0.5, Stroke::new(1.0, p.border));
+    let name = painter.text(pos2(rect.left() + 20.0, rect.top() + 17.0), Align2::LEFT_CENTER, "Volume", crate::theme::semibold(13.0), p.text);
+    let mut act = history_buttons(ui, pos2(name.right() + 22.0, rect.top() + 17.0), curves, lanes);
     let note = match state {
         CurveLoad::Loading => Some("Loading volume curves…".to_string()),
         CurveLoad::ReadOnly => Some(format!("Read-only: {}", curves.status().unwrap_or("editing is off"))),
         CurveLoad::Ready => curves.status().map(str::to_string),
     };
-    let mut act = None;
-    // The time area: grid at 0/50/100, the span band, the curve and its points.
     let lane_painter = painter.with_clip_rect(area.intersect(painter.clip_rect()));
-    for pct in [0.0, 50.0, 100.0] {
-        lane_painter.hline(area.x_range(), axis.y_of(pct), egui::Stroke::new(1.0, p.grid));
+    for pct in [50.0, 100.0] {
+        let y = axis.y_of(pct);
+        lane_painter.hline(area.x_range(), y, Stroke::new(1.0, p.grid));
+        painter.text(pos2(area.left() - 12.0, y), Align2::RIGHT_CENTER, format!("{pct:.0}%"), FontId::proportional(11.0), p.muted);
     }
-    let drag = lanes.drag.as_ref().filter(|d| d.path == diff.path);
-    let env = previewed(curves.curve(&diff.path).unwrap_or(&VolumeEnvelope::default()), drag);
+    let env = curve_now(curves, lanes, &diff.path);
     if m.valid() && state != CurveLoad::Loading {
-        if let (Some(first), Some(last)) = (env.points.first(), env.points.last()) {
-            let band = Rect::from_min_max(pos2(m.x_of(first.time_ms as f64), axis.top), pos2(m.x_of(last.time_ms as f64), axis.bottom));
-            lane_painter.rect_filled(band, 0.0, p.accent.gamma_multiply(0.12));
+        lane_painter.add(Shape::mesh(bars(place.hits, &env, &m, &axis)));
+        if let Some(main) = place.main {
+            paint_curve(&lane_painter, main, &m, &axis, Stroke::new(1.5, p.warning.gamma_multiply(0.8)), true);
         }
-        let line = polyline(&env.points, |ms| m.x_of(ms), |v| axis.y_of(v));
-        if line.len() > 1 {
-            lane_painter.add(egui::Shape::line(line, egui::Stroke::new(2.0, p.accent)));
-        }
+        paint_curve(&lane_painter, &env, &m, &axis, Stroke::new(2.0, p.accent), false);
         for pt in &env.points {
             let at = pos2(m.x_of(pt.time_ms as f64), axis.y_of(f64::from(pt.volume)));
-            lane_painter.circle(at, POINT_R, p.accent, egui::Stroke::new(1.0, egui::Color32::WHITE));
+            lane_painter.circle(at, POINT_R, p.volume, Stroke::new(2.0, p.accent));
         }
     }
     let hover = match (&note, editable) {
@@ -314,14 +297,14 @@ pub(crate) fn show(
         (None, false) => "The volume curve can't be edited right now".to_string(),
     };
     if let Some(note) = note {
-        // In the header column under the lane's name (wrapped to two lines, the rest on hover),
+        // In the names column under the lane's name (wrapped to two lines, the rest on hover),
         // so it never covers the curve. A load or write problem reads in the error color.
-        let ink = if state == CurveLoad::Loading { p.muted } else { p.error };
-        let column = Rect::from_min_max(pos2(rect.left() + 8.0, rect.top() + 20.0), pos2(area.left() - 8.0, rect.bottom() - 2.0));
-        let galley = painter.layout(note, egui::FontId::proportional(10.0), ink, column.width());
+        let ink = if state == CurveLoad::Loading { p.muted } else { crate::schemes::text_on(p.error, p.control) };
+        let column = Rect::from_min_max(pos2(rect.left() + 20.0, rect.top() + 56.0), pos2(area.left() - 44.0, rect.bottom() - 2.0));
+        let galley = painter.layout(note, FontId::proportional(10.0), ink, column.width());
         painter.with_clip_rect(column.intersect(painter.clip_rect())).galley(column.min, galley, ink);
     }
-    let response = response.on_hover_text(hover);
+    let response = if ui.rect_contains_pointer(area) { response.on_hover_text(hover) } else { response };
     if !editable {
         if lanes.drag.as_ref().is_some_and(|d| d.path == diff.path) {
             lanes.drag = None;
@@ -384,9 +367,8 @@ pub(crate) fn show(
     act
 }
 
-/// The open lanes keep only rows that still exist.
+/// A drag ends with its row.
 pub(crate) fn retain(lanes: &mut LaneState, exists: impl Fn(&Path) -> bool) {
-    lanes.open.retain(|p| exists(p));
     if lanes.drag.as_ref().is_some_and(|d| !exists(&d.path)) {
         lanes.drag = None;
     }
@@ -402,16 +384,16 @@ mod tests {
 
     #[test]
     fn lane_maps_time_and_volume_both_ways() {
-        let m = View::default().mapping(100.0, 1000.0, 10_000.0);
+        let m = view::View::default().mapping(100.0, 1000.0, 10_000.0);
         assert!((m.x_of(5_000.0) - 600.0).abs() < 1e-3);
         assert!((m.ms_at(600.0) - 5_000.0).abs() < 1e-6);
-        let axis = Axis::of(Rect::from_min_size(pos2(0.0, 0.0), vec2(100.0, LANE_H)));
+        let axis = Axis::of(Rect::from_min_size(pos2(0.0, 0.0), vec2(100.0, 84.0)));
         for v in [6u32, 25, 50, 73, 100] {
             assert_eq!(axis.volume_at(axis.y_of(f64::from(v))), v, "{v} % round-trips");
         }
         assert!(axis.y_of(100.0) < axis.y_of(50.0) && axis.y_of(50.0) < axis.y_of(0.0), "louder is higher");
         assert_eq!(axis.volume_at(axis.y_of(0.0)), LEVEL_MIN_VOLUME, "the bottom reads as 6");
-        assert_eq!(axis.volume_at(LANE_H + 50.0), LEVEL_MIN_VOLUME, "below the lane clamps to 6");
+        assert_eq!(axis.volume_at(134.0), LEVEL_MIN_VOLUME, "below the lane clamps to 6");
         assert_eq!(axis.volume_at(-50.0), 100, "above the lane clamps to 100");
         assert_eq!(axis.volume_at(f32::NAN), LEVEL_MIN_VOLUME);
     }

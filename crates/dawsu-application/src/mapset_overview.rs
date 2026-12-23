@@ -572,7 +572,7 @@ struct JobInput {
     known_stars: HashSet<PathBuf>,
     songs: Option<(SongsIndexCache, PathBuf)>,
     cancel: Arc<AtomicBool>,
-    /// The integrity step's input: set only while the master is the open document.
+    /// The integrity step's input.
     integrity: Option<integrity::StepInput>,
     #[cfg(test)]
     permits: Arc<std::sync::atomic::AtomicUsize>,

@@ -1,5 +1,5 @@
-//! Listening on the Overview (P3-04 S5): the `S` button at the left of each row header plays only
-//! that difficulty, and the amber "Listening to" label in the header names the difficulty heard
+//! Listening on the Overview (P3-04 S5): the speaker beside each row's name plays only that
+//! difficulty, and the amber "Listening to" label in the header names the difficulty heard
 //! when it is not the open one; a click on the label goes back to the open difficulty. The
 //! "Listening to" combo picks All or one difficulty, and the keys `S` and `A` do the same from the
 //! keyboard. Listening only: nothing here places or edits a hit, and no click or key changes a file.
@@ -8,15 +8,15 @@ use super::Ask;
 use super::sections_ui;
 use dawsu_application::Application;
 use dawsu_application::mapset_overview::{DiffSummary, RowStatus};
-use eframe::egui::{self, Rect, Sense, pos2, vec2};
+use eframe::egui::{self, Pos2, Rect, Sense, vec2};
 use std::path::Path;
 
-/// The `S` button's size (plan § 3.4).
-pub(crate) const S_SIZE: f32 = 16.0;
-/// The `S` button's hover text.
+/// The speaker button's size.
+const SIZE: f32 = 26.0;
+/// The speaker's hover text.
 pub(crate) const S_TOOLTIP: &str =
     "Listen to this difficulty only. Plays the saved file. A lane solo in the editor also silences its other lanes. Key: S on the selected row.";
-/// The `S` hover text on the open row, where it is off.
+/// The speaker's hover text on the open row, where it is off.
 pub(crate) const OPEN_TOOLTIP: &str =
     "This difficulty is open: it plays with your unsaved edits when nothing is soloed. To go back to it, press A or click the Listening to label.";
 /// Solos the selected row, or goes back to the open difficulty when that row is soloed.
@@ -26,12 +26,12 @@ pub(crate) const ALL_KEY: egui::Key = egui::Key::A;
 /// The combo's first entry: every lane of the open difficulty.
 pub(crate) const ALL: &str = "All";
 
-/// The `S` button's screen-reader name.
+/// The speaker button's screen-reader name.
 pub(crate) fn s_label(version: &str) -> String {
     format!("S: {version}")
 }
 
-/// How the `S` button draws.
+/// How the speaker button draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Look {
     /// This row is soloed.
@@ -54,12 +54,12 @@ fn toggle(app: &Application, path: &Path, is_open: bool) -> Option<Ask> {
     Some(Ask::Solo((solo != Some(path)).then(|| path.to_path_buf())))
 }
 
-/// Draws the `S` button at the left of a row header, centred on the row, and returns a solo ask:
+/// Draws the speaker button around `centre` and returns a solo ask:
 /// `Some(path)` solos the row, `None` (on the lit row) goes back to the open difficulty. It is off
 /// on the open row, which is heard with its unsaved edits whenever nothing is soloed.
-pub(crate) fn s_button(ui: &egui::Ui, app: &Application, row: Rect, diff: &DiffSummary, is_open: bool) -> Option<Ask> {
+pub(crate) fn button(ui: &egui::Ui, app: &Application, centre: Pos2, diff: &DiffSummary, is_open: bool) -> Option<Ask> {
     let p = crate::theme::palette();
-    let rect = Rect::from_min_size(pos2(row.left() + 8.0, row.center().y - S_SIZE / 2.0), vec2(S_SIZE, S_SIZE));
+    let rect = Rect::from_center_size(centre, vec2(SIZE, SIZE));
     let ready = diff.status == RowStatus::Ready;
     let solo = app.overview_solo();
     let enabled = ready && !is_open;
@@ -80,16 +80,17 @@ pub(crate) fn s_button(ui: &egui::Ui, app: &Application, row: Rect, diff: &DiffS
         info.selected = Some(look == Look::Lit);
         info
     });
-    let (fill, ink) = match look {
-        Look::Lit => (p.warning, p.accent_ink),
-        Look::Heard => (p.warning.gamma_multiply(0.25), p.text),
-        Look::Plain if response.hovered() => (p.hover, p.text),
-        Look::Plain => (p.canvas, p.text),
-        Look::Off => (p.canvas, p.disabled),
+    let ink = match look {
+        Look::Lit => p.warning,
+        Look::Heard => p.accent,
+        Look::Plain if response.hovered() => p.text,
+        Look::Plain => p.muted,
+        Look::Off => p.disabled,
     };
-    let painter = ui.painter_at(rect);
-    painter.rect(rect, crate::theme::RADIUS_SMALL, fill, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
-    painter.text(rect.center(), egui::Align2::CENTER_CENTER, "S", crate::theme::semibold(10.0), ink);
+    if look == Look::Plain && response.hovered() {
+        crate::chrome::squircle_filled(ui.painter(), rect, crate::theme::CONTROL, p.hover);
+    }
+    crate::chrome::draw(ui, "Volume2", centre, 15.0, ink);
     if !ready {
         response.on_hover_text(unplayable(diff));
         return None;
@@ -169,22 +170,15 @@ pub(crate) fn label(ui: &mut egui::Ui, text: &str) -> Option<Ask> {
     response.on_hover_text("Go back to the open difficulty (A)").clicked().then_some(Ask::Solo(None))
 }
 
-/// The header's "Listening to": the amber label while another difficulty is heard (a click goes
-/// back), else a plain caption; then the combo of All and each row. Picking All or the open row
-/// goes back to the open difficulty; picking another row solos it.
+/// The bar's "Listening to", right to left: the combo of All and each row, then the amber label
+/// while another difficulty is heard (a click goes back), else a plain caption. Picking All or the
+/// open row goes back to the open difficulty; picking another row solos it.
 pub(crate) fn header(ui: &mut egui::Ui, app: &Application, rows: &[DiffSummary], anchor: Option<&Path>, anchor_name: &str) -> Option<Ask> {
     let p = crate::theme::palette();
-    let mut ask = match label_text(app) {
-        Some(text) => label(ui, &text),
-        None => {
-            ui.label(egui::RichText::new("Listening to").size(12.0).color(p.text));
-            None
-        }
-    };
     let solo = app.overview_solo();
     let all = format!("{ALL}: {anchor_name}");
     let current = solo.and_then(|s| rows.iter().find(|r| r.path == s)).map_or_else(|| all.clone(), |r| r.version.clone());
-    let combo = egui::ComboBox::from_id_salt("overview-listening").selected_text(current).show_ui(ui, |ui| {
+    let combo = egui::ComboBox::from_id_salt("overview-listening").width(130.0).truncate().selected_text(current).show_ui(ui, |ui| {
         let mut pick = None;
         if ui.selectable_label(solo.is_none(), all.as_str()).on_hover_text("The open difficulty, with your unsaved edits (A)").clicked() {
             pick = Some(Ask::Solo(None));
@@ -206,8 +200,12 @@ pub(crate) fn header(ui: &mut egui::Ui, app: &Application, rows: &[DiffSummary],
     if button.has_focus() {
         button.surrender_focus();
     }
-    if let Some(pick) = combo.inner.flatten() {
-        ask = Some(pick);
-    }
-    ask
+    let back = match label_text(app) {
+        Some(text) => label(ui, &text),
+        None => {
+            ui.label(egui::RichText::new("Listening to").size(12.0).color(p.muted));
+            None
+        }
+    };
+    combo.inner.flatten().or(back)
 }
