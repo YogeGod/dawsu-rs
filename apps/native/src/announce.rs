@@ -133,6 +133,9 @@ pub(crate) fn poll(app: &mut Application, home: &mut bool) {
             ..Default::default()
         });
     }
+    if let Some(note) = app.take_open_note() {
+        crate::toasts::show(crate::toasts::Input { tone: "warning", title: note.title, body: note.body, sticky: true, ..Default::default() });
+    }
 }
 
 #[cfg(test)]
