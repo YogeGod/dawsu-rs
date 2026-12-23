@@ -12,4 +12,4 @@ Locate exact file paths, struct/enum/function signatures, crate dependencies, an
 Rules:
 1. Never propose edits or run shell commands.
 2. Prefer the `LSP` tool for definitions/references over reading entire files.
-3. Return a compact Markdown brief (<400 words) with exact `path:line` references, affected crates, and relevant existing tests.
+3. Return a compact Markdown brief with only exact `path:line` references, affected crates, and relevant existing tests.
