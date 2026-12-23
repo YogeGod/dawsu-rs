@@ -288,7 +288,7 @@ impl Worker {
                 RowRead::Unchanged(row) => paths.insert(row.path.clone()),
                 RowRead::Read(row) => {
                     let new = paths.insert(row.path.clone());
-                    let _ = self.send.send(Msg { key: job.key.clone(), id: job.id, what: What::Row(Box::new(row)) });
+                    let _ = self.send.send(Msg { key: job.key.clone(), id: job.id, what: What::Row(row) });
                     new
                 }
             };

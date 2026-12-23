@@ -584,7 +584,7 @@ fn run_job(input: JobInput, send: &mpsc::Sender<JobMsg>) {
     let mut rows: Vec<(DiffSummary, bool)> = Vec::new();
     let finished = read_rows(&input.folder, input.skip.as_deref(), &|path| input.previous.get(path), &input.cancel, &mut |read| match read {
         RowRead::Unchanged(row) => rows.push((row.clone(), true)),
-        RowRead::Read(row) => rows.push((row, false)),
+        RowRead::Read(row) => rows.push((*row, false)),
     });
     if !finished {
         return;

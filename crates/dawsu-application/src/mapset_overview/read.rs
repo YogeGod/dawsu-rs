@@ -16,7 +16,7 @@ const MAX_SIBLING_OSU_BYTES: u64 = 32 * 1024 * 1024;
 pub(crate) enum RowRead<'a> {
     /// The file is as it was: the caller's previous row still holds.
     Unchanged(&'a DiffSummary),
-    Read(DiffSummary),
+    Read(Box<DiffSummary>),
 }
 
 /// A previous good disk read: reused when its stamp is unchanged, kept (stale) on a failed read.
@@ -69,7 +69,7 @@ pub(crate) fn read_rows<'a>(
                 None => DiffSummary { status: RowStatus::Unreadable { msg }, ..summary(&path, &OsuFile::read(Vec::new()).file, RowStatus::Ready, None) },
             },
         };
-        each(RowRead::Read(row));
+        each(RowRead::Read(Box::new(row)));
     }
     true
 }
