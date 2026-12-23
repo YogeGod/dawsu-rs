@@ -117,7 +117,8 @@ fn an_unreadable_difficulty_cannot_be_opened() {
     harness.run_steps(3);
     assert!(harness.get_by_label(crate::overview_screen::row::OPEN).accesskit_node().is_disabled(), "Open in editor is off");
     let row = row_rect(&harness, &broken.version);
-    overview_screen::click_at(&mut harness, egui::pos2(row.left() + names_w(&harness) + 300.0, row.top() + 12.0), 2);
+    let at = egui::pos2(row.left() + names_w(&harness) + 300.0, row.top() + 12.0);
+    overview_screen::click_at(&mut harness, at, 2);
     assert_eq!(harness.state().overview.screen, Screen::Overview, "a double-click does not open it either");
     assert!(!harness.state().app.is_busy());
 }
