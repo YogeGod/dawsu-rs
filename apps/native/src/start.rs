@@ -230,8 +230,8 @@ pub enum Ask {
 }
 
 /// `path` is the open map or project, also when a linked Songs folder or a short name spells it
-/// another way. It asks the disk: only for a click.
-fn is_open_map(app: &Application, path: &Path) -> bool {
+/// another way. It asks the disk: not for every frame.
+pub(crate) fn is_open_map(app: &Application, path: &Path) -> bool {
     let open = [app.project_file(), app.document().map(|open| open.path.as_path())];
     let names = [Some(recent::folder_key(path)), path.canonicalize().ok().map(|real| recent::folder_key(&real))];
     open.into_iter().flatten().any(|open| names.contains(&Some(recent::folder_key(open))))
@@ -304,6 +304,7 @@ fn body(
     let area = ui.max_rect();
     ui.painter().rect_filled(area, 0.0, p.canvas);
     let key = read_key(ui.ctx(), start);
+    start.list.enter_waits &= start.takes_keys && start.intake.is_none();
     let mut ask = None;
 
     let bar = Rect::from_min_size(area.min, vec2(area.width(), toolbar::HEIGHT));

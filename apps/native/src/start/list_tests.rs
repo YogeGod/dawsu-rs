@@ -257,12 +257,21 @@ fn enter_waits_for_the_songs_a_search_finds() {
     assert_eq!(open(&harness).as_deref(), Some("Alpha"));
     // The search starts in the frame that has the key, so its result cannot be there.
     harness.state_mut().start.filters.query = "bravo".into();
-    harness.step();
     harness.key_press(egui::Key::Enter);
     settle(&mut harness);
     harness.run_steps(5);
     assert!(harness.state().app.document().is_none() && !harness.state().app.is_busy(), "not the song from before the search");
     assert_eq!(open(&harness).as_deref(), Some("Bravo"), "the first song it found");
+    // It is given up for a window over the list, and for another song.
+    harness.state_mut().prefs.show_tab("folders");
+    harness.run_steps(3);
+    harness.state_mut().start.list.enter_waits = true;
+    harness.run_steps(3);
+    assert!(!harness.state().start.list.enter_waits && !harness.state().app.is_busy() && harness.state().app.document().is_none());
+    let mut list = List::default();
+    list.enter_waits = true;
+    list.choose(&harness.ctx, lines::Section::Found, scratch.path("Songs/Alpha"), None);
+    assert!(!list.enter_waits);
 }
 
 #[test]
