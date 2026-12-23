@@ -40,6 +40,7 @@ mod media_browser;
 mod mixer_volume_fx_menu;
 mod multi_select_and_drag;
 mod one_radius;
+mod overview_clicks;
 mod overview_integrity;
 mod overview_listen_sections;
 mod overview_ruler_zoom;

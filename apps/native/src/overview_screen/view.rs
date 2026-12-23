@@ -4,6 +4,7 @@
 //! editor's `timeline::View` form (R-OVX-SHARED-RULER). Plus the sorted-hit lookups (`partition_point`) for hover, the visible marks and the info
 //! strip. Pure: nothing here draws or edits.
 
+use crate::map_scene::layout::Window;
 use dawsu_application::mapset_overview::DiffSummary;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -12,6 +13,8 @@ pub(crate) const MIN_ZOOM: f32 = 1.0;
 pub(crate) const MAX_ZOOM: f32 = 8.0;
 /// One press of the editor's zoom keys (`zoomIn` / `zoomOut`), the editor's own 1.3 step.
 pub(crate) const ZOOM_STEP: f32 = 1.3;
+/// The song shown on each side of a section or a difference, as a share of it.
+const MARGIN: f64 = 0.06;
 /// Hover finds the nearest hit within this many pixels.
 pub(crate) const HOVER_PX: f32 = 6.0;
 
@@ -78,8 +81,76 @@ impl View {
         self.clamp();
     }
 
+    /// Zooms by `factor` and keeps the time at `at` (0 to 1 across the lanes) where it is.
+    pub(crate) fn zoom_at(&mut self, factor: f32, at: f64) {
+        let time = self.scroll + self.span() * at;
+        self.zoom *= factor;
+        self.clamp();
+        self.scroll = time - self.span() * at;
+        self.clamp();
+    }
+
+    /// The view that shows `start..end` (ms) with a little of the song on both sides, within 1x
+    /// to 8x.
+    pub(crate) fn around(start: f64, end: f64, duration: f64) -> Self {
+        let part = ((end - start) / duration).max(1e-6);
+        let mut view = Self { zoom: (1.0 / (part * (1.0 + 2.0 * MARGIN))) as f32, scroll: 0.0 };
+        view.clamp();
+        view.scroll = (start + end) / (2.0 * duration) - view.span() / 2.0;
+        view.clamp();
+        view
+    }
+
+    /// The same zoom with `ms` in the middle, or as near to it as the song allows.
+    pub(crate) fn centred(mut self, ms: f64, duration: f64) -> Self {
+        self.scroll_to_ms(ms - self.span() * duration / 2.0, duration);
+        self
+    }
+
+    pub(crate) fn window(&self, duration: f64) -> Window {
+        Window { start_ms: self.scroll * duration, span_ms: self.span() * duration }
+    }
+
+    fn of_window(w: Window, duration: f64) -> Self {
+        let mut view = Self { zoom: (duration / w.span_ms) as f32, scroll: w.start_ms / duration };
+        view.clamp();
+        view
+    }
+
     pub(crate) fn mapping(&self, left: f32, width: f32, duration: f64) -> Mapping {
         Mapping { left, width, duration, scroll: self.scroll, zoom: f64::from(self.zoom) }
+    }
+}
+
+/// A view change that plays out over a moment: a click on a section, a difference or a zoom button.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Glide {
+    from: View,
+    to: View,
+    started: f64,
+}
+
+/// How long a glide takes, in seconds.
+const GLIDE_S: f64 = 0.22;
+
+impl Glide {
+    /// Starts at `now` (egui's clock).
+    pub(crate) fn new(from: View, to: View, now: f64) -> Self {
+        Self { from, to, started: now }
+    }
+
+    pub(crate) fn target(&self) -> View {
+        self.to
+    }
+
+    /// The view at `now`, and whether it has arrived.
+    pub(crate) fn at(&self, now: f64, duration: f64) -> (View, bool) {
+        let t = ((now - self.started) / GLIDE_S).clamp(0.0, 1.0);
+        if t >= 1.0 || !(duration > 0.0 && duration.is_finite()) {
+            return (self.to, true);
+        }
+        let eased = eframe::egui::emath::easing::cubic_in_out(t as f32);
+        (View::of_window(self.from.window(duration).towards(self.to.window(duration), eased), duration), false)
     }
 }
 
@@ -265,6 +336,68 @@ mod tests {
         assert_eq!((view.zoom, view.scroll), (MIN_ZOOM, 0.0));
         view.scroll_to_ms(1e9, 120_000.0);
         assert_eq!(view.scroll, 0.0, "at 1x nothing scrolls");
+    }
+
+    #[test]
+    fn zooming_at_the_pointer_keeps_the_time_under_it() {
+        let duration = 240_000.0;
+        for (at, start) in [(0.0, 1.0), (0.3, 2.5), (0.77, 4.0), (1.0, 1.7)] {
+            let mut view = View { zoom: start, scroll: 0.35 * (1.0 - 1.0 / f64::from(start)) };
+            for factor in [1.2, 1.2, 1.0 / 1.2, 1.2] {
+                let width = 1140.0;
+                let before = view.mapping(460.0, width, duration);
+                let x = 460.0 + width * at as f32;
+                let ms = before.ms_at(x);
+                view.zoom_at(factor, at);
+                let moved = (view.mapping(460.0, width, duration).x_of(ms) - x).abs();
+                assert!(moved < 1.0, "{at} from {start}x: {moved} px");
+            }
+            view.zoom_at(100.0, at);
+            assert_eq!(view.zoom, MAX_ZOOM);
+            view.zoom_at(0.0001, at);
+            assert_eq!((view.zoom, view.scroll), (MIN_ZOOM, 0.0));
+        }
+    }
+
+    #[test]
+    fn centring_keeps_the_zoom() {
+        let mut view = View::around(0.0, 5_000.0, 60_000.0);
+        let zoom = view.zoom;
+        for ms in [30_000.0, 31_000.0, 12_000.0, 59_000.0] {
+            view = view.centred(ms, 60_000.0);
+            assert_eq!(view.zoom, zoom, "going through the differences never zooms out");
+            let (start, end) = view.mapping(0.0, 1000.0, 60_000.0).window();
+            assert!(start <= ms && ms <= end, "{ms} in {start}..{end}");
+        }
+    }
+
+    #[test]
+    fn around_shows_the_whole_section_with_some_song_beside_it() {
+        let duration = 240_000.0;
+        let m = View::around(60_000.0, 100_000.0, duration).mapping(0.0, 1000.0, duration);
+        assert!(m.x_of(60_000.0) > 20.0 && m.x_of(100_000.0) < 980.0, "{} {}", m.x_of(60_000.0), m.x_of(100_000.0));
+        assert!(m.x_of(100_000.0) - m.x_of(60_000.0) > 800.0, "the section fills the view");
+        // The ends of the song, a tiny section and the whole song stay inside the limits.
+        assert_eq!(View::around(0.0, 40_000.0, duration).scroll, 0.0);
+        assert_eq!(View::around(100_000.0, 100_010.0, duration).zoom, MAX_ZOOM);
+        assert_eq!(View::around(0.0, duration, duration), View::default());
+    }
+
+    #[test]
+    fn a_glide_starts_and_ends_where_it_should() {
+        let duration = 240_000.0;
+        let (from, to) = (View::default(), View { zoom: 6.0, scroll: 0.5 });
+        let glide = Glide::new(from, to, 10.0);
+        assert!(!glide.at(10.0, duration).1);
+        assert!((glide.at(10.0, duration).0.zoom - 1.0).abs() < 1e-5);
+        let mut last = 1.0;
+        for step in 1..20 {
+            let (view, done) = glide.at(10.0 + GLIDE_S * f64::from(step) / 20.0, duration);
+            assert!(!done && view.zoom >= last, "it zooms one way");
+            last = view.zoom;
+        }
+        assert_eq!(glide.at(10.0 + GLIDE_S, duration), (to, true));
+        assert_eq!(glide.at(10.0, f64::NAN), (to, true), "no song length: no glide");
     }
 
     #[test]

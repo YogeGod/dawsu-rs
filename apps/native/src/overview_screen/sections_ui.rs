@@ -1,12 +1,12 @@
 //! Song sections on the Overview (P3-04 S5, OD3-A): bookmarks and kiai cut the song into
 //! sections, drawn as a lane at the ruler's bottom, under the editor's ruler band
-//! (R-OVX-SHARED-RULER). A click puts the section start 10 % in from the left (the zoom stays, the
-//! playhead stays); a double-click sets the Cycle region to the section. The lane only shows when
+//! (R-OVX-SHARED-RULER). A click zooms to the section (the playhead stays); a double-click sets
+//! the Cycle region to the section. The lane only shows when
 //! sections exist, so without markers the ruler is the editor's alone. Viewing only: no click here
 //! edits a map or places hits.
 
 use super::Ask;
-use super::view::{Mapping, View};
+use super::view::Mapping;
 use dawsu_application::mapset_overview::sections::{Section, SectionKind};
 use dawsu_application::{Application, ViewStateToken};
 use eframe::egui::{self, Rect, pos2};
@@ -17,12 +17,10 @@ pub(crate) const LANE_H: f32 = 16.0;
 const MIN_FILL_PX: f32 = 2.0;
 /// Space left of a section's name and kept free right of it.
 const NAME_PAD: f32 = 4.0;
-/// Where a clicked section's start lands, as a fraction of the visible width.
-pub(crate) const LEAD: f64 = 0.1;
 /// Sets the cycle to the section under the playhead (the editor's Cycle key).
 pub(crate) const CYCLE_KEY: egui::Key = egui::Key::L;
 /// The section lane's hover text.
-pub(crate) const TOOLTIP: &str = "Click to show this section · Double-click to cycle it · L cycles the section under the playhead";
+pub(crate) const TOOLTIP: &str = "Click to zoom to this section · Double-click to cycle it · L cycles the section under the playhead";
 
 /// The open document's sections, read again only when the view state changes (no per-frame scan).
 #[derive(Debug, Default)]
@@ -31,7 +29,7 @@ pub(crate) struct Cache {
     document_generation: u64,
     sections: Vec<Section>,
     /// The section the last single click picked: a double-click cycles it, because that click's
-    /// scroll may have moved another section under the pointer.
+    /// zoom may have moved another section under the pointer.
     clicked: Option<Section>,
 }
 
@@ -73,16 +71,6 @@ pub(crate) fn cycle_ask(app: &Application, cache: &mut Cache) -> Option<Ask> {
     let sections = cache.get(app);
     let s = section_at(sections, app.visual_position_ms()).map(|i| sections[i])?;
     Some(Ask::SectionCycle { start: s.start, end: s.end })
-}
-
-/// Scrolls `view` so `start` sits `LEAD` in from the left, keeping the zoom. The caller suspends
-/// the editor's follow while playing, as for any manual scroll.
-pub(crate) fn align(view: &mut View, start: f64, duration: f64) {
-    if !(duration > 0.0 && duration.is_finite() && start.is_finite()) {
-        return;
-    }
-    let span = view.span();
-    view.scroll = (start / duration - span * LEAD).clamp(0.0, (1.0 - span).max(0.0));
 }
 
 /// A section's fill on the lane: kiai in the kiai colour, the others in two clearly different
@@ -162,25 +150,26 @@ pub(crate) fn lane(
         }
         Some(s) if response.clicked() => {
             cache.clicked = Some(s);
-            Some(Ask::SectionScroll { start: s.start, duration: m.duration })
+            Some(Ask::ShowSection { start: s.start, end: s.end })
         }
         _ => None,
     };
     (ask, band)
 }
 
-/// The fainter band over the difficulty rows under the hovered section.
-pub(crate) fn paint_row_band(ui: &egui::Ui, band: (f32, f32), top: f32, m: &Mapping) {
+/// The fainter band over the difficulty rows (`top` to `bottom`) under the hovered section.
+pub(crate) fn paint_row_band(painter: &egui::Painter, band: (f32, f32), (top, bottom): (f32, f32), m: &Mapping) {
     let (left, right) = band;
     if right - left < MIN_FILL_PX || !m.valid() {
         return;
     }
-    let area = Rect::from_min_max(pos2(left.max(m.left), top), pos2(right.min(m.left + m.width), ui.max_rect().bottom()));
-    ui.painter().rect_filled(area, 0.0, crate::theme::palette().text.gamma_multiply(0.06));
+    let area = Rect::from_min_max(pos2(left.max(m.left), top), pos2(right.min(m.left + m.width), bottom));
+    painter.rect_filled(area, 0.0, crate::theme::palette().text.gamma_multiply(0.06));
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::view::View;
     use super::*;
 
     fn s(start: f64, end: f64) -> Section {
@@ -216,20 +205,5 @@ mod tests {
         assert_eq!(name(SectionKind::Lead, 0), "Start");
         assert_eq!(name(SectionKind::Kiai, 2), "Kiai");
         assert_eq!(name(SectionKind::Bookmark, 4), "Section 5");
-    }
-
-    #[test]
-    fn align_puts_the_start_a_tenth_in_and_keeps_the_zoom() {
-        let mut view = View { zoom: 4.0, scroll: 0.0 };
-        align(&mut view, 50_000.0, 100_000.0);
-        let m = view.mapping(0.0, 1000.0, 100_000.0);
-        assert!((m.x_of(50_000.0) - 100.0).abs() < 0.01, "{}", m.x_of(50_000.0));
-        assert_eq!(view.zoom, 4.0);
-        // Near the end the view stops at the song's end; at 1x nothing scrolls.
-        align(&mut view, 99_000.0, 100_000.0);
-        assert!((view.scroll - 0.75).abs() < 1e-9);
-        let mut whole = View::default();
-        align(&mut whole, 50_000.0, 100_000.0);
-        assert_eq!(whole.scroll, 0.0);
     }
 }

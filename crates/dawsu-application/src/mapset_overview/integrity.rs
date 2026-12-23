@@ -7,19 +7,21 @@
 //!   one row that is a hitsound difficulty (`is_hs`) with at least one hit; two or more such rows
 //!   are Ambiguous and none is None. Both show no findings until the user picks. The pick lasts
 //!   for the session and is cleared when another folder opens.
-//! - **Only an open master is compared** (Q3 b). The master is the open document: its in-memory
-//!   hits, its file and the folder listing `Source::from_document` gives (pending samples
-//!   included), as Import's Copy uses them. While the master is closed, every other row is
-//!   `NotChecked(OPEN_MASTER)`. Reading a closed master is slice S4.
-//! - **Children are read from disk**, as Copy reads its targets. A dirty open child is
-//!   `NotChecked(SAVE_FIRST)`, worked out when it is read, with no job (M6). Under Q3 b an open
-//!   child always means a closed master, so a clean open child shows `OPEN_MASTER`.
+//! - **What the master is compared as.** An open master is the open document: its in-memory hits,
+//!   its file and the folder listing `Source::from_document` gives (pending samples included), as
+//!   Import's Copy uses them. A closed master is its saved file and the folder on disk, read by the
+//!   worker (owner, 2026-12-23; before that only an open master was compared, Q3 b). What dawsu!
+//!   keeps outside the `.osu` (loose hits, restored volumes) is not in the saved file, so the two
+//!   can differ; the screen says which one it is. Import stays with an open master.
+//! - **Children are read from disk**, as Copy reads its targets, the open one too. A dirty open
+//!   child is `NotChecked(SAVE_FIRST)`, worked out when it is read, with no job (M6).
 //! - **When it runs:** as a step of the overview worker job, after its rows are sent and before
-//!   the star lookup (M3); never on the UI thread (`run_step` asserts it). A change of the pick, or
-//!   of the open master's key (document generation, history version after the open-row debounce,
-//!   folder listing), cancels the running job and asks for a rerun.
+//!   the star lookup (M3); never on the UI thread (`run_step` asserts it). The worker picks the
+//!   master from the rows it just read. A change of the open master's key (document generation,
+//!   history version after the open-row debounce, folder listing) cancels the running job and asks
+//!   for a rerun; another closed master asks for a rerun.
 //! - **Cache:** per child, keyed on `(master_key, child_stamp)`, where the master key holds the
-//!   listing hash. It travels in the job input and comes back with the results (m8), so a job of
+//!   listing hash and, for a closed master, its file's stamp. It travels in the job input and comes back with the results (m8), so a job of
 //!   another folder never writes into it. Only children whose key changed are checked again.
 //! - **Sample files:** a file `sample_watch` finds added asks for a rerun (M5) and joins the
 //!   listing, so every child is checked again. A removed file stays in the open document's listing
@@ -31,9 +33,9 @@
 use super::{DiffSummary, RowStatus};
 use crate::Application;
 use crate::sample_watch::file_stamp;
-use dawsu_hitsounding::Hitsounds;
 use dawsu_hitsounding::integrity::{IntegrityOutcome, IntegrityReport, check, import_options};
-use dawsu_osu_format::OsuFile;
+use dawsu_hitsounding::{Decompiled, Hitsounds, decompile};
+use dawsu_osu_format::{OsuFile, list_folder};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -42,10 +44,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::ThreadId;
 use std::time::{Instant, SystemTime};
 
-/// Why a child is not compared while the master is not the open document (Q3 b).
-pub const OPEN_MASTER: &str = "Open the master to compare";
 /// Why the open child is not compared while it has unsaved edits: Import copies onto the saved file.
-pub const SAVE_FIRST: &str = "Save to compare with the master";
+pub const SAVE_FIRST: &str = "Save to compare with the main difficulty";
 const UNSUPPORTED: &str = "Only osu!standard difficulties are compared";
 
 /// Which difficulty is the master.
@@ -73,7 +73,7 @@ impl MasterPick {
 #[derive(Clone, Debug, PartialEq)]
 pub enum RowIntegrity {
     Master,
-    /// The master is open; this row's check has not arrived yet.
+    /// This row's check has not arrived yet.
     Pending,
     /// No master (none or several candidates): nothing is compared until the user picks.
     NoMaster,
@@ -146,16 +146,31 @@ fn listing_hash(files: &[String]) -> u64 {
     hasher.finish()
 }
 
-/// What a check was made against: the open master as it was.
+/// What a check was made against: the master as it was.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct MasterKey {
     path: PathBuf,
-    document_generation: u64,
-    history_version: u64,
+    state: MasterState,
     listing_hash: u64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum MasterState {
+    /// The open document, unsaved edits included.
+    Open { document_generation: u64, history_version: u64 },
+    /// The saved file, with this stamp.
+    Saved(Stamp),
+}
+
 type Stamp = Option<(u64, SystemTime)>;
+
+/// The master a job compares with.
+struct Master {
+    key: MasterKey,
+    hits: Hitsounds,
+    file: OsuFile,
+    folder_files: Vec<String>,
+}
 
 #[derive(Clone)]
 pub(super) struct CacheEntry {
@@ -175,7 +190,7 @@ pub(crate) struct IntegrityState {
     user_pick: Option<PathBuf>,
     /// Per child path: its result and its `integrity_rev`.
     results: HashMap<PathBuf, (RowIntegrity, u64)>,
-    /// The open master's key the stored results were made against.
+    /// The master the stored results were made against.
     results_key: Option<MasterKey>,
     next_rev: u64,
     cache: Cache,
@@ -207,14 +222,14 @@ impl IntegrityState {
     }
 }
 
-/// The worker's input: the open master, as `Source::from_document` gives it.
+/// The worker's input.
 pub(super) struct StepInput {
-    key: MasterKey,
-    hits: Hitsounds,
-    file: OsuFile,
-    folder_files: Vec<String>,
-    user_pick: Option<PathBuf>,
+    /// The open difficulty, which the job's rows leave out.
+    open: PathBuf,
     open_is_candidate: bool,
+    /// The open document as `Source::from_document` gives it, while it is the master.
+    open_master: Option<Master>,
+    user_pick: Option<PathBuf>,
     cache: Cache,
     ui_thread: ThreadId,
     #[cfg(test)]
@@ -244,15 +259,59 @@ pub(super) fn children(rows: &[(DiffSummary, bool)]) -> Vec<Child> {
     rows.iter().map(|(r, _)| Child { path: r.path.clone(), status: r.status.clone(), candidate: is_candidate(r) }).collect()
 }
 
-/// The worker step: checks every child against the open master. `None` when cancelled, or when
-/// the fresh rows give another master than the job was started for (a rerun follows).
-pub(super) fn run_step(input: &StepInput, children: Vec<Child>, generation: u64, cancel: &AtomicBool) -> Option<StepOutput> {
+/// A closed master from its saved file and the folder on disk. `Err`: why it cannot be compared
+/// with; `Ok(None)` when cancelled. The saved file plays the files on disk, never pending ones.
+#[allow(clippy::disallowed_methods)]
+fn saved_master(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Option<Master>, String> {
+    // The stamp is taken before the read: a later write gives a new stamp.
+    let stamp = file_stamp(path);
+    let bytes = std::fs::read(path).map_err(|e| format!("Could not read the main difficulty: {e}"))?;
+    let file = OsuFile::read(bytes).file;
+    if file.format_version().is_none() {
+        return Err("The main difficulty is not an osu! difficulty".into());
+    }
+    let folder_files = path.parent().map(|folder| list_folder(folder).unwrap_or_default()).unwrap_or_default();
+    let hits = match decompile(&file, &folder_files, cancelled, &mut |_, _| {}) {
+        Decompiled::Done(hits) => hits,
+        Decompiled::UnsupportedMode { .. } => return Err(UNSUPPORTED.into()),
+        Decompiled::Cancelled => return Ok(None),
+    };
+    let key = MasterKey { path: path.to_path_buf(), state: MasterState::Saved(stamp), listing_hash: listing_hash(&folder_files) };
+    Ok(Some(Master { key, hits, file, folder_files }))
+}
+
+/// The worker step: checks every child against the master the fresh rows give. `None` when
+/// cancelled, without a master, or when the open document became the master since the job started
+/// (a rerun follows).
+pub(super) fn run_step(input: &StepInput, mut children: Vec<Child>, generation: u64, cancel: &AtomicBool) -> Option<StepOutput> {
     debug_assert_ne!(std::thread::current().id(), input.ui_thread, "integrity checks never run on the UI thread");
     let started = Instant::now();
-    let rows = children.iter().map(|c| (c.path.as_path(), c.candidate)).chain(std::iter::once((input.key.path.as_path(), input.open_is_candidate)));
-    if pick_from(rows, input.user_pick.as_deref()).path() != Some(input.key.path.as_path()) {
-        return None;
+    let rows = children.iter().map(|c| (c.path.as_path(), c.candidate)).chain(std::iter::once((input.open.as_path(), input.open_is_candidate)));
+    let pick = pick_from(rows, input.user_pick.as_deref());
+    let path = pick.path()?;
+    let saved;
+    let master = if path == input.open {
+        Ok(input.open_master.as_ref()?)
+    } else {
+        saved = saved_master(path, &|| cancel.load(Ordering::Relaxed));
+        match &saved {
+            Ok(None) => return None,
+            Ok(Some(master)) => Ok(master),
+            Err(why) => Err(why.clone()),
+        }
+    };
+    children.retain(|c| c.path != path);
+    if path != input.open {
+        children.push(Child { path: input.open.clone(), status: RowStatus::Ready, candidate: input.open_is_candidate });
     }
+    let master = match master {
+        Ok(master) => master,
+        Err(why) => {
+            let key = MasterKey { path: path.to_path_buf(), state: MasterState::Saved(file_stamp(path)), listing_hash: 0 };
+            let results = children.into_iter().map(|c| (c.path, RowIntegrity::NotChecked(why.clone()))).collect();
+            return Some(StepOutput { generation, key, results, cache: Cache::new(), timing: IntegrityTiming::default(), stale_read: false });
+        }
+    };
     let cancelled = || cancel.load(Ordering::Relaxed);
     let mut cache = Cache::new();
     let mut results = Vec::with_capacity(children.len());
@@ -268,7 +327,7 @@ pub(super) fn run_step(input: &StepInput, children: Vec<Child>, generation: u64,
             RowStatus::Ready => {
                 // The stamp is taken before the read: a later write gives a new stamp.
                 let stamp = file_stamp(&child.path);
-                let current = input.cache.get(&child.path).filter(|e| stamp.is_some() && e.stamp == stamp && e.key == input.key);
+                let current = input.cache.get(&child.path).filter(|e| stamp.is_some() && e.stamp == stamp && e.key == master.key);
                 let (integrity, cacheable) = match current {
                     Some(entry) => {
                         timing.reused += 1;
@@ -282,13 +341,13 @@ pub(super) fn run_step(input: &StepInput, children: Vec<Child>, generation: u64,
                         if let Some(hook) = input.before_read.lock().unwrap().as_mut() {
                             hook(&child.path);
                         }
-                        let integrity = check_child(input, &child.path, &cancelled)?;
+                        let integrity = check_child(master, &child.path, &cancelled)?;
                         // A write during the read gives a new stamp: the result may mix both versions.
                         (integrity, file_stamp(&child.path) == stamp)
                     }
                 };
                 if cacheable {
-                    cache.insert(child.path.clone(), CacheEntry { key: input.key.clone(), stamp, integrity: integrity.clone() });
+                    cache.insert(child.path.clone(), CacheEntry { key: master.key.clone(), stamp, integrity: integrity.clone() });
                 } else {
                     stale_read = true;
                 }
@@ -297,12 +356,16 @@ pub(super) fn run_step(input: &StepInput, children: Vec<Child>, generation: u64,
         };
         results.push((child.path, integrity));
     }
+    // A closed master that was written meanwhile: check again with the new file.
+    if let MasterState::Saved(stamp) = &master.key.state {
+        stale_read |= file_stamp(&master.key.path) != *stamp;
+    }
     timing.ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    Some(StepOutput { generation, key: input.key.clone(), results, cache, timing, stale_read })
+    Some(StepOutput { generation, key: master.key.clone(), results, cache, timing, stale_read })
 }
 
 /// One child read from disk and checked. `None` when cancelled.
-fn check_child(input: &StepInput, path: &Path, cancelled: &dyn Fn() -> bool) -> Option<RowIntegrity> {
+fn check_child(master: &Master, path: &Path, cancelled: &dyn Fn() -> bool) -> Option<RowIntegrity> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) => return Some(RowIntegrity::NotChecked(format!("Could not read this difficulty: {e}"))),
@@ -311,7 +374,7 @@ fn check_child(input: &StepInput, path: &Path, cancelled: &dyn Fn() -> bool) -> 
     if file.format_version().is_none() {
         return Some(RowIntegrity::NotChecked("This is not an osu! difficulty".into()));
     }
-    Some(match check(&input.hits, &input.file, &file, &input.folder_files, &import_options(), cancelled) {
+    Some(match check(&master.hits, &master.file, &file, &master.folder_files, &import_options(), cancelled) {
         IntegrityOutcome::Report(report) => RowIntegrity::Report(Arc::new(report)),
         IntegrityOutcome::NotChecked(why) | IntegrityOutcome::Refused(why) => RowIntegrity::NotChecked(why),
         IntegrityOutcome::UnsupportedMode { .. } => RowIntegrity::NotChecked(UNSUPPORTED.into()),
@@ -327,10 +390,15 @@ impl Application {
     }
 
     /// Picks the master (`None`: back to the automatic pick). Session only; the next poll checks
-    /// again when the pick is the open document.
+    /// again.
     pub fn set_mapset_master(&mut self, path: Option<PathBuf>) {
         self.jobs.async_jobs.mapset_overview.integrity.user_pick = path;
         self.bump_view_revision();
+    }
+
+    /// The master is the open document. Otherwise the rows are compared with its saved file.
+    pub fn mapset_master_is_open(&self) -> bool {
+        self.mapset_master().path().is_some_and(|m| self.doc_session.document.as_ref().is_some_and(|d| d.path == m))
     }
 
     /// One row's integrity state (see the module doc for the order of the rules).
@@ -344,36 +412,43 @@ impl Application {
         if open.is_some_and(|d| d.path == path && d.composer.dirty()) {
             return RowIntegrity::NotChecked(SAVE_FIRST.into());
         }
-        if open.is_none_or(|d| d.path != master) {
-            return RowIntegrity::NotChecked(OPEN_MASTER.into());
-        }
         self.jobs.async_jobs.mapset_overview.integrity.results.get(path).map_or(RowIntegrity::Pending, |(integrity, _)| integrity.clone())
     }
 
     /// The difficulties "Import master hitsounds…" ticks, in row order: the flagged children
     /// (a count badge, `discrepancies() > 0`) that Import can change. A blocked child (OD7), a
     /// child whose only differences are its own sounds (OD4 A keeps them) or volumes (badge ✓) is
-    /// left out. Empty while the master is closed: nothing is compared then (Q3 b).
+    /// left out. Empty while the master is closed: Copy's source is the open document.
     pub fn mapset_import_targets(&self) -> Vec<PathBuf> {
+        if !self.mapset_master_is_open() {
+            return Vec::new();
+        }
         let flagged = |r: &IntegrityReport| r.discrepancies() > 0 && r.import_would_change();
         let rows = &self.jobs.async_jobs.mapset_overview.overview.rows;
         rows.iter().filter(|r| self.mapset_row_integrity(&r.path).report().is_some_and(flagged)).map(|r| r.path.clone()).collect()
     }
 
     /// Rises when this row's stored result changes (`Report`, or a `NotChecked` from a check).
-    /// States worked out on read (Master, Pending, NoMaster, the open-master and save reasons)
-    /// do not move it.
+    /// States worked out on read (Master, Pending, NoMaster, the save reason) do not move it.
     pub fn mapset_row_integrity_rev(&self, path: &Path) -> u64 {
         self.jobs.async_jobs.mapset_overview.integrity.results.get(path).map_or(0, |(_, rev)| *rev)
     }
 
-    /// The stored results were made against another state of the open master than the live one
-    /// (an edit, a new listing, or the master closed): they show until a re-check lands. Worked out
-    /// on read (no `view_revision` bump of its own); it hashes the master's listing, so call it once
-    /// per frame.
+    /// The stored results were made against another state of the master than the live one (an edit,
+    /// a new listing, or the master opened or closed): they show until a re-check lands. Worked out
+    /// on read (no `view_revision` bump of its own); it hashes an open master's listing, so call it
+    /// once per frame. A closed master's file is watched instead: a write asks for a rerun.
     pub fn mapset_integrity_stale(&self) -> bool {
         let state = &self.jobs.async_jobs.mapset_overview.integrity;
-        !state.results.is_empty() && state.results_key != self.open_master_key()
+        !state.results.is_empty() && !state.results_key.as_ref().is_some_and(|key| self.is_live_master(key))
+    }
+
+    /// `key` is the master as it is now, as far as the UI thread can tell without reading a file.
+    fn is_live_master(&self, key: &MasterKey) -> bool {
+        match self.open_master_key() {
+            Some(open) => open == *key,
+            None => matches!(key.state, MasterState::Saved(_)) && self.mapset_master().path() == Some(key.path.as_path()),
+        }
     }
 
     /// How long the last integrity step took.
@@ -391,14 +466,14 @@ impl Application {
         let d = self.doc_session.document.as_ref()?;
         (self.mapset_master().path() == Some(d.path.as_path())).then(|| MasterKey {
             path: d.path.clone(),
-            document_generation: self.doc_session.document_generation,
-            history_version: d.composer.history.version(),
+            state: MasterState::Open { document_generation: self.doc_session.document_generation, history_version: d.composer.history.version() },
             listing_hash: listing_hash(&master_listing(d)),
         })
     }
 
-    /// Each visible poll: a new pick drops the old results; a new pick or a new key of the open
-    /// master (after the open-row debounce) cancels the running job and asks for a rerun.
+    /// Each visible poll: a new pick drops the old results; a new key of the open master (after the
+    /// open-row debounce) cancels the running job and asks for a rerun, a new closed master asks for
+    /// a rerun.
     pub(super) fn overview_integrity_poll(&mut self) {
         let pick = self.mapset_master().path().map(Path::to_path_buf);
         let st = &self.jobs.async_jobs.mapset_overview;
@@ -412,7 +487,9 @@ impl Application {
             return;
         }
         let old = std::mem::replace(&mut st.integrity.seen, trigger);
-        if old.0 != st.integrity.seen.0 && !st.integrity.results.is_empty() {
+        // The results may be for the new pick already: a job picks from the rows it sends.
+        let for_new_pick = st.integrity.results_key.as_ref().map(|key| &key.path) == st.integrity.seen.0.as_ref();
+        if old.0 != st.integrity.seen.0 && !for_new_pick && !st.integrity.results.is_empty() {
             st.integrity.results.clear();
             st.integrity.results_key = None;
             self.bump_view_revision();
@@ -423,27 +500,26 @@ impl Application {
         if old.1.is_some() || st.integrity.seen.1.is_some() {
             st.cancel.store(true, Ordering::Relaxed);
             st.rerun_requested = true;
+        } else if st.integrity.seen.0.is_some() {
+            // A running job may well be comparing with this master already: let it finish, the
+            // rerun finds its results in the cache.
+            st.rerun_requested = true;
         }
     }
 
-    /// The integrity input of a new job: only while the pick is the open document.
+    /// The integrity input of a new job.
     pub(super) fn overview_integrity_input(&self) -> Option<StepInput> {
         let d = self.doc_session.document.as_ref()?;
         let st = &self.jobs.async_jobs.mapset_overview;
-        if self.mapset_master().path() != Some(d.path.as_path()) {
-            return None;
-        }
-        let source = crate::output::Source::from_document(d);
+        let open_master = (self.mapset_master().path() == Some(d.path.as_path())).then(|| {
+            let source = crate::output::Source::from_document(d);
+            let state = MasterState::Open { document_generation: self.doc_session.document_generation, history_version: source.version };
+            let key = MasterKey { path: d.path.clone(), state, listing_hash: listing_hash(&source.folder_files) };
+            Master { key, hits: source.hits, file: source.file, folder_files: source.folder_files }
+        });
         Some(StepInput {
-            key: MasterKey {
-                path: d.path.clone(),
-                document_generation: self.doc_session.document_generation,
-                history_version: source.version,
-                listing_hash: listing_hash(&source.folder_files),
-            },
-            hits: source.hits,
-            file: source.file,
-            folder_files: source.folder_files,
+            open: d.path.clone(),
+            open_master,
             user_pick: st.integrity.user_pick.clone(),
             open_is_candidate: st.overview.rows.iter().any(|r| r.path == d.path && is_candidate(r)),
             cache: st.integrity.cache.clone(),
@@ -455,7 +531,7 @@ impl Application {
         })
     }
 
-    /// A job's results: kept only for this folder and while the open master's key still matches.
+    /// A job's results: kept only for this folder and while its master is still the live one.
     pub(super) fn apply_overview_integrity(&mut self, out: StepOutput) {
         if out.generation != self.jobs.async_jobs.mapset_overview.overview.overview_generation {
             return;
@@ -463,10 +539,10 @@ impl Application {
         if out.stale_read {
             self.jobs.async_jobs.mapset_overview.rerun_requested = true;
         }
-        let live = self.open_master_key();
+        let live = self.is_live_master(&out.key);
         let state = &mut self.jobs.async_jobs.mapset_overview.integrity;
         state.cache = out.cache;
-        if live.as_ref() != Some(&out.key) {
+        if !live {
             return;
         }
         let mut changed = out.results.len() != state.results.len();
@@ -495,12 +571,6 @@ impl Application {
     pub(crate) fn overview_settled(&self) -> bool {
         let st = &self.jobs.async_jobs.mapset_overview;
         st.job.is_none() && !st.rerun_requested && st.seen_open == self.doc_session.document.as_ref().map(|d| d.path.clone())
-    }
-
-    /// Test seam: how many results are stored.
-    #[cfg(test)]
-    pub(crate) fn overview_integrity_results(&self) -> usize {
-        self.jobs.async_jobs.mapset_overview.integrity.results.len()
     }
 
     /// Test seam: drops every result, the cache and the timing.

@@ -1,0 +1,48 @@
+//! Which of the three screens fills the window under the top bar: Start, the Overview or the
+//! editor (moved out of `lib.rs`).
+
+use crate::{Native, overview_screen, perf_probe, start, theme, workspace_zones};
+use eframe::egui;
+use std::path::PathBuf;
+
+impl Native {
+    /// Draws the screen for this frame. Returns whether the editor opened the tool picker.
+    pub(crate) fn show_screen(
+        &mut self,
+        ui: &mut egui::Ui,
+        showing_start: bool,
+        overview_ask: Option<overview_screen::Ask>,
+        path: &Option<PathBuf>,
+        other_modal: bool,
+    ) -> bool {
+        if showing_start {
+            let _ = self.transport.take_jumped_ms();
+            self.mixer_rect = None;
+            self.zones = workspace_zones::ZoneRects::default();
+            self.view.mixer = false;
+            let opening = self.app.is_busy() || self.app.has_pending_open();
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::palette().canvas)).show(ui, |ui| {
+                self.revert.start_button(ui, &mut self.app);
+                if let Some(start::Ask::Preferences(tab)) = start::show(ui, &mut self.app, &mut self.start) {
+                    self.prefs.show_tab(tab);
+                }
+            });
+            if !opening && (self.app.is_busy() || self.app.has_pending_open()) {
+                self.overview.arm_origin();
+            }
+            false
+        } else if !self.overview.is_editor() {
+            // The Overview screen in place of the editor body (plan § 8.2 M3, M5).
+            self.mixer_rect = None;
+            self.zones = workspace_zones::ZoneRects::default();
+            self.show_overview(ui, overview_ask);
+            false
+        } else {
+            let ctx = ui.ctx().clone();
+            let picker_before = self.tool_picker.is_some();
+            perf_probe::probe!("show_editor");
+            self.show_editor(ui, &ctx, path, other_modal);
+            !picker_before && self.tool_picker.is_some()
+        }
+    }
+}
