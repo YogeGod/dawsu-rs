@@ -110,6 +110,7 @@ pub(crate) fn auto_detect_drum_map_with_counts(
                     input_velocity: None,
                     snap_divisor: None,
                     muted: false,
+                    piece: None,
                 });
                 row_num += 1;
             }
@@ -133,6 +134,7 @@ pub(crate) fn auto_detect_drum_map_with_counts(
                 input_velocity: None,
                 snap_divisor: None,
                 muted: false,
+                piece: None,
             });
             row_num += 1;
         }

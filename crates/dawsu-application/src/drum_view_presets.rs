@@ -586,12 +586,32 @@ mod tests {
         f.request(&id).unwrap();
         // The Snare row merges the clap and the normal lane (as a shared sample would).
         let (clap_row, normal_row) = (f.lane_row(&clap()), f.lane_row(&normal()));
-        f.app.editor_view.drum_row_groups =
-            Some(DrumRowGroups { groups: vec![vec![clap_row, normal_row]], group_of_lane: HashMap::from([(clap_row, 0), (normal_row, 0)]) });
+        f.app.editor_view.drum_row_groups = Some(DrumRowGroups {
+            groups: vec![vec![clap_row, normal_row]],
+            group_of_lane: HashMap::from([(clap_row, 0), (normal_row, 0)]),
+            ..Default::default()
+        });
         assert_eq!(f.finish().unwrap(), "Applied 1 of 1 samples.");
         let hits = f.hits_at(1);
         assert_eq!(hits.len(), 1, "both merged lanes play the one new sample: {hits:?}");
         assert!(!hits.contains(&clap()) && !hits.contains(&normal()));
+    }
+
+    #[test]
+    fn a_folded_drum_gives_each_sound_its_own_preset_sample() {
+        let mut f = fixture("folded-piece", HITS);
+        let bytes = [wav(32, 5000), wav(48, -3000)];
+        let id = f.save(vec![audio("Skin|normal-hitclap", bytes[0].clone()), audio("Skin|drum-hitnormal", bytes[1].clone())]);
+        f.request(&id).unwrap();
+        let (clap_row, kick_row) = (f.lane_row(&clap()), f.lane_row(&kick()));
+        f.app.editor_view.drum_row_groups = Some(DrumRowGroups {
+            groups: vec![vec![clap_row, kick_row]],
+            group_of_lane: HashMap::from([(clap_row, 0), (kick_row, 0)]),
+            sounds: HashMap::from([(clap_row, vec![clap_row]), (kick_row, vec![kick_row])]),
+        });
+        assert_eq!(f.finish().unwrap(), "Applied 2 of 2 samples.");
+        let played = |moment: usize| f.pending_sha(f.hits_at(moment).iter().find(|lane| **lane != normal()).unwrap());
+        assert_eq!([played(1), played(0)], bytes.map(|b| Some(sha256_hex(&b))), "the clap and the kick each play their own new file");
     }
 
     #[test]
@@ -612,8 +632,11 @@ mod tests {
             .iter()
             .position(|l| matches!(l, SampleIdentity::Standard { sound: Sound::Slider(_), .. }))
             .expect("the slider has a slide lane");
-        f.app.editor_view.drum_row_groups =
-            Some(DrumRowGroups { groups: vec![vec![clap_row, slide_row]], group_of_lane: HashMap::from([(clap_row, 0), (slide_row, 0)]) });
+        f.app.editor_view.drum_row_groups = Some(DrumRowGroups {
+            groups: vec![vec![clap_row, slide_row]],
+            group_of_lane: HashMap::from([(clap_row, 0), (slide_row, 0)]),
+            ..Default::default()
+        });
         assert_eq!(f.finish().unwrap(), "Applied 1 of 2 samples. Skipped: Acoustic Snare.");
         assert_ne!(f.hits_at(0)[0], kick());
         assert!(f.hits_at(1).contains(&clap()), "the skipped row keeps its sample");

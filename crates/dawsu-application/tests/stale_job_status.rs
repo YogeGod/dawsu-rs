@@ -70,6 +70,7 @@ fn seed_preset(data_root: &Path) -> String {
         input_velocity: None,
         snap_divisor: None,
         muted: false,
+        piece: None,
         kind: dawsu_hitsounding::drums::DrumKind::Kick,
         color: None,
     };

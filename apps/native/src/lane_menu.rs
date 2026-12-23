@@ -19,10 +19,14 @@ pub enum Item {
     Alternate,
     AddLane,
     Delete,
+    /// The Drums view's items for kit pieces: only there.
+    OneLane,
+    MainSound,
+    TakeOut,
 }
 
 impl Item {
-    pub const ALL: [Item; 11] = [
+    pub const ALL: [Item; 14] = [
         Item::Rename,
         Item::MoveUp,
         Item::MoveDown,
@@ -34,6 +38,9 @@ impl Item {
         Item::Alternate,
         Item::AddLane,
         Item::Delete,
+        Item::OneLane,
+        Item::MainSound,
+        Item::TakeOut,
     ];
 
     pub fn label(self) -> &'static str {
@@ -49,6 +56,9 @@ impl Item {
             Item::Alternate => "Alternate selected hits with next lane",
             Item::AddLane => "Add lane…",
             Item::Delete => "Delete lane…",
+            Item::OneLane => "Put selected drums in one lane",
+            Item::MainSound => "Make main sound",
+            Item::TakeOut => "Take out of this drum",
         }
     }
 }
@@ -60,6 +70,8 @@ pub struct Ctx {
     pub drum_view: bool,
     pub selection: usize,
     pub lane_count: usize,
+    /// The selected drums, the clicked one's selection included.
+    pub picked_drums: usize,
 }
 
 /// The menu for `lanes.rows[row]`: every item with whether it is enabled (Tauri `menuRules` lane*).
@@ -67,7 +79,10 @@ pub fn items(lanes: &Lanes, row: usize, ctx: &Ctx) -> Vec<(Item, bool)> {
     let Some(lane) = lanes.rows.get(row) else { return Item::ALL.iter().map(|&i| (i, false)).collect() };
     Item::ALL
         .iter()
+        .filter(|item| ctx.drum_view || !matches!(item, Item::OneLane | Item::MainSound | Item::TakeOut))
         .map(|&item| {
+            // A sound under its unfolded drum.
+            let sound = lane.layer && lane.piece.is_some();
             let on = match item {
                 Item::Rename => !lane.colour_key.is_empty() && !ctx.drum_view,
                 Item::MoveUp => adjacent_for_move(lanes, row, -1, ctx.drum_view).is_some(),
@@ -80,6 +95,9 @@ pub fn items(lanes: &Lanes, row: usize, ctx: &Ctx) -> Vec<(Item, bool)> {
                 Item::Alternate => lane.scene_row + 1 < ctx.lane_count && ctx.selection >= 2,
                 Item::AddLane => true,
                 Item::Delete => lane.remove == Some(true),
+                Item::OneLane => ctx.picked_drums > 1,
+                Item::MainSound => sound && !lanes.pieces.iter().any(|p| p.members.first() == Some(&lane.scene_row)),
+                Item::TakeOut => sound,
             };
             (item, on && !ctx.busy)
         })
@@ -185,7 +203,7 @@ impl LaneMenu {
                 crate::theme::menu(ui);
                 ui.set_min_width(220.0);
                 for (item, on) in items(lanes, row, rules) {
-                    if matches!(item, Item::ReplaceSample | Item::AddLayer | Item::AddLane) {
+                    if matches!(item, Item::ReplaceSample | Item::AddLayer | Item::AddLane | Item::OneLane) {
                         ui.separator();
                     }
                     if ui.add_enabled(on, egui::Button::new(item.label()).frame(false)).clicked() {
@@ -379,6 +397,7 @@ mod tests {
             on_object: Vec::new(),
             selected: Vec::new(),
             hit_colors: Vec::new(),
+            piece: None,
         }
     }
 
@@ -419,6 +438,15 @@ mod tests {
                 "Delete lane…"
             ]
         );
+    }
+
+    #[test]
+    fn the_kit_piece_items_show_only_in_the_drums_view() {
+        let lanes = sample();
+        let shown = |drum_view, picked_drums| items(&lanes, 0, &Ctx { drum_view, picked_drums, ..Default::default() });
+        assert!(shown(false, 3).iter().all(|(item, _)| !matches!(item, Item::OneLane | Item::MainSound | Item::TakeOut)));
+        assert!(shown(true, 2).contains(&(Item::OneLane, true)) && shown(true, 1).contains(&(Item::OneLane, false)));
+        assert!(shown(true, 2).contains(&(Item::TakeOut, false)), "an ordinary drum is in no group");
     }
 
     #[test]

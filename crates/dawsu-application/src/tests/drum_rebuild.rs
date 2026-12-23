@@ -9,7 +9,7 @@ use dawsu_test_support::Scratch;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-struct SilentProcessor;
+pub(super) struct SilentProcessor;
 impl DrumBlockProcessor for SilentProcessor {
     fn process_block(&mut self, _sample_rate: f64, _events: &[dawsu_audio_instruments::ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
         left.fill(0.0);
@@ -120,7 +120,7 @@ fn wrapped_b64(lua: &str) -> String {
     base64_encode(&raw)
 }
 
-fn open_vst_diff(scratch: &Scratch) -> (Application, DrumView, PathBuf) {
+pub(super) fn open_vst_diff(scratch: &Scratch) -> (Application, DrumView, PathBuf) {
     let folder = scratch.path("mapset");
     std::fs::create_dir_all(&folder).unwrap();
     let insane = folder.join("Song [Insane].osu");

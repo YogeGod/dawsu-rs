@@ -1,0 +1,112 @@
+//! What the lane menu and the lane buttons do to a lane, moved out of `lib.rs` unchanged.
+
+use crate::*;
+
+impl Native {
+    /// Saves a change to the lane layout (names, order) with the session, as the folder fold does.
+    pub(crate) fn edit_layout(&mut self, change: impl FnOnce(&mut dawsu_application::LaneLayout)) {
+        let mut layout = self.app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();
+        change(&mut layout);
+        if let Err(error) = self.app.set_lane_layout(layout).and_then(|()| self.app.save_session()) {
+            self.app.set_error(Some(error));
+        }
+    }
+
+    /// Deletes the lane with this scene source key, in one undo step (the − button, Delete lane…).
+    pub(crate) fn remove_lane(&mut self, key: &str) {
+        let found = self.app.document().and_then(|d| {
+            let lane = d.composer.hitsounds().lanes().iter().find(|l| dawsu_application::presentation::scene_lane_key(&l.identity) == key)?.identity.clone();
+            Some((d.path.clone(), lane, d.composer.history.version()))
+        });
+        let result = found
+            .ok_or_else(|| "A chosen lane no longer exists. Pick the lanes again.".to_string())
+            .and_then(|(map, lane, revision)| self.app.delete_lane(&map, &lane, revision));
+        if let Err(error) = result {
+            self.app.set_error(Some(error));
+        }
+    }
+
+    /// Tauri `deleteActiveLane`: a lane without hits goes at once, else after a question.
+    pub(crate) fn ask_delete(&mut self, source_key: String, name: String, hits: usize) {
+        if hits == 0 {
+            self.remove_lane(&source_key);
+        } else if !self.app.is_busy()
+            && !self.app.is_stroke_open()
+            && let Some(map) = self.app.document().map(|d| d.path.clone())
+        {
+            self.lane_menu.delete = Some((lane_menu::Target { map, source_key }, name, hits));
+        }
+    }
+
+    /// Runs a lane menu item on `self.lanes.rows[row]` (Tauri `runMenuEntry`'s lane and onLane rows).
+    pub(crate) fn lane_item(&mut self, item: lane_menu::Item, row: usize) {
+        use lane_menu::Item;
+        let (Some(lane), Some(map)) = (self.lanes.rows.get(row).cloned(), self.app.document().map(|d| d.path.clone())) else { return };
+        let target = lane_menu::Target { map: map.clone(), source_key: lane.source_key.clone() };
+        let result = match item {
+            Item::Rename => {
+                let alias = self.app.document().and_then(|d| d.lane_layout()).and_then(|l| l.lane_names.get(&lane.colour_key).cloned()).unwrap_or_default();
+                self.lane_menu.rename = Some((target, lane.colour_key.clone(), lane.default_name.clone(), alias));
+                Ok(())
+            }
+            Item::MoveUp | Item::MoveDown => {
+                let dir = if item == Item::MoveUp { -1 } else { 1 };
+                if let Some(adjacent) =
+                    lane_menu::adjacent_for_move(&self.lanes, row, dir, self.inspector.mode.is_drums()).map(|a| self.lanes.rows[a].colour_key.clone())
+                {
+                    timeline_dnd::commit_lane_reorder(&mut self.app, self.scene.as_ref(), &lane.colour_key, &adjacent, dir > 0);
+                }
+                Ok(())
+            }
+            Item::EditSample => self.app.open_sample_editor_for_lane(lane.scene_row),
+            Item::ReplaceSample => {
+                // `replace_lane_sample` works on the active lane.
+                self.app.set_active_lane(lane.scene_row);
+                let identity = self.app.document().and_then(|d| d.composer.lanes.get(lane.scene_row).cloned());
+                if let Some(identity) = identity {
+                    let files = crate::inspector_track_header::pick_sample_files();
+                    if !files.is_empty() {
+                        crate::inspector_track_header::apply_picked_sample_files(&mut self.app, &map, Some(&identity), &files);
+                    }
+                }
+                Ok(())
+            }
+            Item::Colour => {
+                self.lane_menu.colour_instrument = self.drums.instrument_color_of_colour_keys(&self.app, self.scene.as_ref(), &lane.own_colour_keys());
+                self.lane_menu.colour = Some((map, lane.own_colour_keys(), lane.name.clone()));
+                Ok(())
+            }
+            Item::AddLayer => {
+                if !self.app.is_busy() {
+                    self.app.set_active_lane(lane.scene_row);
+                    self.app.command("addNumberedLayer");
+                }
+                Ok(())
+            }
+            Item::Clone => self.app.clone_sample_variant(lane.scene_row).map(|_| ()),
+            Item::Alternate => self.app.alternate_variants(lane.scene_row, lane.scene_row + 1).map(|_| ()),
+            Item::AddLane => {
+                self.add_lane.open(&mut self.app);
+                Ok(())
+            }
+            Item::Delete => {
+                self.ask_delete(target.source_key, lane.name.clone(), lane.hit_count);
+                Ok(())
+            }
+            Item::OneLane | Item::MainSound | Item::TakeOut => {
+                use dawsu_application::drum_view::DrumMapAction;
+                let picked = if item == Item::OneLane { lane_select::selected_rows(&self.app) } else { vec![lane.scene_row] };
+                let rows = lane_select::drum_rows_of(self.scene.as_ref(), &picked);
+                let action = match (item, rows.first()) {
+                    (Item::MainSound, Some(&row_index)) => DrumMapAction::MakeMainRow { row_index },
+                    (Item::TakeOut, Some(&row_index)) => DrumMapAction::UngroupRow { row_index },
+                    _ => DrumMapAction::GroupRows { rows },
+                };
+                self.drums.apply_action_and_sync(&mut self.app, &map, action)
+            }
+        };
+        if let Err(error) = result {
+            self.app.set_error(Some(error));
+        }
+    }
+}

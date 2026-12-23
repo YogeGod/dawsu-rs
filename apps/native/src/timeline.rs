@@ -5,10 +5,11 @@
 use crate::lanes::{HeaderRow, header_rows, lane_caption, lane_sound};
 pub use crate::lanes::{LaneIcon, draw_lane_icon};
 use dawsu_application::wheel::{WheelAction, WheelKeys};
-use dawsu_application::{Application, drum_view::DrumRowSnapshot, view::SceneSnapshot};
+use dawsu_application::{Application, view::SceneSnapshot};
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Stroke};
 
 pub(crate) mod corner;
+mod drum_rows;
 pub(crate) mod header_layout;
 mod song_row;
 #[cfg(test)]
@@ -235,6 +236,8 @@ pub struct Row {
     pub on_object: Vec<bool>,
     pub selected: Vec<bool>,
     pub hit_colors: Vec<Option<[u8; 3]>>,
+    /// The sounds of a kit piece this row shows, and which of them each hit is.
+    pub piece: Option<PieceHits>,
 }
 
 /// The lanes that have hits and the header rows that lay them out in sample-set folders.
@@ -242,6 +245,8 @@ pub struct Row {
 pub struct Lanes {
     pub rows: Vec<Row>,
     pub header: Vec<HeaderRow>,
+    /// The unfolded kit pieces' own rows ([`HeaderRow::Piece`]), which show every sound's hits.
+    pub pieces: Vec<Row>,
     /// The default skin lanes the map hides (Tauri `hiddenSkinCount`): 'Show N default lanes'.
     pub hidden_skin: usize,
     /// Custom sample-set folder header colours (`normal`, `soft`, `drum` -> `#rrggbb`).
@@ -358,7 +363,7 @@ fn finish_listed(scene: &SceneSnapshot, mut rows: Vec<Row>) -> Lanes {
         ["normal", "soft", "drum"].into_iter().filter_map(|g| layout.and_then(|l| l.folder_colour(g)).map(|c| (g.to_owned(), c.to_owned()))).collect();
     if layout.is_some_and(|l| l.plain_list()) {
         let header = (0..rows.len()).map(HeaderRow::Lane).collect();
-        return Lanes { rows, header, hidden_skin, folder_colours, others: Default::default(), overview: overview_moments(scene) };
+        return Lanes { rows, header, pieces: Vec::new(), hidden_skin, folder_colours, others: Default::default(), overview: overview_moments(scene) };
     }
     let default_order = ["normal", "soft", "drum"].map(String::from);
     let order: Vec<&str> = layout.map_or(&default_order[..], |l| l.folder_order()).iter().map(String::as_str).collect();
@@ -366,90 +371,7 @@ fn finish_listed(scene: &SceneSnapshot, mut rows: Vec<Row>) -> Lanes {
     let mut header = header_rows(&groups, &order);
     // A folded folder keeps its row and hides its lanes (Tauri `collapsedFolders`).
     header.retain(|h| !matches!(h, HeaderRow::Lane(i) if rows[*i].group.is_some_and(|g| layout.is_some_and(|l| l.folder_collapsed(g)))));
-    Lanes { rows, header, hidden_skin, folder_colours, others: Default::default(), overview: overview_moments(scene) }
-}
-
-/// The Drums view's rows, as the backend's drum view decided them (`SceneSnapshot::drum_rows`):
-/// one row per drum with its lanes' hits on it, and a name-only row for a drum with no lane. The
-/// view adds no lanes; turning it off shows the lanes again.
-#[cfg(test)]
-pub fn drum_lanes_of(scene: &SceneSnapshot, drums: &[DrumRowSnapshot]) -> Lanes {
-    drum_lanes_with(scene, drums, &crate::popovers::LaneOptions::default())
-}
-
-/// [`drum_lanes_of`] through the lane options: a drum shows when one of its lanes is used and its
-/// name or one of its lanes' names matches the filter (Tauri `eligible(entry.row, entry.name, …)`).
-pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options: &crate::popovers::LaneOptions) -> Lanes {
-    let all = lane_rows(scene, false);
-    let (mut rows, mut header) = (Vec::new(), Vec::new());
-    let mut others = crate::lanes::OtherLanes { count: 0, folded: others_folded(scene) };
-    for drum in drums {
-        if options.kit_only && drum.drum_row_index.is_none() {
-            continue;
-        }
-        let members: Vec<usize> = if drum.rows.is_empty() { drum.row.into_iter().collect() } else { drum.rows.clone() };
-        let lanes: Vec<_> = members.iter().filter_map(|&m| scene.lanes.get(m)).collect();
-        let used = options.used.as_ref().is_none_or(|keys| lanes.iter().any(|l| keys.contains(&l.key)));
-        let mut names: Vec<&str> = drum.name.as_deref().into_iter().collect();
-        names.extend(lanes.iter().map(|l| l.name.as_str()));
-        if !used || !crate::popovers::lane_matches(&names, &options.filter) {
-            continue;
-        }
-        let Some(primary) = drum.row.filter(|&r| r < all.len()) else {
-            header.push(HeaderRow::Drum { name: drum.name.clone().unwrap_or_default(), index: drum.drum_row_index });
-            continue;
-        };
-        let members: Vec<usize> = if drum.rows.is_empty() { vec![primary] } else { drum.rows.iter().copied().filter(|&r| r < all.len()).collect() };
-        let mut hits: Vec<_> = members
-            .iter()
-            .flat_map(|&m| {
-                let lane = &all[m];
-                (0..lane.hits_ms.len())
-                    .map(|i| (lane.hits_ms[i], lane.volumes[i], lane.selected[i], lane.gains[i], lane.on_object[i], lane.hit_colors.get(i).copied().flatten()))
-            })
-            .collect();
-        hits.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let lane = &all[primary];
-        let row = Row {
-            name: drum.name.clone().unwrap_or_else(|| lane.name.clone()),
-            caption: None,
-            set: String::new(),
-            member_colour_keys: members.iter().map(|&m| all[m].colour_key.clone()).collect(),
-            // The drum row's own color, else its kind's standard color: the Drums view ignores the
-            // osu! lane color (owner decision R-DRUM-KIT-COLORS-r3). Non-drum "Other lanes" keep
-            // their own osu! lane color so Ctrl+Alt+wheel stays visible on them too.
-            colour: if drum.drum_row_index.is_some() { drum.color.clone().or_else(|| drum.standard_color.clone()) } else { lane.colour.clone() },
-            muted: members.iter().all(|&m| all[m].muted),
-            solo: members.iter().any(|&m| all[m].solo),
-            keys: members.iter().map(|&m| all[m].key.clone()).collect(),
-            hits_ms: hits.iter().map(|h| h.0).collect(),
-            volumes: hits.iter().map(|h| h.1).collect(),
-            selected: hits.iter().map(|h| h.2).collect(),
-            // The drum view adds no lanes and removes none (vault rule), while still allowing sample replacement.
-            family: None,
-            family_head: false,
-            layer: false,
-            can_add_layer: false,
-            remove: None,
-            can_replace: !members.is_empty() && members.iter().all(|&m| all[m].can_replace),
-            gains: hits.iter().map(|h| h.3).collect(),
-            on_object: hits.iter().map(|h| h.4).collect(),
-            hit_colors: hits.iter().map(|h| h.5).collect(),
-            members,
-            ..lane.clone()
-        };
-        // Lanes the drum map does not bind follow the drums, under the "Other lanes" divider.
-        let other = drum.drum_row_index.is_none();
-        if other && others.count == 0 {
-            header.push(HeaderRow::Divider);
-        }
-        others.count += usize::from(other);
-        if !(other && others.folded) {
-            header.push(HeaderRow::Lane(rows.len()));
-        }
-        rows.push(row);
-    }
-    Lanes { rows, header, hidden_skin: 0, folder_colours: Default::default(), others, overview: overview_moments(scene) }
+    Lanes { rows, header, pieces: Vec::new(), hidden_skin, folder_colours, others: Default::default(), overview: overview_moments(scene) }
 }
 
 /// `familyMains`: each family's main lane among `lanes` (family, index): its lane 1, else its first
@@ -529,6 +451,9 @@ pub fn vst_tag(routed: Option<bool>, bypassed: Option<bool>) -> Option<bool> {
 }
 
 pub use crate::lanes::{family_order, saved_order};
+#[cfg(test)]
+pub use drum_rows::drum_lanes_of;
+pub use drum_rows::{PieceHits, drum_lanes_with};
 
 /// One row per scene lane, in scene order, with its hits.
 /// The lanes' rows with their hits: those that show (`visible`, Tauri `laneOrder`) or every lane in
@@ -579,6 +504,7 @@ fn lane_rows(scene: &SceneSnapshot, visible: bool) -> Vec<Row> {
                 on_object: Vec::new(),
                 selected: Vec::new(),
                 hit_colors: Vec::new(),
+                piece: None,
             }
         })
         .collect();
@@ -1442,7 +1368,9 @@ pub fn show(
                 volume_lanes: volume_scope.clone(),
             };
             // Select and Range can start a box anywhere on the lanes; the other tools need a lane.
-            let boxes = !pressed_right && matches!(tool, dawsu_editor::tools::ToolKind::Select | dawsu_editor::tools::ToolKind::Range);
+            // An unfolded drum's own row takes no clicks, so no box starts there either.
+            let on_piece = matches!(lanes_data.header.get(((pos.y - rows_top) / ROW_H).floor() as usize), Some(HeaderRow::Piece(_)));
+            let boxes = !pressed_right && !on_piece && matches!(tool, dawsu_editor::tools::ToolKind::Select | dawsu_editor::tools::ToolKind::Range);
             let draw_tool = app.tool() == dawsu_editor::tools::ToolKind::Draw;
             let ramp = app.tool() == dawsu_editor::tools::ToolKind::Ramp || ui.input(|i| i.modifiers.shift);
             let vh_suppressed = ramp || draw_tool;
@@ -1600,7 +1528,7 @@ pub fn show(
                 continue;
             }
             let fill = match header_row {
-                HeaderRow::Folder { .. } => p.group,
+                HeaderRow::Folder { .. } | HeaderRow::Piece(_) => p.group,
                 HeaderRow::Lane(lane) if lanes_data.rows[*lane].members.contains(&active) => p.active_row.lerp_to_gamma(p.accent, 0.06),
                 HeaderRow::Lane(lane) if lanes_data.rows[*lane].selected.iter().any(|&s| s) => p.active_row,
                 _ if i % 2 == 1 => p.alternate_row,
@@ -1797,6 +1725,27 @@ pub fn show(
                 }
                 continue;
             }
+            HeaderRow::Piece(index) => {
+                let head = Rect::from_min_max(Pos2::new(rect.left(), top), Pos2::new(time_left, top + ROW_H));
+                let piece = &lanes_data.pieces[*index];
+                drum_rows::paint_piece_header(ui, &painter, app, head, piece, &mut actions);
+                crate::hit_paint::paint_row_hits(
+                    &mut diamond_batch,
+                    &mut custom_vol_bars,
+                    &mut merge_underlines,
+                    piece,
+                    view,
+                    time_left,
+                    main.right(),
+                    mid,
+                    top,
+                    ROW_H,
+                    &problem_times,
+                    None,
+                    hit_lighting,
+                );
+                continue;
+            }
             HeaderRow::Lane(index) => {
                 lane_index = *index;
                 &lanes_data.rows[*index]
@@ -1839,7 +1788,7 @@ pub fn show(
         painter.rect_filled(header_rect, 0.0, header_fill);
         // A selected lane's header acts on every selected lane (P2-04 S2): colour, M/S and remove.
         let row_picked = row.members.iter().any(|m| picked_rows.contains(m));
-        let colour_keys = if row_picked { crate::lane_select::picked_colour_keys(lanes_data, &picked_rows) } else { row.member_colour_keys.clone() };
+        let colour_keys = if row_picked { crate::lane_select::picked_colour_keys(lanes_data, &picked_rows) } else { row.own_colour_keys() };
         if row_picked {
             crate::lane_select::paint_selected(&painter, header_rect);
         }
@@ -2055,7 +2004,8 @@ pub fn show(
             let merge_note = merge_overlay.and_then(|ov| ov.note_for_row(row, *time));
             Some((
                 (row.scene_row, *time),
-                crate::hit_card::Card::new(&row.name, set, *time, row.gains.get(hit).copied().unwrap_or(0), &object, on_object, at).with_merge_note(merge_note),
+                crate::hit_card::Card::new(row.hit_name(hit), set, *time, row.gains.get(hit).copied().unwrap_or(0), &object, on_object, at)
+                    .with_merge_note(merge_note),
             ))
         });
     let (hit, card) = hovered_hit.unzip();
@@ -2905,6 +2855,7 @@ Version:Hard
             volumes: hits.iter().map(|h| Some(h.1)).collect(),
             selected: hits.iter().map(|h| h.2).collect(),
             hit_colors: vec![None; hits.len()],
+            piece: None,
         };
         let bar = |ms: f64, volume: i32, selected: bool, others: Vec<i32>| VolumeBar { ms, volume, selected, others, color: None };
         let mut lanes = Lanes { rows: vec![lane(0, &[(0.0, 80, false), (100.0, 60, false)]), lane(1, &[(0.0, 50, false)])], ..Lanes::default() };
