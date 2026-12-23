@@ -91,6 +91,7 @@ fn recovery_restores_a_complete_unplaced_hit_and_leaves_an_open_stroke_out() {
     assert_eq!(restarted.recovery_offers().unwrap(), std::slice::from_ref(&copy));
     assert_eq!(copy.mapset, "Project persistence test");
     assert_eq!(copy.difficulty, "Hard");
+    assert_eq!(copy.source.file_name(), map.path.file_name(), "the song list puts the copy on its song");
     restore(&mut restarted, &copy.id);
     let doc = restarted.document().unwrap();
     let hits = doc.composer.hitsounds();

@@ -11,6 +11,8 @@
 
 pub(crate) mod examples;
 pub(crate) mod harness;
+pub(crate) mod lanterns;
+pub(crate) mod songs;
 
 use crate::Native;
 use crate::smoke_tests::warp_snapshot_guard;
@@ -96,6 +98,61 @@ fn render_mockup_overview() {
 #[test]
 fn render_mockup_overview_integrity() {
     render_to_gallery(&examples::OVERVIEW_INTEGRITY);
+}
+
+#[test]
+fn render_mockup_overview_song() {
+    render_to_gallery(&examples::OVERVIEW_SONG);
+}
+
+#[test]
+fn render_mockup_overview_differences() {
+    render_to_gallery(&examples::OVERVIEW_DIFFERENCES);
+}
+
+#[test]
+fn render_mockup_overview_volume() {
+    render_to_gallery(&examples::OVERVIEW_VOLUME);
+}
+
+#[test]
+fn render_mockup_overview_small() {
+    render_to_gallery(&examples::OVERVIEW_SMALL);
+}
+
+#[test]
+fn render_mockup_songs() {
+    render_to_gallery(&examples::SONGS);
+}
+
+#[test]
+fn render_mockup_songs_zoom() {
+    render_to_gallery(&examples::SONGS_ZOOM);
+}
+
+#[test]
+fn render_mockup_editor_zoom() {
+    render_to_gallery(&examples::EDITOR_ZOOM);
+}
+
+#[test]
+fn render_mockup_songs_starters() {
+    render_to_gallery(&examples::SONGS_STARTERS);
+}
+
+#[test]
+fn render_mockup_songs_small() {
+    render_to_gallery(&examples::SONGS_SMALL);
+}
+
+#[test]
+fn render_mockup_songs_empty() {
+    render_to_gallery(&examples::SONGS_EMPTY);
+}
+
+#[test]
+fn render_mockup_drum_pieces() {
+    render_to_gallery(&examples::DRUM_PIECES);
 }
 
 #[test]

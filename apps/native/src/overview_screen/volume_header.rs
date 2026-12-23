@@ -1,15 +1,16 @@
-//! P3-05 S7: the volume curve controls in the Overview header (plan
-//! `docs/plans/2026-12-04-p3-05-volume-automation.md` § 3.7 "Header", § 8.1 M4, § 8.2 m6).
+//! P3-05 S7: the volume curve controls (plan `docs/plans/2026-12-04-p3-05-volume-automation.md`
+//! § 3.7 "Header", § 8.1 M4, § 8.2 m6): Group in the volume lane, Write over the picture.
 //!
 //! `Group` (a button; `G` stays Zoom out, OD4-A), the `Absolute | Relative` switch while Group is
 //! on, and "Write volume curves…", which opens the change review. Group editing changes only the
 //! curves; nothing reaches a `.osu` file before the reviewed Write. The application words every
 //! refusal and "Nothing to write"; this module only draws and asks.
 
+use super::button::{Button, Style};
 use dawsu_application::Application;
 use dawsu_application::mapset_overview::volume_curves::CurveLoad;
 use dawsu_hitsounding::volume_group::GroupMode;
-use eframe::egui;
+use eframe::egui::{self, Pos2, pos2};
 
 /// Group turns on in this mode, the same one the toggle command uses (one place to change it).
 pub(crate) const GROUP_START: GroupMode = dawsu_application::Application::GROUP_EDITING_START;
@@ -21,14 +22,14 @@ pub(crate) const RELATIVE_TIP: &str =
 pub(crate) const WRITE: &str = "Write volume curves…";
 pub(crate) const WRITE_TIP: &str = "Writes the curves into the difficulties after a review, with backups. A Write is one-way: clearing a curve does not restore earlier volumes; restore from the backup or use Revert.";
 
-/// What the header asks of the application.
+/// What the controls ask of the application.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Ask {
     Group(Option<GroupMode>),
     Write,
 }
 
-/// Runs one header ask.
+/// Runs one ask.
 pub(crate) fn apply(app: &mut Application, ask: Ask) {
     match ask {
         Ask::Group(group) => app.set_group_editing(group),
@@ -56,37 +57,29 @@ pub(crate) fn write_blocked(app: &Application) -> Option<&'static str> {
     }
 }
 
-/// Draws the controls right to left: Write, Group, then the switch on the far side. Group and
-/// the switch show while any `Vol` lane is open; the Write button always shows. The switch keeps
-/// its space while Group is off, so Group never moves away from the pointer when it is clicked.
-pub(crate) fn show(ui: &mut egui::Ui, app: &Application, lanes_open: bool) -> Option<Ask> {
-    let mut ask = None;
-    let blocked = write_blocked(app);
-    let write = unfocused(ui.add_enabled(blocked.is_none(), egui::Button::new(WRITE)));
-    let disabled_tip = format!("{}\n{WRITE_TIP}", blocked.unwrap_or_default());
-    if write.on_hover_text(WRITE_TIP).on_disabled_hover_text(disabled_tip).clicked() {
-        ask = Some(Ask::Write);
-    }
-    if !lanes_open {
-        return ask;
-    }
+/// The Group switch in the volume lane's names column, and its two modes beside it while it is on
+/// (so Group never moves away from the pointer when it is clicked).
+pub(super) fn group_controls(ui: &egui::Ui, at: Pos2, app: &Application) -> Option<Ask> {
+    let p = crate::theme::palette();
     let group = app.volume_curves().group();
-    if unfocused(ui.add(egui::Button::selectable(group.is_some(), "Group"))).on_hover_text(GROUP_TIP).clicked() {
+    let mut ask = None;
+    let mut x = at.x;
+    let mut button = |text: &'static str, tip: &str, on: bool| {
+        let style = if on { Style::On } else { Style::Plain };
+        let button = Button { style, height: 22.0, ..Button::new(text) };
+        let response = button.show(ui, egui::Id::unique(("overview-vol-group", text)), pos2(x, at.y), &p);
+        x = response.rect.right() + 6.0;
+        response.on_hover_text(tip).clicked()
+    };
+    if button("Group", GROUP_TIP, group.is_some()) {
         ask = Some(Ask::Group(group.xor(Some(GROUP_START))));
     }
-    for (text, tip, value) in [("Relative", RELATIVE_TIP, GroupMode::Relative), ("Absolute", ABSOLUTE_TIP, GroupMode::Absolute)] {
-        let button = egui::Button::selectable(group == Some(value), text);
-        if unfocused(ui.add_visible(group.is_some(), button)).on_hover_text(tip).clicked() && group.is_some_and(|m| m != value) {
-            ask = Some(Ask::Group(Some(value)));
+    if group.is_some() {
+        for (text, tip, value) in [("Relative", RELATIVE_TIP, GroupMode::Relative), ("Absolute", ABSOLUTE_TIP, GroupMode::Absolute)] {
+            if button(text, tip, group == Some(value)) && group != Some(value) {
+                ask = Some(Ask::Group(Some(value)));
+            }
         }
     }
     ask
-}
-
-/// A focused button would take Space and Enter from the screen's own keys (§ 8.1 C1 of P3-02b).
-fn unfocused(response: egui::Response) -> egui::Response {
-    if response.has_focus() {
-        response.surrender_focus();
-    }
-    response
 }

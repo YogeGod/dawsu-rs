@@ -220,7 +220,24 @@ static CURRENT: std::sync::RwLock<Palette> = std::sync::RwLock::new(DARK);
 
 /// The palette every part draws with.
 pub fn palette() -> Palette {
-    *CURRENT.read().unwrap_or_else(|e| e.into_inner())
+    SCOPED.get().unwrap_or_else(|| *CURRENT.read().unwrap_or_else(|e| e.into_inner()))
+}
+
+thread_local! {
+    /// The palette of the screen being drawn, when it has its own (`with_palette`).
+    static SCOPED: std::cell::Cell<Option<Palette>> = const { std::cell::Cell::new(None) };
+}
+
+/// Runs `draw` with `p` as the palette on this thread. The app's own palette stays as it is.
+pub(crate) fn with_palette<R>(p: Palette, draw: impl FnOnce() -> R) -> R {
+    struct Back(Option<Palette>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            SCOPED.set(self.0);
+        }
+    }
+    let _back = Back(SCOPED.replace(Some(p)));
+    draw()
 }
 
 /// Puts `next` in use and on `ctx`'s widgets (Preferences › Colours).

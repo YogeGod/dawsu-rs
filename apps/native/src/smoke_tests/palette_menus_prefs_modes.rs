@@ -149,7 +149,7 @@ fn menus_and_workspace_mode_switching_with_start_screen_shortcut_gating() {
 
     click_menu_item(&mut harness, "File", "Start screen");
     assert!(harness.state().start.home, "File -> Start screen must open Start screen");
-    assert!(harness.query_by_label("Open a map to start hitsounding").is_some(), "Start screen hero heading must render");
+    assert!(harness.query_by_label("Recent").is_some(), "Start screen must list the recent maps");
     assert!(
         harness.query_by_role_and_label(egui::accesskit::Role::Button, "Resume editing").is_some(),
         "Start screen must render accessible 'Resume editing' button while map is open"

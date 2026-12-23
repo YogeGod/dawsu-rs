@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- **Drums can share a lane that unfolds.** In Drums mode, select the lanes of one drum (Ctrl+click), right-click and pick **Put selected drums in one lane**. Click the arrow to see each sound on its own lane, such as a rimshot and a ghost note. Folded, soft sounds show as small dark hits and hard ones as big bright hits, once you give each sound a velocity: right-click ▶ in Drum Map Setup, set it and pick **Use for this row**.
+- Drawing on the folded lane places its main sound, the top one. Unfold it and pick **Make main sound** to change it, or **Take out of this drum** to give a sound its own lane again. Each sound keeps its own sample. Older versions of dawsu! show the sounds as separate lanes and forget the group when they save.
+- A hit you drag to a drum with its own velocity now plays at that velocity. Painted hits and step hits use it too.
 - **Export…** lets you choose what to save as: the **.osu files** of your mapset, or one **.osz file** with the whole mapset and the new hitsounds. The .osz leaves your mapset as it is.
 - A lane's **Mixer** fader no longer changes how hard a loaded VST3 drum instrument is hit. The hit's own volume, or its recorded strength, sets the velocity. The instrument sends all its drums as one sound, so the fader does nothing on a lane it plays: set the loudness of a single drum inside the instrument.
 - **Make hitsound pack from kit** lets cymbals ring out for up to 10 seconds. The old default cut every sound at 3 seconds. Set **Max length** to keep a sound shorter.
@@ -31,6 +34,8 @@
 - **Edit > Remove unused sounds…** lists the lanes without hits and the audio files that no difficulty or storyboard plays, and removes the ones you tick. dawsu! copies the files to its own folder first.
 - **Lane options** has three buttons: **All lanes**, **Kit only** and **Used only**. Click **Other lanes in this map** to fold that group. It shows how many lanes it holds.
 - **Rebuild from instrument** has a search box and two filters: the core kit, or the drums your map uses. Play each sound with ▶ before you tick it.
+- The osu! lane picker in **Drum Map Setup** stays open, so you can pick the sampleset, sound and index one after the other. With several rows selected, the first gets the index you pick and the rows below get the next ones.
+- **Drum Map Setup** can delete rows, has its own **Undo** and **Redo**, and works from the keyboard: Up and Down go through the drums and play them, Shift selects several, Enter opens the osu! lane picker. **Fix double sounds** gives drums that share a sound an index each.
 - In **Drum Map Setup**, click a row to hear the drum. Double-click its sound to edit it in the Sample Editor. Three switches moved into **Options**.
 - Pick your own color for the kick, snare and hat guides over the waveform. dawsu! remembers the colors, the width and the contrast.
 - The Sample Editor shows the name of the drum you edit, and says what **Bounce & Replace lane** and **Bounce to new lane** change.

@@ -2,7 +2,7 @@
 //! for the Drum Map Setup modal (`apps/native/src/drum_setup.rs`).
 
 use crate::drum_setup::{compute_move_destination, drop_gap_index, format_pitch_short, parse_midi_note_input, sidebar_btn};
-use crate::drum_setup::{drum_setup_listen, drum_setup_slots};
+use crate::drum_setup::{drum_setup_keys, drum_setup_listen, drum_setup_slots};
 use crate::drums::{DrumUi, act, drum_row_to_midi_note};
 use dawsu_application::{
     Application,
@@ -87,6 +87,10 @@ pub(crate) fn right_sound_table(
                 for (row, colour) in view.rows.iter().zip(&colours) {
                     let (row_rect, grip_rect, color_rect) =
                         sound_row(ui, app, drums, row, &view.rows, &choices, (vst_live, vst_name.as_deref()), colour, state);
+                    if state.setup_ui.scroll_to == Some(row.index) {
+                        state.setup_ui.scroll_to = None;
+                        ui.scroll_to_rect(row_rect, None);
+                    }
                     state.setup_ui.row_rects.push(row_rect);
                     state.setup_ui.grip_rects.push(grip_rect);
                     state.setup_ui.color_rects.push(color_rect);
@@ -115,6 +119,10 @@ pub(crate) fn right_sound_table(
             if let Some((from_index, to_index)) = pending_move {
                 act(app, drums, DrumMapAction::MoveRow { from_index, to_index });
             }
+            // After the rows: a name or note typed before the click goes to its own row first.
+            if let Some(rows) = state.setup_ui.pending_delete.take() {
+                drum_setup_keys::delete_rows(app, drums, &mut state.setup_ui, rows, view.rows.len());
+            }
         });
 
         ui.add_space(6.0);
@@ -122,6 +130,7 @@ pub(crate) fn right_sound_table(
             if sidebar_btn(ui, "+ Add Sound", 94.0, true, false).clicked() {
                 act(app, drums, DrumMapAction::AddRow);
             }
+            drum_setup_keys::edit_buttons(ui, app, drums, view, &mut state.setup_ui);
             ui.menu_button("Options", |ui| {
                 let mut auto = view.auto_detect;
                 if ui.checkbox(&mut auto, "Auto-detect on open").changed() {
@@ -354,6 +363,7 @@ fn sound_row(
                         ctrl,
                         shift,
                     );
+                    state.setup_ui.cursor = Some(row.index);
                     if !ctrl && !shift {
                         drums.audition_row(app, row.index);
                     }
@@ -453,7 +463,8 @@ fn sound_row(
                 }
 
                 // 11. osu! lane (Sample-Browser-style slot grid + lane list).
-                lane_cell(ui, app, drums, row, all_rows, choices, &targets);
+                let open_picker = state.setup_ui.open_lane_picker.take_if(|i| *i == row.index).is_some();
+                lane_cell(ui, app, drums, row, all_rows, choices, &targets, open_picker);
 
                 // 12. Instrument color (saved with the drum map; hover-scroll or Ctrl+Alt+Scroll cycles).
                 color_rect = colour_cell(ui, app, drums, row, colour, &state.setup_ui.selected_rows);
@@ -502,11 +513,19 @@ fn instrument_cell(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
     n_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &row.name));
     // UX review L5: Rename is also on the right-click menu, not only on a double-click.
     let mut rename = false;
-    let n_resp = n_resp.on_hover_text("Click to select (Ctrl/Shift for group edit); double-click or right-click to rename");
+    let n_resp = n_resp.on_hover_text(
+        "Click to select (Ctrl/Shift for group edit); double-click or right-click to rename.\nUp/Down: next drum. Enter: osu! lane. Delete: remove the row.",
+    );
     n_resp.context_menu(|ui| {
         crate::theme::menu(ui);
         if ui.button("Rename").clicked() {
             rename = true;
+            ui.close();
+        }
+        let targets = drum_setup_slots::edit_targets(&state.setup_ui.selected_rows, row.index);
+        let label = if targets.len() > 1 { format!("Delete {} rows", targets.len()) } else { "Delete row".to_owned() };
+        if ui.button(label).clicked() {
+            state.setup_ui.pending_delete = Some(targets);
             ui.close();
         }
     });
@@ -516,6 +535,7 @@ fn instrument_cell(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
     } else if n_resp.clicked() {
         let (ctrl, shift) = ui.input(|i| (i.modifiers.ctrl || i.modifiers.command, i.modifiers.shift));
         drum_setup_slots::update_row_selection(&mut state.setup_ui.selected_rows, &mut state.setup_ui.selection_anchor, row.index, row_count, ctrl, shift);
+        state.setup_ui.cursor = Some(row.index);
         if !ctrl && !shift {
             drums.audition_row(app, row.index);
         }
@@ -592,6 +612,7 @@ fn note_cell(
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "one cell renderer; `open_picker` is Enter on the row")]
 fn lane_cell(
     ui: &mut egui::Ui,
     app: &mut Application,
@@ -600,6 +621,7 @@ fn lane_cell(
     all_rows: &[DrumSetupRow],
     choices: &[(String, String, Option<String>)],
     targets: &[usize],
+    open_picker: bool,
 ) {
     let p = crate::theme::palette();
     let current = row.lane_key.as_ref().filter(|k| row.assigned && choices.iter().any(|(c, _, _)| c == *k));
@@ -619,7 +641,12 @@ fn lane_cell(
         w.inactive.bg_stroke = Stroke::new(1.0, pill_accent);
         w.hovered.bg_stroke = Stroke::new(1.0, pill_accent);
         w.inactive.bg_fill = pill_accent.gamma_multiply(0.16);
-        let resp = egui::ComboBox::from_id_salt(("drum-lane", row.index))
+        let salt = ("drum-lane", row.index);
+        if open_picker {
+            // The id `ComboBox` gives its list: it turns the salt into an `IdSalt` first.
+            egui::Popup::open_id(ui.ctx(), ui.make_persistent_id(egui::IdSalt::new(salt)).with("popup"));
+        }
+        let resp = egui::ComboBox::from_id_salt(salt)
             .selected_text(RichText::new(display_text).size(11.5).color(if collision_owner.is_some() {
                 p.warning
             } else if row.assigned {
@@ -629,21 +656,17 @@ fn lane_cell(
             }))
             .width(128.0)
             .truncate()
+            // Stays open: set, sound and index are picked one after the other.
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show_ui(ui, |ui| {
-                if ui.selectable_label(current.is_none(), "Unassigned").clicked() && (current.is_some() || targets.len() > 1) {
+                let cleared = ui.selectable_label(current.is_none(), "Unassigned").clicked();
+                if cleared && (current.is_some() || targets.len() > 1) {
                     for &idx in targets {
                         act(app, drums, DrumMapAction::AssignRow { row_index: idx, lane_key: None });
                     }
                 }
                 ui.separator();
-                if let Some((set, sound, index)) = drum_setup_slots::osu_slot_grid(ui, row.index, active_stem.as_deref(), &used_slots, 0) {
-                    let target = dawsu_application::drum_library::drum_osu_target(set, sound, index);
-                    if let Some(key) = app.ensure_drum_target_lane(&target) {
-                        for &idx in targets {
-                            act(app, drums, DrumMapAction::AssignRow { row_index: idx, lane_key: Some(key.clone()) });
-                        }
-                    }
-                }
+                drum_setup_slots::assign_slot_grid(ui, app, drums, all_rows, targets, row.index, cleared);
                 ui.separator();
                 for (key, label, _) in choices {
                     if ui.selectable_label(current == Some(key), label).clicked() && (current != Some(key) || targets.len() > 1) {

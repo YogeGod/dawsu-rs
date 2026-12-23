@@ -14,7 +14,7 @@ No. Opening a difficulty only reads it into memory. Nothing is written to your m
 
 ### How can I try dawsu! without risking my maps?
 
-On the Start screen, click **Try practice mapset**. It opens a temporary two-difficulty synthetic sandbox (`[Hard]` and `[Normal]`) with built-in audio and samples, completely isolated from your Songs folder, recent list, projects, and backups.
+On the start screen, click **Practice mapset**. It opens a temporary two-difficulty synthetic sandbox (`[Hard]` and `[Normal]`) with built-in audio and samples, completely isolated from your Songs folder, recent list, projects, and backups.
 
 ### Where does dawsu! store projects, Shared Base data, stems, crash logs, and backups?
 
@@ -28,7 +28,7 @@ Yes. Beyond normal <kbd>Ctrl</kbd>+<kbd>Z</kbd> Undo/Redo (which survives Save),
 
 ### What if I move or rename a mapset folder in my Songs folder?
 
-On the Start screen, click **Locate…** next to the recent map. dawsu! searches your configured Songs folder (or lets you pick the new folder directly) and migrates your saved project settings and Shared Base layer automatically.
+On the start screen, click **Locate…** beside the song under **Recent**. dawsu! searches your configured Songs folder (or lets you pick the new folder directly) and migrates your saved project settings and Shared Base layer automatically.
 
 ---
 

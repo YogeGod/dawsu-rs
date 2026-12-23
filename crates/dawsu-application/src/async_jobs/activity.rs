@@ -14,6 +14,7 @@ impl Application {
             || self.jobs.async_jobs.is_active()
             || self.recovery.autosave_job.is_some()
             || self.media_preview_has_active_work()
+            || self.playback.song_listen.is_active()
             || self.playback.preview_skin_audio.is_active()
             || self.editor_view.sample_editor.has_active_work()
             || self.doc_session.project_save.is_some()

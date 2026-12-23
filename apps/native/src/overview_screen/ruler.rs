@@ -8,11 +8,16 @@
 //! Nothing here edits a map: the cycle and the playhead are session state.
 
 use super::view::{self, View};
-use super::{Ask, HEADER_W, sections_ui};
+use super::{Ask, sections_ui};
 use crate::timeline::{Action, RULER_H};
 use dawsu_application::Application;
 use dawsu_application::mapset_overview::sections::SectionKind;
 use eframe::egui::{self, Rect, Sense, pos2, vec2};
+
+/// How high the ruler is: the editor's ruler, and the sections under it when the song has any.
+pub(crate) fn sections_h(app: &Application, cache: &mut sections_ui::Cache) -> f32 {
+    if cache.get(app).is_empty() { 0.0 } else { sections_ui::LANE_H }
+}
 
 /// The ruler's screen-reader name (not under "Overview: ", which names the rows).
 pub(crate) const LABEL: &str = "Overview ruler";
@@ -46,8 +51,10 @@ pub(crate) struct Out {
 
 /// Draws the ruler row. `proxy` is the editor `View` the editor's ruler code reads and writes
 /// (it keeps the cycle drag and the scrub between frames); its zoom drag comes back into `view`.
+/// `names_w` is the column at the left; what stands there is the screen's.
 pub(crate) fn show(
     ui: &mut egui::Ui,
+    names_w: f32,
     app: &Application,
     view: &mut View,
     proxy: &mut crate::timeline::View,
@@ -55,18 +62,18 @@ pub(crate) fn show(
     duration: f64,
 ) -> Out {
     let p = crate::theme::palette();
-    let has_sections = !cache.get(app).is_empty();
-    let height = RULER_H + if has_sections { sections_ui::LANE_H } else { 0.0 };
+    let sections_h = sections_h(app, cache);
+    let has_sections = sections_h > 0.0;
+    let height = RULER_H + sections_h;
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::CLICK | Sense::DRAG);
     // Not focusable (like the rows): Tab never lands on the ruler, which has no keyboard action.
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, LABEL));
-    let time_left = rect.left() + HEADER_W;
+    let time_left = rect.left() + names_w;
     let width = (rect.right() - time_left).max(0.0);
     let band = Rect::from_min_max(pos2(time_left, rect.top()), pos2(rect.right(), rect.top() + RULER_H));
     let mut out = Out { ask: None, actions: Vec::new(), band: None, ruler_band: band };
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, p.ruler);
-    painter.text(pos2(rect.left() + 8.0, band.center().y), egui::Align2::LEFT_CENTER, "Bars", egui::FontId::proportional(11.0), p.muted);
     let mut m = view.mapping(time_left, width, duration);
     if !m.valid() {
         return out;

@@ -193,6 +193,7 @@ pub(crate) struct PlaybackState {
     pub(crate) last_endpoint_jump: Option<(bool, std::time::Instant)>,
     pub(crate) listen_owner: media_preview::ListenOwner,
     pub(crate) media_preview: media_preview::MediaPreviewState,
+    pub(crate) song_listen: crate::song_listen::SongListen,
     #[cfg(test)]
     pub(crate) started_play_count: usize,
 }

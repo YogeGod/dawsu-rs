@@ -22,12 +22,6 @@ pub struct Revert {
 }
 
 impl Revert {
-    pub fn start_button(&mut self, ui: &mut egui::Ui, app: &mut Application) {
-        if app.document().is_none() && app.can_undo_revert() && ui.add_enabled(!app.is_busy(), egui::Button::new("Undo revert")).clicked() {
-            self.ask_undo(app);
-        }
-    }
-
     /// Reads the snapshot and asks, or says why it cannot.
     pub fn ask(&mut self, app: &mut Application) {
         if let Err(e) = app.begin_preview_revert() {

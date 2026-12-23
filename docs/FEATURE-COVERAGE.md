@@ -16,7 +16,7 @@ Checkpoint: **v2.2.0-beta.1** (2026-12-17). Desktop app: pure-Rust `dawsu-native
 
 ## Still open / out of scope
 
-- **Open product items:** Import Master HS against a closed master (slice S4; the Overview shows each difficulty's hitsound differences from the open master, P3-03 S6, and its "Import master hitsounds…" opens Copy hitsounds with the flagged difficulties ticked); live pre-modding Ranking Criteria checks + Mapset Verifier loopback trigger in the Difficulty panel; third-party VST3 hosting on macOS/Linux; licensed starter sound packs and online map search.
+- **Open product items:** Import Master HS against a closed master (slice S4; the Overview shows each difficulty's hitsound differences from the main one, open or closed, P3-03 S6, and its "Import master hitsounds…" opens Copy hitsounds with the flagged difficulties ticked); live pre-modding Ranking Criteria checks + Mapset Verifier loopback trigger in the Difficulty panel; third-party VST3 hosting on macOS/Linux; licensed starter sound packs and online map search.
 - **Open verification:** Formal human ear & feel listening passes, third-party VST3/ASIO/MIDI hardware matrix, live osu!stable/lazer reload matrix, and physical macOS/Linux runtime & audio checks.
 - **Out of scope (osu! Ranking Criteria):** Automated hitsound placement is forbidden by osu! Ranking Criteria and intentionally omitted; drum stem separation stays a listening aid only.
 
@@ -27,7 +27,7 @@ Status legend: **Shipped (auto)** = implemented and covered by Rust + headless `
 | ID | Area | Capability | Status & evidence |
 | --- | --- | --- | --- |
 | F001 | Map files | Open `.osu`; OS drag-and-drop `.osu`/`.osz`/folder/audio | **Shipped (manual open)** — Native `rfd` picker + OS drop handlers (`start_drop.rs`, `timeline_dnd.rs`, `ux_wave1.rs` smoke tests). Live OS Explorer drop check open. |
-| F002 | Map files | Recent maps | **Shipped (auto)** — Persisted recent list on Start screen with restart and reopen tests (`start.rs`, `smoke_tests/`). |
+| F002 | Map files | Recent maps | **Shipped (auto)** — Recent songs on top of the song list, with unsaved copies first and `.dawsuhs` projects (`start/recent.rs`, `start/list_tests.rs`). |
 | F003 | Map files | Import `.osz` | **Shipped (auto)** — Safe extraction via picker or launch arg/drop without mutating the source archive (`dawsu-osu-format::osz`, `app_save_io/open.rs`). |
 | F004 | Map files | New hitsound diff | **Shipped (auto)** — Creates blank `[Hitsounds]` diff with `BeatmapID: 0` via reviewed output plan; original siblings stay byte-identical. |
 | F005 | Map files | Revert mapset to original (and Undo revert) | **Shipped (manual open)** — Captures pre-edit mapset snapshot and restores with confirmation + Undo revert (`revert.rs`, `original_snapshot`). Expanded smoke check open. |
@@ -84,7 +84,7 @@ Status legend: **Shipped (auto)** = implemented and covered by Rust + headless `
 | F056 | Sound sets | Save & place `.dawsuset` sound sets | **Shipped (auto)** — Domain engine in `dawsu-sound-sets` and dialogs in `apps/native/src/sound_sets.rs`. |
 | F057 | Sound sets | Role-preserving snapshots in the mapset | **Shipped (auto)** — Collision-safe snapshot planning, reuse, and library update prompts (`dawsu-sound-sets::placement`). |
 | F058 | Sound sets | Sound sets access from lane/track controls | **Shipped (auto)** — Place/Save/Placement actions wired via `inspector_track_header.rs` and `sound_sets.rs`. |
-| F059 | Drums | Drum Map Setup & 11 built-in presets (`.dawsudrum`, `.drm`, `.nka`) | **Shipped (auto)** — 11 built-in drum map presets in `crates/dawsu-hitsounding/drum-map-presets/`, custom sample presets, and `drum_setup.rs` / `drum_setup_presets.rs`. |
+| F059 | Drums | Drum Map Setup & 11 built-in presets (`.dawsudrum`, `.drm`, `.nka`) | **Shipped (auto)** — 11 built-in drum map presets in `crates/dawsu-hitsounding/drum-map-presets/`, custom sample presets, and `drum_setup.rs` / `drum_setup_presets.rs`. Several sounds of one drum share a lane that unfolds (`drums_piece.rs`, `drum_view/pieces.rs`, `timeline/drum_rows.rs`). |
 | F060 | Drums | Rebuild drum map from instrument (VST3 notes / Cradle-GGD state) | **Shipped (manual open)** — Live VST3 note-name & Cradle/GGD state parser (`drums_cradle.rs`) plus interactive checklist modal (`drum_rebuild_dialog.rs`). Live plugin matrix check open. |
 | F061 | Drums | Drum VST3 instrument hosting | **Shipped (manual open)** — External C++17 VST3 sidecar (`native/vst3-host`) with editor window, state persistence, and deadlock-free z-order (`PR #269`). `.sf2` drum kits remain open. |
 | F062 | Drums | Live Drums VST3 playback & per-lane bypass | **Shipped (manual open)** — Channel 10 MIDI routing during playback and audition; third-party kit listening pass open. |
@@ -95,7 +95,7 @@ Status legend: **Shipped (auto)** = implemented and covered by Rust + headless `
 | F067 | Playback | Song volume, mute, osu!-matched sync & editor offset | **Shipped (auto)** — -25 ms default song offset (measured on osu! maps), MP3/Ogg decoded as osu!'s BASS does, Symphonia Ogg Vorbis framing fix, live `cpal` output-timestamp latency tracking, and per-project editor offset without modifying `.osu` timing points. |
 | F068 | Playback | Global volume floor (`>= 20%`) | **Shipped (auto)** — Master gain clamped at load and edit time (`>= 20%`). |
 | F069 | Playback | Frequency-coloured song waveform & collapsible divider | **Shipped (auto)** — Bass/mid/treble colouring on timeline and overview strip with toggleable visibility. |
-| F070 | Start | Start screen, Ready checklist & practice mapset | **Shipped (auto)** — Recent maps, Songs search, 4-step Ready bar, crash recovery restore, and two-diff built-in practice mapset (`start.rs`). |
+| F070 | Start | Song list, setup steps & practice mapset | **Shipped (auto)** — Every song with its hits on a strip as long as the song, one song unfolded with picture, waveform and difficulties, listening from the preview point, 4 setup steps, crash recovery restore, and two-diff built-in practice mapset (`start.rs`, `start/`). |
 | F071 | Chrome | Responsive ribbon, Palette C mode tabs, `Focus`/`Studio` presets & top bar | **Shipped (auto)** — Edge-pinned 3-region ribbon (`ribbon.rs`), Palette C mode tabs + inline Kit icon + clickable Home logo, playhead hit lighting, type-to-filter dropdowns, `Focus`/`Studio` presets (`workspace_preset.rs`), compact mode toggle, and narrow-width menu folding (`top_bar.rs`). |
 | F072 | Chrome | Grouped menus, `Kit ▾` menu, icons, shortcuts & switches | **Shipped (auto)** — `menus.rs` and `menus_data.rs` with grouped submenus, Drum VST3 `Kit ▾` menu (`drums.rs`), keyboard navigation, and busy-state gating (`ux_wave3.rs`). |
 | F073 | Chrome | Top-bar map chip with full path hover & ellipsis | **Shipped (auto)** — `header.rs` + `top_bar.rs` adaptive width floor. |

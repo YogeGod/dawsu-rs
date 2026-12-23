@@ -55,6 +55,7 @@ fn moving_multiple_hits_between_lanes_respects_visual_order_in_samples_and_drums
     app.set_drum_row_groups(Some(crate::drum_view::DrumRowGroups {
         groups: vec![vec![0], vec![1, 2]],
         group_of_lane: std::collections::HashMap::from([(0, 0), (1, 1), (2, 1)]),
+        ..Default::default()
     }));
     app.key_with_lane_view(KeyChord::new(Key::Down, Mods::NONE), doc_path, vec![0, 1], 5000.0);
     let doc = app.document().unwrap();
@@ -82,6 +83,7 @@ fn drum_drag_previews_without_editing_until_release_and_cancels_cleanly() {
     app.set_drum_row_groups(Some(crate::drum_view::DrumRowGroups {
         groups: vec![vec![3], vec![1, 2]],
         group_of_lane: std::collections::HashMap::from([(3, 0), (1, 1), (2, 1)]),
+        ..Default::default()
     }));
     let point = |app: &mut Application, phase, ms, row| app.pointer_in_view(phase, PointerInput::at(ms, row), None, Some(&[3, 1]));
     let before = app.document().unwrap().composer.history.position();

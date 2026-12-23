@@ -2,9 +2,9 @@
 //! sections lane on the ruler (click shows a section, double-click cycles it). Also the
 //! `overview_never_edits` check for these controls (P3-02's test lives in `overview_screen.rs`).
 
-use super::overview_screen::{click_at, four_diff_mapset, history_version, osu_bytes, row_rect, settle_overview};
+use super::overview_screen::{click_at, four_diff_mapset, history_version, names_w, osu_bytes, row_rect, settle_overview};
 use super::*;
-use crate::overview_screen::{HEADER_W, Screen, listen, ruler, sections_ui};
+use crate::overview_screen::{Screen, listen, ruler, screen, sections_ui};
 use dawsu_application::mapset_overview::PlaybackTarget;
 use dawsu_application::presentation::RulerGesture;
 use dawsu_editor::{FollowMode, FollowStyle};
@@ -50,7 +50,7 @@ fn solo(harness: &mut Harness<'_, Native>, version: &str) -> PathBuf {
 fn strip(harness: &Harness<'_, Native>) -> (egui::Rect, crate::overview_screen::view::Mapping) {
     let rect = harness.get_by_label(ruler::LABEL).rect();
     assert!((rect.height() - crate::timeline::RULER_H - sections_ui::LANE_H).abs() < 0.5, "the ruler holds the sections lane: {rect:?}");
-    let lane = egui::Rect::from_min_max(egui::pos2(rect.left() + HEADER_W, rect.bottom() - sections_ui::LANE_H), rect.max);
+    let lane = egui::Rect::from_min_max(egui::pos2(rect.left() + names_w(harness), rect.bottom() - sections_ui::LANE_H), rect.max);
     let m = harness.state().overview.view.mapping(lane.left(), lane.width(), harness.state().app.duration_ms());
     (lane, m)
 }
@@ -130,18 +130,25 @@ fn clicking_listening_label_clears_solo() {
     assert!(harness.query_by_label("Listening to: Normal").is_none(), "the label goes away");
 }
 
+/// The section from 1000 to 3000 ms fills the rows, with a little of the song on both sides.
+fn assert_shows_the_section(harness: &Harness<'_, Native>) {
+    let (start, end) = (fraction_of(harness, 1000.0), fraction_of(harness, 3000.0));
+    assert!((0.0..0.2).contains(&start) && (0.8..=1.0).contains(&end), "the section fills the view: {start} to {end}");
+}
+
 #[test]
-fn song_row_section_click_aligns_editor_and_keeps_playhead() {
+fn section_click_zooms_to_it_and_keeps_the_playhead() {
     let scratch = Scratch::new("ovl-section-click");
-    let (mut harness, _) = open_with(&scratch, with_bookmarks);
+    // A long song, so the section is a small part of it.
+    let (mut harness, _) = open_with(&scratch, |t| format!("{}256,192,9000,1,0,0:0:0:0:\n", with_bookmarks(t)));
     assert_eq!(harness.state().app.overview_sections().len(), 3);
     harness.state_mut().app.seek(500.0);
-    zoom_in(&mut harness);
+    harness.run_steps(2);
     let before = (harness.state().app.position_ms(), cycle(&harness));
     let at = strip_at(&harness, 1100.0);
     click_at(&mut harness, at, 1);
-    assert!((fraction_of(&harness, 1000.0) - 0.1).abs() < 0.01, "the section start is 10 % in: {}", fraction_of(&harness, 1000.0));
-    assert_eq!(harness.state().overview.view.zoom, 4.0, "the zoom stays");
+    assert!(harness.state().overview.view.zoom > 1.0, "a click on a section zooms in");
+    assert_shows_the_section(&harness);
     assert_eq!((harness.state().app.position_ms(), cycle(&harness)), before, "playhead and cycle stay");
 }
 
@@ -157,13 +164,13 @@ fn song_row_section_double_click_sets_cycle_to_section() {
 }
 
 #[test]
-fn double_click_first_click_scroll_is_harmless() {
+fn double_click_shows_the_section_and_cycles_it() {
     let scratch = Scratch::new("ovl-section-both");
-    let (mut harness, _) = open_with(&scratch, with_bookmarks);
-    zoom_in(&mut harness);
+    let (mut harness, _) = open_with(&scratch, |t| format!("{}256,192,9000,1,0,0:0:0:0:\n", with_bookmarks(t)));
+    // From the whole song: the first click zooms, the second still lands on the sections.
     let at = strip_at(&harness, 1100.0);
     click_at(&mut harness, at, 2);
-    assert!((fraction_of(&harness, 1000.0) - 0.1).abs() < 0.01, "the view shows the section: {}", fraction_of(&harness, 1000.0));
+    assert_shows_the_section(&harness);
     assert_eq!(cycle(&harness), (1000.0, 3000.0, true));
 }
 
@@ -175,9 +182,10 @@ fn song_row_without_markers_keeps_p3_02_click() {
     let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
     assert!((ruler_rect.height() - crate::timeline::RULER_H).abs() < 0.5, "no sections lane: the editor's ruler alone");
     let first = harness.query_all_by_label_contains("Overview: ").map(|n| n.rect().top()).fold(f32::INFINITY, f32::min);
-    assert!((first - ruler_rect.bottom()).abs() < 1.0, "the rows start under the ruler as before");
+    let song = harness.get_by_label(screen::SONG).rect();
+    assert!((song.top() - ruler_rect.bottom()).abs() < 1.0 && (first - song.bottom()).abs() < 1.0, "the song under the ruler, the rows under the song");
     let before = (harness.state().overview.view, cycle(&harness));
-    let lane_left = ruler_rect.left() + HEADER_W;
+    let lane_left = ruler_rect.left() + names_w(&harness);
     click_at(&mut harness, egui::pos2(lane_left + (ruler_rect.right() - lane_left) * 0.5, ruler_rect.center().y), 1);
     let d = harness.state().app.duration_ms();
     // The editor's ruler click: a seek snapped to the editor's grid.
@@ -443,7 +451,7 @@ fn grid_lines_run_through_every_row() {
     let lines: Vec<_> = [p.grid_bar, p.grid_beat, p.grid_sub].into_iter().flat_map(|c| vlines(&harness, c, 1.0)).collect();
     for version in ["Hitsounds", "Hard", "Normal", "Easy"] {
         let row = row_rect(&harness, version);
-        let lane = egui::Rect::from_min_max(egui::pos2(row.left() + HEADER_W, row.top()), row.max);
+        let lane = egui::Rect::from_min_max(egui::pos2(row.left() + names_w(&harness), row.top()), row.max);
         let through: Vec<_> = lines
             .iter()
             .filter(|(x, top, bottom)| lane.x_range().contains(*x) && (top - lane.top()).abs() < 0.5 && (bottom - lane.bottom()).abs() < 0.5)
@@ -463,14 +471,15 @@ fn playhead_is_the_editors_from_the_ruler_through_the_rows() {
     harness.run_steps(2);
     let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
     let easy = row_rect(&harness, "Easy");
-    let m = harness.state().overview.view.mapping(ruler_rect.left() + HEADER_W, ruler_rect.width() - HEADER_W, harness.state().app.duration_ms());
+    let m =
+        harness.state().overview.view.mapping(ruler_rect.left() + names_w(&harness), ruler_rect.width() - names_w(&harness), harness.state().app.duration_ms());
     let ink = crate::timeline_ux::playhead_ink(&theme::palette());
     let heads = vlines(&harness, ink, 1.5);
     assert_eq!(heads.len(), 1, "one editor playhead (1.5 px), no per-row 1 px lines: {heads:?}");
     let (x, top, bottom) = heads[0];
     assert!((x - m.x_of(2000.0)).abs() < 0.5, "at the playhead's time: {x}");
     assert!((top - ruler_rect.top() - 7.).abs() < 0.5 && bottom >= easy.bottom() - 0.5, "from the marker under the cycle band through the rows: {heads:?}");
-    let rows = egui::Rect::from_min_max(egui::pos2(ruler_rect.left() + HEADER_W, ruler_rect.bottom()), easy.max);
+    let rows = egui::Rect::from_min_max(egui::pos2(ruler_rect.left() + names_w(&harness), ruler_rect.bottom()), easy.max);
     assert!(vlines(&harness, ink, 1.0).iter().all(|(x, top, _)| !rows.contains(egui::pos2(*x, *top + 1.0))), "the old 1 px row playhead is gone");
 }
 
@@ -482,8 +491,8 @@ fn a_cycle_drawn_on_the_overview_shows_in_the_editor_and_the_reverse() {
     let bytes = osu_bytes(&hard);
     let version = history_version(&harness);
     let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
-    let lane_left = ruler_rect.left() + HEADER_W;
-    let lane_w = ruler_rect.width() - HEADER_W;
+    let lane_left = ruler_rect.left() + names_w(&harness);
+    let lane_w = ruler_rect.width() - names_w(&harness);
     let strip_y = ruler_rect.top() + crate::cycle_ruler::CYCLE_BAND_H / 2.0;
     let at = |f: f32| egui::pos2(lane_left + lane_w * f, strip_y);
     let d = harness.state().app.duration_ms();
@@ -527,9 +536,10 @@ fn no_sections_strip_and_ruler_use_never_edits() {
     let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
     assert!((ruler_rect.height() - crate::timeline::RULER_H - sections_ui::LANE_H).abs() < 0.5, "the sections lane is part of the ruler");
     let first = harness.query_all_by_label_contains("Overview: ").map(|n| n.rect().top()).fold(f32::INFINITY, f32::min);
-    assert!((first - ruler_rect.bottom()).abs() < 1.0, "the rows start right under the ruler");
-    let lane_left = ruler_rect.left() + HEADER_W;
-    let lane_w = ruler_rect.width() - HEADER_W;
+    let song = harness.get_by_label(screen::SONG).rect();
+    assert!((song.top() - ruler_rect.bottom()).abs() < 1.0 && (first - song.bottom()).abs() < 1.0, "the song under the ruler, the rows under the song");
+    let lane_left = ruler_rect.left() + names_w(&harness);
+    let lane_w = ruler_rect.width() - names_w(&harness);
     let x = |f: f32| lane_left + lane_w * f;
     let (strip, band, sections) = (ruler_rect.top() + 6.0, ruler_rect.top() + 20.0, ruler_rect.bottom() - 8.0);
     // Cycle: draw, move a flag, toggle.

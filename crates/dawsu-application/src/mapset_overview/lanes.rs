@@ -37,26 +37,34 @@ impl super::DiffSummary {
     }
 }
 
-/// `(time ms, volume clamped to 0-100, lane slots)` per moment, in `moments()` order.
-pub(crate) fn hits_of(h: &Hitsounds) -> Vec<OverviewHit> {
+/// `(time ms, volume clamped to 0-100, lane slots)` per moment, in `moments()` order, and the
+/// lanes' sounds in slot order. Past `MASK_LANES` lanes the last slot names its first lane only.
+pub(crate) fn hits_and_lanes_of(h: &Hitsounds) -> (Vec<OverviewHit>, Vec<SampleIdentity>) {
     let moments = h.moments();
     let mut by_time: Vec<usize> = (0..moments.len()).collect();
     // Stable: moments at one time keep their order, as the scene sorts them.
     by_time.sort_by(|&a, &b| moments[a].time().ms().total_cmp(&moments[b].time().ms()));
     let mut slots: HashMap<&SampleIdentity, usize> = HashMap::new();
+    let mut lanes = Vec::new();
     for &i in &by_time {
         for lane in moments[i].hits() {
             let next = slots.len();
-            slots.entry(lane).or_insert(next);
+            slots.entry(lane).or_insert_with(|| {
+                if next < MASK_LANES {
+                    lanes.push(lane.clone());
+                }
+                next
+            });
         }
     }
-    moments
+    let hits = moments
         .iter()
         .map(|m| {
             let mask = m.hits().filter_map(|lane| slots.get(lane)).fold(0u64, |acc, &slot| acc | 1u64 << slot.min(MASK_LANES - 1));
             OverviewHit(m.time().ms(), m.volume().clamp(0, 100) as u8, mask)
         })
-        .collect()
+        .collect();
+    (hits, lanes)
 }
 
 #[cfg(test)]

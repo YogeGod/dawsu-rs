@@ -5,10 +5,9 @@
 
 use crate::Application;
 use crate::desktop_services::is_hs_version_name;
-use dawsu_hitsounding::{Decompiled, decompile};
-use dawsu_osu_format::{OsuFile, TimingPoint, list_folder};
+use dawsu_osu_format::TimingPoint;
 use dawsu_songs::SongsIndexCache;
-use lanes::hits_of;
+use read::{RowRead, read_rows, reusable, summary};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -19,14 +18,16 @@ use std::time::{Duration, Instant, SystemTime};
 pub mod integrity;
 pub mod lanes;
 mod playback_target;
+pub(crate) mod read;
 pub mod sections;
+pub mod sounds;
 pub mod volume_curves;
 pub mod volume_write;
 pub use lanes::{OverviewHit, lane_count};
+pub(crate) use playback_target::path_key;
 pub use playback_target::{ListeningTo, PlaybackTarget, resolve_target};
+pub use sounds::DiffSounds;
 
-/// Same limit as `preview_diff::MAX_SIBLING_OSU_BYTES`: larger `.osu` files get no row.
-const MAX_SIBLING_OSU_BYTES: u64 = 32 * 1024 * 1024;
 const OPEN_ROW_DEBOUNCE: Duration = Duration::from_millis(300);
 
 /// Whether a difficulty's row could be built.
@@ -60,6 +61,8 @@ pub struct DiffSummary {
     pub is_hs: bool,
     /// `(time ms, volume 0-100, lane slots)` per hit (`lanes::OverviewHit`).
     pub hits: Vec<OverviewHit>,
+    /// The lanes' sounds, and how far the hitsounds go.
+    pub sounds: DiffSounds,
     /// `(len, mtime)` of the file when the row was read (as `sample_watch::file_stamp`).
     pub stamp: Option<(u64, SystemTime)>,
     /// Rises on every rebuild of this row.
@@ -454,7 +457,7 @@ impl Application {
     fn rebuild_open_row(&mut self) {
         let Some(d) = &self.doc_session.document else { return };
         let key = (self.doc_session.document_generation, d.composer.history.version());
-        let mut row = summary(&d.path, &d.file, RowStatus::Ready, hits_of(d.composer.hitsounds()));
+        let mut row = summary(&d.path, &d.file, RowStatus::Ready, Some(d.composer.hitsounds()));
         row.source = RowSource::Memory;
         self.rebuild_song_lane();
         let st = &mut self.jobs.async_jobs.mapset_overview;
@@ -561,11 +564,6 @@ impl Application {
     }
 }
 
-/// A previous good disk read: reused when its stamp is unchanged, kept (stale) on a failed read.
-fn reusable(row: &DiffSummary) -> bool {
-    row.source == RowSource::Disk && !matches!(row.status, RowStatus::Unreadable { .. })
-}
-
 struct JobInput {
     folder: PathBuf,
     skip: Option<PathBuf>,
@@ -574,7 +572,7 @@ struct JobInput {
     known_stars: HashSet<PathBuf>,
     songs: Option<(SongsIndexCache, PathBuf)>,
     cancel: Arc<AtomicBool>,
-    /// The integrity step's input: set only while the master is the open document.
+    /// The integrity step's input.
     integrity: Option<integrity::StepInput>,
     #[cfg(test)]
     permits: Arc<std::sync::atomic::AtomicUsize>,
@@ -583,7 +581,14 @@ struct JobInput {
 }
 
 fn run_job(input: JobInput, send: &mpsc::Sender<JobMsg>) {
-    let Some(rows) = read_rows(&input) else { return };
+    let mut rows: Vec<(DiffSummary, bool)> = Vec::new();
+    let finished = read_rows(&input.folder, input.skip.as_deref(), &|path| input.previous.get(path), &input.cancel, &mut |read| match read {
+        RowRead::Unchanged(row) => rows.push((row.clone(), true)),
+        RowRead::Read(row) => rows.push((*row, false)),
+    });
+    if !finished {
+        return;
+    }
     #[cfg(test)]
     input.held.fetch_add(1, AtomicOrdering::SeqCst);
     #[cfg(test)]
@@ -630,92 +635,6 @@ fn lookup_stars(cache: &SongsIndexCache, songs_dir: &Path, folder: &Path, paths:
     dawsu_songs::songs_index::discover_osu_db(songs_dir)?;
     let index = cache.entries_for(songs_dir);
     Some(paths.iter().map(|p| (p.clone(), index.stars_for(p))).collect())
-}
-
-/// Every `.osu` file in the folder except the open one; `None` when cancelled.
-/// Sibling difficulties are read as they are on disk, so their folder listing is the disk alone
-/// (pending samples belong to the open document's session).
-#[allow(clippy::disallowed_methods)]
-fn read_rows(input: &JobInput) -> Option<Vec<(DiffSummary, bool)>> {
-    let mut out = Vec::new();
-    let Ok(entries) = std::fs::read_dir(&input.folder) else { return Some(out) };
-    let mut files: Option<Vec<String>> = None;
-    for entry in entries.flatten() {
-        if input.cancel.load(AtomicOrdering::Relaxed) {
-            return None;
-        }
-        let path = entry.path();
-        if !entry.file_type().is_ok_and(|t| t.is_file())
-            || !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu"))
-            || input.skip.as_ref() == Some(&path)
-        {
-            continue;
-        }
-        // Live metadata: `DirEntry::metadata` can be stale on NTFS.
-        let Ok(meta) = std::fs::metadata(&path) else { continue };
-        if meta.len() > MAX_SIBLING_OSU_BYTES {
-            continue;
-        }
-        let stamp = meta.modified().ok().map(|m| (meta.len(), m));
-        let previous = input.previous.get(&path);
-        if let Some(prev) = previous.filter(|p| !p.stale && p.stamp.is_some() && p.stamp == stamp) {
-            out.push((prev.clone(), true));
-            continue;
-        }
-        let files = files.get_or_insert_with(|| list_folder(&input.folder).unwrap_or_default());
-        let row = match read_row(&path, files, &input.cancel) {
-            Ok(Some(mut row)) => {
-                row.stamp = stamp;
-                row
-            }
-            Ok(None) => return None,
-            // Keep the previous good read (with its old stamp, so the next refresh retries).
-            Err(msg) => match previous {
-                Some(prev) => DiffSummary { stale: true, ..prev.clone() },
-                None => DiffSummary { status: RowStatus::Unreadable { msg }, ..summary(&path, &OsuFile::read(Vec::new()).file, RowStatus::Ready, Vec::new()) },
-            },
-        };
-        out.push((row, false));
-    }
-    Some(out)
-}
-
-/// `Ok(None)` when cancelled.
-fn read_row(path: &Path, files: &[String], cancel: &AtomicBool) -> Result<Option<DiffSummary>, String> {
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let file = OsuFile::read(bytes).file;
-    if file.format_version().is_none() {
-        return Err("This is not an osu! difficulty".into());
-    }
-    let cancelled = || cancel.load(AtomicOrdering::Relaxed);
-    let (status, hits) = match decompile(&file, files, &cancelled, &mut |_, _| {}) {
-        Decompiled::Done(h) => (RowStatus::Ready, hits_of(&h)),
-        Decompiled::UnsupportedMode { mode } => (RowStatus::UnsupportedMode { mode }, Vec::new()),
-        Decompiled::Cancelled => return Ok(None),
-    };
-    Ok(Some(summary(path, &file, status, hits)))
-}
-
-fn summary(path: &Path, file: &OsuFile, status: RowStatus, hits: Vec<OverviewHit>) -> DiffSummary {
-    let stem = || path.file_stem().and_then(|s| s.to_str()).unwrap_or("Difficulty").to_string();
-    let version = file.value("Metadata", "Version").filter(|s| !s.is_empty()).unwrap_or_else(stem);
-    let mode = match status {
-        RowStatus::UnsupportedMode { mode } => mode,
-        _ => file.general("Mode").and_then(|v| v.trim().parse().ok()).unwrap_or(0),
-    };
-    DiffSummary {
-        path: path.to_path_buf(),
-        is_hs: is_hs_row(&version, hits.len()),
-        creator: file.value("Metadata", "Creator").unwrap_or_default(),
-        version,
-        mode,
-        status,
-        hits,
-        stamp: None,
-        revision: 0,
-        source: RowSource::Disk,
-        stale: false,
-    }
 }
 
 #[cfg(test)]
@@ -780,6 +699,7 @@ mod tests {
             status,
             is_hs: is_hs_row(version, hits),
             hits: (0..hits).map(|i| OverviewHit(i as f64 * 100.0, 70, 1)).collect(),
+            sounds: DiffSounds::default(),
             stamp: None,
             revision: 0,
             source: RowSource::Disk,
@@ -973,6 +893,32 @@ mod job_tests {
             let masks: Vec<u64> = hits.iter().map(|h| h.2).collect();
             // Slot 0 (hitnormal) on every hit; whistle is slot 1, finish 2, clap 3.
             assert_eq!(masks, vec![0b0001, 0b0011, 0b0101, 0b1001, 0b0011], "{version}: lane slots");
+        }
+    }
+
+    /// Each lane's sound names the editor lane its hits are on.
+    #[test]
+    fn a_lane_sound_finds_the_editors_lane() {
+        let scratch = Scratch::new("overview-lane-sounds");
+        let folder = scratch.path("Songs/Set");
+        std::fs::create_dir_all(&folder).unwrap();
+        let objects = "256,192,1000,1,8,0:0:0:0:\n256,192,2000,1,2,2:3:0:0:\n256,192,3000,1,4,0:0:3:0:\n256,192,4000,1,0,0:0:0:70:kick.wav\n";
+        let hard = folder.join("Artist - Song (m) [Hard].osu");
+        std::fs::write(&hard, map("Hard", &[]) + objects).unwrap();
+        let mut app = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
+        open(&mut app, &hard);
+        app.request_mapset_overview(true, None);
+        settle(&mut app);
+        let row = row(&app, "Hard");
+        let scene = crate::view::snapshot_scene(&app, true).unwrap();
+        assert!(row.sounds.lanes.len() >= 7, "{:?}", row.sounds.lanes);
+        for (time, _, hits) in scene.moments.hits_by_time() {
+            let overview = row.hits.iter().find(|h| h.0 == time).unwrap();
+            let mut keys: Vec<String> = overview.lanes().map(|slot| crate::presentation::scene_lane_key(&row.sounds.lanes[slot])).collect();
+            let mut editor: Vec<String> = hits.map(|hit| scene.lanes[hit.row].source_key.clone()).collect();
+            keys.sort();
+            editor.sort();
+            assert_eq!(keys, editor, "at {time} ms");
         }
     }
 

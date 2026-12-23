@@ -1,9 +1,10 @@
-//! P3-03 S6: cross-difficulty integrity on the Overview screen (badges, markers, the master pick
-//! and its picker, the findings list). Scratch mapsets only; nothing here edits a real map.
+//! P3-03 S6: how each difficulty compares with the main one on the Overview screen (the words in
+//! the rows, the marks, the main difficulty and its picker, the list of differences). Scratch
+//! mapsets only; nothing here edits a real map.
 
-use super::overview_screen::{click_at, osu_bytes, row_rect};
+use super::overview_screen::{click_at, names_w, osu_bytes, row_rect};
 use super::*;
-use crate::overview_screen::{MASTER, Screen, integrity};
+use crate::overview_screen::{Screen, differences, integrity};
 use dawsu_application::mapset_overview::integrity::{MasterPick, RowIntegrity};
 
 const FILE: &str = "dawsu! - Journey (Tests) [{}].osu";
@@ -62,14 +63,20 @@ fn texts_in(harness: &Harness<'_, Native>, rect: egui::Rect) -> Vec<String> {
         .collect()
 }
 
-/// The master picker's shown value.
+/// The main difficulty picker's shown value.
 fn picker(harness: &Harness<'_, Native>) -> Option<String> {
-    harness
-        .query_by(|n| {
-            n.role() == egui::accesskit::Role::ComboBox
-                && n.value().is_some_and(|v| v == integrity::PICK || v.starts_with("Hitsounds") || v.starts_with("Hard"))
-        })
-        .and_then(|n| n.value())
+    let is_it = |v: String| v == integrity::PICK || [integrity::AUTOMATIC, "Hitsounds", "Hard"].iter().any(|name| v.starts_with(name));
+    harness.query_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().is_some_and(is_it)).and_then(|n| n.value())
+}
+
+/// The button that opens the copy dialog ("Copy to 1 difficulty…").
+fn copy_button<'a>(harness: &'a Harness<'_, Native>) -> egui_kittest::Node<'a> {
+    harness.get_by_label_contains(integrity::COPY_TO)
+}
+
+/// `version`'s row says it is the main difficulty.
+fn is_main(harness: &Harness<'_, Native>, version: &str) -> bool {
+    texts_in(harness, row_rect(harness, version)).iter().any(|t| t.contains("the others copy from this one"))
 }
 
 fn click_picker(harness: &mut Harness<'_, Native>) {
@@ -84,24 +91,23 @@ fn badge_label(harness: &Harness<'_, Native>, version: &str) -> Option<String> {
 }
 
 #[test]
-fn row_badges_show_check_count_and_master() {
+fn rows_say_how_they_compare_with_the_main_difficulty() {
     let scratch = Scratch::new("ovi-badges");
     let hs = mapset(&scratch, &["Insane"]);
     let harness = open_and_wait(&scratch, hs, 3, &["Hard", "Insane"]);
     assert_eq!(harness.state().overview.screen, Screen::Overview);
-    // [Insane] is a copy of the master: clean.
-    assert_eq!(badge_label(&harness, "Insane").as_deref(), Some("Integrity Insane: Matches the master"));
-    assert!(texts_in(&harness, row_rect(&harness, "Insane")).iter().any(|t| t == "✓"), "a check mark on the clean row");
-    // [Hard] has no additions: every master clap, whistle and finish is missing.
+    // [Insane] is a copy of the main difficulty: clean.
+    assert_eq!(badge_label(&harness, "Insane").as_deref(), Some("Integrity Insane: Matches the main difficulty"));
+    assert!(texts_in(&harness, row_rect(&harness, "Insane")).iter().any(|t| t == "✓ Matches"), "the clean row says so");
+    // [Hard] has no additions: every clap, whistle and finish of the main one is missing.
     let RowIntegrity::Report(report) = integrity_of(harness.state(), "Hard").unwrap() else { unreachable!() };
     assert_eq!(report.discrepancies(), 4, "{report:?}");
-    let hard = badge_label(&harness, "Hard").expect("a badge on [Hard]");
-    assert!(hard.starts_with("Integrity Hard: 4 differences from the master: 4 missing"), "{hard}");
-    assert!(texts_in(&harness, row_rect(&harness, "Hard")).iter().any(|t| t == "4"), "the count shows on the row");
-    // The master keeps its gold tag and gets no badge.
-    assert!(texts_in(&harness, row_rect(&harness, "Hitsounds")).iter().any(|t| t == MASTER));
+    let hard = badge_label(&harness, "Hard").expect("words on [Hard]");
+    assert!(hard.starts_with("Integrity Hard: 4 differences from the main difficulty: 4 missing"), "{hard}");
+    assert!(texts_in(&harness, row_rect(&harness, "Hard")).iter().any(|t| t == "4 differences" || t == "4 missing"), "the count shows on the row");
+    // The main difficulty compares with nothing.
+    assert!(is_main(&harness, "Hitsounds") && !is_main(&harness, "Hard"));
     assert!(badge_label(&harness, "Hitsounds").is_none());
-    assert!(!texts_in(&harness, row_rect(&harness, "Hard")).iter().any(|t| t == MASTER));
 }
 
 /// `[Hitsounds]` and `[Hard]` share one slider of a 3.6 ms span (as the S1 test
@@ -132,9 +138,9 @@ fn blocked_row_badge_explains_green_line_fix() {
     });
     harness.run_steps(3);
     let label = badge_label(&harness, "Hard").expect("a badge on [Hard]");
-    assert!(label.starts_with("Integrity Hard: Import blocked: 1 object needs a green-line fix first."), "{label}");
+    assert!(label.starts_with("Integrity Hard: Copy blocked: 1 object needs a green-line fix first."), "{label}");
     assert!(label.contains("green line"), "{label}");
-    assert!(texts_in(&harness, row_rect(&harness, "Hard")).iter().any(|t| t == "0 !"), "the blocked badge shows");
+    assert!(texts_in(&harness, row_rect(&harness, "Hard")).iter().any(|t| t == "Copy blocked"), "the row says it");
 }
 
 /// Owner 2026-12-11: [Hard]'s slider head sits on the child's index 0 and the master asks for
@@ -159,10 +165,10 @@ fn blocked_slider_head_badge_and_import_hover_name_the_slider_head() {
     let Some(RowIntegrity::Report(report)) = integrity_of(harness.state(), "Hard") else { panic!("no report") };
     assert_eq!((report.blocking, report.blocking_slider_heads), (1, 1), "{report:?}");
     let label = badge_label(&harness, "Hard").expect("a badge on [Hard]");
-    assert!(label.starts_with("Integrity Hard: Import blocked: 1 slider head needs a fix first."), "{label}");
-    assert!(harness.get_by_label(integrity::IMPORT).accesskit_node().is_disabled(), "the button is off");
+    assert!(label.starts_with("Integrity Hard: Copy blocked: 1 slider head needs a fix first."), "{label}");
+    assert!(copy_button(&harness).accesskit_node().is_disabled(), "the button is off");
     let why = integrity::nothing_to_import(&harness.state().app);
-    assert_eq!(why, "Nothing to import:\n• 1 difficulty is blocked by slider heads that need a fix first (hover its red badge)");
+    assert_eq!(why, "Nothing to copy:\n• 1 difficulty is blocked by slider heads that need a fix first (hover its \"Copy blocked\")");
 }
 
 #[test]
@@ -177,7 +183,7 @@ fn master_picker_appears_when_ambiguous_and_picking_rechecks() {
     assert_eq!(picker(&harness).as_deref(), Some(integrity::PICK), "the picker asks for a master");
     assert!(harness.query_by_label_contains("Two or more hitsound difficulties").is_some());
     for version in ["Hitsounds", "HS", "Hard"] {
-        assert!(!texts_in(&harness, row_rect(&harness, version)).iter().any(|t| t == MASTER), "{version}: nothing pinned");
+        assert!(!is_main(&harness, version), "{version}: nothing pinned");
         assert!(badge_label(&harness, version).is_none(), "{version}: no badge without a master");
     }
     // Pick [Hitsounds] (the open one) in the picker: [Hard] and [HS] are checked against it.
@@ -187,8 +193,8 @@ fn master_picker_appears_when_ambiguous_and_picking_rechecks() {
     assert_eq!(harness.state().app.mapset_master(), MasterPick::User(canonical(&hs)));
     wait_for(&mut harness, 3, &["Hard", "HS"]);
     assert!(badge_label(&harness, "Hard").is_some_and(|l| l.contains("4 differences")));
-    assert_eq!(badge_label(&harness, "HS").as_deref(), Some("Integrity HS: Matches the master"));
-    assert!(texts_in(&harness, row_rect(&harness, "Hitsounds")).iter().any(|t| t == MASTER), "the pick is pinned");
+    assert_eq!(badge_label(&harness, "HS").as_deref(), Some("Integrity HS: Matches the main difficulty"));
+    assert!(is_main(&harness, "Hitsounds"), "the pick is pinned");
     // "Automatic" goes back to the automatic pick: two candidates again.
     assert_eq!(picker(&harness).as_deref(), Some("Hitsounds"));
     click_picker(&mut harness);
@@ -201,9 +207,9 @@ fn canonical(path: &std::path::Path) -> PathBuf {
     fs::canonicalize(path).unwrap()
 }
 
-/// The row the "Master" tag is drawn in.
+/// The rows that say they are the main difficulty.
 fn master_row(harness: &Harness<'_, Native>, versions: &[&str]) -> Vec<String> {
-    versions.iter().filter(|v| texts_in(harness, row_rect(harness, v)).iter().any(|t| t == MASTER)).map(|v| v.to_string()).collect()
+    versions.iter().filter(|v| is_main(harness, v)).map(|v| v.to_string()).collect()
 }
 
 #[test]
@@ -224,7 +230,7 @@ fn pinned_row_follows_master_pick_not_first_is_hs() {
     assert_eq!(harness.state().app.mapset_master(), MasterPick::None);
     assert!(master_row(&harness, &["Hitsounds", "Hard"]).is_empty(), "no master: nothing pinned");
     assert_eq!(picker(&harness).as_deref(), Some(integrity::PICK));
-    // The user picks [Hard]: it is pinned with the Master tag, above the divider.
+    // The user picks [Hard]: it is pinned on top.
     harness.state_mut().app.set_mapset_master(Some(canonical(&hard)));
     harness.run_steps(3);
     assert_eq!(master_row(&harness, &["Hitsounds", "Hard"]), ["Hard"]);
@@ -239,33 +245,68 @@ fn pinned_row_follows_master_pick_not_first_is_hs() {
     assert_eq!(harness.state().overview.selected.as_ref(), Some(&canonical(&hs)), "Down moves to the row under it");
 }
 
+/// The differences the list shows, as `(time stamp and words)` for each line.
+fn listed(harness: &Harness<'_, Native>) -> Vec<String> {
+    let all = harness.query_all_by_label_contains(" – ").filter_map(|n| n.accesskit_node().label());
+    all.filter(|l| l.starts_with("00:0")).map(|l| l.to_string()).collect()
+}
+
+/// The words in a row open the list of its differences. A click there moves the playhead and zooms
+/// in; the open difficulty stays open, so the list stays, and its count is the report's.
 #[test]
-fn finding_click_on_other_diff_opens_and_centres() {
+fn a_difference_shows_in_place_and_keeps_the_open_difficulty() {
     let scratch = Scratch::new("ovi-finding-click");
     let hs = mapset(&scratch, &[]);
     let mut harness = open_and_wait(&scratch, hs.clone(), 2, &["Hard"]);
     let before = osu_bytes(&hs);
-    // Select [Hard] with a click on its badge: its findings show beside the rows.
-    let badge = harness.get_by_label_contains("Integrity Hard: ").rect();
-    click_at(&mut harness, badge.center(), 1);
+    let open = harness.state().app.document().map(|d| d.path.clone());
+    let words = harness.get_by_label_contains("Integrity Hard: ").rect();
+    click_at(&mut harness, words.center(), 1);
     let hard = row_path(harness.state(), "Hard").unwrap();
     assert_eq!(harness.state().overview.selected.as_ref(), Some(&hard));
-    assert!(harness.query_by_label_contains("Clicking opens [Hard] and closes the master").is_some(), "the list says the results need the master open");
+    let RowIntegrity::Report(report) = integrity_of(harness.state(), "Hard").unwrap() else { unreachable!() };
+    assert_eq!(listed(&harness).len(), report.findings.len(), "one line for each difference: {:?}", listed(&harness));
+    assert_eq!(differences::items(&report).len(), report.discrepancies(), "the list and the row count the same");
     let item = harness.get_by_label_contains("00:01:500 – Missing").rect();
     click_at(&mut harness, item.center(), 1);
-    step_until(&mut harness, Duration::from_secs(10), |n| n.app.document().is_some_and(|d| d.path == hard) && !n.app.is_busy());
-    harness.run_steps(3);
-    assert_eq!(harness.state().overview.screen, Screen::Editor);
-    let playhead = harness.state().app.visual_position_ms();
-    assert!((playhead - 1500.0).abs() < 1.0, "the playhead is on the finding: {playhead}");
-    let view = &harness.state().view;
-    assert!(view.start_ms <= 1500.0, "the time is on screen: start {}", view.start_ms);
+    harness.run_steps(5);
+    assert_eq!(harness.state().overview.screen, Screen::Overview, "the Overview stays");
+    assert_eq!(harness.state().app.document().map(|d| d.path.clone()), open, "the open difficulty stays open");
+    assert!((harness.state().app.position_ms() - 1500.0).abs() < 1.0, "the playhead is on the difference");
+    let view = harness.state().overview.view;
+    let shown = 1500.0 / harness.state().app.duration_ms();
+    assert!(view.scroll <= shown && shown <= view.scroll + view.span(), "and in view: {view:?}");
+    assert!(!listed(&harness).is_empty(), "the list stays open");
+    // Next goes on to the one after it, and Escape closes the list before it leaves the screen.
+    let next = harness.get_by_label("Next difference").rect().center();
+    click_at(&mut harness, next, 1);
+    assert!((harness.state().app.position_ms() - 2000.0).abs() < 1.0, "next: {}", harness.state().app.position_ms());
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(2);
+    assert!(listed(&harness).is_empty() && !harness.state().start.home, "Escape closes the list first");
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(2);
+    assert!(harness.state().start.home, "then it goes back to the songs");
     assert_eq!(osu_bytes(&hs), before, "no .osu file changed");
 }
 
-/// Clicks the master line's "Import master hitsounds…".
+/// With the main difficulty closed the others are still compared, with its saved file, and Copy
+/// waits until it is open.
+#[test]
+fn a_closed_main_difficulty_is_compared_from_its_file() {
+    let scratch = Scratch::new("ovi-closed-main");
+    let hs = mapset(&scratch, &["Insane"]);
+    let hard = hs.with_file_name(file_name("Hard"));
+    let harness = open_and_wait(&scratch, hard, 3, &["Hard", "Insane"]);
+    assert!(badge_label(&harness, "Hard").is_some_and(|l| l.contains("4 differences")), "{:?}", badge_label(&harness, "Hard"));
+    assert_eq!(badge_label(&harness, "Insane").as_deref(), Some("Integrity Insane: Matches the main difficulty"));
+    assert!(harness.query_by_label(integrity::SAVED_FILE).is_some(), "the picture says it is the saved file");
+    assert!(copy_button(&harness).accesskit_node().is_disabled(), "Copy needs the main difficulty open");
+}
+
+/// Clicks "Copy to 1 difficulty…" over the picture.
 fn click_import(harness: &mut Harness<'_, Native>) {
-    harness.get_by_label(integrity::IMPORT).click();
+    copy_button(harness).click();
     harness.run_steps(3);
 }
 
@@ -326,8 +367,8 @@ fn opening_another_row_under_the_import_dialog_closes_it() {
 #[test]
 fn import_button_is_off_when_master_closed_or_nothing_flagged() {
     let import_off = |harness: &mut Harness<'_, Native>| {
-        assert!(harness.get_by_label(integrity::IMPORT).accesskit_node().is_disabled(), "the button is off");
-        harness.get_by_label(integrity::IMPORT).click();
+        assert!(copy_button(harness).accesskit_node().is_disabled(), "the button is off");
+        copy_button(harness).click();
         harness.run_steps(3);
         assert!(!harness.state().copy.open, "an off button opens nothing");
         assert!(!import_dialog_drawn(harness));
@@ -375,33 +416,39 @@ fn import_master_hitsounds_writes_through_the_review_and_rechecks_clean() {
     assert_eq!(fs::read(&hs).unwrap(), master_before, "the master's file is untouched");
 }
 
+/// The marks of missing and different hits stand in the row's own mesh, inside the row, also with
+/// the volume lane under it.
 #[test]
-fn integrity_markers_do_not_draw_over_volume_lane() {
+fn difference_marks_stay_inside_the_row() {
     let _palette = palette_lock();
     let scratch = Scratch::new("ovi-markers");
     let hs = mapset(&scratch, &[]);
     let mut harness = open_and_wait(&scratch, hs, 2, &["Hard"]);
-    let hard = row_path(harness.state(), "Hard").unwrap();
-    harness.state_mut().overview.vol.open.insert(hard);
+    harness.state_mut().overview.selected = row_path(harness.state(), "Hard");
+    harness.state_mut().overview.vol.on = true;
     harness.run_steps(3);
-    let lane = harness.get_by_label("Vol lane: Hard").rect();
+    let volume = harness.get_by_label("Vol lane: Hard").rect();
     let row = row_rect(&harness, "Hard");
+    let lanes = egui::Rect::from_min_max(egui::pos2(row.left() + names_w(&harness), row.top()), row.max);
     let p = theme::palette();
-    let markers: Vec<egui::Rect> = harness
-        .output()
-        .shapes
-        .iter()
-        .filter_map(|c| match &c.shape {
-            egui::Shape::LineSegment { stroke, .. } if stroke.color == p.error => Some(c.shape.visual_bounding_rect()),
-            egui::Shape::Path(path) if path.closed && path.stroke.color == egui::epaint::ColorMode::Solid(p.warning) => Some(c.shape.visual_bounding_rect()),
+    let marks = |color: egui::Color32| -> Vec<egui::Rect> {
+        let meshes = harness.output().shapes.iter().filter_map(|c| match &c.shape {
+            egui::Shape::Mesh(mesh) if row.contains(mesh.calc_bounds().center()) => Some(mesh.clone()),
             _ => None,
-        })
-        .collect();
-    // [Hard] plays normal-set hitnormals where the master plays soft ones with additions: 4
-    // Missing-and-Extra moments, a red line and a hollow diamond each.
-    assert_eq!(markers.len(), 8, "{markers:?}");
-    for m in &markers {
-        assert!(row.contains_rect(m.shrink(0.75)), "marker {m:?} inside the row {row:?}");
-        assert!(!m.shrink(0.75).intersects(lane), "marker {m:?} not over the Vol lane {lane:?}");
+        });
+        // A hollow diamond has 4 rings of 4 corners, the first in its color. A guide line is one ring.
+        let of_mesh = |m: std::sync::Arc<egui::Mesh>| {
+            let rings = m.vertices.chunks(4).filter(|v| v[0].color == color);
+            rings.map(|v| egui::Rect::from_points(&v.iter().map(|v| v.pos).collect::<Vec<_>>())).collect::<Vec<_>>()
+        };
+        meshes.flat_map(of_mesh).collect()
+    };
+    // [Hard] plays plain hits where the main one plays additions: 4 moments, each with something
+    // missing and something only [Hard] plays.
+    let (missing, different) = (marks(p.error), marks(p.warning));
+    assert!(missing.len() >= 4 && different.len() >= 4, "{missing:?} {different:?}");
+    for m in missing.iter().chain(&different) {
+        assert!(lanes.expand(1.0).contains_rect(*m), "mark {m:?} inside the lanes {lanes:?}");
+        assert!(!m.shrink(0.5).intersects(volume), "mark {m:?} not over the volume lane {volume:?}");
     }
 }

@@ -54,11 +54,13 @@ mod inspector_selection;
 mod inspector_track_header;
 mod keysound_keys;
 mod keysounds;
+mod lane_actions;
 mod lane_menu;
 mod lane_select;
 mod lanes;
 mod list_filter;
 mod live_sync_ui;
+mod map_scene;
 mod menu_requests;
 mod menus;
 mod menus_data;
@@ -87,6 +89,7 @@ mod roll;
 mod roll_tracks;
 mod sample_editor;
 pub mod schemes;
+mod screens;
 mod shared_base;
 mod skin;
 mod slider_lanes;
@@ -126,6 +129,7 @@ mod volume_handles_paint;
 mod wave;
 mod workspace_preset;
 mod workspace_zones;
+mod zoom;
 mod zoom_sliders;
 
 use dawsu_application::Application;
@@ -227,6 +231,8 @@ pub struct Native {
     prefs: prefs::Prefs,
     /// The start screen.
     start: start::Start,
+    /// The zoom between the song list, the Overview and the editor.
+    zoom: Option<zoom::Zoom>,
     /// The Quick start tour.
     quick: quick_start::QuickStart,
     /// The window's close, held for unsaved changes.
@@ -357,6 +363,7 @@ impl Native {
             key_bounce: bounce::KeyBounce::default(),
             prefs,
             start: start::Start::default(),
+            zoom: None,
             // Test builds never auto-open the first-run tour: its "done" marker is in the real
             // %LOCALAPPDATA%, so on a fresh machine (the release CI runner) it covered the editor
             // and swallowed the headless tests' clicks and drags.
@@ -448,104 +455,6 @@ fn mix(app: &mut Application, keys: &[String], operation: &str) {
     let lanes: Vec<_> = keys.iter().filter_map(|k| dawsu_application::presentation::lane_by_key(app, k).ok()).collect();
     let clicked = lanes.first().cloned();
     dawsu_application::presentation::mix_lanes(app, lanes, operation, clicked);
-}
-
-impl Native {
-    /// Saves a change to the lane layout (names, order) with the session, as the folder fold does.
-    fn edit_layout(&mut self, change: impl FnOnce(&mut dawsu_application::LaneLayout)) {
-        let mut layout = self.app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();
-        change(&mut layout);
-        if let Err(error) = self.app.set_lane_layout(layout).and_then(|()| self.app.save_session()) {
-            self.app.set_error(Some(error));
-        }
-    }
-
-    /// Deletes the lane with this scene source key, in one undo step (the − button, Delete lane…).
-    fn remove_lane(&mut self, key: &str) {
-        let found = self.app.document().and_then(|d| {
-            let lane = d.composer.hitsounds().lanes().iter().find(|l| dawsu_application::presentation::scene_lane_key(&l.identity) == key)?.identity.clone();
-            Some((d.path.clone(), lane, d.composer.history.version()))
-        });
-        let result = found
-            .ok_or_else(|| "A chosen lane no longer exists. Pick the lanes again.".to_string())
-            .and_then(|(map, lane, revision)| self.app.delete_lane(&map, &lane, revision));
-        if let Err(error) = result {
-            self.app.set_error(Some(error));
-        }
-    }
-
-    /// Tauri `deleteActiveLane`: a lane without hits goes at once, else after a question.
-    fn ask_delete(&mut self, source_key: String, name: String, hits: usize) {
-        if hits == 0 {
-            self.remove_lane(&source_key);
-        } else if !self.app.is_busy()
-            && !self.app.is_stroke_open()
-            && let Some(map) = self.app.document().map(|d| d.path.clone())
-        {
-            self.lane_menu.delete = Some((lane_menu::Target { map, source_key }, name, hits));
-        }
-    }
-
-    /// Runs a lane menu item on `self.lanes.rows[row]` (Tauri `runMenuEntry`'s lane and onLane rows).
-    fn lane_item(&mut self, item: lane_menu::Item, row: usize) {
-        use lane_menu::Item;
-        let (Some(lane), Some(map)) = (self.lanes.rows.get(row).cloned(), self.app.document().map(|d| d.path.clone())) else { return };
-        let target = lane_menu::Target { map: map.clone(), source_key: lane.source_key.clone() };
-        let result = match item {
-            Item::Rename => {
-                let alias = self.app.document().and_then(|d| d.lane_layout()).and_then(|l| l.lane_names.get(&lane.colour_key).cloned()).unwrap_or_default();
-                self.lane_menu.rename = Some((target, lane.colour_key.clone(), lane.default_name.clone(), alias));
-                Ok(())
-            }
-            Item::MoveUp | Item::MoveDown => {
-                let dir = if item == Item::MoveUp { -1 } else { 1 };
-                if let Some(adjacent) =
-                    lane_menu::adjacent_for_move(&self.lanes, row, dir, self.inspector.mode.is_drums()).map(|a| self.lanes.rows[a].colour_key.clone())
-                {
-                    timeline_dnd::commit_lane_reorder(&mut self.app, self.scene.as_ref(), &lane.colour_key, &adjacent, dir > 0);
-                }
-                Ok(())
-            }
-            Item::EditSample => self.app.open_sample_editor_for_lane(lane.scene_row),
-            Item::ReplaceSample => {
-                // `replace_lane_sample` works on the active lane.
-                self.app.set_active_lane(lane.scene_row);
-                let identity = self.app.document().and_then(|d| d.composer.lanes.get(lane.scene_row).cloned());
-                if let Some(identity) = identity {
-                    let files = crate::inspector_track_header::pick_sample_files();
-                    if !files.is_empty() {
-                        crate::inspector_track_header::apply_picked_sample_files(&mut self.app, &map, Some(&identity), &files);
-                    }
-                }
-                Ok(())
-            }
-            Item::Colour => {
-                self.lane_menu.colour_instrument = self.drums.instrument_color_of_colour_keys(&self.app, self.scene.as_ref(), &lane.member_colour_keys);
-                self.lane_menu.colour = Some((map, lane.member_colour_keys.clone(), lane.name.clone()));
-                Ok(())
-            }
-            Item::AddLayer => {
-                if !self.app.is_busy() {
-                    self.app.set_active_lane(lane.scene_row);
-                    self.app.command("addNumberedLayer");
-                }
-                Ok(())
-            }
-            Item::Clone => self.app.clone_sample_variant(lane.scene_row).map(|_| ()),
-            Item::Alternate => self.app.alternate_variants(lane.scene_row, lane.scene_row + 1).map(|_| ()),
-            Item::AddLane => {
-                self.add_lane.open(&mut self.app);
-                Ok(())
-            }
-            Item::Delete => {
-                self.ask_delete(target.source_key, lane.name.clone(), lane.hit_count);
-                Ok(())
-            }
-        };
-        if let Err(error) = result {
-            self.app.set_error(Some(error));
-        }
-    }
 }
 
 impl eframe::App for Native {
@@ -672,6 +581,10 @@ impl Native {
             ctx.request_repaint();
         }
         self.overview_frame(self.app.document().is_none() || self.start.home);
+        if let Some(path) = self.overview.opened.take() {
+            self.zoom_into_editor(&ctx, &path);
+        }
+        self.zoom_frame(&ctx);
         let editor = self.overview.is_editor();
         // PR #174: auto-open drum instrument picker once when opening a `vst3_kit` starter map with no VST3 loaded.
         if let Some(scene) = self.scene.as_ref()
@@ -1115,6 +1028,7 @@ impl Native {
         let mut header_right = header::Right::default();
         let mut open_palette_from_bar = false;
         let mut go_home = false;
+        let mut start_ask = None;
         let narrow = editor && ui.available_width() < ribbon::STACK_WIDTH;
         let asked = egui::Panel::top("menu")
             .exact_size(52.0)
@@ -1135,6 +1049,15 @@ impl Native {
                         perf_probe::probe!(segment = "menu_buttons");
                         let asked = top_bar::menus_row(ui, &mut self.app, menu_checks, (!showing_start).then(|| bar_rect.center().x));
                         perf_probe::probe_end!(segment);
+                        if showing_start {
+                            let free = ui.available_rect_before_wrap();
+                            start_ask = start::top_actions::show(
+                                ui,
+                                free,
+                                self.app.is_busy() || other_modal || self.zoom.as_ref().is_some_and(zoom::Zoom::covers_list),
+                                &theme::palette(),
+                            );
+                        }
                         if !showing_start {
                             let mut flex_w = 0.;
                             if !narrow {
@@ -1187,11 +1110,17 @@ impl Native {
                 asked
             })
             .inner;
+        if let Some(ask) = start_ask {
+            start::run(&mut self.app, &mut self.start, ask);
+            if self.app.is_busy() || self.app.has_pending_open() {
+                self.overview.arm_origin();
+            }
+        }
         if go_home && !other_modal {
             self.lane_menu.open = None;
             self.tool_picker = None;
             self.palette.close();
-            self.start.home = true;
+            self.go_to_songs(&ctx);
         }
         if open_palette_from_bar && editor && !other_modal {
             self.lane_menu.open = None;
@@ -1232,7 +1161,7 @@ impl Native {
                 Some(menus::Ask::Window("preferences")) => self.prefs.show(),
                 Some(menus::Ask::Window("folders")) => self.prefs.show_tab("folders"),
                 Some(menus::Ask::Window("viewSettings")) => self.prefs.show_tab("view"),
-                Some(menus::Ask::Window("startScreen")) => self.start.home = true,
+                Some(menus::Ask::Window("startScreen")) => self.go_to_songs(&ctx),
                 Some(menus::Ask::Window("export")) => self.export.open = true,
                 Some(menus::Ask::Window("quickStart")) => self.quick.open(),
                 Some(menus::Ask::Window("extendedTour")) => self.quick.open_extended(),
@@ -1363,11 +1292,11 @@ impl Native {
             }
         }
         let showing_start = self.app.document().is_none() || self.start.home;
-        if !showing_start && self.start.has_thumbs() {
-            self.start.clear_thumbs();
+        if !showing_start {
+            self.start.leave(&mut self.app);
         }
         // The one summary-job request per frame: it runs only while the Overview shows (plan § 8.2 M3).
-        let overview_visible = !showing_start && !self.overview.is_editor() && !self.keys_mode;
+        let overview_visible = (!showing_start && !self.overview.is_editor() && !self.keys_mode) || self.zoom.as_ref().is_some_and(zoom::Zoom::needs_overview);
         self.app.request_mapset_overview(overview_visible, if overview_visible { self.start.songs_cache() } else { None });
         perf_probe::probe_end!(menu_bar);
         if self.drum_ui.pack.is_none() {
@@ -1376,33 +1305,7 @@ impl Native {
         timeline_paint::drum_guides::sync(ui.ctx(), &mut self.app);
         self.sample_editor_ui.drum_name = sample_editor::drum_name(&self.app, self.scene.as_ref());
         sample_editor::show(ui, &mut self.app, &mut self.sample_editor_ui);
-        let mut picker_opened_by_editor = false;
-        if showing_start {
-            let _ = self.transport.take_jumped_ms();
-            self.mixer_rect = None;
-            self.zones = workspace_zones::ZoneRects::default();
-            self.view.mixer = false;
-            let opening = self.app.is_busy() || self.app.has_pending_open();
-            egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::palette().canvas)).show(ui, |ui| {
-                self.revert.start_button(ui, &mut self.app);
-                if let Some(start::Ask::Preferences(tab)) = start::show(ui, &mut self.app, &mut self.start) {
-                    self.prefs.show_tab(tab);
-                }
-            });
-            if !opening && (self.app.is_busy() || self.app.has_pending_open()) {
-                self.overview.arm_origin();
-            }
-        } else if !self.overview.is_editor() {
-            // The Overview screen in place of the editor body (plan § 8.2 M3, M5).
-            self.mixer_rect = None;
-            self.zones = workspace_zones::ZoneRects::default();
-            self.show_overview(ui, overview_ask);
-        } else {
-            let picker_before = self.tool_picker.is_some();
-            perf_probe::probe!("show_editor");
-            self.show_editor(ui, &ctx, &path, other_modal);
-            picker_opened_by_editor = !picker_before && self.tool_picker.is_some();
-        }
+        let picker_opened_by_editor = self.show_screen(ui, showing_start, overview_ask, &path, other_modal);
         perf_probe::probe!(windows = "windows");
         let editing_text = ctx.text_edit_focused();
         ctx.data_mut(|d| d.insert_temp(text_focus, editing_text));
@@ -1415,6 +1318,7 @@ impl Native {
             drum_view: self.inspector.mode.is_drums(),
             selection: self.scene.as_ref().and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count),
             lane_count: self.scene.as_ref().map_or(0, |s| s.lanes.len()),
+            picked_drums: lane_select::drum_rows_of(self.scene.as_ref(), &lane_select::selected_rows(&self.app)).len(),
         };
         if self.bulk_delete.as_ref().is_some_and(|d| d.show(&ctx, &mut self.app)) {
             self.bulk_delete = None;

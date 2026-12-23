@@ -81,12 +81,20 @@ pub struct DrumRowSnapshot {
     /// The standard color of the drum row's instrument kind; `None` on a lane with no drum row.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub standard_color: Option<String>,
+    /// The kit piece the row shares an unfolding lane with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub piece: Option<String>,
+    /// The row's fixed velocity.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub strength: Option<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DrumRowGroups {
     pub groups: Vec<Vec<usize>>,
     pub group_of_lane: HashMap<usize, usize>,
+    /// For each lane of a folded piece, the lanes with the same sound.
+    pub(crate) sounds: HashMap<usize, Vec<usize>>,
 }
 
 impl DrumRowGroups {
@@ -107,7 +115,7 @@ impl DrumRowGroups {
             }
             groups.push(members);
         }
-        Self { groups, group_of_lane }
+        Self { groups, group_of_lane, sounds: HashMap::new() }
     }
 
     pub fn members_for_row(&self, row: usize) -> Option<&[usize]> {
@@ -377,6 +385,8 @@ pub(crate) fn build_decorated_view(ctx: ViewBuildContext<'_>, app: &Application,
                     rows: members,
                     color: drum_row.color.clone(),
                     standard_color: Some(drum_kind_color(drum_row.kind).to_owned()),
+                    piece: drum_row.piece.clone(),
+                    strength: drum_row.strength,
                 });
             }
             DrumViewRow::Unassigned(row) => {
@@ -389,6 +399,8 @@ pub(crate) fn build_decorated_view(ctx: ViewBuildContext<'_>, app: &Application,
                         rows: Vec::new(),
                         color: row.color.clone(),
                         standard_color: Some(drum_kind_color(row.kind).to_owned()),
+                        piece: row.piece.clone(),
+                        strength: row.strength,
                     });
                 }
             }
@@ -418,6 +430,8 @@ pub(crate) fn build_decorated_view(ctx: ViewBuildContext<'_>, app: &Application,
                     rows: members,
                     color: None,
                     standard_color: None,
+                    piece: None,
+                    strength: None,
                 });
             }
         }
@@ -434,6 +448,6 @@ pub(crate) fn build_decorated_view(ctx: ViewBuildContext<'_>, app: &Application,
             presets,
             rows: setup_rows,
         },
-        drum_rows: Some(shown),
+        drum_rows: Some(crate::drum_view::gather_pieces(shown)),
     })
 }
