@@ -120,7 +120,7 @@ fn exported_osz(status: &str) -> bool {
     status.strip_prefix("Exported ").is_some_and(|rest| rest.to_ascii_lowercase().contains(".osz"))
 }
 
-pub(crate) fn poll(app: &mut Application, home: &mut bool) {
+pub(crate) fn poll(app: &mut Application, home: &mut bool, toasts: &mut crate::toasts::Stack) {
     app.poll();
     if app.take_created_difficulty() {
         *home = false;
@@ -132,6 +132,13 @@ pub(crate) fn poll(app: &mut Application, home: &mut bool) {
             body: "Reconnect your device or choose another device in Settings > Audio output.".into(),
             ..Default::default()
         });
+    }
+    if let Some(note) = app.take_opened() {
+        toasts.close_about_map();
+        if let Some(note) = note {
+            let (title, body) = (note.title, note.body);
+            crate::toasts::show(crate::toasts::Input { tone: "warning", title, body, sticky: true, about_map: true, ..Default::default() });
+        }
     }
 }
 

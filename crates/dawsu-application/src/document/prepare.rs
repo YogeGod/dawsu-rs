@@ -314,18 +314,19 @@ pub(crate) fn prepare_save(
     }
     let mut source_audio = std::collections::BTreeMap::new();
     let recovery_revision = if recovery.needs_recovery()
-        || project.and_then(|project| project.settings.gain_recovery.as_ref()).is_some_and(|record| record.has_authored_for(&expected))
+        || project.and_then(|project| project.settings.gain_recovery.as_ref()).is_some_and(|record| record.is_replaced_by_a_save_of(&expected))
     {
         Some(recovery.revision(&revision_input, cancel, &mut source_audio)?)
     } else {
         None
     };
+    let dropped_layers = project.and_then(|project| project.settings.gain_recovery.as_ref()).filter(|record| record.leaves_hits_behind());
+    let dropped_audio = dropped_layers.map(|record| record.sounds(hits, root, pending)).unwrap_or_default();
     // The left-out parts go to the project: a record for the written file, and loose hits for an
     // HS group that never became a circle. An old record with parts is replaced, even by an empty one.
     let (unwritten, loose) = match project {
         Some(project) => {
-            let files = if left_out.is_empty() { Vec::new() } else { pending::listing(root, pending)? };
-            let built = unwritten::build(&left_out, &out, &files, &circles)?;
+            let built = unwritten::build(&left_out, &out, &editor, &circles)?;
             let replaces = project.settings.unwritten.as_ref().is_some_and(|old| !old.is_empty());
             ((!built.record.is_empty() || replaces).then_some(built.record), built.loose)
         }
@@ -354,6 +355,7 @@ pub(crate) fn prepare_save(
         record.split_loose = Some(crate::app_save_io::loose_rows(&loose));
         record.split_ownership = Some(ownership.clone().ok_or("Cannot verify ownership of the combined hitsound circle")?);
     }
+    let ownership = ownership.map(|ownership| ownership.with_times(&out));
     let recovery_revision = recovery_revision.filter(|revision| {
         map_changed || !project.and_then(|project| project.settings.gain_recovery.as_ref()).is_some_and(|record| record.is_current(&expected, revision))
     });
@@ -368,6 +370,7 @@ pub(crate) fn prepare_save(
         silent_hits: if silent_hitnormals { crate::silent_switch::count(&written, hs) } else { 0 },
         mix_files,
         source_audio,
+        dropped_audio,
         hidden_outputs: Vec::new(),
         recovery_revision,
         ownership,

@@ -11,6 +11,8 @@ use dawsu_osu_format::{LineId, OsuFile};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, path::Path};
 
+pub(crate) mod follow;
+
 pub(crate) const DOWNGRADE_WARNING: &str = "This project keeps separate hits within one millisecond. Older builds cannot read it. Use a copy if you downgrade.";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -93,11 +95,25 @@ impl Voice {
     }
 }
 
+/// Says which of the sounds a hit was layered from, `then`, is another one or gone `now`.
+fn changed_sample(now: &[Voice], then: &[Voice], time: f64) -> String {
+    let changed = then.iter().find(|then| !now.iter().any(|now| (&now.lane, &now.digest) == (&then.lane, &then.digest)));
+    let name = changed.map_or("", |voice| voice.lane.split_once('|').map_or(&*voice.lane, |(_, name)| name));
+    format!("An original sample changed: {name}, played at {}", dawsu_sound_sets::links::clock(time))
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct Recovery {
     current: Option<Revision>,
     pending: Option<Revision>,
     before: Option<String>,
+    /// The record of the opened map when osu! saved it since, made out of `current`. It is never
+    /// stored: `current` stays until the next Save.
+    #[serde(skip)]
+    followed: Option<Revision>,
+    /// Hits of `current` could not follow.
+    #[serde(skip)]
+    left_behind: bool,
 }
 
 impl Revision {
@@ -120,15 +136,25 @@ impl Recovery {
     }
 
     fn for_digest(&self, digest: &str) -> Option<&Revision> {
+        self.stored(digest).or_else(|| self.followed.as_ref().filter(|revision| revision.map_digest == digest))
+    }
+
+    fn stored(&self, digest: &str) -> Option<&Revision> {
         self.pending
             .as_ref()
             .filter(|revision| revision.map_digest == digest && self.before.as_deref() != Some(digest))
             .or_else(|| self.current.as_ref().filter(|revision| revision.map_digest == digest))
     }
 
-    /// True when `revision` is already the record for `bytes`, so writing it again changes nothing.
+    /// True when `revision` is already stored for `bytes`, so writing it again changes nothing.
     pub(super) fn is_current(&self, bytes: &[u8], revision: &Revision) -> bool {
-        self.for_digest(&sha256_hex(bytes)) == Some(revision)
+        self.stored(&sha256_hex(bytes)) == Some(revision)
+    }
+
+    /// True when Save must store a record for `bytes`, even an empty one: it takes the place of
+    /// hits stored for this map or for an earlier version of it.
+    pub(super) fn is_replaced_by_a_save_of(&self, bytes: &[u8]) -> bool {
+        self.has_authored_for(bytes) || self.is_elsewhere(&sha256_hex(bytes))
     }
 
     pub(super) fn has_authored_for(&self, bytes: &[u8]) -> bool {
@@ -164,6 +190,7 @@ impl Recovery {
         }
         self.before = Some(digest);
         self.pending = Some(after);
+        (self.followed, self.left_behind) = (None, false);
     }
 
     pub(super) fn promote(&mut self, written: &[u8]) {
@@ -552,8 +579,8 @@ pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &P
         let moment = original.moment(id);
         let output = output_assets.voices(original, moment)?;
         if moment.time().ms().to_bits() != saved.time_bits || !saved.same_sounds(&output, &saved.output, &new) {
-            if saved.sources.iter().any(|source| output.iter().any(|played| played.lane == source.lane && played.digest != source.digest)) {
-                return Err("An original sample changed".into());
+            if let Some(source) = saved.sources.iter().find(|source| output.iter().any(|played| played.lane == source.lane && played.digest != source.digest)) {
+                return Err(changed_sample(&output, std::slice::from_ref(source), moment.time().ms()));
             }
             return Err("A rendered sample or its hit point changed".into());
         }
@@ -588,7 +615,7 @@ pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &P
                 let loose = restored.add_moment(time, group.default_volume);
                 let sources = restore_voices(&mut restored, loose, group.default_volume, &group.voices, &mut source_assets)?;
                 if !same_voices(&sources, &group.voices, &new, |_, _| false) {
-                    return Err("An original sample changed".into());
+                    return Err(changed_sample(&sources, &group.voices, time.ms()));
                 }
             }
             continue;
@@ -601,7 +628,7 @@ pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &P
         }
         let sources = restore_voices(&mut restored, id, saved.default_volume, &saved.sources, &mut source_assets)?;
         if !saved.same_sounds(&sources, &saved.sources, &new) {
-            return Err("An original sample changed".into());
+            return Err(changed_sample(&sources, &saved.sources, moment.time().ms()));
         }
     }
     if revision.split() {

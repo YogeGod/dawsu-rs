@@ -74,6 +74,13 @@ fn a_packed_file_holds_no_full_path() {
     let request = PackRequest { map: &map, roots: here.roots(), open_keysounds: None, origin: None, plugins: &scanned };
     let packed = pack_project(&request, &file, RUN, &mut |_, _| {}).unwrap();
 
+    let session: Value = serde_json::from_slice(&std::fs::read(&Project::files(here.roots().projects, &map.canonicalize().unwrap())[0]).unwrap()).unwrap();
+    assert!(has_full_path(session["map"].as_str().unwrap()), "the session here says which map it is for");
+    assert!(entries(&file).iter().filter(|(name, _)| name.starts_with("data/sessions/")).all(|(_, bytes)| {
+        let packed: Value = serde_json::from_slice(bytes).unwrap();
+        packed.get("map").is_none() && packed.get("settings").is_some()
+    }));
+
     let user = std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_default().to_lowercase();
     for (name, bytes) in entries(&file).iter().filter(|(name, _)| !name.starts_with(MAP) && !name.starts_with("data/pending/")) {
         let mut found = Vec::new();

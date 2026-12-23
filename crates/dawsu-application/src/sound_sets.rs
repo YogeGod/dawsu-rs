@@ -577,10 +577,13 @@ impl Application {
 }
 
 /// Puts the links of the record for the opened file back, once its hits are, without an undo step.
-pub(crate) fn restore_links(document: &mut super::Document, links: &Links) -> (Vec<PlacementRecord>, Option<String>) {
-    let restored = dawsu_sound_sets::links::restore_links(&document.file, document.composer.hitsounds(), links);
+/// `step`: by how many ms osu! moved the whole map since.
+pub(crate) fn restore_links(document: &mut super::Document, links: &mut Links, step: i64) -> (Vec<PlacementRecord>, Option<String>) {
+    let restored = dawsu_sound_sets::links::restore_links(&document.file, document.composer.hitsounds(), links, step);
     if let Some(placements) = restored.placements {
         document.composer.history.update_external(|hits| hits.restore_placements(placements.clone()));
+        let (hits, file) = (document.composer.hitsounds(), &document.file);
+        links.follow(build_links(hits, file, file, &Default::default(), false, &restored.kept, &Default::default()));
     }
     (restored.kept, restored.warning)
 }
@@ -1075,25 +1078,97 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_map_changed_outside_dawsu_keeps_its_hits_drops_the_link_warns_and_keeps_the_record() {
-        let f = fixture("links-changed");
+    fn a_link_comes_back_after_a_save_in_osu_that_left_its_hits_alone() {
+        let f = fixture("links-followed");
         let mut app = app(&f);
         let map = open(&mut app, &f.map);
         app.seek(1000.0);
         app.place_sound_set_file(&map, &f.set).unwrap();
         save(&mut app, &f);
         let mut edited = std::fs::read(&f.map).unwrap();
-        edited.extend(b"// edited in another program\n");
+        edited.extend(b"300,200,3000,1,0,0:0:0:0:\n");
         std::fs::write(&f.map, &edited).unwrap();
+        let stored = project_bytes(&f);
+        let mut reopened = reopen(&f);
+        assert_eq!(links(&reopened), [(0, SET_ID.to_string())]);
+        assert!(reopened.shell.warnings.is_empty(), "{:?}", reopened.shell.warnings);
+        assert_eq!((std::fs::read(&f.map).unwrap(), project_bytes(&f)), (edited, stored), "opening writes nothing");
+        save(&mut reopened, &f);
+        assert_eq!(links(&reopen(&f)), [(0, SET_ID.to_string())]);
+    }
+
+    #[test]
+    fn a_link_that_followed_a_save_in_osu_survives_a_save_that_is_cut_off() {
+        let f = fixture("links-followed-then-cut-off");
+        let mut app = app(&f);
+        let map = open(&mut app, &f.map);
+        app.seek(1000.0);
+        app.place_sound_set_file(&map, &f.set).unwrap();
+        save(&mut app, &f);
+        // A new circle before it gives the hit's object another number.
+        let saved = String::from_utf8(std::fs::read(&f.map).unwrap()).unwrap();
+        let edited = saved.replace("256,192,1000,", "300,200,500,1,0,0:0:0:0:\n256,192,1000,");
+        std::fs::write(&f.map, &edited).unwrap();
+        let mut reopened = reopen(&f);
+        assert_eq!(links(&reopened), [(1, SET_ID.to_string())]);
+        // What a Save stores before it writes the map. Then the power goes out.
+        let project = reopened.doc_session.project.as_mut().unwrap();
+        let mut settings = project.settings.clone();
+        settings.sound_sets.as_mut().unwrap().stage(edited.as_bytes(), Default::default());
+        project.save(settings).unwrap();
+        drop(reopened);
+        let again = reopen(&f);
+        assert_eq!(links(&again), [(1, SET_ID.to_string())], "{:?}", again.shell.warnings);
+        assert!(again.shell.warnings.is_empty(), "{:?}", again.shell.warnings);
+    }
+
+    #[test]
+    fn a_new_offset_moves_the_link_of_an_object_and_not_that_of_a_loose_hit() {
+        let f = fixture("links-offset");
+        let mut text = String::from_utf8(MAP.to_vec()).unwrap();
+        (2..6).for_each(|n| text.push_str(&format!("256,192,{n}000,1,0,0:0:0:0:\n")));
+        std::fs::write(&f.map, &text).unwrap();
+        let mut app = app(&f);
+        let map = open(&mut app, &f.map);
+        // Layered hits on the circles say by how much the map moved.
+        app.doc_session.document.as_mut().unwrap().composer.apply("Layers", |hits| {
+            for id in 1..5 {
+                let clap = dawsu_hitsounding::rules::lane_identity("Skin|soft-hitclap").unwrap();
+                hits.add_hit_with_volume(MomentId(id), clap, 30);
+            }
+        });
+        for time in [1000.0, 1500.0] {
+            app.seek(time);
+            app.place_sound_set_file(&map, &f.set).unwrap();
+        }
+        save(&mut app, &f);
+        let saved = String::from_utf8(std::fs::read(&f.map).unwrap()).unwrap();
+        std::fs::write(&f.map, crate::tests::moved_in_osu(&saved, 6)).unwrap();
+        let reopened = reopen(&f);
+        let hits = reopened.document().unwrap().composer.hitsounds();
+        let times: Vec<_> = hits.placements().iter().map(|p| hits.moment(p.moment).time().ms()).collect();
+        assert_eq!(times, [1006.0, 1500.0], "{:?}", reopened.shell.warnings);
+    }
+
+    #[test]
+    fn a_hit_changed_in_osu_keeps_its_sound_drops_the_link_warns_and_keeps_the_record() {
+        let f = fixture("links-changed");
+        let mut app = app(&f);
+        let map = open(&mut app, &f.map);
+        app.seek(1000.0);
+        app.place_sound_set_file(&map, &f.set).unwrap();
+        save(&mut app, &f);
+        let saved = String::from_utf8(std::fs::read(&f.map).unwrap()).unwrap();
+        assert!(saved.contains("256,192,1000,1,8,3:0:2:60:"), "the set's hitnormal replaced the circle's (D6), so it saved natively: {saved}");
+        std::fs::write(&f.map, saved.replace("256,192,1000,1,8,3:0:2:60:", "256,192,1000,1,2,2:0:0:60:")).unwrap();
         let reopened = reopen(&f);
         assert!(links(&reopened).is_empty());
-        assert!(reopened.shell.warnings.iter().any(|w| w.contains("saved hit links were not restored")), "{:?}", reopened.shell.warnings);
+        assert!(reopened.shell.warnings.iter().any(|w| w.contains("Link not restored") && w.contains("00:01.000")), "{:?}", reopened.shell.warnings);
         let hits = reopened.document().unwrap().composer.hitsounds();
-        // The set's hitnormal replaced the circle's (D6), so the set saved natively.
         assert_eq!(
             hits.moment(dawsu_hitsounding::MomentId(0)).hits().map(crate::lane_name).collect::<Vec<_>>(),
-            ["drum-hitnormal2", "drum-hitclap2"],
-            "the written hits stay"
+            ["soft-hitnormal", "soft-hitwhistle"],
+            "what osu! saved stays"
         );
         assert!(!reopened.doc_session.project.as_ref().unwrap().settings.sound_sets.as_ref().unwrap().is_empty(), "the record is kept");
     }
@@ -1180,28 +1255,37 @@ pub(crate) mod tests {
 
     #[test]
     fn a_link_of_an_earlier_version_of_the_file_does_not_count_twice_after_a_crash() {
-        let f = fixture("links-recovery-changed");
-        let mut app = app(&f);
-        let map = open(&mut app, &f.map);
-        app.seek(1000.0);
-        app.place_sound_set_file(&map, &f.set).unwrap();
-        save(&mut app, &f);
-        let mut edited = std::fs::read(&f.map).unwrap();
-        edited.extend(b"// edited in another program\n");
-        std::fs::write(&f.map, &edited).unwrap();
-        // The link is live on the changed file, and the project has it for the earlier one.
-        let mut app = reopen(&f);
-        app.seek(1000.0);
-        app.place_sound_set_file(&map, &f.set).unwrap();
-        app.poll();
-        let offer = app.write_recovery_copy().unwrap().unwrap();
-        let mut restored = Application::create(crate::Preferences::default(), false, None, None, false, f.scratch.path("data"));
-        restored.doc_session.project_root = app.doc_session.project_root.clone();
-        restored.restore_recovery(&offer.id).unwrap();
-        wait(&mut restored);
-        assert!(restored.shell.error.is_none(), "{:?}", restored.shell.error);
-        save(&mut restored, &f);
-        assert_eq!(links(&reopen(&f)), [(0, SET_ID.to_string())]);
+        for followed in [true, false] {
+            let f = fixture("links-recovery-changed");
+            let mut app = app(&f);
+            let map = open(&mut app, &f.map);
+            app.seek(1000.0);
+            app.place_sound_set_file(&map, &f.set).unwrap();
+            save(&mut app, &f);
+            let saved = String::from_utf8(std::fs::read(&f.map).unwrap()).unwrap();
+            let osu = if followed { format!("{saved}300,200,3000,1,0,0:0:0:0:\n") } else { saved.replace(",1,8,3:0:2:60:", ",1,2,2:0:0:60:") };
+            std::fs::write(&f.map, osu).unwrap();
+            // The link is live on the changed file, and the project has it for the earlier one.
+            let mut app = reopen(&f);
+            assert_eq!(links(&app).len(), usize::from(followed));
+            if !followed {
+                app.seek(1000.0);
+                app.place_sound_set_file(&map, &f.set).unwrap();
+            }
+            app.doc_session.document.as_mut().unwrap().composer.apply("Later edit", |hits| {
+                let loose = hits.add_moment(dawsu_foundation::SongTime::from_ms(2000.0), 50);
+                hits.add_hit(loose, dawsu_hitsounding::rules::lane_identity("Skin|soft-hitclap").unwrap());
+            });
+            app.poll();
+            let offer = app.write_recovery_copy().unwrap().unwrap();
+            let mut restored = Application::create(crate::Preferences::default(), false, None, None, false, f.scratch.path("data"));
+            restored.doc_session.project_root = app.doc_session.project_root.clone();
+            restored.restore_recovery(&offer.id).unwrap();
+            wait(&mut restored);
+            assert!(restored.shell.error.is_none(), "{:?}", restored.shell.error);
+            save(&mut restored, &f);
+            assert_eq!(links(&reopen(&f)), [(0, SET_ID.to_string())], "followed {followed}");
+        }
     }
 
     #[test]
@@ -1964,36 +2048,29 @@ Mode:0
 
     #[test]
     fn a_kept_link_never_lands_on_another_object_that_now_has_its_ordinal() {
-        let f = fixture("links-kept-ordinal");
-        let mut app = app(&f);
-        let map = open(&mut app, &f.map);
-        app.seek(1000.0);
-        app.place_sound_set_file(&map, &f.set).unwrap();
-        save(&mut app, &f);
-        // Another program puts a circle playing the set's sounds before it.
-        let text = String::from_utf8(std::fs::read(&f.map).unwrap()).unwrap();
-        let edited = text.replacen(
-            "[HitObjects]
-",
-            "[HitObjects]
-256,192,500,1,8,3:0:2:60:
-",
-            1,
-        );
-        assert_ne!(edited, text);
-        std::fs::write(&f.map, edited).unwrap();
-        let mut changed = reopen(&f);
-        assert!(links(&changed).is_empty());
-        changed.doc_session.document.as_mut().unwrap().composer.apply("Edit", |h| h.set_volume(dawsu_hitsounding::MomentId(0), 59));
-        save(&mut changed, &f);
-        let again = reopen(&f);
-        assert!(
-            links(&again)
-                .iter()
-                .all(|(moment, _)| again.document().unwrap().composer.hitsounds().moment(dawsu_hitsounding::MomentId(*moment)).time().ms() == 1000.0),
-            "{:?}",
-            links(&again)
-        );
+        for hit_changed in [false, true] {
+            let f = fixture("links-kept-ordinal");
+            let mut app = app(&f);
+            let map = open(&mut app, &f.map);
+            app.seek(1000.0);
+            app.place_sound_set_file(&map, &f.set).unwrap();
+            save(&mut app, &f);
+            // Another program puts a circle playing the set's sounds before it.
+            let text = String::from_utf8(std::fs::read(&f.map).unwrap()).unwrap();
+            let own = "256,192,1000,1,8,3:0:2:60:";
+            assert!(text.contains(own), "{text}");
+            let now = if hit_changed { "256,192,1000,1,0,2:0:0:60:" } else { own };
+            std::fs::write(&f.map, text.replace(own, &format!("256,192,500,1,8,3:0:2:60:\n{now}"))).unwrap();
+            let on_its_own_hit = |app: &Application| {
+                let hits = app.document().unwrap().composer.hitsounds();
+                hits.placements().iter().map(|p| hits.moment(p.moment).time().ms()).collect::<Vec<_>>()
+            };
+            let mut changed = reopen(&f);
+            assert_eq!(on_its_own_hit(&changed), if hit_changed { vec![] } else { vec![1000.0] });
+            changed.doc_session.document.as_mut().unwrap().composer.apply("Edit", |h| h.set_volume(dawsu_hitsounding::MomentId(0), 59));
+            save(&mut changed, &f);
+            assert_eq!(on_its_own_hit(&reopen(&f)), if hit_changed { vec![] } else { vec![1000.0] });
+        }
     }
 
     // ------------------------------------------------------------ step 3: update, keep, gain, reset, unlink

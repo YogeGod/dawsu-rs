@@ -27,12 +27,21 @@ pub(crate) struct Loaded {
     pub(crate) stem_path: Option<PathBuf>,
     pub(crate) samples: HashMap<SampleIdentity, Arc<AudioClip>>,
     pub(crate) warnings: Vec<String>,
+    /// What the mapper must see about this open, in a message that stays.
+    pub(crate) note: Option<OpenNote>,
     pub(crate) recovery: Option<recovery::RecoveryCopy>,
     /// The pending names a record of the outgoing mapset still lists, read by the open job.
     pub(crate) outgoing_keep: Option<BTreeSet<String>>,
     /// Additional difficulties imported in a multi-file `.osz`/map batch (added to Recent).
     pub(crate) extra_imported: Vec<PathBuf>,
     pub(crate) belongs: open_project::Belongs,
+}
+
+/// A message about the opened map that stays until the mapper closes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenNote {
+    pub title: String,
+    pub body: String,
 }
 
 pub(crate) enum OpenSource {
@@ -55,6 +64,8 @@ pub(crate) struct ReloadPreserve {
     pub(crate) playback_speed: f64,
     pub(crate) song_path: Option<PathBuf>,
     pub(crate) forced: bool,
+    /// Why the session could not be saved before the reload.
+    pub(crate) unsaved_session: Option<String>,
     pub(crate) status_note: &'static str,
     pub(crate) snap_mode: dawsu_editor::tempo::SnapMode,
     pub(crate) snap_enabled: bool,
@@ -334,6 +345,8 @@ pub(crate) struct ShellState {
     pub(crate) status: String,
     pub(crate) error: Option<String>,
     pub(crate) warnings: Vec<String>,
+    /// Waits for [`crate::Application::take_opened`].
+    pub(crate) opened: Option<Option<OpenNote>>,
     pub(crate) requests: Vec<PlatformRequest>,
     pub(crate) pending_open: Option<PathBuf>,
     pub(crate) first_launch: bool,

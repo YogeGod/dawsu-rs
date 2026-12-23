@@ -165,8 +165,10 @@ impl<'a> Cleaner<'a> {
             hs_mode: _,
             starter_mode: _,
             snap_mode: _,
+            // With the times of the circles.
             hs_circle_ownership: _,
             gain_recovery: _,
+            // With what the map plays at each left-out spot.
             unwritten: _,
             sound_sets: _,
             pending_samples: _,

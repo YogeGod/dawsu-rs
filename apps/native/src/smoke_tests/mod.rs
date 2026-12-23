@@ -46,6 +46,7 @@ mod multi_select_and_drag;
 mod one_look;
 mod one_radius;
 pub(crate) mod osu_db;
+mod osu_saved;
 mod overview_clicks;
 mod overview_integrity;
 mod overview_listen_sections;

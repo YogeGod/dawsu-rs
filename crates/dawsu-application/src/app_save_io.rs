@@ -10,6 +10,7 @@
 //! - `load`: the open worker that reads a difficulty and restores its project.
 
 mod folder_watch;
+mod follow;
 mod hs_diff;
 mod load;
 mod midi_and_instruments;

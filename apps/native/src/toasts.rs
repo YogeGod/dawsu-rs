@@ -19,6 +19,8 @@ pub struct Input {
     pub title: String,
     pub body: String,
     pub sticky: bool,
+    /// What it says is about the open map, and over when the next one opens.
+    pub about_map: bool,
     pub duration_ms: Option<f64>,
 }
 
@@ -29,6 +31,7 @@ pub struct Toast {
     pub title: String,
     pub body: String,
     pub sticky: bool,
+    pub about_map: bool,
     pub remaining_ms: Option<f64>,
     pub started_at: Option<f64>,
 }
@@ -48,6 +51,7 @@ pub fn make_toast(input: &Input, id: u64) -> Toast {
         title: if input.title.is_empty() { "Notice".into() } else { input.title.clone() },
         body: input.body.clone(),
         sticky,
+        about_map: input.about_map,
         remaining_ms: if sticky { None } else { Some(input.duration_ms.unwrap_or(DEFAULT_TOAST_MS)) },
         started_at: None,
     }
@@ -120,6 +124,11 @@ pub struct Stack {
 }
 
 impl Stack {
+    /// Takes away what was said about the map that was open until now.
+    pub fn close_about_map(&mut self) {
+        self.list.retain(|toast| !toast.about_map);
+    }
+
     /// Takes the queued toasts, drops the expired ones and draws the rest.
     pub fn ui(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time) * 1000.0;
