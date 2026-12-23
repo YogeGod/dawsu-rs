@@ -54,6 +54,7 @@ mod inspector_entry;
 mod inspector_playback_summary;
 mod inspector_selection;
 mod inspector_track_header;
+mod keysound_files;
 mod keysound_keys;
 mod keysounds;
 mod lane_actions;
@@ -438,9 +439,9 @@ impl Native {
             self.open_keysound_dialog_requests += 1;
         }
         #[cfg(not(test))]
-        if let Some(path) = rfd::FileDialog::new().set_title("Open Keysound project").add_filter("dawsu! Keysound project", &["dawsuks"]).pick_file() {
+        if let Some(ask) = keysound_files::ask_open() {
             self.keys_mode = true;
-            self.roll.run(&mut self.app, roll::Ask::Send(serde_json::json!({ "kind": "load_dawsuks", "path": path.to_string_lossy() })));
+            self.roll.run(&mut self.app, ask);
         }
     }
 
@@ -1228,9 +1229,8 @@ impl Native {
                     }
                 }
                 Some(menus::Ask::Window("openKeysoundProject")) => self.pick_and_open_keysound_project(),
-                Some(menus::Ask::Window("saveKeysoundProject")) => {
-                    self.roll.run(&mut self.app, roll::Ask::Send(serde_json::json!({ "kind": "save_dawsuks" })));
-                }
+                Some(menus::Ask::Window("saveKeysoundProject")) => self.roll.run(&mut self.app, keysound_files::save()),
+                Some(menus::Ask::Window("saveKeysoundsAs")) => keysound_files::save_as(&mut self.app, &mut self.roll),
                 Some(menus::Ask::Window("exportMidi")) => {
                     let suggested = self
                         .app

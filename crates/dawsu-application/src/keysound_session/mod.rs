@@ -37,7 +37,8 @@ use dispatch_export::{export_settings_from_payload, prepare_and_write_wavs, reso
 pub use history::KeysoundUndoHistory;
 use persistence::load_cached_soundfont;
 pub(crate) use persistence::{
-    audition_soundfont_note, default_dawsuks_path_for, inspect_soundfont, load_dawsuks_from, render_soundfont_chord, reset_for_map, save_dawsuks_to,
+    audition_soundfont_note, default_dawsuks_path_for, inspect_soundfont, load_dawsuks_from, render_soundfont_chord, reset_for_map, save_dawsuks_copy,
+    save_dawsuks_to,
 };
 pub(crate) use render::{PreparedKeysoundRenderJob, prepare_keysound_render_job, render_manifest_clips, render_manifest_clips_standalone, synth_note_clip};
 pub(crate) use staged::{StagedKeysoundGenerate, commit_staged_keysounds, write_staged};
@@ -215,6 +216,11 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             let allow_overwrite = payload.get("overwrite").and_then(|v| v.as_bool()).unwrap_or(false);
             let saved = save_dawsuks_to(app, explicit_path, allow_overwrite)?;
             app.record_output_save(format!("Saved Keysound project ({}).", dawsu_foundation::display_path(&saved)));
+        }
+        "save_dawsuks_copy" => {
+            let path = payload.get("path").and_then(|v| v.as_str()).map(PathBuf::from).ok_or("Missing .dawsuks path")?;
+            let message = save_dawsuks_copy(app, path)?;
+            app.record_output_save(message);
         }
         "load_dawsuks" => {
             let path = payload.get("path").and_then(|v| v.as_str()).map(PathBuf::from).ok_or("Missing .dawsuks path")?;

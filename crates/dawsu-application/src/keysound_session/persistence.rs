@@ -17,6 +17,10 @@ const MAX_DAWSUKS_BYTES: u64 = 16 * 1024 * 1024;
 /// Another window saved the keysounds of this difficulty since they were read here.
 const CHANGED: &str = "These keysounds changed on disk since you opened them. Use Save keysounds as… to keep yours, then open the difficulty again.";
 
+fn is_dawsuks(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("dawsuks"))
+}
+
 fn validate_dawsuks_path(path: &Path) -> Result<(), String> {
     if path.as_os_str().is_empty() {
         return Err("Choose a .dawsuks file path first.".to_string());
@@ -27,8 +31,7 @@ fn validate_dawsuks_path(path: &Path) -> Result<(), String> {
     if path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
         return Err("Project path may not contain parent directory segments (..).".to_string());
     }
-    let is_dawsuks = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("dawsuks"));
-    if !is_dawsuks {
+    if !is_dawsuks(path) {
         return Err("Keysound projects must use the .dawsuks file extension.".to_string());
     }
     Ok(())
@@ -191,6 +194,30 @@ pub(crate) fn save_dawsuks_to(app: &mut Application, explicit_path: Option<PathB
         app.keysound.keysound_history.mark_saved(path.clone(), json_bytes);
         Ok(path)
     }
+}
+
+/// Save keysounds as…: writes a copy to a file of the mapper's choice and returns what to tell them.
+/// The difficulty keeps its own file, and its unsaved keysounds stay unsaved.
+pub(crate) fn save_dawsuks_copy(app: &mut Application, mut path: PathBuf) -> Result<String, String> {
+    if !is_dawsuks(&path) {
+        let mut name = path.file_name().ok_or("Choose a name for the keysound file.")?.to_owned();
+        name.push(".dawsuks");
+        path.set_file_name(name);
+        // The file window asked about the name without the ending.
+        if path.exists() {
+            return Err(format!("{} is there already. Choose another name, or pick that file to replace it.", dawsu_foundation::display_path(&path)));
+        }
+    }
+    validate_dawsuks_path(&path)?;
+    let own = app.keysound.keysound_history.project_path.clone().or_else(|| default_dawsuks_path(app));
+    if own.is_some_and(|own| same_normalized_path(&own, &path)) {
+        let saved = save_dawsuks_to(app, None, false)?;
+        return Ok(format!("Saved Keysound project ({}).", dawsu_foundation::display_path(&saved)));
+    }
+    app.remember_vst3_instruments();
+    let text = app.keysound.keysounds.to_json().map_err(|e| e.to_string())?;
+    safe_write::write_new(&path, text.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(format!("Saved a copy of the keysounds: {}", path.file_name().unwrap_or_default().to_string_lossy()))
 }
 
 /// Opens a `.dawsuks` file and returns what to tell the mapper. Its tracks are copied into the

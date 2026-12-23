@@ -1143,16 +1143,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
         });
 
         ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            if crate::inspector::button(ui, true, if summary.dirty { "Save keysound project •" } else { "Save keysound project" }).clicked() {
-                asks.push(Ask::Send(json!({ "kind": "save_dawsuks" })));
-            }
-            if crate::inspector::button(ui, true, "Open…").clicked()
-                && let Some(path) = rfd::FileDialog::new().set_title("Open Keysound project").add_filter("dawsu! Keysound project", &["dawsuks"]).pick_file()
-            {
-                asks.push(Ask::Send(json!({ "kind": "load_dawsuks", "path": path.to_string_lossy() })));
-            }
-        });
+        ui.horizontal_wrapped(|ui| crate::keysound_files::inspector_buttons(ui, app, summary.dirty, &mut asks));
     });
     crate::inspector::static_grip(ui, top);
     for ask in asks {

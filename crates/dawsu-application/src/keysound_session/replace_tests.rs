@@ -186,6 +186,39 @@ fn opening_a_file_gets_past_a_damaged_one_of_the_difficulty() {
     assert_eq!(tracks(&window(&scratch, map)), ["Elsewhere"]);
 }
 
+#[test]
+fn a_saved_copy_opens_in_another_difficulty_and_changes_nothing_here() {
+    let (scratch, mut app) = fixture("keysounds-save-as");
+    handle(&mut app, &json!({ "kind": "add_track", "name": "Here" })).unwrap();
+    let save_as = |app: &mut Application, name: &str| handle(app, &json!({ "kind": "save_dawsuks_copy", "path": scratch.path(name).to_string_lossy() }));
+    save_as(&mut app, "mine").unwrap();
+    assert_eq!(app.status(), "Saved a copy of the keysounds: mine.dawsuks", "the ending is added");
+    assert!(app.has_dirty_keysounds() && !own_file(&app).exists(), "Save still has to keep them with the difficulty");
+    let copy = std::fs::read(scratch.path("mine.dawsuks")).unwrap();
+
+    // The file window did not ask about a name that only got its ending here.
+    handle(&mut app, &json!({ "kind": "add_track", "name": "Later" })).unwrap();
+    assert!(save_as(&mut app, "mine").unwrap_err().contains("mine.dawsuks is there already."));
+    assert_eq!(std::fs::read(scratch.path("mine.dawsuks")).unwrap(), copy);
+    save_as(&mut app, "mine.dawsuks").unwrap();
+
+    let easy = map(&app).with_file_name("easy.osu");
+    std::fs::copy(map(&app), &easy).unwrap();
+    let mut other = window(&scratch, easy);
+    open_file(&mut other, &scratch.path("mine.dawsuks")).unwrap();
+    assert_eq!(tracks(&other), ["Here", "Later"]);
+    assert_eq!(other.keysound.keysounds.document, app.keysound.keysounds.document);
+}
+
+#[test]
+fn saving_a_copy_over_the_own_file_is_a_normal_save() {
+    let (_scratch, mut app) = fixture("keysounds-save-as-own");
+    handle(&mut app, &json!({ "kind": "add_track", "name": "Here" })).unwrap();
+    let own = own_file(&app);
+    handle(&mut app, &json!({ "kind": "save_dawsuks_copy", "path": own.to_string_lossy() })).unwrap();
+    assert!(own.is_file() && !app.has_dirty_keysounds());
+}
+
 /// The contents of all files in a folder and in the folders in it.
 fn backups(folder: &Path) -> Vec<Vec<u8>> {
     let mut found = Vec::new();
