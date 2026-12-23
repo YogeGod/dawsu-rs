@@ -476,7 +476,7 @@ impl Native {
         let ctx = ui.ctx().clone();
         {
             perf_probe::probe!("app.poll");
-            announce::poll(&mut self.app, &mut self.start.home);
+            announce::poll(&mut self.app, &mut self.start.home, &mut self.toasts);
         }
         perf_probe::probe!(other_jobs = "other_jobs");
         tour_targets::begin_frame(&ctx);

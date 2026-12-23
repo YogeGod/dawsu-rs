@@ -493,8 +493,10 @@ impl Project {
         (!before.contains("\"settings\"") && file.file_stem()?.to_str()? == path_digest(&map)).then_some(map)
     }
 
+    /// A file that is gone is current: it holds nothing to protect, and `save` makes it again.
     pub(super) fn check_current(&self) -> Result<(), String> {
-        if read_bounded(&self.path, MAX_PROJECT_BYTES)? != self.expected {
+        let on_disk = read_bounded(&self.path, MAX_PROJECT_BYTES)?;
+        if on_disk.is_some() && on_disk != self.expected {
             return Err("The session file changed on disk. Reopen the latest session before saving.".into());
         }
         Ok(())
@@ -818,6 +820,7 @@ mod tests {
         let mut project = Project::load(scratch.dir(), None, &map).unwrap();
         project.save(SessionSettings { song_offset: 5.0, ..SessionSettings::default() }).unwrap();
         fs::remove_file(project.path()).unwrap();
+        project.check_current().expect("Save hitsounds goes on, too");
         project.save(SessionSettings { song_offset: 6.0, ..project.settings.clone() }).unwrap();
         assert_eq!(Project::load(scratch.dir(), None, &map).unwrap().settings.song_offset, 6.0);
         project.save(SessionSettings { song_offset: 7.0, ..project.settings.clone() }).unwrap();

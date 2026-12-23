@@ -92,6 +92,8 @@ pub(crate) struct PreparedSave {
     pub(crate) silent_hits: usize,
     pub(crate) mix_files: mixes::MixFiles,
     pub(crate) source_audio: std::collections::BTreeMap<PathBuf, String>,
+    /// The sounds of the layered hits that this Save drops because osu! changed them.
+    pub(crate) dropped_audio: std::collections::BTreeMap<PathBuf, String>,
     pub(crate) hidden_outputs: Vec<String>,
     pub(crate) recovery_revision: Option<gain_recovery::Revision>,
     pub(crate) ownership: Option<project::HsCircleOwnership>,
@@ -180,7 +182,7 @@ impl PreparedSave {
             if let Some(revision) = self.recovery_revision {
                 // The version with every hit is kept for good when this Save drops some that osu! changed.
                 if revision.split() || settings.gain_recovery.as_ref().is_some_and(|r| r.has_collisions() || r.leaves_hits_behind()) {
-                    project.keep_source_pair(&self.expected, &Default::default(), None)?;
+                    project.keep_source_pair(&self.expected, &self.dropped_audio, None)?;
                 }
                 // On interruption the new map may already select the staged
                 // revision before the UI writes the remaining session settings.

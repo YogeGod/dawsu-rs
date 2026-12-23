@@ -578,10 +578,12 @@ impl Application {
 
 /// Puts the links of the record for the opened file back, once its hits are, without an undo step.
 /// `step`: by how many ms osu! moved the whole map since.
-pub(crate) fn restore_links(document: &mut super::Document, links: &Links, step: i64) -> (Vec<PlacementRecord>, Option<String>) {
+pub(crate) fn restore_links(document: &mut super::Document, links: &mut Links, step: i64) -> (Vec<PlacementRecord>, Option<String>) {
     let restored = dawsu_sound_sets::links::restore_links(&document.file, document.composer.hitsounds(), links, step);
     if let Some(placements) = restored.placements {
         document.composer.history.update_external(|hits| hits.restore_placements(placements.clone()));
+        let (hits, file) = (document.composer.hitsounds(), &document.file);
+        links.follow(build_links(hits, file, file, &Default::default(), false, &restored.kept, &Default::default()));
     }
     (restored.kept, restored.warning)
 }
@@ -1093,6 +1095,31 @@ pub(crate) mod tests {
         assert_eq!((std::fs::read(&f.map).unwrap(), project_bytes(&f)), (edited, stored), "opening writes nothing");
         save(&mut reopened, &f);
         assert_eq!(links(&reopen(&f)), [(0, SET_ID.to_string())]);
+    }
+
+    #[test]
+    fn a_link_that_followed_a_save_in_osu_survives_a_save_that_is_cut_off() {
+        let f = fixture("links-followed-then-cut-off");
+        let mut app = app(&f);
+        let map = open(&mut app, &f.map);
+        app.seek(1000.0);
+        app.place_sound_set_file(&map, &f.set).unwrap();
+        save(&mut app, &f);
+        // A new circle before it gives the hit's object another number.
+        let saved = String::from_utf8(std::fs::read(&f.map).unwrap()).unwrap();
+        let edited = saved.replace("256,192,1000,", "300,200,500,1,0,0:0:0:0:\n256,192,1000,");
+        std::fs::write(&f.map, &edited).unwrap();
+        let mut reopened = reopen(&f);
+        assert_eq!(links(&reopened), [(1, SET_ID.to_string())]);
+        // What a Save stores before it writes the map. Then the power goes out.
+        let project = reopened.doc_session.project.as_mut().unwrap();
+        let mut settings = project.settings.clone();
+        settings.sound_sets.as_mut().unwrap().stage(edited.as_bytes(), Default::default());
+        project.save(settings).unwrap();
+        drop(reopened);
+        let again = reopen(&f);
+        assert_eq!(links(&again), [(1, SET_ID.to_string())], "{:?}", again.shell.warnings);
+        assert!(again.shell.warnings.is_empty(), "{:?}", again.shell.warnings);
     }
 
     #[test]

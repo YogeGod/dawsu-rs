@@ -4,16 +4,17 @@
 use dawsu_foundation::digest::sha256_hex;
 use dawsu_osu_format::{HitObject, LineId, ObjectKind, OsuFile};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct HsCircleOwnership {
     pub(super) map_digest: String,
     pub(super) object_ordinals: Vec<usize>,
-    /// The song times, in whole ms, of the circles that stand alone at theirs, to find them again
-    /// after osu! saved the map. Only the session has them. Older builds ignore the field.
+    /// When each circle plays, in whole ms of the song, to find it again after osu! saved the map.
+    /// Empty for one that shares its ms with another. Only the session has them. Older builds
+    /// ignore the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) times: Option<Vec<i64>>,
+    pub(super) times: Option<Vec<Option<i64>>>,
 }
 
 impl HsCircleOwnership {
@@ -31,14 +32,14 @@ impl HsCircleOwnership {
     /// time nothing could tell later which one dawsu! made, so such a time is left out.
     pub(crate) fn with_times(mut self, file: &OsuFile) -> Self {
         let objects = file.hit_objects();
-        let own: BTreeSet<_> = self.object_ordinals.iter().filter_map(|ordinal| objects.get(*ordinal)).map(HitObject::line).collect();
-        let alone = circles_by_time(file).into_iter().filter(|(_, lines)| matches!(lines.as_slice(), [line] if own.contains(line)));
-        self.times = Some(alone.map(|(time, _)| time).collect());
+        let alone: HashMap<_, _> = circles_by_time(file).into_iter().filter(|(_, lines)| lines.len() == 1).map(|(time, lines)| (lines[0], time)).collect();
+        self.times = Some(self.object_ordinals.iter().map(|ordinal| alone.get(&objects.get(*ordinal)?.line()).copied()).collect());
         self
     }
 
-    pub(crate) fn times(&self) -> &[i64] {
-        self.times.as_deref().unwrap_or_default()
+    /// The number in the file and the time of each circle that was alone at its time.
+    pub(crate) fn times(&self) -> impl Iterator<Item = (usize, i64)> + '_ {
+        self.object_ordinals.iter().zip(self.times.iter().flatten()).filter_map(|(ordinal, time)| Some((*ordinal, (*time)?)))
     }
 
     pub(crate) fn verified_lines(&self, file: &OsuFile) -> BTreeSet<LineId> {
@@ -61,8 +62,7 @@ impl HsCircleOwnership {
         }
         let circles = circles_by_time(file);
         self.times()
-            .iter()
-            .filter_map(|time| match circles.get(&time.saturating_add(step)).map(Vec::as_slice) {
+            .filter_map(|(_, time)| match circles.get(&time.saturating_add(step)).map(Vec::as_slice) {
                 Some([line]) => Some(*line),
                 _ => None,
             })

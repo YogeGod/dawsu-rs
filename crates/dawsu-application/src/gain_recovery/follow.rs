@@ -4,17 +4,22 @@
 
 use super::{AuthoredMoment, Recovery, Revision, location};
 use crate::Document;
-use crate::project::{HsCircleOwnership, circles_by_time, lane_key};
+use crate::document::sample_digest;
+use crate::pending::Pending;
+use crate::project::{HsCircleOwnership, circles_by_time, lane_identity, lane_key};
 use dawsu_foundation::{SongTime, digest::sha256_hex};
-use dawsu_hitsounding::{Hitsounds, hs::hs_group_time};
+use dawsu_hitsounding::{Hitsounds, LaneSource, hs::hs_group_time};
 use dawsu_osu_format::{LineId, OsuFile};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 
 /// At most this many recorded points vote for how far the whole map moved.
 const VOTERS: usize = 200;
 /// Fewer hits than this that moved alike prove nothing.
 const MIN_VOTES: usize = 3;
+/// No rhythm has two hits this close together, in ms: what sounds alike this near is the same hit.
+const NEAR: u64 = 20;
 
 /// What plays at a point: each lane and its volume.
 pub(crate) type Plays = Vec<(String, i32)>;
@@ -31,48 +36,78 @@ pub(crate) enum Key {
 #[derive(Clone, Debug)]
 pub(crate) struct Point {
     pub time: f64,
+    /// The number of its object in the file.
+    pub object: usize,
     pub key: Key,
 }
 
-/// The points of the opened map that a recorded hit can be, and the object of each one.
-pub(crate) fn hit_points(hits: &Hitsounds) -> (Vec<Point>, Vec<LineId>) {
-    let found = hits.moments().iter().filter_map(|moment| {
-        let (line, node) = location(moment.place())?;
-        let plays = moment.hits().map(|lane| (lane_key(lane), moment.hit_volume(lane))).collect();
-        Some((Point { time: moment.time().ms(), key: Key::Hit(node, plays) }, line))
-    });
-    found.unzip()
+/// The number of each object of `file`.
+pub(crate) fn numbers(file: &OsuFile) -> HashMap<LineId, usize> {
+    file.hit_objects().iter().enumerate().map(|(number, object)| (object.line(), number)).collect()
 }
 
-/// By how many ms the whole map moved since the points were recorded: 0 when at least half of them
-/// are still in place, or when too few moved alike to be sure.
+/// The points of the opened map that a recorded hit can be.
+pub(crate) fn hit_points(hits: &Hitsounds, numbers: &HashMap<LineId, usize>) -> Vec<Point> {
+    let point = |moment: &dawsu_hitsounding::Moment| {
+        let (line, node) = location(moment.place())?;
+        let plays = moment.hits().map(|lane| (lane_key(lane), moment.hit_volume(lane))).collect();
+        Some(Point { time: moment.time().ms(), object: *numbers.get(&line)?, key: Key::Hit(node, plays) })
+    };
+    hits.moments().iter().filter_map(point).collect()
+}
+
+/// The recorded hits that found an alike one at the same distance.
+#[derive(Default)]
+struct Votes {
+    count: usize,
+    /// When those of them played that found it on the object with their number.
+    by_number: Vec<f64>,
+}
+
+/// By how many ms the whole map moved since the points were recorded, or 0 when that is not sure.
+///
+/// A rhythm repeats, so alike hits at one distance prove little: a hit that osu! changed or deleted
+/// has them, too. Only a hit whose old time is empty now votes, and more than half of all must
+/// agree. They are sure of a step to the objects with their numbers when no other step has as many
+/// votes, as one has when an object was added before them, and when they lie further apart than the
+/// step: behind a deleted part, the next one gets its numbers. They are also sure of a step so small
+/// that no other hit fits between, unless the numbers say something else as loudly.
 pub(crate) fn step(recorded: &[Point], now: &[Point]) -> i64 {
-    let mut times = BTreeMap::<&Key, Vec<f64>>::new();
+    let mut alike = BTreeMap::<&Key, Vec<&Point>>::new();
     for point in now {
-        times.entry(&point.key).or_default().push(point.time);
+        alike.entry(&point.key).or_default().push(point);
     }
-    times.values_mut().for_each(|times| times.sort_by(f64::total_cmp));
-    let voters: Vec<_> = recorded
-        .iter()
-        .step_by(recorded.len().div_ceil(VOTERS).max(1))
-        .map(|point| (point.time, times.get(&point.key).map_or(&[][..], Vec::as_slice)))
-        .collect();
-    let in_place = voters.iter().filter(|(then, now)| now.iter().any(|now| (now - then).abs() < 1.0)).count();
-    if in_place * 2 >= voters.len() {
-        return 0;
+    let voters: Vec<_> = recorded.iter().step_by(recorded.len().div_ceil(VOTERS).max(1)).collect();
+    let enough = |votes: usize| votes >= MIN_VOTES && votes * 2 > voters.len();
+    let mut votes = HashMap::<i64, Votes>::new();
+    for then in &voters {
+        if now.iter().any(|now| (now.time - then.time).abs() < 1.0) {
+            continue;
+        }
+        let mut steps = BTreeMap::<i64, bool>::new();
+        for now in alike.get(&then.key).into_iter().flatten() {
+            *steps.entry((now.time - then.time).round() as i64).or_default() |= now.object == then.object;
+        }
+        for (step, by_number) in steps {
+            let votes = votes.entry(step).or_default();
+            votes.count += 1;
+            votes.by_number.extend(by_number.then_some(then.time));
+        }
     }
-    let mut votes = HashMap::<i64, usize>::new();
-    for (then, now) in &voters {
-        // Sorted times give sorted steps, so each voter counts once for each step.
-        let mut steps: Vec<_> = now.iter().map(|now| (now - then).round() as i64).collect();
-        steps.dedup();
-        steps.into_iter().for_each(|step| *votes.entry(step).or_default() += 1);
+    let near = votes.iter().filter(|(step, votes)| step.unsigned_abs() <= NEAR && enough(votes.count));
+    let near = near.max_by_key(|(step, votes)| (votes.count, Reverse(step.unsigned_abs()), Reverse(**step)));
+    // Each hit finds one object with its number, so only one step can have more than half of them.
+    let Some((&step, sure)) = votes.iter().find(|(_, votes)| enough(votes.by_number.len())) else {
+        return near.map_or(0, |(step, _)| *step);
+    };
+    let others = votes.iter().filter(|(other, _)| **other != step).map(|(_, votes)| votes.count).max().unwrap_or(0);
+    let times = || sure.by_number.iter().copied();
+    let apart = times().fold(f64::MIN, f64::max) - times().fold(f64::MAX, f64::min);
+    match near {
+        _ if step.unsigned_abs() <= NEAR || sure.count > others && apart > step.unsigned_abs() as f64 => step,
+        Some((near, votes)) if votes.count > sure.count => *near,
+        _ => 0,
     }
-    votes
-        .into_iter()
-        .filter(|(_, votes)| *votes >= MIN_VOTES && votes * 2 > voters.len())
-        .max_by_key(|(step, votes)| (*votes, Reverse(step.unsigned_abs()), Reverse(*step)))
-        .map_or(0, |(step, _)| step)
 }
 
 /// Which point of `now` each recorded point is, on a map that moved by `step`. Both lists are in
@@ -131,15 +166,15 @@ impl Recovery {
 
     /// Makes the record of the opened map out of the stored one, in memory only: what is stored
     /// stays until the next Save. `document` holds the hits as the map plays them.
-    pub(crate) fn follow(&mut self, document: &Document, step: i64) -> Result<Layers, String> {
+    pub(crate) fn follow(&mut self, document: &Document, step: i64) -> Layers {
         let bytes = document.file.original_bytes();
         let digest = sha256_hex(bytes);
         (self.followed, self.left_behind) = (None, false);
         if !self.is_elsewhere(&digest) {
-            return Ok(Layers::default());
+            return Layers::default();
         }
         let (followed, layers) = match self.current.as_ref().filter(|revision| self.before.is_none() && !revision.moments.is_empty()) {
-            Some(current) => current.follow(document, digest, step)?,
+            Some(current) => current.follow(document, digest, step),
             // A Save was cut off before osu! saved. Nothing says which of its two sides osu! had.
             None => {
                 let stored = self.current.iter().chain(&self.pending).find(|revision| !revision.moments.is_empty());
@@ -149,7 +184,7 @@ impl Recovery {
         };
         self.left_behind = !layers.missed.is_empty();
         self.followed = followed;
-        Ok(layers)
+        layers
     }
 
     /// True when the opened map has a record that was followed.
@@ -161,30 +196,39 @@ impl Recovery {
     pub(crate) fn leaves_hits_behind(&self) -> bool {
         self.left_behind
     }
+
+    /// The files that the stored hits were layered from, as far as they are still the same, with
+    /// their checksums. A copy of those hits is worth little without them.
+    pub(crate) fn sounds(&self, hits: &Hitsounds, root: &Path, pending: &Pending) -> BTreeMap<PathBuf, String> {
+        let moments = self.current.iter().chain(&self.pending).flat_map(|revision| &revision.moments);
+        let voices = moments.flat_map(|moment| moment.sources.iter().chain(moment.source_moments.iter().flat_map(|group| &group.voices)));
+        let wanted: BTreeSet<_> = voices.map(|voice| (&voice.lane, &voice.digest)).collect();
+        let file = |(lane, digest): (&String, &String)| {
+            let lane = hits.lane(&lane_identity(lane)?).filter(|lane| matches!(lane.source, LaneSource::File(_)))?;
+            let path = crate::sample_path(lane, root, pending, Path::new(""), &[]).ok()?;
+            (sample_digest(&path).as_ref() == Ok(digest)).then(|| (path, digest.clone()))
+        };
+        wanted.into_iter().filter_map(file).collect()
+    }
 }
 
 impl Revision {
-    fn follow(&self, document: &Document, digest: String, step: i64) -> Result<(Option<Self>, Layers), String> {
-        let (file, hits) = (&document.file, document.composer.hitsounds());
+    fn follow(&self, document: &Document, digest: String, step: i64) -> (Option<Self>, Layers) {
+        let file = &document.file;
         let objects = file.hit_objects();
-        let ordinals: HashMap<_, _> = objects.iter().enumerate().map(|(ordinal, object)| (object.line(), ordinal)).collect();
         // Of the circles HS mode could have made, those with no other one in their ms.
         let centered: HashMap<_, _> =
             circles_by_time(file).into_values().flat_map(|lines| lines.iter().map(|line| (*line, lines.len() == 1)).collect::<Vec<_>>()).collect();
-        let (now, places) = hit_points(hits);
+        let now = hit_points(document.composer.hitsounds(), &numbers(file));
         let recorded: Vec<_> = self.moments.iter().map(AuthoredMoment::point).collect();
         let (mut moments, mut layers, mut split) = (Vec::new(), Layers::default(), BTreeSet::new());
         for ((saved, point), found) in self.moments.iter().zip(&recorded).zip(matched(&recorded, &now, step)) {
             let followed = found.and_then(|found| {
-                let line = places[found];
-                let ordinal = *ordinals.get(&line)?;
+                let line = objects[now[found].object].line();
                 let alone = centered.get(&line).copied();
-                Some((saved.moved_to(ordinal, now[found].time, alone, file)?, line))
+                Some((saved.moved_to(now[found].object, now[found].time, alone, file)?, line))
             });
             let Some((moment, line)) = followed else {
-                if saved.lost_its_sound(document) && now.iter().any(|now| saved.is_beside(now, step)) {
-                    return Err("An original sample is missing".into());
-                }
                 layers.missed.push(point.time + step as f64);
                 continue;
             };
@@ -198,18 +242,18 @@ impl Revision {
         }
         // Hits inside one ms are stored as a whole with the loose hits beside them: all or none.
         if self.moments.iter().filter(|moment| !moment.source_moments.is_empty()).count() != split.len() {
-            return Ok((None, Layers { missed: recorded.iter().map(|point| point.time + step as f64).collect(), ..Layers::default() }));
+            return (None, Layers { missed: recorded.iter().map(|point| point.time + step as f64).collect(), ..Layers::default() });
         }
         let split_ownership = HsCircleOwnership::capture(file, file.original_bytes(), &split);
         let followed = Self { map_digest: digest, moments, split_loose: self.split_loose.clone(), split_ownership };
-        Ok(((!followed.moments.is_empty()).then_some(followed), layers))
+        ((!followed.moments.is_empty()).then_some(followed), layers)
     }
 }
 
 impl AuthoredMoment {
     fn point(&self) -> Point {
         let plays = self.output.iter().map(|voice| (voice.lane.clone(), voice.volume)).collect();
-        Point { time: f64::from_bits(self.time_bits), key: Key::Hit(self.node, plays) }
+        Point { time: f64::from_bits(self.time_bits), object: self.object, key: Key::Hit(self.node, plays) }
     }
 
     /// This hit at `time` on object number `object`. `alone` is set for a circle that HS mode could
@@ -233,29 +277,25 @@ impl AuthoredMoment {
         }
         Some(moved)
     }
-
-    /// Whether the hit played a file of its own name that is gone. It then plays something else
-    /// although osu! did not change it.
-    fn lost_its_sound(&self, document: &Document) -> bool {
-        let is_there = |name: &str| document.files.iter().any(|file| file.eq_ignore_ascii_case(name)) || document.pending.get(name).is_some();
-        self.output.iter().filter_map(|voice| voice.lane.strip_prefix("File|")).any(|name| !is_there(name))
-    }
-
-    fn is_beside(&self, now: &Point, step: i64) -> bool {
-        matches!(&now.key, Key::Hit(node, _) if *node == self.node) && (now.time - f64::from_bits(self.time_bits) - step as f64).abs() <= 1.0
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Circles that HS mode made, in a map without other objects.
     fn circles(times: impl IntoIterator<Item = i64>) -> Vec<Point> {
-        times.into_iter().map(|time| Point { time: time as f64, key: Key::Circle }).collect()
+        times.into_iter().enumerate().map(|(object, time)| Point { time: time as f64, object, key: Key::Circle }).collect()
     }
 
     fn hit(time: f64, volume: i32) -> Point {
-        Point { time, key: Key::Hit(None, vec![("Standard|soft-hitclap2.wav".into(), volume)]) }
+        Point { time, object: 0, key: Key::Hit(None, vec![("Standard|soft-hitclap2.wav".into(), volume)]) }
+    }
+
+    /// The ends of sliders that all sound alike, each with the number of its slider.
+    fn ends(sliders: impl IntoIterator<Item = (usize, i64)>) -> Vec<Point> {
+        let key = Key::Hit(Some(1), vec![("Skin|normal-hitnormal".into(), 70)]);
+        sliders.into_iter().map(|(object, time)| Point { time: time as f64, object, key: key.clone() }).collect()
     }
 
     /// 250 circles in a rhythm that does not repeat.
@@ -285,13 +325,95 @@ mod tests {
         assert_eq!(step(&circles([0, 1000, 2100, 3300, 4700, 5900]), &circles([6, 1006, 2106])), 0, "half is not more than half");
         let times = [0, 1000, 2100, 3300];
         for (steps, wins) in [([5, -10], 5), ([-5, 10], -5), ([8, -8], -8)] {
-            let now = [moved(&times, steps[0]), moved(&times, steps[1])].concat();
+            let mut now = [moved(&times, steps[0]), moved(&times, steps[1])].concat();
+            // New objects before them: the numbers say nothing.
+            now.iter_mut().for_each(|point| point.object += 10);
             assert_eq!(step(&circles(times), &now), wins, "{steps:?}");
         }
         assert_eq!(step(&circles([0, 1000, 2100, 3300]), &[moved(&[0, 1000], 0), moved(&times, 40)].concat()), 0, "half did not move");
         // Two circles stacked at one time are no second vote.
         assert_eq!(step(&circles([0, 1000]), &circles([6, 6, 1006, 1006])), 0);
         assert_eq!(step(&[], &circles([1])), 0);
+    }
+
+    /// Alike sliders end every second from 1.5 s on. This is the hard case: each hit has alike ones
+    /// at every distance.
+    fn steady(sliders: impl IntoIterator<Item = usize>, by: i64, added_before: usize) -> Vec<Point> {
+        ends(sliders.into_iter().map(|n| (n + added_before, 1500 + 1000 * n as i64 + by)))
+    }
+
+    #[test]
+    fn a_new_offset_in_a_steady_rhythm_is_only_believed_when_nothing_else_fits_as_well() {
+        for (by, added_before, sure) in [
+            (6, 0, 6),
+            (-20, 0, -20),
+            (300, 0, 300),
+            (700, 0, 700),
+            (-700, 0, -700),
+            (1006, 0, 1006),
+            // The numbers now say one slider earlier, which fits all hits but the first.
+            (6, 1, 6),
+            (-20, 1, -20),
+            (300, 1, 0),
+            (700, 1, 0),
+        ] {
+            assert_eq!(step(&steady(0..14, 0, 0), &steady(0..14, by, added_before)), sure, "all recorded: {by} ms, {added_before} added");
+        }
+        // Between the recorded sliders are others that sound the same.
+        let some = steady([1, 3, 5, 7, 9], 0, 0);
+        for (by, added_before, sure) in [(6, 0, 6), (6, 1, 0), (300, 0, 0), (300, 1, 0), (700, 0, 0), (700, 1, 0), (1006, 0, 0)] {
+            assert_eq!(step(&some, &steady(0..14, by, added_before)), sure, "some recorded: {by} ms, {added_before} added");
+        }
+        // A small step stays sure when osu! also changed one of them.
+        let mut now = steady(0..14, 6, 0);
+        now[5].key = Key::Circle;
+        assert_eq!(step(&some, &now), 6);
+    }
+
+    #[test]
+    fn a_new_offset_is_followed_past_new_objects_in_a_rhythm_that_does_not_repeat() {
+        let recorded = circles(rhythm());
+        let moved = |by: i64, added_before: usize| -> Vec<Point> {
+            circles(rhythm()).into_iter().map(|point| Point { time: point.time + by as f64, object: point.object + added_before, ..point }).collect()
+        };
+        assert_eq!(step(&recorded, &moved(6, 3)), 6);
+        assert_eq!(step(&recorded, &moved(700, 0)), 700);
+        assert_eq!(step(&recorded, &moved(700, 3)), 0, "a big step needs the numbers");
+        let half_way: Vec<_> = moved(700, 0).into_iter().map(|point| Point { object: point.object + usize::from(point.object > 150), ..point }).collect();
+        assert_eq!(step(&recorded, &half_way), 700, "most objects have their number");
+    }
+
+    #[test]
+    fn alike_hits_further_on_are_no_move_when_osu_changed_or_deleted_the_recorded_ones() {
+        let recorded = steady([1, 3, 5], 0, 0);
+        let layered = [hit(20_000., 70), hit(21_300., 60)];
+        // Another sound on all three or on two. The object before them is still there, or it is not
+        // and the next slider has the number of the changed one.
+        for changed in [&[1, 3, 5][..], &[1, 3]] {
+            for deleted in [0, 1] {
+                let mut now = steady(0..7, 0, 0);
+                changed.iter().for_each(|n| now[*n].key = Key::Hit(Some(1), vec![("Skin|normal-hitfinish".into(), 70)]));
+                let now: Vec<_> = now.into_iter().skip(deleted).map(|point| Point { object: point.object - deleted, ..point }).collect();
+                assert_eq!(step(&recorded, &now), 0, "{changed:?}, {deleted} deleted");
+                // Two layered hits that did not change say nothing else.
+                assert_eq!(step(&[&recorded[..], &layered].concat(), &[&now[..], &layered].concat()), 0, "{changed:?}, {deleted} deleted");
+            }
+        }
+        // The part they were in is gone, and the next one is the same, in this rhythm and in another.
+        assert_eq!(step(&recorded, &steady(0..7, 7000, 0)), 0);
+        let part = [(1, 2500), (3, 4100), (5, 6500)];
+        assert_eq!(step(&ends(part), &ends(part.map(|(object, time)| (object, time + 7000)))), 0);
+    }
+
+    #[test]
+    fn circles_of_the_mapper_are_not_taken_for_deleted_ones_of_dawsu() {
+        // dawsu!'s four circles come before the mapper's, and osu! deleted three of them.
+        assert_eq!(step(&circles([1000, 1500, 2000, 2500]), &circles([2500, 3000, 3500, 4000, 4500])), 0);
+        // They take turns, and osu! deleted three of dawsu!'s five.
+        let all = circles((0..10).map(|n| 1000 + 500 * n));
+        let made: Vec<_> = all.iter().step_by(2).cloned().collect();
+        let left = all.iter().map(|point| point.time as i64).filter(|time| ![1000, 3000, 5000].contains(time));
+        assert_eq!(step(&made, &circles(left)), 0);
     }
 
     #[test]

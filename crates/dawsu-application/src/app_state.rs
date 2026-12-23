@@ -345,8 +345,8 @@ pub(crate) struct ShellState {
     pub(crate) status: String,
     pub(crate) error: Option<String>,
     pub(crate) warnings: Vec<String>,
-    /// Waits for [`crate::Application::take_open_note`].
-    pub(crate) open_note: Option<OpenNote>,
+    /// Waits for [`crate::Application::take_opened`].
+    pub(crate) opened: Option<Option<OpenNote>>,
     pub(crate) requests: Vec<PlatformRequest>,
     pub(crate) pending_open: Option<PathBuf>,
     pub(crate) first_launch: bool,

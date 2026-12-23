@@ -320,6 +320,8 @@ pub(crate) fn prepare_save(
     } else {
         None
     };
+    let dropped_layers = project.and_then(|project| project.settings.gain_recovery.as_ref()).filter(|record| record.leaves_hits_behind());
+    let dropped_audio = dropped_layers.map(|record| record.sounds(hits, root, pending)).unwrap_or_default();
     // The left-out parts go to the project: a record for the written file, and loose hits for an
     // HS group that never became a circle. An old record with parts is replaced, even by an empty one.
     let (unwritten, loose) = match project {
@@ -368,6 +370,7 @@ pub(crate) fn prepare_save(
         silent_hits: if silent_hitnormals { crate::silent_switch::count(&written, hs) } else { 0 },
         mix_files,
         source_audio,
+        dropped_audio,
         hidden_outputs: Vec::new(),
         recovery_revision,
         ownership,

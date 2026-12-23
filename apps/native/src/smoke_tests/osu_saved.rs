@@ -74,6 +74,31 @@ fn a_hit_that_osu_changed_is_named_in_a_message_that_stays() {
 }
 
 #[test]
+fn only_the_message_about_the_newest_open_stays() {
+    let scratch = Scratch::new("kittest-osu-changed-again");
+    let map = saved(&scratch);
+    let quieter = |start: &str| {
+        let text = fs::read_to_string(&map).unwrap();
+        let line = text.lines().find(|line| line.starts_with(start)).unwrap();
+        fs::write(&map, text.replace(line, &format!("{start}1,0,1:1:5:44:"))).unwrap();
+    };
+    quieter("128,192,2300,");
+    let mut harness = reopened(&scratch, &map);
+    assert!(shows(&harness, "1 hit changed in osu!"));
+    // osu! saves again while dawsu! is open.
+    quieter("64,192,3700,");
+    open_copied_map(&mut harness, map.clone());
+    harness.run_steps(3);
+    assert!(shows(&harness, "2 hits changed in osu!"));
+    assert!(!shows(&harness, "1 hit changed in osu!"), "the message before it is over");
+    let other = map.with_file_name("a [Easy].osu");
+    fs::write(&other, MAP.replace("Hard", "Easy")).unwrap();
+    open_copied_map(&mut harness, other);
+    harness.run_steps(3);
+    assert!(!shows(&harness, "changed in osu!"), "it was about the other map");
+}
+
+#[test]
 fn nothing_is_said_when_every_layered_hit_came_back() {
     let scratch = Scratch::new("kittest-osu-changed-none");
     let map = saved(&scratch);

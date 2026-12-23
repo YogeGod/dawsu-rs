@@ -3,7 +3,7 @@
 //! promoted after it, and names each part by its object's ordinal in the written file.
 
 use super::Document;
-use super::gain_recovery::follow::{Key, Plays, Point, hit_points, matched};
+use super::gain_recovery::follow::{Key, Plays, Point, hit_points, matched, numbers};
 use super::project::{lane_identity, lane_key};
 use super::roll_back::{Held, LeftOut, MomentState, Part};
 use dawsu_foundation::{SampleIdentity, SampleSet, digest::sha256_hex};
@@ -131,27 +131,31 @@ impl Unwritten {
         }
         let current = self.current.as_ref()?;
         let hits = document.composer.hitsounds();
-        let ordinals: HashMap<LineId, usize> = document.file.hit_objects().iter().enumerate().map(|(i, o)| (o.line(), i)).collect();
+        let numbers = numbers(&document.file);
         let (mut record, mut missed) = (Record { map_digest: digest, ..Record::default() }, Record::default());
 
-        let (now, places) = hit_points(hits);
+        let now = hit_points(hits, &numbers);
         let (known, unknown): (Vec<_>, Vec<_>) = current.moments.iter().partition(|saved| saved.plays.is_some());
         missed.moments.extend(unknown.into_iter().cloned());
         let points: Vec<_> = known.iter().filter_map(|saved| saved.point()).collect();
         for (saved, found) in known.into_iter().zip(matched(&points, &now, step)) {
-            match found.and_then(|found| ordinals.get(&places[found])) {
-                Some(&object) => record.moments.push(MomentRecord { object, time_bits: moved(saved.time_bits, step), ..saved.clone() }),
+            match found.map(|found| &now[found]) {
+                Some(found) => record.moments.push(MomentRecord { object: found.object, time_bits: found.time.to_bits(), ..saved.clone() }),
                 None => missed.moments.push(MomentRecord { time_bits: moved(saved.time_bits, step), ..saved.clone() }),
             }
         }
 
-        let sliders: Vec<_> = hits.bodies().iter().map(|body| Point { time: body.start().ms(), key: Key::SliderBody(plays_of(&body_plays(body))) }).collect();
+        let slider = |body: &SliderBody| {
+            let object = *numbers.get(&body.object().line())?;
+            Some(Point { time: body.start().ms(), object, key: Key::SliderBody(plays_of(&body_plays(body))) })
+        };
+        let sliders: Vec<_> = hits.bodies().iter().filter_map(slider).collect();
         let (known, unknown): (Vec<_>, Vec<_>) = current.bodies.iter().partition(|saved| saved.point().is_some());
         missed.bodies.extend(unknown.into_iter().cloned());
         let points: Vec<_> = known.iter().filter_map(|saved| saved.point()).collect();
         for (saved, found) in known.into_iter().zip(matched(&points, &sliders, step)) {
-            match found.and_then(|found| ordinals.get(&hits.bodies()[found].object().line())) {
-                Some(&object) => record.bodies.push(BodyRecord { object, time_bits: saved.time_bits.map(|bits| moved(bits, step)), ..saved.clone() }),
+            match found.map(|found| &sliders[found]) {
+                Some(found) => record.bodies.push(BodyRecord { object: found.object, time_bits: Some(found.time.to_bits()), ..saved.clone() }),
                 None => missed.bodies.push(saved.clone()),
             }
         }
@@ -196,13 +200,13 @@ fn plays_of(hits: &[HitRecord]) -> Plays {
 
 impl MomentRecord {
     fn point(&self) -> Option<Point> {
-        Some(Point { time: f64::from_bits(self.time_bits), key: Key::Hit(self.node, plays_of(self.plays.as_ref()?)) })
+        Some(Point { time: f64::from_bits(self.time_bits), object: self.object, key: Key::Hit(self.node, plays_of(self.plays.as_ref()?)) })
     }
 }
 
 impl BodyRecord {
     fn point(&self) -> Option<Point> {
-        Some(Point { time: f64::from_bits(self.time_bits?), key: Key::SliderBody(plays_of(self.plays.as_ref()?)) })
+        Some(Point { time: f64::from_bits(self.time_bits?), object: self.object, key: Key::SliderBody(plays_of(self.plays.as_ref()?)) })
     }
 }
 

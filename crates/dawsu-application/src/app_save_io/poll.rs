@@ -293,7 +293,7 @@ impl Application {
                     }
                     self.playback.samples = loaded.samples;
                     self.shell.warnings = loaded.warnings;
-                    self.shell.open_note = loaded.note;
+                    self.shell.opened = Some(loaded.note);
                     if let Some(error) = preserve.as_ref().and_then(|p| p.unsaved_session.as_ref()) {
                         self.shell.warnings.push(format!("The session could not be saved before the reload: {error}"));
                     }

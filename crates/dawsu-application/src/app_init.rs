@@ -278,7 +278,7 @@ impl Application {
                 status: "Open a difficulty to start".into(),
                 error,
                 warnings: Vec::new(),
-                open_note: None,
+                opened: None,
                 requests: Vec::new(),
                 pending_open: None,
                 first_launch,

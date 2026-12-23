@@ -145,10 +145,10 @@ pub(crate) fn load(
     // would count twice.
     if opens_last_save
         && let Some(project) = project.as_mut()
-        && let Some(links) = project.settings.sound_sets.clone()
+        && let Some(links) = project.settings.sound_sets.as_mut()
         && (recovery.is_none() || links.for_digest(&sha256_hex(document.file.original_bytes())).is_some())
     {
-        let (kept, warning) = sound_sets::restore_links(&mut document, &links, followed.step);
+        let (kept, warning) = sound_sets::restore_links(&mut document, links, followed.step);
         project.kept_links = kept;
         warnings.extend(warning.filter(|_| recovery.is_none()));
     }

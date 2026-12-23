@@ -20,6 +20,9 @@ pub struct Links {
     pub current: Option<LinkRecord>,
     pub pending: Option<LinkRecord>,
     pub before: Option<String>,
+    /// The record of the opened map when osu! saved it since, made out of `current`. Never stored.
+    #[serde(skip)]
+    followed: Option<LinkRecord>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -58,6 +61,15 @@ impl Links {
             .as_ref()
             .filter(|record| record.map_digest == digest && self.before.as_deref() != Some(digest))
             .or_else(|| self.current.as_ref().filter(|record| record.map_digest == digest))
+            .or_else(|| self.followed.as_ref().filter(|record| record.map_digest == digest))
+    }
+
+    /// Holds `record`, the links as they are on the opened map, unless that map has a stored one.
+    /// The next Save starts from it.
+    pub fn follow(&mut self, record: LinkRecord) {
+        if self.for_digest(&record.map_digest).is_none() {
+            self.followed = Some(record);
+        }
     }
 
     /// True when no revision holds a link.
@@ -73,6 +85,7 @@ impl Links {
         }
         self.before = Some(digest);
         self.pending = Some(after);
+        self.followed = None;
     }
 
     /// After the write: the staged record is the current one when it names the written bytes.
@@ -89,11 +102,12 @@ impl Links {
         self.current = Some(record);
         self.pending = None;
         self.before = None;
+        self.followed = None;
     }
 
-    /// Notes that the mapper chose Keep for `set_id` at `digest` on every stored link record.
+    /// Notes that the mapper chose Keep for `set_id` at `digest` on every link record.
     pub fn accept_version(&mut self, set_id: &str, digest: &str) {
-        for record in self.current.iter_mut().chain(self.pending.iter_mut()) {
+        for record in self.current.iter_mut().chain(self.pending.iter_mut()).chain(self.followed.iter_mut()) {
             accept_placement_records(&mut record.placements, set_id, digest);
         }
     }

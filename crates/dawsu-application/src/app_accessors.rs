@@ -298,9 +298,10 @@ impl Application {
         }
         taken
     }
-    /// What to tell the mapper about the map that just opened, once.
-    pub fn take_open_note(&mut self) -> Option<crate::OpenNote> {
-        self.shell.open_note.take()
+    /// Once for each map that opens, also when the same one is read again: what to tell the mapper
+    /// about it, if anything.
+    pub fn take_opened(&mut self) -> Option<Option<crate::OpenNote>> {
+        self.shell.opened.take()
     }
     pub fn take_tool_picker_request(&mut self) -> bool {
         let taken = self.doc_session.document.as_mut().is_some_and(|d| std::mem::take(&mut d.composer.picker_requested));

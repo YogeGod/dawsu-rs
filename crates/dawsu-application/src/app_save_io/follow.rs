@@ -15,14 +15,14 @@ const NAMED: usize = 5;
 pub(super) struct Followed {
     /// By how many ms osu! moved the whole map.
     pub(super) step: i64,
-    layers: Result<follow::Layers, String>,
+    layers: follow::Layers,
     /// Names the left-out hits that osu! changed, when the others are put back.
     pub(super) left_out: Option<String>,
 }
 
 impl Default for Followed {
     fn default() -> Self {
-        Self { step: 0, layers: Ok(follow::Layers::default()), left_out: None }
+        Self { step: 0, layers: follow::Layers::default(), left_out: None }
     }
 }
 
@@ -52,10 +52,8 @@ pub(super) fn follow(document: &mut Document, project: Option<&mut Project>, ope
         document.owned_hs_circles = circles.followed_lines(&document.file, step);
     }
     let left_out = settings.unwritten.as_mut().and_then(|left_out| left_out.follow(document, step));
-    let layers = settings.gain_recovery.as_mut().map_or_else(|| Ok(follow::Layers::default()), |layers| layers.follow(document, step));
-    if let Ok(layers) = &layers {
-        document.owned_hs_circles.extend(&layers.owned);
-    }
+    let layers = settings.gain_recovery.as_mut().map(|layers| layers.follow(document, step)).unwrap_or_default();
+    document.owned_hs_circles.extend(&layers.owned);
     Followed { step, layers, left_out }
 }
 
@@ -64,11 +62,13 @@ fn step(document: &Document, settings: &SessionSettings) -> i64 {
     recorded.extend(settings.unwritten.iter().flat_map(|left_out| left_out.points()));
     // A circle whose hits are recorded, too, is one witness and not two.
     let hits: BTreeSet<_> = recorded.iter().map(|point| point.time.round() as i64).collect();
-    let circle = |time: i64| follow::Point { time: time as f64, key: follow::Key::Circle };
+    let circle = |(object, time): (usize, i64)| follow::Point { time: time as f64, object, key: follow::Key::Circle };
     let circles = settings.hs_circle_ownership.iter().flat_map(|circles| circles.times());
-    recorded.extend(circles.filter(|time| !hits.contains(time)).map(|time| circle(*time)));
-    let (mut now, _) = follow::hit_points(document.composer.hitsounds());
-    now.extend(circles_by_time(&document.file).into_keys().map(circle));
+    recorded.extend(circles.filter(|(_, time)| !hits.contains(time)).map(circle));
+    let numbers = follow::numbers(&document.file);
+    let mut now = follow::hit_points(document.composer.hitsounds(), &numbers);
+    let circles = circles_by_time(&document.file).into_iter().flat_map(|(time, lines)| lines.into_iter().map(move |line| (line, time)));
+    now.extend(circles.filter_map(|(line, time)| Some(circle((*numbers.get(&line)?, time)))));
     follow::step(&recorded, &now)
 }
 
@@ -77,17 +77,15 @@ impl Followed {
     /// so nothing is said about them.
     pub(super) fn restore_layers(&self, document: &mut Document, project: Option<&Project>, defaults: &Path, recovering: bool, warnings: &mut Vec<String>) {
         let Some(record) = project.and_then(|project| project.settings.gain_recovery.as_ref()) else { return };
-        let result = match &self.layers {
-            Err(error) => Err(error.clone()),
-            // Nothing to put back: `note` says so. Hits inside one ms pause Save below instead.
-            Ok(layers) if !layers.missed.is_empty() && !record.has_followed() && !record.has_collisions() => return,
-            Ok(_) => gain_recovery::restore(document, record, defaults),
-        };
-        let Err(error) = result else { return };
+        // Nothing to put back: `note` says so. Hits inside one ms pause Save below instead.
+        if !self.layers.missed.is_empty() && !record.has_followed() && !record.has_collisions() {
+            return;
+        }
+        let Err(error) = gain_recovery::restore(document, record, defaults) else { return };
         if recovering {
             return;
         }
-        if self.layers.is_err() || record.has_collisions() || record.has_authored_for(document.file.original_bytes()) {
+        if record.has_collisions() || record.has_authored_for(document.file.original_bytes()) {
             let message = format!("Save paused to protect editable hits. {error}. Restore the original samples and reopen this difficulty.");
             warnings.push(message.clone());
             document.project_save_block = Some(message);
@@ -98,8 +96,8 @@ impl Followed {
     /// What osu! changed about the layered hits, for a message that stays. `rest_is_fine`: nothing
     /// else of the last Save is missing.
     pub(super) fn note(&self, document: &Document, project: Option<&Project>, rest_is_fine: bool) -> Option<OpenNote> {
-        let missed = &self.layers.as_ref().ok().filter(|_| document.project_save_block.is_none())?.missed;
-        if missed.is_empty() {
+        let missed = &self.layers.missed;
+        if missed.is_empty() || document.project_save_block.is_some() {
             return None;
         }
         if !project.and_then(|project| project.settings.gain_recovery.as_ref()).is_some_and(|record| record.has_followed()) {

@@ -97,6 +97,19 @@ fn kept_pairs(scratch: &Scratch, map: &[u8]) -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// How many sounds the hits of `record`, out of a kept pair, were layered from. All are kept with
+/// it: nothing in the map names those files any more.
+fn kept_sounds(scratch: &Scratch, record: &serde_json::Value) -> usize {
+    let moments = record["moments"].as_array().unwrap();
+    let sounds: Vec<_> = moments.iter().flat_map(|moment| moment["sources"].as_array().unwrap()).collect();
+    for sound in &sounds {
+        let digest = sound["digest"].as_str().unwrap();
+        let bytes = fs::read(scratch.path("data/projects/source-moments").join(digest)).unwrap_or_else(|error| panic!("{sound}: {error}"));
+        assert_eq!(sha256_hex(&bytes), digest);
+    }
+    sounds.len()
+}
+
 fn says(app: &Application, text: &str) -> bool {
     app.warnings().iter().any(|warning| warning.contains(text))
 }
@@ -184,7 +197,9 @@ fn when_every_layered_hit_changed_it_is_said_once_and_the_next_save_settles_it()
     assert_eq!(app.warnings(), [text]);
     save_through_summary(&mut app, scratch.path("backups"));
     assert_eq!(fs::read(&path).unwrap(), osu);
-    assert_eq!(kept_pairs(&scratch, &osu).len(), 1);
+    let kept = kept_pairs(&scratch, &osu);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept_sounds(&scratch, &kept[0]["settings"]["gain_recovery"]["current"]), 4);
     drop(app);
     let app = cold(&scratch, &path);
     assert_eq!(voices(&app), mixed);
@@ -206,6 +221,95 @@ fn layers_move_with_a_new_offset() {
         assert_eq!(fs::read(&path).unwrap(), osu);
         assert_eq!(voices(&cold(&scratch, &path)), expected, "{ms} ms");
     }
+}
+
+#[test]
+fn layers_move_with_a_small_offset_also_when_osu_added_an_object_before_them() {
+    let scratch = Scratch::new("osu-offset-and-object");
+    let (path, expected) = saved(&scratch, CLICKS);
+    in_osu(&path, |text| {
+        let first = line_at(&text, 1000);
+        moved_in_osu(&text.replace(&first, &format!("100,100,500,1,0,0:0:0:0:\r\n{first}")), 6)
+    });
+    let app = cold(&scratch, &path);
+    let expected: Voices = expected.into_iter().map(|(time, lane, volume)| (time + 6, lane, volume)).collect();
+    let now: Voices = voices(&app).into_iter().filter(|voice| voice.0 != 506).collect();
+    assert_eq!(now, expected);
+    assert!(app.warnings().is_empty(), "{:?}", app.warnings());
+}
+
+/// Sliders a second apart. `end` is what osu! writes behind those at an even second.
+fn sliders(seconds: std::ops::Range<i32>, end: &str) -> String {
+    seconds.map(|n| format!("100,100,{n}000,2,0,L|200:100,1,140{}\r\n", if n % 2 == 0 { end } else { "" })).collect()
+}
+
+/// The slider ends at 2.5, 4.5 and 6.5 s have a green line so close behind them that Save leaves
+/// every sound out that the slider does not have yet.
+fn map_with(objects: &str) -> String {
+    let green: String = [2505, 4505, 6505].map(|time| format!("{time},-100,4,1,0,70,0,0\r\n")).concat();
+    format!(
+        "osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n\
+         [TimingPoints]\r\n0,500,4,1,0,70,1,0\r\n{green}\r\n[HitObjects]\r\n{objects}"
+    )
+}
+
+/// Draws two claps on each of those three ends and saves `before`. Then osu! saves `after`.
+fn left_out_claps_then(name: &str, before: &str, after: &str) {
+    let scratch = Scratch::new(name);
+    fs::create_dir(scratch.path("map")).unwrap();
+    let path = scratch.path("map/a.osu");
+    fs::write(&path, map_with(before)).unwrap();
+    let mut app = cold(&scratch, &path);
+    app.set_hs_mode(true);
+    app.doc_session.document.as_mut().unwrap().composer.apply("Claps", |hits| {
+        for time in [2500., 4500., 6500.] {
+            let id = dawsu_hitsounding::MomentId(hits.moments().iter().position(|m| m.time().ms() == time).unwrap());
+            hits.add_hit(id, skin(SampleSet::Soft, Hitsound::Clap));
+            hits.add_hit(id, skin(SampleSet::Drum, Hitsound::Clap));
+        }
+    });
+    save_through_summary(&mut app, scratch.path("backups"));
+    assert_eq!(app.document().unwrap().left_out.len(), 3);
+    drop(app);
+    assert_eq!(fs::read_to_string(&path).unwrap(), map_with(before), "all three were left out");
+    fs::write(&path, map_with(after)).unwrap();
+    let app = cold(&scratch, &path);
+    assert_eq!(voices(&app), as_osu_saved(&scratch, &path), "{name}: no clap on another slider");
+    for time in ["00:02.500", "00:04.500", "00:06.500"] {
+        assert!(says(&app, time), "{name}: {:?}", app.warnings());
+    }
+}
+
+#[test]
+fn left_out_hits_whose_spots_osu_changed_do_not_land_on_other_sliders() {
+    let finish = ",0|4,0:0|0:0,0:0:0:0:";
+    left_out_claps_then("osu-left-out-changed", &sliders(2..8, ""), &sliders(2..8, finish));
+    // One object less before them gives the next slider the number of the changed one.
+    left_out_claps_then("osu-left-out-changed-and-moved-up", &sliders(1..8, ""), &sliders(2..8, finish));
+}
+
+#[test]
+fn left_out_hits_of_a_part_that_osu_deleted_do_not_land_on_the_next_part() {
+    left_out_claps_then("osu-left-out-deleted", &sliders(2..14, ""), &sliders(8..14, ""));
+}
+
+#[test]
+fn a_left_out_hit_on_a_slider_end_that_osu_rounded_survives_a_save_that_is_cut_off() {
+    let scratch = Scratch::new("osu-rounded-then-cut-off");
+    let (mut app, map) = open_left_out_fixture(&scratch, true);
+    let drawn = tail_hits(&app);
+    save_through_summary(&mut app, scratch.path("backups"));
+    in_osu(&map, |text| text.replace(",1,140\r\n", ",1,140.1\r\n"));
+    let mut opened = reopen(&app, &map);
+    assert_eq!(tail_hits(&opened), drawn, "{:?}", opened.warnings());
+    // What a Save stores before it writes the map. Then the power goes out.
+    let project = opened.doc_session.project.as_mut().unwrap();
+    let mut settings = project.settings.clone();
+    settings.unwritten.as_mut().unwrap().stage(&fs::read(&map).unwrap(), Default::default());
+    project.save(settings).unwrap();
+    drop(opened);
+    let again = reopen(&app, &map);
+    assert_eq!(tail_hits(&again), drawn, "{:?}", again.warnings());
 }
 
 #[test]
@@ -319,13 +423,11 @@ fn a_missing_source_sound_pauses_save_and_does_not_say_that_the_rest_is_fine() {
     assert_eq!(files_in(&scratch.path("data/projects")), stored);
 }
 
-#[test]
-fn a_missing_sound_that_a_hit_played_itself_pauses_save_too() {
-    let scratch = Scratch::new("osu-own-sound-gone");
-    let (mut app, path) = fixture(&scratch, CLICKS, false);
+/// [`CLICKS`] and a circle at 4 s that plays `tap.wav`, a file with a name of its own.
+fn saved_with_tap(scratch: &Scratch) -> (PathBuf, Voices, PathBuf) {
+    let (mut app, path) = fixture(scratch, CLICKS, false);
     let tap = scratch.path("map/tap.wav");
     wav(&tap, 5000);
-    let bytes = fs::read(&tap).unwrap();
     app.register_added_samples(vec![("tap.wav".into(), dawsu_audio::decode(&tap).unwrap())]);
     app.doc_session.document.as_mut().unwrap().composer.apply("Played by hand", |hits| {
         let lane = SampleIdentity::File("tap.wav".into());
@@ -335,15 +437,37 @@ fn a_missing_sound_that_a_hit_played_itself_pauses_save_too() {
     });
     let expected = voices(&app);
     save_through_summary(&mut app, scratch.path("backups"));
-    drop(app);
+    (path, expected, tap)
+}
+
+#[test]
+fn a_missing_sound_that_a_hit_played_itself_pauses_save_too() {
+    let scratch = Scratch::new("osu-own-sound-gone");
+    let (path, expected, tap) = saved_with_tap(&scratch);
+    let bytes = fs::read(&tap).unwrap();
     in_osu(&path, |text| text + AWAY);
     fs::remove_file(&tap).unwrap();
     let app = cold(&scratch, &path);
-    assert!(app.document().unwrap().project_save_block.is_some(), "osu! did not change the hit: {:?}", app.warnings());
+    let block = app.document().unwrap().project_save_block.clone();
+    let block = block.unwrap_or_else(|| panic!("osu! did not change the hit: {:?}", app.warnings()));
+    assert!(block.contains("tap.wav") && block.contains("00:04.000"), "it says which sound is missing: {block}");
     assert!(!says(&app, "changed in osu!"));
     drop(app);
     fs::write(&tap, bytes).unwrap();
     assert_eq!(before(voices(&cold(&scratch, &path)), 9000), expected, "with the sound back, everything is there");
+}
+
+#[test]
+fn a_sound_that_osu_took_off_its_hit_may_be_deleted() {
+    let scratch = Scratch::new("osu-own-sound-replaced");
+    let (path, expected, tap) = saved_with_tap(&scratch);
+    in_osu(&path, |text| text.replace("tap.wav", ""));
+    fs::remove_file(&tap).unwrap();
+    let mut app = cold(&scratch, &path);
+    assert_eq!(app.document().unwrap().project_save_block, None);
+    assert!(says(&app, "1 hit changed in osu!") && says(&app, "00:04.000"), "{:?}", app.warnings());
+    assert_eq!(before(voices(&app), 4000), before(expected, 4000));
+    save_through_summary(&mut app, scratch.path("backups"));
 }
 
 #[test]
@@ -406,19 +530,30 @@ fn a_circle_time_that_two_circles_share_is_not_taken_for_one_of_dawsu() {
 
 #[test]
 fn a_save_that_was_cut_off_before_osu_saved_is_not_guessed_at() {
-    let scratch = Scratch::new("osu-after-cut-off");
-    let (path, _) = saved(&scratch, CLICKS);
-    let session = session_file(&scratch, &path);
-    let mut data: serde_json::Value = serde_json::from_slice(&fs::read(&session).unwrap()).unwrap();
-    let record = &mut data["settings"]["gain_recovery"];
-    record["pending"] = record["current"].clone();
-    record["pending"]["map_digest"] = serde_json::json!("0".repeat(64));
-    record["before"] = record["current"]["map_digest"].clone();
-    fs::write(&session, serde_json::to_vec(&data).unwrap()).unwrap();
-    in_osu(&path, |text| text + AWAY);
-    let app = cold(&scratch, &path);
-    assert_eq!(voices(&app), as_osu_saved(&scratch, &path));
-    assert!(says(&app, "Your layered hits were not put back"), "{:?}", app.warnings());
+    for first_save in [false, true] {
+        let scratch = Scratch::new("osu-after-cut-off");
+        let (path, _) = saved(&scratch, CLICKS);
+        let session = session_file(&scratch, &path);
+        let mut data: serde_json::Value = serde_json::from_slice(&fs::read(&session).unwrap()).unwrap();
+        let record = &mut data["settings"]["gain_recovery"];
+        let another = serde_json::json!("0".repeat(64));
+        if first_save {
+            record["pending"] = record["current"].take();
+            record["before"] = another;
+        } else {
+            record["pending"] = record["current"].clone();
+            record["pending"]["map_digest"] = another;
+            record["before"] = record["current"]["map_digest"].clone();
+        }
+        fs::write(&session, serde_json::to_vec(&data).unwrap()).unwrap();
+        in_osu(&path, |text| text + AWAY);
+        let mut app = cold(&scratch, &path);
+        assert_eq!(voices(&app), as_osu_saved(&scratch, &path));
+        assert!(says(&app, "Your layered hits were not put back"), "{:?}", app.warnings());
+        save_through_summary(&mut app, scratch.path("backups"));
+        let kept = kept_pairs(&scratch, &fs::read(&path).unwrap());
+        assert_eq!(kept_sounds(&scratch, &kept[0]["settings"]["gain_recovery"]["pending"]), 8, "first Save {first_save}");
+    }
 }
 
 #[test]

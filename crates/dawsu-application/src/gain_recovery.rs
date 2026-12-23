@@ -95,6 +95,13 @@ impl Voice {
     }
 }
 
+/// Says which of the sounds a hit was layered from, `then`, is another one or gone `now`.
+fn changed_sample(now: &[Voice], then: &[Voice], time: f64) -> String {
+    let changed = then.iter().find(|then| !now.iter().any(|now| (&now.lane, &now.digest) == (&then.lane, &then.digest)));
+    let name = changed.map_or("", |voice| voice.lane.split_once('|').map_or(&*voice.lane, |(_, name)| name));
+    format!("An original sample changed: {name}, played at {}", dawsu_sound_sets::links::clock(time))
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct Recovery {
     current: Option<Revision>,
@@ -572,8 +579,8 @@ pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &P
         let moment = original.moment(id);
         let output = output_assets.voices(original, moment)?;
         if moment.time().ms().to_bits() != saved.time_bits || !saved.same_sounds(&output, &saved.output, &new) {
-            if saved.sources.iter().any(|source| output.iter().any(|played| played.lane == source.lane && played.digest != source.digest)) {
-                return Err("An original sample changed".into());
+            if let Some(source) = saved.sources.iter().find(|source| output.iter().any(|played| played.lane == source.lane && played.digest != source.digest)) {
+                return Err(changed_sample(&output, std::slice::from_ref(source), moment.time().ms()));
             }
             return Err("A rendered sample or its hit point changed".into());
         }
@@ -608,7 +615,7 @@ pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &P
                 let loose = restored.add_moment(time, group.default_volume);
                 let sources = restore_voices(&mut restored, loose, group.default_volume, &group.voices, &mut source_assets)?;
                 if !same_voices(&sources, &group.voices, &new, |_, _| false) {
-                    return Err("An original sample changed".into());
+                    return Err(changed_sample(&sources, &group.voices, time.ms()));
                 }
             }
             continue;
@@ -621,7 +628,7 @@ pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &P
         }
         let sources = restore_voices(&mut restored, id, saved.default_volume, &saved.sources, &mut source_assets)?;
         if !saved.same_sounds(&sources, &saved.sources, &new) {
-            return Err("An original sample changed".into());
+            return Err(changed_sample(&sources, &saved.sources, moment.time().ms()));
         }
     }
     if revision.split() {
