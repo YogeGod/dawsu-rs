@@ -4,6 +4,7 @@
 use super::no_paths::use_every_path;
 use super::round_trip::wave;
 use super::*;
+use crate::export::last_export;
 use crate::original_snapshot;
 use crate::pending::{Pending, PendingSample};
 use crate::project_file::to_osu::{self, Affected, Choices, Plan, Request, State};
@@ -87,6 +88,16 @@ impl Desk {
 
     fn write(&self, plan: &Plan, cancel: &dyn Fn() -> bool) -> Result<(), String> {
         self.with(|request| to_osu::write(request, plan, &self.scratch.path("data/backups"), cancel, &mut |_, _| {}))
+    }
+
+    /// What Export to other difficulties would have written down for `map`.
+    fn save_last_export(&self, map: &Path, wrote: &str) {
+        let record = last_export::encode(wrote.as_bytes(), &Default::default()).unwrap();
+        last_export::save(&self.computer.data, &map.canonicalize().unwrap(), &record).unwrap();
+    }
+
+    fn last_export(&self, map: &Path) -> Option<Vec<u8>> {
+        std::fs::read(last_export::path(&self.computer.data, &map.canonicalize().unwrap()).unwrap()).ok()
     }
 
     /// The usual Export, with every choice as it comes.
@@ -395,6 +406,35 @@ fn the_keysounds_come_along_and_a_place_that_works_is_never_lost() {
     assert_eq!(text(&there(&desk)), saved);
 }
 
+/// Else a later Export between the difficulties in osu! would keep the project's hits as changes of
+/// the mapper.
+#[test]
+fn what_export_to_other_difficulties_remembers_follows_the_difficulties() {
+    let desk = Desk::new("to-osu-last-exports");
+    for name in ["easy.osu", "hard.osu"] {
+        desk.save_last_export(&desk.osu(name), "in osu!");
+        desk.edit(&desk.project(name), PLAIN, "256,192,1500,1,8,2:2:2:0:\n");
+    }
+    desk.save_last_export(&desk.project("easy.osu"), "in the project");
+    desk.save_last_export(&desk.project("hard.osu"), "in the project");
+    // The Hard gets only the hitsounds.
+    desk.edit(&desk.osu("hard.osu"), "192,1000", "200,1000");
+    let plan = desk.export();
+    assert_eq!(states(&plan), [("Easy", State::Same, true), ("Hard", State::Changed, true)]);
+    let ours = desk.last_export(&desk.project("easy.osu"));
+    assert!(ours.is_some());
+    assert_eq!(desk.last_export(&desk.osu("easy.osu")), ours, "it comes along");
+    assert_eq!(desk.last_export(&desk.osu("hard.osu")), None, "the mapper is asked there first");
+
+    // A project that never exported to its other difficulties.
+    std::fs::remove_file(last_export::path(&desk.computer.data, &desk.project("easy.osu").canonicalize().unwrap()).unwrap()).unwrap();
+    desk.export();
+    assert_eq!(desk.last_export(&desk.osu("easy.osu")), ours, "nothing changed in osu!, so what is known there stays");
+    desk.edit(&desk.project("easy.osu"), "1500,1,8,", "1500,1,4,");
+    desk.export();
+    assert_eq!(desk.last_export(&desk.osu("easy.osu")), None);
+}
+
 #[test]
 fn earlier_sounds_are_listed_and_never_deleted() {
     let desk = Desk::new("to-osu-leftovers");
@@ -419,6 +459,8 @@ fn an_export_that_stops_halfway_puts_everything_back() {
     desk.edit(&desk.project("hard.osu"), PLAIN, "256,192,1500,1,8,2:2:2:0:\n");
     desk.edit(&desk.project("easy.osu"), PLAIN, "256,192,1500,1,8,2:2:2:0:\n");
     desk.computer.save_session(&desk.project("hard.osu"), |session| session.wave_gain = Some(2.0));
+    desk.save_last_export(&desk.project("hard.osu"), "in the project");
+    desk.save_last_export(&desk.osu("easy.osu"), "in osu!");
     let records = || ["projects", "project-links", "keysounds-projects", "export-manifests"].map(|name| tree(&desk.scratch.path("data").join(name)));
     let (before, records_before) = (tree(&desk.scratch.path("osu")), records());
     let plan = desk.plan(&Choices::default());
@@ -446,6 +488,8 @@ fn an_export_that_stops_halfway_puts_everything_back() {
     std::fs::write(&links, b"a file where the folder should be").unwrap();
     assert!(desk.write(&plan, RUN).is_err());
     assert_eq!(tree(&desk.scratch.path("osu")), before);
+    let after = records();
+    assert_eq!((&after[0], &after[2], &after[3]), (&records_before[0], &records_before[2], &records_before[3]));
     std::fs::remove_file(links).unwrap();
 
     desk.write(&plan, RUN).unwrap();

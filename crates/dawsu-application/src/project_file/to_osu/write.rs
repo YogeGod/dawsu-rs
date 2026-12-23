@@ -2,7 +2,10 @@
 //! failure puts them back, and after a crash they are still there.
 
 use super::{CANCELLED, Cancel, FileWrite, Plan, Request, is_difficulty};
-use crate::export::transaction::{self, Journal};
+use crate::export::{
+    last_export,
+    transaction::{self, Journal},
+};
 use crate::original_snapshot::{
     self,
     recovery_set::{self, optional},
@@ -12,7 +15,7 @@ use crate::project::Project;
 use crate::project_file::{keep_places, keysounds_lack_files, links, stores};
 use dawsu_foundation::digest::sha256_hex;
 use dawsu_foundation::safe_write::{self, BackupPolicy, WriteOutcome};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 const KEPT_BACKUPS: usize = 20;
@@ -45,6 +48,9 @@ pub(crate) fn write(request: &Request<'_>, plan: &Plan, backups: &Path, cancel: 
     for (_, map) in &plan.whole {
         records.extend(Project::files(roots.projects, map).into_iter().chain([stores::keysounds_path(&roots, map)]));
     }
+    for map in exported_maps(plan) {
+        records.push(last_export::path(roots.data, map)?);
+    }
     records.push(links::path(roots.data, &origin.project_id)?);
     for record in &records {
         journal.track(record, None)?;
@@ -64,6 +70,7 @@ pub(crate) fn write(request: &Request<'_>, plan: &Plan, backups: &Path, cancel: 
         for (name, map) in &plan.whole {
             take_session(request, name, map)?;
         }
+        take_last_exports(request, plan)?;
         update_lists(roots.data, folder, &ledger, plan)?;
         links::remember_export(roots.data, &origin.project_id, plan.exported.clone())
             .map_err(|e| format!("Writing down what was exported: {e}"))
@@ -116,10 +123,41 @@ fn update_lists(data: &Path, folder: &Path, ledger: &Ledger, plan: &Plan) -> Res
     if listed { crate::export_manifest::save_manifest(data, folder, &manifest) } else { Ok(()) }
 }
 
+fn written_difficulties(plan: &Plan) -> impl Iterator<Item = &FileWrite> {
+    plan.writes.iter().filter(|file| file.path.file_name().and_then(|name| name.to_str()).is_some_and(is_difficulty))
+}
+
+/// The difficulties in osu! that this Export writes, or finds to be the project's already.
+fn exported_maps(plan: &Plan) -> BTreeSet<&Path> {
+    plan.whole.iter().map(|(_, map)| map.as_path()).chain(written_difficulties(plan).map(|file| file.path.as_path())).collect()
+}
+
+/// What Export to other difficulties last wrote there comes along with a whole difficulty. For one
+/// that only took the hitsounds, nothing is known any more: else that Export would take the
+/// project's hits for changes of the mapper.
+fn take_last_exports(request: &Request<'_>, plan: &Plan) -> Result<(), String> {
+    let data = request.roots.data;
+    for (name, map) in &plan.whole {
+        if let Some(record) = stores::read(&last_export::path(data, &request.project.join(name))?)?
+            && !last_export::is_current(data, map, &record)
+        {
+            last_export::save(data, map, &record)?;
+        }
+    }
+    for FileWrite { path: map, .. } in written_difficulties(plan) {
+        let whole = plan.whole.iter().find(|(_, whole)| whole == map);
+        let ours = whole.map(|(name, _)| last_export::path(data, &request.project.join(name))).transpose()?;
+        let there = last_export::path(data, map)?;
+        if ours.is_none_or(|ours| !ours.is_file()) && there.is_file() {
+            std::fs::remove_file(&there).map_err(|e| format!("Could not remove Export's old record: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
 /// For Revert to original, which also undoes an Export.
 fn record_difficulties(data: &Path, folder: &Path, plan: &Plan) -> Result<(), String> {
-    let difficulties = plan.writes.iter().filter(|file| file.path.file_name().and_then(|name| name.to_str()).is_some_and(is_difficulty));
-    for file in difficulties {
+    for file in written_difficulties(plan) {
         original_snapshot::record_map(data, &file.path, file.before.is_none())?;
     }
     // Also when only sounds were written.
