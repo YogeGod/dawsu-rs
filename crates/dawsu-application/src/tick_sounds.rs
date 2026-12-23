@@ -41,7 +41,7 @@ pub(crate) fn put_tick_sound(file: &mut OsuFile, time_ms: f64, sound: Option<Tic
     }
 }
 
-fn tick_times(hits: &Hitsounds) -> Vec<f64> {
+pub(crate) fn tick_times(hits: &Hitsounds) -> Vec<f64> {
     hits.bodies().iter().flat_map(|body| body.ticks().iter().map(|t| t.ms())).collect()
 }
 

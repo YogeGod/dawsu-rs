@@ -3,7 +3,8 @@
 //!
 //! A difficulty that osu! did not change is replaced by the project's file. One that changed there
 //! keeps its objects, and only takes the hitsounds. A sound is replaced only when it is still the
-//! one the project came with or put there itself.
+//! one the project came with or put there itself. Whatever else would sound different in osu! is
+//! named first, and the mapper has to agree.
 
 mod copy;
 mod plan;
@@ -15,7 +16,7 @@ pub(crate) use write::write;
 
 use super::links::Exported;
 use super::{DataRoots, Origin};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// What the mapper chose in the window.
@@ -23,8 +24,8 @@ use std::path::{Path, PathBuf};
 pub struct Choices {
     /// Difficulties switched on or off by hand, by their file name in the project.
     pub difficulties: BTreeMap<String, bool>,
-    /// Also replace the sounds in osu! that are not the project's ([`Plan::conflicts`]).
-    pub replace_sounds: bool,
+    /// What the mapper agreed to, of [`Plan::to_agree`]. Anything new asks again.
+    pub agreed: BTreeSet<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,24 +54,46 @@ pub struct Row {
     pub no_object: usize,
     /// Hits that do not fit the object there, which keeps its sound.
     pub left_out: usize,
+    /// Timed sounds that only osu! has. They stay.
+    pub timed_in_osu: usize,
     /// Why it cannot be exported.
     pub problem: Option<String>,
+}
+
+impl Row {
+    /// A difficulty that nothing happens to.
+    pub fn new(file: String, name: String, state: State) -> Self {
+        Self { file, name, state, chosen: false, changes: false, no_object: 0, left_out: 0, timed_in_osu: 0, problem: None }
+    }
+}
+
+/// A difficulty that is not exported, but plays a sound that is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Affected {
+    pub difficulty: String,
+    pub sounds: Vec<String>,
 }
 
 /// Everything an Export would do.
 #[derive(Clone, Debug, Default)]
 pub struct Plan {
     pub difficulties: Vec<Row>,
+    /// Nothing in the folder is known from the project, so it can be another map. No difficulty is
+    /// switched on by itself then.
+    pub unknown_map: bool,
     /// Sounds that osu! gets, by name.
     pub added: Vec<String>,
     pub replaced: Vec<String>,
-    /// Sounds in osu! with other content than the project came with or put there.
+    /// Sounds in osu! with other content than the project came with or put there. The Export
+    /// replaces them.
     pub conflicts: Vec<String>,
+    /// Difficulties that stay as they are, but will sound different.
+    pub affected: Vec<Affected>,
     /// Sounds in osu! that the exported difficulties play there, but not in the project.
     pub still_play: Vec<String>,
     /// Earlier sounds of the project that are still in osu!.
     pub leftovers: Vec<String>,
-    replace_sounds: bool,
+    agreed: BTreeSet<String>,
     writes: Vec<FileWrite>,
     /// The difficulties written as a whole: the file name in the project, and the path in osu!.
     whole: Vec<(String, PathBuf)>,
@@ -78,9 +101,14 @@ pub struct Plan {
 }
 
 impl Plan {
-    /// Sounds in osu! are in the way, and the mapper has not chosen to replace them.
+    /// What the Export changes in osu! besides the project's own things. The mapper has to agree.
+    pub fn to_agree(&self) -> BTreeSet<String> {
+        let affected = self.affected.iter().flat_map(|other| other.sounds.iter().map(|sound| format!("{sound} in {}", other.difficulty)));
+        self.conflicts.iter().cloned().chain(affected).collect()
+    }
+
     pub fn blocked(&self) -> bool {
-        !self.conflicts.is_empty() && !self.replace_sounds
+        !self.to_agree().is_subset(&self.agreed)
     }
 
     pub fn can_export(&self) -> bool {
@@ -111,6 +139,8 @@ pub(crate) struct Request<'a> {
     pub(crate) roots: DataRoots<'a>,
     /// The osu! default sounds, for a hit that needs a new mixed sound.
     pub(crate) defaults: &'a Path,
+    /// The open difficulty, when its keysound project is not in dawsu!'s own place.
+    pub(crate) open_keysounds: Option<(&'a str, &'a Path)>,
 }
 
 type Cancel<'a> = &'a dyn Fn() -> bool;

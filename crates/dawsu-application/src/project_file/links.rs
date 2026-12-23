@@ -5,7 +5,7 @@
 use super::{NeededFile, stores, valid_id};
 use dawsu_foundation::safe_write;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 const VERSION: u32 = 1;
@@ -38,6 +38,9 @@ pub(crate) struct ExportedDifficulty {
     pub(crate) sha256: String,
     /// The whole file, not only its hitsounds.
     pub(crate) whole: bool,
+    /// The project's timed sounds in it. Any other one there is the mapper's own.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) timed: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

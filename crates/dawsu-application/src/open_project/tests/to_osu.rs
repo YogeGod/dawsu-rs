@@ -147,6 +147,8 @@ fn tap_and_clack(app: &mut Application, at: MomentId, volume: i32) {
 fn the_map_in_osu_opens_with_the_lanes_hits_and_volumes_of_the_project() {
     let desk = Desk::new("open-project-to-osu-open");
     std::fs::write(desk.map.with_file_name("soft-hitclap3.wav"), wave(-1500)).unwrap();
+    // Without the video, which a project leaves out, the two folders list the same files.
+    std::fs::remove_file(desk.map.with_file_name("video.mp4")).unwrap();
     let mut app = desk.project();
     let mut layout = app.document().unwrap().lane_layout.clone().unwrap_or_default();
     layout.lane_names.insert(lane_key(&clap()), "Tap".into());

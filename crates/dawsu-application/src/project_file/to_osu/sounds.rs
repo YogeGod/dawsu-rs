@@ -1,7 +1,8 @@
-//! The sounds an Export brings along: what the chosen difficulties play, compared with osu!.
+//! The sounds an Export brings along: what the chosen difficulties play, compared with osu!, and
+//! what that changes for the difficulties that stay as they are.
 
 use super::plan::{Folder, Written};
-use super::{FileWrite, Plan};
+use super::{Affected, FileWrite, Plan};
 use crate::mixes::StagedMix;
 use crate::pending;
 use dawsu_foundation::digest::sha256_hex;
@@ -16,7 +17,7 @@ fn is_sound(name: &str) -> bool {
 }
 
 /// A sound's name without its ending: osu! also finds a sound that has another one.
-pub(super) fn stem(name: &str) -> String {
+fn stem(name: &str) -> String {
     let name = name.replace('\\', "/").to_lowercase();
     match name.rsplit_once('.') {
         Some((stem, ending)) if ENDINGS.contains(&ending) => stem.to_owned(),
@@ -34,13 +35,14 @@ pub(super) fn played(file: &OsuFile, names: &[String]) -> BTreeSet<String> {
     sounds
 }
 
-/// Adds the sounds of `difficulties` to the plan. `ours` says whether a content is one the project
-/// came with or put there.
+/// Adds the sounds of `difficulties` to the plan. `others` are the difficulties in osu! that stay
+/// as they are, by name. `ours` says whether a content is one the project came with or put there.
 pub(super) fn plan(
     plan: &mut Plan,
     project: &Folder,
     osu: &Folder,
     difficulties: &[Written],
+    others: &[(String, OsuFile)],
     mixes: &[StagedMix],
     ours: &dyn Fn(&str, &str) -> bool,
 ) -> Result<(), String> {
@@ -87,6 +89,14 @@ pub(super) fn plan(
         // An object that only osu! has can play a sound that only osu! has.
         let own = difficulty.in_osu.as_ref().filter(|_| !difficulty.whole).map(|file| played(file, &osu.names)).unwrap_or_default();
         still_play.extend(played(&difficulty.file, &after).into_iter().filter(|name| !here.contains(&name.to_lowercase()) && !own.contains(name)));
+    }
+    for (name, file) in others {
+        let (before, now) = (played(file, &osu.names), played(file, &after));
+        let replaced = before.iter().filter(|sound| plan.replaced.contains(sound) || plan.conflicts.contains(sound));
+        let sounds: BTreeSet<&String> = before.symmetric_difference(&now).chain(replaced).collect();
+        if !sounds.is_empty() {
+            plan.affected.push(Affected { difficulty: name.clone(), sounds: sounds.into_iter().cloned().collect() });
+        }
     }
     for name in osu.names.iter().filter(|name| is_sound(name) && !still_play.contains(*name) && find_case_insensitive(&names, name).is_none()) {
         if ours(&name.to_lowercase(), &sha256_hex(&osu.read(name)?)) {

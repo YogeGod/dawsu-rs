@@ -12,6 +12,13 @@ use std::path::PathBuf;
 
 const EXPORT: &str = "Export to osu!";
 
+/// A 16-bit mono WAV of 200 equal samples.
+fn wave(value: i16) -> Vec<u8> {
+    let mut wav = b"RIFF\xb4\x01\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x90\x01\0\0".to_vec();
+    wav.extend((0..200).flat_map(|_| value.to_le_bytes()));
+    wav
+}
+
 fn checked(harness: &mut Harness<'_, Native>) {
     step_until(harness, WAIT, |n| n.app.to_osu().is_some_and(|window| !window.is_checking() && (window.plan().is_some() || window.error().is_some())));
     harness.run_steps(2);
@@ -30,6 +37,8 @@ fn osu_folder(harness: &Harness<'_, Native>) -> PathBuf {
 fn export_in_a_project_lists_every_difficulty_and_writes_them() {
     let scratch = Scratch::new("kittest-to-osu");
     let (mut harness, _) = with_project(&scratch);
+    // Later, osu! has another sound of this name.
+    std::fs::write(harness.state().app.document().unwrap().path.with_file_name("drum-hitfinish.wav"), wave(100)).unwrap();
     bookmark(&mut harness.state_mut().app);
     harness.state_mut().open_export();
     harness.run_steps(3);
@@ -46,10 +55,7 @@ fn export_in_a_project_lists_every_difficulty_and_writes_them() {
     std::fs::write(osu.join("own.osu"), text.replace("Version:Hitsounds", "Version:Insane")).unwrap();
     let theirs = text.replace("256,192,1000,1,8,", "256,192,1000,1,0,").replace("256,192,2500,", "256,192,2700,");
     std::fs::write(&map, format!("{}\n64,64,9000,1,0,0:0:0:0:\n", theirs.trim_end())).unwrap();
-    // Both have a sound of this name, each its own.
-    let project = harness.state().app.document().unwrap().path.with_file_name("drum-hitfinish.wav");
-    std::fs::write(project, b"ours").unwrap();
-    std::fs::write(osu.join("drum-hitfinish.wav"), b"theirs").unwrap();
+    std::fs::write(osu.join("drum-hitfinish.wav"), wave(200)).unwrap();
     harness.state_mut().app.check_to_osu_again();
     checked(&mut harness);
     assert!(says(&harness, "gets only the hitsounds · 1 hit without an object there"));
@@ -69,7 +75,7 @@ fn export_in_a_project_lists_every_difficulty_and_writes_them() {
     assert_eq!(harness.state().app.to_osu().unwrap().plan().unwrap().changed_difficulties(), 0);
     let after = std::fs::read_to_string(&map).unwrap();
     assert!(after.contains("64,64,9000,1,0,") && after.contains("256,192,1000,1,8,") && after.contains("256,192,2700,"), "{after}");
-    assert_eq!(std::fs::read(osu.join("drum-hitfinish.wav")).unwrap(), b"ours");
+    assert_eq!(std::fs::read(osu.join("drum-hitfinish.wav")).unwrap(), wave(100));
     shoot(&mut harness, "to-osu-done");
     harness.key_press(eframe::egui::Key::Escape);
     harness.run_steps(3);
