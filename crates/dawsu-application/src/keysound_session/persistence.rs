@@ -284,7 +284,7 @@ pub(crate) fn load_dawsuks_from(app: &mut Application, path: PathBuf) -> Result<
         message.push_str(" Ctrl+Z brings back the tracks that were here.");
     }
     if replaced.damaged_file {
-        message.push_str(" ");
+        message.push(' ');
         message.push_str(super::replace::DAMAGED);
     }
     Ok(message)
