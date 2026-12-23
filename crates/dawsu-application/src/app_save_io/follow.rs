@@ -12,18 +12,13 @@ use std::path::Path;
 const NAMED: usize = 5;
 
 /// What became of the stored records of an opened map.
+#[derive(Default)]
 pub(super) struct Followed {
     /// By how many ms osu! moved the whole map.
     pub(super) step: i64,
     layers: follow::Layers,
     /// Names the left-out hits that osu! changed, when the others are put back.
     pub(super) left_out: Option<String>,
-}
-
-impl Default for Followed {
-    fn default() -> Self {
-        Self { step: 0, layers: follow::Layers::default(), left_out: None }
-    }
 }
 
 /// Finds the circles dawsu! made, the layered hits and the left-out hits of the last Save on the
