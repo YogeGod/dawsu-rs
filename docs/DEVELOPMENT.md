@@ -6,7 +6,9 @@ If you are an osu! mapper looking to download and use dawsu!, see [README.md](..
 
 ## Architecture Overview
 
-- **Rust workspace (`crates/` — 18 crates):** beatmap parsing and byte-preserving `.osu`/`.osb` writes, timing, snapping, undo/redo, compile/decompile, audio playback and time-stretching, stem separation, SoundFont/SFZ keysounding, export, and GitHub release auto-updates live in the 18 crates under `crates/` (see [Cargo.toml](../Cargo.toml)).
+New to the code? Start with the [code tour](code-tour.md): what happens when you draw a hit, and which file to open for what.
+
+- **Rust workspace (`crates/` — 22 crates):** beatmap parsing and byte-preserving `.osu`/`.osb` writes, timing, snapping, undo/redo, compile/decompile, audio playback and time-stretching, stem separation, SoundFont/SFZ keysounding, export, and GitHub release auto-updates live in the 22 crates under `crates/` (see [Cargo.toml](../Cargo.toml)).
 - **Desktop app (`apps/native/` — `dawsu-native`):** pure-Rust desktop GUI built with `eframe`/`egui` (`0.37.0`, `wgpu`) using O(1) `ViewStateToken` snapshots (`apps/native/Cargo.toml`). `apps/ui-workbench/` provides a lightweight visual fixture harness.
 - **Native VST3 sidecar (`native/vst3-host/` — Windows-only for now):** out-of-process C++17 VST3 host executable (`dawsu_vst3_host.exe`) built via CMake against the Steinberg VST 3 SDK (`v3.8.1_build_84`). On macOS and Linux, core `dawsu-native` builds and runs cleanly without `dawsu_vst3_host` (`Vst3Manager::is_sidecar_available()` returns `false`, built-in audio preview and pure-Rust `.sf2`/`.sfz` instruments stay available).
 - **Oracles (`tools/lazer-oracle/`, `tools/mv-oracle/`):** `.NET 10` C# oracle referencing osu!lazer (`ppy.osu.Game`) for timing/slider/combo/audio parity, and the Mapset Verifier oracle tooling.
@@ -93,6 +95,8 @@ Headless UI smoke tests (`egui_kittest`) run inside `cargo test` (`apps/native/s
 
 - **Demo mapset (`tools/make-demo-mapset.mjs`):** generates a licence-free 2-difficulty synthetic mapset for QA and screenshots.
 - **osu!lazer oracle (`tools/lazer-oracle/`):** run `dotnet run -c Release --project tools/lazer-oracle -- tests/fixtures/lazer-oracle tests/fixtures/save-pack tests/fixtures/oracle-cases` when format/timing fixtures change (see [tools/lazer-oracle/README.md](../tools/lazer-oracle/README.md)).
-- [checks.yml](../.github/workflows/checks.yml) — runs formatting (`rustfmt`), Clippy (`-D warnings`), `cargo test --workspace --locked`, `cargo build -p dawsu-native --locked`, `--no-default-features` checks, and Node tool tests across Windows, Linux, and macOS on PRs touching non-Markdown files and on pushes to `main`.
-- [release.yml](../.github/workflows/release.yml) — builds Windows (`x64`, including `dawsu_vst3_host.exe` + Inno Setup), macOS (`arm64` on `macos-latest`, `x64` on `macos-15-intel`), and Linux (`x64`) release packages plus a combined `SHA256SUMS.txt` on `v*` tags or manual dispatch.
+- [checks.yml](../.github/workflows/checks.yml) — runs formatting (`rustfmt`), Clippy (`-D warnings`), `cargo test --workspace --locked`, `cargo build -p dawsu-native --locked`, `--no-default-features` checks, and Node tool tests on Windows (Linux and macOS are paused) on PRs touching non-Markdown files and on pushes to `main`.
+- [release.yml](../.github/workflows/release.yml) — checks that the Windows portable package (`x64`, including `dawsu_vst3_host.exe`) builds, on `v*` tags or manual dispatch. It publishes nothing; release files are made with `tools/package-release.ps1`.
 - [application-size.yml](../.github/workflows/application-size.yml) — runs `tools/report-application-loc.rs` on changes to `crates/dawsu-application/src/**`.
+- [security-check.yml](../.github/workflows/security-check.yml) — compares `Cargo.lock` with the public list of known security problems (RustSec). It warns on PRs that change `Cargo.lock` and fails in its weekly run.
+- Outside GitHub actions are locked to an exact commit, with the version in a comment. To update one, change both; `tools/verify-handoff.test.mjs` checks the form.

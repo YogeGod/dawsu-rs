@@ -41,7 +41,7 @@ jobs:
         if: ${{ matrix.os == 'windows-latest' }}
         run: git config --global core.autocrlf false
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Set Windows LLVM environment
         if: ${{ !cancelled() && matrix.os == 'windows-latest' }}
@@ -117,13 +117,13 @@ jobs:
 
       - name: Install cargo-nextest
         if: ${{ !cancelled() }}
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: nextest
 
       # main caches serve as the shared baseline for new PRs; PR branch caches avoid cold rebuilds
       # on follow-up commits after Cargo.lock edits.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: ${{ !cancelled() }}
         with:
           cache-on-failure: true

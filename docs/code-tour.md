@@ -1,0 +1,134 @@
+# Code tour
+
+Start here to read or change the code by hand. It shows how the parts fit and which file to open.
+For what the app does, read [PRODUCT.md](PRODUCT.md). To build and test it, read
+[DEVELOPMENT.md](DEVELOPMENT.md).
+
+## The idea in four sentences
+
+One object, `Application` in [dawsu-application](../crates/dawsu-application/src/lib.rs), owns the
+open map, the undo history, playback and the background jobs. The window in
+[apps/native](../apps/native/src/lib.rs) calls its methods and draws a read-only picture of it.
+Slow work runs on worker threads, and `Application::poll` picks up the results at the start of each
+frame. The rules of osu! live in crates that know nothing about the window.
+
+## What happens when you draw a hit
+
+| Step | Where | What it does |
+|---|---|---|
+| 1 | [`timeline.rs`](../apps/native/src/timeline.rs) `Action::Pointer` | Turns the mouse position into a time and a lane |
+| 2 | [`editor_screen.rs`](../apps/native/src/editor_screen.rs), then [`tools.rs`](../apps/native/src/tools.rs) `pointer` | Hands the action to `Application::pointer_in_view` |
+| 3 | [`app_editing/pointer.rs`](../crates/dawsu-application/src/app_editing/pointer.rs) `pointer_input` | Picks what the press works on: the lanes, the drum rows or the volume lane |
+| 4 | [`dawsu-editor/src/tools.rs`](../crates/dawsu-editor/src/tools.rs) `ToolBox` | Runs the chosen tool (Draw, Select, Erase and so on) as down, moved, up |
+| 5 | [`dawsu-editor-composer/src/lib.rs`](../crates/dawsu-editor-composer/src/lib.rs) `Composer` | Adds the hit. Everything between `begin` and `commit` is one undo step |
+| 6 | [`apps/native/src/lib.rs`](../apps/native/src/lib.rs) `draw_ui` | Sees that `view_state_token` changed, takes a new `snapshot_native_scene`, and draws it |
+
+Most menu items and keys skip steps 1 to 4. They run a command from
+[`commands.rs`](../crates/dawsu-application/src/commands.rs) through `Application::command` or
+`Application::key`.
+
+A new method on `Application` that changes something you can see must call `bump_view_revision`.
+Without it the window keeps drawing the old picture.
+
+## From a hit to a sound
+
+**Playback.** `sync_audio` in [`app_playback.rs`](../crates/dawsu-application/src/app_playback.rs)
+builds a list of sounds from the hits as they are now, saved or not. The list comes from
+[`cue_schedule.rs`](../crates/dawsu-application/src/app_playback/cue_schedule.rs) and
+[`cues.rs`](../crates/dawsu-hitsounding/src/cues.rs). [dawsu-audio](../crates/dawsu-audio/src/engine.rs)
+plays it without knowing what a hit is.
+
+**Save.**
+
+1. `Application::save` in [`app_save_io/save.rs`](../crates/dawsu-application/src/app_save_io/save.rs)
+   copies what it needs and starts a worker thread.
+2. `prepare_save` in [`document/prepare.rs`](../crates/dawsu-application/src/document/prepare.rs)
+   plans the whole write in memory.
+3. [`compile.rs`](../crates/dawsu-hitsounding/src/compile.rs) turns the hits into sample sets,
+   additions, custom indexes and green lines. It lists every moment osu! cannot store as drawn.
+4. [`mixes/`](../crates/dawsu-application/src/mixes/mod.rs) renders one sample file for a moment
+   that needs several sounds at once. What still cannot be written is left out by
+   [`roll_back.rs`](../crates/dawsu-application/src/roll_back.rs) and kept in the project.
+5. [`export/transaction.rs`](../crates/dawsu-application/src/export/transaction.rs) writes the
+   samples and the `.osu` together, with a backup, and undoes the write when a part of it fails.
+
+**Export** to the other difficulties goes through the same mixing and writing files as Save. Only the plan
+differs:
+
+1. [`export/check.rs`](../crates/dawsu-application/src/export/check.rs) runs the check you see in
+   the Export window.
+2. [`output/plan.rs`](../crates/dawsu-application/src/output/plan.rs) plans every difficulty, with
+   [`copy.rs`](../crates/dawsu-hitsounding/src/copy.rs) matching the hits by time.
+3. [`output/execute.rs`](../crates/dawsu-application/src/output/execute.rs) writes the plan.
+
+Playback and Save are two separate paths. A change to how sounds merge has to be made, and tested,
+in both.
+
+**Opening a map** is the way back:
+[`decompile.rs`](../crates/dawsu-hitsounding/src/decompile.rs) turns the `.osu` into lanes and hits,
+with [`rules.rs`](../crates/dawsu-hitsounding/src/rules.rs) answering what osu! plays at each point.
+
+## To change this, open that
+
+| On screen | Open |
+|---|---|
+| Start screen | [`start.rs`](../apps/native/src/start.rs) |
+| Menus, command palette (Ctrl+K) | [`menus_data.rs`](../apps/native/src/menus_data.rs), [`palette.rs`](../apps/native/src/palette.rs) |
+| Timeline: what a click or drag does | [`timeline.rs`](../apps/native/src/timeline.rs), [`tools.rs`](../apps/native/src/tools.rs) |
+| Timeline: how it looks | [`timeline_paint.rs`](../apps/native/src/timeline_paint.rs), [`hit_paint.rs`](../apps/native/src/hit_paint.rs) |
+| Volume lane handles | [`volume_handles.rs`](../apps/native/src/volume_handles.rs) |
+| Lane names, folders and the lane menu | [`lanes.rs`](../apps/native/src/lanes.rs), [`lane_menu.rs`](../apps/native/src/lane_menu.rs) |
+| Inspector | [`inspector.rs`](../apps/native/src/inspector.rs), [`inspector_selection.rs`](../apps/native/src/inspector_selection.rs) |
+| Drums view, Drum Map Setup | [`drums.rs`](../apps/native/src/drums.rs), [`drum_setup.rs`](../apps/native/src/drum_setup.rs) |
+| Keysounds and the piano roll | [`keysounds.rs`](../apps/native/src/keysounds.rs), [`roll.rs`](../apps/native/src/roll.rs) |
+| Sample browser, Sample Editor | [`browser/`](../apps/native/src/browser/mod.rs), [`sample_editor/`](../apps/native/src/sample_editor/mod.rs) |
+| Mixer | [`mixer.rs`](../apps/native/src/mixer.rs) |
+| Overview (all difficulties) | [`overview_screen.rs`](../apps/native/src/overview_screen.rs) |
+| Shared Base, Copy hitsounds, Export | [`shared_base.rs`](../apps/native/src/shared_base.rs), [`copy_dialog.rs`](../apps/native/src/copy_dialog.rs), [`export.rs`](../apps/native/src/export.rs) |
+| Preferences | [`prefs.rs`](../apps/native/src/prefs.rs) |
+| Colours and sizes | [`theme.rs`](../apps/native/src/theme.rs), [`schemes.rs`](../apps/native/src/schemes.rs) |
+
+| Behaviour | Open |
+|---|---|
+| Commands and their default keys | [`commands.rs`](../crates/dawsu-application/src/commands.rs), [`commands_catalogue.rs`](../crates/dawsu-application/src/commands_catalogue.rs) |
+| Which sound osu! plays | [`rules.rs`](../crates/dawsu-hitsounding/src/rules.rs) |
+| Matching hits between difficulties | [`copy/matching.rs`](../crates/dawsu-hitsounding/src/copy/matching.rs) |
+| Shared Base | [`base_layer/`](../crates/dawsu-application/src/base_layer/mod.rs) |
+| Problems and Ranking Criteria checks | [`rc_audit.rs`](../crates/dawsu-application/src/rc_audit.rs), [`sample_checks.rs`](../crates/dawsu-application/src/sample_checks.rs) |
+| Crash recovery copy | [`recovery.rs`](../crates/dawsu-application/src/recovery.rs) |
+| Keysound notes, and turning them into samples | [dawsu-keysounding](../crates/dawsu-keysounding/src/lib.rs), [`keysound_session/`](../crates/dawsu-application/src/keysound_session/mod.rs), [`keysound_export.rs`](../crates/dawsu-application/src/keysound_export.rs) |
+| Live Sync with osu!stable | [dawsu-live-sync](../crates/dawsu-live-sync/src/lib.rs), [`live_sync.rs`](../crates/dawsu-application/src/live_sync.rs) |
+| SoundFonts, SFZ and VST3 plug-ins | [dawsu-audio-instruments](../crates/dawsu-audio-instruments/src/lib.rs), [dawsu-vst3](../crates/dawsu-vst3/src/lib.rs), [the plug-in host](../native/vst3-host) |
+| Reading and writing `.osu` text | [dawsu-osu-format](../crates/dawsu-osu-format/src/file.rs) |
+| Writing any file safely | [`safe_write.rs`](../crates/dawsu-foundation/src/safe_write.rs) |
+
+## The crates, from the bottom up
+
+A crate may only use crates from its own layer or below.
+[`architecture.rs`](../crates/dawsu-application/tests/architecture.rs) holds the exact list for each
+one and fails the tests when a crate breaks it. Rules for one crate are in the `AGENTS.md` beside it.
+
+| Layer | Crates (`dawsu-…`) |
+|---|---|
+| 1 Basics | `foundation` |
+| 2 osu! files | `osu-format`, `songs` |
+| 3 Hitsound and keysound rules | `hitsounding`, `keysounding` |
+| 4 Engines | `audio`, `audio-instruments`, `vst3`, `export`, `live-sync`, `media-pool`, `mv-client`, `sample-analysis`, `sample-editor`, `sound-sets`, `stems`, `updater` |
+| 5 Editing | `editor`, `editor-composer` |
+| 6 The app without a window | `application` |
+| 7 The window | `apps/native`, `apps/ui-workbench` |
+
+Two more stand outside the layers: `test-support` is shared by the tests and never shipped, and
+`test-helper` is the feedback helper in test and beta builds.
+
+## Words in the code
+
+- **Moment**: one point in time that has hits. **Hit**: one lane's sound at a moment.
+- **Lane**: one sample's row on the timeline.
+- **Cue**: one sound for the audio engine to play, with its time and volume.
+- **Compile** and **decompile**: hits to `.osu` lines, and `.osu` lines to hits.
+- **Mix**: one sample file rendered from several sounds.
+- **HS mode**: editing a hitsound difficulty, where a hit without an object gets its own circle.
+- **Scene**: the read-only picture the window draws.
+- **MAP.md** and **LOOK.md** in comments: the log of the finished move to this app, in
+  [`rust/`](../rust/MAP.md). **Tauri** is the old app it replaced.

@@ -1,5 +1,7 @@
 # Decisions: dawsu! to a pure Rust app
 
+> **Status:** Historical. The move finished in `v1.6.0-alpha.1`. For today's code see [docs/code-tour.md](../docs/code-tour.md).
+
 Settled with Yoge on 2026-11-29 (popup rounds in the session that merged PR #170). Numbered in
 order, never renumbered; a changed decision gets a new ADR that supersedes the old one.
 

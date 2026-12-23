@@ -209,6 +209,22 @@ test("Windows is the only active build and release target during the platform pa
   assert.doesNotMatch(checks.slice(checks.indexOf("- name: Format check")), /ubuntu-|macos-/);
 });
 
+test("every outside GitHub action is locked to an exact commit", () => {
+  const dir = join(repoRoot, ".github", "workflows");
+  const uses = readdirSync(dir).flatMap(name => readFileSync(join(dir, name), "utf8").split(/\r?\n/)
+    .filter(line => /^\s*(?:- )?uses:/.test(line)).map(line => `${name}: ${line.trim()}`));
+  assert.ok(uses.length > 0);
+  // A tag such as v5 can be moved to other code later; a commit cannot. The tag stays as a comment.
+  assert.deepEqual(uses.filter(line => !/uses: [\w.-]+\/[\w./-]+@[0-9a-f]{40} # v\d\S*$/.test(line)), []);
+});
+
+test("every file the code tour links to exists", () => {
+  const tour = join(repoRoot, "docs", "code-tour.md");
+  const links = [...readFileSync(tour, "utf8").matchAll(/\]\(([^)#\s]+)(?:#[^)]*)?\)/g)].map(match => match[1]);
+  assert.ok(links.length > 0);
+  assert.deepEqual(links.filter(link => !/^https?:/.test(link) && !existsSync(join(dirname(tour), link))), []);
+});
+
 test("Windows release validates portable only and propagates build failures", () => {
   const yaml = readFileSync(join(repoRoot, ".github/workflows/release.yml"), "utf8").replace(/\r/g, "");
   assert.deepEqual(yaml.split("\njobs:\n")[1].match(/^  [\w-]+:$/gm), ["  package-windows:"]);
