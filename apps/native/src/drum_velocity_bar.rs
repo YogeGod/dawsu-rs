@@ -57,7 +57,7 @@ pub fn show(ui: &mut egui::Ui, zones: &mut VelocityZones, colors: &[Color32], pl
     let bar = Rect::from_min_size(all.min, Vec2::new(all.width(), PARTS));
     let painter = ui.painter_at(all.expand(1.0));
     let base = ui.scope_id().with("velocity-bar");
-    painter.rect_filled(all, CornerRadius::same(3), p.panel);
+    painter.rect_filled(all, CornerRadius::same(crate::theme::RADIUS_MARK), p.panel);
     let x = |velocity: u8| x_of(bar.left(), bar.width(), velocity);
     let middle = |velocity: u8| x(velocity) + bar.width() / 254.0;
     let off = "Turn the drum instrument on to hear this";
@@ -167,7 +167,7 @@ pub fn show(ui: &mut egui::Ui, zones: &mut VelocityZones, colors: &[Color32], pl
             hear.on_hover_text(off);
         }
     }
-    painter.rect_stroke(all, CornerRadius::same(3), Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+    painter.rect_stroke(all, CornerRadius::same(crate::theme::RADIUS_MARK), Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
     if let Some(index) = remove {
         zones.remove(index);
     }

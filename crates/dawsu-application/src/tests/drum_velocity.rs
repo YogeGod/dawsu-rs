@@ -442,6 +442,64 @@ fn rebuilding_again_keeps_the_extra_sounds_and_leaves_the_unticked_ones_out() {
 }
 
 #[test]
+fn another_preset_of_the_instrument_ticks_its_own_sounds() {
+    let scratch = Scratch::new("velocity-other-preset");
+    let mut kit = instrument(&scratch, "GGD Matt Garstka");
+    let preview = kit.preview();
+    kit.rebuild(&preview);
+    // The same instrument with its kick on another note.
+    kit.act("Kick R", |row_index| DrumMapAction::SetMidiNote { row_index, midi_note: Some(3) });
+    kit.act("Splash", |row_index| DrumMapAction::RemoveRows { row_indexes: vec![row_index] });
+    let mut preview = kit.preview();
+    assert!(item(&mut preview, "Kick R").included && item(&mut preview, "Splash").included);
+}
+
+#[test]
+fn a_remembered_split_meets_a_map_with_a_snare_of_its_own() {
+    let scratch = Scratch::new("velocity-remembered-other-map");
+    let mut kit = instrument(&scratch, "GGD Matt Garstka");
+    kit.app.set_drum_vst_state_b64_for_test(Some("c3RhdGU=".into()));
+    let preview = kit.preview();
+    kit.rebuild(&preview);
+    // Remember a split of another map: the same kit with other row ids.
+    let own = kit.rows();
+    let other_scratch = Scratch::new("velocity-remembered-source");
+    let mut other = remembered_split(&other_scratch);
+    let mappings = |scratch: &Scratch| scratch.path("data").join("instrument-mappings");
+    std::fs::create_dir_all(mappings(&scratch)).unwrap();
+    for file in std::fs::read_dir(mappings(&other_scratch)).unwrap().map(Result::unwrap) {
+        std::fs::copy(file.path(), mappings(&scratch).join(file.file_name())).unwrap();
+    }
+    assert!(!own.iter().any(|row| other.rows().iter().any(|r| r.id == row.id)));
+    other.undo();
+
+    kit.act("Snare", |row_index| DrumMapAction::SetInputNote { row_index, note: Some(31) });
+    let mut preview = kit.preview();
+    assert_eq!(item(&mut preview, "Snare").zones.zones().len(), 3, "the split is offered");
+    kit.rebuild(&preview);
+    let inputs: Vec<_> = kit.rows().into_iter().filter(|r| r.midi_note == Some(38)).map(|r| r.input_note).collect();
+    assert_eq!(inputs, [Some(31); 3], "every part listens where the snare does");
+    // Merged by the mapper: it does not come back.
+    let mut preview = kit.preview();
+    let zones = &mut item(&mut preview, "Snare").zones;
+    assert!(zones.remove(1) && zones.remove(0));
+    kit.rebuild(&preview);
+    let mut preview = kit.preview();
+    assert_eq!(item(&mut preview, "Snare").zones.zones().len(), 1);
+}
+
+#[test]
+fn a_remembered_split_can_go_on_separate_lanes_on_a_new_map() {
+    let scratch = Scratch::new("velocity-remembered-apart");
+    let mut kit = remembered_split(&scratch);
+    kit.undo();
+    let mut preview = kit.preview();
+    preview.groups.iter_mut().for_each(|group| group.one_lane = false);
+    kit.rebuild(&preview);
+    assert!(snares(&kit).len() == 3 && kit.rows().iter().all(|row| row.piece.is_none()), "{:?}", snares(&kit));
+}
+
+#[test]
 fn a_part_split_off_listens_where_the_sound_listens() {
     let scratch = Scratch::new("velocity-in-note");
     let mut kit = old_kit(&scratch);

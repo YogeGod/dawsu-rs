@@ -316,7 +316,8 @@ impl DrumView {
             // An untouched sound is matched by its name, like any other row, unless rows are merged.
             let by_id = mode == RebuildMode::Merge || item.zones.is_edited() || item.zones.zones().len() > 1;
             let find = |map: &Option<DrumMap>, zone: &VelocityZone| map.as_ref()?.rows.iter().find(|r| Some(&r.id) == zone.row.as_ref()).cloned();
-            let split_from = item.zones.zones().iter().find_map(|zone| find(&current, zone).or_else(|| find(&confirmed, zone)));
+            let in_map = item.zones.zones().iter().find_map(|zone| find(&current, zone));
+            let remembered = item.zones.zones().iter().find_map(|zone| find(&confirmed, zone));
             for (index, zone) in item.zones.zones().iter().enumerate() {
                 let mut name = drum_library::truncate_utf16(if by_id { zone.name.trim() } else { item.display_name.trim() }, 128);
                 if name.is_empty() {
@@ -335,15 +336,13 @@ impl DrumView {
                     }
                     (_, known) => known,
                 };
-                let mut row = known.unwrap_or_else(|| {
-                    let mut row = new_row(self.library.next_guid(&used), &name, item, &preview.groups[group]);
-                    // A part split off is played the same way as the sound it comes from.
-                    if let Some(from) = split_from.as_ref().filter(|_| zone.row.is_none()) {
-                        (row.input_note, row.midi_channel, row.kind) = (from.input_note, from.midi_channel, from.kind);
-                        (row.choke_group, row.snap_divisor) = (from.choke_group, from.snap_divisor);
-                    }
-                    row
-                });
+                let mut row = known.unwrap_or_else(|| new_row(self.library.next_guid(&used), &name, item, &preview.groups[group]));
+                // A part that is new to the map is played the same way as the sound it comes from.
+                let from = in_map.as_ref().or(remembered.as_ref().filter(|_| zone.row.is_none()));
+                if let Some(from) = from.filter(|_| find(&current, zone).is_none()) {
+                    (row.input_note, row.midi_channel, row.kind) = (from.input_note, from.midi_channel, from.kind);
+                    (row.choke_group, row.snap_divisor) = (from.choke_group, from.snap_divisor);
+                }
                 if item.zones.is_edited() {
                     row.name = name;
                     row.strength = item.zones.strength(index);

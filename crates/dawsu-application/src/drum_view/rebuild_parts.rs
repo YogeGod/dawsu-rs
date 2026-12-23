@@ -107,17 +107,21 @@ impl DrumView {
         let same_kit = same_name || items().any(|item| on_note(item.midi_note).any(|r| named(r, item)));
         let mut notes = [0usize; 128];
         items().for_each(|item| notes[usize::from(item.midi_note.min(127))] += 1);
+        // Another preset of the instrument has other notes: what this map lacks is new there.
+        let same_sounds = same_name && map.rows.iter().filter_map(|row| row.midi_note).all(|note| notes[usize::from(note.min(127))] > 0);
         let confirmed = preview.source == RebuildKitSource::Confirmed;
         for group in &mut preview.groups {
             for item in &mut group.items {
                 // In a kit with another name, an extra sound needs its own name too: the same note can be another drum.
                 let known = same_name || (same_kit && (item.included || on_note(item.midi_note).any(|row| named(row, item))));
                 let alone = known && notes[usize::from(item.midi_note.min(127))] == 1;
-                // A remembered split is only news to a map that has the note as one other sound.
+                // A remembered split is only news to a map that has the note as one other sound. One
+                // with a velocity was set by the mapper, who may have merged its parts.
                 if confirmed
                     && alone
                     && let [row] = on_note(item.midi_note).collect::<Vec<_>>()[..]
                     && row.input_velocity.is_none()
+                    && row.strength.is_none()
                     && item.zones.follow(zone_row(row))
                 {
                     item.included = true;
@@ -134,7 +138,7 @@ impl DrumView {
                 }
                 // A sound the map has is ticked. The same kit without it had it unticked.
                 let has = item.zones.zones().iter().any(|zone| map.rows.iter().any(|row| Some(&row.id) == zone.row.as_ref()));
-                item.included = has || (item.included && !same_name);
+                item.included = has || (item.included && !same_sounds);
             }
             let ids: HashSet<&String> = group.items.iter().flat_map(|item| item.zones.zones()).filter_map(|zone| zone.row.as_ref()).collect();
             let rows: Vec<&DrumRow> = map.rows.iter().filter(|row| ids.contains(&row.id)).collect();
@@ -161,9 +165,9 @@ pub(super) fn arrange(preset: &mut DrumMap, before: Option<&DrumMap>, preview: &
         let sounds: Vec<&Placed> = placed.iter().filter(|p| (p.group, p.piece.as_ref()) == key).collect();
         let changed = group.one_lane_now != Some(group.one_lane);
         if !group.one_lane {
-            if group.one_lane_now == Some(true) {
-                preset.rows.iter_mut().filter(|row| sounds.iter().any(|p| p.id == row.id)).for_each(|row| row.piece = None);
-            }
+            // Rows of a remembered kit bring their lane along. Lanes made by hand stay.
+            let apart = |row: &DrumRow| (group.one_lane_now == Some(true) || is_new(&row.id)) && sounds.iter().any(|p| p.id == row.id);
+            preset.rows.iter_mut().filter(|row| apart(row)).for_each(|row| row.piece = None);
             continue;
         }
         let name = key.1.map_or(group.name.as_str(), String::as_str);
