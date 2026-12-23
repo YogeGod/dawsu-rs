@@ -16,6 +16,7 @@ mod hit_timeline;
 mod rows;
 mod settings_panel;
 #[cfg(test)]
+#[path = "smoke_tests/export_window.rs"]
 pub(crate) mod smoke;
 mod verify_text;
 mod words;
