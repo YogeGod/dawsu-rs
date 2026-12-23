@@ -48,6 +48,9 @@ pub(super) fn export_label(count: usize) -> String {
     if count == 0 { "Export".into() } else { format!("Export to {}", counted(count, "difficulty", "difficulties")) }
 }
 
+/// The button for an `.osz`, which opens the Save dialog first.
+pub(super) const EXPORT_OSZ: &str = "Export .osz…";
+
 /// What a row says after the difficulty's name.
 pub(super) fn status(found: &Found) -> Vec<(Tone, String)> {
     if found.failed.is_some() {

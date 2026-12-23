@@ -173,7 +173,7 @@ Hitting **Export…** shows you the whole plan before anything touches disk.
 - Mute slider ends without a hit with `5%` green lines, and choose whether a file that only holds osu!'s default sounds is written.
 - **Trim and fix samples** takes the silence before a sound away (so hits don't chew into tight OD windows) and pads anything under 25 ms, while flagging MP3 hitsounds and sample rates above 48 kHz.
 - Before writing, dawsu! reads its own output back to make sure the `.osu` parses cleanly, objects and red lines stayed put, hitsounds round-trip, and every sample exists. If a difficulty looks wrong, export waits until you switch it off.
-- Write straight into your mapset or into a separate hitsound-only folder (`16-bit WAV`, `32-bit float WAV`, or `Ogg Vorbis`). Old files are listed first and moved outside your mapset — nothing gets deleted behind your back.
+- Write straight into the `.osu` files of your mapset, into one `.osz` with the whole mapset, or into a separate hitsound-only folder (`16-bit WAV`, `32-bit float WAV`, or `Ogg Vorbis`). Old files are listed first and moved outside your mapset — nothing gets deleted behind your back.
 
 ### Keysounds in a piano roll
 
