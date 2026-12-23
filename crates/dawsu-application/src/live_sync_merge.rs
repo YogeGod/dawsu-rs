@@ -1,14 +1,21 @@
 //! Off-thread `.osu` parsing and undo-safe 3-way hitsound diff-merge for `osu!stable` Live Sync.
 
+use crate::app_save_io::Merged;
 use crate::{Application, Document};
-use dawsu_hitsounding::{Decompiled, Hitsounds, decompile};
-use dawsu_live_sync::{LiveSyncStatus, SyncDirection, TosuClientKind, TosuSnapshot, apply_merge_to_hitsounds, compute_three_way_merge};
+use dawsu_foundation::SampleIdentity;
+use dawsu_hitsounding::reanchor::Reanchor;
+use dawsu_hitsounding::{Decompiled, Hitsounds, MomentId, decompile};
+use dawsu_live_sync::{LiveSyncStatus, SyncDirection, TosuClientKind, TosuSnapshot, apply_merge_edits, compute_three_way_merge};
 use dawsu_osu_format::OsuFile;
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 mod delivery;
+mod keep_mine;
+mod own_circles;
 pub(crate) use delivery::Delivery;
 
 const RELOAD_ECHO_NS: i64 = 900_000_000;
@@ -23,6 +30,25 @@ pub(crate) struct ParsedDiskOsu {
     pub(crate) hits: Hitsounds,
     pub(crate) recovery_order: crate::recovery::DiskOrder,
     pub(crate) files: Vec<String>,
+    /// The map as dawsu! last read or wrote it.
+    known: Option<Known>,
+}
+
+/// The map as dawsu! last read or wrote it, read back from those bytes. The hits in dawsu! can say
+/// more than the map does, so only this tells what osu! changed.
+struct Known {
+    file: OsuFile,
+    hits: Hitsounds,
+}
+
+impl Known {
+    fn read(bytes: Vec<u8>, files: &[String]) -> Option<Self> {
+        let file = OsuFile::read(bytes).file;
+        match decompile(&file, files, &|| false, &mut |_, _| {}) {
+            Decompiled::Done(hits) => Some(Self { file, hits }),
+            _ => None,
+        }
+    }
 }
 
 pub(crate) enum DiskParseOutcome {
@@ -31,29 +57,9 @@ pub(crate) enum DiskParseOutcome {
     TransientError,
 }
 
-// Line IDs belong to one parse. Match each owned circle to at most one disk
-// circle, preferring identical bytes when several share a timestamp.
-fn reanchor_owned_circles(doc: &mut Document, disk: &OsuFile) {
-    use std::collections::BTreeMap;
-    if doc.owned_hs_circles.is_empty() {
-        return;
-    }
-    let centered = |obj: &dawsu_osu_format::HitObject| obj.x() == 256.0 && obj.y() == 192.0 && matches!(obj.kind(), dawsu_osu_format::ObjectKind::Circle);
-    let mut candidates = BTreeMap::<i64, Vec<_>>::new();
-    for obj in disk.hit_objects().iter().filter(|o| centered(o)) {
-        candidates.entry(obj.time().round() as i64).or_default().push(obj.line());
-    }
-    let old_lines: BTreeMap<_, _> = doc.compile_base.lines().map(|line| (line.id(), line.content())).collect();
-    let new_lines: BTreeMap<_, _> = disk.lines().map(|line| (line.id(), line.content())).collect();
-    let owned = std::mem::take(&mut doc.owned_hs_circles);
-    for obj in doc.compile_base.hit_objects().iter().filter(|o| owned.contains(&o.line()) && centered(o)) {
-        if let Some(lines) = candidates.get_mut(&(obj.time().round() as i64))
-            && !lines.is_empty()
-        {
-            let at = lines.iter().position(|id| new_lines.get(id) == old_lines.get(&obj.line())).unwrap_or(0);
-            doc.owned_hs_circles.insert(lines.remove(at));
-        }
-    }
+/// The lanes a hit plays.
+fn played(hits: &Hitsounds) -> BTreeSet<SampleIdentity> {
+    hits.moments().iter().flat_map(|moment| moment.hits()).cloned().collect()
 }
 
 impl Application {
@@ -71,10 +77,15 @@ impl Application {
         let path = doc.path.clone();
         let last_sha = doc.last_synced_sha256.clone();
         let pending = doc.pending.clone();
+        let known = doc.file.original_bytes().to_vec();
         let (tx, rx) = mpsc::channel();
         self.plugins.live_sync.parse_job = Some(rx);
         std::thread::spawn(move || {
-            let outcome = parse_disk_osu_worker(generation, path, &last_sha, &pending);
+            let root = path.parent().map(Path::to_path_buf).unwrap_or_default();
+            let mut outcome = parse_disk_osu_worker(generation, path, &last_sha, &pending);
+            if let DiskParseOutcome::Parsed(parsed) = &mut outcome {
+                parsed.known = crate::pending::listing(&root, &pending).ok().and_then(|files| Known::read(known, &files));
+            }
             let _ = tx.send(outcome);
         });
     }
@@ -92,15 +103,18 @@ impl Application {
             }
             Some(Err(mpsc::TryRecvError::Disconnected)) => {
                 self.plugins.live_sync.parse_job = None;
-                self.doc_session.osu_watch.invalidate_stamp();
-                None
+                Some(DiskParseOutcome::TransientError)
             }
             _ => None,
         };
         match outcome {
-            Some(DiskParseOutcome::Unchanged) | None => {}
+            None => {}
+            Some(DiskParseOutcome::Unchanged) => self.osu_version_is_known(),
             Some(DiskParseOutcome::TransientError) => {
-                self.doc_session.osu_watch.invalidate_stamp();
+                // After "Keep my edits" the notice stays, and the mapper tries again.
+                if !self.osu_version_is_unreadable() || self.live_sync_runs() {
+                    self.doc_session.osu_watch.invalidate_stamp();
+                }
             }
             Some(DiskParseOutcome::Parsed(parsed)) => {
                 self.apply_live_sync_disk_merge(*parsed);
@@ -108,55 +122,109 @@ impl Application {
         }
     }
 
-    /// Applies a parsed on-disk `.osu` update via 3-way hitsound diff-merge into `Composer::history`.
+    /// Applies a parsed on-disk `.osu` update via 3-way hitsound diff-merge into `Composer::history`,
+    /// or after "Keep my edits" the way [`keep_mine`] says.
     ///
-    /// Reanchors every snapshot in `EditHistory` BEFORE recording the `"Sync from osu!"` step so
+    /// Reanchors every snapshot in `EditHistory` BEFORE recording the merge as a step so
     /// pressing Undo never restores stale `ObjectId(LineId)` values and Save compiles with zero
     /// `LineRefused` errors.
     pub(crate) fn apply_live_sync_disk_merge(&mut self, parsed: ParsedDiskOsu) {
         if parsed.generation != self.doc_session.document_generation || !self.doc_session.document.as_ref().is_some_and(|d| d.path == parsed.path) {
             return;
         }
-        let (plan, path, changed_beat_divisor) = {
+        let keep = self.keeping_my_edits();
+        let given_up = self.given_up_sliders();
+        let (plan, said, path, changed_beat_divisor) = {
             let doc = self.doc_session.document.as_mut().expect("verified open document");
             let changed_beat_divisor = crate::live_sync_ops::changed_osu_file_beat_divisor(&doc.file, &parsed.file);
-            let mut plan = compute_three_way_merge(&doc.sync_base, doc.composer.hitsounds(), &parsed.hits);
-            let Some(retained) = doc.delivery.guard_bodies(doc.composer.hitsounds(), &parsed.hits) else {
-                self.doc_session.external_osu_changed = true;
-                self.plugins.live_sync.auto_push_due = None;
-                self.shell.status = "A changed slider no longer matches the disk map. Local edits kept. Review before reopening.".into();
-                self.bump_view_revision();
-                return;
-            };
-            doc.delivery.guard_disk(doc.composer.hitsounds(), &mut plan);
+            let known = parsed
+                .known
+                .or_else(|| Known::read(doc.file.original_bytes().to_vec(), &doc.files))
+                .unwrap_or_else(|| Known { file: doc.file.clone(), hits: doc.sync_base.clone() });
+            let own = own_circles::find(doc, &known, &parsed.file, &parsed.hits);
+            let drawn = own.in_the_map(doc.composer.hitsounds());
+            let mut reanchor = Reanchor::new(&parsed.hits).with_own_circles(&parsed.file, own.anchors());
+            let partners = reanchor.body_partners(doc.composer.hitsounds());
             let mut local_tick_changes = crate::tick_sounds::unsaved_tick_changes(doc);
-            crate::tick_sounds::retain_for_hits(&mut local_tick_changes, &parsed.hits);
+            let lost_ticks = crate::tick_sounds::retain_for_hits(&mut local_tick_changes, &parsed.hits);
+            let mut said = Merged::default();
+            // Loose hits whose circle osu! changed or does not have: the map still needs them.
+            let mut unwritten = false;
+            let (plan, bodies) = if keep {
+                let kept = keep_mine::plan(doc, &drawn, &known, &parsed.hits, &reanchor, &own);
+                let lost = keep_mine::lost_sliders(doc, &kept, &lost_ticks);
+                if lost.iter().any(|time| !given_up.contains(time)) {
+                    return self.ask_about_sliders(lost);
+                }
+                doc.delivery.move_bodies(&partners, Some(kept.body_conflicts));
+                reanchor = reanchor.dropping(&doc.written, kept.staying);
+                (said.both, said.loose, said.gone) = (kept.both, kept.loose, kept.gone);
+                (kept.plan, kept.bodies)
+            } else {
+                let mut plan = compute_three_way_merge(&own.in_the_map(&doc.sync_base), &drawn, &parsed.hits);
+                let theirs = reanchor.moment_partners(&drawn);
+                let changed = |id: MomentId| theirs[id.0].is_none_or(|now| !own.is_as_known(now, &known.hits, &parsed.hits));
+                plan.external_edits.retain(|edit| changed(edit.moment_id));
+                plan.conflicts.retain(|conflict| changed(conflict.moment_id));
+                let Some(retained) = doc.delivery.guard_bodies(doc.composer.hitsounds(), &parsed.hits) else {
+                    return self.stop_merge();
+                };
+                doc.delivery.guard_disk(doc.composer.hitsounds(), &mut plan);
+                doc.delivery.move_bodies(&partners, None);
+                let (changed, without) = own.changed(doc, &drawn, &known.hits, &parsed.hits);
+                said.both = changed;
+                unwritten = changed > 0 || !without.is_empty();
+                (plan, retained)
+            };
             let was_clean = !doc.composer.history.is_dirty();
+            let played_before = played(doc.composer.hitsounds());
+            let hits = doc.composer.hitsounds();
+            let shown: BTreeSet<_> = hits.lanes().iter().map(|lane| &lane.identity).filter(|lane| !hits.is_lane_hidden(lane)).cloned().collect();
 
             // Reanchor every history snapshot first so Undo/Redo always target parsed.file's LineIds.
+            let reanchor = RefCell::new(reanchor);
             doc.composer.history.update_external(|h| {
-                h.reanchor_to_disk(&parsed.hits);
+                h.take_off(&own.taken_out);
+                reanchor.borrow_mut().apply(h);
             });
+            keep_mine::move_written(&mut doc.written, &mut reanchor.borrow_mut(), &known, &parsed.hits, &own);
             doc.composer.refresh_object_times();
             doc.recovery_order = parsed.recovery_order;
 
-            if plan.has_external_changes() || plan.has_conflicts() || !retained.is_empty() {
-                let _ = doc.composer.history.apply("Sync from osu!", true, |h| {
-                    apply_merge_to_hitsounds(h, &parsed.hits, &plan);
-                    for (i, state) in retained {
+            if plan.has_external_changes() || plan.has_conflicts() || !bodies.is_empty() || unwritten {
+                let _ = doc.composer.history.apply(if keep { "Keep my edits" } else { "Sync from osu!" }, true, |h| {
+                    apply_merge_edits(h, &plan);
+                    for (i, state) in bodies {
                         h.set_body_state(i, state);
                     }
                     Ok::<_, std::convert::Infallible>(())
                 });
             }
-            if !plan.has_conflicts() && doc.delivery.body_conflicts.is_empty() {
+            doc.delivery.noted.extend(own.now_on_circles(doc.composer.hitsounds(), &parsed.hits));
+            if keep || unwritten {
+                doc.composer.history.mark_unsaved();
+            }
+            if !plan.has_conflicts() && doc.delivery.body_conflicts.is_empty() && local_tick_changes.is_empty() {
                 let matches_disk =
                     doc.composer.hitsounds().moments().iter().all(|m| !m.is_changed()) && doc.composer.hitsounds().bodies().iter().all(|b| !b.is_changed());
-                if local_tick_changes.is_empty() && ((was_clean && plan.orphaned_count == 0) || matches_disk) {
+                said.nothing_left = keep && said.loose.is_empty() && keep_mine::nothing_left_to_save(doc);
+                if said.nothing_left || !keep && !unwritten && ((was_clean && plan.orphaned_count == 0) || matches_disk) {
                     doc.composer.history.mark_clean();
                 }
             }
 
+            // osu! plays mixes: they get no row. A hidden lane shows when osu! put its first hit there.
+            let hits = doc.composer.hitsounds();
+            let plays = played(hits);
+            let hide: Vec<_> =
+                doc.recovered_outputs.iter().filter(|lane| hits.lane(lane).is_some() && !shown.contains(*lane) && !plays.contains(*lane)).collect();
+            let show: Vec<_> = plays.difference(&played_before).filter(|lane| hits.is_lane_hidden(lane)).collect();
+            if !hide.is_empty() || !show.is_empty() {
+                doc.composer.history.update_external(|h| {
+                    hide.iter().for_each(|lane| h.set_lane_hidden(lane, true));
+                    show.iter().for_each(|lane| h.set_lane_hidden(lane, false));
+                });
+            }
             for lane in doc.composer.history.document().lanes() {
                 if !doc.composer.lanes.contains(&lane.identity) {
                     doc.composer.lanes.push(lane.identity.clone());
@@ -169,19 +237,21 @@ impl Application {
                 doc.bookmarks = crate::bookmarks::import(&parsed.file);
             }
 
-            reanchor_owned_circles(doc, &parsed.file);
+            doc.owned_hs_circles = own.lines;
+            doc.saved_circles = None;
+            // The hits have the volumes of an unsaved line. Written as a line, it would go over osu!'s.
+            doc.volume_line_envelope = None;
             doc.file = parsed.file.clone();
             doc.compile_base = parsed.file;
             // Keep the existing Undo keys: this merge changes generation, not opens.
             crate::tick_sounds::replay(&mut doc.file, &local_tick_changes);
             crate::tick_sounds::replay(&mut doc.compile_base, &local_tick_changes);
-            doc.written = parsed.hits.clone();
             doc.sync_base = parsed.hits;
             doc.last_synced_sha256 = parsed.sha256;
             doc.files = parsed.files;
             doc.left_out.clear();
 
-            (plan, doc.path.clone(), changed_beat_divisor)
+            (plan, said, doc.path.clone(), changed_beat_divisor)
         };
 
         self.drop_autosave();
@@ -203,18 +273,32 @@ impl Application {
             self.apply_live_beat_divisor(div);
         }
         self.plugins.live_sync.pending_conflicts = plan.conflicts;
-        self.plugins.live_sync.last_orphaned_count = plan.orphaned_count;
+        self.plugins.live_sync.last_orphaned_count = if keep { said.loose.len() } else { plan.orphaned_count };
         self.plugins.live_sync.bump_coarse_revision();
 
-        self.shell.status = if self.edit_disputed() {
-            format!("Resolve {} conflict(s) before saving.", self.dispute_count())
+        let done = if self.edit_disputed() {
+            match self.dispute_count() {
+                1 => "1 hit is different in osu! and dawsu!. Pick Take osu! or Keep dawsu! before you save.".into(),
+                n => format!("{n} hits are different in osu! and dawsu!. Pick Take osu! or Keep dawsu! before you save."),
+            }
+        } else if keep {
+            said.done().into()
         } else if plan.orphaned_count > 0 {
             format!("Synced from osu! ({} local hit moment(s) preserved as orphaned hits).", plan.orphaned_count)
         } else {
             "Synced changes from osu!".into()
         };
+        self.shell.status = said.with_counts(done);
 
         self.sync_audio();
+        self.bump_view_revision();
+    }
+
+    /// A changed slider has no slider in osu!'s version, so Live Sync merges nothing.
+    fn stop_merge(&mut self) {
+        self.doc_session.external_osu_changed = true;
+        self.plugins.live_sync.auto_push_due = None;
+        self.shell.status = "A changed slider no longer matches the disk map. Local edits kept. Review before reopening.".into();
         self.bump_view_revision();
     }
 
@@ -502,7 +586,7 @@ fn parse_disk_osu_worker(generation: u64, path: PathBuf, last_sha: &str, pending
         _ => return DiskParseOutcome::TransientError,
     };
     let recovery_order = std::sync::Arc::new(hits.moments().iter().enumerate().map(|(i, m)| (m.place(), i)).collect());
-    DiskParseOutcome::Parsed(Box::new(ParsedDiskOsu { generation, path, sha256, file: read.file, hits, recovery_order, files: disk_files }))
+    DiskParseOutcome::Parsed(Box::new(ParsedDiskOsu { generation, path, sha256, file: read.file, hits, recovery_order, files: disk_files, known: None }))
 }
 
 #[cfg(test)]
@@ -600,7 +684,7 @@ SliderTickRate: 1
         wait_idle(&mut app);
         assert_eq!(std::fs::read_to_string(&app.document().unwrap().path).unwrap(), BASE_MAP);
         assert!(!target.exists() && app.has_dirty_keysounds());
-        assert!(!app.save_review_pending() && app.error().is_some_and(|e| e.contains("conflicts")));
+        assert!(!app.save_review_pending() && app.error().is_some_and(|e| e.contains("Pick Take osu! or Keep dawsu!")));
     }
 
     #[test]

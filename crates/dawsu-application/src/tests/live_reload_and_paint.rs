@@ -141,7 +141,7 @@ mod live_osu_reload_tests {
     }
 
     #[test]
-    fn dirty_document_keeps_edits_on_external_osu_change_and_supports_dismiss_and_reload() {
+    fn dirty_document_keeps_edits_on_external_osu_change_and_supports_keep_and_reload() {
         let scratch = Scratch::new("live-osu-reload-dirty");
         let path = scratch.path("Artist - Song (Mapper) [Hard].osu");
         std::fs::write(&path, BASE_MAP).unwrap();
@@ -178,12 +178,21 @@ mod live_osu_reload_tests {
         assert_eq!(app.document().unwrap().composer.hitsounds().moments().len(), 1, "external file must not overwrite dirty document");
         assert!(app.document().unwrap().composer.hitsounds().moments()[0].has_hit(&clap), "mapper's unsaved Clap hit must still be present");
 
-        // Choose "Keep my edits": clears notice and does not re-trigger for the same bytes.
-        app.dismiss_external_osu_change();
+        // Choose "Keep my edits": the edit goes onto the new version, and the notice goes away.
+        app.keep_my_edits();
+        for _ in 0..2000 {
+            app.poll();
+            if !app.doc_session.external_osu_changed {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert!(!app.doc_session.external_osu_changed);
         assert!(app.is_dirty());
+        assert_eq!(app.document().unwrap().composer.hitsounds().moments().len(), 2);
+        assert!(app.document().unwrap().composer.hitsounds().moments()[0].has_hit(&clap));
         app.poll();
-        assert!(!app.doc_session.external_osu_changed, "dismissed external edit must not re-alert on subsequent polls");
+        assert!(!app.doc_session.external_osu_changed, "the version that was kept must not re-alert on subsequent polls");
 
         // External edit #2: add hitobject at 3000 ms -> alerts again.
         let updated2 = format!("{updated1}320,210,3000,1,0,0:0:0:0:\n");

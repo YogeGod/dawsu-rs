@@ -35,6 +35,10 @@ impl Application {
                     if let Some(d) = self.doc_session.document.as_mut()
                         && !report.published_mixes.is_empty()
                     {
+                        // A mix is only a file for osu!: it never becomes a row of its own.
+                        let sound = |name: &String| dawsu_hitsounding::rules::read_sample_file_name(name).unwrap_or_else(|| SampleIdentity::File(name.clone()));
+                        let new = report.published_mixes.iter().map(sound).filter(|lane| d.composer.hitsounds().lane(lane).is_none());
+                        d.recovered_outputs.extend(new);
                         d.files.extend(report.published_mixes);
                         d.files.sort();
                         d.files.dedup();
@@ -59,15 +63,13 @@ impl Application {
                         target.on_save_generation_bump(prev_gen, self.doc_session.document_generation);
                     }
                     self.save_export.export.clear();
-                    d.written = last_written(&compiled, hs_mode);
-                    let next = mixed.clone().unwrap_or_else(|| d.written.clone());
-                    if self.shell.preferences.live_sync_enabled
+                    let before = std::mem::replace(&mut d.written, last_written(&compiled, hs_mode));
+                    let live = self.shell.preferences.live_sync_enabled
                         && !self.plugins.live_sync.paused
-                        && self.shell.preferences.live_sync_direction == dawsu_live_sync::SyncDirection::Bidirectional
-                    {
-                        d.delivery.saved(&d.sync_base, &next);
-                    }
-                    d.sync_base = next;
+                        && self.shell.preferences.live_sync_direction == dawsu_live_sync::SyncDirection::Bidirectional;
+                    d.delivery.saved(&before, &d.written, d.composer.hitsounds(), live);
+                    d.saved_circles = report.hs_circle_ownership.clone();
+                    d.sync_base = mixed.clone().unwrap_or_else(|| d.written.clone());
                     d.left_out = report.left_out;
                     d.silent_hitnormals = report.silent_hitnormals;
                     // The difficulty is written, even when a step below returns early.
@@ -208,6 +210,7 @@ impl Application {
                 keysound_error.is_none()
             }
             Err(e) => {
+                self.show_notice_after(&e);
                 self.shell.error = Some(self.save_ended(then_export, &e));
                 self.shell.status = "Save did not complete; edits kept".into();
                 self.on_live_sync_save_finished(&path, false, version);

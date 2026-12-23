@@ -53,7 +53,7 @@ dawsu! works alongside both **osu!stable** (including un!stable / Mapping Tools 
 - **Open from osu!:** Click **Open from osu!** on the Start screen (or **File → Open from osu!**).
   - For **osu!stable**, open the beatmap in the osu! editor (or run Mapping Tools IPC) and make sure your Songs folder is configured.
   - For **osu!lazer**, use **File → Edit externally** inside osu!lazer's beatmap editor first, then click **Open from osu!** in dawsu!.
-- **Live external edit protection:** If you save changes in osu! while the same difficulty is open in dawsu!, dawsu! auto-reloads when you have no unsaved edits, or shows a **`.osu changed on disk`** banner with **Reload from disk** and **Keep my edits** when you do.
+- **Live external edit protection:** If you save changes in osu! while the same difficulty is open in dawsu!, dawsu! auto-reloads when you have no unsaved edits, or shows a **`.osu changed on disk`** banner with **Reload from disk** and **Keep my edits** when you do. **Keep my edits** puts your unsaved hits on the new version, and Save writes them.
 - **Reload osu! after Save:** Enable **Preferences → General → Reload osu! editor after Save** (or use **File → Reload in osu!** manually):
   - With **osu!stable** on Windows, dawsu! brings the matching osu! editor window forward and sends <kbd>Ctrl</kbd>+<kbd>L</kbd> + <kbd>Enter</kbd> to reload.
   - With **osu!lazer** `Edit externally`, dawsu! reminds you to click **Finish** in osu!lazer to apply your saved changes.

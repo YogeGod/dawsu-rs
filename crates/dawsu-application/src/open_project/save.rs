@@ -49,7 +49,7 @@ impl Application {
             return Err("Finish or cancel the current drag before saving.".into());
         }
         if self.edit_disputed() {
-            return Err("Resolve the osu! hitsound conflicts before saving.".into());
+            return Err("Some hits are different in osu! and dawsu!. Pick Take osu! or Keep dawsu! first.".into());
         }
         let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
         if let Some(problem) = &document.project_save_block {

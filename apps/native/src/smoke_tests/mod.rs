@@ -31,6 +31,7 @@ mod fix06_drumstick_cursor;
 mod fix09_transport_center;
 mod hs_labels;
 mod inspector_entry;
+mod keep_edits_card;
 mod keysounds_wave_a;
 mod keysounds_wave_b;
 mod keysounds_wave_c_export;

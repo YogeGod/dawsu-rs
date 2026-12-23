@@ -123,6 +123,8 @@ impl Application {
                 restore: Default::default(),
                 revert_requested: false,
                 external_osu_changed: false,
+                keep_edits: None,
+                lost_sliders: None,
                 sample_watch: sample_watch::Watch::default(),
                 osu_watch: osu_watch::OsuWatch::default(),
                 silent_switch_decides: Default::default(),

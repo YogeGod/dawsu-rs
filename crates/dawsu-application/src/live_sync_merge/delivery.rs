@@ -1,4 +1,5 @@
 use crate::Application;
+use dawsu_hitsounding::reanchor::match_moments;
 use dawsu_hitsounding::{Hitsounds, MomentId};
 use dawsu_live_sync::{MomentHitsSnapshot, SyncConflict, ThreeWayMergeResult};
 use std::collections::{HashMap, HashSet};
@@ -17,24 +18,54 @@ pub(crate) struct Delivery {
     pub(crate) body_conflicts: HashMap<usize, dawsu_hitsounding::BodyState>,
     pub(crate) protected_bodies: HashSet<usize>,
     pub(crate) observed_bodies: HashMap<usize, dawsu_hitsounding::BodyState>,
+    /// The hits and sliders that a Save changed since the map was opened, with Live Sync or not.
+    pub(crate) noted: HashSet<MomentId>,
+    pub(crate) noted_bodies: HashSet<usize>,
 }
 
 impl Delivery {
-    pub(crate) fn saved(&mut self, previous: &Hitsounds, next: &Hitsounds) {
-        self.unconfirmed = true;
-        self.requested = false;
-        self.pending = None;
-        self.sending = None;
-        for (i, b) in next.bodies().iter().enumerate() {
-            if previous.bodies().get(i).is_none_or(|old| old.start() != b.start() || old.state() != b.state()) {
-                self.protected_bodies.insert(i);
-            }
+    /// Notes what a Save wrote: `next` where it differs from the Save before it, `previous`. `drawn`
+    /// are the hits as they are now. With `live`, osu! may still hold an older version.
+    pub(crate) fn saved(&mut self, previous: &Hitsounds, next: &Hitsounds, drawn: &Hitsounds, live: bool) {
+        let bodies: Vec<_> = next
+            .bodies()
+            .iter()
+            .enumerate()
+            .filter(|(i, b)| previous.bodies().get(*i).is_none_or(|old| old.start() != b.start() || old.state() != b.state()))
+            .map(|(i, _)| i)
+            .collect();
+        let before = match_moments(next.moments(), previous.moments());
+        let moments: Vec<_> = match_moments(next.moments(), drawn.moments())
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| before[*i].is_none_or(|old| !previous.moments()[old].plays_like(&next.moments()[*i])))
+            .filter_map(|(_, now)| now.map(MomentId))
+            .collect();
+        self.noted_bodies.extend(&bodies);
+        self.noted.extend(&moments);
+        if live {
+            self.unconfirmed = true;
+            self.requested = false;
+            self.pending = None;
+            self.sending = None;
+            self.protected_bodies.extend(&bodies);
+            self.protected.extend(&moments);
         }
-        for (i, m) in next.moments().iter().enumerate() {
-            if previous.moments().get(i).is_none_or(|old| old.time() != m.time() || MomentHitsSnapshot::from_moment(old) != MomentHitsSnapshot::from_moment(m))
-            {
-                self.protected.insert(MomentId(i));
-            }
+    }
+
+    /// The numbers of the sliders after a merge: `partners` has the old one of each. `kept` are the
+    /// sliders to ask about after "Keep my edits".
+    pub(super) fn move_bodies(&mut self, partners: &[Option<usize>], kept: Option<HashMap<usize, dawsu_hitsounding::BodyState>>) {
+        let moved = |old: &HashSet<usize>| -> HashSet<usize> {
+            partners.iter().enumerate().filter(|(_, partner)| partner.is_some_and(|index| old.contains(&index))).map(|(index, _)| index).collect()
+        };
+        self.noted_bodies = moved(&self.noted_bodies);
+        // Live Sync has moved its own in `guard_bodies`.
+        if let Some(conflicts) = kept {
+            self.protected_bodies = moved(&self.protected_bodies);
+            self.observed_bodies.clear();
+            self.observed.clear();
+            self.body_conflicts = conflicts;
         }
     }
 
@@ -226,7 +257,7 @@ impl Application {
     pub(crate) fn delivery_status(&self) -> Option<&'static str> {
         let doc = self.doc_session.document.as_ref()?;
         if self.edit_disputed() {
-            Some("Resolve conflicting hits before saving.")
+            Some("Some hits are different in osu! and dawsu!. Pick Take osu! or Keep dawsu! first.")
         } else if self.plugins.live_sync.auto_push_due.is_some() {
             Some("Save pending. Waiting for both editors to pause.")
         } else if doc.delivery.pending.is_some() {

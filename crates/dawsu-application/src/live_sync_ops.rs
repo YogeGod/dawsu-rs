@@ -715,12 +715,14 @@ impl Application {
                 doc.delivery.observed.remove(&conflict.moment_id);
                 if take_osu {
                     doc.delivery.protected.remove(&conflict.moment_id);
+                    doc.delivery.noted.remove(&conflict.moment_id);
                 }
             }
             for i in bodies.keys() {
                 doc.delivery.observed_bodies.remove(i);
                 if take_osu {
                     doc.delivery.protected_bodies.remove(i);
+                    doc.delivery.noted_bodies.remove(i);
                 }
             }
             let _ = doc.composer.history.apply("Resolve osu! sync conflicts", take_osu, |h| {
@@ -733,11 +735,12 @@ impl Application {
                 Ok::<_, std::convert::Infallible>(())
             });
         }
+        let hits = if count == 1 { "1 hit".to_string() } else { format!("{count} hits") };
         if take_osu {
             self.sync_audio();
-            self.shell.status = format!("Applied osu!'s hitsounds on {count} conflicted moment(s).");
+            self.shell.status = format!("Took osu!'s version of {hits}.");
         } else {
-            self.shell.status = format!("Kept dawsu!'s hitsounds on {count} conflicted moment(s).");
+            self.shell.status = format!("Kept dawsu!'s version of {hits}.");
         }
         self.plugins.live_sync.bump_coarse_revision();
         self.bump_view_revision();

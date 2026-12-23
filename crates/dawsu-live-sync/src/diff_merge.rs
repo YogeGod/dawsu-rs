@@ -5,7 +5,7 @@
 //! surfaces same-moment conflicts with both snapshots so the UI can offer `"Keep dawsu! | Take osu!"`.
 
 use dawsu_foundation::SampleIdentity;
-use dawsu_hitsounding::reanchor::{PlaceKind, REANCHOR_TIME_TOLERANCE_MS, place_kind};
+use dawsu_hitsounding::reanchor::{PlaceKind, REANCHOR_TIME_TOLERANCE_MS, match_moments, place_kind};
 use dawsu_hitsounding::{Hitsounds, Moment, MomentId, Place};
 use std::collections::BTreeMap;
 
@@ -80,8 +80,8 @@ pub fn compute_three_way_merge(sync_base: &Hitsounds, current: &Hitsounds, incom
     let cur_moments = current.moments();
     let inc_moments = incoming.moments();
 
-    let base_to_cur = match_object_moments_1to1(base_moments, cur_moments, REANCHOR_TIME_TOLERANCE_MS);
-    let base_to_inc = match_object_moments_1to1(base_moments, inc_moments, REANCHOR_TIME_TOLERANCE_MS);
+    let base_to_cur = match_moments(base_moments, cur_moments);
+    let base_to_inc = match_moments(base_moments, inc_moments);
 
     let mut matched_inc = vec![false; inc_moments.len()];
     let mut matched_cur = vec![false; cur_moments.len()];
@@ -191,7 +191,11 @@ pub fn compute_three_way_merge(sync_base: &Hitsounds, current: &Hitsounds, incom
 /// 3. Keeps dawsu!'s local version on conflicted moments and orphaned hits intact.
 pub fn apply_merge_to_hitsounds(target: &mut Hitsounds, incoming: &Hitsounds, plan: &ThreeWayMergeResult) {
     target.reanchor_to_disk(incoming);
+    apply_merge_edits(target, plan);
+}
 
+/// Steps 2 and 3 of [`apply_merge_to_hitsounds`], for a `target` that is reanchored already.
+pub fn apply_merge_edits(target: &mut Hitsounds, plan: &ThreeWayMergeResult) {
     for edit in &plan.external_edits {
         if edit.moment_id.0 < target.moments().len() {
             target.apply_external_moment_hits(edit.moment_id, edit.snapshot.default_volume, edit.snapshot.hits.iter().map(|(lane, vol)| (lane.clone(), *vol)));
@@ -234,35 +238,6 @@ pub fn apply_conflict_resolution(target: &mut Hitsounds, conflicts: &[SyncConfli
         }
     }
     updated
-}
-
-fn match_object_moments_1to1(src: &[Moment], dst: &[Moment], tolerance_ms: f64) -> Vec<Option<usize>> {
-    let mut used_dst = vec![false; dst.len()];
-    let mut mapping = vec![None; src.len()];
-
-    for (src_idx, src_m) in src.iter().enumerate() {
-        let kind = place_kind(src_m.place());
-        if kind == PlaceKind::NoObject {
-            continue;
-        }
-        let target_ms = src_m.time().ms();
-        let best = dst
-            .iter()
-            .enumerate()
-            .filter(|(dst_idx, dst_m)| !used_dst[*dst_idx] && place_kind(dst_m.place()) == kind)
-            .filter_map(|(dst_idx, dst_m)| {
-                let delta = (dst_m.time().ms() - target_ms).abs();
-                (delta <= tolerance_ms).then_some((dst_idx, delta))
-            })
-            .min_by(|(ia, da), (ib, db)| da.total_cmp(db).then_with(|| ia.cmp(ib)))
-            .map(|(dst_idx, _)| dst_idx);
-
-        if let Some(dst_idx) = best {
-            used_dst[dst_idx] = true;
-            mapping[src_idx] = Some(dst_idx);
-        }
-    }
-    mapping
 }
 
 fn bodies_differ(a: &Hitsounds, b: &Hitsounds) -> bool {
