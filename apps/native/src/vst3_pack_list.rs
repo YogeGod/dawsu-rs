@@ -293,7 +293,7 @@ fn file_combo(ui: &mut egui::Ui, dialog: &PackDialog, i: usize, target: &mut Opt
             let slot = |file: &str| lane_slot_stem(&format!("BeatmapFile|{file}"));
             let used = used.filter_map(|other| Some((slot(&dialog.file_of(other)?)?, dialog.rows[other].name.clone()))).collect();
             let active_slot = file.as_deref().and_then(slot);
-            if let Some((set, sound, index)) = osu_slot_grid(ui, ("vst3-pack", i, active), active_slot.as_deref(), &used, 1) {
+            if let Some((set, sound, index)) = osu_slot_grid(ui, ("vst3-pack", i, active), active_slot.as_deref(), &used, 1, None) {
                 *target = Some(SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(index) });
                 ui.close();
             }

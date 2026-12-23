@@ -33,6 +33,8 @@
 - **Edit > Remove unused sounds…** lists the lanes without hits and the audio files that no difficulty or storyboard plays, and removes the ones you tick. dawsu! copies the files to its own folder first.
 - **Lane options** has three buttons: **All lanes**, **Kit only** and **Used only**. Click **Other lanes in this map** to fold that group. It shows how many lanes it holds.
 - **Rebuild from instrument** has a search box and two filters: the core kit, or the drums your map uses. Play each sound with ▶ before you tick it.
+- The osu! lane picker in **Drum Map Setup** stays open, so you can pick the sampleset, sound and index one after the other. With several rows selected, the first gets the index you pick and the rows below get the next ones.
+- **Drum Map Setup** can delete rows, has its own **Undo** and **Redo**, and works from the keyboard: Up and Down go through the drums and play them, Shift selects several, Enter opens the osu! lane picker. **Fix double sounds** gives drums that share a sound an index each.
 - In **Drum Map Setup**, click a row to hear the drum. Double-click its sound to edit it in the Sample Editor. Three switches moved into **Options**.
 - Pick your own color for the kick, snare and hat guides over the waveform. dawsu! remembers the colors, the width and the contrast.
 - The Sample Editor shows the name of the drum you edit, and says what **Bounce & Replace lane** and **Bounce to new lane** change.

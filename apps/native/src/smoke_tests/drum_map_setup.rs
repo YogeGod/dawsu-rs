@@ -650,6 +650,43 @@ fn drum_map_setup_picks_an_osu_hitsound_with_a_drum_vst_live() {
     let row = &view.rows[kick];
     assert!(row.assigned, "the Kick row is assigned: {:?}", row.lane_key);
     assert_eq!(row.lane_key.as_deref(), Some("Skin|soft-hitwhistle"));
+
+    // The picker is still open: an index moves the same sound, a sound keeps the index.
+    let lane = |h: &egui_kittest::Harness<'_, crate::Native>, i: usize| h.state().drum_view.as_ref().unwrap().rows[i].lane_key.clone().unwrap();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "3").click();
+    harness.run_steps(3);
+    assert_eq!(lane(&harness, kick), "Skin|soft-hitwhistle3");
+    harness.query_all_by_label("drum-hitclap3").next().expect("the picker stays open").click();
+    harness.run_steps(3);
+    assert_eq!(lane(&harness, kick), "Skin|drum-hitclap3");
+    assert!(harness.state().app.error().is_none(), "{:?}", harness.state().app.error());
+}
+
+/// With several rows selected, one pick fills them top to bottom with the next index each, and
+/// the picker stays open for another index.
+#[test]
+fn the_osu_lane_picker_fills_selected_rows_with_the_next_indexes() {
+    let scratch = Scratch::new("kittest-drum-fill-indexes");
+    let mut harness = harness_with_a_drum_vst_kit(&scratch, "dawsu! - Drum Fill (Tests) [Test].osu");
+    harness.state_mut().drum_ui.setup_ui.selected_rows = [1, 2, 4].into();
+    harness.run_steps(3);
+    let lanes = |h: &egui_kittest::Harness<'_, crate::Native>| -> Vec<Option<String>> {
+        let rows = &h.state().drum_view.as_ref().unwrap().rows;
+        [1, 2, 4].map(|i| rows[i].lane_key.clone()).to_vec()
+    };
+    let on = |sound: &str, first: u32| (first..first + 3).map(|i| Some(format!("Skin|{sound}{i}"))).collect::<Vec<_>>();
+    harness.get_by_label("osu! lane ▾").click();
+    harness.run_steps(3);
+    harness.query_all_by_label_contains("normal-hitwhistle").next().expect("the picker offers normal-hitwhistle").click();
+    harness.run_steps(3);
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "1").click();
+    harness.run_steps(3);
+    assert_eq!(lanes(&harness), on("normal-hitwhistle", 1));
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "4").click();
+    harness.run_steps(3);
+    assert_eq!(lanes(&harness), on("normal-hitwhistle", 4));
+    assert!(harness.query_by_label("3 rows, top to bottom: index 4 to 6").is_some(), "the picker says what a pick fills");
+    assert!(harness.state().app.error().is_none(), "{:?}", harness.state().app.error());
 }
 
 /// The timeline lanes colored `hex` in the current scene.

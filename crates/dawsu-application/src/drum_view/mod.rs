@@ -6,6 +6,7 @@ mod layout_history;
 mod mapping;
 mod pieces;
 mod rebuild;
+mod window_edits;
 pub(crate) use layout_history::KitSteps;
 pub use layout_history::{RebuildChanges, RebuildMode};
 pub(crate) use pieces::gather_pieces;
@@ -45,6 +46,10 @@ pub enum DrumMapAction {
         row_index: usize,
         lane_key: Option<String>,
     },
+    /// Several rows at once: `(row, lane key)`.
+    AssignRows {
+        lanes: Vec<(usize, Option<String>)>,
+    },
     SetMidiNote {
         row_index: usize,
         midi_note: Option<u8>,
@@ -83,8 +88,8 @@ pub enum DrumMapAction {
         id: String,
     },
     AddRow,
-    RemoveRow {
-        row_index: usize,
+    RemoveRows {
+        row_indexes: Vec<usize>,
     },
     RenameRow {
         row_index: usize,
@@ -137,6 +142,8 @@ pub struct DrumView {
     pub(super) revision: u64,
     generated_lanes: HashMap<PathBuf, rebuild::GeneratedLanes>,
     pub(super) color_memory: colors::ColorMemory,
+    picked_lanes: window_edits::PickedLanes,
+    window_edits: Option<window_edits::WindowEdits>,
     /// The folded pieces the row groups were built for.
     last_folded: Vec<String>,
 }
@@ -157,6 +164,8 @@ impl Default for DrumView {
             revision: 0,
             generated_lanes: HashMap::new(),
             color_memory: Default::default(),
+            picked_lanes: Default::default(),
+            window_edits: None,
             last_folded: Vec::new(),
         }
     }
@@ -179,6 +188,8 @@ impl DrumView {
             revision: 0,
             generated_lanes: HashMap::new(),
             color_memory: HashMap::new(),
+            picked_lanes: Default::default(),
+            window_edits: None,
             last_folded: Vec::new(),
         }
     }
