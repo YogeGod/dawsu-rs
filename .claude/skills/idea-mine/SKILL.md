@@ -65,7 +65,7 @@ Append to `docs/research/idea-mining-ledger.md` (create it with the header below
 Under the table, keep a `## Sources` list: `SRC-… — <title/speaker>, <URL or "pasted">, <date mined>, <n tactics: x easy-win, y backlog, …>`.
 
 ## 7. Verify and report
-Reopen the ledger. For each new source, verify one row per tactic and one Sources entry with matching decision counts. Compare your changes (including any commits) with the starting state. Only the ledger and intended easy wins should have changed from your work. Preserve unrelated edits.
+Reopen the ledger. For each new source, verify one row per tactic and one Sources entry with matching decision counts. Compare your changes (including any commits) with the starting state. Only the ledger, your backlog lines and intended easy wins should have changed from your work. Preserve unrelated edits.
 
 Short, ranked, recommendation first:
 1. Easy wins applied (file:line, branch).
