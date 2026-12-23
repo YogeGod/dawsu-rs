@@ -5,7 +5,7 @@
 //! the total (ADR 0035).
 
 use crate::Error;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -49,6 +49,16 @@ pub enum OszExport {
     /// The archive would be written inside the folder it packs.
     TargetInsideFolder,
     Cancelled,
+}
+
+/// How an archive differs from the folder it packs. Names are files at the folder's root, compared
+/// without case as Windows and osu! do.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OszChanges {
+    /// Files packed with these bytes, in place of the folder's file of that name if it has one.
+    pub written: BTreeMap<String, Vec<u8>>,
+    /// Files of the folder that are not packed. `written` goes before it.
+    pub left_out: BTreeSet<String>,
 }
 
 /// A part of a path that is a plain file or folder name on Windows, macOS and Linux.
@@ -261,6 +271,20 @@ fn place(staging: &Path, songs: &Path, name: &str) -> Result<OszImport, Error> {
 /// temporary file beside the target and is then moved over it; a failure or a stop removes the
 /// temporary file and leaves the target as it was.
 pub fn export_osz(folder: &Path, target: &Path, cancel: &dyn Fn() -> bool, progress: &mut dyn FnMut(usize, usize)) -> Result<OszExport, Error> {
+    export_osz_with(folder, &OszChanges::default(), target, cancel, progress)
+}
+
+/// `export_osz` of `folder` as it would be after `changes`. The folder itself is only read.
+pub fn export_osz_with(
+    folder: &Path,
+    changes: &OszChanges,
+    target: &Path,
+    cancel: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<OszExport, Error> {
+    if let Some(name) = changes.written.keys().find(|name| name.contains(['/', '\\']) || !safe_part(name)) {
+        return Err(Error::io("writing the archive", name, io::Error::new(io::ErrorKind::InvalidInput, "not a plain file name")));
+    }
     let root = fs::canonicalize(folder).map_err(|e| Error::io("opening the mapset folder", folder, e))?;
     let target_dir = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let target_dir = fs::canonicalize(target_dir).map_err(|e| Error::io("opening the target folder", target_dir, e))?;
@@ -269,6 +293,9 @@ pub fn export_osz(folder: &Path, target: &Path, cancel: &dyn Fn() -> bool, progr
     }
     let mut files = Vec::new();
     collect(&root, "", &mut files)?;
+    let replaced: HashSet<String> = changes.written.keys().chain(&changes.left_out).map(|name| name.to_lowercase()).collect();
+    files.retain(|rel| !replaced.contains(&rel.to_lowercase()));
+    files.extend(changes.written.keys().cloned());
     files.sort();
 
     let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "export.osz".into());
@@ -289,7 +316,7 @@ pub fn export_osz(folder: &Path, target: &Path, cancel: &dyn Fn() -> bool, progr
             Error::io("writing the archive", target, io::Error::new(io::ErrorKind::AlreadyExists, "could not allocate temporary archive name"))
         })?
     };
-    let result = write_zip(out, &root, &files, &temp, cancel, progress);
+    let result = write_zip(out, &root, &files, &changes.written, &temp, cancel, progress);
     let outcome = match result {
         Ok(true) => dawsu_foundation::safe_write::rename_waiting(&temp, target).map(|()| OszExport::Exported).map_err(Error::Write),
         Ok(false) => Ok(OszExport::Cancelled),
@@ -340,6 +367,7 @@ fn write_zip(
     out: fs::File,
     root: &Path,
     files: &[String],
+    written: &BTreeMap<String, Vec<u8>>,
     temp: &Path,
     cancel: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(usize, usize),
@@ -355,9 +383,13 @@ fn write_zip(
             return Ok(false);
         }
         w.start_file(rel.as_str(), options).map_err(zip_err)?;
-        let path = root.join(rel);
-        let mut f = fs::File::open(&path).map_err(|e| Error::io("reading a file", &path, e))?;
-        io::copy(&mut f, &mut w).map_err(|e| Error::io("writing the archive", temp, e))?;
+        if let Some(bytes) = written.get(rel) {
+            w.write_all(bytes).map_err(|e| Error::io("writing the archive", temp, e))?;
+        } else {
+            let path = root.join(rel);
+            let mut f = fs::File::open(&path).map_err(|e| Error::io("reading a file", &path, e))?;
+            io::copy(&mut f, &mut w).map_err(|e| Error::io("writing the archive", temp, e))?;
+        }
         progress(done + 1, files.len());
     }
     let mut file = w.finish().map_err(zip_err)?;

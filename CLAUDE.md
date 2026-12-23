@@ -24,7 +24,8 @@ Model policy: Opus 5.6 (`opus`) for all slices and subagents (`medium` default e
 When compacting, preserve: active slice ID from `roadmap-tasks.json`, modified file list, exact test/clippy failures, and any open ADR/RC constraints.
 
 ## Owner rules
-- **PR branches may be pushed.** Every change merges into `main` through a GitHub PR. Use the T3 Code pull request tools. Never force push.
+- **PR branches may be pushed.** Every change merges into `main` through a GitHub PR, except rule and docs changes (next line). Use the T3 Code pull request tools. Never force push.
+- **Rule and docs changes skip the PR (owner, 2026-12-23).** When a change touches only Markdown files, commit it on current `origin/main` and push it straight to `main`, with no PR, full gate or review. Run `git diff --check` first. Anything else in the same change, such as code, scripts, settings or CI, needs the PR.
 - **No other GitHub posts** (issue, gist, release, comment) unless the owner asked for it this session. Pull requests and their review comments are fine.
 - **Commit only your own files**, named in the commit (`git commit -m "..." -- <files>`): others may have staged files.
 - **Popups** only for required approvals, decisions the owner must make, or requested interviews. Finish verified work without a follow-up popup.

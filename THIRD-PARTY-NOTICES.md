@@ -73,7 +73,19 @@ THE SOFTWARE.
 
 ## Mapping Tools (OliBomby/Mapping_Tools)
 
-`crates/dawsu-hitsounding/src/copy.rs` follows the behaviour and options of the Hitsound Copier in Mapping Tools (https://github.com/OliBomby/Mapping_Tools), by OliBomby and contributors, licensed under the MIT Licence. Its licence file holds no copyright line; the permission notice is the one above.
+`crates/dawsu-hitsounding/src/copy.rs` follows the behaviour and options of the Hitsound Copier in Mapping Tools (https://github.com/OliBomby/Mapping_Tools), by OliBomby and contributors, licensed under the MIT Licence. The sharing of sample numbers in `crates/dawsu-hitsounding/src/index_packing.rs` goes back to its Hitsound Studio, by way of hitsounds-rs (below). Mapping Tools' licence file holds no copyright line; the permission notice is the one above.
+
+## hitsounds-rs (SEApodEErman/hitsounds-rs)
+
+These parts are adapted from [hitsounds-rs](https://github.com/SEApodEErman/hitsounds-rs), by SEApodEErman and contributors, at commit 5dc0850d3480b1e04f636806f78c5d7b850aee2b, licensed under the MIT Licence:
+
+- `crates/dawsu-hitsounding/src/volume_envelope.rs`: the points of a volume curve, how it is read and how it scales a volume (`crates/hs-core/src/volume.rs`)
+- `crates/dawsu-hitsounding/src/index_packing.rs`: the choices for the hitnormal under a lone whistle, finish or clap (`crates/hs-core/src/project.rs`), and how sounds share sample numbers (`crates/hs-core/src/packing.rs`, itself modelled on Mapping Tools)
+- `crates/dawsu-hitsounding/src/tick_render.rs`: the choice for hits on slider ticks (`crates/hs-core/src/diff.rs`), and the record of written ticks (`crates/hs-export/src/slider.rs`)
+- `crates/dawsu-application/src/base_layer/mod.rs` and `rules.rs`: the Shared Base lane rules and how they are applied (`crates/hs-core/src/diff.rs`)
+- `crates/dawsu-export/src/options.rs`: the choice where Export writes (`crates/hs-core/src/project.rs`)
+
+Copyright (c) 2026 hitsounds-rs contributors. The permission notice is the one above.
 
 ## Rust crates used by `dawsu-hitsounding`
 

@@ -2,7 +2,7 @@
 //! and 14; the last-four-parts plan, part C). Old cases are from the old app's
 //! `NewDiffAndOszTests.cs` at c81774e.
 
-use dawsu_osu_format::{OszExport, OszImport, OszLimits, export_osz, import_osz};
+use dawsu_osu_format::{OszChanges, OszExport, OszImport, OszLimits, export_osz, export_osz_with, import_osz};
 use dawsu_test_support::{Scratch, save_pack_dir};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -243,4 +243,31 @@ fn export_osz_skips_internal_dawsu_temp_and_staging_files_but_keeps_real_assets(
     let unpacked = imported(import(&target, &songs));
     let names: Vec<String> = files(&unpacked).into_iter().map(|(name, _)| name).collect();
     assert_eq!(names, vec!["audio.mp3".to_string(), mix_name.to_string(), "map.osu".to_string(), "sb/bg.png".to_string()]);
+}
+
+#[test]
+fn export_osz_with_changes_packs_them_and_leaves_the_folder_alone() {
+    let s = Scratch::new("osz-export-changes");
+    let folder = s.path("Set");
+    std::fs::create_dir_all(folder.join("sb")).unwrap();
+    for (name, bytes) in [("Map.osu", "old"), ("old.wav", "stale"), ("song.mp3", "song"), ("sb/old.wav", "storyboard")] {
+        std::fs::write(folder.join(name), bytes).unwrap();
+    }
+    let before = files(&folder);
+    let mut changes = OszChanges::default();
+    changes.written.insert("map.osu".into(), b"new".to_vec());
+    changes.written.insert("added.wav".into(), b"added".to_vec());
+    changes.left_out.insert("OLD.wav".into());
+    let target = s.path("Set.osz");
+    assert_eq!(export_osz_with(&folder, &changes, &target, &|| false, &mut |_, _| {}).unwrap(), OszExport::Exported);
+    assert_eq!(files(&folder), before);
+
+    let songs = s.path("Songs");
+    std::fs::create_dir(&songs).unwrap();
+    let packed = files(&imported(import(&target, &songs)));
+    let expected = [("added.wav", "added"), ("map.osu", "new"), ("sb/old.wav", "storyboard"), ("song.mp3", "song")];
+    assert_eq!(packed, expected.map(|(name, bytes)| (name.to_string(), bytes.as_bytes().to_vec())));
+
+    changes.written.insert("../out.wav".into(), Vec::new());
+    assert!(export_osz_with(&folder, &changes, &s.path("bad.osz"), &|| false, &mut |_, _| {}).is_err());
 }
