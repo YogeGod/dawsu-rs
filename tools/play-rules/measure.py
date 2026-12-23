@@ -1,6 +1,8 @@
 """Measures how osu! played the test map.
 
-    python measure.py RECORDING.wav [SECOND.wav] [--json OUT.json]
+    python measure.py RECORDING [SECOND] [--json OUT.json]
+
+A recording is a .wav of record.py, or a video or sound file of another recorder such as OBS.
 
 With two recordings of the same game it also says whether they agree.
 """
@@ -18,11 +20,11 @@ from make_map import END, PITCH, RING_GAP, RISE_FROM, RISE_PER_S, RISING, START,
 HEARD = 0.004
 
 
-def read_wav(path):
+def read_sound(path):
     """The samples as (frames, channels) and the rate. Python's own reader knows no float files."""
-    data = Path(path).read_bytes()
-    if data[:4] != b'RIFF' or data[8:12] != b'WAVE':
-        sys.exit(f'{path} is no WAV file.')
+    with open(path, 'rb') as file:
+        is_wav = file.read(4) == b'RIFF'
+    data = Path(path).read_bytes() if is_wav else make_map.convert(b'', '-i', str(path), '-vn', '-map', '0:a:0', '-c:a', 'pcm_f32le', '-f', 'wav')
     at, kind = 12, None
     while at + 8 <= len(data):
         name, size = data[at:at + 4], int.from_bytes(data[at + 4:at + 8], 'little')
@@ -180,7 +182,7 @@ def main():
     options.add_argument('recordings', nargs='+')
     options.add_argument('--json')
     chosen = options.parse_args()
-    tables = [measure(*read_wav(path)) for path in chosen.recordings]
+    tables = [measure(*read_sound(path)) for path in chosen.recordings]
     show(tables[0])
     if chosen.json:
         Path(chosen.json).write_text(json.dumps(tables[0], indent=2) + '\n', encoding='utf-8', newline='\n')

@@ -221,9 +221,21 @@ class PlayRules(unittest.TestCase):
         from tempfile import TemporaryDirectory
         with TemporaryDirectory() as folder:
             record.write_wav(f'{folder}/a.wav', sound, 48000)
-            back, rate = measure.read_wav(f'{folder}/a.wav')
+            back, rate = measure.read_sound(f'{folder}/a.wav')
         self.assertEqual(rate, 48000)
         self.assertTrue(np.array_equal(back, sound.astype(float)))
+
+    def test_reads_a_video_of_another_recorder(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        import record
+        whole = Player(FILES, Game()).run()
+        with TemporaryDirectory() as folder:
+            record.write_wav(f'{folder}/a.wav', whole, OUT_RATE)
+            film = make_map.convert(b'', '-i', f'{folder}/a.wav', '-c:a', 'aac', '-b:a', '128k', '-f', 'matroska')
+            Path(f'{folder}/a.mkv').write_bytes(film)
+            found = measure.measure(*measure.read_sound(f'{folder}/a.mkv'))
+        self.assertEqual(measure.differences(measure.measure(whole, OUT_RATE), found), [])
 
     def test_the_recorder_keeps_only_the_map(self):
         import record

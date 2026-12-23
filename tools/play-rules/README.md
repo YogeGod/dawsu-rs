@@ -11,11 +11,11 @@ Needs Python 3.13 with numpy, and ffmpeg. The recorder runs on Windows only.
 3. Close music and chat. In osu!, turn off **Ignore beatmap hitsounds**, set the effect volume to 50% or more, and play the map with **Auto**.
 4. Do steps 2 and 3 twice.
 
-The same map works in osu!stable and osu!lazer.
+The same map works in osu!stable and osu!lazer. A video from OBS or another recorder works as well as step 2, when nothing else is playing.
 
 ## Measure it
 
-`python measure.py stable-1.wav stable-2.wav --json stable.json` prints the rules and says whether both recordings agree. It refuses a recording with other sounds in it.
+`python measure.py stable-1.wav stable-2.mp4 --json stable.json` prints the rules and says whether both recordings agree. It refuses a recording with other sounds in it.
 
 `python -B test_play_rules.py` checks the script itself: a pretend game with known rules plays the map, and the script has to find those rules.
 
