@@ -4,6 +4,7 @@
 use super::paths::{Cleaner, Direction};
 use super::stores::{self, MapsetStore};
 use super::{DataRoots, LocalPlaces, MANIFEST, MAP, MAX_DATA_BYTES, Manifest, NeededFile, NeededPlugin, Origin, damaged, read_manifest, text};
+use crate::export::last_export;
 use crate::pending;
 use crate::project::{Project, SessionSettings};
 use dawsu_foundation::safe_write;
@@ -41,6 +42,7 @@ struct DifficultyData {
     session: Option<SessionSettings>,
     keysounds: Option<Vec<u8>>,
     generated: Option<Vec<u8>>,
+    last_export: Option<Vec<u8>>,
 }
 
 /// Everything in the file, checked, before anything is written.
@@ -79,7 +81,7 @@ pub(super) fn check(archive: &mut ProjectArchive, places: LocalPlaces<'_>, cance
         if !is_osu || file.contains('/') || !map_files.contains(&file) || !seen.insert(file.to_lowercase()) {
             return Err(damaged(&file));
         }
-        let mut data = DifficultyData { file, session: None, keysounds: None, generated: None };
+        let mut data = DifficultyData { file, session: None, keysounds: None, generated: None, last_export: None };
         if let Some(name) = &entry.session {
             let mut settings = crate::project::parse(&take(archive, name)?).map_err(|e| inner(name, &e))?;
             for sound in settings.pending_samples.iter().flatten() {
@@ -97,6 +99,9 @@ pub(super) fn check(archive: &mut ProjectArchive, places: LocalPlaces<'_>, cance
         }
         if let Some(name) = &entry.generated {
             data.generated = Some(stores::checked_generated(&take(archive, name)?).map_err(|e| inner(name, &e))?);
+        }
+        if let Some(name) = &entry.last_export {
+            data.last_export = Some(last_export::checked(&take(archive, name)?).map_err(|e| inner(name, &e))?);
         }
         difficulties.push(data);
     }
@@ -224,6 +229,9 @@ fn write_records(checked: &Checked, roots: DataRoots<'_>, folder: &Path, made: &
         }
         if let Some(bytes) = &data.generated {
             create(stores::generated_path(&roots, &map), bytes)?;
+        }
+        if let Some(bytes) = &data.last_export {
+            create(stores::last_export_path(&roots, &map)?, bytes)?;
         }
     }
     for (store, bytes) in &checked.mapset {

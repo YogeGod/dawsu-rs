@@ -106,6 +106,8 @@ struct Difficulty {
     keysounds: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     generated: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_export: Option<String>,
 }
 
 /// An ID as `new_id` makes it. It names folders, so nothing else is accepted from a file.

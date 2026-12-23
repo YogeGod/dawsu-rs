@@ -61,6 +61,7 @@ fn the_good_file_opens_so_each_refusal_has_one_cause() {
             "data/export-manifest.json".into(),
             "data/generated/1.json".into(),
             "data/keysounds/1.dawsuks".into(),
+            "data/last-exports/1.last".into(),
             format!("data/pending/{}.wav", case.sha256),
             "data/saved-hits.json".into(),
             "data/sessions/1.json".into(),
@@ -84,6 +85,13 @@ fn a_newer_format_or_a_newer_record_asks_for_an_update() {
     for name in versioned {
         assert_eq!(case.refused(name, |e| edit(e, name, |v| v["version"] = json!(99))), NEWER, "{name}");
     }
+    // One line of JSON, then the difficulty.
+    let name = "data/last-exports/1.last";
+    let newer = case.refused(name, |e| {
+        let text = String::from_utf8(e[name].clone()).unwrap();
+        e.insert(name.into(), text.replacen("\"version\":1", "\"version\":99", 1).into_bytes());
+    });
+    assert_eq!(newer, NEWER, "{name}");
 }
 
 #[test]
@@ -96,7 +104,7 @@ fn a_damaged_or_missing_entry_is_named() {
         });
         assert_eq!(error, format!("The project file is damaged ({name})."));
     }
-    for name in ["data/sessions/1.json", "data/keysounds/1.dawsuks", "data/generated/1.json"] {
+    for name in ["data/sessions/1.json", "data/keysounds/1.dawsuks", "data/generated/1.json", "data/last-exports/1.last"] {
         let error = case.refused(name, |e| {
             e.remove(name);
         });

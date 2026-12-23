@@ -56,16 +56,16 @@ pub(super) fn status(found: &Found) -> Vec<(Tone, String)> {
     if let Some(why) = &found.skipped {
         return vec![(Tone::Quiet, why.clone())];
     }
-    let HitCounts { written, left_out, replaced, no_object, .. } = found.hits;
+    let HitCounts { written, left_out, kept, replaced, no_object, .. } = found.hits;
     let own = own_status(found);
     let fit = match (written, left_out) {
-        (0, 0) if found.hits.kept > 0 => return own.into_iter().collect(),
+        (0, 0) if kept > 0 => return own.into_iter().collect(),
         (0, 0) if no_object + replaced == 0 => return vec![(Tone::Quiet, "no hits to copy".into())],
         (0, 0) => {
             let near = found.nearest_ms.map(|ms| format!("no hits land here, the nearest object is {ms:.0} ms away"));
             return vec![(Tone::Warning, near.unwrap_or_else(|| "this difficulty has no objects".into()))];
         }
-        (_, 0) if written > 1 && no_object + replaced == 0 => (Tone::Good, format!("✓ all {}", hits(written))),
+        (_, 0) if written > 1 && kept + no_object + replaced == 0 => (Tone::Good, format!("✓ all {}", hits(written))),
         (_, 0) => (Tone::Good, format!("✓ {}", hits(written))),
         _ => (Tone::Warning, format!("{} of {}", crate::start::grouped(written), hits(written + left_out))),
     };

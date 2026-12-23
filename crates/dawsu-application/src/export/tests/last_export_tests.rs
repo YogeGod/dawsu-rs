@@ -173,7 +173,8 @@ fn a_record_that_changed_since_the_check_stops_the_write() {
 #[test]
 fn a_folder_of_its_own_and_the_new_hitsound_difficulty_leave_no_record() {
     let mut set = claps_into("own-no-record", &PLAIN);
-    let folder = set.scratch.path("only");
+    let elsewhere = Scratch::new("own-no-record-folder");
+    let folder = elsewhere.path("only");
     let options = ExportOptions { write_mode: ExportWriteMode::HitsoundOnly, hitsound_only_dir: Some(folder), ..set.options() };
     set.export_with(options);
     assert!(!set.record().exists());

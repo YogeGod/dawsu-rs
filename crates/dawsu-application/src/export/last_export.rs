@@ -66,14 +66,28 @@ pub(crate) fn encode(written: &[u8], own: &OwnChanges) -> Result<Vec<u8>, String
     Ok(bytes)
 }
 
-fn decode(record: &[u8]) -> Option<(OsuFile, OwnChanges)> {
+fn split(record: &[u8]) -> Option<(Header, &[u8])> {
     let end = record.iter().position(|byte| *byte == b'\n')?;
-    let (header, written) = (serde_json::from_slice::<Header>(&record[..end]).ok()?, &record[end + 1..]);
+    Some((serde_json::from_slice(&record[..end]).ok()?, &record[end + 1..]))
+}
+
+fn decode(record: &[u8]) -> Option<(OsuFile, OwnChanges)> {
+    let (header, written) = split(record)?;
     if header.version != VERSION || header.sha256 != sha256_hex(written) {
         return None;
     }
     let yours = header.yours.into_iter().map(|(object, node, bits)| Some(((object, node), Parts::from_bits(bits)?)));
     Some((OsuFile::read(written.to_vec()).file, OwnChanges::from_entries(yours.collect::<Option<Vec<_>>>()?)))
+}
+
+/// Reads a record from a project file and writes it out again, or says why it cannot be used.
+pub(crate) fn checked(record: &[u8]) -> Result<Vec<u8>, String> {
+    let (header, written) = split(record).ok_or("The record of the last Export is damaged.")?;
+    if header.version > VERSION {
+        return Err(format!("Unsupported version {}.", header.version));
+    }
+    let (_, own) = decode(record).ok_or("The record of the last Export is damaged.")?;
+    encode(written, &own)
 }
 
 pub(crate) fn save(data: &Path, difficulty: &Path, record: &[u8]) -> Result<(), String> {
@@ -158,6 +172,7 @@ mod tests {
         let (file, changes) = decode(&record).unwrap();
         assert_eq!(file.to_bytes(), WRITTEN);
         assert_eq!(changes, own());
+        assert_eq!(checked(&record).unwrap(), record);
     }
 
     #[test]
@@ -172,6 +187,7 @@ mod tests {
         assert!(decode(b"").is_none());
         let text = String::from_utf8(record).unwrap();
         assert!(decode(text.replacen("\"version\":1", "\"version\":2", 1).as_bytes()).is_none(), "newer");
+        assert!(checked(text.replacen("\"version\":1", "\"version\":2", 1).as_bytes()).unwrap_err().contains("Unsupported version"));
         assert!(decode(text.replacen("[12,0,8]", "[12,0,128]", 1).as_bytes()).is_none(), "a part this version does not know");
     }
 

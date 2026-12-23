@@ -476,3 +476,22 @@ fn changes_are_saved_as_numbers_and_unknown_ones_are_refused() {
     assert!(OwnChanges::from_entries(read).entries().eq(own.entries()));
     assert_eq!(Parts::from_bits(128), None);
 }
+
+/// Finding the changes of a long difficulty must not be felt in the Export window, also when a new
+/// offset moved every object. Run with `--release -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn five_thousand_objects_are_quick_to_compare() {
+    let objects = |offset: usize| (0..5000).map(|i| format!("{},100,{},1,8,0:0:0:0:", i % 500, 1000 + offset + 90 * i)).collect::<Vec<_>>();
+    let file = |objects: &[String]| map(SKIN, &objects.iter().map(String::as_str).collect::<Vec<_>>());
+    let last = file(&objects(0));
+    for offset in [0, 12] {
+        let mut now = objects(offset);
+        now[2500] = now[2500].replace(",1,8,", ",1,0,");
+        let now = file(&now);
+        let start = std::time::Instant::now();
+        let own = OwnChanges::since(&last, &OwnChanges::default(), &now, &[], &|| false).unwrap();
+        println!("offset {offset}: {:?}", start.elapsed());
+        assert_eq!(own.entries().map(|(spot, _)| spot).collect::<Vec<_>>(), [(2500, 0)]);
+    }
+}

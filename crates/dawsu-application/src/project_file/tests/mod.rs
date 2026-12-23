@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::project::{Project, SessionSettings};
+use dawsu_hitsounding::copy::own_changes::{OwnChanges, Parts};
 use dawsu_test_support::Scratch;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -113,6 +114,12 @@ fn edit(entries: &mut BTreeMap<String, Vec<u8>>, name: &str, change: impl FnOnce
     entries.insert(name.to_owned(), serde_json::to_vec(&value).unwrap());
 }
 
+/// Export wrote the map with a clap, and the mapper changed the hitnormal of the first hit.
+fn last_export_record() -> Vec<u8> {
+    let own = OwnChanges::from_entries([((0, 0), Parts::NORMAL)]);
+    crate::export::last_export::encode(MAP_TEXT.replace("1000,1,0,", "1000,1,8,").as_bytes(), &own).unwrap()
+}
+
 /// Puts one of each record in `computer`'s data folder for the mapset of `map`, with sounds that
 /// only the data folder has.
 fn fill_records(computer: &Computer, map: &Path) -> String {
@@ -138,5 +145,6 @@ fn fill_records(computer: &Computer, map: &Path) -> String {
         json!({"entries": [{"set_id": "set", "audio": "a", "files": [{"member_id": "m", "name": "drum-hitclap4.wav", "sha256": sha256}], "done": true}]}),
     );
     write(stores::generated_path(&roots, &map), json!({"version": 1, "file_name": "Hitsounds.osu", "sha256": sha256, "mixes": ["normal-hitnormal9.wav"]}));
+    stores::create(&stores::last_export_path(&roots, &map).unwrap(), &last_export_record()).unwrap();
     sha256
 }

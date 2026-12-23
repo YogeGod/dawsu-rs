@@ -2,7 +2,7 @@
 //! holds it. A new store must be added here: `tests/store_list.rs` fails until it is.
 
 use super::{DataRoots, MAX_DATA_BYTES};
-use crate::{base_layer, export_manifest, generate_receipt, keysound_session, mapset_overview::volume_curves, pending};
+use crate::{base_layer, export::last_export, export_manifest, generate_receipt, keysound_session, mapset_overview::volume_curves, pending};
 use dawsu_foundation::safe_write;
 use dawsu_osu_format::check_map_path;
 use std::io::Read;
@@ -104,6 +104,11 @@ pub(super) fn checked_generated(bytes: &[u8]) -> Result<Vec<u8>, String> {
     // Generate names its difficulty after the song, so unlike a sample's name it can have a comma.
     receipt.names().try_for_each(|name| pending::bare_name(&name.replace(',', "_")))?;
     encode(&receipt)
+}
+
+/// The record of the last Export into `map`: without it, every hit it wrote counts as unknown.
+pub(super) fn last_export_path(roots: &DataRoots<'_>, map: &Path) -> Result<PathBuf, String> {
+    last_export::path(roots.data, map)
 }
 
 pub(super) fn keysounds_path(roots: &DataRoots<'_>, map: &Path) -> PathBuf {
