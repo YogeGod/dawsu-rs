@@ -149,7 +149,7 @@ pub fn show(ui: &mut egui::Ui, zones: &mut VelocityZones, colors: &[Color32], pl
         let left = (at - size.x / 2.0).clamp(all.left(), (all.right() - size.x).max(all.left()));
         let button = Rect::from_min_size(Pos2::new(left, bar.bottom()), size);
         let hear = ui.interact(button, base.with(("hear", index)), Sense::click());
-        hear.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, play.is_some(), format!("Play {}", zone.name)));
+        hear.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, play.is_some(), format!("Play {} at velocity {}", zone.name, zone.velocity)));
         let ink = if play.is_none() {
             p.disabled
         } else if hear.hovered() {
@@ -192,7 +192,7 @@ mod tests {
             let play = (!bar.off).then_some(&play as &dyn Fn(u8));
             show(ui, bar.zones.as_mut().unwrap(), &[Color32::DARK_RED; 8], play);
         };
-        Harness::builder().with_size(Vec2::new(560.0, 120.0)).build_ui_state(draw, Bar { zones: Some(zones), off, ..Default::default() })
+        Harness::builder().with_size(Vec2::new(560.0, 120.0)).allow_missing_glyphs().build_ui_state(draw, Bar { zones: Some(zones), off, ..Default::default() })
     }
 
     fn split() -> VelocityZones {
@@ -218,7 +218,7 @@ mod tests {
     #[test]
     fn a_click_plays_the_velocity_under_it_and_the_button_plays_the_sounds_own() {
         let mut h = harness(split(), false);
-        h.get_by_label("Play Snare Ghost").click();
+        h.get_by_label("Play Snare Ghost at velocity 32").click();
         h.run();
         let part = h.get_by_label("Play Snare, velocity 65 to 127").rect();
         for x in [part.left() + 12.0, part.right() - 3.0] {
@@ -247,7 +247,7 @@ mod tests {
     #[test]
     fn with_the_instrument_off_the_bar_can_be_edited_but_not_played() {
         let mut h = harness(split(), true);
-        h.get_by_label("Play Snare Ghost").click();
+        h.get_by_label("Play Snare Ghost at velocity 32").click();
         h.run();
         h.get_by_label("Velocity of Snare").focus();
         h.run();

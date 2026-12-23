@@ -34,9 +34,10 @@ fn the_velocity_bar_splits_plays_and_rebuilds_a_snare() {
     h.run_steps(3);
     h.get_by_label("Expand Snare").click();
     h.run_steps(2);
+    assert!(h.query_by_label("One lane that unfolds: Snare").is_none());
     h.get_by_label("Split Snare").click();
     h.run_steps(2);
-    assert!(h.query_by_label("One lane that unfolds").is_some(), "two sounds can share a lane");
+    assert!(h.query_by_label("One lane that unfolds: Snare").is_some(), "two sounds can share a lane");
     h.get_by_label("Edge between Snare Ghost and Snare").focus();
     h.run_steps(2);
     for _ in 0..4 {

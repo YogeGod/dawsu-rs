@@ -364,8 +364,10 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
                                             });
                                     }
                                     if sounds > 1 {
-                                        ui.checkbox(&mut group.one_lane, RichText::new("One lane that unfolds").size(11.5))
-                                            .on_hover_text("Shows these sounds on one Drums lane. Click its arrow to see a lane for each.");
+                                        let one_lane = ui.checkbox(&mut group.one_lane, RichText::new("One lane that unfolds").size(11.5));
+                                        let label = format!("One lane that unfolds: {}", group.name);
+                                        one_lane.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, group.one_lane, &label));
+                                        one_lane.on_hover_text("Shows these sounds on one Drums lane. Click its arrow to see a lane for each.");
                                     }
                                 });
                             });
