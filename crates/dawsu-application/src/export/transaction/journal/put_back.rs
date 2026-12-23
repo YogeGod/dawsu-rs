@@ -94,7 +94,11 @@ fn older_copy(step: &Step) -> Result<Option<Vec<u8>>, String> {
     let copy = step.copy.as_deref().map(optional).transpose()?.flatten();
     match copy.filter(|bytes| sha256_hex(bytes) == *before) {
         Some(bytes) => Ok(Some(bytes)),
-        None => Err(format!("The older copy of {} is missing or damaged. Nothing was put back.", step.name())),
+        None => {
+            let folder =
+                step.copy.as_deref().and_then(Path::parent).map(|folder| format!(" The older copies are in {}.", dawsu_foundation::display_path(folder)));
+            Err(format!("The older copy of {} is missing or damaged. Nothing was put back.{}", step.name(), folder.unwrap_or_default()))
+        }
     }
 }
 

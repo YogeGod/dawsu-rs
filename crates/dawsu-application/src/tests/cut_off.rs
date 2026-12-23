@@ -366,6 +366,17 @@ fn a_marker_for_two_mapsets_counts_only_while_both_have_it() {
         fs::write(desk.file("a.osu"), b"old").unwrap();
         fs::write(other.join("d.osu"), b"old").unwrap();
     }
+    // A file that changed asks, also when the other mapset is done.
+    arm(&desk.data, &[&desk.folder, &other], &[(desk.file("a.osu"), b"new"), (other.join("d.osu"), b"new")]);
+    fs::write(desk.file("a.osu"), b"osu! saved this").unwrap();
+    fs::write(other.join("d.osu"), b"new").unwrap();
+    fs::remove_file(desk.data.join("mapset-locks").join(crate::pending::mapset_key(&other)).with_extension("journal")).unwrap();
+    for clear in [Clear::OnOpen, Clear::Refused, Clear::All] {
+        assert_eq!(desk.look(clear), r#"Changed new ["d.osu"] old [] changed ["a.osu"]"#);
+    }
+    assert_eq!(markers(&desk.data).len(), 1);
+    put_back::keep(&desk.data, &card(&desk.data, &desk.folder)).unwrap();
+    assert!(markers(&desk.data).is_empty());
 }
 
 #[test]
@@ -558,6 +569,7 @@ fn nothing_is_put_back_over_a_change_or_from_a_damaged_copy() {
         answer(&mut app, true);
         let error = app.shell.error.clone().unwrap();
         assert!(error.contains("b.osu") && error.contains("Nothing was put back."), "{error}");
+        assert_eq!(error.contains(&format!("The older copies are in {}.", dawsu_foundation::display_path(&copies))), damaged, "{error}");
         assert_eq!(Frozen::of(&desk.folder), map);
         app.poll();
         wait(&mut app);
@@ -604,4 +616,15 @@ fn putting_the_open_difficulty_back_keeps_unsaved_hits_and_says_it_changed() {
     answer(&mut app, true);
     assert_eq!(fs::read(desk.file("a.osu")).unwrap(), old);
     assert!(app.is_dirty() && app.external_osu_changed());
+    // "Keep my edits" puts them on the old version, and Save works.
+    app.keep_my_edits();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while app.external_osu_changed() {
+        assert!(Instant::now() < deadline, "{}", app.shell.status);
+        app.poll();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    save_through_summary(&mut app, desk.scratch.path("backups"));
+    let saved = fs::read_to_string(desk.file("a.osu")).unwrap();
+    assert!(saved.contains("100,100,1000,1,10,") && !saved.contains("200,200"), "{saved}");
 }
