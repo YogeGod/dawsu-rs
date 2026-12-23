@@ -243,7 +243,9 @@ fn a_recorded_tap_on_a_folded_lane_is_its_main_sound() {
     kit.app.seek(1122.0);
     assert!(kit.app.tap_lane(kit.scene[2]));
     assert_eq!(kit.app.toggle_tap_recording().unwrap().committed_taps, 1);
-    assert_eq!(counts(&kit), [(before[0].0 + 1, before[0].1 + 1), before[1], before[2]]);
+    let hits: Vec<_> =
+        kit.app.document().unwrap().composer.hitsounds().moments().iter().map(|m| (m.time().ms(), m.hits().cloned().collect::<Vec<_>>())).collect();
+    assert_eq!(counts(&kit), [(before[0].0 + 1, before[0].1 + 1), before[1], before[2]], "sounds {:?}, hits {hits:?}", kit.lanes);
 }
 
 #[test]
