@@ -1086,3 +1086,56 @@ fn oversized_sibling_osu_is_skipped_cleanly_without_panic_or_stuck_loading() {
         res.failed_diffs
     );
 }
+
+/// Work on [Hard] and [Normal]: a song offset, a keysound track, and the Shared Base.
+fn moved_set(scratch: &dawsu_test_support::Scratch) -> (crate::Application, PathBuf, PathBuf) {
+    let songs = scratch.path("Songs");
+    let (old, moved) = (songs.join("1 A - T"), songs.join("1 A - T (Moved)"));
+    fs::create_dir_all(&old).unwrap();
+    let mut app = app_with_temp_data(scratch);
+    app.shell.preferences.songs_folder = songs;
+    let circles = |step: usize| (0..20).map(|n| format!("{},192,{},1,0,0:0:0:100:", 10 + n * step, 1000 + n * step * 10)).collect::<Vec<_>>();
+    for (version, step) in [("Hard", 17), ("Normal", 23), ("Easy", 11)] {
+        let circles = circles(step);
+        fs::write(old.join(format!("Map [{version}].osu")), sample_osu(version, &circles.iter().map(String::as_str).collect::<Vec<_>>())).unwrap();
+    }
+    for version in ["Hard", "Normal"] {
+        open_map(&mut app, &old.join(format!("Map [{version}].osu")));
+        app.set_song_offset(-77.0);
+        app.save_session().unwrap();
+        app.keysounds_add_track("Lead", None);
+        app.keysounds_action(&serde_json::json!({"kind": "save_dawsuks"})).unwrap();
+    }
+    (app, old, moved)
+}
+
+#[test]
+fn locate_brings_back_everything() {
+    let scratch = dawsu_test_support::Scratch::new("locate-everything");
+    let (mut app, old, moved) = moved_set(&scratch);
+    fs::rename(&old, &moved).unwrap();
+    let relinked = app.relink_moved_mapset(&old.join("Map [Hard].osu"), Some(&moved)).unwrap();
+    assert!(relinked.migrated_project);
+    let mut got = Vec::new();
+    for version in ["Hard", "Normal"] {
+        open_map(&mut app, &moved.join(format!("Map [{version}].osu")));
+        got.push((version, app.song_offset(), app.keysound.keysounds.document.tracks.len()));
+    }
+    assert_eq!(got, [("Hard", -77.0, 1), ("Normal", -77.0, 1)]);
+    let recent: Vec<String> = app.preferences().recent.iter().map(|row| dawsu_foundation::display_path(row)).collect();
+    assert!(recent.len() == 2 && recent.iter().all(|row| row.contains("1 A - T (Moved)")), "{recent:?}");
+}
+
+#[test]
+fn locate_never_takes_another_difficulty() {
+    let scratch = dawsu_test_support::Scratch::new("locate-other");
+    let (mut app, old, moved) = moved_set(&scratch);
+    fs::create_dir(&moved).unwrap();
+    let easy = moved.join("Map [Easy].osu");
+    fs::rename(old.join("Map [Easy].osu"), &easy).unwrap();
+    fs::remove_dir_all(&old).unwrap();
+    let error = app.relink_moved_mapset(&old.join("Map [Hard].osu"), Some(&moved)).unwrap_err();
+    assert_eq!(error, "[Hard] is not in that folder under its old name. Open the difficulty you want from the song list.");
+    open_map(&mut app, &easy);
+    assert!(app.document().is_some() && app.song_offset() != -77.0 && app.keysound.keysounds.document.tracks.is_empty());
+}

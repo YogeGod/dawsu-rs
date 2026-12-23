@@ -32,7 +32,7 @@ Yes. Beyond normal <kbd>Ctrl</kbd>+<kbd>Z</kbd> Undo/Redo (which survives Save),
 
 ### What if I move or rename a mapset folder in my Songs folder?
 
-On the start screen, click **Locate…** beside the song under **Recent**. dawsu! searches your configured Songs folder (or lets you pick the new folder directly) and migrates your saved project settings and Shared Base layer automatically.
+Just open the map from its new place. dawsu! finds what it kept and brings it along. If it does not, click **Locate…** beside the song under **Recent** and pick the new folder.
 
 ---
 
