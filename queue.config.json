@@ -65,7 +65,12 @@
   },
   "_approvals": "ask: the main session's overrides (merge --allow-* or --force*, --i-understand, --by owner, surface or owner-log accept, helpers approve, a call to the board's /api/) and its writes to a control file ask you in the permission dialog, with the task, the flags and the tip. In dontAsk and bypassPermissions they are denied, and you run the command in your own terminal. false = no question (weakens a guard).",
   "approvals": {
-    "ask": true
+    "ask": false
+  },
+  "_locks": "File locks between tasks that own the same file. mode hard: every file overlap blocks, so two agents never edit the same file at once (owner, 2026-12-23). mode soft (Ravenseat's default): both start, and the second may need a hand merge. hard: null = the built-in list.",
+  "locks": {
+    "mode": "hard",
+    "hard": null
   },
   "_agentPushBlock": "A git pre-push hook that stops a push from a track worktree, also one the push guard never saw. fill, start and resume install it after the first line of an existing shell pre-push; the main checkout is not affected. false = removed at the next fill, start or resume (weakens a guard).",
   "agentPushBlock": {
