@@ -1,10 +1,9 @@
 //! One frame of the Overview: `map_scene::layout` places the parts, this file fills them.
 
 use super::row::{self, Cx, Place, info_text};
-use super::{
-    Ask, FirstClick, ROW_TALLEST, State, UNFOLD_S, bar, differences, integrity, is_still, openable, picture, rows, ruler, sections_ui, strip, view, volume_lane,
-};
+use super::{Ask, ROW_TALLEST, State, UNFOLD_S, bar, differences, integrity, is_still, openable, picture, rows, ruler, sections_ui, strip, view, volume_lane};
 use crate::map_scene::background::Picture;
+use crate::map_scene::first_click::FirstClick;
 use crate::map_scene::layout::{self, Inputs, Layout, RowIn};
 use crate::map_scene::paint::{self, INSET};
 use crate::theme::{self, Palette};
@@ -163,7 +162,7 @@ pub(super) fn show(
         list = list.vertical_scroll_offset(if top < st.scrolled { top } else { st.scrolled.max(bottom - height).min(top) });
     }
     st.reveal &= order.iter().zip(&unfolds).any(|(&i, r)| r.open != f32::from(u8::from(st.selected.as_ref() == Some(&ov.rows[i].path))));
-    let second = second_click(ui, st);
+    let second = FirstClick::second(ui, &mut st.first_click);
     let shown = (st.vol.on, st.differences.open);
     let mut scrolled = 0.0;
     list.show_viewport(&mut part(ui, "rows", l.rows_view), |ui, viewport| {
@@ -212,15 +211,6 @@ pub(super) fn show(
     }
     info(ui, st, selected.as_ref(), l.info, playhead, &p);
     (ask, actions)
-}
-
-/// The first click on a row, in the frame its double-click ends. The first click unfolds the row
-/// and folds another, so the second one can land on a button or on the next row.
-fn second_click(ui: &egui::Ui, st: &mut State) -> Option<FirstClick> {
-    let (delay, reach) = ui.ctx().options(|o| (o.input_options.max_double_click_delay, o.input_options.max_click_dist));
-    let (double, time, at) = ui.input(|i| (i.pointer.button_double_clicked(egui::PointerButton::Primary), i.time, i.pointer.interact_pos()));
-    let first = st.first_click.take_if(|first| double || time - first.time > delay)?;
-    (double && time - first.time <= delay && at.is_some_and(|at| at.distance(first.at) < reach)).then_some(first)
 }
 
 /// A child `Ui` for one part of the screen, cut to it.

@@ -28,7 +28,7 @@ pub(crate) mod volume_lane;
 pub(crate) use bar::LEGEND;
 
 use crate::Native;
-use crate::map_scene::{background::Background, hue, paint};
+use crate::map_scene::{background::Background, first_click::FirstClick, hue, paint};
 use crate::theme;
 use dawsu_application::Application;
 use dawsu_application::mapset_overview::{DiffSummary, RowStatus};
@@ -147,14 +147,6 @@ pub(crate) struct State {
     /// How far the mapset's hitsounds are, for an Overview revision.
     progress: Option<(u64, MapProgress)>,
     slide: Slide,
-}
-
-/// A click that selected a row.
-#[derive(Clone, Debug)]
-struct FirstClick {
-    path: PathBuf,
-    at: egui::Pos2,
-    time: f64,
 }
 
 /// The rows' places last frame, and a glide from an old order to a new one.

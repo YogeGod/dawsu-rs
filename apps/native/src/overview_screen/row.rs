@@ -5,7 +5,8 @@
 use super::button::{Button, Style};
 use super::marks::{Look, lane_centres};
 use super::rows::{self, region_colors, status_note};
-use super::{Ask, FirstClick, State, integrity, listen, openable, view, volume_header, volume_lane};
+use super::{Ask, State, integrity, listen, openable, view, volume_header, volume_lane};
+use crate::map_scene::first_click::{self, FirstClick};
 use crate::map_scene::paint::{self, INSET, Names};
 use crate::theme::Palette;
 use dawsu_application::Application;
@@ -145,13 +146,13 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &Cx<'_>, st: &mut State, tex: &mut row
     };
     if response.clicked() {
         st.selected = Some(diff.path.clone());
-        // The rows move after the first click: `screen::second_click` has the last word.
-        let (at, time) = (response.interact_pointer_pos(), ui.input(|i| i.time));
-        if response.double_clicked() && openable(diff) {
+        // The rows move after this click: `screen::show` gives the second one to this row.
+        let at = response.interact_pointer_pos();
+        if response.double_clicked() && first_click::both_now(ui) && openable(diff) {
             let ms = at.filter(|at| lane.contains(*at) && m.valid()).map_or(cx.playhead, |at| m.ms_at(at.x));
             return Some(Ask::Open { path: diff.path.clone(), ms });
         }
-        st.first_click = at.map(|at| FirstClick { path: diff.path.clone(), at, time });
+        st.first_click = at.map(|at| FirstClick::new(ui, diff.path.clone(), at));
     }
     ask
 }
