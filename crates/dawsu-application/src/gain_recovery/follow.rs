@@ -149,12 +149,8 @@ pub(crate) fn matched(recorded: &[Point], now: &[Point], step: i64) -> Vec<Optio
     let mut matches = vec![None; recorded.len()];
     let mut taken = vec![false; now.len()];
     // First those that did not move, by the number of their object: after a move by whole beats
-    // others play at the old times. A short move leaves no room for others there.
-    let tries: &[(i64, bool)] = match step.unsigned_abs() {
-        0 => &[(0, false)],
-        1..=NEAR => &[(0, true), (step, false), (0, false)],
-        _ => &[(0, true), (step, false)],
-    };
+    // others play at the old times. Last those that did not move but have another number now.
+    let tries: &[(i64, bool)] = if step == 0 { &[(0, false)] } else { &[(0, true), (step, false), (0, false)] };
     for (by, same_number) in tries {
         let mut wanted = BTreeMap::<Vec<usize>, Vec<usize>>::new();
         let mut wishes = HashMap::<usize, usize>::new();
@@ -458,6 +454,24 @@ mod tests {
             assert_eq!(step(&steady(0), &steady(by)), by);
             assert!(matched(&steady(0), &steady(by), by).into_iter().eq((0..200).map(Some)), "{by} ms");
         }
+    }
+
+    #[test]
+    fn hits_that_stayed_are_found_when_a_few_moved_and_the_objects_behind_those_got_other_numbers() {
+        let layered = |n: usize| Key::Hit(None, vec![(format!("Standard|soft-hitclap{}.wav", n + 30), 70)]);
+        let recorded: Vec<_> = (0..12).map(|n| Point { time: 1000. * n as f64, object: n, key: layered(n) }).collect();
+        let by = |n: usize| if (3..6).contains(&n) { 100. } else { 0. };
+        let hits =
+            |numbers: fn(usize) -> usize| recorded.iter().enumerate().map(move |(n, hit)| Point { time: hit.time + by(n), object: numbers(n), ..hit.clone() });
+        // osu! deleted the one behind the three it moved, or added one there.
+        let deleted: Vec<_> = hits(|n| n - usize::from(n > 6)).enumerate().filter(|(n, _)| *n != 6).map(|(_, hit)| hit).collect();
+        let mut added: Vec<_> = hits(|n| n + usize::from(n > 5)).collect();
+        added.insert(6, Point { time: 5500., object: 6, key: Key::Circle });
+        assert_eq!((step(&recorded, &deleted), step(&recorded, &added)), (100, 100));
+        let found = |now: &[Point]| matched(&recorded, now, 100).into_iter().map(|found| found.map(|found| now[found].key.clone())).collect::<Vec<_>>();
+        let all = |but: Option<usize>| (0..12).map(|n| (Some(n) != but).then(|| layered(n))).collect::<Vec<_>>();
+        assert_eq!(found(&deleted), all(Some(6)));
+        assert_eq!(found(&added), all(None));
     }
 
     #[test]

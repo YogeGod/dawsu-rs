@@ -272,7 +272,7 @@ pub fn restore_links(file: &OsuFile, hits: &Hitsounds, links: &Links, step: i64)
             let moment = match saved.object {
                 _ if same_file.is_none() => {
                     let stayed = saved.object.filter(|_| step != 0).and_then(|number| only_match(hits, saved, &applied, 0, Some(objects.get(number)?.line())));
-                    stayed.or_else(|| only_match(hits, saved, &applied, step, None))
+                    stayed.or_else(|| only_match(hits, saved, &applied, step, None)).or_else(|| only_match(hits, saved, &applied, 0, None))
                 }
                 Some(ordinal) => {
                     let line = objects.get(ordinal)?.line();
@@ -380,6 +380,7 @@ mod tests {
         let (changed, now) = read(text.replace(object, &format!("100,100,500,1,0,0:0:0:0:\n{object}")));
         let followed = restore_links(&changed, &now, &links, 0);
         assert_eq!((on(&followed), followed.kept.len(), followed.warning), (Some(vec![1]), 0, None));
+        assert_eq!(on(&restore_links(&changed, &now, &links, 300)), Some(vec![1]), "others moved, and it has another number");
         let (moved, now) = read(text.replace(",1000,", ",1006,"));
         assert_eq!(on(&restore_links(&moved, &now, &links, 6)), Some(vec![0]));
         let (later, now) = read(format!("{text}100,100,2300,1,0,0:0:0:0:\n"));
