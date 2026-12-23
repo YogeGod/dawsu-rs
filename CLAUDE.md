@@ -25,8 +25,11 @@ When compacting, preserve: active slice ID from `roadmap-tasks.json`, modified f
 
 ## Owner rules
 - **PR branches may be pushed.** Every change merges into `main` through a GitHub PR. Use the T3 Code pull request tools. Never force push.
+- **No other GitHub posts** (issue, gist, release, comment) unless the owner asked for it this session. Pull requests and their review comments are fine.
 - **Commit only your own files**, named in the commit (`git commit -m "..." -- <files>`): others may have staged files.
 - **Popups** only for required approvals, decisions the owner must make, or requested interviews. Finish verified work without a follow-up popup.
 - **Plain words for the owner.** Anything said to the owner about the roadmap or a change follows `docs/queue/plain-words.md`.
+- **Deviations.** When your build differs from the plan or an acceptance criterion, list it with the reason, and ask the owner if users see the difference.
+- **UI-visible state** (status text, a pref, a mode flag): when you set or reuse it, search its other writers and screens. No later write may hide your value, and each screen that uses it shows its toggle and indicator.
 - Never kill processes by pattern; stop only the pid you started.
-- **Ravenseat was uninstalled (owner, 2026-12-23).** Do not run `ravenseat`. `CLAUDE.queue.md`, `queue.config.json` and the other files in `docs/queue/` are leftovers.
+- **Ravenseat was uninstalled (owner, 2026-12-23).** Do not run `ravenseat`. `CLAUDE.queue.md`, `queue.config.json` and the other files in `docs/queue/` are leftovers. Where a skill or agent file still calls `ravenseat`, skip that step and give the owner the item in chat. For a test-helper `queue_request`, skip `queue-claim` too: a claim cannot be repeated.
