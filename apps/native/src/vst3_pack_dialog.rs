@@ -515,6 +515,7 @@ mod tests {
             velocity: 100,
             gain_db: 0.0,
             extra: false,
+            piece: None,
         }
     }
 
@@ -737,6 +738,36 @@ mod tests {
         }
         assert_eq!(order[0], dialog.file_of(last).unwrap());
         assert_eq!(order.iter().collect::<BTreeSet<_>>(), files.iter().collect());
+    }
+
+    #[test]
+    fn a_sound_waits_for_the_others_of_its_drum_and_is_as_loud_as_in_the_pack() {
+        let mut dialog = kit();
+        // The snare and the hat become two sounds of one drum; the hat is four times softer.
+        dialog.rows[1].piece = Some("Snare".into());
+        dialog.rows[3].piece = Some("Snare".into());
+        dialog.preview_cache = PreviewCache::default();
+        dialog.click(3, Modifiers::NONE);
+        let mut h = harness(dialog);
+        let amp = |file: &PackFile| if file.names[0] == "Hat" { 0.1 } else { 0.4 };
+        for expected in ["Hat", "Snare"] {
+            let dialog = &mut h.state_mut().1;
+            assert!(dialog.editor_key.is_none(), "it waits for the {expected}");
+            let file = vst3_pack_editor::next_render(dialog).unwrap();
+            assert_eq!(file.names, [expected]);
+            dialog.preview_cache.insert(file.file_name.clone(), file.render_signature(), vec![vec![amp(&file); 4410 * 2]]);
+            h.run_steps(3);
+        }
+        let (app, dialog) = h.state();
+        assert!(dialog.editor_key.is_some());
+        let plan = dialog.live_plan();
+        let raw: Vec<_> = plan.iter().map(|f| vec![vec![amp(f); 4410 * 2]; f.layers.len()]).collect();
+        let pack = vst3_pack::shape_pack_clips(&plan, &raw, vst3_pack::PACK_SAMPLE_RATE, dialog.export_settings).unwrap();
+        let hat = plan.iter().position(|f| f.names == ["Hat"]).unwrap();
+        let waveform = app.sample_editor_snapshot().unwrap().source_waveform;
+        let heard = waveform.columns.iter().fold(0.0f32, |peak, (low, high)| peak.max(high.abs()).max(low.abs()));
+        let exported = vst3_pack::clip_peak(&pack.clips[hat]);
+        assert!((heard - exported).abs() < 2e-3 && exported < 0.3, "{heard} {exported}");
     }
 
     #[test]

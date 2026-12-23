@@ -4,6 +4,7 @@ use crate::bounce_plan::{self, SILENT_PEAK_THRESHOLD};
 use dawsu_audio_instruments::bounce::relative_tail_threshold;
 use dawsu_sample_editor::SampleEditRecipe;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// Minimum per-instrument gain in dB.
 pub const GAIN_DB_MIN: f32 = -24.0;
@@ -202,6 +203,16 @@ fn target_peak(file: &super::PackFile, export_settings: PackExportSettings) -> O
         .then(|| db_to_linear(clamp_target_peak_dbfs(export_settings.target_peak_dbfs) + loudest_layer_db(file)))
 }
 
+/// How loud the loudest of one drum's sounds is before its own gain: they are all brought up by the
+/// same amount, so a ghost note stays softer than the main hit. `None` when all are silent.
+pub fn piece_level<'a>(files: impl IntoIterator<Item = (&'a super::PackFile, &'a [Vec<f32>])>) -> Option<f32> {
+    let level = |(file, raw_layers): (&super::PackFile, &[Vec<f32>])| {
+        let gains: Vec<f32> = file.layers.iter().map(|l| db_to_linear(clamp_gain_db(l.gain_db))).collect();
+        clip_peak(&mix_layers(raw_layers, &gains)) / db_to_linear(loudest_layer_db(file))
+    };
+    files.into_iter().filter(|(file, _)| !file.layers.is_empty()).map(level).max_by(f32::total_cmp).filter(|&peak| peak >= SILENT_PEAK_THRESHOLD)
+}
+
 /// One file before its Sample Editor edits, and whether the renderer cut an audible tail.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PackSource {
@@ -210,8 +221,15 @@ pub struct PackSource {
 }
 
 /// Mixes a file's layers into the sound the Sample Editor opens. Preview and export both start
-/// here, so what the mapper hears is what is exported.
-pub fn pack_source(file: &super::PackFile, raw_layers: &[Vec<f32>], sample_rate: u32, export_settings: PackExportSettings) -> PackSource {
+/// here, so what the mapper hears is what is exported. `piece_level` is the [`piece_level`] of the
+/// drum the file belongs to.
+pub fn pack_source(
+    file: &super::PackFile,
+    raw_layers: &[Vec<f32>],
+    sample_rate: u32,
+    export_settings: PackExportSettings,
+    piece_level: Option<f32>,
+) -> PackSource {
     let gains: Vec<f32> = file.layers.iter().map(|l| db_to_linear(clamp_gain_db(l.gain_db))).collect();
     let mut clip = mix_layers(raw_layers, &gains);
     sanitize_stereo(&mut clip);
@@ -227,8 +245,13 @@ pub fn pack_source(file: &super::PackFile, raw_layers: &[Vec<f32>], sample_rate:
     let cut = full && clip[end..].iter().any(|v| v.abs() >= audible);
     fade_end(&mut clip, sample_rate, if cut { RINGING_FADE_MS } else { END_FADE_MS });
     dawsu_audio::hit_start::cut_leading_silence(&mut clip, 2);
-    if let Some(target) = target_peak(file, export_settings) {
-        scale_peak_to(&mut clip, target);
+    match (target_peak(file, export_settings), piece_level) {
+        (Some(_), Some(level)) => {
+            let gain = db_to_linear(clamp_target_peak_dbfs(export_settings.target_peak_dbfs)) / level;
+            clip.iter_mut().for_each(|s| *s *= gain);
+        }
+        (Some(target), None) => scale_peak_to(&mut clip, target),
+        (None, _) => {}
     }
     PackSource { pcm_stereo: clip, cut }
 }
@@ -254,8 +277,16 @@ pub fn shape_pack_clips(
 ) -> Result<ShapedPack, String> {
     let mut clips = Vec::with_capacity(files.len());
     let mut cut_indices = Vec::new();
+    let raw_of = |idx: usize| raw_layer_clips.get(idx).map_or(&[][..], Vec::as_slice);
+    let mut levels: BTreeMap<&str, Option<f32>> = BTreeMap::new();
+    for piece in files.iter().filter_map(|f| f.piece.as_deref()) {
+        levels
+            .entry(piece)
+            .or_insert_with(|| piece_level(files.iter().enumerate().filter(|(_, f)| f.piece.as_deref() == Some(piece)).map(|(i, f)| (f, raw_of(i)))));
+    }
     for (idx, file) in files.iter().enumerate() {
-        let source = pack_source(file, raw_layer_clips.get(idx).map_or(&[], Vec::as_slice), sample_rate, export_settings);
+        let level = file.piece.as_deref().and_then(|piece| levels[piece]);
+        let source = pack_source(file, raw_of(idx), sample_rate, export_settings, level);
         let recipe = fitted_recipe(&file.recipe, source.pcm_stereo.len() / 2, sample_rate);
         // An end the mapper trimmed is a choice, not a cut.
         if source.cut && recipe.trim_end_ms.is_none() {
@@ -318,6 +349,7 @@ mod tests {
             names: (0..layers.len()).map(|i| format!("Inst {i}")).collect(),
             layers,
             recipe,
+            piece: None,
         }
     }
 
@@ -439,7 +471,7 @@ mod tests {
         // Without edits and boosted into the limiter, too.
         let loud = make_file("loud.wav", vec![layer(36, 9.0)], SampleEditRecipe::default());
         for (file, export) in [(&file, off()), (&file, PackExportSettings::default()), (&loud, PackExportSettings::default())] {
-            let samples = pack_source(file, &raw, RATE, export).pcm_stereo;
+            let samples = pack_source(file, &raw, RATE, export, None).pcm_stereo;
             let clip = dawsu_audio::AudioClip { samples: samples.clone(), channels: 2, sample_rate: RATE };
             let heard = dawsu_sample_editor::render_sample(&clip, &file.recipe).unwrap();
             let exported = shape_pack_clips(std::slice::from_ref(file), std::slice::from_ref(&raw), RATE, export).unwrap();
@@ -455,6 +487,30 @@ mod tests {
         };
         assert!((peak(0.0) - db_to_linear(-1.0)).abs() < 1e-3, "{}", peak(0.0));
         assert!((peak(-6.0) - db_to_linear(-7.0)).abs() < 2e-3, "{}", peak(-6.0));
+    }
+
+    #[test]
+    fn the_sounds_of_one_drum_keep_their_loudness_against_each_other() {
+        let of = |piece: Option<&str>, name: &str, gain_db: f32| PackFile {
+            piece: piece.map(Into::into),
+            ..make_file(name, vec![layer(38, gain_db)], SampleEditRecipe::default())
+        };
+        let peaks = |files: &[PackFile]| -> Vec<f32> {
+            let raw = [vec![tone(400, 0.8)], vec![tone(400, 0.2)], vec![tone(400, 0.1)]];
+            shape_pack_clips(files, &raw[..files.len()], RATE, PackExportSettings::default()).unwrap().clips.iter().map(|c| clip_peak(c)).collect()
+        };
+        let target = db_to_linear(-1.0);
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 2e-3, "{a} is not {b}");
+        let snare = peaks(&[of(Some("Snare"), "hit.wav", 0.0), of(Some("Snare"), "ghost.wav", 0.0), of(None, "kick.wav", 0.0)]);
+        near(snare[0], target);
+        near(snare[1], target / 4.0);
+        near(snare[2], target);
+        // Turning the main hit down leaves the ghost note alone.
+        let turned = peaks(&[of(Some("Snare"), "hit.wav", -6.0206), of(Some("Snare"), "ghost.wav", 0.0)]);
+        near(turned[0], target / 2.0);
+        near(turned[1], target / 4.0);
+        let apart = peaks(&[of(Some("Snare"), "hit.wav", 0.0), of(Some("Ride"), "bell.wav", 0.0)]);
+        near(apart[1], target);
     }
 
     #[test]
@@ -481,7 +537,7 @@ mod tests {
     #[test]
     fn a_cymbal_that_rings_for_nine_seconds_is_kept_whole() {
         let file = make_file("crash.wav", vec![layer(49, 0.0)], SampleEditRecipe::default());
-        let source = pack_source(&file, &[constant_stereo(9_000, 0.5)], 1_000, off());
+        let source = pack_source(&file, &[constant_stereo(9_000, 0.5)], 1_000, off(), None);
         assert!(!source.cut);
         assert_eq!(source.pcm_stereo.len(), 9_000 * 2);
         assert!((source.pcm_stereo[8_985 * 2] - 0.5).abs() < 1e-6, "only the 10 ms end fade");
@@ -493,8 +549,8 @@ mod tests {
         // Soft raw render: the tail is under -60 dBFS but only 40 dB below the hit, so it is heard once normalized.
         let mut soft = constant_stereo(10_000, 0.0005);
         soft[..20].fill(0.05);
-        assert!(pack_source(&file, &[soft], 1_000, off()).cut);
-        let clip = pack_source(&file, &[constant_stereo(10_000, 0.5)], 1_000, off());
+        assert!(pack_source(&file, &[soft], 1_000, off(), None).cut);
+        let clip = pack_source(&file, &[constant_stereo(10_000, 0.5)], 1_000, off(), None);
         assert!(clip.cut);
         assert!((clip.pcm_stereo[9_740 * 2] - 0.5).abs() < 1e-6, "untouched before the fade");
         assert!((clip.pcm_stereo[9_875 * 2] - 0.25).abs() < 0.01, "halfway down a 250 ms fade");
@@ -520,7 +576,7 @@ mod tests {
         }
         let mut silence_after = constant_stereo(10_000, 0.0);
         silence_after[..5_000 * 2].fill(0.5);
-        assert!(!pack_source(&file, &[silence_after], 1_000, off()).cut);
+        assert!(!pack_source(&file, &[silence_after], 1_000, off(), None).cut);
     }
 
     #[test]

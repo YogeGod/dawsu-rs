@@ -54,6 +54,8 @@ pub struct PackRow {
     pub gain_db: f32,
     /// An extra lane of the drum above it, such as a ghost note.
     pub extra: bool,
+    /// The drum it is one sound of. The sounds of one drum keep their loudness against each other.
+    pub piece: Option<String>,
 }
 
 /// One file of the pack: the rows layered into it and its Sample Editor edits.
@@ -69,6 +71,8 @@ pub struct PackFile {
     pub names: Vec<String>,
     /// Sample Editor edits, shared by every layer in this file.
     pub recipe: SampleEditRecipe,
+    /// The drum all its layers belong to; `None` when they come from several.
+    pub piece: Option<String>,
 }
 
 impl PackFile {
@@ -124,7 +128,8 @@ pub fn pack_rows(map: &DrumMap, choices: &std::collections::BTreeMap<String, Str
         taken.insert(lane.clone());
     }
     let without: Vec<usize> = (0..map.rows.len()).filter(|&i| lanes[i].is_none() && map.rows[i].midi_note.is_some()).collect();
-    let names: Vec<&str> = without.iter().map(|&i| map.rows[i].name.as_str()).collect();
+    let names: Vec<_> = without.iter().map(|&i| map.rows[i].drum_name()).collect();
+    let names: Vec<&str> = names.iter().map(AsRef::as_ref).collect();
     let table = DrumFamily::sound_table(choices);
     let defaults = DrumFamily::osu_lanes_with(&names, &taken, &table);
     let mut seen: HashSet<SampleIdentity> = HashSet::new();
@@ -144,7 +149,8 @@ pub fn pack_rows(map: &DrumMap, choices: &std::collections::BTreeMap<String, Str
                 target,
                 velocity: row.strength.unwrap_or(DEFAULT_VELOCITY),
                 gain_db: 0.0,
-                extra: false,
+                extra: i > 0 && row.piece.is_some() && map.rows[i - 1].piece == row.piece,
+                piece: row.piece.clone(),
             }
         })
         .collect()
@@ -170,9 +176,17 @@ pub fn plan_pack_with_edits(rows: &[PackRow], edits: &BTreeMap<String, SampleEdi
         if let Some(file) = files.iter_mut().find(|f| f.file_name == file_name) {
             file.layers.push(layer);
             file.names.push(row.name.clone());
+            file.piece = file.piece.take().filter(|piece| row.piece.as_ref() == Some(piece));
         } else {
             let recipe = edits.get(&file_name).map(SampleEditRecipe::sanitized).unwrap_or_default();
-            files.push(PackFile { slot_key: format!("BeatmapFile|{file_name}"), file_name, layers: vec![layer], names: vec![row.name.clone()], recipe });
+            files.push(PackFile {
+                slot_key: format!("BeatmapFile|{file_name}"),
+                file_name,
+                layers: vec![layer],
+                names: vec![row.name.clone()],
+                recipe,
+                piece: row.piece.clone(),
+            });
         }
     }
     files
@@ -730,7 +744,7 @@ mod tests {
     }
 
     fn pack_row(name: &str, note: u8, target: Option<SampleIdentity>, velocity: u8) -> PackRow {
-        PackRow { name: name.into(), note: Some(note), channel: 9, target, velocity, gain_db: 0.0, extra: false }
+        PackRow { name: name.into(), note: Some(note), channel: 9, target, velocity, gain_db: 0.0, extra: false, piece: None }
     }
 
     #[test]
@@ -761,6 +775,23 @@ mod tests {
         let rows = pack_rows(&kit, &BTreeMap::new());
         assert_eq!(rows.iter().map(|r| r.target.clone()).collect::<Vec<_>>(), expected);
         assert!(rows.iter().all(|r| r.target.is_some()));
+    }
+
+    #[test]
+    fn the_sounds_of_one_drum_are_its_extra_lanes() {
+        let of = |piece: &str, name: &str, note| DrumRow { piece: Some(piece.into()), ..row(name, None, Some(note)) };
+        let kit = map(vec![of("Snare", "Snare", 38), of("Snare", "Ghost", 38), of("Ride", "Ride", 51), row("Kick", None, Some(36))]);
+        let rows = pack_rows(&kit, &BTreeMap::new());
+        assert_eq!(rows.iter().map(|r| r.extra).collect::<Vec<_>>(), [false, true, false, false]);
+        let snare_table = DrumFamily::sound_table(&BTreeMap::new());
+        let expected = DrumFamily::osu_lanes_with(&["Snare", "Snare Ghost", "Ride", "Kick"], &HashSet::new(), &snare_table);
+        assert_eq!(rows[1].target, pack_target(expected[1].clone()), "a ghost note of the snare gets a snare sound");
+        let plan = plan_pack(&rows);
+        assert_eq!(plan.iter().map(|f| f.piece.as_deref()).collect::<Vec<_>>(), [Some("Snare"), Some("Snare"), Some("Ride"), None]);
+        // A file with a ride in it as well is no longer one of the snare's sounds.
+        let mut layered = rows.clone();
+        layered[2].target = layered[1].target.clone();
+        assert_eq!(plan_pack(&layered).iter().map(|f| f.piece.as_deref()).collect::<Vec<_>>(), [Some("Snare"), None, None]);
     }
 
     #[test]
@@ -1214,8 +1245,8 @@ Mode:0
         let folder = scratch.path("pack");
         let target = Some(sound(SampleSet::Drum, Hitsound::Normal, 1));
         let rows = vec![
-            PackRow { name: "Kick R".into(), note: Some(36), channel: 9, target: target.clone(), velocity: 100, gain_db: -3.0, extra: false },
-            PackRow { name: "Kick L".into(), note: Some(35), channel: 9, target, velocity: 100, gain_db: -9.0206, extra: false },
+            PackRow { name: "Kick R".into(), note: Some(36), channel: 9, target: target.clone(), velocity: 100, gain_db: -3.0, extra: false, piece: None },
+            PackRow { name: "Kick L".into(), note: Some(35), channel: 9, target, velocity: 100, gain_db: -9.0206, extra: false, piece: None },
         ];
         let custom = SampleEditRecipe { trim_end_ms: Some(200.0), zero_cross_snap: false, ..Default::default() };
         let mut settings_map = BTreeMap::new();

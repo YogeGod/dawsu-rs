@@ -83,26 +83,35 @@ impl PreviewCache {
     }
 }
 
+/// `file` and the other files of its drum: they set how loud each other is.
+pub(super) fn with_siblings(dialog: &PackDialog, file: &PackFile) -> Vec<PackFile> {
+    if file.piece.is_none() {
+        return vec![file.clone()];
+    }
+    dialog.live_plan().into_iter().filter(|other| other.piece == file.piece).collect()
+}
+
 /// What the open editor was made from; a change opens the sound again.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditorKey {
     file_name: String,
-    signature: Signature,
-    gains: Vec<u32>,
+    /// The notes and gains of the sound and the other sounds of its drum.
+    sounds: Vec<(Signature, Vec<u32>)>,
     export_settings: PackExportSettings,
 }
 
 impl EditorKey {
-    fn new(file: &PackFile, export_settings: PackExportSettings) -> Self {
-        let gains = file.layers.iter().map(|l| l.gain_db.to_bits()).collect();
-        Self { file_name: file.file_name.clone(), signature: file.render_signature(), gains, export_settings }
+    fn new(file: &PackFile, siblings: &[PackFile], export_settings: PackExportSettings) -> Self {
+        let sound = |f: &PackFile| (f.render_signature(), f.layers.iter().map(|l| l.gain_db.to_bits()).collect());
+        Self { file_name: file.file_name.clone(), sounds: siblings.iter().map(sound).collect(), export_settings }
     }
 }
 
-/// The next sound to render: the current one first, then the rest of the list.
+/// The next sound to render: the current one first, then the others of its drum, then the list.
 pub(super) fn next_render(dialog: &PackDialog) -> Option<PackFile> {
     let missing = |file: &PackFile| dialog.preview_cache.fresh(file).is_none() && dialog.render_error(file).is_none();
-    dialog.current_file().filter(missing).or_else(|| dialog.preview_cache.has_room().then(|| dialog.live_plan().into_iter().find(missing)).flatten())
+    let current = dialog.current_file().and_then(|file| if missing(&file) { Some(file) } else { with_siblings(dialog, &file).into_iter().find(missing) });
+    current.or_else(|| dialog.preview_cache.has_room().then(|| dialog.live_plan().into_iter().find(missing)).flatten())
 }
 
 /// Renders one more sound in the background when nothing else runs.
@@ -145,13 +154,16 @@ pub(super) fn sync(ctx: &egui::Context, app: &mut Application, dialog: &mut Pack
         }
         return;
     };
-    let key = EditorKey::new(&file, dialog.export_settings);
+    let siblings = with_siblings(dialog, &file);
+    let key = EditorKey::new(&file, &siblings, dialog.export_settings);
     let other_file = dialog.editor_key.as_ref().is_none_or(|k| k.file_name != key.file_name);
     // A drag on velocity or gain opens the sound again when it ends.
     if ctx.input(|i| i.pointer.any_down()) && !other_file {
         return;
     }
-    let Some(raw) = dialog.preview_cache.fresh(&file) else {
+    // Its loudness depends on the other sounds of its drum, so it waits for them.
+    let waiting = siblings.iter().any(|f| dialog.preview_cache.fresh(f).is_none() && dialog.render_error(f).is_none());
+    let Some(raw) = dialog.preview_cache.fresh(&file).filter(|_| !waiting) else {
         if dialog.editor_key.take().is_some() {
             app.sample_editor_stop();
         }
@@ -165,7 +177,9 @@ pub(super) fn sync(ctx: &egui::Context, app: &mut Application, dialog: &mut Pack
             dialog.play_when_ready = false;
             return;
         }
-        let samples = vst3_pack::pack_source(&file, raw, PACK_SAMPLE_RATE, dialog.export_settings).pcm_stereo;
+        let rendered = siblings.iter().filter_map(|f| Some((f, dialog.preview_cache.fresh(f)?)));
+        let level = file.piece.as_ref().and_then(|_| vst3_pack::piece_level(rendered));
+        let samples = vst3_pack::pack_source(&file, raw, PACK_SAMPLE_RATE, dialog.export_settings, level).pcm_stereo;
         dialog.source_frames = samples.len() / 2;
         let recipe = vst3_pack::fitted_recipe(&file.recipe, dialog.source_frames, PACK_SAMPLE_RATE);
         let clip = AudioClip { samples, channels: 2, sample_rate: PACK_SAMPLE_RATE };
