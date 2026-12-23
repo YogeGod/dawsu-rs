@@ -55,6 +55,8 @@ pub(crate) struct ReloadPreserve {
     pub(crate) playback_speed: f64,
     pub(crate) song_path: Option<PathBuf>,
     pub(crate) forced: bool,
+    /// Why the session could not be saved before the reload.
+    pub(crate) unsaved_session: Option<String>,
     pub(crate) status_note: &'static str,
     pub(crate) snap_mode: dawsu_editor::tempo::SnapMode,
     pub(crate) snap_enabled: bool,

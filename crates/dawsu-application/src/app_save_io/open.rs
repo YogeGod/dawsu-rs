@@ -119,6 +119,8 @@ impl Application {
         if self.is_mapset_busy() || self.is_stroke_open() {
             return;
         }
+        // Reload from disk throws the edits away, so only the automatic reload stores the session.
+        let unsaved_session = if forced { None } else { self.save_session().err() };
         let Some(d) = &self.doc_session.document else {
             return;
         };
@@ -133,6 +135,7 @@ impl Application {
             playback_speed: self.playback.playback_speed,
             song_path,
             forced,
+            unsaved_session,
             status_note,
             snap_mode: d.composer.snap_mode,
             snap_enabled: d.composer.snap_enabled,

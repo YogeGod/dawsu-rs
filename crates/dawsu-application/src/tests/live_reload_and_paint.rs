@@ -78,6 +78,69 @@ mod live_osu_reload_tests {
     }
 
     #[test]
+    fn an_automatic_reload_keeps_the_offset_and_the_bookmarks() {
+        let scratch = Scratch::new("reload-keeps-session");
+        let path = scratch.path("m [Hard].osu");
+        std::fs::write(&path, BASE_MAP).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.open_now(OpenSource::Map(path.clone()));
+        wait_busy(&mut app);
+        app.set_song_offset(-77.0);
+        app.add_bookmark_at(500.0, None).unwrap();
+        app.doc_session.osu_watch.set_timings(Duration::ZERO, Duration::from_millis(15));
+        std::fs::write(&path, format!("{BASE_MAP}300,200,2000,1,0,0:0:0:0:\n")).unwrap();
+        app.poll();
+        std::thread::sleep(Duration::from_millis(40));
+        app.poll();
+        wait_busy(&mut app);
+        assert_eq!(app.shell.status, "Reloaded changes from disk");
+        assert_eq!((app.song_offset(), app.document().unwrap().bookmarks().len()), (-77.0, 1));
+    }
+
+    #[test]
+    fn reload_from_disk_does_not_store_the_edits_it_throws_away() {
+        let scratch = Scratch::new("reload-discards");
+        let path = scratch.path("m [Hard].osu");
+        std::fs::write(&path, BASE_MAP).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.open_now(OpenSource::Map(path.clone()));
+        wait_busy(&mut app);
+        app.save_session().unwrap();
+        let session = app.doc_session.project.as_ref().unwrap().path().to_owned();
+        let before = std::fs::read(&session).unwrap();
+        app.add_bookmark_at(500.0, None).unwrap();
+        app.doc_session.document.as_mut().unwrap().composer.apply("Discarded", |hits| {
+            hits.set_volume(dawsu_hitsounding::MomentId(0), 33);
+        });
+        app.reload_from_disk();
+        wait_busy(&mut app);
+        assert!(!app.is_dirty());
+        assert_eq!(std::fs::read(&session).unwrap(), before, "a reload that throws edits away stores nothing");
+    }
+
+    #[test]
+    fn a_session_that_cannot_be_saved_does_not_stop_the_automatic_reload() {
+        let scratch = Scratch::new("reload-session-fails");
+        let path = scratch.path("m [Hard].osu");
+        std::fs::write(&path, BASE_MAP).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.open_now(OpenSource::Map(path.clone()));
+        wait_busy(&mut app);
+        app.save_session().unwrap();
+        // Another window wrote the session meanwhile.
+        let session = app.doc_session.project.as_ref().unwrap().path().to_owned();
+        let theirs = [std::fs::read(&session).unwrap(), b"\n".to_vec()].concat();
+        std::fs::write(&session, &theirs).unwrap();
+        app.set_song_offset(-77.0);
+        std::fs::write(&path, format!("{BASE_MAP}300,200,2000,1,0,0:0:0:0:\n")).unwrap();
+        app.start_reload_from_disk("Reloaded changes from disk", false);
+        wait_busy(&mut app);
+        assert_eq!(app.document().unwrap().composer.hitsounds().moments().len(), 2, "the new version is open");
+        assert!(app.warnings().iter().any(|w| w.contains("could not be saved before the reload")), "{:?}", app.warnings());
+        assert_eq!(std::fs::read(&session).unwrap(), theirs);
+    }
+
+    #[test]
     fn dirty_document_keeps_edits_on_external_osu_change_and_supports_dismiss_and_reload() {
         let scratch = Scratch::new("live-osu-reload-dirty");
         let path = scratch.path("Artist - Song (Mapper) [Hard].osu");
