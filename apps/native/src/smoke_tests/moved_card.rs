@@ -15,10 +15,12 @@ const YES: &str = "Yes, it was [Hard]";
 const NEW: &str = "No, start new";
 
 /// The synthetic map, in which osu! renamed [Hard] to [Insane] and moved one of its few circles. The
-/// first path is [Hitsounds].
+/// first path is [Hitsounds], which was opened before, too: it is no renamed one.
 fn renamed(scratch: &Scratch) -> (PathBuf, PathBuf) {
     let (source, hard) = copy_synthetic_multi_diff(scratch);
     let mut harness = build_harness(scratch);
+    open_copied_map(&mut harness, source.clone());
+    harness.state_mut().app.save_session().unwrap();
     open_copied_map(&mut harness, hard.clone());
     let app = &mut harness.state_mut().app;
     app.set_song_offset(-77.0);
