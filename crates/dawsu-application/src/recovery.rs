@@ -1,7 +1,10 @@
 //! Working hits and lanes that can be reopened without compiling or writing the difficulty.
 
 mod capture;
+mod listed;
 mod write;
+
+pub(super) use listed::{copies_play, mapset_copies, restorable_copies};
 
 use super::{Document, compile_snapshot};
 use crate::tick_sounds::{TickChange, tick_changes};
@@ -367,6 +370,11 @@ impl Checkpoint {
         }
     }
 
+    /// Whether `bytes` are the difficulty this edit was made on.
+    pub(super) fn fits(&self, bytes: &[u8]) -> bool {
+        sha256_hex(bytes) == self.digest
+    }
+
     /// The same edit on `map`, a copy of the difficulty in a folder that can lack some files.
     pub(super) fn moved_to(mut self, map: &Path) -> Self {
         let folder = map.parent().unwrap_or(map);
@@ -537,7 +545,7 @@ impl RecoveryCopy {
         if path != self.source() {
             return Err("The difficulty has moved. Put it back at its original path and retry. Use Discard to remove this card.".into());
         }
-        if sha256_hex(bytes) != self.checkpoint.digest {
+        if !self.checkpoint.fits(bytes) {
             return Err("The difficulty changed on disk. The recovery copy was kept. Use Discard to remove this card.".into());
         }
         Ok(())
@@ -737,58 +745,6 @@ impl WorkingHits {
             .chain(self.placements.iter().flat_map(|placement| placement.applied.iter().map(|applied| &applied.lane)))
             .map(|sample| &sample.0)
     }
-}
-
-/// The stopped sessions' recovery copies of a difficulty in `mapset`. A copy that can't be read
-/// could belong to any mapset: it is an error that names the copy.
-pub(super) fn mapset_copies(data_root: &Path, mapset: &Path) -> Result<Vec<RecoveryCopy>, String> {
-    let Ok(entries) = fs::read_dir(data_root.join("recovery")) else { return Ok(Vec::new()) };
-    let same = |folder: &Path| folder == mapset || folder.canonicalize().ok().zip(mapset.canonicalize().ok()).is_some_and(|(a, b)| a == b);
-    let paths = entries.filter_map(Result::ok).filter(|entry| entry.file_name().to_str().is_some_and(valid_id)).map(|entry| entry.path());
-    let mut out = Vec::new();
-    for copy in read_listed_copies(paths)? {
-        if copy.source().parent().is_some_and(same) {
-            out.push(copy);
-        }
-    }
-    Ok(out)
-}
-
-/// The copies in [`mapset_copies`] that still fit their difficulty on disk. A Save can have written
-/// the edits of one that a crash then left behind.
-pub(super) fn restorable_copies(data_root: &Path, mapset: &Path) -> Result<Vec<RecoveryCopy>, String> {
-    let fits = |copy: &RecoveryCopy| fs::read(copy.source()).is_ok_and(|bytes| copy.verify_source(copy.source(), &bytes).is_ok());
-    Ok(mapset_copies(data_root, mapset)?.into_iter().filter(fits).collect())
-}
-
-/// Reads listed copies. One removed since the listing, as a timed copy is after its successor is
-/// written, is skipped; any other read failure is an error that names the copy.
-fn read_listed_copies(paths: impl Iterator<Item = PathBuf>) -> Result<Vec<RecoveryCopy>, String> {
-    let mut out = Vec::new();
-    for path in paths {
-        match read_copy(&path) {
-            Ok(copy) => out.push(copy),
-            Err(_) if fs::symlink_metadata(&path).is_err_and(|error| error.kind() == ErrorKind::NotFound) => {}
-            Err(_) => return Err(format!("The recovery copy {} could not be read.", path.display())),
-        }
-    }
-    Ok(out)
-}
-
-/// Every sample a stopped session's recovery copy of a difficulty in `mapset` plays or lists:
-/// its hits, those of its last Save and its pending files. A sample file it names stays in the mapset, so restoring
-/// the copy still plays it. A copy that can't be read is an error that names the copy.
-pub(super) fn copies_play(data_root: &Path, mapset: &Path) -> Result<Vec<SampleIdentity>, String> {
-    let mut out = Vec::new();
-    for copy in mapset_copies(data_root, mapset)? {
-        let data = &copy.checkpoint;
-        let saved = data.last_save.iter().flat_map(|save| {
-            save.hits.samples().chain(save.drawn.iter().flat_map(WorkingHits::samples)).chain(save.mixed.iter().flat_map(|m| m.hits.iter().map(|s| &s.0)))
-        });
-        out.extend(data.working.hits.samples().chain(saved).cloned());
-        out.extend(data.pending.iter().map(|file| SampleIdentity::File(file.name.clone())));
-    }
-    Ok(out)
 }
 
 #[cfg(test)]

@@ -233,10 +233,10 @@ impl Application {
 
     /// The same, for a reason. Returns the error to show; a question shows none.
     pub(crate) fn project_open_failed(&mut self, failed: OpenFailed) -> Option<String> {
-        let saving_as = self.project_open_stopped();
         match failed {
-            OpenFailed::Error(error) if saving_as => Some(format!("The project was not saved: {error}")),
+            OpenFailed::Error(error) if self.project_open_stopped() => Some(format!("The project was not saved: {error}")),
             OpenFailed::Error(error) => Some(error),
+            // The open goes on after the answer, so what the mapper dropped for it stays dropped.
             OpenFailed::Ask(question) => {
                 self.shell.status = "This project has unsaved work.".into();
                 self.doc_session.project_question = Some(question);
@@ -245,11 +245,16 @@ impl Application {
         }
     }
 
-    /// What was loaded is not opened after all. True when it was for Save project as….
-    pub(crate) fn give_up_open(&mut self, loaded: Loaded) -> bool {
+    /// What was loaded is not opened after all. True when it was for Save project as…: its file is
+    /// in place already, and the message says what is in it.
+    pub(crate) fn give_up_open(&mut self, loaded: Loaded, why: &str) -> bool {
         let saving_as = self.project_open_stopped();
-        if saving_as && let Some(copy) = &loaded.recovery {
-            recovery::remove_copy(&self.shell.data_root, copy.id());
+        if saving_as {
+            if let Some(copy) = &loaded.recovery {
+                recovery::remove_copy(&self.shell.data_root, copy.id());
+            }
+            self.shell.error =
+                Some(format!("{why} The new project has the map as it was last saved. Your newest edits are only here: save the project again."));
         }
         loaded.belongs.abandon(self.project_roots().as_ref());
         saving_as
@@ -261,8 +266,7 @@ impl Application {
             Belongs::Project(project) => project.state.file.clone(),
             _ => loaded.document.path.clone(),
         };
-        if self.give_up_open(loaded) {
-            self.shell.error = Some("The project was not saved: the map changed meanwhile. Try again.".into());
+        if self.give_up_open(loaded, "The map changed while the project was saved.") {
             return;
         }
         self.shell.pending_open = Some(next);
@@ -435,6 +439,7 @@ impl Application {
 
     /// Also writes it down, so that a crash loses nothing.
     fn set_project_unsaved(&mut self, unsaved: bool) -> Result<(), String> {
+        let before = self.editor_view.view_revision;
         let Some(project) = &mut self.doc_session.project_file else { return Ok(()) };
         if project.state.unsaved == unsaved {
             return Ok(());
@@ -442,8 +447,10 @@ impl Application {
         project.state.unsaved = unsaved;
         let written = project.folder.write_state(&project.state);
         self.bump_view_revision();
-        // The bump is not a change to compare again.
-        if let Some(project) = &mut self.doc_session.project_file {
+        // The bump is not a change to compare again. What the mapper did since the check is.
+        if let Some(project) = &mut self.doc_session.project_file
+            && project.check.seen == Some(before)
+        {
             project.check.seen = Some(self.editor_view.view_revision);
         }
         written

@@ -101,7 +101,7 @@ fn a_change_during_the_save_gets_the_question_at_a_close() {
     let app = &mut harness.state_mut().app;
     bookmark(app);
     app.save();
-    // Until the worker has read what it writes.
+    // Until the project is written, from a session that was read before.
     while app.is_busy() && !app.status().starts_with("Saving the project") {
         app.poll();
         std::thread::sleep(Duration::from_millis(1));

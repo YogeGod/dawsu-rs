@@ -188,8 +188,9 @@ impl Application {
                     }
                     if keep_settings && let Err(error) = self.save_session() {
                         self.jobs.sweep_after_open = false;
-                        self.shell.error = Some(error);
-                        self.give_up_open(loaded);
+                        if !self.give_up_open(loaded, &error) {
+                            self.shell.error = Some(error);
+                        }
                         return;
                     }
                     let path = loaded.document.path.clone();

@@ -216,7 +216,7 @@ pub(crate) fn earlier(data: &Path, file: &Path, project_id: &str, save_id: &str,
             continue;
         }
         // After a crash the unsaved hits are in a recovery copy, which the state does not know of.
-        let copies = recovery::restorable_copies(data, &folder.join("map")).unwrap_or_default();
+        let copies = recovery::restorable_copies(data, &folder.join("map")).readable;
         let copied = copies.iter().map(|copy| SystemTime::UNIX_EPOCH + Duration::from_millis(copy.created_ms())).max();
         let written = copied.map_or_else(|| written(&folder), |copied| copied.max(written(&folder)));
         if (state.unsaved || copied.is_some()) && unsaved.as_ref().is_none_or(|(_, newest)| written > *newest) {

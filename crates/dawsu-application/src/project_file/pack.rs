@@ -222,9 +222,58 @@ fn add_sounds(writer: &mut ArchiveWriter, data: &Path, sounds: &BTreeSet<(String
     Ok(missing)
 }
 
-/// Packs beside `target` and puts the finished file in place. The file that was there goes into
-/// `backups`, where the last five versions are kept. When a step fails, or `target` is not the
-/// `expected` file any more, `target` stays as it is.
+/// A finished project file beside the place it is for. It is removed when nobody puts it there.
+pub(crate) struct Finished {
+    temp: PathBuf,
+    target: PathBuf,
+}
+
+impl Drop for Finished {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.temp);
+    }
+}
+
+impl Finished {
+    pub(crate) fn path(&self) -> &Path {
+        &self.temp
+    }
+
+    /// Puts the file in place. The one that was there goes into `backups`, where the last five
+    /// versions are kept. When a step fails, or the target is not the `expected` file any more,
+    /// the target stays as it is.
+    pub(crate) fn put_in_place(&self, expected: &Expected, backups: &Path) -> Result<WriteOutcome, String> {
+        let target = &self.target;
+        let is_current = || match expected {
+            Expected::Anything => Ok(true),
+            Expected::Save(id) => match target.try_exists() {
+                // The file was moved or deleted meanwhile: there is nothing to write over.
+                Ok(false) => Ok(true),
+                Ok(true) => super::save_id(target).map(|now| now == *id).or(Ok(false)),
+                Err(e) => Err(io::Error::other(e)),
+            },
+        };
+        safe_write::publish(&self.temp, target, &is_current, &BackupPolicy::new(backups, KEPT_VERSIONS)).map_err(|e| e.to_string())
+    }
+}
+
+/// Packs into a new file beside `target`, which stays as it is.
+pub(crate) fn pack_beside(
+    request: &PackRequest<'_>,
+    target: &Path,
+    cancel: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<(Packed, Finished), String> {
+    let folder = check_target(request.roots.data, request.map, target)?;
+    let name = file_name(target)?;
+    working::remove_left_behind(&folder, |left| {
+        left.strip_prefix('.').and_then(|left| left.strip_prefix(&name)).and_then(|left| left.strip_prefix(PARTIAL)).is_some_and(super::valid_id)
+    });
+    let finished = Finished { temp: temporary(&folder, &name), target: target.to_path_buf() };
+    Ok((pack_project(request, &finished.temp, cancel, progress)?, finished))
+}
+
+/// Packs the project and puts it in place at `target`, as [`Finished::put_in_place`] does.
 pub fn save_project(
     request: &PackRequest<'_>,
     target: &Path,
@@ -233,23 +282,8 @@ pub fn save_project(
     cancel: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<(Packed, WriteOutcome), String> {
-    let folder = check_target(request.roots.data, request.map, target)?;
-    let name = file_name(target)?;
-    working::remove_left_behind(&folder, |left| {
-        left.strip_prefix('.').and_then(|left| left.strip_prefix(&name)).and_then(|left| left.strip_prefix(PARTIAL)).is_some_and(super::valid_id)
-    });
-    let temp = temporary(&folder, &name);
-    let packed = pack_project(request, &temp, cancel, progress)?;
-    let is_current = || match expected {
-        Expected::Anything => Ok(true),
-        Expected::Save(id) => match target.try_exists() {
-            // The file was moved or deleted meanwhile: there is nothing to write over.
-            Ok(false) => Ok(true),
-            Ok(true) => super::save_id(target).map(|now| now == *id).or(Ok(false)),
-            Err(e) => Err(io::Error::other(e)),
-        },
-    };
-    let written = safe_write::publish(&temp, target, &is_current, &BackupPolicy::new(backups, KEPT_VERSIONS)).map_err(|e| e.to_string())?;
+    let (packed, finished) = pack_beside(request, target, cancel, progress)?;
+    let written = finished.put_in_place(expected, backups)?;
     Ok((packed, written))
 }
 

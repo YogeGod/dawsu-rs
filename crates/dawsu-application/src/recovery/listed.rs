@@ -1,0 +1,72 @@
+//! The recovery copies of stopped sessions, found by mapset.
+
+use super::*;
+
+/// The stopped sessions' recovery copies of a difficulty in `mapset`. A copy that can't be read
+/// could belong to any mapset: it is an error that names the copy.
+pub(crate) fn mapset_copies(data_root: &Path, mapset: &Path) -> Result<Vec<RecoveryCopy>, String> {
+    let mut copies = read_listed_copies(listed(data_root))?;
+    copies.retain(|copy| in_mapset(copy, mapset));
+    Ok(copies)
+}
+
+/// The files of all stopped sessions' recovery copies.
+fn listed(data_root: &Path) -> impl Iterator<Item = PathBuf> {
+    let entries = fs::read_dir(data_root.join("recovery")).into_iter().flatten().filter_map(Result::ok);
+    entries.filter(|entry| entry.file_name().to_str().is_some_and(valid_id)).map(|entry| entry.path())
+}
+
+fn in_mapset(copy: &RecoveryCopy, mapset: &Path) -> bool {
+    let same = |folder: &Path| folder == mapset || folder.canonicalize().ok().zip(mapset.canonicalize().ok()).is_some_and(|(a, b)| a == b);
+    copy.source().parent().is_some_and(same)
+}
+
+pub(crate) struct Restorable {
+    pub(crate) readable: Vec<RecoveryCopy>,
+    /// A copy that can't be read. It could be of any mapset.
+    pub(crate) unreadable: Option<PathBuf>,
+}
+
+/// The stopped sessions' recovery copies of a difficulty in `mapset` that still fit it on disk. A
+/// Save can have written the edits of one that a crash then left behind.
+pub(crate) fn restorable_copies(data_root: &Path, mapset: &Path) -> Restorable {
+    let mut found = Restorable { readable: Vec::new(), unreadable: None };
+    for path in listed(data_root) {
+        match read_copy(&path) {
+            Ok(copy) if in_mapset(&copy, mapset) && fs::read(copy.source()).is_ok_and(|bytes| copy.checkpoint.fits(&bytes)) => found.readable.push(copy),
+            Err(_) if path.exists() => found.unreadable = Some(path),
+            _ => {}
+        }
+    }
+    found
+}
+
+/// Reads listed copies. One removed since the listing, as a timed copy is after its successor is
+/// written, is skipped; any other read failure is an error that names the copy.
+fn read_listed_copies(paths: impl Iterator<Item = PathBuf>) -> Result<Vec<RecoveryCopy>, String> {
+    let mut out = Vec::new();
+    for path in paths {
+        match read_copy(&path) {
+            Ok(copy) => out.push(copy),
+            Err(_) if fs::symlink_metadata(&path).is_err_and(|error| error.kind() == ErrorKind::NotFound) => {}
+            Err(_) => return Err(format!("The recovery copy {} could not be read.", path.display())),
+        }
+    }
+    Ok(out)
+}
+
+/// Every sample a stopped session's recovery copy of a difficulty in `mapset` plays or lists:
+/// its hits, those of its last Save and its pending files. A sample file it names stays in the mapset, so restoring
+/// the copy still plays it. A copy that can't be read is an error that names the copy.
+pub(crate) fn copies_play(data_root: &Path, mapset: &Path) -> Result<Vec<SampleIdentity>, String> {
+    let mut out = Vec::new();
+    for copy in mapset_copies(data_root, mapset)? {
+        let data = &copy.checkpoint;
+        let saved = data.last_save.iter().flat_map(|save| {
+            save.hits.samples().chain(save.drawn.iter().flat_map(WorkingHits::samples)).chain(save.mixed.iter().flat_map(|m| m.hits.iter().map(|s| &s.0)))
+        });
+        out.extend(data.working.hits.samples().chain(saved).cloned());
+        out.extend(data.pending.iter().map(|file| SampleIdentity::File(file.name.clone())));
+    }
+    Ok(out)
+}

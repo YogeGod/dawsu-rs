@@ -189,9 +189,11 @@ impl Application {
                                 format!("An old version of the project could not be deleted: {} ({reason})", dawsu_foundation::display_path(path))
                             })
                             .collect();
-                        // At once, so that a crash from here on leaves a folder that knows the new file.
+                        // Here and not in the window: the disk is still busy with the file, and this waits
+                        // for it. A change made meanwhile is found and written down by the next check.
                         state.save_id.clone_from(&packed.save_id);
                         state.origin = packed.origin.clone();
+                        state.unsaved = false;
                         warnings.extend(state.write(&folder).err());
                         warnings.extend(links::remember(&roots.data, &origin.project_id, &packed.places, None).err());
                         Ok(Written { content, packed, warnings })
@@ -214,8 +216,7 @@ impl Application {
         project.packed = Some(content);
         // Compared again soon: the mapper can have changed something meanwhile.
         project.check.seen = None;
-        let (name, file) = (project.name(), project.state.file.clone());
-        let written = project.folder.write_state(&project.state);
+        let name = project.name();
         let mut parts = vec![format!("Saved {name}.")];
         parts.extend(save_notes(notes).map(str::to_owned));
         if !packed.missing_sounds.is_empty() {
@@ -224,9 +225,7 @@ impl Application {
         if self.has_unsaved_map() {
             parts.push("Newer edits are still open.".into());
         }
-        self.shell.warnings.extend(warnings.into_iter().chain(written.err()));
-        crate::preferences::remember_recent(&mut self.shell.preferences.recent, file);
-        self.save_preferences();
+        self.shell.warnings.extend(warnings);
         self.record_output_save(parts.join(" "));
         if let Some(path) = self.shell.pending_open.take() {
             // Edits made while it saved get the question again.

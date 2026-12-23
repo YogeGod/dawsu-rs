@@ -581,15 +581,101 @@ fn work_goes_on_after_a_crash_right_after_the_file_was_written() {
     let state = app.doc_session.project_file.as_ref().unwrap().folder.path().join("state.json");
     let deadline = Instant::now() + Duration::from_secs(30);
     // Not polled: the window never hears that the file is written.
-    while save_id(&desk.target).unwrap() == first || !std::fs::read_to_string(&state).unwrap().contains(&save_id(&desk.target).unwrap()) {
+    let knows_the_new_file = || save_id(&desk.target).is_ok_and(|now| now != first && std::fs::read_to_string(&state).is_ok_and(|text| text.contains(&now)));
+    while !knows_the_new_file() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
-    let mut app = crash_and_continue(&desk, app);
+    // The worker ends with that. Nothing is left to ask about.
+    app.doc_session.project_save = None;
+    drop(app);
+    let mut app = desk.open(&desk.target);
+    assert!(app.project_question().is_none() && has_clap(&app));
     draw(&mut app, 1250.0);
     app.save();
     settle(&mut app);
-    assert!(!app.is_dirty(), "it knows the file as its own: {}", app.status());
+    assert!(!app.is_dirty(), "{}", app.status());
+}
+
+#[test]
+fn a_save_as_that_fails_leaves_the_file_that_was_there() {
+    let desk = Desk::new("open-project-save-as-fails");
+    let nothing_left = |app: &Application| {
+        assert_eq!(std::fs::read(&desk.target).unwrap(), b"an older file");
+        assert_eq!(std::fs::read_dir(desk.target.parent().unwrap()).unwrap().count(), 1, "nothing beside it");
+        assert!(app.recovery_offers().unwrap().is_empty());
+        assert!(app.project_file().is_none() && has_clap(app), "the edits are still open");
+    };
+    let mut app = desk.open(&desk.map);
+    std::fs::write(&desk.target, b"an older file").unwrap();
+    add_clap(&mut app);
+    app.save_project_as(desk.target.clone());
+    app.cancel_job();
+    wait(&mut app);
+    assert!(app.error().is_some(), "cancelled");
+    nothing_left(&app);
+
+    app.set_error(None);
+    std::fs::write(&desk.map, MAP.replace("256,192,1500", "256,200,1500")).unwrap();
+    app.save_project_as(desk.target.clone());
+    wait(&mut app);
+    assert!(app.error().unwrap().contains("changed on disk"), "{:?}", app.error());
+    nothing_left(&app);
+}
+
+#[test]
+fn a_project_that_is_replaced_goes_to_its_own_backups() {
+    let desk = Desk::new("open-project-replaced");
+    drop(desk.project());
+    let (old, id) = (std::fs::read(&desk.target).unwrap(), open_id(&desk));
+    let mut app = desk.open(&desk.map);
+    app.save_project_as(desk.target.clone());
+    settle(&mut app);
+    assert_ne!(open_id(&desk), id, "a map outside a project makes a new one");
+    let backups = tree(&desk.scratch.path("data/backups/projects").join(id));
+    assert!(backups.values().any(|kept| *kept == old));
+}
+
+#[test]
+fn dropped_work_stays_dropped_when_the_next_project_has_a_question() {
+    let desk = Desk::new("open-project-two-questions");
+    let second = desk.scratch.path("Projects/Second.dawsuhs");
+    let mut app = desk.open(&desk.map);
+    app.save_project_as(second.clone());
+    settle(&mut app);
+    name_lane(&mut app, "Snare");
+    app.save_session().unwrap();
+    app.check_project_now();
+    drop(app);
+
+    let mut app = desk.project();
+    name_lane(&mut app, "Kick");
+    app.request_open(second.clone());
+    assert!(app.has_pending_open());
+    app.discard_and_open();
+    wait(&mut app);
+    assert!(app.project_question().is_some());
+    app.answer_project_question(Some(true));
+    settle(&mut app);
+    assert_eq!((app.project_file(), lane_name(&app).as_deref()), (Some(second.as_path()), Some("Snare")));
+    drop(app);
+    assert_eq!(lane_name(&desk.open(&desk.target)), None, "and opens without a question");
+}
+
+#[test]
+fn an_unreadable_recovery_copy_does_not_stop_a_project() {
+    let desk = Desk::new("open-project-unreadable-copy");
+    let mut app = desk.project();
+    name_lane(&mut app, "Snare");
+    app.save_session().unwrap();
+    app.check_project_now();
+    let broken = desk.scratch.path("data/recovery/x.json");
+    std::fs::create_dir_all(broken.parent().unwrap()).unwrap();
+    std::fs::write(&broken, b"{}").unwrap();
+    let app = crash_and_continue(&desk, app);
+    assert_eq!(lane_name(&app).as_deref(), Some("Snare"));
+    assert!(app.shell.warnings.iter().any(|warning| warning.contains("x.json")), "{:?}", app.shell.warnings);
+    assert!(broken.is_file());
 }
 
 #[test]
@@ -640,11 +726,7 @@ fn a_change_while_the_file_is_written_is_not_forgotten() {
     let mut app = desk.project();
     add_clap(&mut app);
     save_until(&mut app, is_packing);
-    // Only once the worker has read the project.
-    while is_packing(&app) && !app.status().starts_with("Saving the project") {
-        app.poll();
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    // The worker got the session before it started.
     app.set_lane_gain(clap(), 0.5);
     wait(&mut app);
     app.check_project_now();
@@ -821,11 +903,13 @@ fn measure_ctrl_s_in_a_project() {
         }
         let mut app = desk.open(&desk.map);
         let mut timed = |what: &str, run: &mut dyn FnMut(&mut Application)| {
-            let (start, mut frame) = (Instant::now(), Duration::ZERO);
+            let (start, mut frame) = (Instant::now(), (Duration::ZERO, String::new()));
             let mut step = |app: &mut Application, run: &mut dyn FnMut(&mut Application)| {
                 let begin = Instant::now();
                 run(app);
-                frame = frame.max(begin.elapsed());
+                if begin.elapsed() > frame.0 {
+                    frame = (begin.elapsed(), app.status().to_owned());
+                }
             };
             step(&mut app, run);
             while app.is_mapset_busy() {
@@ -833,7 +917,7 @@ fn measure_ctrl_s_in_a_project() {
                 std::thread::sleep(Duration::from_millis(1));
             }
             assert!(app.error().is_none(), "{:?}", app.error());
-            println!("{megabytes} MB, {what}: {:.1} s, longest frame {} ms", start.elapsed().as_secs_f64(), frame.as_millis());
+            println!("{megabytes} MB, {what}: {:.1} s, longest frame {} ms ({})", start.elapsed().as_secs_f64(), frame.0.as_millis(), frame.1);
         };
         timed("Save project as", &mut |app| app.save_project_as(desk.target.clone()));
         timed("Save after a change", &mut |app| {

@@ -230,7 +230,8 @@ impl Application {
                 };
                 let (mut extra_imported, mut batch_warnings) = (Vec::new(), Vec::new());
                 let direct = |map: PathBuf, recovery: Option<PathBuf>| -> Result<Found, String> {
-                    Ok(Found { belongs: here.belongs(&map, recovery.is_some())?, map, recovery })
+                    let belongs = here.belongs(&map, recovery.is_some())?;
+                    Ok(Found::new(map, recovery, belongs))
                 };
                 let mut report = |done, total| progress.report(done, total);
                 let found = match source {
@@ -266,24 +267,26 @@ impl Application {
                     OpenSource::Recovery(copy) => direct(recovery::read_copy(&copy)?.source().to_owned(), Some(copy))?,
                     OpenSource::Practice => direct(crate::practice::materialize_practice_mapset(outgoing_mapset.as_deref())?, None)?,
                 };
-                let Found { map: path, recovery, belongs } = found;
-                let is_practice = crate::practice::is_practice_mapset_path(&path);
-                let practice_project_root = is_practice.then(|| crate::practice::practice_project_root_for(&path)).flatten();
+                let is_practice = crate::practice::is_practice_mapset_path(&found.map);
+                let practice_project_root = is_practice.then(|| crate::practice::practice_project_root_for(&found.map)).flatten();
                 let effective_project_root = if is_practice { practice_project_root.as_deref() } else { project_root.as_deref() };
                 let effective_legacy_root = if is_practice { None } else { legacy_root.as_deref() };
-                let loaded = recovery
+                let loaded = found
+                    .recovery
                     .as_deref()
                     .map(recovery::read_copy)
                     .transpose()
-                    .and_then(|copy| load(&path, &defaults, &data_root, &cancel, effective_project_root, effective_legacy_root, copy));
+                    .and_then(|copy| load(&found.map, &defaults, &data_root, &cancel, effective_project_root, effective_legacy_root, copy))
+                    .and_then(|loaded| found.loaded().map(|()| loaded));
                 let mut loaded = match loaded {
                     Ok(loaded) => loaded,
                     Err(error) => {
-                        belongs.abandon(here.roots.as_ref());
+                        found.abandon(here.roots.as_ref());
                         return Err(error.into());
                     }
                 };
-                loaded.belongs = belongs;
+                loaded.warnings.extend(found.warning);
+                loaded.belongs = found.belongs;
                 loaded.extra_imported = extra_imported;
                 loaded.warnings.extend(batch_warnings);
                 loaded.outgoing_keep = outgoing_mapset.filter(|_| !outgoing_had_autosave).and_then(|mapset| {
