@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::played::played;
+use std::collections::BTreeSet;
 
 const NO_CLAP: &str = "256,192,1000,1,0,2:2:2:0:\n";
 const OSU_CLAP: &str = "256,192,1500,1,8,0:0:0:0:\n";

@@ -95,6 +95,11 @@ impl Row {
     }
 }
 
+/// "12 hits changed in osu! stay."
+pub fn hits_that_stay(count: usize) -> String {
+    if count == 1 { "1 hit changed in osu! stays.".into() } else { format!("{count} hits changed in osu! stay.") }
+}
+
 /// A difficulty or storyboard that is not exported, but plays a sound that is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Affected {
