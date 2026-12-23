@@ -20,7 +20,46 @@ fn fixture(name: &str) -> (Scratch, Application) {
     let (scratch, _, mut app) = super::tests::setup_fixture(name, "0,500,4,1,0,100,1,0", "256,192,1000,1,0,0:0:0:0:\r\n", Application::headless_with_projects);
     // No plug-in host here: a plug-in that starts again fails in the background.
     app.plugins.vst3 = crate::vst3::Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(scratch.path("no-host.exe"));
+    scan_finds(&mut app, &[(PLUGIN, "VITAL")]);
     (scratch, app)
+}
+
+/// A scan ends that found the plug-ins with these paths and IDs.
+fn scan_finds(app: &mut Application, plugins: &[(&str, &str)]) {
+    let info = |(path, uid): &(&str, &str)| crate::vst3::Vst3PluginInfo {
+        path: path.into(),
+        uid: (*uid).into(),
+        name: "Synth".into(),
+        vendor: String::new(),
+        is_instrument: true,
+        is_effect: false,
+    };
+    let plugins: Vec<_> = plugins.iter().map(info).collect();
+    let discovered_paths = plugins.iter().map(|plugin| plugin.path.clone()).collect();
+    let report = crate::vst3::Vst3ScanReport { discovered_paths, plugins, skipped: vec![], blocked: vec![], sidecar_available: true };
+    app.plugins.vst3.apply_scan_result(&report, Default::default(), false);
+    app.find_project_plugins();
+}
+
+/// A keysound file whose tracks play these paths, each with an ID when it has one.
+fn file_with_paths(scratch: &Scratch, paths: &[(&str, Option<&str>)]) -> PathBuf {
+    let mut project = KeysoundProject::new("", "Mine");
+    for (path, uid) in paths {
+        project.document.add_track("Elsewhere", 0, false);
+        let instrument = &mut project.document.tracks.last_mut().unwrap().instrument;
+        instrument.name = path.rsplit(['/', '\\']).next().unwrap().into();
+        instrument.soundfont_path = Some((*path).into());
+        instrument.vst3_plugin_uid = uid.map(Into::into);
+        instrument.vst3_state_b64 = Some("Qg==".into());
+    }
+    let file = scratch.path("theirs.dawsuks");
+    std::fs::write(&file, project.to_json().unwrap()).unwrap();
+    file
+}
+
+/// The path of each track.
+fn paths(app: &Application) -> Vec<&str> {
+    app.keysound.keysounds.document.tracks.iter().map(|t| t.instrument.soundfont_path.as_deref().unwrap()).collect()
 }
 
 /// Another window that opens the same difficulty.
@@ -261,4 +300,88 @@ fn a_keysound_file_needs_an_open_difficulty_and_no_running_export() {
     assert!(tracks(&app).is_empty() && !app.has_dirty_keysounds());
     let mut empty = Application::headless_with_projects(scratch.path("other-data"));
     assert_eq!(open_file(&mut empty, &file).unwrap_err(), "Open a difficulty first.");
+}
+
+/// Neither a plug-in in the network nor one that was only downloaded starts. A plug-in that was
+/// scanned here is found by its ID, wherever it is.
+#[test]
+fn a_file_from_somebody_else_starts_only_plug_ins_that_were_scanned_here() {
+    let (scratch, mut app) = fixture("keysounds-foreign-plugins");
+    let id = "00112233445566778899AABBCCDDEEFF";
+    let here = scratch.path("VST3/Renamed.vst3").to_string_lossy().into_owned();
+    scan_finds(&mut app, &[(&here, id)]);
+    let foreign = [(r"\\server\share\Evil.vst3", None), (r"C:\Users\x\Downloads\Evil2.vst3", Some("EVIL")), (r"D:\VST3\Synth.vst3", Some(id))];
+    open_file(&mut app, &file_with_paths(&scratch, &foreign)).unwrap();
+    assert_eq!(paths(&app), ["Evil.vst3", "Evil2.vst3", &here]);
+    // A plug-in host refuses a name without a folder.
+    let starts: Vec<_> = restore_plan(&app).into_iter().map(|track| track.plugin_path).filter(|path| path.is_absolute()).collect();
+    assert_eq!(starts, [PathBuf::from(&here)]);
+    let end = " Not on this computer: Evil.vst3, Evil2.vst3. Their settings stay on the tracks. Scan VST3 in the instrument menu looks for plug-ins again.";
+    assert!(app.status().ends_with(end), "{}", app.status());
+    let kept = &app.keysound.keysounds.document.tracks[1].instrument;
+    assert_eq!((kept.vst3_plugin_uid.as_deref(), kept.vst3_state_b64.as_deref()), (Some("EVIL"), Some("Qg==")));
+    save(&mut app);
+    let saved = std::fs::read_to_string(own_file(&app)).unwrap();
+    assert!(!saved.contains("server") && !saved.contains("Downloads"), "{saved}");
+}
+
+/// The plug-in is found by a scan while the difficulty is open, and also by one at another time.
+#[test]
+fn a_scan_brings_back_the_plug_ins_of_an_opened_file() {
+    let id = "00112233445566778899AABBCCDDEEFF";
+    for reopened in [false, true] {
+        let (scratch, mut app) = fixture("keysounds-scan-later");
+        let here = scratch.path("VST3/Later.vst3").to_string_lossy().into_owned();
+        open_file(&mut app, &file_with_paths(&scratch, &[(r"D:\VST3\Later.vst3", Some(id))])).unwrap();
+        handle(&mut app, &json!({ "kind": "add_note", "trackId": 1, "startMs": 1000.0, "endMs": 1200.0, "pitch": 60, "velocity": 100 })).unwrap();
+        save(&mut app);
+        assert_eq!(paths(&app), ["Later.vst3"]);
+        if reopened {
+            let map = map(&app);
+            drop(app);
+            app = Application::headless_with_projects(scratch.path("data"));
+            app.plugins.vst3 = crate::vst3::Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(scratch.path("no-host.exe"));
+            scan_finds(&mut app, &[(&here, id)]);
+            app.request_open(map);
+            wait(&mut app);
+        } else {
+            scan_finds(&mut app, &[(&here, id)]);
+        }
+        assert_eq!(paths(&app), [&here], "reopened: {reopened}");
+        assert_eq!(restore_plan(&app)[0].state_b64.as_deref(), Some("Qg=="), "with its sound");
+        assert!(!app.has_dirty_keysounds(), "that is no change of the mapper");
+        if !reopened {
+            act(&mut app, "undo");
+            assert_eq!(paths(&app), [&here], "a step from before the scan has it, too");
+        }
+    }
+}
+
+#[test]
+fn a_soundfont_of_an_opened_file_plays_only_from_a_drive_of_this_computer() {
+    let (scratch, mut app) = fixture("keysounds-foreign-soundfonts");
+    let own = scratch.path("Piano.sf2");
+    std::fs::write(&own, b"soundfont").unwrap();
+    let own = own.to_string_lossy().into_owned();
+    let gone = scratch.path("Gone.sf2").to_string_lossy().into_owned();
+    let file = file_with_paths(&scratch, &[(&own, None), (r"\\server\share\Evil.sf2", None), (&gone, None)]);
+    open_file(&mut app, &file).unwrap();
+    assert_eq!(paths(&app), [&own, "dawsuhs:0/Evil.sf2", "dawsuhs:0/Gone.sf2"]);
+    assert!(app.status().ends_with(" Not on this computer: Evil.sf2, Gone.sf2. Their settings stay on the tracks."), "{}", app.status());
+}
+
+#[test]
+fn a_shared_copy_does_not_say_where_the_map_is() {
+    let (scratch, mut app) = fixture("keysounds-save-as-private");
+    handle(&mut app, &json!({ "kind": "add_track", "name": "Here" })).unwrap();
+    give_plugin(&mut app.keysound.keysounds.document, "QQ==");
+    assert!(!app.keysound.keysounds.song_path.is_empty());
+    for (target, kept) in [("Keysounds", "Keysounds"), (r"C:\Users\x\Songs\a.osu", "")] {
+        app.keysound.keysounds.target_difficulty = target.into();
+        handle(&mut app, &json!({ "kind": "save_dawsuks_copy", "path": scratch.path("mine.dawsuks").to_string_lossy() })).unwrap();
+        let copy = KeysoundProject::from_json(&std::fs::read_to_string(scratch.path("mine.dawsuks")).unwrap()).unwrap();
+        assert_eq!((copy.song_path.as_str(), copy.target_difficulty.as_str()), ("", kept));
+        assert_eq!(copy.document.tracks[0].instrument.soundfont_path.as_deref(), Some(PLUGIN), "an older dawsu! needs it");
+    }
+    assert!(!app.keysound.keysounds.song_path.is_empty(), "nothing changes here");
 }

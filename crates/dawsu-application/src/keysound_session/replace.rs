@@ -60,6 +60,9 @@ pub(super) fn step(app: &mut Application, undo: bool) -> bool {
     let done = if undo { history.undo(document) } else { history.redo(document) };
     if done && whole {
         restart_instruments(app);
+    } else if done {
+        // A step from before a scan only names the plug-in that the scan found.
+        app.find_keysound_plugins();
     }
     done
 }

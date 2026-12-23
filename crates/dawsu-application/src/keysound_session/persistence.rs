@@ -4,6 +4,7 @@ use super::replace::replace_document;
 use super::{KEYSOUND_RENDER_RATE, KeysoundUndoHistory};
 use crate::Application;
 use crate::practice::same_normalized_path;
+use crate::project_file::clean_opened_keysounds;
 use dawsu_audio::AudioClip;
 use dawsu_audio_instruments::{SampleInstrument, SamplerClip, SamplerNote};
 use dawsu_foundation::digest::sha256_hex;
@@ -236,7 +237,13 @@ pub(crate) fn save_dawsuks_copy(app: &mut Application, mut path: PathBuf) -> Res
         return Ok(format!("Saved Keysound project ({}).", dawsu_foundation::display_path(&saved)));
     }
     app.remember_vst3_instruments();
-    let text = app.keysound.keysounds.to_json().map_err(|e| e.to_string())?;
+    let mut copy = app.keysound.keysounds.clone();
+    // Where the map is on this computer. Nobody reads it, and the file is there to be shared.
+    copy.song_path.clear();
+    if copy.target_difficulty.contains(['/', '\\']) {
+        copy.target_difficulty.clear();
+    }
+    let text = copy.to_json().map_err(|e| e.to_string())?;
     safe_write::write_new(&path, text.as_bytes()).map_err(|e| e.to_string())?;
     Ok(format!("Saved a copy of the keysounds: {}", path.file_name().unwrap_or_default().to_string_lossy()))
 }
@@ -261,7 +268,7 @@ pub(crate) fn load_dawsuks_from(app: &mut Application, path: PathBuf) -> Result<
     }
     let raw_bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
     let text = std::str::from_utf8(&raw_bytes).map_err(|e| format!("Invalid UTF-8 in .dawsuks project: {e}"))?;
-    let loaded = KeysoundProject::from_json(text).map_err(|e| e.to_string())?;
+    let mut loaded = KeysoundProject::from_json(text).map_err(|e| e.to_string())?;
     let own = [app.keysound.keysound_history.project_path.clone(), default_dawsuks_path(app)];
     if let Some(own) = own.into_iter().flatten().find(|own| same_normalized_path(own, &path)) {
         unload_instruments(app);
@@ -275,6 +282,8 @@ pub(crate) fn load_dawsuks_from(app: &mut Application, path: PathBuf) -> Result<
         app.spawn_keysound_vst3_restore();
         return Ok(message);
     }
+    // Somebody else can have made this file.
+    let [plugins, soundfonts] = clean_opened_keysounds(&mut loaded, app.plugins.vst3.scanned_plugins());
     app.remember_vst3_instruments();
     let had_tracks = !app.keysound.keysounds.document.tracks.is_empty();
     let replaced = replace_document(app, loaded.document);
@@ -286,6 +295,13 @@ pub(crate) fn load_dawsuks_from(app: &mut Application, path: PathBuf) -> Result<
     if replaced.damaged_file {
         message.push(' ');
         message.push_str(super::replace::DAMAGED);
+    }
+    if !(plugins.is_empty() && soundfonts.is_empty()) {
+        let names = [&plugins[..], &soundfonts[..]].concat().join(", ");
+        message.push_str(&format!(" Not on this computer: {names}. Their settings stay on the tracks."));
+    }
+    if !plugins.is_empty() {
+        message.push_str(" Scan VST3 in the instrument menu looks for plug-ins again.");
     }
     Ok(message)
 }
