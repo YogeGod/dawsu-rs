@@ -61,7 +61,7 @@ impl Pending {
             store: Some(Store {
                 samples: data_root.join("pending-samples"),
                 claims: data_root.join("pending-names").join(mapset_key(mapset)),
-                ledger: data_root.join("created-samples").join(format!("{}.json", mapset_key(mapset))),
+                ledger: ledger_path(data_root, mapset),
             }),
             revision: next_revision(),
         }
@@ -283,7 +283,7 @@ pub(crate) fn slot_digest(root: &Path, name: &str) -> Result<Option<String>, Str
 
 /// A pending file's name is one file in the mapset folder itself: no folder, drive, `.osu`
 /// delimiter (`,` or `|`), or `..`.
-fn bare_name(name: &str) -> Result<(), String> {
+pub(crate) fn bare_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', ':', ',', '|']) || name.chars().any(char::is_control) {
         return Err(format!("{name:?} is not a sample file name in the mapset folder."));
     }
@@ -637,6 +637,18 @@ struct LedgerFile {
     files: Vec<PendingSample>,
 }
 
+pub(crate) fn ledger_path(data_root: &Path, mapset: &Path) -> PathBuf {
+    data_root.join("created-samples").join(format!("{}.json", mapset_key(mapset)))
+}
+
+pub(crate) fn parse_ledger(bytes: &[u8]) -> Result<Vec<PendingSample>, String> {
+    serde_json::from_slice::<LedgerFile>(bytes).map(|file| file.files).map_err(|e| e.to_string())
+}
+
+pub(crate) fn encode_ledger(files: Vec<PendingSample>) -> Result<Vec<u8>, String> {
+    serde_json::to_vec_pretty(&LedgerFile { files }).map_err(|e| e.to_string())
+}
+
 mod strict;
 impl Ledger {
     pub(crate) fn data_root(&self) -> Option<&Path> {
@@ -659,8 +671,8 @@ impl Ledger {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(format!("Reading the list of sample files dawsu! made ({}): {error}", self.path.display())),
         };
-        if let Ok(file) = serde_json::from_slice::<LedgerFile>(&bytes) {
-            return Ok(file.files);
+        if let Ok(files) = parse_ledger(&bytes) {
+            return Ok(files);
         }
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
         let kept = (0..1000).find_map(|k| {
@@ -685,7 +697,7 @@ impl Ledger {
     /// Writes the ledger like any file only dawsu! writes: temporary file, then rename, with the
     /// same waits as other replaces when another program holds the file for a moment.
     fn write(&self, files: Vec<PendingSample>) -> Result<(), String> {
-        let bytes = serde_json::to_vec_pretty(&LedgerFile { files }).map_err(|e| e.to_string())?;
+        let bytes = encode_ledger(files)?;
         safe_write::write_new(&self.path, &bytes).map_err(|e| format!("Recording new sample files: {e}"))
     }
 

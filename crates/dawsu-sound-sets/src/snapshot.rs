@@ -69,10 +69,14 @@ pub struct RecordFile {
     pub record: SnapshotRecord,
 }
 
+/// Where the record of a mapset folder is kept.
+pub fn record_path(data_root: &Path, mapset: &Path) -> PathBuf {
+    data_root.join("sound-set-snapshots").join(format!("{}.json", sha256_hex(mapset.to_string_lossy().as_bytes())))
+}
+
 impl RecordFile {
     pub fn open(data_root: &Path, mapset: &Path) -> Result<Self, String> {
-        let key = sha256_hex(mapset.to_string_lossy().as_bytes());
-        let path = data_root.join("sound-set-snapshots").join(format!("{key}.json"));
+        let path = record_path(data_root, mapset);
         let read = match std::fs::metadata(&path) {
             Ok(meta) if meta.len() > MAX_RECORD_BYTES => return Err("The saved hit snapshot record is too large.".into()),
             Ok(_) => Some(std::fs::read(&path).map_err(|e| format!("Reading the saved hit snapshot record: {e}"))?),

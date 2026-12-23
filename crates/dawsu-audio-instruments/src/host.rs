@@ -314,6 +314,11 @@ pub struct ProcessTransport {
 
 impl ProcessTransport {
     pub fn spawn(config: &Vst3HostConfig) -> Result<Self, HostError> {
+        // A project file names a plug-in without its folder. Such a name must not start whatever
+        // has that name in the current folder.
+        if !config.plugin_path.is_absolute() {
+            return Err(HostError::SpawnFailed(format!("{} was not found on this computer", config.plugin_path.display())));
+        }
         let mut cmd = Command::new(&config.host_executable);
         cmd.args(config.args()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         #[cfg(windows)]
@@ -703,6 +708,25 @@ mod tests {
     use super::*;
     use std::collections::VecDeque;
     use std::mem::{offset_of, size_of};
+
+    /// The name a `.dawsuhs` project keeps for a plug-in that is not on this computer.
+    #[test]
+    fn a_plugin_name_without_its_folder_starts_no_host() {
+        for name in ["Vital.vst3", r"VST3\Vital.vst3", ""] {
+            let config = Vst3HostConfig {
+                // It is there, so only the plug-in's name can be why nothing starts.
+                host_executable: std::env::current_exe().unwrap(),
+                shm_name: "dawsu-test-no-host".into(),
+                parent_pid: std::process::id(),
+                plugin_path: name.into(),
+                plugin_uid: None,
+                offline: true,
+                sample_rate_hz: 0,
+            };
+            let refusal = ProcessTransport::spawn(&config).err().expect("refused").to_string();
+            assert!(refusal.contains("was not found on this computer"), "{refusal}");
+        }
+    }
 
     struct MockTransport {
         sent: Vec<String>,

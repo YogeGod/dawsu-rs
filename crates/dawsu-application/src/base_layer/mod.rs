@@ -18,6 +18,7 @@ pub(crate) use scan::SharedBaseScanJobs;
 pub(crate) use store::BaseLayerCache;
 #[cfg(test)]
 pub(crate) use store::storage_path;
+pub(crate) use store::{folder_storage_path, parse_base};
 
 use crate::Document;
 use crate::project::path_digest;
