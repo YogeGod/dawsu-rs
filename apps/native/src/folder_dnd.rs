@@ -495,7 +495,7 @@ fn menu_row(ui: &mut egui::Ui, enabled: bool, label: &str) -> egui::Response {
         .fill(Color32::TRANSPARENT)
         .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
         .min_size(vec2(ui.available_width(), 24.0));
-    ui.add_enabled(enabled, btn)
+    crate::controls::add_enabled(ui, enabled, btn)
 }
 
 #[cfg(test)]

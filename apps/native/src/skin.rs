@@ -174,7 +174,7 @@ impl Skin {
             });
         });
         // A width from the panel, the long name cut; the list never widens the panel.
-        egui::ComboBox::from_id_salt("preview-skin").selected_text(name).width(ui.available_width() - 8.0).truncate().show_ui(ui, |ui| {
+        crate::controls::combo("preview-skin").selected_text(name).width(ui.available_width() - 8.0).truncate().show_ui(ui, |ui| {
             let query = if entries.len() > 6 { crate::list_filter::chip(ui, "preview-skin-filter", "Type to filter skins…") } else { String::new() };
             let matches = crate::list_filter::filter_indices(entries, &query, |e| e.name.clone());
             if matches.is_empty() {

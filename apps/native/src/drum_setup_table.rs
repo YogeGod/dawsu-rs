@@ -133,7 +133,7 @@ pub(crate) fn right_sound_table(
             drum_setup_keys::edit_buttons(ui, app, drums, view, &mut state.setup_ui);
             ui.menu_button("Options", |ui| {
                 let mut auto = view.auto_detect;
-                if ui.checkbox(&mut auto, "Auto-detect on open").changed() {
+                if crate::chrome::switch_row(ui, &mut auto, "Auto-detect on open", true).changed() {
                     if auto {
                         // Turning it on detects at once, which replaces the rows: ask first.
                         state.setup_ui.confirm_auto_detect = Some(AutoDetectAsk::TurnOn);
@@ -141,10 +141,10 @@ pub(crate) fn right_sound_table(
                         act(app, drums, DrumMapAction::SetAutoDetect { on: false });
                     }
                 }
-                ui.checkbox(&mut state.setup_ui.show_midi_columns, "Show MIDI columns")
+                crate::chrome::switch_row(ui, &mut state.setup_ui.show_midi_columns, "Show MIDI columns", true)
                     .on_hover_text("Show In note, Out note and Channel, for playing the map from a MIDI drum kit or a drum VST");
                 let mut hide = view.hide_unassigned;
-                if ui.checkbox(&mut hide, "Hide unassigned rows").changed() {
+                if crate::chrome::switch_row(ui, &mut hide, "Hide unassigned rows", true).changed() {
                     act(app, drums, DrumMapAction::SetHideUnassigned { on: hide });
                 }
             });
@@ -376,7 +376,7 @@ fn sound_row(
                 let snap_text = row.snap_divisor.map_or_else(|| "Map".to_string(), |d| format!("1/{d}"));
                 let targets = drum_setup_slots::edit_targets(&state.setup_ui.selected_rows, row.index);
                 fixed_cell(ui, 44.0, |ui| {
-                    egui::ComboBox::from_id_salt(("drum-snap", row.index)).selected_text(RichText::new(snap_text).size(11.0).monospace()).width(44.0).show_ui(
+                    crate::controls::combo(("drum-snap", row.index)).selected_text(RichText::new(snap_text).size(11.0).monospace()).width(44.0).show_ui(
                         ui,
                         |ui| {
                             if ui.selectable_label(row.snap_divisor.is_none(), "Map").clicked() && (row.snap_divisor.is_some() || targets.len() > 1) {
@@ -432,7 +432,7 @@ fn sound_row(
                     // 8. Channel (MIDI Channel 1..=16, default 10; applies to group when multi-selecting).
                     let ch_shown = row.midi_channel.unwrap_or(10);
                     fixed_cell(ui, 50.0, |ui| {
-                        egui::ComboBox::from_id_salt(("drum-ch", row.index))
+                        crate::controls::combo(("drum-ch", row.index))
                             .selected_text(RichText::new(ch_shown.to_string()).size(11.0).monospace())
                             .width(50.0)
                             .show_ui(ui, |ui| {
@@ -646,7 +646,7 @@ fn lane_cell(
             // The id `ComboBox` gives its list: it turns the salt into an `IdSalt` first.
             egui::Popup::open_id(ui.ctx(), ui.make_persistent_id(egui::IdSalt::new(salt)).with("popup"));
         }
-        let resp = egui::ComboBox::from_id_salt(salt)
+        let resp = crate::controls::combo(salt)
             .selected_text(RichText::new(display_text).size(11.5).color(if collision_owner.is_some() {
                 p.warning
             } else if row.assigned {

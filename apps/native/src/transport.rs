@@ -33,7 +33,7 @@ pub fn playhead_group_compact(ui: &mut egui::Ui, app: &mut Application, follow: 
             ui.add_space(4.0);
         }
         let toggle = |ui: &mut egui::Ui, enabled: bool, name: &str, label: &str, on: bool, on_fill: egui::Color32, tip: &str, disabled_tip: &str| {
-            ui.add_enabled_ui(enabled, |ui| {
+            crate::controls::enabled_ui(ui, enabled, |ui| {
                 let btn = crate::chrome::icon_button(
                     ui,
                     name,
@@ -203,7 +203,7 @@ pub fn show(
                 ui.set_height(ROW_H);
                 ui.spacing_mut().item_spacing.x = if narrow { 4. } else { 8. };
                 ui.horizontal_centered(|ui| {
-                    ui.add_enabled_ui(has_map, |ui| {
+                    crate::controls::enabled_ui(ui, has_map, |ui| {
                         egui::Frame::new()
                             .fill(egui::Color32::TRANSPARENT)
                             .corner_radius(crate::theme::RADIUS_SMALL)
@@ -260,29 +260,32 @@ pub fn show(
                                     if seg(ui, "Play", playing, p.play).on_hover_text("Play or pause (Space)").clicked() {
                                         app.play_pause_from(playback_start.position(app));
                                     }
-                                    let rec_resp = ui
-                                        .add_enabled_ui(!state.read_only, |ui| {
-                                            chrome::icon_button_radius(
-                                                ui,
-                                                "Circle",
-                                                key_size,
-                                                15.0,
-                                                p.control,
-                                                egui::Color32::from_rgb(0x4a, 0x1c, 0x1a),
-                                                armed && !state.read_only,
-                                                if state.read_only {
-                                                    p.disabled
-                                                } else if armed {
-                                                    p.error
-                                                } else {
-                                                    p.secondary
-                                                },
-                                                crate::theme::CONTROL,
-                                            )
-                                        })
-                                        .inner
-                                        .on_disabled_hover_text("Open a difficulty in the editor to record")
-                                        .on_hover_text(if armed { "Stop MIDI recording and add the notes" } else { "Arm MIDI recording" });
+                                    let rec_resp = crate::controls::enabled_ui(ui, !state.read_only, |ui| {
+                                        chrome::icon_button_radius(
+                                            ui,
+                                            "Circle",
+                                            key_size,
+                                            15.0,
+                                            p.control,
+                                            egui::Color32::from_rgb(0x4a, 0x1c, 0x1a),
+                                            armed && !state.read_only,
+                                            if state.read_only {
+                                                p.disabled
+                                            } else if armed {
+                                                p.error
+                                            } else {
+                                                p.secondary
+                                            },
+                                            crate::theme::CONTROL,
+                                        )
+                                    })
+                                    .inner
+                                    .on_disabled_hover_text("Open a difficulty in the editor to record")
+                                    .on_hover_text(if armed {
+                                        "Stop MIDI recording and add the notes"
+                                    } else {
+                                        "Arm MIDI recording"
+                                    });
                                     if !state.read_only && rec_resp.clicked() {
                                         let divisor = app.document().map(|d| d.composer.spacing.divisions());
                                         let (tone, title, body) = match app.toggle_midi_recording(None, None, divisor) {
@@ -305,7 +308,10 @@ pub fn show(
                                     let label = egui::Button::new(RichText::new(clock(position)).font(egui::FontId::monospace(clock_size)))
                                         .frame(false)
                                         .min_size(egui::vec2(clock_width, 34.0));
-                                    if ui.add_enabled(has_map, label).on_hover_text("Click or press Ctrl+G to jump to a time (e.g. 01:54:385)").clicked() {
+                                    if crate::controls::add_enabled(ui, has_map, label)
+                                        .on_hover_text("Click or press Ctrl+G to jump to a time (e.g. 01:54:385)")
+                                        .clicked()
+                                    {
                                         state.open_jump(position);
                                     }
                                 }

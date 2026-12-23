@@ -93,7 +93,7 @@ pub fn show_wide(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
                             }
                         });
                     }
-                    ui.checkbox(&mut state.query.folder_only, "This folder only");
+                    crate::chrome::switch_row(ui, &mut state.query.folder_only, "This folder only", true);
                 });
         });
         ui.scope_builder(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {

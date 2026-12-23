@@ -69,8 +69,7 @@ fn free_soundfonts(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, tr
             }
             let file = app.free_soundfont_file(font);
             let label = if file.is_some() { font.name.to_string() } else { format!("{} · download {:.0} MB", font.name, (font.size as f64 / 1e6).max(1.0)) };
-            let button = ui
-                .add_enabled(file.is_some() || running.is_none(), egui::Button::new(label))
+            let button = crate::controls::add_enabled(ui, file.is_some() || running.is_none(), egui::Button::new(label))
                 .on_hover_text(font.about)
                 .on_disabled_hover_text("Another SoundFont is downloading.");
             if button.clicked()
@@ -144,8 +143,7 @@ pub(super) fn show_instrument_picker_menu(
 
     if let Some(t) = track
         && let Some(last_name) = app.last_vst3_instrument_offer(t.id).map(str::to_string)
-        && ui
-            .add_enabled(summary.sidecar_available && !roll.loading_vst3, egui::Button::new(format!("Load last instrument ({last_name})")))
+        && crate::controls::add_enabled(ui, summary.sidecar_available && !roll.loading_vst3, egui::Button::new(format!("Load last instrument ({last_name})")))
             .on_disabled_hover_text(if roll.loading_vst3 { "Loading VST3 instrument…" } else { "VST3 host unavailable" })
             .clicked()
     {
@@ -171,8 +169,7 @@ pub(super) fn show_instrument_picker_menu(
             let plugin = choices[idx];
             let active = ks::is_track_vst3_active(track, &plugin.id, &plugin.path, "");
             let label = label_of(&plugin);
-            if ui
-                .add_enabled(summary.sidecar_available && !roll.loading_vst3, egui::Button::selectable(active, label))
+            if crate::controls::add_enabled(ui, summary.sidecar_available && !roll.loading_vst3, egui::Button::selectable(active, label))
                 .on_disabled_hover_text(if roll.loading_vst3 { "Loading VST3 instrument…" } else { "VST3 host unavailable" })
                 .clicked()
             {
@@ -199,10 +196,9 @@ pub(super) fn show_instrument_picker_menu(
         ui.close();
     }
     if dawsu_application::stem_separation::STEM_SEPARATION_SUPPORTED {
-        ui.menu_button("Free SoundFonts", |ui| free_soundfonts(ui, app, roll, track, asks));
+        crate::controls::submenu(ui, "Free SoundFonts", |ui| free_soundfonts(ui, app, roll, track, asks));
     }
-    if ui
-        .add_enabled(!roll.scanning, egui::Button::new(if roll.scanning { "Scanning…" } else { "Scan VST3" }))
+    if crate::controls::add_enabled(ui, !roll.scanning, egui::Button::new(if roll.scanning { "Scanning…" } else { "Scan VST3" }))
         .on_disabled_hover_text("VST3 scan already in progress")
         .clicked()
     {
@@ -226,6 +222,7 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
     let mut asks = Vec::new();
 
     crate::chrome::well(ui, 32.0, |ui| {
+        use crate::controls::{Way, arrow};
         ui.spacing_mut().button_padding.x = 5.0;
         let p = crate::theme::palette();
         let ink = if has_external { p.accent_text_on(p.selected) } else { p.text };
@@ -237,9 +234,9 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
             }
         } else {
             let short = truncate_chars(&full_name, 14);
-            let text = RichText::new(format!("{short} ▾")).size(12.0).color(ink);
+            let text = (RichText::new(short).size(12.0).color(ink), arrow(Way::Down, ink));
             match crate::chrome::icon(ui.ctx(), "Piano") {
-                Some(t) => egui::Button::image_and_text(egui::Image::new((t.id(), vec2(13.0, 13.0))).tint(ink), text).min_size(vec2(0.0, 26.0)),
+                Some(t) => egui::Button::new((egui::Image::new((t.id(), vec2(13.0, 13.0))).tint(ink), text)).min_size(vec2(0.0, 26.0)),
                 None => egui::Button::new(text).min_size(vec2(0.0, 26.0)),
             }
         };
@@ -256,11 +253,10 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
         menu.0.on_hover_text(format!("Keysounds instrument: {full_name}. Click to choose Built-in synth, VST3, or SFZ/SF2"));
 
         if !compact {
-            let edit = ui
-                .add_enabled_ui(loaded_vst3, |ui| {
-                    crate::chrome::icon_button(ui, "EditInstrument", vec2(26.0, 26.0), 13.0, Color32::TRANSPARENT, p.selected, false, p.text)
-                })
-                .inner;
+            let edit = crate::controls::enabled_ui(ui, loaded_vst3, |ui| {
+                crate::chrome::icon_button(ui, "EditInstrument", vec2(26.0, 26.0), 13.0, Color32::TRANSPARENT, p.selected, false, p.text)
+            })
+            .inner;
             edit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, loaded_vst3, "Open plugin editor"));
             let edit = edit
                 .on_hover_ui(|ui| {
@@ -276,15 +272,14 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
             }
         }
 
-        let inst_btn = egui::Button::new(RichText::new("▾").size(if compact { 11.0 } else { 12.0 }).color(p.text))
+        let inst_btn = egui::Button::new(arrow(Way::Down, p.text))
             .fill(Color32::TRANSPARENT)
             .corner_radius(crate::theme::RADIUS_SMALL)
             .min_size(vec2(if compact { 18.0 } else { 20.0 }, 26.0));
         let any_notes = summary.as_ref().is_some_and(|s| s.tracks.iter().any(|t| t.note_count > 0));
         let dirty = summary.as_ref().is_some_and(|s| s.dirty);
         let (inst_resp, _) = egui::containers::menu::MenuButton::from_button(inst_btn).ui(ui, |ui| {
-            if ui
-                .add_enabled(loaded_vst3, egui::Button::new("Open plugin editor"))
+            if crate::controls::add_enabled(ui, loaded_vst3, egui::Button::new("Open plugin editor"))
                 .on_disabled_hover_text("Load a VST3 instrument on this track first.")
                 .clicked()
                 && let Some(t) = &track
@@ -306,11 +301,17 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
                 ui.close();
             }
             let export_disabled_tip = if roll.generating { "Keysounds export is already in progress" } else { "Add notes on a keysound track first." };
-            if ui.add_enabled(any_notes && !roll.generating, egui::Button::new("Export to Hitsounds")).on_disabled_hover_text(export_disabled_tip).clicked() {
+            if crate::controls::add_enabled(ui, any_notes && !roll.generating, egui::Button::new("Export to Hitsounds"))
+                .on_disabled_hover_text(export_disabled_tip)
+                .clicked()
+            {
                 roll.spawn_hitsound_export(ui, app);
                 ui.close();
             }
-            if ui.add_enabled(any_notes && !roll.generating, egui::Button::new("Generate [Keysounds]")).on_disabled_hover_text(export_disabled_tip).clicked() {
+            if crate::controls::add_enabled(ui, any_notes && !roll.generating, egui::Button::new("Generate [Keysounds]"))
+                .on_disabled_hover_text(export_disabled_tip)
+                .clicked()
+            {
                 roll.spawn_generate_diff(ui, app);
                 ui.close();
             }
@@ -325,8 +326,7 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
                 }
                 ui.close();
             }
-            if ui
-                .add_enabled(!roll.scanning, egui::Button::new(if roll.scanning { "Scanning…" } else { "Scan VST3" }))
+            if crate::controls::add_enabled(ui, !roll.scanning, egui::Button::new(if roll.scanning { "Scanning…" } else { "Scan VST3" }))
                 .on_disabled_hover_text("VST3 scan already in progress")
                 .clicked()
             {

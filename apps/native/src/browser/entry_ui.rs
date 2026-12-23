@@ -150,7 +150,7 @@ fn folder_menu(ui: &mut egui::Ui, state: &mut Browser, tree: &dawsu_application:
             }
         });
         ui.separator();
-        ui.checkbox(&mut state.query.folder_only, "This folder only (no subfolders)");
+        crate::chrome::switch_row(ui, &mut state.query.folder_only, "This folder only (no subfolders)", true);
     });
     resp.on_hover_text("Show a folder in this list").widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Pick a folder"));
 }

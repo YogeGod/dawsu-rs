@@ -514,7 +514,8 @@ fn updates(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs, update_s
     let checking = state.update_check_rx.is_some();
     let downloading = state.update_dl_rx.is_some();
     ui.horizontal(|ui| {
-        if ui.add_enabled(!checking && !downloading, egui::Button::new(if checking { "Checking…" } else { "Check for updates" })).clicked() {
+        if crate::controls::add_enabled(ui, !checking && !downloading, egui::Button::new(if checking { "Checking…" } else { "Check for updates" })).clicked()
+        {
             state.start_update_check(update_state, false);
         }
         if ui.button("Open crash logs folder").clicked() {
@@ -540,12 +541,12 @@ fn updates(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs, update_s
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(
-                            !downloading && !state.update_armed,
-                            egui::Button::new(if downloading { "Downloading & verifying…" } else { "Download & verify update" }),
-                        )
-                        .clicked()
+                    if crate::controls::add_enabled(
+                        ui,
+                        !downloading && !state.update_armed,
+                        egui::Button::new(if downloading { "Downloading & verifying…" } else { "Download & verify update" }),
+                    )
+                    .clicked()
                         && let Some(release) = update_state.last_release()
                     {
                         let (tx, rx) = std::sync::mpsc::channel();
@@ -576,7 +577,7 @@ fn updates(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs, update_s
             Ok(verified) => {
                 ui.label(RichText::new(format!("Verified v{} (SHA-256 OK).", verified.version)).color(p.play));
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(!state.update_armed, egui::Button::new("Install when closing")).clicked() {
+                    if crate::controls::add_enabled(ui, !state.update_armed, egui::Button::new("Install when closing")).clicked() {
                         match update_state.arm_verified_download(&dawsu_application::data_folder()) {
                             Ok(_) => {
                                 state.update_armed = true;
@@ -653,13 +654,11 @@ fn general(ui: &mut egui::Ui, app: &mut Application) {
         caption(ui, "Ctrl + = / Ctrl + -, Ctrl + 0 resets");
     });
     let now = (ui.ctx().zoom_factor() * 100.0).round() as u32;
-    ui.horizontal_wrapped(|ui| {
-        for pct in SCALES {
-            if ui.add(egui::Button::selectable(now == pct, format!("{pct}%"))).clicked() {
-                ui.ctx().set_zoom_factor(pct as f32 / 100.0);
-            }
-        }
-    });
+    let names = SCALES.map(|pct| format!("{pct}%"));
+    let choices: Vec<_> = SCALES.iter().zip(&names).map(|(&pct, name)| crate::controls::Choice::new(pct, name, now == pct)).collect();
+    if let Some(pct) = crate::controls::Pick::ROW.wrapped().show(ui, &choices) {
+        ui.ctx().set_zoom_factor(pct as f32 / 100.0);
+    }
     ui.separator();
     ui.label(RichText::new("Controls").strong());
     let mut osu = app.preferences().key_preset == "osu!";
@@ -715,7 +714,7 @@ fn general(ui: &mut egui::Ui, app: &mut Application) {
     ui.horizontal(|ui| {
         ui.label("Recovery copy interval");
         let shown = AUTOSAVE.iter().find(|a| a.0 == secs).map_or_else(|| format!("{secs}s"), |a| a.1.to_string());
-        egui::ComboBox::from_id_salt("pref-autosave").selected_text(shown).show_ui(ui, |ui| {
+        crate::controls::combo("pref-autosave").selected_text(shown).show_ui(ui, |ui| {
             for (value, label) in AUTOSAVE {
                 if ui.selectable_label(secs == value, label).clicked() {
                     app.set_autosave_interval_secs(value);
@@ -773,11 +772,11 @@ fn audio(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
         caption(ui, &format!("Active: {}{}", config.current, config.effective_buffer_ms.map(|ms| format!(" ({ms} ms)")).unwrap_or_default()));
     }
     let mut reload = None;
-    ui.add_enabled_ui(!locked, |ui| {
+    crate::controls::enabled_ui(ui, !locked, |ui| {
         egui::Grid::new("pref-audio").num_columns(2).show(ui, |ui| {
             ui.label("Backend");
             let shown = config.available.iter().find(|b| b.id == backend).map_or("", |b| b.label);
-            egui::ComboBox::from_id_salt("pref-backend").selected_text(shown).show_ui(ui, |ui| {
+            crate::controls::combo("pref-backend").selected_text(shown).show_ui(ui, |ui| {
                 for option in &config.available {
                     if ui.selectable_label(option.id == backend, option.label).clicked() && option.id != backend {
                         reload = Some(option.id);
@@ -788,8 +787,8 @@ fn audio(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
             ui.label("Device");
             let none = if id == "asio" { "Choose an ASIO driver" } else { "Device default" };
             let shown = config.devices.iter().find(|d| d.id == state.device).map_or(none, |d| d.name.as_str()).to_string();
-            ui.add_enabled_ui(load_error.is_empty(), |ui| {
-                egui::ComboBox::from_id_salt("pref-device").selected_text(shown).width(300.0).show_ui(ui, |ui| {
+            crate::controls::enabled_ui(ui, load_error.is_empty(), |ui| {
+                crate::controls::combo("pref-device").selected_text(shown).width(300.0).show_ui(ui, |ui| {
                     if ui.selectable_label(state.device.is_empty(), none).clicked() {
                         state.device.clear();
                         state.apply_error.clear();
@@ -980,7 +979,7 @@ fn midi_and_vst3(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
         let mut picked: Option<Option<(usize, String)>> = None;
         ui.horizontal(|ui| {
             ui.label("Input port");
-            egui::ComboBox::from_id_salt("pref-midi-port").selected_text(shown).width(300.0).show_ui(ui, |ui| {
+            crate::controls::combo("pref-midi-port").selected_text(shown).width(300.0).show_ui(ui, |ui| {
                 if ui.selectable_label(!has_saved, "First available port").clicked() {
                     picked = Some(None);
                 }
@@ -1024,7 +1023,7 @@ fn midi_and_vst3(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
     }
     ui.horizontal(|ui| {
         ui.label(RichText::new("VST3 plug-ins").strong());
-        if ui.add_enabled(!state.scanning, egui::Button::new(if state.scanning { "Scanning…" } else { "Scan VST3 plug-ins" })).clicked() {
+        if crate::controls::add_enabled(ui, !state.scanning, egui::Button::new(if state.scanning { "Scanning…" } else { "Scan VST3 plug-ins" })).clicked() {
             app.spawn_vst3_scan(false);
             state.scanning = true;
         }
@@ -1046,7 +1045,7 @@ fn midi_and_vst3(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
             if blocked > 0 {
                 ui.horizontal(|ui| {
                     caption(ui, &format!("{blocked} {} skipped after an earlier scan crash or timeout.", if blocked == 1 { "plug-in" } else { "plug-ins" }));
-                    if ui.add_enabled(!state.scanning, egui::Button::new("Retry blocked plug-ins")).clicked() {
+                    if crate::controls::add_enabled(ui, !state.scanning, egui::Button::new("Retry blocked plug-ins")).clicked() {
                         app.spawn_vst3_scan(true);
                         state.scanning = true;
                     }

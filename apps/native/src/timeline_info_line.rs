@@ -56,7 +56,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             if let Some(sel) = sel {
                 let current_vol = sel.playback_summary.as_ref().and_then(|s| s.sounds.first()).map_or(100, |s| s.volume).clamp(0, 100);
                 let mut vol = ui.data(|d| d.get_temp::<i32>(draft_id)).unwrap_or(current_vol);
-                let resp = ui.add_enabled(!busy, egui::DragValue::new(&mut vol).range(0..=100).speed(0.5).suffix("%"));
+                let resp = crate::controls::add_enabled(ui, !busy, egui::DragValue::new(&mut vol).range(0..=100).speed(0.5).suffix("%"));
                 if resp.dragged() || resp.has_focus() {
                     ui.data_mut(|d| d.insert_temp(draft_id, vol));
                 } else {

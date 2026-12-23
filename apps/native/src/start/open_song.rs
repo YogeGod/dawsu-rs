@@ -385,7 +385,7 @@ fn slot(ui: &mut egui::Ui, rect: Rect, song: &Open<'_>, sorted: &Sorted, timing:
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Timing from").size(12.0).color(p.muted));
             let shown = choices.iter().find(|row| Some(&row.path) == timing.as_ref()).map_or("", |row| row.version.as_str());
-            egui::ComboBox::from_id_salt("open-song-timing").width(180.0).truncate().selected_text(shown).show_ui(ui, |ui| {
+            crate::controls::combo("open-song-timing").width(180.0).truncate().selected_text(shown).show_ui(ui, |ui| {
                 for row in &choices {
                     if ui.selectable_label(Some(&row.path) == timing.as_ref(), &row.version).clicked() {
                         *timing = Some(row.path.clone());

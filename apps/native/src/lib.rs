@@ -17,6 +17,7 @@ mod chrome;
 mod closing;
 mod color_popover;
 mod colour;
+mod controls;
 mod copy_dialog;
 mod coverage;
 mod crash;

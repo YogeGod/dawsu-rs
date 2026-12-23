@@ -488,7 +488,7 @@ pub fn wave_gain_control(ui: &mut egui::Ui, song_row: Rect, gain: f32) -> Option
     let h = strip.height();
     let mut next = None;
     let button = |ui: &mut egui::Ui, at: Rect, text: &str, enabled: bool, tip: &str| {
-        ui.add_enabled_ui(enabled, |ui| ui.put(at, egui::Button::new(egui::RichText::new(text).size(11.0)).small().frame(false)))
+        crate::controls::enabled_ui(ui, enabled, |ui| ui.put(at, egui::Button::new(egui::RichText::new(text).size(11.0)).small().frame(false)))
             .inner
             .on_hover_text(tip)
             .on_disabled_hover_text(tip)

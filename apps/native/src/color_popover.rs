@@ -368,7 +368,9 @@ pub fn show_popover(
             });
             ui.add_space(8.0);
             let swatches_enabled = !matches!(target, ColorTarget::HitsoundEvents { count: 0, .. });
-            chosen = ui.add_enabled_ui(swatches_enabled, |ui| inline_swatch_grid(ui, "cubase-popover-swatches", target.current_hex(), Some(hint))).inner;
+            chosen =
+                crate::controls::enabled_ui(ui, swatches_enabled, |ui| inline_swatch_grid(ui, "cubase-popover-swatches", target.current_hex(), Some(hint)))
+                    .inner;
             if !keys_mode {
                 ui.add_space(8.0);
                 let div = ui.available_rect_before_wrap();

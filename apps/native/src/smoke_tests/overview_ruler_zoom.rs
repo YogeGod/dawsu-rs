@@ -744,11 +744,15 @@ fn zoom_buttons_zoom_and_keep_the_screen_keys() {
         let at = harness.get_by_label(label).rect().center();
         click_at(harness, at, 1);
     };
+    const FIT: &str = "Fit: show the whole song • Ctrl+wheel zooms at the pointer";
     assert!(harness.get_by_label("Zoom out").accesskit_node().is_disabled(), "the whole song shows: no zoom out");
+    assert!(harness.get_by_label(FIT).accesskit_node().is_disabled(), "the whole song shows: nothing to fit");
     click(&mut harness, "Zoom in");
     let zoom = harness.state().overview.view.zoom;
     assert!(zoom > 1.0, "+ zooms in: {zoom}");
-    assert!(harness.query_by_label(&format!("{zoom:.1}×")).is_some(), "the number shows {zoom:.1}×");
+    // The same three buttons as the timeline: no number between them (owner, 2026-12-23).
+    assert!(harness.query_by_label(&format!("{zoom:.1}×")).is_none(), "no number");
+    assert!(!harness.get_by_label(FIT).accesskit_node().is_disabled(), "Fit works while zoomed in");
     assert!(harness.query_by_label(crate::overview_screen::strip::LABEL).is_some(), "the whole-song strip shows while zoomed in");
     click(&mut harness, "Zoom out");
     assert_eq!(harness.state().overview.view.zoom, view::MIN_ZOOM);
@@ -757,8 +761,8 @@ fn zoom_buttons_zoom_and_keep_the_screen_keys() {
     }
     assert_eq!(harness.state().overview.view.zoom, view::MAX_ZOOM);
     assert!(harness.get_by_label("Zoom in").accesskit_node().is_disabled());
-    // The number goes back to the whole song.
-    click(&mut harness, "8.0×");
+    // Fit goes back to the whole song.
+    click(&mut harness, FIT);
     assert_eq!(harness.state().overview.view, view::View::default());
     assert!(harness.query_by_label(crate::overview_screen::strip::LABEL).is_none(), "the strip goes away with the zoom");
     // The screen keys still work after the clicks: Space plays, Down selects a row, Enter opens it.

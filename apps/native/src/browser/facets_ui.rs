@@ -102,7 +102,7 @@ fn tag_items(ui: &mut egui::Ui, filters: &mut BrowserFilters, view: &FacetView<'
     if item(ui, "★ Favorites", view.counts.favorites, filters.favorites_only, None) {
         filters.favorites_only = !filters.favorites_only;
     }
-    ui.checkbox(&mut filters.show_generated_mixes, RichText::new("Show generated mixes").size(11.0))
+    crate::chrome::switch_text(ui, &mut filters.show_generated_mixes, RichText::new("Show generated mixes").size(11.0), true)
         .on_hover_text("Include dawsu-mix-* rendered files in the list");
     for name in view.tag_names {
         let n = view.counts.user_tags.get(name).copied().unwrap_or(0);
@@ -316,7 +316,7 @@ pub(crate) fn docked_filters(ui: &mut egui::Ui, filters: &mut BrowserFilters, vi
                 }
             });
             ui.add_space(4.0);
-            ui.checkbox(&mut filters.show_generated_mixes, RichText::new("Show generated mixes").size(11.0))
+            crate::chrome::switch_text(ui, &mut filters.show_generated_mixes, RichText::new("Show generated mixes").size(11.0), true)
                 .on_hover_text("Include dawsu-mix-* rendered files in the list");
         }
     }
@@ -424,6 +424,6 @@ pub(crate) fn pack_import_strip(ui: &mut egui::Ui, info: PackImportState, auto_f
     let label = group_label(info.shown, *auto_fit_pack);
     let tip = if *auto_fit_pack { AUTO_FIT_TOOLTIP.to_owned() } else { format!("Add or reveal lanes for all matching files in this {scope}.") };
     let clicked = button(ui, &label, egui::vec2(ui.available_width(), 30.), Style::Group, reason, &tip).clicked();
-    ui.checkbox(auto_fit_pack, RichText::new("Auto-fit to current map").size(11.)).on_hover_text(AUTO_FIT_TOOLTIP);
+    crate::chrome::switch_text(ui, auto_fit_pack, RichText::new("Auto-fit to current map").size(11.), true).on_hover_text(AUTO_FIT_TOOLTIP);
     clicked && reason.is_none()
 }

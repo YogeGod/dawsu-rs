@@ -255,7 +255,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                         Some(port) => format!("Recording MIDI from {port}. Press Esc or click here to stop and commit."),
                         None => "Space commits each pass into one Undo step. Press Esc or click here to stop recording.".to_string(),
                     };
-                    let resp = ui.add_enabled(!busy, warning_pill(&pill_text));
+                    let resp = crate::controls::add_enabled(ui, !busy, warning_pill(&pill_text));
                     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy, &pill_text));
                     if resp.on_hover_text(tip).on_disabled_hover_text("Wait for the current background operation to finish.").clicked()
                         && let Err(error) = disarm_recording(app)
@@ -289,12 +289,18 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                         let label = format!("{}%", (speed * 100.).round());
                         ui.menu_button(label, |ui| {
                             for s in PLAYBACK_SPEEDS {
-                                if ui.add_enabled(!busy, egui::Button::selectable((speed - s).abs() < 1e-6, format!("{}%", (s * 100.).round()))).clicked() {
+                                if crate::controls::add_enabled(
+                                    ui,
+                                    !busy,
+                                    egui::Button::selectable((speed - s).abs() < 1e-6, format!("{}%", (s * 100.).round())),
+                                )
+                                .clicked()
+                                {
                                     app.set_speed(s);
                                     ui.close();
                                 }
                             }
-                            if ui.add_enabled(!busy, egui::Button::selectable(keep_pitch, "Keep pitch")).clicked() {
+                            if crate::controls::add_enabled(ui, !busy, egui::Button::selectable(keep_pitch, "Keep pitch")).clicked() {
                                 app.set_keep_pitch(!keep_pitch);
                             }
                         })
@@ -304,14 +310,14 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                         for s in PLAYBACK_SPEEDS {
                             let active = (speed - s).abs() < 1e-6;
                             let label = format!("{}%", (s * 100.0).round());
-                            if ui.add_enabled(!busy, small(label, active)).on_hover_text(speed_tip).clicked() {
+                            if crate::controls::add_enabled(ui, !busy, small(label, active)).on_hover_text(speed_tip).clicked() {
                                 app.set_speed(s);
                             }
                         }
                         let tip =
                             if keep_pitch { "Keep pitch: On (click to pitch-shift with speed)" } else { "Keep pitch: Off (click to preserve song pitch)" };
                         ui.add_space(2.0);
-                        if ui.add_enabled(!busy, small("Pitch".into(), keep_pitch)).on_hover_text(tip).clicked() {
+                        if crate::controls::add_enabled(ui, !busy, small("Pitch".into(), keep_pitch)).on_hover_text(tip).clicked() {
                             app.set_keep_pitch(!keep_pitch);
                         }
                     }
@@ -331,7 +337,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 }
                 if app.external_osu_changed() {
                     ui.label(RichText::new(".osu changed on disk").color(p.warning));
-                    if ui.add_enabled(!busy, egui::Button::new("Reload from disk")).clicked() {
+                    if crate::controls::add_enabled(ui, !busy, egui::Button::new("Reload from disk")).clicked() {
                         app.reload_from_disk();
                     }
                     if ui.button("Keep my edits").clicked() {
@@ -342,7 +348,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 if !problems.is_empty() {
                     let messages: Vec<&str> = problems.iter().map(|pr| pr.0.as_str()).collect();
                     ui.label(RichText::new(format!("⚠ {}", issue_label(problems.len()))).color(p.warning)).on_hover_text(problem_tooltip(&messages));
-                    if ui.add_enabled(!busy, egui::Button::new("Next problem")).on_hover_text("F8 · Shift+F8 goes back").clicked() {
+                    if crate::controls::add_enabled(ui, !busy, egui::Button::new("Next problem")).on_hover_text("F8 · Shift+F8 goes back").clicked() {
                         // The same command F8 runs: the next one, wrapping, at its time.
                         app.command("nextProblem");
                     }

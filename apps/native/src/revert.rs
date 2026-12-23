@@ -36,6 +36,11 @@ impl Revert {
             app.set_error(Some(e));
         }
     }
+    /// The question for an old backup, which holds maps only.
+    #[cfg(test)]
+    pub(crate) fn ask_maps_only_for_tests(&mut self) {
+        self.legacy_undo = true;
+    }
     pub fn modal(&self) -> bool {
         self.legacy_undo || self.asking.is_some()
     }
@@ -51,12 +56,14 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Revert) {
                 ui.label("This older backup restores maps only. Missing samples and ownership records cannot be recovered.");
             });
             m.footer(|ui| {
-                if crate::chrome::danger_button(ui, "Restore maps only", true, true).clicked() {
-                    answer = Some(true);
-                }
-                if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
-                    answer = Some(false);
-                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if crate::chrome::danger_button(ui, "Restore maps only", true, true).clicked() {
+                        answer = Some(true);
+                    }
+                    if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
+                        answer = Some(false);
+                    }
+                });
             });
         });
         if !open || answer.is_some() {

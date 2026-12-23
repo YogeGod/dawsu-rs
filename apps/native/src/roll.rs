@@ -885,7 +885,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                     .position(|t| Some(t.id) == summary.active_track_id)
                     .map_or_else(String::new, |i| format!("{} · {}", i + 1, summary.tracks[i].name));
                 let w = ui.available_width().clamp(64.0, 128.0);
-                egui::ComboBox::from_id_salt("ks-track").selected_text(shown).width(w).truncate().show_ui(ui, |ui| {
+                crate::controls::combo("ks-track").selected_text(shown).width(w).truncate().show_ui(ui, |ui| {
                     for (i, t) in summary.tracks.iter().enumerate() {
                         if ui.selectable_label(Some(t.id) == summary.active_track_id, format!("{} · {}", i + 1, t.name)).clicked() {
                             asks.push(Ask::SelectTrack(t.id));
@@ -913,62 +913,60 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                     let loaded = track.is_some_and(|t| t.has_vst3);
                     let name = ribbon_instrument::clean_instrument_name(track);
                     let pick_w = (ui.available_width() - 32.0).max(72.0);
-                    let menu = ui
-                        .add_enabled_ui(track.is_some(), |ui| {
-                            let (pr, resp) = ui.allocate_exact_size(egui::vec2(pick_w, 26.0), egui::Sense::click());
-                            let fill = if track.is_none() {
-                                p.control.gamma_multiply(0.55)
-                            } else if resp.hovered() {
-                                p.hover
-                            } else {
-                                p.control
-                            };
-                            ui.painter().rect(pr, RADIUS_SMALL, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
-                            let ink = p.text;
-                            if let Some(icon) = crate::chrome::icon(ui.ctx(), "Piano") {
-                                ui.painter().image(
-                                    icon.id(),
-                                    Rect::from_center_size(Pos2::new(pr.left() + 13.0, pr.center().y), egui::vec2(15.0, 15.0)),
-                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                    ink,
-                                );
-                            }
-                            let mut job = egui::text::LayoutJob::simple_singleline(name.clone(), FontId::proportional(11.5), ink);
-                            job.wrap = egui::text::TextWrapping::truncate_at_width((pr.width() - 36.0).max(20.0));
-                            let g = ui.fonts_mut(|f| f.layout_job(job));
-                            ui.painter().galley(Pos2::new(pr.left() + 24.0, pr.center().y - g.size().y / 2.0), g, ink);
-                            ui.painter().text(Pos2::new(pr.right() - 8.0, pr.center().y), Align2::RIGHT_CENTER, "▾", FontId::proportional(10.0), p.muted);
-                            resp
-                        })
-                        .inner
-                        .on_hover_text(format!("Track instrument: {name}"));
+                    let menu = crate::controls::enabled_ui(ui, track.is_some(), |ui| {
+                        let (pr, resp) = ui.allocate_exact_size(egui::vec2(pick_w, 26.0), egui::Sense::click());
+                        let fill = if track.is_none() {
+                            p.control.gamma_multiply(0.55)
+                        } else if resp.hovered() {
+                            p.hover
+                        } else {
+                            p.control
+                        };
+                        ui.painter().rect(pr, RADIUS_SMALL, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+                        let ink = p.text;
+                        if let Some(icon) = crate::chrome::icon(ui.ctx(), "Piano") {
+                            ui.painter().image(
+                                icon.id(),
+                                Rect::from_center_size(Pos2::new(pr.left() + 13.0, pr.center().y), egui::vec2(15.0, 15.0)),
+                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                ink,
+                            );
+                        }
+                        let mut job = egui::text::LayoutJob::simple_singleline(name.clone(), FontId::proportional(11.5), ink);
+                        job.wrap = egui::text::TextWrapping::truncate_at_width((pr.width() - 36.0).max(20.0));
+                        let g = ui.fonts_mut(|f| f.layout_job(job));
+                        ui.painter().galley(Pos2::new(pr.left() + 24.0, pr.center().y - g.size().y / 2.0), g, ink);
+                        crate::chrome::chevron(ui.painter(), Pos2::new(pr.right() - 12.0, pr.center().y), true, p.muted);
+                        resp
+                    })
+                    .inner
+                    .on_hover_text(format!("Track instrument: {name}"));
                     egui::Popup::menu(&menu).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                         crate::theme::menu(ui);
                         ribbon_instrument::show_instrument_picker_menu(ui, app, roll, &summary, track, "track-instruments", &mut asks);
                     });
-                    let edit_resp = ui
-                        .add_enabled_ui(loaded, |ui| {
-                            let (er, resp) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
-                            let fill = if !loaded {
-                                p.control.gamma_multiply(0.55)
-                            } else if resp.hovered() {
-                                p.hover
-                            } else {
-                                p.control
-                            };
-                            ui.painter().rect(er, RADIUS_SMALL, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
-                            if let Some(t) = crate::chrome::icon(ui.ctx(), "EditInstrument") {
-                                ui.painter().image(
-                                    t.id(),
-                                    Rect::from_center_size(er.center(), egui::vec2(15.0, 15.0)),
-                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                    p.text,
-                                );
-                            }
-                            resp
-                        })
-                        .inner
-                        .on_hover_text(if loaded { "Open the instrument's window" } else { "Load a VST3 instrument first" });
+                    let edit_resp = crate::controls::enabled_ui(ui, loaded, |ui| {
+                        let (er, resp) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
+                        let fill = if !loaded {
+                            p.control.gamma_multiply(0.55)
+                        } else if resp.hovered() {
+                            p.hover
+                        } else {
+                            p.control
+                        };
+                        ui.painter().rect(er, RADIUS_SMALL, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+                        if let Some(t) = crate::chrome::icon(ui.ctx(), "EditInstrument") {
+                            ui.painter().image(
+                                t.id(),
+                                Rect::from_center_size(er.center(), egui::vec2(15.0, 15.0)),
+                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                p.text,
+                            );
+                        }
+                        resp
+                    })
+                    .inner
+                    .on_hover_text(if loaded { "Open the instrument's window" } else { "Load a VST3 instrument first" });
                     if edit_resp.clicked()
                         && let Some(t) = track
                     {
@@ -980,7 +978,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
             crate::inspector::field_row(ui, "Preset", 30.0, |ui| {
                 let shown = t.soundfont_presets.get(t.soundfont_preset).cloned().unwrap_or_default();
                 let w = ui.available_width().clamp(64.0, 128.0);
-                egui::ComboBox::from_id_salt("ks-sf-preset").selected_text(shown).width(w).truncate().show_ui(ui, |ui| {
+                crate::controls::combo("ks-sf-preset").selected_text(shown).width(w).truncate().show_ui(ui, |ui| {
                     let query =
                         if t.soundfont_presets.len() > 6 { crate::list_filter::chip(ui, "ks-sf-preset-filter", "Type to filter…") } else { String::new() };
                     let matches = crate::list_filter::filter_indices(&t.soundfont_presets, &query, Clone::clone);
@@ -1000,7 +998,10 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
         roll.sustain_off = track.and_then(|t| app.keysound_sustain_pedal(t.id)) == Some(false);
         if let Some(t) = track.filter(|_| !roll.sustain.is_empty()) {
             let mut on = !roll.sustain_off;
-            if ui.checkbox(&mut on, "Use sustain pedal").on_hover_text("Off: each note stops at its own end in playback and the bounce").changed() {
+            if crate::chrome::switch_row(ui, &mut on, "Use sustain pedal", true)
+                .on_hover_text("Off: each note stops at its own end in playback and the bounce")
+                .changed()
+            {
                 // Refresh the summary so the unsaved dot and Edit > Undo update at once.
                 match app.set_keysound_sustain_pedal(t.id, on) {
                     Ok(()) => roll.refresh(app),
@@ -1009,7 +1010,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
             }
         }
         let delete = RichText::new("Delete track").size(12.0).color(p.error);
-        let delete = egui::Button::new(delete).fill(p.control).corner_radius(RADIUS_SMALL).min_size(egui::vec2(0.0, 26.0));
+        let delete = egui::Button::new(delete).corner_radius(RADIUS_SMALL).min_size(egui::vec2(0.0, 26.0));
         if let Some(t) = track
             && ui.add(delete).clicked()
         {
@@ -1079,15 +1080,12 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                     ui.spacing_mut().item_spacing.x = 4.0;
                     let btn_w = ((ui.available_width() - 12.0) / 4.0).max(26.0);
                     for (label, semitones) in [("−12", -12), ("−1", -1), ("+1", 1), ("+12", 12)] {
-                        if ui
-                            .add_enabled(
-                                notes > 0,
-                                egui::Button::new(RichText::new(label).size(11.0))
-                                    .fill(p.control)
-                                    .corner_radius(RADIUS_SMALL)
-                                    .min_size(egui::vec2(btn_w, 24.0)),
-                            )
-                            .clicked()
+                        if crate::controls::add_enabled(
+                            ui,
+                            notes > 0,
+                            egui::Button::new(RichText::new(label).size(11.0)).corner_radius(RADIUS_SMALL).min_size(egui::vec2(btn_w, 24.0)),
+                        )
+                        .clicked()
                         {
                             asks.push(Ask::Send(json!({ "kind": "transpose_notes", "trackId": id, "semitones": semitones })));
                         }
@@ -1109,7 +1107,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
         ui.add_space(4.0);
         crate::inspector::summary(ui, RichText::new("Scale").size(11.0).color(p.muted));
         crate::inspector::field_row(ui, "Root", 30.0, |ui| {
-            egui::ComboBox::from_id_salt("ks-root").selected_text(ks::NAMES[usize::from(roll.scale_root % 12)]).width(68.0).show_ui(ui, |ui| {
+            crate::controls::combo("ks-root").selected_text(ks::NAMES[usize::from(roll.scale_root % 12)]).width(68.0).show_ui(ui, |ui| {
                 for (root, name) in ks::NAMES.iter().enumerate() {
                     if ui.selectable_label(usize::from(roll.scale_root) == root, *name).clicked() {
                         roll.set_scale_root_pitch_class(root as u8);
@@ -1120,7 +1118,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
         crate::inspector::field_row(ui, "Scale", 30.0, |ui| {
             let label = roll.scale_display_name();
             let w = ui.available_width().clamp(64.0, 128.0);
-            egui::ComboBox::from_id_salt("ks-scale").selected_text(label).width(w).truncate().show_ui(ui, |ui| {
+            crate::controls::combo("ks-scale").selected_text(label).width(w).truncate().show_ui(ui, |ui| {
                 let query = if ks::SCALES.len() > 6 { crate::list_filter::chip(ui, "ks-scale-filter", "Type to filter scales…") } else { String::new() };
                 let matches = crate::list_filter::filter_indices(ks::SCALES.as_slice(), &query, |entry| entry.1.to_string());
                 if matches.is_empty() {
@@ -1140,7 +1138,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
         });
         let chromatic = roll.is_chromatic_scale();
         crate::inspector::field_row(ui, "Fold rows to scale", 28.0, |ui| {
-            ui.add_enabled_ui(!chromatic, |ui| {
+            crate::controls::enabled_ui(ui, !chromatic, |ui| {
                 if crate::chrome::switch(ui, roll.fold && !chromatic).clicked() {
                     roll.fold = !roll.fold;
                 }
@@ -1217,14 +1215,14 @@ pub fn inspector_footer(ui: &mut egui::Ui, app: &mut Application, roll: &mut Rol
         let gold_more_hover = Color32::from_rgb(0xe3, 0xbc, 0x70);
 
         let go_fill = if disabled {
-            p.selected
+            Color32::TRANSPARENT
         } else if go_resp.hovered() {
             gold_hover
         } else {
             gold
         };
         let more_fill = if disabled {
-            p.selected
+            Color32::TRANSPARENT
         } else if more_resp.hovered() {
             gold_more_hover
         } else {
@@ -1232,11 +1230,14 @@ pub fn inspector_footer(ui: &mut egui::Ui, app: &mut Application, roll: &mut Rol
         };
         let ink = if disabled { p.disabled } else { Color32::BLACK };
 
+        if disabled {
+            crate::chrome::off_edge(ui, go_r.union(more_r));
+        }
         ui.painter().rect_filled(go_r, egui::CornerRadius { nw: RADIUS_SMALL, ne: 0, sw: RADIUS_SMALL, se: 0 }, go_fill);
         ui.painter().text(go_r.center(), Align2::CENTER_CENTER, "Export to Hitsounds", crate::theme::semibold(12.0), ink);
         ui.painter().rect_filled(more_r, egui::CornerRadius { nw: 0, ne: RADIUS_SMALL, sw: 0, se: RADIUS_SMALL }, more_fill);
         ui.painter().vline(more_r.left() + 0.5, more_r.top()..=more_r.bottom(), Stroke::new(1.0, Color32::from_black_alpha(89)));
-        ui.painter().text(more_r.center(), Align2::CENTER_CENTER, "▾", crate::theme::semibold(12.0), ink);
+        crate::chrome::chevron(ui.painter(), more_r.center(), true, ink);
 
         if !disabled && go_resp.clicked() {
             export_to_hitsounds = true;

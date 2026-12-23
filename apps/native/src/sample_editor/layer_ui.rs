@@ -41,7 +41,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             if !snap.available_lanes.is_empty() {
-                egui::ComboBox::from_id_salt("sample-editor-layer-b-lane").width(148.0).selected_text("From map lane…").show_ui(ui, |ui| {
+                crate::controls::combo("sample-editor-layer-b-lane").width(148.0).selected_text("From map lane…").show_ui(ui, |ui| {
                     for (row, label) in &snap.available_lanes {
                         if ui.selectable_label(false, label).clicked()
                             && let Err(err) = app.sample_editor_load_layer_b_lane(*row)
@@ -57,7 +57,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
             {
                 app.set_error(Some(err));
             }
-            if ui.add_enabled(snap.layer_b_label.is_some(), egui::Button::new("Clear Layer B")).clicked() {
+            if crate::controls::add_enabled(ui, snap.layer_b_label.is_some(), egui::Button::new("Clear Layer B")).clicked() {
                 app.sample_editor_clear_layer_b();
             }
         });
@@ -66,15 +66,17 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
         let has_b = snap.layer_b_label.is_some();
         ui.columns(2, |cols| {
             cols[0].vertical(|ui| {
-                let gain_resp =
-                    ui.add_enabled(has_b, egui::Slider::new(&mut recipe.layer_b.gain_db, -24.0..=12.0).text("Layer B Gain").suffix(" dB").fixed_decimals(1));
-                track_drag(&gain_resp, &mut live_change, &mut drag_started, &mut drag_stopped);
+                crate::controls::enabled_ui(ui, has_b, |ui| {
+                    let gain_resp =
+                        crate::controls::slider(ui, &mut recipe.layer_b.gain_db, -24.0..=12.0, |s| s.text("Layer B Gain").suffix(" dB").fixed_decimals(1));
+                    track_drag(&gain_resp, &mut live_change, &mut drag_started, &mut drag_stopped);
 
-                let off_resp = ui
-                    .add_enabled(has_b, egui::Slider::new(&mut recipe.layer_b.offset_ms, -100.0..=100.0).text("Timing Offset").suffix(" ms").fixed_decimals(1));
-                track_drag(&off_resp, &mut live_change, &mut drag_started, &mut drag_stopped);
+                    let off_resp =
+                        crate::controls::slider(ui, &mut recipe.layer_b.offset_ms, -100.0..=100.0, |s| s.text("Timing Offset").suffix(" ms").fixed_decimals(1));
+                    track_drag(&off_resp, &mut live_change, &mut drag_started, &mut drag_stopped);
+                });
 
-                if ui.add_enabled(has_b, egui::Checkbox::new(&mut recipe.layer_b.invert_polarity, "Invert Layer B polarity (Ø)")).changed() {
+                if crate::chrome::switch_row(ui, &mut recipe.layer_b.invert_polarity, "Invert Layer B polarity (Ø)", has_b).changed() {
                     immediate_commit = true;
                 }
             });

@@ -229,7 +229,7 @@ fn row(ui: &mut egui::Ui, dialog: &mut PackDialog, i: usize, rect: egui::Rect, c
     let mut target = before.target.clone();
     ui.scope_builder(egui::UiBuilder::new().max_rect(file_rect), |ui| file_combo(ui, dialog, i, &mut target).labelled_by(name_resp.id));
     let group = if selected && dialog.selected.len() > 1 { " Changes every selected sound by the same amount." } else { "" };
-    ui.add_enabled_ui(!skipped, |ui| {
+    crate::controls::enabled_ui(ui, !skipped, |ui| {
         let row = &mut dialog.rows[i];
         ui.put(vel_rect, egui::DragValue::new(&mut row.velocity).range(1..=127))
             .labelled_by(name_resp.id)
@@ -246,7 +246,7 @@ fn row(ui: &mut egui::Ui, dialog: &mut PackDialog, i: usize, rect: egui::Rect, c
     }
     let ready = !skipped && (can_play || file.as_deref().is_some_and(|f| dialog.preview_cache.has_any(f)));
     ui.scope_builder(egui::UiBuilder::new().max_rect(play_rect), |ui| {
-        ui.add_enabled_ui(ready, |ui| {
+        crate::controls::enabled_ui(ui, ready, |ui| {
             let resp = crate::chrome::icon_button(ui, "Play", vec2(PLAY_W - 4.0, 24.0), 13.0, Color32::TRANSPARENT, p.hover, false, p.text);
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ready, format!("Play {}", before.name)));
             if resp.on_hover_text("Play with your edits (Space)").on_disabled_hover_text("Load a Drum VST3 instrument first").clicked() {
@@ -277,7 +277,7 @@ fn stem(file: &str) -> &str {
 fn file_combo(ui: &mut egui::Ui, dialog: &PackDialog, i: usize, target: &mut Option<SampleIdentity>) -> egui::Response {
     let file = dialog.file_of(i);
     let active = file.as_deref().map(stem);
-    egui::ComboBox::from_id_salt(("vst3-pack-sound", i))
+    crate::controls::combo(("vst3-pack-sound", i))
         .selected_text(active.unwrap_or("Skip"))
         .width(ui.available_width())
         .truncate()

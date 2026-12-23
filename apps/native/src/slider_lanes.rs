@@ -660,6 +660,7 @@ pub fn show_tick_popover(ctx: &egui::Context, app: &mut Application, state: &mut
     let current_custom = app.slider_tick_override_at(tick_ms);
     let custom_files = app.custom_slidertick_samples();
     let target_set = current_custom.map(|(s, _)| s).or(info.set).unwrap_or(SampleSet::Soft);
+    use crate::controls::{Choice, Pick};
     let mut close_now = false;
     let mut browse_clicked = false;
 
@@ -670,9 +671,7 @@ pub fn show_tick_popover(ctx: &egui::Context, app: &mut Application, state: &mut
                 ui.label(RichText::new("Slider tick").size(12.0).family(theme::semi_family()).color(p.text));
                 ui.label(RichText::new(format!("{tick_ms:.0} ms")).size(10.5).color(p.muted));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(egui::Button::new(RichText::new("×").size(13.0).color(p.muted)).frame(false)).on_hover_text("Close (Esc)").clicked() {
-                        close_now = true;
-                    }
+                    ui.add_space(crate::chrome::corner_room(10.0));
                     if ui.small_button("▶").on_hover_text("Audition tick").clicked() {
                         let _ = app.audition_slider_tick_at(body_index, tick_ms);
                     }
@@ -681,17 +680,14 @@ pub fn show_tick_popover(ctx: &egui::Context, app: &mut Application, state: &mut
             ui.add_space(4.0);
             ui.label(RichText::new("Native set (osu! rule: shared with sliderslide)").size(10.0).color(p.muted));
             ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                for (set, lbl) in [(SampleSet::Normal, "Normal"), (SampleSet::Soft, "Soft"), (SampleSet::Drum, "Drum")] {
-                    let active = current_custom.is_none() && info.set == Some(set);
-                    if tick_choice_button(ui, active, false, lbl, &format!("Tick set {lbl}"), 54.0).clicked()
-                        && let Err(err) = app.set_slider_tick_native_set(body_index, tick_ms, set)
-                    {
-                        app.set_error(Some(err));
-                    }
-                }
-            });
+            let sets =
+                [(SampleSet::Normal, "Normal", "Tick set Normal"), (SampleSet::Soft, "Soft", "Tick set Soft"), (SampleSet::Drum, "Drum", "Tick set Drum")];
+            let choices = sets.map(|(set, label, name)| Choice::new(set, label, current_custom.is_none() && info.set == Some(set)).name(name));
+            if let Some(set) = Pick::SMALL.show(ui, &choices)
+                && let Err(err) = app.set_slider_tick_native_set(body_index, tick_ms, set)
+            {
+                app.set_error(Some(err));
+            }
             ui.add_space(6.0);
             ui.label(RichText::new("Custom tick sample (+5 ms green line)").size(10.0).color(p.muted));
             ui.add_space(2.0);
@@ -753,6 +749,7 @@ pub fn show_tick_popover(ctx: &egui::Context, app: &mut Application, state: &mut
                     }
                 }
             });
+            close_now = crate::chrome::corner_close(ui, 10.0, "Close", "Close (Esc)").clicked();
         });
     });
 

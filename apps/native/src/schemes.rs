@@ -734,9 +734,10 @@ pub fn tab(ui: &mut egui::Ui, config: &ColorConfig, expanded: &mut Option<&'stat
         ui.label(RichText::new(group).strong());
         for row in COLOR_ROWS.iter().filter(|r| r.group == group) {
             let mut enabled = config.rows.contains_key(row.id);
-            ui.add_enabled_ui(row.native, |ui| {
+            crate::controls::enabled_ui(ui, row.native, |ui| {
                 ui.horizontal(|ui| {
-                    let check = ui.checkbox(&mut enabled, row.label);
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let check = crate::chrome::switch_row(ui, &mut enabled, row.label, true);
                     let check = if row.native { check } else { check.on_disabled_hover_text("The native app does not draw this color yet.") };
                     if check.changed() {
                         let mut rows = config.rows.clone();
@@ -753,8 +754,10 @@ pub fn tab(ui: &mut egui::Ui, config: &ColorConfig, expanded: &mut Option<&'stat
                     let hex = shown_row_hex(row, config);
                     let fill = hex.as_deref().map_or(Color32::TRANSPARENT, swatch);
                     let arrow_ink = hex.as_deref().map_or(crate::theme::palette().text, |h| swatch(ink_for(h)));
-                    let button = egui::Button::new(RichText::new("▾").small().color(arrow_ink)).fill(fill).min_size(egui::vec2(44.0, 18.0));
-                    if ui.add_enabled(enabled, button).clicked() {
+                    let button = egui::Button::new(crate::controls::arrow(crate::controls::Way::Down, arrow_ink)).fill(fill).min_size(egui::vec2(44.0, 18.0));
+                    let button = crate::controls::add_enabled(ui, enabled, button);
+                    button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, format!("Edit {}", row.label)));
+                    if button.clicked() {
                         *expanded = if *expanded == Some(row.id) { None } else { Some(row.id) };
                     }
                 });
@@ -767,7 +770,7 @@ pub fn tab(ui: &mut egui::Ui, config: &ColorConfig, expanded: &mut Option<&'stat
                         let mut shown = js_round(*value * scale);
                         ui.horizontal(|ui| {
                             ui.add_sized([72.0, 18.0], egui::Label::new(label));
-                            if ui.add(egui::Slider::new(&mut shown, 0.0..=max).step_by(1.0).fixed_decimals(0)).changed() {
+                            if crate::controls::slider(ui, &mut shown, 0.0..=max, |s| s.step_by(1.0).fixed_decimals(0)).changed() {
                                 *value = shown / scale;
                                 changed = true;
                             }

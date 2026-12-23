@@ -94,7 +94,7 @@ pub fn show(ui: &mut egui::Ui, zones: &mut VelocityZones, colors: &[Color32], pl
                 ui.close();
             }
             let why = if zone.has_hits { "This sound has hits in the map" } else { "A drum needs at least one sound" };
-            if ui.add_enabled(zones.can_remove(index), egui::Button::new("Remove this sound")).on_disabled_hover_text(why).clicked() {
+            if crate::controls::add_enabled(ui, zones.can_remove(index), egui::Button::new("Remove this sound")).on_disabled_hover_text(why).clicked() {
                 remove = Some(index);
                 ui.close();
             }

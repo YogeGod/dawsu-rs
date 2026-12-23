@@ -416,9 +416,9 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
     let p = crate::theme::palette();
     let short = if name.chars().count() > 18 { format!("{}…", name.chars().take(17).collect::<String>()) } else { name.clone() };
     let ink = if active.is_some() { p.accent_text_on(p.selected) } else { p.text };
-    let text = egui::RichText::new(format!("{short} ▾")).size(12.0).color(ink);
+    let text = (egui::RichText::new(&short).size(12.0).color(ink), crate::controls::arrow(crate::controls::Way::Down, ink));
     let button = match crate::chrome::icon(ui.ctx(), "Piano") {
-        Some(t) => egui::Button::image_and_text(egui::Image::new((t.id(), egui::vec2(13.0, 13.0))).tint(ink), text),
+        Some(t) => egui::Button::new((egui::Image::new((t.id(), egui::vec2(13.0, 13.0))).tint(ink), text)),
         None => egui::Button::new(text),
     };
     let button =
@@ -467,7 +467,7 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
                 let choice_path = choice.path.to_string_lossy();
                 let on = active.is_some_and(|l| is_same_drum_vst(&l.1, &l.2, &choice.uid, &choice_path));
                 let label = label_of(choice);
-                if ui.add_enabled(vst3_ready, egui::Button::selectable(on, label)).on_disabled_hover_text("VST3 host unavailable").clicked() {
+                if crate::controls::add_enabled(ui, vst3_ready, egui::Button::selectable(on, label)).on_disabled_hover_text("VST3 host unavailable").clicked() {
                     let same = live.as_ref().is_some_and(|l| is_same_drum_vst(&l.1, &l.2, &choice.uid, &choice_path));
                     if same {
                         app.set_drum_vst_enabled(true);
@@ -481,8 +481,7 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
         });
         ui.separator();
         // Clicking Scan VST3 keeps the popover open (PR #172).
-        if ui
-            .add_enabled(!state.scanning, egui::Button::new(if state.scanning { "Scanning…" } else { "Scan VST3" }))
+        if crate::controls::add_enabled(ui, !state.scanning, egui::Button::new(if state.scanning { "Scanning…" } else { "Scan VST3" }))
             .on_disabled_hover_text("VST3 scan already in progress")
             .clicked()
         {
@@ -490,8 +489,7 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
             state.scanning = true;
         }
         crate::menus::free_plugins::button(ui);
-        if ui
-            .add_enabled(live.is_some(), egui::Button::new("Rebuild from instrument"))
+        if crate::controls::add_enabled(ui, live.is_some(), egui::Button::new("Rebuild from instrument"))
             .on_hover_text("Rebuild rows and MIDI notes from the loaded drum VST3")
             .on_disabled_hover_text("Load a Drum VST3 instrument first.")
             .clicked()
@@ -525,6 +523,7 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
         }
         menu
     };
+    crate::controls::named_list(ui, &menu.0, &short);
     // The ribbon clears the request once a kept pass opened the list (see `opened_picker`).
     state.opened_picker |= force;
     state.held_open = force || menu.1.is_some();
@@ -534,11 +533,10 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
     };
     menu.0.on_hover_text(title);
     let loaded = live.as_ref().map(|l| l.0.clone());
-    let edit = ui
-        .add_enabled_ui(loaded.is_some(), |ui| {
-            crate::chrome::icon_button(ui, "EditInstrument", egui::vec2(31.0, 26.0), 13.0, egui::Color32::TRANSPARENT, p.selected, false, p.text)
-        })
-        .inner;
+    let edit = crate::controls::enabled_ui(ui, loaded.is_some(), |ui| {
+        crate::chrome::icon_button(ui, "EditInstrument", egui::vec2(31.0, 26.0), 13.0, egui::Color32::TRANSPARENT, p.selected, false, p.text)
+    })
+    .inner;
     let edit = edit
         .on_hover_ui(|ui| {
             if let Some(name) = loaded.as_deref() {
@@ -647,7 +645,7 @@ pub fn windows(
 fn preset_picker(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, view: &DrumViewSnapshot, grouped: bool) {
     let custom = !view.presets.contains(&view.name.as_str());
     let shown = if custom { format!("{} (custom file)", view.name) } else { view.name.clone() };
-    egui::ComboBox::from_id_salt(("drum-preset", grouped)).selected_text(shown).width(300.0).show_ui(ui, |ui| {
+    crate::controls::combo(("drum-preset", grouped)).selected_text(shown).width(300.0).show_ui(ui, |ui| {
         let query =
             if view.presets.len() > 4 { crate::list_filter::chip(ui, ("drum-preset-filter", grouped), "Type to filter presets…") } else { String::new() };
         let groups = if grouped {
@@ -687,8 +685,7 @@ fn map_editor(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, vi
     ui.horizontal_wrapped(|ui| {
         preset_picker(ui, app, drums, view, true);
         let can_rebuild = app.drum_vst().is_some();
-        if ui
-            .add_enabled(can_rebuild, egui::Button::new("Rebuild from instrument"))
+        if crate::controls::add_enabled(ui, can_rebuild, egui::Button::new("Rebuild from instrument"))
             .on_hover_text(if can_rebuild { "Rebuild rows and MIDI notes from the loaded drum VST3" } else { "Load a Drum VST3 instrument first" })
             .clicked()
         {
@@ -721,7 +718,8 @@ fn map_editor(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, vi
                 } else {
                     None
                 };
-                let test = ui.add_enabled(why_not.is_none(), egui::Button::new("▶ Test")).on_hover_text("Play this drum's MIDI note on the drum VST3");
+                let test = crate::controls::add_enabled(ui, why_not.is_none(), egui::Button::new("▶ Test"))
+                    .on_hover_text("Play this drum's MIDI note on the drum VST3");
                 if test.on_disabled_hover_text(why_not.unwrap_or_default()).clicked()
                     && let Some(vst) = app.drum_vst()
                     && let Some(note) = row.midi_note
@@ -729,7 +727,7 @@ fn map_editor(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, vi
                     let strength = drums.active_map(app).and_then(|map| map.rows.get(row.index)).and_then(|r| r.strength).unwrap_or(100);
                     vst.preview(note, strength);
                 }
-                egui::ComboBox::from_id_salt(("drum-choke", row.index)).selected_text(format_choke_group(row.choke_group)).show_ui(ui, |ui| {
+                crate::controls::combo(("drum-choke", row.index)).selected_text(format_choke_group(row.choke_group)).show_ui(ui, |ui| {
                     for group in [None, Some(1), Some(2)] {
                         if ui.selectable_label(row.choke_group == group, format_choke_group(group)).clicked()
                             && row.choke_group != group

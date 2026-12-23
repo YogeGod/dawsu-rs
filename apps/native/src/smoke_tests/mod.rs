@@ -42,6 +42,7 @@ mod mapset_volume_lane;
 mod media_browser;
 mod mixer_volume_fx_menu;
 mod multi_select_and_drag;
+mod one_look;
 mod one_radius;
 pub(crate) mod osu_db;
 mod overview_clicks;

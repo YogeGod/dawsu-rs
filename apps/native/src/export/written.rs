@@ -111,7 +111,7 @@ pub(super) fn fold(ui: &mut egui::Ui, preview: &ExportPreview, warnings: &[Strin
     let p = crate::theme::palette();
     let mut asked = Asked::default();
     let heading = RichText::new(title(preview)).size(12.5).color(p.secondary);
-    egui::CollapsingHeader::new(heading).id_salt("export-what-gets-written").show(ui, |ui| {
+    egui::CollapsingHeader::new(heading).id_salt("export-what-gets-written").icon(crate::controls::fold_arrow).show(ui, |ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
         let plan = &preview.plan;
         for warning in warnings {

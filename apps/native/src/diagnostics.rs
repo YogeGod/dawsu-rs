@@ -2,10 +2,14 @@
 //! `OverviewDiagnostics.svelte`): "Diffs (N)" beside the overview strip shows, for up to four
 //! other difficulties of the mapset, how many of their objects have a hit of this one within 5 ms.
 
+use crate::controls::{Way, paint_arrow};
 use dawsu_application::preview_diff::{DiffRibbonRow, PreviewDiffCache, PreviewDiffStatus};
 use dawsu_application::{Application, view::SceneSnapshot};
 use eframe::egui::{self, RichText};
 use std::path::PathBuf;
+
+/// The width of the Previous and Next issue buttons.
+const NAV_W: f32 = 22.0;
 
 /// `RIBBON_HEIGHT_PX` and `MAX_RIBBON_ROWS`.
 pub const RIBBON_HEIGHT: f32 = 28.0;
@@ -140,10 +144,8 @@ fn render_overview_bar(ui: &mut egui::Ui, cell: egui::Rect, diag: &crate::proble
             n => format!("{n} issues"),
         };
         let nav_reserve = if total > 0 {
-            let prev_w = measure_btn_w(ui, "◀", 18.0);
-            let next_w = measure_btn_w(ui, "▶", 18.0);
             let fix_w = if state.fix.is_some() { measure_btn_w(ui, "Fix", 0.0) + 2.0 } else { 0.0 };
-            prev_w + 2.0 + next_w + 2.0 + fix_w
+            NAV_W + 2.0 + NAV_W + 2.0 + fix_w
         } else {
             0.0
         };
@@ -163,23 +165,24 @@ fn render_overview_bar(ui: &mut egui::Ui, cell: egui::Rect, diag: &crate::proble
         }
 
         if total > 0 {
-            let nav_btn = |glyph: &str| {
-                egui::Button::new(RichText::new(glyph).size(10.0).color(p.text))
-                    .fill(p.control)
-                    .stroke(egui::Stroke::new(1.0, p.border))
-                    .corner_radius(crate::theme::RADIUS_SMALL)
-                    .min_size(egui::vec2(18.0, 18.0))
+            let nav_btn = |ui: &mut egui::Ui, way: Way, name: &str| {
+                let (rect, resp) = ui.allocate_exact_size(egui::vec2(NAV_W, 18.0), egui::Sense::click());
+                crate::chrome::squircle_filled(ui.painter(), rect, crate::theme::CONTROL, if resp.hovered() { p.hover } else { p.control });
+                paint_arrow(ui.painter(), rect.center(), way, p.text);
+                crate::controls::focus_ring(ui, rect, &resp);
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+                resp.on_hover_text(name)
             };
-            if ui.available_width() >= measure_btn_w(ui, "◀", 18.0) {
-                let resp = ui.add(nav_btn("◀")).on_hover_text("Previous issue");
+            if ui.available_width() >= NAV_W {
+                let resp = nav_btn(ui, Way::Left, "Previous issue");
                 #[cfg(test)]
                 outcome.widget_rects.push(("prev", resp.rect));
                 if resp.clicked() {
                     outcome.step = Some(false);
                 }
             }
-            if ui.available_width() >= measure_btn_w(ui, "▶", 18.0) {
-                let resp = ui.add(nav_btn("▶")).on_hover_text("Next issue");
+            if ui.available_width() >= NAV_W {
+                let resp = nav_btn(ui, Way::Right, "Next issue");
                 #[cfg(test)]
                 outcome.widget_rects.push(("next", resp.rect));
                 if resp.clicked() {
@@ -200,7 +203,8 @@ fn render_overview_bar(ui: &mut egui::Ui, cell: egui::Rect, diag: &crate::proble
                     .stroke(egui::Stroke::new(1.0, p.border))
                     .corner_radius(crate::theme::RADIUS_SMALL)
                     .min_size(egui::vec2(0.0, 18.0));
-                let resp = ui.add_enabled(!state.busy, fix_btn).on_hover_text(format!("{tip} · {}{place}", crate::problems::signed_clock(target.time)));
+                let resp = crate::controls::add_enabled(ui, !state.busy, fix_btn)
+                    .on_hover_text(format!("{tip} · {}{place}", crate::problems::signed_clock(target.time)));
                 #[cfg(test)]
                 outcome.widget_rects.push(("fix", resp.rect));
                 if resp.clicked() {

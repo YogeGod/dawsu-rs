@@ -77,14 +77,15 @@ pub fn show_top_bar(ui: &mut egui::Ui, app: &mut Application, state: &mut Browse
             }
             // A lane needs an open difficulty: without one the picker would open and do nothing.
             let why = if has_doc { crate::browser::KEYSOUNDS_BLOCK } else { "Open a difficulty first: the file goes to one of its lanes." };
-            if ui.add_enabled(has_doc && !keysounds, egui::Button::new("Browse file for active lane…")).on_disabled_hover_text(why).clicked() {
+            if crate::controls::add_enabled(ui, has_doc && !keysounds, egui::Button::new("Browse file for active lane…")).on_disabled_hover_text(why).clicked()
+            {
                 browse_file = true;
             }
         };
         // ComboBox::width is a minimum. Give long folder names a real truncation boundary.
         ui.allocate_ui(egui::vec2(loc_w, 24.0), |ui| {
             let label = RichText::new(loc_label).size(11.5).color(p.text);
-            egui::ComboBox::from_id_salt("media-location").width(loc_w).truncate().selected_text(label).show_ui(ui, menu);
+            crate::controls::combo("media-location").width(loc_w).truncate().selected_text(label).show_ui(ui, menu);
         });
 
         if let Some(next) = switch_location
@@ -166,7 +167,7 @@ pub fn show_search_bar(ui: &mut egui::Ui, search: &mut String, focus: bool) {
                 let input_w = (ui.available_width() - clear_w - 4.0).max(60.0);
                 let edit = ui.add(
                     egui::TextEdit::singleline(search)
-                        .hint_text(RichText::new("*snare*").size(11.5).color(p.muted))
+                        .hint_text(RichText::new("Search samples, e.g. snare").size(11.5).color(p.muted))
                         .frame(egui::Frame::NONE)
                         .font(egui::FontId::proportional(11.5))
                         .desired_width(input_w),
@@ -320,7 +321,7 @@ fn labeled_combo<T: Copy + PartialEq>(
     ui.allocate_ui_with_layout(egui::vec2(slot_width, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         ui.add_sized([label_w, 22.0], egui::Label::new(RichText::new(label).size(11.0).color(p.muted)));
-        let combo = egui::ComboBox::from_id_salt(id).width(combo_w).selected_text(RichText::new(selected_text).size(11.0).color(p.text)).show_ui(ui, |ui| {
+        let combo = crate::controls::combo(id).width(combo_w).selected_text(RichText::new(selected_text).size(11.0).color(p.text)).show_ui(ui, |ui| {
             for &opt in options {
                 let text = label_of(opt);
                 if ui.selectable_value(current, opt, text).changed() {

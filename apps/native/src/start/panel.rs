@@ -60,7 +60,7 @@ pub(super) fn mapset_panel(
             ui.horizontal(|ui| {
                 ui.label("Timing reference");
                 let shown = standard_plain.iter().find(|d| Some(&d.path) == reference.as_ref()).map_or(String::new(), |d| d.version.clone());
-                egui::ComboBox::from_id_salt(("start-ref", &set.folder)).selected_text(shown).show_ui(ui, |ui| {
+                crate::controls::combo(("start-ref", &set.folder)).selected_text(shown).show_ui(ui, |ui| {
                     for d in &standard_plain {
                         if ui.selectable_label(Some(&d.path) == reference.as_ref(), &d.version).clicked() {
                             *reference = Some(d.path.clone());
@@ -70,28 +70,40 @@ pub(super) fn mapset_panel(
             });
         }
         let enabled = !busy && reference.is_some();
-        if ui
-            .add_enabled(enabled, egui::Button::new("Custom samples only\nStarts with 0 lanes. Add your own .wav files or drop them onto the timeline.").wrap())
-            .clicked()
+        if crate::controls::add_enabled(
+            ui,
+            enabled,
+            egui::Button::new("Custom samples only\nStarts with 0 lanes. Add your own .wav files or drop them onto the timeline.").wrap(),
+        )
+        .clicked()
         {
             pick = reference.clone().map(|r| Pick::Create(PathBuf::from(r), M::CustomOnly));
         }
-        if ui.add_enabled(enabled, egui::Button::new("12 osu! default lanes\nStarts with osu!'s 12 default skin sounds in Drum Map order.").wrap()).clicked() {
+        if crate::controls::add_enabled(
+            ui,
+            enabled,
+            egui::Button::new("12 osu! default lanes\nStarts with osu!'s 12 default skin sounds in Drum Map order.").wrap(),
+        )
+        .clicked()
+        {
             pick = reference.clone().map(|r| Pick::Create(PathBuf::from(r), M::Default12));
         }
-        if ui
-            .add_enabled(
-                enabled,
-                egui::Button::new("Drum VST3 kit\nBlank [Hitsounds] diff ready for a drum plugin like GGD P5. Auto-builds the full kit map.").wrap(),
-            )
-            .clicked()
+        if crate::controls::add_enabled(
+            ui,
+            enabled,
+            egui::Button::new("Drum VST3 kit\nBlank [Hitsounds] diff ready for a drum plugin like GGD P5. Auto-builds the full kit map.").wrap(),
+        )
+        .clicked()
         {
             pick = reference.clone().map(|r| Pick::Create(PathBuf::from(r), M::Vst3Kit));
         }
     };
     if let Some(hs) = hs {
-        let cont = ui.add_enabled(!busy, egui::Button::new(RichText::new(format!("Continue [{}] →", hs.version)).strong())).clicked();
-        egui::CollapsingHeader::new("Create another hitsound diff…").id_salt(("start-more", &set.folder)).show(ui, |ui| create(ui, reference));
+        let cont = crate::controls::add_enabled(ui, !busy, egui::Button::new(RichText::new(format!("Continue [{}] →", hs.version)).strong())).clicked();
+        egui::CollapsingHeader::new("Create another hitsound diff…")
+            .id_salt(("start-more", &set.folder))
+            .icon(crate::controls::fold_arrow)
+            .show(ui, |ui| create(ui, reference));
         if cont {
             pick = Some(Pick::Open(PathBuf::from(&hs.path)));
         }
@@ -111,7 +123,7 @@ pub(super) fn mapset_panel(
                 text.push_str(&format!(" · {mode}"));
             }
             let hover = if supported { d.path.clone() } else { format!("{} mode is not supported", mode_label(d.mode).unwrap_or("Unsupported")) };
-            if ui.add_enabled(!busy && supported, egui::Button::new(text)).on_hover_text(&hover).on_disabled_hover_text(&hover).clicked() {
+            if crate::controls::add_enabled(ui, !busy && supported, egui::Button::new(text)).on_hover_text(&hover).on_disabled_hover_text(&hover).clicked() {
                 pick = Some(Pick::Open(PathBuf::from(&d.path)));
             }
         }

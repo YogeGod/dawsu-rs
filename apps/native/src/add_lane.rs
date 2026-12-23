@@ -77,13 +77,8 @@ impl AddLane {
                     return;
                 }
                 if self.candidates.len() > 6 {
-                    ui.horizontal(|ui| {
-                        let w = (ui.available_width() - if self.filter.is_empty() { 0.0 } else { 26.0 }).max(120.0);
-                        ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Filter samples…").desired_width(w));
-                        if !self.filter.is_empty() && ui.small_button("×").on_hover_text("Clear filter").clicked() {
-                            self.filter.clear();
-                        }
-                    });
+                    let width = ui.available_width();
+                    crate::list_filter::field(ui, None, &mut self.filter, "Filter samples…", width);
                     ui.add_space(4.0);
                 }
                 let matches = crate::list_filter::filter_indices(&self.candidates, &self.filter, |(_, name)| name.clone());
@@ -91,10 +86,10 @@ impl AddLane {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(format!("{} selected", self.selected.len())).size(11.0).color(p.secondary));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.add_enabled(!self.selected.is_empty(), egui::Button::new("Clear").small()).clicked() {
+                            if crate::controls::add_enabled(ui, !self.selected.is_empty(), egui::Button::new("Clear").small()).clicked() {
                                 self.selected.clear();
                             }
-                            if ui.add_enabled(!matches.is_empty(), egui::Button::new("Select all").small()).clicked() {
+                            if crate::controls::add_enabled(ui, !matches.is_empty(), egui::Button::new("Select all").small()).clicked() {
                                 self.selected.extend(matches.iter().copied());
                             }
                         });

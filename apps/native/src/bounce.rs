@@ -98,11 +98,11 @@ fn sample_bank<'a>(ui: &mut egui::Ui, samples: &'a [Value]) -> Option<&'a Value>
 }
 
 fn format_choice(ui: &mut egui::Ui, id: &str, format: &mut &'static str, enabled: bool) {
-    ui.add_enabled_ui(enabled, |ui| {
+    crate::controls::enabled_ui(ui, enabled, |ui| {
         ui.horizontal(|ui| {
             ui.label("Format");
             let shown = if *format == "wav16" { "16-bit WAV (.wav · -1.0 dBFS)" } else { "Ogg Vorbis (.ogg · -1.5 dBFS)" };
-            egui::ComboBox::from_id_salt(id).selected_text(shown).show_ui(ui, |ui| {
+            crate::controls::combo(id).selected_text(shown).show_ui(ui, |ui| {
                 ui.selectable_value(format, "ogg_vorbis", "Ogg Vorbis (.ogg · -1.5 dBFS)");
                 ui.selectable_value(format, "wav16", "16-bit WAV (.wav · -1.0 dBFS)");
             });
@@ -404,11 +404,15 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
     spec.show_close = !busy;
     crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
         m.body(|ui| {
-            ui.add_enabled_ui(!busy, |ui| {
+            crate::controls::enabled_ui(ui, !busy, |ui| {
                 ui.horizontal(|ui| {
+                    ui.set_min_height(crate::controls::Pick::ROW.outer_height());
                     ui.label("Destination");
-                    ui.selectable_value(&mut state.destination, ExportDestination::Hitsounds, "Hitsounds tab (singular files)");
-                    ui.selectable_value(&mut state.destination, ExportDestination::KeysoundsDiff, "[Keysounds] difficulty");
+                    let choices = [
+                        (ExportDestination::Hitsounds, "Hitsounds tab (singular files)", ""),
+                        (ExportDestination::KeysoundsDiff, "[Keysounds] difficulty", ""),
+                    ];
+                    crate::controls::pick_value(ui, crate::controls::Pick::ROW, &mut state.destination, &choices);
                 });
             });
             ui.add_space(4.0);
@@ -424,7 +428,7 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
                 ui.label(counts);
             }
             ui.columns(2, |cols| {
-                cols[0].add_enabled_ui(!busy && !is_hitsounds, |ui| {
+                crate::controls::enabled_ui(&mut cols[0], !busy && !is_hitsounds, |ui| {
                     ui.horizontal(|ui| {
                         ui.label("Velocity buckets");
                         ui.add(egui::DragValue::new(&mut state.velocity_buckets).range(1..=16));

@@ -63,12 +63,12 @@ impl WriteWindow {
                         let ready = matches!(sound.state, MixerWriteState::Ready { .. });
                         let mut on = !self.left_out.contains(&i);
                         ui.horizontal(|ui| {
-                            if ui.add_enabled(ready, egui::Checkbox::new(&mut on, name)).changed() && !self.left_out.remove(&i) {
+                            if crate::controls::add_enabled(ui, ready, egui::Checkbox::new(&mut on, name)).changed() && !self.left_out.remove(&i) {
                                 self.left_out.insert(i);
                             }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 for (label, written, enabled) in [("▶ After", true, ready), ("▶ Before", false, true)] {
-                                    let resp = ui.add_enabled(enabled, egui::Button::new(label));
+                                    let resp = crate::controls::add_enabled(ui, enabled, egui::Button::new(label));
                                     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, format!("{label} {name}")));
                                     if resp.clicked() {
                                         listen = Some((i, written));

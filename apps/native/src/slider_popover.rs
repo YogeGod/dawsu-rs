@@ -8,7 +8,7 @@ use crate::theme;
 use crate::timeline::{Action, Song, View};
 use dawsu_application::{Application, SliderBodyInfo, SliderBodyPreview};
 use dawsu_foundation::SampleSet;
-use eframe::egui::{self, CornerRadius, FontId, Pos2, Rect, RichText, Stroke, vec2};
+use eframe::egui::{self, CornerRadius, Pos2, Rect, RichText, vec2};
 
 /// Persistent UI state for the floating Song-bar slider body popover.
 #[derive(Default)]
@@ -129,15 +129,13 @@ pub fn show_popover(ctx: &egui::Context, app: &mut Application, state: &mut Slid
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Slider body sounds").size(12.5).family(theme::semi_family()).color(p.text));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let close = ui.add(egui::Button::new(RichText::new("×").size(13.0).color(p.muted)).frame(false));
-                    if close.on_hover_text("Close (Esc)").clicked() {
-                        close_clicked = true;
-                    }
+                    ui.add_space(crate::chrome::corner_room(12.0));
                     ui.label(RichText::new(format!("{:.0}–{:.0} ms", info.start_ms, info.end_ms)).size(10.5).color(p.muted));
                 });
             });
             ui.add_space(6.0);
             show_controls(ui, app, &info, &mut state.vol_draft, busy);
+            close_clicked = crate::chrome::corner_close(ui, 12.0, "Close", "Close (Esc)").clicked();
         });
     });
 
@@ -170,21 +168,11 @@ pub fn show_controls(ui: &mut egui::Ui, app: &mut Application, info: &SliderBody
     });
     ui.add_space(3.0);
     let set_enabled = !busy && info.set.is_some();
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        for (set, label, a11y) in [
-            (SampleSet::Normal, "Normal", "Slide & tick Normal"),
-            (SampleSet::Soft, "Soft", "Slide & tick Soft"),
-            (SampleSet::Drum, "Drum", "Slide & tick Drum"),
-        ] {
-            let active = info.set == Some(set);
-            if seg_button(ui, set_enabled, active, label, a11y).clicked()
-                && let Err(err) = app.edit_slider_body_at(info.index, Some(set), Some(info.whistle_set), info.whistle, info.volume)
-            {
-                app.set_error(Some(err));
-            }
-        }
-    });
+    if let Some(set) = pick_set(ui, SLIDE_SETS, info.set, set_enabled)
+        && let Err(err) = app.edit_slider_body_at(info.index, Some(set), Some(info.whistle_set), info.whistle, info.volume)
+    {
+        app.set_error(Some(err));
+    }
 
     ui.add_space(7.0);
 
@@ -192,7 +180,7 @@ pub fn show_controls(ui: &mut egui::Ui, app: &mut Application, info: &SliderBody
     ui.horizontal(|ui| {
         ui.label(RichText::new("Slide whistle").size(11.5).color(p.secondary));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let sw = ui.add_enabled_ui(!busy, |ui| crate::chrome::switch(ui, info.whistle)).inner;
+            let sw = crate::controls::enabled_ui(ui, !busy, |ui| crate::chrome::switch(ui, info.whistle)).inner;
             if sw.clicked()
                 && let Err(err) = app.edit_slider_body_at(info.index, None, Some(info.whistle_set), !info.whistle, info.volume)
             {
@@ -201,22 +189,17 @@ pub fn show_controls(ui: &mut egui::Ui, app: &mut Application, info: &SliderBody
         });
     });
     ui.add_space(3.0);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        for (choice, label, a11y) in [
-            (None, "Auto", "Whistle Auto"),
-            (Some(SampleSet::Normal), "Normal", "Whistle Normal"),
-            (Some(SampleSet::Soft), "Soft", "Whistle Soft"),
-            (Some(SampleSet::Drum), "Drum", "Whistle Drum"),
-        ] {
-            let active = info.whistle_set == choice;
-            if seg_button(ui, !busy, active, label, a11y).clicked()
-                && let Err(err) = app.edit_slider_body_at(info.index, None, Some(choice), info.whistle, info.volume)
-            {
-                app.set_error(Some(err));
-            }
-        }
-    });
+    let whistles = [
+        (None, "Auto", "Whistle Auto"),
+        (Some(SampleSet::Normal), "Normal", "Whistle Normal"),
+        (Some(SampleSet::Soft), "Soft", "Whistle Soft"),
+        (Some(SampleSet::Drum), "Drum", "Whistle Drum"),
+    ];
+    if let Some(choice) = pick_set(ui, whistles, Some(info.whistle_set), !busy)
+        && let Err(err) = app.edit_slider_body_at(info.index, None, Some(choice), info.whistle, info.volume)
+    {
+        app.set_error(Some(err));
+    }
 
     ui.add_space(7.0);
 
@@ -231,7 +214,7 @@ pub fn show_controls(ui: &mut egui::Ui, app: &mut Application, info: &SliderBody
             ui.label(RichText::new(format!("{vol}%")).size(11.5).monospace().color(p.text));
         });
     });
-    let slider_resp = ui.add_enabled(!busy, egui::Slider::new(&mut vol, 5..=100).show_value(false));
+    let slider_resp = crate::controls::enabled_ui(ui, !busy, |ui| crate::controls::slider(ui, &mut vol, 5..=100, |s| s.show_value(false))).inner;
     if slider_resp.dragged() {
         *vol_draft = Some((info.index, vol));
     }
@@ -302,21 +285,11 @@ pub fn show_multi_controls(ui: &mut egui::Ui, app: &mut Application, body_indice
         }
     });
     ui.add_space(3.0);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        for (set, label, a11y) in [
-            (SampleSet::Normal, "Normal", "Slide & tick Normal"),
-            (SampleSet::Soft, "Soft", "Slide & tick Soft"),
-            (SampleSet::Drum, "Drum", "Slide & tick Drum"),
-        ] {
-            let active = uniform_set == Some(set);
-            if seg_button(ui, !busy && any_settable, active, label, a11y).clicked()
-                && let Err(err) = app.set_slider_bodies_slide_batch(body_indices, set)
-            {
-                app.set_error(Some(err));
-            }
-        }
-    });
+    if let Some(set) = pick_set(ui, SLIDE_SETS, uniform_set, !busy && any_settable)
+        && let Err(err) = app.set_slider_bodies_slide_batch(body_indices, set)
+    {
+        app.set_error(Some(err));
+    }
 
     ui.add_space(7.0);
 
@@ -329,7 +302,7 @@ pub fn show_multi_controls(ui: &mut egui::Ui, app: &mut Application, body_indice
             ui.label(RichText::new("· Mixed").size(10.5).color(p.muted));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let sw = ui.add_enabled_ui(!busy, |ui| crate::chrome::switch(ui, all_whistle)).inner;
+            let sw = crate::controls::enabled_ui(ui, !busy, |ui| crate::chrome::switch(ui, all_whistle)).inner;
             sw.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, !busy, all_whistle, "Slide whistle"));
             if sw.clicked()
                 && let Err(err) = app.set_slider_bodies_whistle_batch(body_indices, !all_whistle, None)
@@ -345,19 +318,12 @@ pub fn show_multi_controls(ui: &mut egui::Ui, app: &mut Application, body_indice
         [first, rest @ ..] if rest.iter().all(|s| s == first) => *first,
         _ => None,
     };
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        for (set, label, a11y) in
-            [(SampleSet::Normal, "Normal", "Whistle Normal"), (SampleSet::Soft, "Soft", "Whistle Soft"), (SampleSet::Drum, "Drum", "Whistle Drum")]
-        {
-            let active = uniform_w == Some(set);
-            if seg_button(ui, !busy, active, label, a11y).clicked()
-                && let Err(err) = app.set_slider_bodies_whistle_batch(body_indices, true, Some(set))
-            {
-                app.set_error(Some(err));
-            }
-        }
-    });
+    let whistles = [(SampleSet::Normal, "Normal", "Whistle Normal"), (SampleSet::Soft, "Soft", "Whistle Soft"), (SampleSet::Drum, "Drum", "Whistle Drum")];
+    if let Some(set) = pick_set(ui, whistles, uniform_w, !busy)
+        && let Err(err) = app.set_slider_bodies_whistle_batch(body_indices, true, Some(set))
+    {
+        app.set_error(Some(err));
+    }
 
     ui.add_space(7.0);
 
@@ -372,7 +338,7 @@ pub fn show_multi_controls(ui: &mut egui::Ui, app: &mut Application, body_indice
             ui.label(RichText::new(readout).size(11.5).monospace().color(p.text));
         });
     });
-    let slider_resp = ui.add_enabled(!busy, egui::Slider::new(&mut vol, 5..=100).show_value(false));
+    let slider_resp = crate::controls::enabled_ui(ui, !busy, |ui| crate::controls::slider(ui, &mut vol, 5..=100, |s| s.show_value(false))).inner;
     if slider_resp.dragged() {
         *vol_draft = Some(vol);
     }
@@ -403,30 +369,21 @@ pub fn show_multi_controls(ui: &mut egui::Ui, app: &mut Application, body_indice
     });
 }
 
-fn seg_button(ui: &mut egui::Ui, enabled: bool, active: bool, label: &str, a11y_label: &str) -> egui::Response {
-    let p = theme::palette();
-    let font = if active { theme::semibold(11.0) } else { FontId::proportional(11.0) };
-    let ink = if enabled && active { p.accent_text_on(p.selected) } else { p.text };
-    let fill = if active { p.selected } else { p.control };
-    let stroke = if active { Stroke::new(1.0, p.accent) } else { Stroke::new(1.0, p.border) };
-    let btn = egui::Button::new(RichText::new(label).font(font).color(ink))
-        .fill(fill)
-        .stroke(stroke)
-        .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
-        .min_size(vec2(48.0, 22.0));
-    let resp = ui.add_enabled(enabled, btn);
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, active, a11y_label));
-    resp
+const SLIDE_SETS: [(SampleSet, &str, &str); 3] =
+    [(SampleSet::Normal, "Normal", "Slide & tick Normal"), (SampleSet::Soft, "Soft", "Slide & tick Soft"), (SampleSet::Drum, "Drum", "Slide & tick Drum")];
+
+/// One sample set from (set, label, name for a screen reader). None while the sliders differ.
+fn pick_set<T: Copy + PartialEq, const N: usize>(ui: &mut egui::Ui, sets: [(T, &str, &str); N], now: Option<T>, enabled: bool) -> Option<T> {
+    let choices = sets.map(|(set, label, name)| crate::controls::Choice::new(set, label, now == Some(set)).name(name).enabled(enabled));
+    crate::controls::Pick::SMALL.show(ui, &choices)
 }
 
 fn preview_button(ui: &mut egui::Ui, enabled: bool, label: &str, tip: &str) -> egui::Response {
     let p = theme::palette();
     let btn = egui::Button::new(RichText::new(label).size(11.0).color(p.text))
-        .fill(p.control)
-        .stroke(Stroke::new(1.0, p.border))
         .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
         .min_size(vec2(64.0, 22.0));
-    ui.add_enabled(enabled, btn).on_hover_text(tip)
+    crate::controls::add_enabled(ui, enabled, btn).on_hover_text(tip)
 }
 
 /// Right-click context menu for one or multiple selected slider bars in the `Slider sounds` drawer.

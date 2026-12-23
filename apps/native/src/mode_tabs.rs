@@ -262,8 +262,9 @@ fn drums_with_inline_kit(
                 ui.close();
             }
             ui.separator();
-            ui.add_enabled(false, egui::Button::new("Rebuild from instrument…")).on_disabled_hover_text("Load a Drum VST3 instrument first.");
-            ui.add_enabled(false, egui::Button::new("Make hitsound pack from kit…")).on_disabled_hover_text("Load a Drum VST3 instrument first.");
+            crate::controls::add_enabled(ui, false, egui::Button::new("Rebuild from instrument…")).on_disabled_hover_text("Load a Drum VST3 instrument first.");
+            crate::controls::add_enabled(ui, false, egui::Button::new("Make hitsound pack from kit…"))
+                .on_disabled_hover_text("Load a Drum VST3 instrument first.");
         }
     });
 

@@ -364,12 +364,8 @@ fn kit_switch(ui: &mut egui::Ui, state: &mut Browser, scene: Option<&SceneSnapsh
     if !matches!(state.location, MediaLocation::Mapset) || !state.editor_mode.is_drums() || scene.is_none_or(|s| s.drum_rows.is_none()) {
         return;
     }
-    let old = state.all_mapset_files;
-    ui.horizontal_wrapped(|ui| {
-        ui.selectable_value(&mut state.all_mapset_files, false, "Active kit");
-        ui.selectable_value(&mut state.all_mapset_files, true, "All files");
-    });
-    if old != state.all_mapset_files {
+    let choices = [(false, "Active kit", ""), (true, "All files", "")];
+    if crate::controls::pick_value(ui, crate::controls::Pick::SMALL, &mut state.all_mapset_files, &choices) {
         state.switch_location(MediaLocation::Mapset);
         ui.ctx().request_repaint();
     }
@@ -383,7 +379,7 @@ fn search_row(ui: &mut egui::Ui, state: &mut Browser, focus: bool) {
     // The button first, from the right: the field takes the rest, so the row never widens the panel.
     ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 28.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let hint = "Show only the files that no hit or slider of this difficulty plays. Another difficulty may still play them: Edit → Remove unused sounds… checks all of them.";
-        if ui.selectable_label(state.unused_only, RichText::new("Unused").size(11.5)).on_hover_text(hint).clicked() {
+        if ui.add(crate::controls::toggle(state.unused_only, RichText::new("Unused").size(11.5))).on_hover_text(hint).clicked() {
             state.unused_only = !state.unused_only;
             state.switch_location(MediaLocation::Mapset);
             ui.ctx().request_repaint();
@@ -660,7 +656,8 @@ pub(crate) fn show_delete_confirm_bar(ui: &mut egui::Ui, app: &mut Application, 
                 ui.label(RichText::new(format!("Delete {} sample(s) from mapset folder? (Backed up to removed-samples)", keys.len())).size(11.0).color(p.text));
                 ui.horizontal(|ui| {
                     let danger_fill = egui::Color32::from_rgba_unmultiplied(p.error.r(), p.error.g(), p.error.b(), 36);
-                    let yes_btn = ui.add_enabled(
+                    let yes_btn = crate::controls::add_enabled(
+                        ui,
                         !app.is_busy(),
                         egui::Button::new(RichText::new("Yes, delete").size(11.0).color(p.error))
                             .fill(danger_fill)

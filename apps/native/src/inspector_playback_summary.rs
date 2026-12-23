@@ -39,8 +39,7 @@ pub fn show_difficulty_mute_slider_ends(ui: &mut egui::Ui, app: &mut Application
     } else {
         "No unmuted empty slider ends (>= 0.5 beats) found in this difficulty."
     };
-    let resp = ui
-        .add_enabled(enabled, egui::Button::new(label))
+    let resp = crate::controls::add_enabled(ui, enabled, egui::Button::new(label))
         .on_hover_text("Set unaccented slider ends (>= 0.5 beats) to 5% volume in one Undo step. Accented ends are kept.")
         .on_disabled_hover_text(why_disabled);
     if resp.clicked() {

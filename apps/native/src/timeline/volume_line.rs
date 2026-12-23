@@ -141,7 +141,7 @@ pub(super) fn show_panel_header(
                 let now = app.ramp_shape();
                 let shown = shapes.iter().find(|(s, _)| *s == now).map_or("Linear", |(_, n)| *n);
                 ui.scope_builder(egui::UiBuilder::new().max_rect(shape_rect), |ui| {
-                    egui::ComboBox::from_id_salt("ramp-shape")
+                    crate::controls::combo("ramp-shape")
                         .width(shape_rect.width() - 8.0)
                         .selected_text(egui::RichText::new(shown).size(13.0).color(p.muted))
                         .show_ui(ui, |ui| {
@@ -163,12 +163,9 @@ pub(super) fn show_panel_header(
                 let flat_vol = env.points.first().map_or(100, |pt| pt.volume);
                 ui.scope_builder(egui::UiBuilder::new().max_rect(flat_rect), |ui| {
                     let btn = egui::Button::new(egui::RichText::new("Flatten").size(11.5).color(if can_flatten { p.secondary } else { p.text }))
-                        .fill(p.control)
-                        .stroke(Stroke::NONE)
                         .corner_radius(crate::theme::RADIUS_SMALL)
                         .min_size(flat_rect.size());
-                    if ui
-                        .add_enabled(can_flatten, btn)
+                    if crate::controls::add_enabled(ui, can_flatten, btn)
                         .on_hover_text(format!("Remove all extra volume line nodes and flatten to {flat_vol}% (1 Undo step)"))
                         .on_disabled_hover_text("Volume line is already flat.")
                         .clicked()

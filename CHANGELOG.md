@@ -76,6 +76,14 @@
 - **The Mixer uses your color scheme.** The list in **Media**, the volume handles, Drum Map Setup and the spectrum do too. Before, they kept their own blue.
 - A lane you don't hear has a grey name in the Mixer. A lit **S** there is the same yellow as on the lanes, and every **M** and **S** has an edge.
 - An empty checkbox or round button has an outline, also in the menus.
+- **The same control looks the same everywhere.** Every setting is a switch. A checkbox now only ticks items in a list, such as the lanes in **Add lane**.
+- Where you pick one of a few choices, such as **Merge**, **Append** and **Replace**, one frame holds them all. **Loop**, **Unused** and **Find by key** look like buttons, also while they are off.
+- Every slider is a blue line up to a round knob, so you see how far it is. The snap slider is blue too, and still shows the snap colors when you point at it.
+- A button you can't click is only a thin line.
+- The small arrows that open a list or fold a group all look the same, and the **X** in slider windows, messages and the piano is as big as in other windows.
+- The Overview and the Sample Editor zoom with the same magnifiers and **Fit** as the timeline.
+- Every search box has a magnifier. The one in **Media** says what you can type.
+- **Undo revert**, **Review hitsound pack** and three other windows have their buttons at the bottom right, like the rest.
 
 ## 2.4.0-beta.1 (2026-12-21)
 

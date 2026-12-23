@@ -180,7 +180,7 @@ impl MidiImport {
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     let picked = self.picked_lanes.get(&note).cloned();
                                     let shown = self.drums.iter().find(|(lane, _)| picked.as_ref() == Some(lane)).map_or("Leave out", |(_, drum)| drum);
-                                    let combo = egui::ComboBox::from_id_salt(("midi-note", note)).selected_text(shown).width(180.0).truncate();
+                                    let combo = crate::controls::combo(("midi-note", note)).selected_text(shown).width(180.0).truncate();
                                     let resp = combo.show_ui(ui, |ui| {
                                         if ui.selectable_label(picked.is_none(), "Leave out").clicked() {
                                             self.picked_lanes.remove(&note);

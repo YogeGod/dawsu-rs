@@ -141,7 +141,7 @@ impl NewDifficultyModal {
             if app.drum_vst().is_some() && ui.selectable_label(self.preview.is_none(), "Current instrument").clicked() {
                 self.preview = None;
             }
-            ui.menu_button("Installed instruments", |ui| {
+            crate::controls::submenu(ui, "Installed instruments", |ui| {
                 let mut found = false;
                 for vst in app.scanned_vst3_plugins().iter().filter(|v| v.is_instrument) {
                     found = true;
@@ -267,11 +267,12 @@ impl Inspector {
                     }
                 });
                 if let Some(mode) = &mut modal.mode {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.selectable_value(mode, HsStarterMode::CustomOnly, "Custom samples");
-                        ui.selectable_value(mode, HsStarterMode::Default12, "Default sounds");
-                        ui.selectable_value(mode, HsStarterMode::Vst3Kit, "Drum VST3 kit");
-                    });
+                    let choices = [
+                        (HsStarterMode::CustomOnly, "Custom samples", ""),
+                        (HsStarterMode::Default12, "Default sounds", ""),
+                        (HsStarterMode::Vst3Kit, "Drum VST3 kit", ""),
+                    ];
+                    crate::controls::pick_value(ui, crate::controls::Pick::ROW, mode, &choices);
                     if *mode == HsStarterMode::Vst3Kit {
                         ready = modal.kit(ui, app);
                     }

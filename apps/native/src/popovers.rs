@@ -75,15 +75,15 @@ pub fn grid_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnaps
     let mut lines = crate::menus::toggle(app, "objectLines").unwrap_or(false);
     // Snap mode Objects: the object lines are always on, so the checkbox shows on, grayed out.
     let forced = crate::grid::object_lines_forced(app);
-    if ui.add_enabled(!forced, egui::Checkbox::new(&mut lines, "Object lines")).on_disabled_hover_text(crate::grid::OBJECT_LINES_FORCED_TIP).changed() {
+    if crate::chrome::switch_row(ui, &mut lines, "Object lines", !forced).on_disabled_hover_text(crate::grid::OBJECT_LINES_FORCED_TIP).changed() {
         crate::menus::set_toggle(app, "objectLines", lines);
     }
     let (mut on, mode) = (scene.snap, mode_of(scene));
-    if ui.checkbox(&mut on, "Snap").changed() {
+    if crate::chrome::switch_row(ui, &mut on, "Snap", true).changed() {
         app.set_snap_options(on, scene.beats.max(1), scene.divisor, mode);
     }
     let mut picked = mode;
-    egui::ComboBox::from_label("Snap mode")
+    crate::controls::combo_label("Snap mode")
         .selected_text(match mode {
             SnapMode::Objects => "Objects",
             SnapMode::GridRelative => "Grid relative",
@@ -99,7 +99,7 @@ pub fn grid_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnaps
     }
     // Snap mode Objects snaps only to hit objects: the grid snap controls show, grayed out.
     let grid = mode != SnapMode::Objects;
-    ui.add_enabled_ui(grid, |ui| {
+    crate::controls::enabled_ui(ui, grid, |ui| {
         ui.horizontal(|ui| {
             let beat_label = ui.label("Beat").id;
             let id = ui.make_persistent_id("snap-parts");
@@ -128,7 +128,7 @@ pub fn grid_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnaps
     });
     let mut triplets = group == crate::snap::Group::Triplets;
     let mut triplets_row =
-        ui.add_enabled(ready && grid, egui::Checkbox::new(&mut triplets, "Triplets")).on_hover_text("Step through 1/3, 1/6 and 1/12 with the wheel");
+        crate::chrome::switch_row(ui, &mut triplets, "Triplets", ready && grid).on_hover_text("Step through 1/3, 1/6 and 1/12 with the wheel");
     if !grid {
         triplets_row = triplets_row.on_disabled_hover_text(crate::grid::GRID_SNAP_OFF_TIP);
     }
@@ -169,7 +169,7 @@ fn take_focus_filter() -> bool {
 pub fn lane_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, lanes: &crate::timeline::Lanes, options: &mut LaneOptions) -> bool {
     let ready = !app.is_busy();
     let mut changed = false;
-    ui.add_enabled_ui(ready, |ui| {
+    crate::controls::enabled_ui(ui, ready, |ui| {
         ui.horizontal(|ui| {
             let height = app.row_height();
             ui.label("Lane height");
@@ -177,7 +177,7 @@ pub fn lane_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnaps
                 app.set_row_height(step_lane_height(height, 1.0 / 1.15));
             }
             let mut h = height;
-            if ui.add(egui::Slider::new(&mut h, 20.0..=65.0).step_by(1.0).suffix(" px")).changed() {
+            if crate::controls::slider(ui, &mut h, 20.0..=65.0, |s| s.step_by(1.0).suffix(" px")).changed() {
                 app.set_row_height(h);
             }
             if ui.button("+").on_hover_text("Taller lanes").clicked() {
@@ -187,45 +187,34 @@ pub fn lane_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnaps
         if ui.button("Collapse sample layers").on_hover_text("Fold all numbered sample families (e.g. Normal 2, 3…) under their head lane").clicked() {
             collapse_layers(app, lanes);
         }
-        ui.horizontal(|ui| {
-            let (kit, used) = (options.kit_only, options.used.is_some());
-            let mut pick = None;
-            for (label, on, hint, choice) in [
-                ("All lanes", !kit && !used, "Show every lane", (false, false)),
-                ("Kit only", kit, "Hide the lanes under \"Other lanes in this map\"", (!kit, false)),
-                ("Used only", used, "Show only the lanes that have hits when switched on", (false, !used)),
-            ] {
-                if ui.selectable_label(on, label).on_hover_text(hint).clicked() {
-                    pick = Some(choice);
-                }
-            }
-            if let Some((kit, used)) = pick {
-                options.kit_only = kit;
-                options.used = used.then(|| used_keys(scene));
-                changed = true;
-            }
-        });
+        // (kit only, used only)
+        let mut shown = (options.kit_only, options.used.is_some());
+        let choices = [
+            ((false, false), "All lanes", "Show every lane"),
+            ((true, false), "Kit only", "Hide the lanes under \"Other lanes in this map\""),
+            ((false, true), "Used only", "Show only the lanes that have hits when switched on"),
+        ];
+        if crate::controls::pick_value(ui, crate::controls::Pick::ROW, &mut shown, &choices) {
+            options.kit_only = shown.0;
+            options.used = shown.1.then(|| used_keys(scene));
+            changed = true;
+        }
         let mut grouped = !scene.lane_layout.as_ref().is_some_and(|l| l.plain_list());
-        if ui.checkbox(&mut grouped, "Group by sample set").on_hover_text("Group standard lanes under Normal, Soft, and Drum folders").changed() {
+        if crate::chrome::switch_row(ui, &mut grouped, "Group by sample set", true)
+            .on_hover_text("Group standard lanes under Normal, Soft, and Drum folders")
+            .changed()
+        {
             let mut layout = app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();
             layout.plain_list = !grouped;
             if let Err(error) = app.set_lane_layout(layout).and_then(|()| app.save_session()) {
                 app.set_error(Some(error));
             }
         }
-        ui.horizontal(|ui| {
-            let filter = ui.add(egui::TextEdit::singleline(&mut options.filter).hint_text("Filter lanes").desired_width(150.0));
-            if take_focus_filter() {
-                filter.request_focus();
-            }
-            if filter.changed() {
-                changed = true;
-            }
-            if !options.filter.is_empty() && ui.small_button("×").on_hover_text("Clear lane filter").clicked() {
-                options.filter.clear();
-                changed = true;
-            }
-        });
+        let filter = crate::list_filter::field(ui, None, &mut options.filter, "Filter lanes", 190.0);
+        if take_focus_filter() {
+            filter.request_focus();
+        }
+        changed |= filter.changed();
     });
     changed
 }

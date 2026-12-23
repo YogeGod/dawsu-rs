@@ -137,8 +137,7 @@ fn show_hitsounds_header(ui: &mut egui::Ui, app: &mut Application, scene: Option
         crate::theme::menu(ui);
         ui.set_min_width(188.0);
         let active_lane = app.document().and_then(|d| d.composer.lanes.get(app.active_lane()).cloned());
-        if ui
-            .add_enabled(!busy && active_lane.is_some(), egui::Button::new("Edit sample…"))
+        if crate::controls::add_enabled(ui, !busy && active_lane.is_some(), egui::Button::new("Edit sample…"))
             .on_disabled_hover_text("Select a lane to edit its sample")
             .clicked()
         {
@@ -148,7 +147,9 @@ fn show_hitsounds_header(ui: &mut egui::Ui, app: &mut Application, scene: Option
             ui.close();
         }
         let can_replace = info.as_ref().is_some_and(|i| i.can_replace) && active_lane.is_some();
-        if ui.add_enabled(!busy && can_replace, egui::Button::new("Replace sample…")).on_disabled_hover_text("This lane's sample cannot be replaced").clicked()
+        if crate::controls::add_enabled(ui, !busy && can_replace, egui::Button::new("Replace sample…"))
+            .on_disabled_hover_text("This lane's sample cannot be replaced")
+            .clicked()
         {
             if let (Some(lane), Some(map)) = (active_lane, app.document().map(|d| d.path.clone())) {
                 let files = pick_sample_files();
@@ -161,7 +162,7 @@ fn show_hitsounds_header(ui: &mut egui::Ui, app: &mut Application, scene: Option
         ui.separator();
         ui.label(RichText::new("Monitor gain (preview)").small().color(p.muted));
         for (label, gain) in [("Unity (100%)", 1.0f32), ("Boost (+3 dB)", 1.41f32), ("Soft (70%)", 0.70f32), ("Subtle (40%)", 0.40f32)] {
-            if ui.add_enabled(!busy && has_lane, egui::Button::new(label)).clicked()
+            if crate::controls::add_enabled(ui, !busy && has_lane, egui::Button::new(label)).clicked()
                 && let Some(ref i) = info
             {
                 dawsu_application::presentation::set_row_gain(app, i.scene_row, gain);
@@ -170,7 +171,7 @@ fn show_hitsounds_header(ui: &mut egui::Ui, app: &mut Application, scene: Option
         }
         let _ = selection_count;
         let has_colour = info.as_ref().is_some_and(|i| i.colour.is_some());
-        if ui.add_enabled(!busy && has_colour, egui::Button::new("Reset lane color")).clicked() {
+        if crate::controls::add_enabled(ui, !busy && has_colour, egui::Button::new("Reset lane color")).clicked() {
             if let Some(ref i) = info {
                 ask = Some(TrackHeaderAsk::ResetLaneColor(i.member_colour_keys.clone()));
             }
@@ -178,7 +179,7 @@ fn show_hitsounds_header(ui: &mut egui::Ui, app: &mut Application, scene: Option
         }
         if drums_mode {
             ui.separator();
-            if ui.add_enabled(!busy, egui::Button::new("Open Drum Map…")).clicked() {
+            if crate::controls::add_enabled(ui, !busy, egui::Button::new("Open Drum Map…")).clicked() {
                 ask = Some(TrackHeaderAsk::OpenDrumMap);
                 ui.close();
             }
@@ -285,7 +286,7 @@ fn show_keysounds_header(ui: &mut egui::Ui, app: &mut Application, roll: &mut Ro
             });
             ui.separator();
         }
-        if ui.add_enabled(has_track, egui::Button::new("Load SFZ / SF2…")).clicked() {
+        if crate::controls::add_enabled(ui, has_track, egui::Button::new("Load SFZ / SF2…")).clicked() {
             if let (Some(t), Some(path)) =
                 (&track, rfd::FileDialog::new().set_title("Choose SoundFont or SFZ instrument").add_filter("SoundFont / SFZ", &["sf2", "sfz"]).pick_file())
             {
@@ -299,7 +300,7 @@ fn show_keysounds_header(ui: &mut egui::Ui, app: &mut Application, roll: &mut Ro
             ui.close();
         }
         // Reads only the chosen plug-in; "Scan VST3" (the whole library) is not needed first.
-        if ui.add_enabled(has_track && pick.idle(), egui::Button::new("Load VST3 file…")).clicked() {
+        if crate::controls::add_enabled(ui, has_track && pick.idle(), egui::Button::new("Load VST3 file…")).clicked() {
             if let (Some(t), Some(path)) = (&track, crate::drum_setup::pick_vst3_file()) {
                 match app.spawn_vst3_pick(&path, Vst3PickFor::KeysoundTrack(t.id)) {
                     Ok(()) => pick.reading = Some((t.id, crate::drum_setup::vst3_display_name(&path))),
@@ -308,7 +309,7 @@ fn show_keysounds_header(ui: &mut egui::Ui, app: &mut Application, roll: &mut Ro
             }
             ui.close();
         }
-        if ui.add_enabled(!roll.scanning, egui::Button::new(if roll.scanning { "Scanning…" } else { "Scan VST3" })).clicked() {
+        if crate::controls::add_enabled(ui, !roll.scanning, egui::Button::new(if roll.scanning { "Scanning…" } else { "Scan VST3" })).clicked() {
             app.spawn_vst3_scan(false);
             roll.scanning = true;
             ui.close();

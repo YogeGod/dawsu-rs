@@ -344,7 +344,7 @@ pub(crate) fn group_edit_bar(
                     }
                 }
 
-                egui::ComboBox::from_id_salt("drum-group-snap").selected_text("Snap ▾").width(64.0).show_ui(ui, |ui| {
+                crate::controls::combo("drum-group-snap").selected_text("Snap").width(64.0).show_ui(ui, |ui| {
                     if ui.selectable_label(false, "Map").clicked() {
                         for &idx in &targets {
                             act(app, drums, DrumMapAction::SetSnapDivisor { row_index: idx, divisor: None });
@@ -359,7 +359,7 @@ pub(crate) fn group_edit_bar(
                     }
                 });
 
-                let lane_btn = ui.small_button("osu! lane ▾");
+                let lane_btn = crate::controls::list_button(ui, "osu! lane");
                 egui::Popup::menu(&lane_btn).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                     let cleared = ui.selectable_label(false, "Unassigned (clear all)").clicked();
                     if cleared {
@@ -383,7 +383,8 @@ pub(crate) fn group_edit_bar(
                     }
                 });
 
-                let color_btn = ui.small_button("Color ▾").on_hover_text("Set color for all selected rows (or Ctrl+Alt+Scroll on any selected row)");
+                let color_btn =
+                    crate::controls::list_button(ui, "Color").on_hover_text("Set color for all selected rows (or Ctrl+Alt+Scroll on any selected row)");
                 egui::Popup::menu(&color_btn).show(|ui| {
                     if let Some(choice) = crate::color_popover::inline_swatch_grid(ui, "drum-group-color", first_color, None) {
                         for &idx in &targets {

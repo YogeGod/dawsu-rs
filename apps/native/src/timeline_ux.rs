@@ -355,8 +355,7 @@ fn paint_song_stem_control(
     egui::Popup::menu(&popup_anchor).show(|ui| {
         crate::theme::menu(ui);
         let sep_supported = dawsu_application::stem_separation::STEM_SEPARATION_SUPPORTED;
-        let sep_btn = ui
-            .add_enabled(sep_supported, egui::Button::new("Separate drums with AI…"))
+        let sep_btn = crate::controls::add_enabled(ui, sep_supported, egui::Button::new("Separate drums with AI…"))
             .on_disabled_hover_text("AI drum separation is not included in this build.");
         if sep_btn.clicked() {
             actions.push(Action::Stem(StemAction::OpenSeparateWindow));

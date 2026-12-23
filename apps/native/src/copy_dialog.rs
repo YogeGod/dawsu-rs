@@ -227,7 +227,7 @@ impl CopyDialog {
                 let scroll_max_h = (ui.available_height() - if self.fail.is_empty() { 0.0 } else { 28.0 } - 28.0).clamp(120.0, 560.0);
                 egui::ScrollArea::vertical().id_salt(("copy-body", self.open_id)).max_height(scroll_max_h).auto_shrink([false, true]).show(ui, |ui| {
                     let row = |ui: &mut egui::Ui, label: &str, enabled: bool, add: &mut dyn FnMut(&mut egui::Ui, egui::Id)| {
-                        ui.add_enabled_ui(enabled, |ui| {
+                        crate::controls::enabled_ui(ui, enabled, |ui| {
                             ui.horizontal(|ui| {
                                 let label_id = ui
                                     .allocate_ui_with_layout(egui::vec2(210.0, 18.0), egui::Layout::top_down(egui::Align::LEFT), |ui| ui.label(label).id)
@@ -242,12 +242,12 @@ impl CopyDialog {
                         ui.horizontal(|ui| {
                             ui.label(format!("Copy from {source_label}")).on_hover_text(&source_name);
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.add_enabled(any_on, egui::Button::new("Clear").small()).clicked() {
+                                if crate::controls::add_enabled(ui, any_on, egui::Button::new("Clear").small()).clicked() {
                                     for (_, on) in &mut self.targets {
                                         *on = false;
                                     }
                                 }
-                                if ui.add_enabled(any_off, egui::Button::new("Select all").small()).clicked() {
+                                if crate::controls::add_enabled(ui, any_off, egui::Button::new("Select all").small()).clicked() {
                                     for (_, on) in &mut self.targets {
                                         *on = true;
                                     }
@@ -267,7 +267,7 @@ impl CopyDialog {
                         ui.add(egui::DragValue::new(&mut self.leniency).range(0.0..=1000.0).speed(0.5).suffix(" ms")).labelled_by(label_id);
                     });
                     row(ui, "Unmatched target hits", true, &mut |ui, label_id| {
-                        egui::ComboBox::from_id_salt("copy-mode")
+                        crate::controls::combo("copy-mode")
                             .selected_text(if self.keep_unmatched { "Keep unmatched hits" } else { "Overwrite everything" })
                             .show_ui(ui, |ui| {
                                 ui.selectable_value(&mut self.keep_unmatched, false, "Overwrite everything");
@@ -284,54 +284,60 @@ impl CopyDialog {
                     crate::chrome::switch_row(ui, &mut self.sets, "Copy sample sets and indexes", true);
                     crate::chrome::switch_row(ui, &mut self.volumes, crate::hs_labels::COPY_VOLUMES, true);
                     crate::chrome::switch_row(ui, &mut self.keep5, "Keep target hits at 5%", self.volumes);
-                    egui::CollapsingHeader::new("Advanced options").id_salt(("copy-advanced", self.open_id)).default_open(expand_advanced).show(ui, |ui| {
-                        row(ui, "Start index", true, &mut |ui, label_id| {
-                            ui.add(egui::DragValue::new(&mut self.start_index).range(2..=2_147_483_647)).labelled_by(label_id);
+                    egui::CollapsingHeader::new("Advanced options")
+                        .id_salt(("copy-advanced", self.open_id))
+                        .icon(crate::controls::fold_arrow)
+                        .default_open(expand_advanced)
+                        .show(ui, |ui| {
+                            row(ui, "Start index", true, &mut |ui, label_id| {
+                                ui.add(egui::DragValue::new(&mut self.start_index).range(2..=2_147_483_647)).labelled_by(label_id);
+                            });
+                            crate::chrome::switch_row(ui, &mut self.never_silent, "Never create silent hitnormals", true);
+                            crate::chrome::switch_row(ui, &mut self.storyboard, "Copy storyboard samples", true);
+                            let slider_audio = self.slider_audio();
+                            crate::chrome::switch_row(ui, &mut self.ticks, crate::hs_labels::COPY_TICK_SAMPLES, slider_audio);
+                            crate::chrome::switch_row(ui, &mut self.slides, crate::hs_labels::COPY_SLIDE_SAMPLES, slider_audio);
+                            ui.label(
+                                RichText::new("Timed storyboard samples play independently of slider tracking and preserve the existing slider sounds.")
+                                    .small()
+                                    .weak(),
+                            );
+                            ui.label(
+                                RichText::new("Enable Keep unmatched hits, Copy hitsounds, and Copy sample sets and indexes to add timed samples.")
+                                    .small()
+                                    .weak(),
+                            );
+                            crate::chrome::switch_row(ui, &mut self.satisfied, "Skip samples a target hit already plays", self.storyboard);
+                            crate::chrome::switch_row(ui, &mut self.whenever, "Skip samples at any hit", self.storyboard);
+                            crate::chrome::switch_row(ui, &mut self.mute, crate::hs_labels::COPY_MUTE_BY_DIVISOR, true);
+                            let mute = self.mute;
+                            row(ui, "Beat divisors (highest priority first)", mute, &mut |ui, label_id| {
+                                let w = ui.available_width().max(120.0);
+                                ui.add(egui::TextEdit::singleline(&mut self.divisors).desired_width(w)).labelled_by(label_id);
+                            });
+                            row(ui, "Muted beat divisors", mute, &mut |ui, label_id| {
+                                let w = ui.available_width().max(120.0);
+                                ui.add(egui::TextEdit::singleline(&mut self.muted_divisors).desired_width(w)).labelled_by(label_id);
+                            });
+                            row(ui, "Minimum slider length (beats)", mute, &mut |ui, label_id| {
+                                ui.add(egui::DragValue::new(&mut self.min_length).range(0.0..=f64::MAX).speed(0.05)).labelled_by(label_id);
+                            });
+                            row(ui, "Muted sample index", mute, &mut |ui, label_id| {
+                                ui.add(egui::TextEdit::singleline(&mut self.muted_index).hint_text("Keep").desired_width(80.0)).labelled_by(label_id);
+                            });
+                            row(ui, "Muted sample set", mute, &mut |ui, label_id| {
+                                let selected = SETS.get(self.muted_set).map_or(SETS[0].0, |s| s.0);
+                                crate::controls::combo("copy-muted-set")
+                                    .selected_text(selected)
+                                    .show_ui(ui, |ui| {
+                                        for (i, (label, _)) in SETS.iter().enumerate() {
+                                            ui.selectable_value(&mut self.muted_set, i, *label);
+                                        }
+                                    })
+                                    .response
+                                    .labelled_by(label_id);
+                            });
                         });
-                        crate::chrome::switch_row(ui, &mut self.never_silent, "Never create silent hitnormals", true);
-                        crate::chrome::switch_row(ui, &mut self.storyboard, "Copy storyboard samples", true);
-                        let slider_audio = self.slider_audio();
-                        crate::chrome::switch_row(ui, &mut self.ticks, crate::hs_labels::COPY_TICK_SAMPLES, slider_audio);
-                        crate::chrome::switch_row(ui, &mut self.slides, crate::hs_labels::COPY_SLIDE_SAMPLES, slider_audio);
-                        ui.label(
-                            RichText::new("Timed storyboard samples play independently of slider tracking and preserve the existing slider sounds.")
-                                .small()
-                                .weak(),
-                        );
-                        ui.label(
-                            RichText::new("Enable Keep unmatched hits, Copy hitsounds, and Copy sample sets and indexes to add timed samples.").small().weak(),
-                        );
-                        crate::chrome::switch_row(ui, &mut self.satisfied, "Skip samples a target hit already plays", self.storyboard);
-                        crate::chrome::switch_row(ui, &mut self.whenever, "Skip samples at any hit", self.storyboard);
-                        crate::chrome::switch_row(ui, &mut self.mute, crate::hs_labels::COPY_MUTE_BY_DIVISOR, true);
-                        let mute = self.mute;
-                        row(ui, "Beat divisors (highest priority first)", mute, &mut |ui, label_id| {
-                            let w = ui.available_width().max(120.0);
-                            ui.add(egui::TextEdit::singleline(&mut self.divisors).desired_width(w)).labelled_by(label_id);
-                        });
-                        row(ui, "Muted beat divisors", mute, &mut |ui, label_id| {
-                            let w = ui.available_width().max(120.0);
-                            ui.add(egui::TextEdit::singleline(&mut self.muted_divisors).desired_width(w)).labelled_by(label_id);
-                        });
-                        row(ui, "Minimum slider length (beats)", mute, &mut |ui, label_id| {
-                            ui.add(egui::DragValue::new(&mut self.min_length).range(0.0..=f64::MAX).speed(0.05)).labelled_by(label_id);
-                        });
-                        row(ui, "Muted sample index", mute, &mut |ui, label_id| {
-                            ui.add(egui::TextEdit::singleline(&mut self.muted_index).hint_text("Keep").desired_width(80.0)).labelled_by(label_id);
-                        });
-                        row(ui, "Muted sample set", mute, &mut |ui, label_id| {
-                            let selected = SETS.get(self.muted_set).map_or(SETS[0].0, |s| s.0);
-                            egui::ComboBox::from_id_salt("copy-muted-set")
-                                .selected_text(selected)
-                                .show_ui(ui, |ui| {
-                                    for (i, (label, _)) in SETS.iter().enumerate() {
-                                        ui.selectable_value(&mut self.muted_set, i, *label);
-                                    }
-                                })
-                                .response
-                                .labelled_by(label_id);
-                        });
-                    });
                 });
                 if !self.fail.is_empty() {
                     ui.label(RichText::new(&self.fail).color(crate::theme::palette().error));

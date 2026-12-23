@@ -61,7 +61,7 @@ fn switch(ui: &mut egui::Ui, label: &str, tip: &str, on: &mut bool) -> bool {
 fn choice<T: Copy + PartialEq>(ui: &mut egui::Ui, salt: &str, label: &str, tip: &str, now: &mut T, items: &[(T, &str)]) {
     row(ui, label, tip, |ui, id| {
         let shown = items.iter().find(|(item, _)| item == now).map_or("", |(_, name)| *name);
-        let combo = egui::ComboBox::from_id_salt(salt).selected_text(shown).show_ui(ui, |ui| {
+        let combo = crate::controls::combo(salt).selected_text(shown).show_ui(ui, |ui| {
             for (item, name) in items {
                 ui.selectable_value(now, *item, *name);
             }

@@ -61,15 +61,13 @@ impl KitList {
     /// The search box and the three filter buttons.
     fn controls(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
-            let search = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search kit sounds").desired_width(170.0));
-            search.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Search kit sounds"));
-            for (show, label, hint) in [
+            crate::list_filter::field(ui, None, &mut self.search, "Search kit sounds", 190.0);
+            let choices = [
                 (KitShow::All, "All sounds", "Show the whole kit"),
                 (KitShow::Core, "Core kit", "Show kicks, snares, hats, toms, crashes and rides"),
                 (KitShow::Used, "Used in map", "Show the drums that have hits in this difficulty"),
-            ] {
-                ui.selectable_value(&mut self.show, show, label).on_hover_text(hint);
-            }
+            ];
+            crate::controls::pick_value(ui, crate::controls::Pick::ROW, &mut self.show, &choices);
         });
     }
 
@@ -119,7 +117,7 @@ fn velocity_row(ui: &mut egui::Ui, app: &Application, group: &str, item: &mut Re
 
 fn split_button(ui: &mut egui::Ui, group: &str, item: &mut RebuildKitItem) {
     let can = item.included && item.zones.can_split();
-    let split = ui.add_enabled(can, egui::Button::new(RichText::new("+ Split").size(11.0)).small());
+    let split = crate::controls::add_enabled(ui, can, egui::Button::new(RichText::new("+ Split").size(11.0)).small());
     split.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, can, format!("Split {}", item.display_name)));
     let why = if item.included { "This note has no room for another sound" } else { "Tick this sound first" };
     if split.on_hover_text("Make another sound from part of the velocities").on_disabled_hover_text(why).clicked() {
@@ -130,7 +128,7 @@ fn split_button(ui: &mut egui::Ui, group: &str, item: &mut RebuildKitItem) {
 /// Plays one kit sound on the loaded instrument, then its MIDI note at the row's right end.
 fn note_and_play(ui: &mut egui::Ui, app: &Application, item: &RebuildKitItem, muted: egui::Color32) {
     let vst = app.drum_vst().filter(|v| v.is_enabled());
-    let play = ui.add_enabled(vst.is_some(), egui::Button::new(RichText::new("▶").size(10.5)).small());
+    let play = crate::controls::add_enabled(ui, vst.is_some(), egui::Button::new(RichText::new("▶").size(10.5)).small());
     play.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, vst.is_some(), format!("Play {}", item.display_name)));
     if play.on_disabled_hover_text("Turn the drum instrument on to hear this").clicked()
         && let Some(vst) = vst
@@ -220,11 +218,11 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
                 ui.add(egui::TextEdit::singleline(&mut dialog.preset_name).desired_width((ui.available_width() - 4.0).max(160.0)));
             });
             ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut dialog.save_to_library, "Save to Drum Maps presets");
+                crate::chrome::switch_row(ui, &mut dialog.save_to_library, "Save to Drum Maps presets", true);
                 if dialog.preview.source == RebuildKitSource::Confirmed {
                     reset = ui.button("Forget mapping").clicked();
                 } else if drums.can_remember_instrument(app) {
-                    ui.checkbox(&mut dialog.remember, "Remember for this preset");
+                    crate::chrome::switch_row(ui, &mut dialog.remember, "Remember for this preset", true);
                 }
                 if dialog.save_to_library {
                     if let Some(existing) = drums.existing_custom_preset_name(app, &dialog.preset_name) {
@@ -237,17 +235,14 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
 
             ui.separator();
 
-            ui.horizontal_wrapped(|ui| {
-                for (mode, label, hint) in [
-                    (RebuildMode::Merge, "Merge", "Keep matching rows and custom assignments. Add new sounds."),
-                    (RebuildMode::Append, "Append", "Keep every current row and add selected new sounds."),
-                    (RebuildMode::Replace, "Replace", "Remove unmatched empty rows. Rows with hits stay in place."),
-                ] {
-                    if ui.selectable_value(&mut dialog.mode, mode, label).on_hover_text(hint).changed() {
-                        dialog.confirmed = false;
-                    }
-                }
-            });
+            let choices = [
+                (RebuildMode::Merge, "Merge", "Keep matching rows and custom assignments. Add new sounds."),
+                (RebuildMode::Append, "Append", "Keep every current row and add selected new sounds."),
+                (RebuildMode::Replace, "Replace", "Remove unmatched empty rows. Rows with hits stay in place."),
+            ];
+            if crate::controls::pick_value(ui, crate::controls::Pick::ROW, &mut dialog.mode, &choices) {
+                dialog.confirmed = false;
+            }
             // Quick selection buttons + choke / misc. snare toggles.
             ui.horizontal_wrapped(|ui| {
                 if ui.button("All").clicked() {
@@ -262,8 +257,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
                 ui.separator();
                 let has_chokes = dialog.preview.has_chokes();
                 let mut inc_chokes = dialog.preview.all_chokes_included();
-                if ui
-                    .add_enabled(has_chokes, egui::Checkbox::new(&mut inc_chokes, "Include chokes"))
+                if crate::chrome::switch_row(ui, &mut inc_chokes, "Include chokes", has_chokes)
                     .on_disabled_hover_text("This kit has no cymbal choke notes")
                     .changed()
                 {
@@ -271,8 +265,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
                 }
                 let has_misc = dialog.preview.has_misc_snare();
                 let mut inc_misc = dialog.preview.all_misc_snare_included();
-                if ui
-                    .add_enabled(has_misc, egui::Checkbox::new(&mut inc_misc, "Include misc. snare"))
+                if crate::chrome::switch_row(ui, &mut inc_misc, "Include misc. snare", has_misc)
                     .on_disabled_hover_text("This kit has no extra snare articulations")
                     .changed()
                 {
@@ -315,11 +308,10 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
 
                             ui.horizontal(|ui| {
                                 if total > 1 || selected > 0 {
-                                    let arrow = if expanded { "▾" } else { "▸" };
+                                    let way = if expanded { crate::controls::Way::Down } else { crate::controls::Way::Right };
                                     let toggle_label = format!("{} {}", if expanded { "Collapse" } else { "Expand" }, group.name);
-                                    let resp = ui.add(
-                                        egui::Button::new(RichText::new(arrow).size(12.0).color(p.secondary)).frame(false).min_size(egui::vec2(20.0, 20.0)),
-                                    );
+                                    let resp =
+                                        ui.add(egui::Button::new(crate::controls::arrow(way, p.secondary)).frame(false).min_size(egui::vec2(20.0, 20.0)));
                                     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &toggle_label));
                                     if resp.on_hover_text(toggle_label).clicked() {
                                         if expanded {
@@ -364,10 +356,14 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
                                             });
                                     }
                                     if sounds > 1 {
-                                        let one_lane = ui.checkbox(&mut group.one_lane, RichText::new("One lane that unfolds").size(11.5));
+                                        let tip = "Shows these sounds on one Drums lane. Click its arrow to see a lane for each.";
+                                        let text = ui.add(egui::Label::new(RichText::new("One lane that unfolds").size(11.5)).sense(egui::Sense::click()));
+                                        let one_lane = crate::chrome::switch(ui, group.one_lane);
                                         let label = format!("One lane that unfolds: {}", group.name);
                                         one_lane.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, group.one_lane, &label));
-                                        one_lane.on_hover_text("Shows these sounds on one Drums lane. Click its arrow to see a lane for each.");
+                                        if text.on_hover_text(tip).clicked() | one_lane.on_hover_text(tip).clicked() {
+                                            group.one_lane = !group.one_lane;
+                                        }
                                     }
                                 });
                             });
@@ -445,7 +441,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
                 } else {
                     "Use General MIDI as a starting map"
                 };
-                ui.checkbox(&mut dialog.confirmed, text);
+                crate::chrome::switch_row(ui, &mut dialog.confirmed, text, true);
             }
         });
 

@@ -8,6 +8,7 @@
 //!
 //! Drops toolbar duplicates (`Insert volume` and `Audition`).
 
+use crate::controls::{Choice, Pick};
 use crate::dock::{Dock, Section};
 use crate::inspector::{button, field_row, osu_volume_to_midi_velocity, sample_set_pills, summary, velocity_tier, volume_slider_value};
 use crate::inspector_chrome::{SectionHeaderSpec, cubase_section, hit_volume_slider};
@@ -211,8 +212,7 @@ fn volume_entry(
         state.vol_text = None;
     }
     let text = state.vol_text.get_or_insert_with(|| shown.to_string());
-    let edit = ui
-        .add_enabled(!busy, egui::TextEdit::singleline(text).desired_width(34.0).font(egui::TextStyle::Monospace))
+    let edit = crate::controls::add_enabled(ui, !busy, egui::TextEdit::singleline(text).desired_width(34.0).font(egui::TextStyle::Monospace))
         .labelled_by(label)
         .on_hover_text("Volume of the first selected hit.\nEnter: shift all · Ctrl+Enter: set all");
     let ctrl_enter = !busy && edit.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter));
@@ -385,10 +385,13 @@ pub fn show(
                 let start_lbl = ui.label(RichText::new("Start").size(12.0).color(p.secondary));
                 let text = state.start.get_or_insert_with(|| clock(selection.start));
                 let field_width = (ui.available_width() - if slim { 10. } else { 64. }).clamp(88., 156.);
-                let edit = ui
-                    .add_enabled(!busy, egui::TextEdit::singleline(text).desired_width(field_width).font(egui::TextStyle::Monospace).hint_text("00:00.000"))
-                    .labelled_by(start_lbl.id)
-                    .on_hover_text("Start, as 01:45.263 or in milliseconds.\nEnter: shift all · Ctrl+Enter: set all");
+                let edit = crate::controls::add_enabled(
+                    ui,
+                    !busy,
+                    egui::TextEdit::singleline(text).desired_width(field_width).font(egui::TextStyle::Monospace).hint_text("00:00.000"),
+                )
+                .labelled_by(start_lbl.id)
+                .on_hover_text("Start, as 01:45.263 or in milliseconds.\nEnter: shift all · Ctrl+Enter: set all");
                 let enter = !busy && edit.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
                 let escape = edit.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
                 let move_clicked = !slim && button(ui, !busy, "Move").clicked();
@@ -487,26 +490,17 @@ pub fn show(
 
             // Separate, aligned rows for the sample set and the three additions.
             let slot = vec2((ui.available_width() - 6.) / 3., if short { 20. } else { 30. });
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
-                for (pill, set) in
-                    sample_set_pills(selection.sample_set, selection.has_custom_file).into_iter().zip([SampleSet::Soft, SampleSet::Normal, SampleSet::Drum])
-                {
-                    let text = if pill.mixed { format!("{}*", pill.label) } else { pill.label.to_string() };
-                    let btn = ui
-                        .add_enabled(
-                            !busy && !pill.disabled,
-                            egui::Button::selectable(pill.active, RichText::new(text).size(11.5))
-                                .fill(if pill.active { p.selected } else { p.control })
-                                .min_size(slot),
-                        )
-                        .on_hover_text(&pill.title)
-                        .on_disabled_hover_text(&pill.title);
-                    if btn.clicked() {
-                        app.set_selection_sample_set(set);
-                    }
-                }
-            });
+            let pills = sample_set_pills(selection.sample_set, selection.has_custom_file);
+            let names: Vec<String> = pills.iter().map(|pill| if pill.mixed { format!("{}*", pill.label) } else { pill.label.to_string() }).collect();
+            let sets: Vec<_> = pills
+                .iter()
+                .zip(&names)
+                .zip([SampleSet::Soft, SampleSet::Normal, SampleSet::Drum])
+                .map(|((pill, name), set)| Choice::new(set, name, pill.active).tip(&pill.title).enabled(!busy && !pill.disabled))
+                .collect();
+            if let Some(set) = Pick::SMALL.width(ui.available_width()).height(if short { 16. } else { 22. }).show(ui, &sets) {
+                app.set_selection_sample_set(set);
+            }
             if let Some(additions) = &selection.additions {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 3.;
@@ -517,15 +511,15 @@ pub fn show(
                     ] {
                         let text = if state_str == "mixed" { format!("{label}*") } else { label.to_string() };
                         let ink = if state_str == "on" { p.hit_selection_text(p.selected) } else { p.secondary };
-                        if ui
-                            .add_enabled(
-                                !busy,
-                                egui::Button::selectable(state_str == "on", RichText::new(text).size(11.5).color(ink))
-                                    .fill(if state_str == "on" { p.control.lerp_to_gamma(ink, 0.12) } else { p.control })
-                                    .min_size(slot),
-                            )
-                            .on_hover_text(title)
-                            .clicked()
+                        if crate::controls::add_enabled(
+                            ui,
+                            !busy,
+                            egui::Button::selectable(state_str == "on", RichText::new(text).size(11.5).color(ink))
+                                .fill(if state_str == "on" { p.control.lerp_to_gamma(ink, 0.12) } else { p.control })
+                                .min_size(slot),
+                        )
+                        .on_hover_text(title)
+                        .clicked()
                         {
                             app.toggle_selection_addition(sound);
                         }
@@ -590,9 +584,9 @@ pub fn show(
                 let can_batch = !busy && has_sel;
                 let mut mode = state.change_volume.mode;
                 field_row(ui, "Change", 28.0, |ui| {
-                    ui.add_enabled_ui(can_batch, |ui| {
+                    crate::controls::enabled_ui(ui, can_batch, |ui| {
                         let w = ui.available_width().clamp(64.0, 102.0);
-                        egui::ComboBox::from_id_salt("insp-volume-mode").width(w).selected_text(mode.label()).show_ui(ui, |ui| {
+                        crate::controls::combo("insp-volume-mode").width(w).selected_text(mode.label()).show_ui(ui, |ui| {
                             ui.selectable_value(&mut mode, VolumeChangeMode::Absolute, VolumeChangeMode::Absolute.label());
                             ui.selectable_value(&mut mode, VolumeChangeMode::Scale, VolumeChangeMode::Scale.label());
                             ui.selectable_value(&mut mode, VolumeChangeMode::Relative, VolumeChangeMode::Relative.label());
@@ -607,15 +601,15 @@ pub fn show(
                 let mut amount = state.change_volume.amount;
                 field_row(ui, state.change_volume.mode.amount_label(), 28.0, |ui| {
                     ui.label(RichText::new("%").size(11.0));
-                    if ui.add_enabled(can_batch, egui::DragValue::new(&mut amount).range(amount_range)).changed() {
+                    if crate::controls::add_enabled(ui, can_batch, egui::DragValue::new(&mut amount).range(amount_range)).changed() {
                         state.change_volume.amount = state.change_volume.mode.clamp_amount(amount);
                     }
                 });
                 let mut picked_scope = scope_mode;
                 field_row(ui, "Applies to", 28.0, |ui| {
-                    ui.add_enabled_ui(can_batch, |ui| {
+                    crate::controls::enabled_ui(ui, can_batch, |ui| {
                         let w = ui.available_width().clamp(64.0, 108.0);
-                        egui::ComboBox::from_id_salt("insp-volume-scope").width(w).selected_text(picked_scope.label()).show_ui(ui, |ui| {
+                        crate::controls::combo("insp-volume-scope").width(w).selected_text(picked_scope.label()).show_ui(ui, |ui| {
                             for choice in VolumeScopeMode::ALL {
                                 ui.selectable_value(&mut picked_scope, choice, choice.label());
                             }
@@ -704,10 +698,10 @@ fn format_volume_readout(lo: i32, hi: i32, draft: Option<i32>) -> String {
 }
 
 fn compact_text_btn(ui: &mut egui::Ui, enabled: bool, text: &str, tip: &str) -> egui::Response {
-    let p = theme::palette();
-    ui.add_enabled(
+    crate::controls::add_enabled(
+        ui,
         enabled,
-        egui::Button::new(RichText::new(text).size(11.5)).fill(p.control).corner_radius(crate::theme::RADIUS_SMALL).min_size(vec2(26.0, 22.0)),
+        egui::Button::new(RichText::new(text).size(11.5)).corner_radius(crate::theme::RADIUS_SMALL).min_size(vec2(26.0, 22.0)),
     )
     .on_hover_text(tip)
 }
@@ -727,7 +721,7 @@ fn compact_icon_btn(ui: &mut egui::Ui, enabled: bool, icon_name: &str, label: &s
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), sense);
     let fill = if !enabled {
-        p.chrome
+        egui::Color32::TRANSPARENT
     } else if resp.hovered() {
         p.hover
     } else {

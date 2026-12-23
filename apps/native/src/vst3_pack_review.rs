@@ -96,9 +96,11 @@ impl Review {
             });
             m.footer(|ui| {
                 let label = if self.ready.as_ref().is_some_and(|r| r.request().replace) { "Replace all" } else { "Export pack" };
-                confirm = crate::chrome::primary_button(ui, label, self.ready.is_some() && !app.sample_preset_job_running()).clicked();
-                back = crate::chrome::secondary_button(ui, "Back", true).clicked();
                 other = crate::chrome::secondary_button(ui, "Other folder…", self.ready.is_some()).clicked();
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    confirm = crate::chrome::primary_button(ui, label, self.ready.is_some() && !app.sample_preset_job_running()).clicked();
+                    back = crate::chrome::secondary_button(ui, "Back", true).clicked();
+                });
             });
         });
         if other && let Some(folder) = super::pick_folder() {

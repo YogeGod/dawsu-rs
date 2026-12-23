@@ -67,7 +67,7 @@ pub fn show(
     ui.scope_builder(egui::UiBuilder::new().max_rect(head_inner), |ui| {
         ui.spacing_mut().interact_size.y = head_inner.height().max(16.0);
         ui.spacing_mut().button_padding = egui::vec2(6.0, 1.0);
-        let combo = egui::ComboBox::from_id_salt("reference-guide-diff")
+        let combo = crate::controls::combo("reference-guide-diff")
             .width(head_inner.width().max(40.0))
             .height(220.0)
             .truncate()

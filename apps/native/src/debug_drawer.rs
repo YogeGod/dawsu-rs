@@ -142,12 +142,12 @@ impl DebugDrawer {
                     ui.heading("egui DebugOptions");
                     let mut debug = ui.style().debug;
                     let mut changed = false;
-                    changed |= ui.checkbox(&mut debug.debug_on_hover, "Debug on hover").changed();
-                    changed |= ui.checkbox(&mut debug.show_expand_width, "Show expand width").changed();
-                    changed |= ui.checkbox(&mut debug.show_expand_height, "Show expand height").changed();
-                    changed |= ui.checkbox(&mut debug.show_resize, "Show resize").changed();
-                    changed |= ui.checkbox(&mut debug.show_interactive_widgets, "Show interactive widgets").changed();
-                    changed |= ui.checkbox(&mut debug.show_widget_hits, "Show widget hits").changed();
+                    changed |= crate::chrome::switch_row(ui, &mut debug.debug_on_hover, "Debug on hover", true).changed();
+                    changed |= crate::chrome::switch_row(ui, &mut debug.show_expand_width, "Show expand width", true).changed();
+                    changed |= crate::chrome::switch_row(ui, &mut debug.show_expand_height, "Show expand height", true).changed();
+                    changed |= crate::chrome::switch_row(ui, &mut debug.show_resize, "Show resize", true).changed();
+                    changed |= crate::chrome::switch_row(ui, &mut debug.show_interactive_widgets, "Show interactive widgets", true).changed();
+                    changed |= crate::chrome::switch_row(ui, &mut debug.show_widget_hits, "Show widget hits", true).changed();
                     if changed {
                         ctx.all_styles_mut(|s| s.debug = debug);
                     }

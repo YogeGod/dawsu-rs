@@ -107,11 +107,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
             m.body(|ui| {
                 let p = crate::theme::palette();
                 ui.horizontal(|ui| {
-                    let filter_w = if state.search.is_empty() { 240.0 } else { 212.0 };
-                    ui.add(egui::TextEdit::singleline(&mut state.search).hint_text("Filter saved hits…").desired_width(filter_w));
-                    if !state.search.is_empty() && ui.small_button("×").on_hover_text("Clear filter").clicked() {
-                        state.search.clear();
-                    }
+                    crate::list_filter::field(ui, None, &mut state.search, "Filter saved hits…", 240.0);
                     if crate::chrome::secondary_button(ui, "Refresh", true).clicked() {
                         state.refresh_library(app);
                     }
@@ -171,7 +167,9 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                                         "Saved hit file is missing"
                                     };
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        if ui.add_enabled(can_place, egui::Button::new("Place").small()).on_disabled_hover_text(place_disabled_tip).clicked()
+                                        if crate::controls::add_enabled(ui, can_place, egui::Button::new("Place").small())
+                                            .on_disabled_hover_text(place_disabled_tip)
+                                            .clicked()
                                             && let Some(map_path) = map.as_ref()
                                         {
                                             match app.place_library_sound_set(map_path, &set.id) {
@@ -199,7 +197,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                                         ui.label(RichText::new(format!("{} sounds", set.sounds)).color(p.secondary).small());
                                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                                             let mut checked = state.selected_ids.contains(&set.id);
-                                            if ui.add_enabled(can_place, egui::Checkbox::without_text(&mut checked)).changed() {
+                                            if crate::controls::add_enabled(ui, can_place, egui::Checkbox::without_text(&mut checked)).changed() {
                                                 if checked {
                                                     state.selected_ids.insert(set.id.clone());
                                                 } else {
@@ -346,7 +344,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                         let mut gain = state.placement_gain_draft.unwrap_or(view.gain);
                         ui.horizontal(|ui| {
                             ui.label("Volume");
-                            let resp = ui.add(egui::Slider::new(&mut gain, 5..=100).suffix("%"));
+                            let resp = crate::controls::slider(ui, &mut gain, 5..=100, |s| s.suffix("%"));
                             if resp.changed() {
                                 state.placement_gain_draft = Some(gain);
                             }
@@ -375,17 +373,6 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
             let mut done = false;
             m.footer(|ui| {
                 if let Some(view) = view_snap.as_ref() {
-                    if view.newer && crate::chrome::primary_button(ui, "Update from library", true).clicked() {
-                        match app.update_sound_set(&view.set_id) {
-                            Ok(()) => {
-                                crate::toasts::show(crate::toasts::Input { tone: "success", title: "Saved hit updated".into(), ..Default::default() });
-                                state.error = None;
-                                state.placement_gain_draft = None;
-                                state.placement = app.sound_set_placement(id).ok();
-                            }
-                            Err(error) => state.error = Some(error),
-                        }
-                    }
                     if crate::chrome::secondary_button(ui, "Reset", view.edited > 0)
                         .on_hover_text(RESET_TIP)
                         .on_disabled_hover_text("No manual edits to reset")
@@ -411,6 +398,19 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if let Some(view) = view_snap.as_ref().filter(|view| view.newer)
+                        && crate::chrome::primary_button(ui, "Update from library", true).clicked()
+                    {
+                        match app.update_sound_set(&view.set_id) {
+                            Ok(()) => {
+                                crate::toasts::show(crate::toasts::Input { tone: "success", title: "Saved hit updated".into(), ..Default::default() });
+                                state.error = None;
+                                state.placement_gain_draft = None;
+                                state.placement = app.sound_set_placement(id).ok();
+                            }
+                            Err(error) => state.error = Some(error),
+                        }
+                    }
                     if crate::chrome::secondary_button(ui, "Close", true).clicked() {
                         done = true;
                     }

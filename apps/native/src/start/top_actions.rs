@@ -22,7 +22,11 @@ pub(crate) fn show(ui: &mut egui::Ui, rect: Rect, busy: bool, p: &Palette) -> Op
     let arrow = Rect::from_min_size(pos2(rect.right() - 26.0, y), vec2(26.0, theme::BUTTON_H));
     let more = ui.interact(arrow, egui::Id::unique("open-file-more"), if enabled { Sense::CLICK } else { Sense::hover() });
     more.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, "More ways to start"));
-    crate::chrome::squircle_filled(ui.painter(), arrow, theme::CONTROL, if enabled && more.hovered() { p.hover } else { p.control });
+    if enabled {
+        crate::chrome::squircle_filled(ui.painter(), arrow, theme::CONTROL, if more.hovered() { p.hover } else { p.control });
+    } else {
+        crate::chrome::off_edge(ui, arrow);
+    }
     crate::chrome::draw(ui, "ChevronDown", arrow.center(), 12.0, if enabled { p.secondary } else { p.disabled });
     Popup::menu(&more).show(|ui| {
         if ui.button(super::open_song::CREATE).on_hover_text("Pick any difficulty of a mapset, also outside the Songs folder").clicked() {

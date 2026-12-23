@@ -196,6 +196,7 @@ fn custom_slider(
     step_frac: f32,
     hit_volume: bool,
 ) -> SliderEvent<f32> {
+    use crate::controls::Knob;
     let p = theme::palette();
     let width = ui.available_width().max(48.0);
     let height = 20.0;
@@ -206,7 +207,7 @@ fn custom_slider(
     let pad = 6.0;
     let track_left = rect.left() + pad;
     let track_w = (rect.width() - pad * 2.0).max(1.0);
-    let track_rect = Rect::from_min_max(Pos2::new(track_left, rect.center().y - 3.0), Pos2::new(track_left + track_w, rect.center().y + 3.0));
+    let track_rect = Rect::from_min_max(Pos2::new(track_left, rect.center().y - 2.0), Pos2::new(track_left + track_w, rect.center().y + 2.0));
 
     let mut next_frac = frac.clamp(0.0, 1.0);
     let mut dragging = false;
@@ -257,29 +258,15 @@ fn custom_slider(
         }
     }
 
-    // Track trough.
-    ui.painter().rect_filled(track_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.control);
-
-    // Active track fill.
-    let thumb_x = track_left + next_frac * track_w;
-    let accent = if hit_volume { p.hit_selection_text(p.control) } else { p.accent };
-    if thumb_x > track_left {
-        let fill_rect = Rect::from_min_max(track_rect.min, Pos2::new(thumb_x, track_rect.bottom()));
-        let fill_col = if enabled { accent } else { p.muted };
-        ui.painter().rect_filled(fill_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill_col);
-    }
-
-    // Thumb circle.
-    let thumb_center = Pos2::new(thumb_x, rect.center().y);
-    let thumb_r = if resp.hovered() || dragging { 6.5 } else { 5.5 };
-    let thumb_fill = if !enabled {
-        p.muted
-    } else if dragging {
-        p.text
+    let ink = if !enabled {
+        p.disabled
+    } else if hit_volume {
+        p.hit_selection_text(p.control)
     } else {
-        accent
+        p.accent_mark()
     };
-    ui.painter().circle(thumb_center, thumb_r, thumb_fill, Stroke::new(1.2, p.canvas));
+    let knob = if resp.has_focus() { Knob::Keyboard } else { Knob::mouse(enabled && (resp.hovered() || dragging)) };
+    crate::controls::paint_slider(ui.painter(), track_rect, track_left + next_frac * track_w, ink, knob);
 
     resp.widget_info(|| egui::WidgetInfo::slider(enabled, numeric_value, label));
 
@@ -333,7 +320,7 @@ pub fn compact_toggle_chip(
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(size, sense);
     let fill = if !enabled {
-        p.chrome
+        Color32::TRANSPARENT
     } else if active {
         active_fill
     } else if resp.hovered() {

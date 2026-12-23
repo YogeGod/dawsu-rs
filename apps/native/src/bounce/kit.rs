@@ -225,10 +225,10 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
     crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
         m.body(|ui| {
             ui.columns(2, |cols| {
-                cols[0].add_enabled_ui(!busy, |ui| {
+                crate::controls::enabled_ui(&mut cols[0], !busy, |ui| {
                     ui.horizontal(|ui| {
                         ui.label("Velocity mode");
-                        egui::ComboBox::from_id_salt("bounce-kit-mode")
+                        crate::controls::combo("bounce-kit-mode")
                             .selected_text(if state.exact { "Exact strengths" } else { "Group nearby strengths" })
                             .show_ui(ui, |ui| {
                                 ui.selectable_value(&mut state.exact, false, "Group nearby strengths");
@@ -285,7 +285,7 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
                 }
             } else {
                 gauge(ui, state.base, state.bounced, app.bancho_osz_limit_bytes(), true);
-                if let Some(sample) = ui.add_enabled_ui(!busy && !stale, |ui| sample_bank(ui, &state.samples)).inner
+                if let Some(sample) = crate::controls::enabled_ui(ui, !busy && !stale, |ui| sample_bank(ui, &state.samples)).inner
                     && let Some(name) = sample["filename"].as_str()
                     && let Err(error) = app.audition_drum_take(name)
                 {
@@ -307,9 +307,9 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
                 if crate::chrome::secondary_button(ui, "Check files again", state.checking.is_none()).clicked() {
                     state.planned = None;
                 }
-                if crate::chrome::secondary_button(ui, "Close", true).clicked() {
-                    close_now = true;
-                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    close_now = crate::chrome::secondary_button(ui, "Close", true).clicked();
+                });
                 return;
             }
             match footer(ui, app, busy, &mut state.cancelling, &label, can_commit || can_render, None) {
@@ -342,7 +342,7 @@ fn file_limit_row(ui: &mut egui::Ui, row: &Value, files: &mut [u8; 128]) {
     ui.horizontal(|ui| {
         ui.label(name);
         let id = ("bounce-kit-files", row["filename"].as_str().unwrap_or_default());
-        let combo = egui::ComboBox::from_id_salt(id).selected_text(file_limit_label(*limit)).show_ui(ui, |ui| {
+        let combo = crate::controls::combo(id).selected_text(file_limit_label(*limit)).show_ui(ui, |ui| {
             for choice in FILE_LIMITS {
                 ui.selectable_value(limit, choice, file_limit_label(choice));
             }

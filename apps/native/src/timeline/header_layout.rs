@@ -295,11 +295,10 @@ pub fn paint_end_controls(ui: &mut egui::Ui, painter: &egui::Painter, app: &Appl
     if let (Some(can_delete), Some(x)) = (row.remove, c.slots.minus) {
         let minus = Rect::from_min_size(Pos2::new(x, mid - 9.0), egui::vec2(14.0, 18.0));
         let tip = format!("Remove {}", row.name);
-        let resp = ui
-            .add_enabled_ui(can_delete && !busy, |ui| {
-                ui.put(minus, egui::Button::new(egui::RichText::new("−").family(crate::theme::semi_family()).color(ink)).frame(false))
-            })
-            .inner;
+        let resp = crate::controls::enabled_ui(ui, can_delete && !busy, |ui| {
+            ui.put(minus, egui::Button::new(egui::RichText::new("−").family(crate::theme::semi_family()).color(ink)).frame(false))
+        })
+        .inner;
         show_when_focused(ui, &resp, "−", c.reveal);
         if resp.on_hover_text(&tip).on_disabled_hover_text(format!("{tip}: not while busy or for a protected lane")).clicked() {
             actions.push(if c.bulk { Action::RemoveSelectedLanes } else { Action::RemoveLane(row.source_key.clone()) });
@@ -307,9 +306,10 @@ pub fn paint_end_controls(ui: &mut egui::Ui, painter: &egui::Painter, app: &Appl
     }
     if let Some(x) = c.slots.plus {
         let plus = Rect::from_min_size(Pos2::new(x, mid - 9.0), egui::vec2(14.0, 18.0));
-        let resp = ui
-            .add_enabled_ui(!busy, |ui| ui.put(plus, egui::Button::new(egui::RichText::new("+").family(crate::theme::semi_family()).color(ink)).frame(false)))
-            .inner;
+        let resp = crate::controls::enabled_ui(ui, !busy, |ui| {
+            ui.put(plus, egui::Button::new(egui::RichText::new("+").family(crate::theme::semi_family()).color(ink)).frame(false))
+        })
+        .inner;
         show_when_focused(ui, &resp, "+", c.reveal);
         if resp.on_hover_text(format!("Add numbered {} layer", row.name)).clicked() {
             actions.push(Action::AddLayer(row.scene_row));
