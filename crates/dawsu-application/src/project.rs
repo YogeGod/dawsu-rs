@@ -494,9 +494,11 @@ impl Project {
         &self.path
     }
 
-    /// Every file a save of this session makes.
-    pub(crate) fn files(&self) -> Vec<PathBuf> {
-        std::iter::once(self.path.clone()).chain(OFFSET_MARKERS.map(|marker| self.path.with_extension(marker))).collect()
+    /// Every file a save of the session of `map` makes.
+    pub(crate) fn files(root: &Path, map: &Path) -> Vec<PathBuf> {
+        let path = root.join(format!("{}.json", path_digest(map)));
+        let markers = OFFSET_MARKERS.map(|marker| path.with_extension(marker));
+        std::iter::once(path).chain(markers).collect()
     }
 
     pub(super) fn check_current(&self) -> Result<(), String> {

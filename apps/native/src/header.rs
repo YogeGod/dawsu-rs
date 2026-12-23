@@ -263,6 +263,10 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: b
         let save = save
             .on_hover_ui(|ui| {
                 let prefix = if dirty { "Save unsaved changes (Ctrl+S): " } else { "Save (Ctrl+S): " };
+                if let Some(project) = app.project_name() {
+                    ui.label(format!("{prefix}writes {project}. The map in osu! does not change."));
+                    return;
+                }
                 let diff_name = app.document().and_then(|d| d.path.file_name()).map(|n| n.to_string_lossy());
                 let target = diff_name.as_deref().unwrap_or("the open .osu file");
                 let others = if app.export_on_save() && on_save_targets(ui.ctx(), app).is_ok() {

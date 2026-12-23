@@ -107,7 +107,7 @@ impl Application {
         self.doc_session.restore.legacy
     }
     pub fn begin_undo_mapset_revert(&mut self) -> Result<(), String> {
-        if self.is_dirty() {
+        if self.has_unsaved_map() {
             return Err("Save your edits before Undo revert.".into());
         }
         self.queue_restore(Request::Undo)

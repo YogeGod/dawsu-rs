@@ -555,7 +555,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
             app.bump_view_revision();
             Ok(())
         },
-        Some(|app| app.doc_session.document.is_some() && !app.jobs.busy && app.is_dirty()),
+        Some(|app| app.doc_session.document.is_some() && !app.jobs.busy && app.has_unsaved_map()),
     );
     registry.bind(
         &CommandDefinition::new("save", "Save with a backup").keys(&[K::new(Key::S, Mods::CTRL)]),

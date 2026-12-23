@@ -27,6 +27,8 @@
 - After a Save the message says how many hits play alone with a silent hitnormal.
 - The same menu has **Also export to my difficulties**, off for every map until you turn it on. Ctrl+S then saves the open difficulty and exports it to the others with your last choices in Export. You can go on drawing meanwhile, a difficulty that is already up to date is not written, and one message tells what happened.
 - Export no longer refuses a difficulty because some hits don't fit. Those hits keep the sound the map has now, the rest is exported, and Export lists each one with its time and the reason. A difficulty that cannot be used at all, such as osu!mania, is skipped and the others are still written.
+- **Your changes stay.** Remove a clap in [Easy], or change a sound or volume there, and the next Export keeps it that way. Everything else still follows the open difficulty. It works for changes made in osu! too, and for Ctrl+S with **Also export to my difficulties**. Export lists each change, and one click gives it up.
+- The first Export to a difficulty with hitsounds says that it replaces them, and **Keep mine** keeps them. Ctrl+S leaves such a difficulty out until you have exported to it once in the mapset.
 - Export and Copy Hitsounds no longer stop on a hit that needs a blank hitnormal or a mix, sits on a slider start and changes its volume. The slider gets the new volume too.
 - Export also writes hits on a slider whose slide or ticks have their own sound files. The slide gets its own green line right after the start, so both keep the right sound.
 - The new [Hitsounds] difficulty that Export can make keeps the mapset's own sound files. Before, Export stopped on many mapsets with custom samples.
