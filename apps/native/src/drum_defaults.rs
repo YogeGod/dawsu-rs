@@ -50,7 +50,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
         let mut close_now = false;
         m.footer(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                close_now = crate::chrome::primary_button(ui, "Done", true).clicked();
+                close_now = crate::chrome::secondary_button(ui, "Done", true).clicked();
             });
         });
         if close_now {

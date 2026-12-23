@@ -38,7 +38,9 @@ Custom accent and focus colours automatically elevate to a **4.5:1** contrast fl
 
 Every scheme keeps error text at 4.5:1 on `panel` and `chrome`, side text (`muted`) at 4.5:1 there and on the toolbar, `disabled` at 3:1 on `control`, and the outline of an empty box at 3:1 on `chrome` (`schemes::native_palette`). On any other fill, lift the ink with `schemes::text_on`. The accent as an edge, a mark or a wash is `Palette::accent_mark`. Inside a switched-off `ui`, which egui fades by half, use `theme::off_ink`.
 
-The toolbar, the panel buttons, the difficulty strip, Media and the Mixer take a lit button's fill, edge and ink from `ribbon::active_face`. Tabs and pills (`chrome::pill`, `segmented_tabs`) still use `selected`. The Mixer works its colors out from the palette in `mixer/look.rs`; only the Hitsounds orange, the meters and the grey fader caps are its own.
+The toolbar, the panel buttons, the difficulty strip, Media and the Mixer take a lit button's fill, edge and ink from `ribbon::active_face`. Tabs and pills (`chrome::pill`, `segmented_tabs`) use `selected`; a pill in the toolbar sets `lit` for the soft blue. Paused Follow is solid yellow.
+
+Selected hits are pink everywhere: the count in the status bar, the transport, the strip and the Inspector, and the box in the Volume lane (`Palette::hit_selection_text`). Only the circles and sliders on the Song row keep the yellow edge of the osu! editor. The Mixer works its colors out from the palette in `mixer/look.rs`; only the Hitsounds orange, the meters and the grey fader caps are its own.
 
 ### Drum kit colors
 
@@ -96,13 +98,18 @@ Picked by the owner from pictures on 2026-12-23. The shared pieces are in `apps/
 | Ticking items in a list | checkbox. Rows in the menu bar keep a tick too | `ui.checkbox` |
 | Pick one | one frame around all choices, the picked one on `selected` with accent text | `controls::Pick`, `pick_value`, `chrome::segmented_tabs` |
 | A button that is on or off (Loop, Unused) | the border of a normal button; lit with the fill of `ribbon::active_face` and an accent edge | `controls::toggle` |
+| A toolbar button with only an icon | no box while it is off, `ribbon::active_face` while it is on | `controls::icon_toggle` |
+| The tabs of the bottom panel, Volume (Velocity) and Mixer | the picked one on `selected` with an accent line under it, in the same corner whichever is open | `controls::panel_tabs` |
 | Slider | a 4 px line filled with the accent up to a round knob. Hit volume is pink, since pink means selected hits. Snap takes the color of the snap under the mouse | `controls::slider`, `paint_slider` |
 | A button you cannot click | only a 1 px line, no fill | `controls::add_enabled` and `enabled_ui` instead of egui's own; `chrome::off_edge` in a painted button |
 | Small arrow: opens a list, folds a group, sorts | two thin lines | `controls::paint_arrow`, `arrow`, `combo`, `submenu`, `submenu_button`, `fold_arrow` |
 | The X that closes something | 28 × 28 px, in the corner | `chrome::close_button`, `corner_close`, `close_at` |
 | Zoom | magnifier out, magnifier in, Fit. The slider between them only on the timeline and in Export | `zoom_sliders::buttons`, `time_strip` |
 | Search box | magnifier, text, a small × that clears it | `list_filter::field` |
-| Buttons under a window | extra buttons at the left; Cancel and the main button at the right | `m.footer` |
+| Buttons under a window | extra buttons at the left; Cancel and the main button at the right. Blue only for the button that does something: Close and Done are grey | `m.footer` |
+| Speaker in the Overview | a lit box around the difficulty you hear, blue for the open one, yellow for the one picked with S | `overview_screen/listen.rs` |
+| Message | yellow for something you have to do first, red when something went wrong | `toasts::Input::tone` |
+| Size of a small button | the click area is at least 24 × 24 px, also when the drawing is smaller | `ui.interact` around the drawing |
 
 ### Motion
 

@@ -90,17 +90,18 @@ pub(crate) fn compact(
                         }
                     }
                     if let Some(sel) = &scene.selection {
+                        let pink = p.hit_selection_text(p.panel);
                         let area = left.with_min_x(left.right() - reserve);
                         let time = crate::transport::clock(sel.start);
                         let t = ui.painter().text(area.right_center() - vec2(10., 0.), egui::Align2::RIGHT_CENTER, time, egui::FontId::monospace(12.), p.text);
                         let mut job = egui::text::LayoutJob::simple_singleline(
                             format!("{} {}", sel.count, if sel.count == 1 { "hit" } else { "hits" }),
                             crate::theme::semibold(12.),
-                            p.accent_text(),
+                            pink,
                         );
                         job.wrap = egui::text::TextWrapping::truncate_at_width((t.left() - area.left() - 12.).max(1.));
                         let title = ui.fonts_mut(|f| f.layout_job(job));
-                        ui.painter().galley(t.left_center() - vec2(title.size().x + 8., title.size().y / 2.), title, p.accent_text());
+                        ui.painter().galley(t.left_center() - vec2(title.size().x + 8., title.size().y / 2.), title, pink);
                         if let Some(stamp) = stamp {
                             let resp = ui.interact(area, ui.scope_id().with("strip-copy-selection"), Sense::click());
                             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Copy selection {stamp}")));
@@ -128,7 +129,7 @@ pub(crate) fn compact(
         let targets = [
             ("Inspector", "Left Inspector", "PanelLeft", crate::panel_sizes::compact_visible(ui.ctx(), "inspector") == Some(true), 96.),
             ("Media", "Side Panel", "AudioWaveform", shown && tab == "media", 82.),
-            ("Difficulty", "Difficulty panel", "Layers", shown && tab == "difficulty", 97.),
+            ("Difficulty", "Difficulty panel", "ChartNoAxesColumn", shown && tab == "difficulty", 97.),
             ("Mixer", "Volume and Mixer", "Sliders", app.preferences().show_controller, 80.),
         ];
         let mut x = split;

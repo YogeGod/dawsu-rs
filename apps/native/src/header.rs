@@ -143,7 +143,7 @@ fn action_label(ui: &mut egui::Ui, rect: egui::Rect, label: &str, icon: Option<&
 }
 
 /// The width of the arrow beside Save.
-pub(crate) const SAVE_ARROW: f32 = 22.;
+pub(crate) const SAVE_ARROW: f32 = 24.;
 /// The screen-reader name of that arrow.
 pub(crate) const SAVE_OPTIONS: &str = "Save options";
 

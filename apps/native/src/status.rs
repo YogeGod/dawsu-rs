@@ -333,7 +333,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 }
                 let selected = scene.and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count);
                 if selected > 0 && !(tight && needs_attention) {
-                    ui.label(RichText::new(selection_label(selected)).color(p.accent_text_on(p.status_bar_bg())));
+                    ui.label(RichText::new(selection_label(selected)).color(p.hit_selection_text(p.status_bar_bg())));
                 }
                 if app.external_osu_changed() {
                     ui.label(RichText::new(".osu changed on disk").color(p.warning));

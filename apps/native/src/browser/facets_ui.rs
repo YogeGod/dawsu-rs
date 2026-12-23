@@ -169,7 +169,7 @@ pub(crate) fn chip(ui: &mut egui::Ui, text: &str, on: bool) -> egui::Response {
             .fill(fill)
             .stroke(stroke)
             .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
-            .min_size(egui::vec2(0.0, 18.0)),
+            .min_size(egui::vec2(0.0, 24.0)),
     )
 }
 

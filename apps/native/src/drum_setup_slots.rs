@@ -206,15 +206,15 @@ pub(crate) fn osu_slot_grid(
     // Index row: 1-click chips (`skin`, `1..=8`) + DragValue for higher custom indices.
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
-        ui.add_sized([label_w, 18.0], egui::Label::new(RichText::new("index").size(10.5).color(p.muted)));
+        ui.add_sized([label_w, 24.0], egui::Label::new(RichText::new("index").size(10.5).color(p.muted)));
         for (idx_val, label) in QUICK_INDICES.into_iter().filter(|(i, _)| *i >= first) {
             let on = index == idx_val;
             let (fill, ink, stroke) =
                 if on { (p.accent, p.accent_ink, Stroke::new(1.0, p.accent)) } else { (p.control, p.secondary, Stroke::new(1.0, p.border)) };
-            let w = if idx_val == 0 { 32.0 } else { 20.0 };
+            let w = if idx_val == 0 { 32.0 } else { 24.0 };
             if ui
                 .add_sized(
-                    [w, 18.0],
+                    [w, 24.0],
                     egui::Button::new(RichText::new(label).size(10.0).color(ink))
                         .fill(fill)
                         .stroke(stroke)
@@ -394,12 +394,14 @@ pub(crate) fn group_edit_bar(
                     }
                 });
 
-                if ui.small_button("Delete rows").on_hover_text("Remove the selected rows from the drum map (Delete). Their notes stay in the map.").clicked() {
-                    state.setup_ui.pending_delete = Some(targets.clone());
-                }
                 if ui.small_button("Clear selection").clicked() {
                     state.setup_ui.selected_rows.clear();
                     state.setup_ui.selection_anchor = None;
+                }
+                // Away from the others: a near miss deletes nothing.
+                ui.add_space(24.0);
+                if ui.small_button("Delete rows").on_hover_text("Remove the selected rows from the drum map (Delete). Their notes stay in the map.").clicked() {
+                    state.setup_ui.pending_delete = Some(targets.clone());
                 }
             });
         });

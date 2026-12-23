@@ -33,7 +33,7 @@ const ROLE_COL_W: f32 = 52.0;
 const SLOT_COL_W: f32 = 120.0;
 const LATE_COL_W: f32 = 50.0;
 const DATE_COL_W: f32 = 78.0;
-const STAR_COL_W: f32 = 18.0;
+const STAR_COL_W: f32 = 24.0;
 
 #[derive(Clone, Copy)]
 pub struct DragContext<'a> {

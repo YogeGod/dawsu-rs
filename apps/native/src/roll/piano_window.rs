@@ -65,23 +65,6 @@ pub(crate) fn hit_key(canvas: Rect, pos: Pos2) -> Option<u8> {
     None
 }
 
-fn mode_pill(ui: &mut egui::Ui, label: &str, access_label: &str, active: bool) -> egui::Response {
-    let palette = crate::theme::palette();
-    let (rect, resp) = ui.allocate_exact_size(vec2(52.0, 24.0), Sense::click());
-    let fill = if active {
-        if resp.hovered() { palette.focus } else { palette.accent }
-    } else if resp.hovered() {
-        palette.hover
-    } else {
-        palette.control
-    };
-    let ink = if active { palette.accent_ink } else { palette.secondary };
-    ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill);
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, crate::theme::semibold(11.5), ink);
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, access_label));
-    resp
-}
-
 fn mini_btn(ui: &mut egui::Ui, label: &str, access_label: &str, w: f32) -> egui::Response {
     let palette = crate::theme::palette();
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 22.0), Sense::click());
@@ -121,17 +104,17 @@ pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
 
             // 1. Compact top bar: Play | Scale segmented pills, octave stepper, velocity, close.
             ui.horizontal(|ui| {
-                if mode_pill(ui, "Play", "Play mode", roll.piano_tab == PianoTab::Play)
-                    .on_hover_text("Play and audition notes (live keyboard illumination)")
-                    .clicked()
-                {
-                    roll.piano_tab = PianoTab::Play;
-                }
-                if mode_pill(ui, "Scale", "Scale mode", roll.piano_tab == PianoTab::Scale)
-                    .on_hover_text("Click keys to customize the active scale; right-click or Shift+click sets the root")
-                    .clicked()
-                {
-                    roll.piano_tab = PianoTab::Scale;
+                use crate::controls::{Choice, Pick};
+                let tabs = [
+                    Choice::new(PianoTab::Play, "Play", roll.piano_tab == PianoTab::Play)
+                        .name("Play mode")
+                        .tip("Play and audition notes (live keyboard illumination)"),
+                    Choice::new(PianoTab::Scale, "Scale", roll.piano_tab == PianoTab::Scale)
+                        .name("Scale mode")
+                        .tip("Click keys to customize the active scale; right-click or Shift+click sets the root"),
+                ];
+                if let Some(tab) = Pick::SMALL.show(ui, &tabs) {
+                    roll.piano_tab = tab;
                 }
 
                 ui.add_space(6.0);
@@ -267,12 +250,12 @@ pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
                 let ink = if active { palette.accent_ink } else { palette.secondary };
                 painter.text(pos2(rect.center().x, rect.bottom() - 13.0), Align2::CENTER_CENTER, ks::NAMES[usize::from(pc)], crate::theme::semibold(11.0), ink);
                 if roll.piano_tab == PianoTab::Play {
-                    let cap_ink = if active { palette.accent_ink.gamma_multiply(0.75) } else { palette.secondary.gamma_multiply(0.65) };
+                    let cap_ink = if active { palette.accent_ink } else { palette.secondary };
                     painter.text(
                         pos2(rect.center().x, rect.bottom() - 28.0),
                         Align2::CENTER_CENTER,
                         KEYCAPS[usize::from(pc)],
-                        FontId::proportional(9.0),
+                        FontId::proportional(11.0),
                         cap_ink,
                     );
                 }
@@ -316,8 +299,14 @@ pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
                 let ink = if active { palette.accent_ink } else { palette.muted };
                 painter.text(pos2(rect.center().x, rect.bottom() - 11.0), Align2::CENTER_CENTER, ks::NAMES[usize::from(pc)], crate::theme::semibold(9.5), ink);
                 if roll.piano_tab == PianoTab::Play {
-                    let cap_ink = if active { palette.accent_ink.gamma_multiply(0.75) } else { palette.muted.gamma_multiply(0.7) };
-                    painter.text(pos2(rect.center().x, rect.top() + 12.0), Align2::CENTER_CENTER, KEYCAPS[usize::from(pc)], FontId::proportional(8.5), cap_ink);
+                    let cap_ink = if active { palette.accent_ink } else { palette.secondary };
+                    painter.text(
+                        pos2(rect.center().x, rect.top() + 12.0),
+                        Align2::CENTER_CENTER,
+                        KEYCAPS[usize::from(pc)],
+                        FontId::proportional(11.0),
+                        cap_ink,
+                    );
                 }
                 if pc == roll.scale_root && (roll.piano_tab == PianoTab::Scale || non_chromatic) {
                     painter.circle_filled(pos2(rect.center().x, rect.bottom() - 23.0), 2.3, Color32::WHITE);

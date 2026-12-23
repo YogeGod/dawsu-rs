@@ -80,10 +80,22 @@ pub(super) fn shortcuts(ui: &mut egui::Ui, app: &mut Application, state: &mut Pr
         ui.label(RichText::new(text).color(crate::theme::palette().secondary));
         return;
     }
+    // Three columns inside the page, so the window keeps its size. More keys go to a next line.
+    let gap = ui.spacing().item_spacing.x;
+    let name_w = (ui.available_width() * 0.36).floor();
+    let keys_w = ui.available_width() - name_w - RESET_W - 2.0 * gap;
+    let column = |ui: &mut egui::Ui, width: f32, add: &mut dyn FnMut(&mut egui::Ui)| {
+        ui.vertical(|ui| {
+            ui.set_width(width);
+            ui.horizontal_wrapped(add);
+        });
+    };
     egui::Grid::new("pref-shortcuts").num_columns(3).striped(true).show(ui, |ui| {
         for command in listed {
-            ui.label(&command.label);
-            keys(ui, app, state, command, &commands);
+            column(ui, name_w, &mut |ui| {
+                ui.label(&command.label);
+            });
+            column(ui, keys_w, &mut |ui| keys(ui, app, state, command, &commands));
             ui.horizontal(|ui| {
                 let clear = crate::controls::add_enabled(ui, !command.keys.is_empty(), egui::Button::new("Clear").small());
                 if clear.on_hover_text("Remove every key of this command").on_disabled_hover_text("No keys").clicked() {
@@ -125,40 +137,41 @@ fn wheel(ui: &mut egui::Ui, app: &mut Application, osu: bool) {
     ui.label(RichText::new("Commands").strong());
 }
 
+/// The width of Clear and Reset behind a command.
+const RESET_W: f32 = 96.0;
+
 /// A command's keys, each with a click to remove it, then the button that adds one.
 fn keys(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs, command: &Command, commands: &[Command]) {
-    ui.horizontal(|ui| {
-        for key in &command.keys {
-            if ui.add(egui::Button::new(format!("{key} ×")).small()).on_hover_text(format!("Remove {key}")).clicked() {
-                app.remove_shortcut(&command.id, *key);
-            }
+    for key in &command.keys {
+        if ui.add(egui::Button::new(format!("{key} ×")).small()).on_hover_text(format!("Remove {key}")).clicked() {
+            app.remove_shortcut(&command.id, *key);
         }
-        let mut asked = state.shortcut_edit.taken.as_ref().filter(|(id, _)| *id == command.id).map(|(_, key)| *key);
-        let has = |other: &&Command, key: &KeyCombination| other.id != command.id && other.keys.contains(key);
-        if asked.is_some_and(|key| !commands.iter().any(|other| has(&other, &key))) {
-            // The other command lost the key in the meantime: nothing is left to ask.
+    }
+    let mut asked = state.shortcut_edit.taken.as_ref().filter(|(id, _)| *id == command.id).map(|(_, key)| *key);
+    let has = |other: &&Command, key: &KeyCombination| other.id != command.id && other.keys.contains(key);
+    if asked.is_some_and(|key| !commands.iter().any(|other| has(&other, &key))) {
+        // The other command lost the key in the meantime: nothing is left to ask.
+        state.shortcut_edit.taken = None;
+        asked = None;
+    }
+    if let Some(key) = asked {
+        let others: Vec<&str> = commands.iter().filter(|other| has(other, &key)).map(|other| other.label.as_str()).collect();
+        ui.label(RichText::new(format!("{key} belongs to {}.", others.join(" and "))).color(crate::theme::palette().secondary));
+        if ui.button("Use it here").clicked() {
             state.shortcut_edit.taken = None;
-            asked = None;
+            assign(app, &command.id, Some(key));
         }
-        if let Some(key) = asked {
-            let others: Vec<&str> = commands.iter().filter(|other| has(other, &key)).map(|other| other.label.as_str()).collect();
-            ui.label(RichText::new(format!("{key} belongs to {}.", others.join(" and "))).color(crate::theme::palette().secondary));
-            if ui.button("Use it here").clicked() {
-                state.shortcut_edit.taken = None;
-                assign(app, &command.id, Some(key));
-            }
-            if ui.button("Cancel").clicked() {
-                state.shortcut_edit.taken = None;
-            }
-            return;
-        }
-        let capturing = state.capturing.as_deref() == Some(command.id.as_str());
-        let label = if capturing { "Press keys… · Esc cancels" } else { "+ Add key" };
-        if ui.add(crate::controls::toggle(capturing, label).small()).clicked() {
+        if ui.button("Cancel").clicked() {
             state.shortcut_edit.taken = None;
-            state.capturing = (!capturing).then(|| command.id.clone());
         }
-    });
+        return;
+    }
+    let capturing = state.capturing.as_deref() == Some(command.id.as_str());
+    let label = if capturing { "Press keys… · Esc cancels" } else { "+ Add key" };
+    if ui.add(crate::controls::toggle(capturing, label).small()).clicked() {
+        state.shortcut_edit.taken = None;
+        state.capturing = (!capturing).then(|| command.id.clone());
+    }
 }
 
 fn assign(app: &mut Application, id: &str, key: Option<KeyCombination>) {

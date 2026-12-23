@@ -137,8 +137,8 @@ pub(super) fn mini_mixer(ui: &mut egui::Ui, r: Rect, mixer: &mut Mixer, app: &Ap
             }
         }
         if i == 0 {
-            p.rect_filled(area, crate::theme::RADIUS_SMALL, look.lit.0);
-            caption(ui, area, "Mixer  ›", 12.5, look.lit.2);
+            p.rect_filled(area, crate::theme::RADIUS_SMALL, look.p.selected);
+            caption(ui, area, "Mixer  ›", 12.5, look.p.accent_text_on(look.p.selected));
             resp.on_hover_text("Expand mixer");
         } else {
             caption(ui, area, label, 12., look.p.secondary);
@@ -203,32 +203,17 @@ pub(super) fn header(ui: &mut egui::Ui, r: Rect, mixer: &mut Mixer, active: Opti
     p.rect_filled(r, 0, look.bar);
     p.hline(r.x_range(), r.top(), Stroke::new(1., look.p.major));
     let lane = if mixer.keysounds { "Velocity" } else { "Volume" };
-    for (label, selected) in [(lane, false), ("Mixer", true)] {
-        let tab = if shallow {
-            Rect::from_min_size(r.min + egui::vec2(4., if selected { 34. } else { 4. }), egui::vec2(84., 27.))
-        } else {
-            Rect::from_min_size(r.min + egui::vec2(if selected { 88. } else { 8. }, 6.), egui::vec2(if selected { 89. } else { 80. }, 27.))
-        };
-        let resp = ui.interact(tab, ui.scope_id().with(("mixer-tab", label)), egui::Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, label));
-        if selected {
-            let (fill, edge, ink) = look.lit;
-            p.rect(tab, crate::theme::RADIUS_SMALL, fill, edge, egui::StrokeKind::Inside);
-            for (i, y) in [5., 9., 4.].into_iter().enumerate() {
-                let x = tab.left() + 11. + i as f32 * 5.;
-                p.vline(x, tab.top() + 7. ..=tab.bottom() - 7., Stroke::new(1.4, ink));
-                p.rect_filled(Rect::from_center_size(egui::pos2(x, tab.top() + 6. + y), egui::vec2(4., 4.)), crate::theme::RADIUS_MARK, ink);
-            }
-            p.text(tab.center() + egui::vec2(10., 0.), Align2::CENTER_CENTER, label, crate::theme::semibold(12.4), ink);
-        } else {
-            if resp.hovered() {
-                p.rect_filled(tab, crate::theme::RADIUS_SMALL, look.p.hover);
-            }
-            caption(ui, tab, label, 12.4, look.p.secondary);
-            if resp.clicked() {
+    let tabs_w = crate::controls::panel_tabs_width(mixer.names_w).clamp(110., (r.width() * 0.6).max(110.));
+    let tabs = Rect::from_min_size(r.min + egui::vec2(12., 6.), egui::vec2(tabs_w, 28.));
+    if shallow {
+        for (y, label, on) in [(4., lane, false), (34., "Mixer", true)] {
+            let tab = Rect::from_min_size(r.min + egui::vec2(4., y), egui::vec2(84., 27.));
+            if crate::controls::panel_tab(ui, &p, tab, label, on).clicked() && !on {
                 mixer.open = false;
             }
         }
+    } else if crate::controls::panel_tabs(ui, &p, tabs, (lane, "The lane in this panel"), true) == Some(false) {
+        mixer.open = false;
     }
     if shallow {
         for (y, text, color) in [(62., active.unwrap_or(""), look.active.ink), (78., selection, look.picked.ink)] {
@@ -265,7 +250,7 @@ pub(super) fn header(ui: &mut egui::Ui, r: Rect, mixer: &mut Mixer, active: Opti
             mixer.q_link = !mixer.q_link;
         }
     }
-    let mut room = r.width() - 310.;
+    let mut room = r.right() - tabs.right() - 133.;
     if !mixer.keysounds && r.width() >= 620. {
         room -= WRITE_W + 8.;
         let rect = Rect::from_min_size(egui::pos2(r.right() - 182. - WRITE_W, r.top() + 7.), egui::vec2(WRITE_W, 24.));
@@ -279,7 +264,7 @@ pub(super) fn header(ui: &mut egui::Ui, r: Rect, mixer: &mut Mixer, active: Opti
     }
     let has_target = active.is_some_and(|t| !t.is_empty()) || !selection.is_empty();
     if has_target {
-        p.vline(r.left() + 194., r.top() + 9. ..=r.top() + 30., Stroke::new(1., look.p.major));
+        p.vline(tabs.right() + 14., r.top() + 9. ..=r.top() + 30., Stroke::new(1., look.p.major));
     }
     let first = (room * 0.4).min(110.);
     for (lane, offset, width, text, color) in
@@ -288,7 +273,7 @@ pub(super) fn header(ui: &mut egui::Ui, r: Rect, mixer: &mut Mixer, active: Opti
         if text.is_empty() || width < 26. {
             continue;
         }
-        let c = r.min + egui::vec2(216. + offset, 20.);
+        let c = egui::pos2(tabs.right() + 34. + offset, r.top() + 20.);
         if lane {
             p.circle_stroke(c, 4.5, Stroke::new(1.3, color));
             p.circle_filled(c, 1.5, color);

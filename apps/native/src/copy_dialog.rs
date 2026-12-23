@@ -346,7 +346,7 @@ impl CopyDialog {
             m.footer(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if empty {
-                        cancel = crate::chrome::primary_button(ui, "Close", true).clicked();
+                        cancel = crate::chrome::secondary_button(ui, "Close", true).clicked();
                     } else {
                         review =
                             crate::chrome::primary_button(ui, "Review output", !busy).on_disabled_hover_text("Wait for the current task to finish").clicked();

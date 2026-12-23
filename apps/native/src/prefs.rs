@@ -378,7 +378,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
             let body_h = (ui.ctx().content_rect().height() - 180.0).clamp(320.0, 520.0);
             if state.map_scope && has_doc {
                 egui::Frame::NONE.inner_margin(egui::Margin::symmetric(28, 22)).show(ui, |ui| {
-                    egui::ScrollArea::vertical().max_height(body_h - 44.0).show(ui, |ui| this_map(ui, app));
+                    egui::ScrollArea::vertical().max_height(body_h - 44.0).auto_shrink(false).show(ui, |ui| this_map(ui, app));
                 });
             } else {
                 ui.horizontal_top(|ui| {
@@ -479,7 +479,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if crate::chrome::primary_button(ui, "Close", true).clicked() {
+                if crate::chrome::secondary_button(ui, "Close", true).clicked() {
                     close_now = true;
                 }
             });

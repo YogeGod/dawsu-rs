@@ -431,16 +431,19 @@ pub fn show_compact(
             crate::popovers::request_focus_filter();
         }
         if !keys && ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
-            // Under the timeline corner's Lane options button when that opened it, else under the grid.
+            // Under the timeline corner's Lane options button, else under the grid.
             let corner = crate::timeline::corner::lane_options_anchor_id();
             let at = ui.data(|d| d.get_temp::<egui::Pos2>(corner)).unwrap_or(grid.rect.left_bottom() + egui::vec2(0.0, 4.0));
-            let area = egui::Area::new(open_id.with("area")).order(egui::Order::Foreground).fixed_pos(at).show(ui.ctx(), |ui| {
-                crate::theme::popover().show(ui, |ui| lanes_changed = crate::popovers::lane_options(ui, app, scene, lanes, lane_options));
-            });
+            let area = egui::Area::new(open_id.with("area"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(at)
+                .constrain_to(ui.ctx().content_rect().shrink(8.0))
+                .show(ui.ctx(), |ui| {
+                    crate::theme::popover().show(ui, |ui| lanes_changed = crate::popovers::lane_options(ui, app, scene, lanes, lane_options));
+                });
             let outside = !opening && ui.input(|i| i.pointer.any_pressed()) && !area.response.contains_pointer();
             if outside || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 ui.data_mut(|d| d.remove::<bool>(open_id));
-                ui.data_mut(|d| d.remove::<egui::Pos2>(corner));
             }
         }
     });

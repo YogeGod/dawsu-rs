@@ -39,7 +39,7 @@ pub fn row_controls(hrect: Rect) -> (Rect, Rect) {
     let mid = hrect.center().y;
     let compact = hrect.width() < 190.0;
     let switch = Rect::from_center_size(Pos2::new(hrect.right() - if compact { 18.0 } else { 24.0 }, mid), vec2(26.0, 16.0));
-    let pill_w = if compact { 40.0 } else { 54.0 };
+    let pill_w = if compact { 22.0 } else { 54.0 };
     let gap = if compact { 4.0 } else { 8.0 };
     let pill = Rect::from_min_max(Pos2::new(switch.left() - gap - pill_w, mid - 9.0), Pos2::new(switch.left() - gap, mid + 9.0));
     (pill, switch)
@@ -251,17 +251,24 @@ pub fn show(
         _ => "Click to select sliders; use Select (double-click) or Draw (Alt+click) or right-click to edit.",
     };
 
+    // In a narrow column the names stay whole: the icon goes, as on the lanes, and the set shrinks to its letter.
+    let narrow = time_left - drawer_rect.left() < 190.0;
     for (idx, lrect) in [slide_rect, whistle_rect, tick_rect].into_iter().enumerate() {
         let hrect = Rect::from_min_max(Pos2::new(drawer_rect.left(), lrect.top()), Pos2::new(time_left, lrect.bottom()));
         let mid = hrect.center().y;
         let (name, icon) = ROWS[idx];
-        let tile = crate::lanes::lane_tile_rect(hrect.left(), mid, lane_h, false);
-        crate::lanes::paint_lane_tile(painter, tile, icon, p.control, p.secondary);
+        let shown_name = if narrow && idx == 1 { "Whistle" } else { name };
+        let mut tile = crate::lanes::lane_tile_rect(hrect.left(), mid, lane_h, false);
+        if narrow {
+            tile = tile.translate(egui::vec2(hrect.left() + 12.0 - tile.right(), 0.0));
+        } else {
+            crate::lanes::paint_lane_tile(painter, tile, icon, p.control, p.secondary);
+        }
         let (pill, switch) = row_controls(hrect);
-        let name_x = tile.right() + if hrect.width() < 190.0 { 6.0 } else { 10.0 };
+        let name_x = tile.right() + 10.0;
         let name_right = if idx == 2 { hrect.right() - 8.0 } else { pill.left() - 4.0 };
         let name_budget = (name_right - name_x).max(16.0);
-        let mut name_job = egui::text::LayoutJob::simple_singleline(name.to_owned(), theme::semibold(12.5), p.text);
+        let mut name_job = egui::text::LayoutJob::simple_singleline(shown_name.to_owned(), theme::semibold(12.5), p.text);
         name_job.wrap = egui::text::TextWrapping::truncate_at_width(name_budget);
         let name_galley = ui.fonts_mut(|f| f.layout_job(name_job));
         let name_end = name_x + name_galley.size().x;
@@ -300,9 +307,15 @@ pub fn show(
         let resp = ui.interact(pill, ui.scope_id().with(("slider-set-pill", idx)), egui::Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name} sample set")));
         let ink = set_color(shown_set);
+        let set_text = match (mixed_pill, narrow) {
+            (true, false) => "Mixed",
+            (true, true) => "*",
+            (false, false) => set_word(shown_set),
+            (false, true) => set_word(shown_set).get(..1).unwrap_or_default(),
+        };
         painter.rect_filled(pill, crate::theme::RADIUS_SMALL, if resp.hovered() { p.control } else { crate::timeline_ux::blend(p.panel, ink, 0.16) });
         painter.rect_stroke(pill, crate::theme::RADIUS_SMALL, Stroke::new(1.0, ink.gamma_multiply(0.55)), egui::StrokeKind::Inside);
-        painter.text(pill.center(), Align2::CENTER_CENTER, if mixed_pill { "Mixed" } else { set_word(shown_set) }, theme::semibold(11.0), ink);
+        painter.text(pill.center(), Align2::CENTER_CENTER, set_text, theme::semibold(11.0), ink);
         let target = match (whistle, active_list.len()) {
             (_, 0) => "the next slider you turn on",
             (_, 1) => "the selected slider",
@@ -672,7 +685,7 @@ pub fn show_tick_popover(ctx: &egui::Context, app: &mut Application, state: &mut
                 ui.label(RichText::new(format!("{tick_ms:.0} ms")).size(10.5).color(p.muted));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_space(crate::chrome::corner_room(10.0));
-                    if ui.small_button("▶").on_hover_text("Audition tick").clicked() {
+                    if ui.add(egui::Button::new("▶").min_size(egui::vec2(28.0, 24.0))).on_hover_text("Audition tick").clicked() {
                         let _ = app.audition_slider_tick_at(body_index, tick_ms);
                     }
                 });

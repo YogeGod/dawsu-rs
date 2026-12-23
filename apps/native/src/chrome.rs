@@ -197,7 +197,8 @@ pub struct Pill<'a> {
     pub font: f32,
     pub icon_size: f32,
     pub semibold: bool,
-    pub accent_border: bool,
+    /// Lit like the tools while it is on (`ribbon::active_face`).
+    pub lit: bool,
     /// When `true` and `icon.is_some()`, renders as a compact `28×height` icon-only pill while
     /// preserving the full AccessKit label (`text`) and hover tooltip.
     pub icon_only: bool,
@@ -205,7 +206,7 @@ pub struct Pill<'a> {
 
 impl<'a> Pill<'a> {
     pub fn new(icon: Option<&'a str>, text: &'a str, on: bool) -> Self {
-        Pill { icon, text, on, height: 26.0, font: 13.0, icon_size: 14.0, semibold: false, accent_border: false, icon_only: false }
+        Pill { icon, text, on, height: 26.0, font: 13.0, icon_size: 14.0, semibold: false, lit: false, icon_only: false }
     }
 }
 
@@ -221,8 +222,11 @@ pub fn pill_compact(ui: &mut egui::Ui, p: Pill<'_>, icon_only: bool) -> egui::Re
     let pal = crate::theme::palette();
     let enabled = ui.is_enabled();
     let compact = (icon_only || p.icon_only) && p.icon.is_some();
+    let (lit_fill, lit_edge, lit_ink) = crate::ribbon::active_face(&pal);
     let ink = if !enabled {
         crate::theme::off_ink(ui)
+    } else if p.on && p.lit {
+        lit_ink
     } else if p.on {
         pal.accent_text_on(pal.selected)
     } else {
@@ -238,7 +242,7 @@ pub fn pill_compact(ui: &mut egui::Ui, p: Pill<'_>, icon_only: bool) -> egui::Re
     let size = if compact { vec2(compact_w, p.height) } else { vec2(pad * 2.0 + icon_w + gap + text_w, p.height) };
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let fill = if p.on {
-        pal.selected
+        if p.lit { lit_fill } else { pal.selected }
     } else if response.hovered() && enabled {
         pal.hover
     } else {
@@ -246,13 +250,8 @@ pub fn pill_compact(ui: &mut egui::Ui, p: Pill<'_>, icon_only: bool) -> egui::Re
     };
     let painter = ui.painter_at(rect.expand(1.0));
     squircle_filled(&painter, rect, crate::theme::CONTROL, fill);
-    if p.on && p.accent_border {
-        squircle_stroke(
-            &painter,
-            rect,
-            crate::theme::CONTROL,
-            egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 115)),
-        );
+    if p.on && p.lit {
+        squircle_stroke(&painter, rect, crate::theme::CONTROL, lit_edge);
     }
     let mut x = if compact { rect.center().x - icon_w / 2.0 } else { rect.left() + pad };
     if let Some(name) = p.icon {

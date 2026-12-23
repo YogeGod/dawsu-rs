@@ -198,7 +198,7 @@ impl Skin {
             ui.label(egui::RichText::new("Loading skin…").small().color(p.secondary));
         }
         if !self.error.is_empty() {
-            ui.label(egui::RichText::new(&self.error).small().color(crate::theme::palette().warning));
+            ui.label(egui::RichText::new(&self.error).small().color(crate::theme::palette().error));
         }
         changed
     }

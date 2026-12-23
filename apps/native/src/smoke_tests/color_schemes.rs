@@ -45,7 +45,7 @@ fn open(scratch: &Scratch) -> Harness<'static, Native> {
     harness
 }
 
-fn shapes<'a>(harness: &'a Harness<'_, Native>) -> impl Iterator<Item = &'a Shape> {
+pub(super) fn shapes<'a>(harness: &'a Harness<'_, Native>) -> impl Iterator<Item = &'a Shape> {
     fn flat<'a>(shape: &'a Shape, out: &mut Vec<&'a Shape>) {
         match shape {
             Shape::Vec(all) => all.iter().for_each(|s| flat(s, out)),
@@ -98,7 +98,7 @@ fn weak_words(harness: &Harness<'_, Native>, area: Rect, p: &Palette) -> Vec<Str
 }
 
 /// The fill of the button painted last under `at`, and the color of its icon.
-fn face_and_icon(harness: &Harness<'_, Native>, at: Pos2) -> (Color32, Color32) {
+pub(super) fn face_and_icon(harness: &Harness<'_, Native>, at: Pos2) -> (Color32, Color32) {
     let (mut face, mut icon) = (None, None);
     for shape in shapes(harness) {
         match shape {

@@ -264,6 +264,7 @@ impl Native {
             if let Some(mr) = self.mixer_rect {
                 ui.scope_builder(egui::UiBuilder::new().max_rect(mr), |ui| {
                     ui.shrink_clip_rect(mr);
+                    self.mixer.names_w = header_w;
                     mixer::show(ui, &mut self.app, self.scene.as_ref(), &self.lanes, &mut self.mixer);
                 });
             }

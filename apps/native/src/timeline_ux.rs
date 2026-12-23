@@ -213,7 +213,7 @@ pub fn paint_song_header(ui: &mut egui::Ui, painter: &egui::Painter, app: &Appli
     if small(ui, 90.0, 24.0, "AudioWaveform", view.show_waveform, true, "Show or hide the song waveform") {
         view.show_waveform = !view.show_waveform;
     }
-    if small(ui, 118.0, 24.0, "Music", view.sound_first, true, "Sound-first · hide missing-object warnings") {
+    if small(ui, 118.0, 24.0, "Ear", view.sound_first, true, "Sound-first · hide missing-object warnings") {
         view.sound_first = !view.sound_first;
     }
 }

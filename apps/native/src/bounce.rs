@@ -183,8 +183,14 @@ fn tell_bounce_error(title: &str, error: String, cancelled: bool) {
     if cancelled {
         crate::toasts::show(crate::toasts::Input { tone: "info", title: "Bounce cancelled".into(), body: "Nothing was written.".into(), ..Default::default() });
     } else {
-        crate::toasts::show(crate::toasts::Input { tone: "error", title: title.into(), body: error, ..Default::default() });
+        let tone = error_tone(&error);
+        crate::toasts::show(crate::toasts::Input { tone, title: title.into(), body: error, ..Default::default() });
     }
+}
+
+/// "Load a Drum VST3 instrument first." is a step you skipped, so a hint: nothing broke.
+pub(crate) fn error_tone(error: &str) -> &'static str {
+    if error.ends_with(" first.") { "warning" } else { "error" }
 }
 
 /// Destination mode inside `Bounce & Deduplicate Keysounds`.

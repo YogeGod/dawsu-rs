@@ -6,7 +6,7 @@ use super::Action;
 use crate::theme;
 use eframe::egui::{self, Align2, Pos2, Rect, vec2};
 
-/// Where the Lane options popover opens when this corner opened it (`tools::grid_row` reads it).
+/// Where the Lane options popover opens, also for Ctrl+F: under its button (`tools::grid_row` reads it).
 pub(crate) fn lane_options_anchor_id() -> egui::Id {
     egui::Id::unique("timeline-corner-lane-options-anchor")
 }
@@ -41,6 +41,7 @@ pub(crate) fn show(ui: &mut egui::Ui, painter: &egui::Painter, corner: Rect, lan
     if !lanes || options.left() < corner.left() + 4.0 {
         return;
     }
+    ui.data_mut(|d| d.insert_temp(lane_options_anchor_id(), options.left_bottom() + vec2(0.0, 4.0)));
     // Painted to the exact rect: an egui button grows to the theme's 38 px height and overflows.
     // `menu`: a painted chevron after the text (the UI font has no `▾`).
     let button = |ui: &mut egui::Ui, rect: Rect, text: &str, menu: bool, tip: &str| {
@@ -63,7 +64,6 @@ pub(crate) fn show(ui: &mut egui::Ui, painter: &egui::Painter, corner: Rect, lan
         resp.on_hover_text(tip).clicked()
     };
     if button(ui, options, LANE_OPTIONS, true, "Lane height, collapse sample layers, used lanes only, filter (Ctrl+F)") {
-        ui.data_mut(|d| d.insert_temp(lane_options_anchor_id(), options.left_bottom() + vec2(0.0, 4.0)));
         actions.push(Action::Command("filter"));
     }
     if button(ui, add, &format!("+ {ADD_LANE}"), false, "Add a lane for a sample in the map folder, or show a hidden lane") {

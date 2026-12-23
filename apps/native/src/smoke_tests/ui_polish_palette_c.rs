@@ -45,7 +45,9 @@ fn palette_c_mode_tabs_and_compact_inline_kit_icon_fit_1024px() {
             let kit_r = kit_btn.rect();
             let ks_r = harness.get_by_role_and_label(Role::Button, "Keysounds").rect();
 
-            assert!(kit_r.width() <= 20.0 && kit_r.height() <= 20.0, "Kit icon must stay compact (got {kit_r:?})");
+            // The drawing is 18 px. The whole part right of the line takes the click (2026-12-23).
+            assert!(kit_r.width() <= 27.0 && kit_r.height() <= 28.0, "Kit icon must stay compact (got {kit_r:?})");
+            assert!(kit_r.width() >= 24.0 && kit_r.height() >= 24.0, "Kit must be easy to hit (got {kit_r:?})");
             assert!(kit_r.left() >= drums_r.right() - 1.0, "Kit must sit right of Drums ({kit_r:?} vs {drums_r:?})");
             assert!(kit_r.right() <= ks_r.left() + 1.0, "Kit must stay inside Drums before Keysounds ({kit_r:?} vs {ks_r:?})");
             assert_rect_in_viewport(drums_r, viewport, "Drums mode pill");

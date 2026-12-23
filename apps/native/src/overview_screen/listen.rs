@@ -80,9 +80,19 @@ pub(crate) fn button(ui: &egui::Ui, app: &Application, centre: Pos2, diff: &Diff
         info.selected = Some(look == Look::Lit);
         info
     });
+    let (lit_fill, lit_edge, lit_ink) = crate::ribbon::active_face(&p);
+    // The one you hear has a lit box (owner, 2026-12-23): blue for the open one, yellow for S.
+    match look {
+        Look::Heard => crate::chrome::squircle(ui.painter(), rect, crate::theme::CONTROL, lit_fill, lit_edge),
+        Look::Lit => {
+            let edge = egui::Stroke::new(1.0, p.warning);
+            crate::chrome::squircle(ui.painter(), rect, crate::theme::CONTROL, p.canvas.lerp_to_gamma(p.warning, 0.2), edge);
+        }
+        _ => {}
+    }
     let ink = match look {
         Look::Lit => p.warning,
-        Look::Heard => p.accent_text_on(p.control),
+        Look::Heard => lit_ink,
         Look::Plain if response.hovered() => p.text,
         Look::Plain => p.muted,
         Look::Off => p.disabled,
@@ -133,7 +143,7 @@ pub(crate) fn keys(ctx: &egui::Context, app: &Application, selected: Option<&Pat
         if cycle.is_none() {
             // Else the key looks broken: say why nothing happened.
             crate::toasts::show(crate::toasts::Input {
-                tone: "info",
+                tone: "warning",
                 title: "No section here".into(),
                 body: "Move the playhead into a section (add bookmarks to make sections), then press L.".into(),
                 ..Default::default()

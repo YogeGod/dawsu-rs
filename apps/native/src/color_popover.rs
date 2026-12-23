@@ -354,7 +354,7 @@ pub fn show_popover(
     let mut chosen: Option<Option<String>> = None;
     let area = egui::Area::new(egui::Id::unique("cubase-color-popover")).order(egui::Order::Foreground).fixed_pos(pos).interactable(true).show(ctx, |ui| {
         crate::theme::surface().inner_margin(12).show(ui, |ui| {
-            ui.set_min_width(pop_w - 24.0);
+            ui.set_width(pop_w - 24.0);
             ui.horizontal(|ui| {
                 ui.label(RichText::new(target.heading()).size(12.5).family(crate::theme::semi_family()).color(p.text));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

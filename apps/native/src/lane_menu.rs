@@ -312,7 +312,7 @@ impl LaneMenu {
                 });
                 m.footer(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if crate::chrome::primary_button(ui, "Done", true).clicked() {
+                        if crate::chrome::secondary_button(ui, "Done", true).clicked() {
                             done = true;
                         }
                     });

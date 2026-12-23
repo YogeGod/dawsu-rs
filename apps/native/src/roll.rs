@@ -1194,7 +1194,7 @@ pub fn inspector_footer(ui: &mut egui::Ui, app: &mut Application, roll: &mut Rol
             }
             ui.add_space(6.0);
         }
-        // 32 px split CTA: left flex `#efc16a` (`radius: 5 0 0 5`), right 30 px `#d7ae5f` (`radius: 0 5 5 0`).
+        // The main button, blue like every other one (owner, 2026-12-23), 32 px high, with a 30 px arrow.
         let (cta_r, _) = ui.allocate_exact_size(egui::vec2(full_w, 32.0), egui::Sense::hover());
         let more_w = 30.0;
         let go_r = Rect::from_min_max(cta_r.min, Pos2::new((cta_r.right() - more_w).max(cta_r.left() + 40.0), cta_r.bottom()));
@@ -1206,26 +1206,13 @@ pub fn inspector_footer(ui: &mut egui::Ui, app: &mut Application, roll: &mut Rol
         more_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !disabled, "More Export options"));
         let more_resp = more_resp.on_hover_text("More Export options");
 
-        let gold = Color32::from_rgb(0xef, 0xc1, 0x6a);
-        let gold_hover = Color32::from_rgb(0xf5, 0xce, 0x82);
-        let gold_more = Color32::from_rgb(0xd7, 0xae, 0x5f);
-        let gold_more_hover = Color32::from_rgb(0xe3, 0xbc, 0x70);
-
-        let go_fill = if disabled {
-            Color32::TRANSPARENT
-        } else if go_resp.hovered() {
-            gold_hover
-        } else {
-            gold
+        let fill = |part: &egui::Response| match (disabled, part.hovered()) {
+            (true, _) => Color32::TRANSPARENT,
+            (false, true) => p.focus,
+            (false, false) => p.accent,
         };
-        let more_fill = if disabled {
-            Color32::TRANSPARENT
-        } else if more_resp.hovered() {
-            gold_more_hover
-        } else {
-            gold_more
-        };
-        let ink = if disabled { p.disabled } else { Color32::BLACK };
+        let (go_fill, more_fill) = (fill(&go_resp), fill(&more_resp));
+        let ink = if disabled { p.disabled } else { p.accent_ink };
 
         if disabled {
             crate::chrome::off_edge(ui, go_r.union(more_r));

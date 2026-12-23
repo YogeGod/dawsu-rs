@@ -113,7 +113,7 @@ impl MidiImport {
             m.body(|ui| {
                 ui.spacing_mut().item_spacing.y = 12.0;
                 if !self.error.is_empty() {
-                    ui.label(RichText::new(&self.error).color(p.warning));
+                    ui.label(RichText::new(&self.error).color(p.error));
                 }
                 let Some(info) = &self.info else { return };
                 egui::Frame::new()

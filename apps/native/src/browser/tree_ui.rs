@@ -46,7 +46,7 @@ fn node(ui: &mut egui::Ui, n: &FolderNode, depth: usize, current: Option<&str>, 
 /// One tree line. Returns (arrow clicked, row clicked).
 fn row(ui: &mut egui::Ui, name: &str, count: usize, depth: usize, arrow: Option<bool>, selected: bool) -> (bool, bool) {
     let p = crate::theme::palette();
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 20.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), Sense::click());
     let fill = if selected {
         p.selected
     } else if resp.hovered() {
@@ -59,7 +59,8 @@ fn row(ui: &mut egui::Ui, name: &str, count: usize, depth: usize, arrow: Option<
     let arrow_rect = egui::Rect::from_min_size(egui::pos2(indent, rect.top()), egui::vec2(12.0, rect.height()));
     let mut arrow_clicked = false;
     if let Some(open) = arrow {
-        let a = ui.interact(arrow_rect, resp.id.with("arrow"), Sense::click());
+        let hit = egui::Rect::from_min_max(egui::pos2(arrow_rect.left() - 8.0, rect.top()), egui::pos2(arrow_rect.right() + 4.0, rect.bottom()));
+        let a = ui.interact(hit, resp.id.with("arrow"), Sense::click());
         crate::chrome::chevron(ui.painter(), egui::pos2(arrow_rect.left() + 5.0, rect.center().y), open, p.muted);
         a.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, if open { format!("Fold {name}") } else { format!("Open {name}") }));
         arrow_clicked = a.clicked();
