@@ -1,3 +1,8 @@
+// `ExportWriteMode` is adapted from hitsounds-rs
+// (https://github.com/SEApodEErman/hitsounds-rs) at 5dc0850d3480b1e04f636806f78c5d7b850aee2b:
+//   crates/hs-core/src/project.rs (WriteMode)
+// Copyright (c) 2026 hitsounds-rs contributors. Licensed under the MIT Licence; see THIRD-PARTY-NOTICES.md.
+
 //! Pure export option and session-choice DTOs shared between Layer 4 `dawsu-export` and
 //! Layer 6 `dawsu-application`.
 
@@ -22,6 +27,17 @@ pub enum ExportWriteMode {
     /// Write an isolated folder containing the song, generated samples, and hitsound-only `.osu`
     /// difficulties without touching the real mapset folder at all.
     HitsoundOnly,
+    /// Pack the whole mapset with the new hitsounds into one `.osz`, without touching the mapset
+    /// folder. Never kept with a map (`kept`): older builds cannot read it.
+    Osz,
+}
+
+impl ExportWriteMode {
+    /// What a map's `ExportChoices` keep of this choice: `Osz` leaves the one kept `before`, so it
+    /// never turns a hitsound-only map into one that Export on Save writes into.
+    pub fn kept(self, before: Self) -> Self {
+        if self == Self::Osz { before } else { self }
+    }
 }
 
 /// How unchanged single custom samples are written compared to newly mixed samples.
@@ -50,7 +66,7 @@ pub struct ExportOptions {
     pub auto_fix_staged_mixes: bool,
     /// Audio format for generated/copied hitsound mix files.
     pub mix_format: MixFormat,
-    /// Direct mapset write (with backups) or isolated standalone hitsound-only folder.
+    /// Direct mapset write (with backups), isolated standalone hitsound-only folder, or one `.osz`.
     pub write_mode: ExportWriteMode,
     /// Optional explicit directory for `ExportWriteMode::HitsoundOnly`.
     pub hitsound_only_dir: Option<PathBuf>,

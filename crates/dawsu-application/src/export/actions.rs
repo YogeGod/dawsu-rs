@@ -89,6 +89,7 @@ impl Application {
             // The switch beside Save goes before the map's own choice, and never replaces it.
             let own_choice = document.export_choices.as_ref().filter(|_| silent).map(|choices| choices.addition_only_normal);
             let on_save = document.export_choices.as_ref().is_some_and(|choices| choices.on_save);
+            let mode_before = document.export_choices.as_ref().map(|choices| choices.write_mode).unwrap_or_default();
             document.export_choices = Some(ExportChoices {
                 left_out,
                 match_within: options.copy.leniency,
@@ -100,7 +101,7 @@ impl Application {
                 slider_end_mute: options.copy.slider_end_mute.clone(),
                 fallback_sound: options.copy.fallback_sound,
                 auto_fix_staged_mixes: options.auto_fix_staged_mixes,
-                write_mode: options.write_mode,
+                write_mode: options.write_mode.kept(mode_before),
                 single_format: options.single_format,
                 addition_only_normal: own_choice.unwrap_or(options.addition_only_normal),
                 tick_policy: options.tick_policy,
@@ -200,23 +201,7 @@ impl Application {
 
     /// Answers with the write's id, which the window matches against `write_id`.
     pub(crate) fn run_export_in(&mut self, preview_id: u64, backups: PathBuf) -> Result<u64, String> {
-        if self.is_busy() || self.exports_after_save() {
-            return Err("Wait for the current job to finish.".into());
-        }
-        if self.is_stroke_open() {
-            return Err("Finish or cancel the current drag before exporting.".into());
-        }
-        let matches = self.save_export.export.preview.as_ref().is_some_and(|preview| preview.id == preview_id && self.preview_is_current(preview));
-        if !matches {
-            return Err("The map or the settings changed since the last check. Try again.".into());
-        }
-        if let Some(reason) = self.save_export.export.preview.as_ref().and_then(|preview| failed_check(&preview.plan)) {
-            return Err(reason);
-        }
-        let mut preview = self.save_export.export.preview.take().expect("checked above");
-        let copies = crate::default_copies::put_back(&mut preview.plan, &preview.held_copies, &preview.write_copies);
-        let exported = output::Exported::of(&preview.plan, preview.default_copies.len() - copies.len());
-        self.save_export.export.copies.written = (!preview.default_copies.is_empty()).then_some(copies);
+        let (mut preview, exported) = self.take_checked_preview(preview_id, false)?;
         if preview.options.write_mode == ExportWriteMode::HitsoundOnly {
             // The folder gets every file, also those that did not change.
             let notes = output::Exported { unchanged: 0, ..exported }.notes();
@@ -229,6 +214,32 @@ impl Application {
         self.write_reviewed(preview.plan, backups, Some((payload, stamp)));
         self.save_export.export.exported = Some(exported);
         Ok(self.save_export.export.begin_write())
+    }
+
+    /// Takes the preview with this id for a write, with the default sound copies the mapper chose.
+    /// `osz`: the write packs an `.osz`, which needs a check made for one.
+    pub(super) fn take_checked_preview(&mut self, preview_id: u64, osz: bool) -> Result<(ExportPreview, output::Exported), String> {
+        if self.is_busy() || self.exports_after_save() {
+            return Err("Wait for the current job to finish.".into());
+        }
+        if self.is_stroke_open() {
+            return Err("Finish or cancel the current drag before exporting.".into());
+        }
+        let matches = self.save_export.export.preview.as_ref().is_some_and(|preview| preview.id == preview_id && self.preview_is_current(preview));
+        if !matches {
+            return Err("The map or the settings changed since the last check. Try again.".into());
+        }
+        if self.save_export.export.preview.as_ref().is_some_and(|preview| (preview.options.write_mode == ExportWriteMode::Osz) != osz) {
+            return Err("The place to export to changed since the last check. Try again.".into());
+        }
+        if let Some(reason) = self.save_export.export.preview.as_ref().and_then(|preview| failed_check(&preview.plan)) {
+            return Err(reason);
+        }
+        let mut preview = self.save_export.export.preview.take().expect("checked above");
+        let copies = crate::default_copies::put_back(&mut preview.plan, &preview.held_copies, &preview.write_copies);
+        let exported = output::Exported::of(&preview.plan, preview.default_copies.len() - copies.len());
+        self.save_export.export.copies.written = (!preview.default_copies.is_empty()).then_some(copies);
+        Ok((preview, exported))
     }
 
     /// What the Direct write of `plan` records once it succeeded, and what it cleans up then.
@@ -249,6 +260,7 @@ impl Application {
     /// Collects a finished preview and starts waiting options once main is free.
     pub(crate) fn poll_export(&mut self) {
         self.poll_hitsound_only_write();
+        self.poll_osz_write();
         // A clean-up no sweep worker took (`start_sweep`) gets its own worker.
         if let Some(work) = self.save_export.export.take_cleanup_work() {
             self.spawn_export_cleanup(work);

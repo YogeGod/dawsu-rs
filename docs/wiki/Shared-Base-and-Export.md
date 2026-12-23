@@ -84,8 +84,9 @@ Click a row to open it:
 
 ### Where it goes
 
-- **Save into → This mapset** changes the difficulties in your mapset folder. Each changed file is backed up first, outside the mapset.
-- **Save into → Hitsound-only folder** makes a folder of its own with the song, the samples and the difficulties. Your mapset stays as it is. A file that is already there with other contents is never overwritten: Export names it and stops.
+- **Save as → .osu files** changes the difficulties in your mapset folder. Each changed file is backed up first, outside the mapset.
+- **Save as → .osz file** packs the whole mapset with the new hitsounds into one `.osz` and asks where to put it. Your mapset stays as it is. Unsaved changes in the open difficulty are not in it, so save first. With every difficulty switched off, it packs the mapset as it is saved.
+- **Save as → Hitsound-only folder** makes a folder of its own with the song, the samples and the difficulties. Your mapset stays as it is. A file that is already there with other contents is never overwritten: Export names it and stops.
 - **What gets written** lists every new sample file, the files that are used again, the old dawsu! files that move out, and the size of the map. A sample that would hold only osu!'s default sounds is left out unless you pick **Write the copy** here.
 
 When Export is done the window closes and one message tells what it did, for example `Exported to 2 difficulties. 34 of 36 hits. 2 keep the sound the map had.` If a write fails, the window stays open with the reason and **Try again**. If the check fails, **Try again** only checks again.

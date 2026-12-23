@@ -3,7 +3,7 @@
 use super::check::Worker;
 #[cfg(test)]
 use super::transaction;
-use super::{ExportOptions, PreviewOrigin, Stale, hitsound_only};
+use super::{ExportOptions, PreviewOrigin, Stale, hitsound_only, osz};
 use crate::{OutputProblem, export_manifest, output};
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
@@ -33,7 +33,8 @@ pub struct ExportPreview {
     /// The default copies the mapper chose to write, by file name. Empty: all left out.
     pub write_copies: BTreeSet<String>,
     pub(super) held_copies: Vec<crate::mixes::StagedMix>,
-    /// What the Direct write's clean-up will move out of the mapset. Empty when off.
+    /// What the Direct write's clean-up will move out of the mapset, and what an `.osz` leaves out.
+    /// Empty when off.
     pub stale_cleanup: export_manifest::StaleCleanupPlan,
     /// Total uncompressed bytes of files in `stale_cleanup` that Direct Export will archive out.
     pub stale_archive_bytes: u64,
@@ -80,6 +81,7 @@ pub(crate) struct Slot {
     /// The Export window is waiting for a write result.
     pub(crate) writing: bool,
     pub(super) hitsound_write: Option<mpsc::Receiver<hitsound_only::WriteResult>>,
+    pub(super) osz_write: Option<mpsc::Receiver<osz::WriteResult>>,
     /// Manifest & stale-cleanup metadata deferred until the background Direct write succeeds.
     pub(crate) stamp: Option<String>,
     pub(crate) pending_manifest: Option<PendingManifestCommit>,
@@ -118,6 +120,7 @@ impl Slot {
             || self.waiting.is_some()
             || self.writing
             || self.hitsound_write.is_some()
+            || self.osz_write.is_some()
             || self.cleaning_up()
             || self.ending.iter().any(|handle| !handle.is_finished())
     }
