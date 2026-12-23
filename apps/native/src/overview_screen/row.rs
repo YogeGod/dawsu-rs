@@ -83,6 +83,8 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &Cx<'_>, st: &mut State, tex: &mut row
     {
         st.selected = Some(diff.path.clone());
         st.differences.open = compared.is_some();
+        // The rows move after this click too. A second one here does nothing.
+        st.first_click = ui.input(|i| i.pointer.interact_pos()).map(|at| FirstClick::new(ui, PathBuf::new(), at, None));
     }
     // The hits.
     let lane_painter = painter.with_clip_rect(lane.intersect(painter.clip_rect()));
@@ -148,11 +150,11 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &Cx<'_>, st: &mut State, tex: &mut row
         st.selected = Some(diff.path.clone());
         // The rows move after this click: `screen::show` gives the second one to this row.
         let at = response.interact_pointer_pos();
+        let ms = at.filter(|at| lane.contains(*at) && m.valid()).map(|at| m.ms_at(at.x));
         if response.double_clicked() && first_click::both_now(ui) && openable(diff) {
-            let ms = at.filter(|at| lane.contains(*at) && m.valid()).map_or(cx.playhead, |at| m.ms_at(at.x));
-            return Some(Ask::Open { path: diff.path.clone(), ms });
+            return Some(Ask::Open { path: diff.path.clone(), ms: ms.unwrap_or(cx.playhead) });
         }
-        st.first_click = at.map(|at| FirstClick::new(ui, diff.path.clone(), at));
+        st.first_click = at.map(|at| FirstClick::new(ui, diff.path.clone(), at, ms));
     }
     ask
 }

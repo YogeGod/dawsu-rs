@@ -159,11 +159,12 @@ pub(super) fn show(
         let pinned = if i > 0 && is_pinned(&ov.rows[order[0]], l.rows[0].h) { l.rows[0].h } else { 0.0 };
         let (top, bottom, height) = (l.rows[i].y - pinned, l.rows[i].y + l.rows[i].h, l.rows_view.height());
         // A row that does not fit under the main one shows its top.
-        list = list.vertical_scroll_offset(if top < st.scrolled { top } else { st.scrolled.max(bottom - height).min(top) });
+        let offset = if top < st.scrolled { top } else { st.scrolled.max(bottom - height).min(top) };
+        list = list.vertical_scroll_offset(offset.clamp(0.0, (l.rows_h - height).max(0.0)));
     }
     st.reveal &= order.iter().zip(&unfolds).any(|(&i, r)| r.open != f32::from(u8::from(st.selected.as_ref() == Some(&ov.rows[i].path))));
     let second = FirstClick::second(ui, &mut st.first_click);
-    let shown = (st.vol.on, st.differences.open);
+    let shown = (st.vol.on, st.differences.open, st.selected.clone());
     let mut scrolled = 0.0;
     list.show_viewport(&mut part(ui, "rows", l.rows_view), |ui, viewport| {
         scrolled = viewport.min.y;
@@ -186,13 +187,6 @@ pub(super) fn show(
         // A drag whose lane went away never saw the button come up.
         st.vol.drag = None;
     }
-    if let Some(FirstClick { path, at, .. }) = second {
-        // Nothing that slid under the pointer takes this click.
-        (st.vol.on, st.differences.open) = shown;
-        let ms = if at.x >= l.time_left() && m.valid() { m.ms_at(at.x) } else { playhead };
-        ask = ov.rows.iter().find(|row| row.path == path).filter(|row| openable(row)).map(|row| Ask::Open { path: row.path.clone(), ms });
-        st.selected = Some(path);
-    }
 
     // Over the rows: the hovered section, the editor's cycle and playhead, and where you stopped.
     let rows_bottom = (l.rows_view.top() + l.rows_h - st.scrolled).min(l.rows_view.bottom());
@@ -208,6 +202,13 @@ pub(super) fn show(
     if let Some(row) = listed.filter(|_| l.side.width() > 40.0) {
         let sections = st.sections.get(app).to_vec();
         ask = differences::show(ui, l.side, app, &mut st.differences, &sections, row, playhead).or(ask);
+    }
+    if let Some(first) = second {
+        // Nothing that slid under the pointer takes this click, and it opens the time first clicked.
+        (st.vol.on, st.differences.open, st.selected) = shown;
+        let row = ov.rows.iter().find(|row| row.path == first.path);
+        ask = row.filter(|row| openable(row)).map(|row| Ask::Open { path: row.path.clone(), ms: first.ms.unwrap_or(playhead) });
+        st.selected = row.map(|row| row.path.clone()).or(st.selected.take());
     }
     info(ui, st, selected.as_ref(), l.info, playhead, &p);
     (ask, actions)

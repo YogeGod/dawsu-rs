@@ -57,6 +57,28 @@ fn a_double_click_opens_the_row_it_started_on() {
     }
 }
 
+/// The list of differences slides in after the first click: the lanes get narrower, and near the
+/// right edge the list comes under the pointer.
+#[test]
+fn a_double_click_opens_the_time_it_started_on_while_the_differences_slide_in() {
+    for share in [0.5, 0.97] {
+        let scratch = Scratch::new("ovc-double-click-list");
+        let mut harness = open(&scratch, DEFAULT_SIZE, 0);
+        let main = harness.state().app.mapset_master().path().unwrap().to_path_buf();
+        harness.state_mut().overview.selected = Some(main);
+        harness.state_mut().overview.differences.open = true;
+        harness.run_steps(30);
+        let row = row_rect(&harness, "Normal");
+        let left = row.left() + names_w(&harness);
+        let at = egui::pos2(left + (row.right() - left) * share, row.center().y);
+        let wanted = harness.state().app.duration_ms() * f64::from(share);
+        slow_double_click(&mut harness, at);
+        let pending = harness.state().overview.pending.clone().expect("a difficulty opens");
+        assert!(pending.path.to_string_lossy().contains("[Normal]"), "{share}: {:?}", pending.path);
+        assert!((pending.ms - wanted).abs() < 30.0, "{share}: opens at {} instead of {wanted}", pending.ms);
+    }
+}
+
 #[test]
 fn a_click_after_a_pause_is_not_a_double_click() {
     let scratch = Scratch::new("ovc-two-clicks");
@@ -83,10 +105,10 @@ fn up_and_down_keep_the_selected_row_clear_of_the_main_one() {
         let rows = &harness.state().app.mapset_overview().rows;
         let version = rows.iter().find(|r| r.path == selected).unwrap().version.clone();
         let (row, main) = (row_rect(harness, &version), row_rect(harness, "Hitsounds"));
-        let foot = harness.ctx.content_rect().bottom() - crate::map_scene::layout::INFO_H;
+        let foot = harness.ctx.content_rect().bottom() - overview_screen::HARNESS_MARGIN - crate::map_scene::layout::INFO_H;
         if version != "Hitsounds" {
             assert!(row.top() >= main.bottom() - 0.5, "{version} at {row:?} is under the main row {main:?}");
-            assert!(row.top() < foot - 30.0, "{version} at {row:?} is below the screen");
+            assert!(row.bottom() <= foot + 0.5 || row.height() > foot - main.bottom(), "{version} at {row:?} ends below {foot}");
         }
         version
     };

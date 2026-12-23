@@ -260,7 +260,8 @@ pub(super) fn children(rows: &[(DiffSummary, bool)]) -> Vec<Child> {
 }
 
 /// A closed master from its saved file and the folder on disk. `Err`: why it cannot be compared
-/// with; `Ok(None)` when cancelled.
+/// with; `Ok(None)` when cancelled. The saved file plays the files on disk, never pending ones.
+#[allow(clippy::disallowed_methods)]
 fn saved_master(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Option<Master>, String> {
     // The stamp is taken before the read: a later write gives a new stamp.
     let stamp = file_stamp(path);

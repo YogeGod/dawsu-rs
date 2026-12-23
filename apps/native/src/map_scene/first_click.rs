@@ -10,12 +10,15 @@ pub(crate) struct FirstClick {
     /// The row it was on.
     pub(crate) path: PathBuf,
     pub(crate) at: Pos2,
+    /// The time in the song it was on: the lanes can be narrower at the second one.
+    pub(crate) ms: Option<f64>,
     time: f64,
 }
 
 impl FirstClick {
-    pub(crate) fn new(ui: &Ui, path: PathBuf, at: Pos2) -> Self {
-        Self { path, at, time: ui.input(|i| i.time) }
+    /// An empty `path` belongs to no row: its double-click does nothing more.
+    pub(crate) fn new(ui: &Ui, path: PathBuf, at: Pos2, ms: Option<f64>) -> Self {
+        Self { path, at, ms, time: ui.input(|i| i.time) }
     }
 
     /// Takes the first click in the frame its double-click ends. Nothing else may use that click.
@@ -27,8 +30,8 @@ impl FirstClick {
     }
 }
 
-/// Both clicks of a double-click came in this frame, so nothing moved in between.
+/// Both clicks of a double-click ended in this frame, so nothing moved in between.
 pub(crate) fn both_now(ui: &Ui) -> bool {
-    let press = |event: &&Event| matches!(event, Event::PointerButton { button: PointerButton::Primary, pressed: true, .. });
-    ui.input(|i| i.events.iter().filter(press).count() >= 2)
+    let release = |event: &&Event| matches!(event, Event::PointerButton { button: PointerButton::Primary, pressed: false, .. });
+    ui.input(|i| i.events.iter().filter(release).count() >= 2)
 }
