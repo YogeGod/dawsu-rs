@@ -147,44 +147,14 @@ pub fn show_top_bar(ui: &mut egui::Ui, app: &mut Application, state: &mut Browse
     });
 }
 
-/// Renders the wildcard `Name` search bar (`*snare*`); `focus` puts the cursor in it (Ctrl+F in the
-/// browser window).
+/// The search box of Media and the sample browser; `*` stands for any text. `focus` puts the cursor in
+/// it (Ctrl+F in the browser window).
 pub fn show_search_bar(ui: &mut egui::Ui, search: &mut String, focus: bool) {
-    let p = crate::theme::palette();
-    egui::Frame::new()
-        .fill(crate::chrome::well_fill())
-        .stroke(Stroke::new(1.0, p.border))
-        .corner_radius(CornerRadius::same(crate::theme::RADIUS_PANEL))
-        .inner_margin(egui::Margin { left: 8, right: 4, top: 0, bottom: 0 })
-        .show(ui, |ui| {
-            ui.set_width((ui.available_width()).max(100.0));
-            ui.set_height(28.0);
-            ui.horizontal_centered(|ui| {
-                if let Some(img) = crate::chrome::icon(ui.ctx(), "Search") {
-                    ui.add(egui::Image::new((img.id(), egui::vec2(13.0, 13.0))).tint(p.muted));
-                }
-                let clear_w = if search.is_empty() { 0.0 } else { 20.0 };
-                let input_w = (ui.available_width() - clear_w - 4.0).max(60.0);
-                let edit = ui.add(
-                    egui::TextEdit::singleline(search)
-                        .hint_text(RichText::new("Search samples, e.g. snare").size(11.5).color(p.muted))
-                        .frame(egui::Frame::NONE)
-                        .font(egui::FontId::proportional(11.5))
-                        .desired_width(input_w),
-                );
-                if focus {
-                    edit.request_focus();
-                }
-                if !search.is_empty()
-                    && ui
-                        .add(egui::Button::new(RichText::new("×").size(12.0).color(p.muted)).frame(false).min_size(egui::vec2(18.0, 18.0)))
-                        .on_hover_text("Clear search")
-                        .clicked()
-                {
-                    search.clear();
-                }
-            });
-        });
+    let width = ui.available_width().max(100.0);
+    let edit = crate::list_filter::field(ui, None, search, "Search samples, e.g. snare", width);
+    if focus {
+        edit.request_focus();
+    }
 }
 
 /// Renders empty-state messaging and folder picker CTA when the selected Location has no root.

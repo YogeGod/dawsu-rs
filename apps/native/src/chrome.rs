@@ -348,7 +348,7 @@ pub const CLOSE: f32 = 28.;
 /// The 28×28 X of a window header.
 pub fn close_button(ui: &mut egui::Ui) -> egui::Response {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(CLOSE), Sense::hover());
-    close_at(ui, rect, "Close", "Close")
+    close_at(ui, rect, Sense::click(), "Close", "Close")
 }
 
 /// The same X in the top right corner of a popup or message, level with its first line. `margin` is
@@ -356,7 +356,7 @@ pub fn close_button(ui: &mut egui::Ui) -> egui::Response {
 /// the same line ends [`corner_room`] before the edge.
 pub fn corner_close(ui: &mut egui::Ui, margin: f32, name: &str, tip: &str) -> egui::Response {
     let corner = ui.max_rect().right_top() + vec2(margin - corner_gap(margin), corner_gap(margin) - margin);
-    close_at(ui, egui::Rect::from_min_size(corner - vec2(CLOSE, 0.), Vec2::splat(CLOSE)), name, tip)
+    close_at(ui, egui::Rect::from_min_size(corner - vec2(CLOSE, 0.), Vec2::splat(CLOSE)), Sense::click(), name, tip)
 }
 
 /// The space a title leaves free for [`corner_close`].
@@ -369,10 +369,10 @@ fn corner_gap(margin: f32) -> f32 {
     (margin + 9. - CLOSE * 0.5).max(4.)
 }
 
-/// The X in `rect`.
-pub fn close_at(ui: &mut egui::Ui, rect: egui::Rect, name: &str, tip: &str) -> egui::Response {
+/// The X in `rect`. `sense` is `Sense::CLICK` on a screen whose own keys a focused button would take.
+pub fn close_at(ui: &mut egui::Ui, rect: egui::Rect, sense: Sense, name: &str, tip: &str) -> egui::Response {
     let p = crate::theme::palette();
-    let resp = ui.interact(rect, ui.scope_id().with(("close", name)), Sense::click());
+    let resp = ui.interact(rect, ui.unique_id().with(("close", name)), sense);
     if resp.hovered() {
         squircle_filled(ui.painter(), rect, crate::theme::CONTROL, p.hover);
     }

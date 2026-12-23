@@ -198,11 +198,11 @@ fn render_overview_bar(ui: &mut egui::Ui, cell: egui::Rect, diag: &crate::proble
                     "Snap the orphaned hit to the nearest object within 50 ms, or remove it if none (Undoable)"
                 };
                 let place = if target.seek { " (moves the playhead there first)" } else { "" };
-                let fix_btn = egui::Button::new(RichText::new("Fix").size(10.0).color(p.text))
-                    .fill(p.control)
-                    .stroke(egui::Stroke::new(1.0, p.border))
-                    .corner_radius(crate::theme::RADIUS_SMALL)
-                    .min_size(egui::vec2(0.0, 18.0));
+                let mut fix_btn =
+                    egui::Button::new(RichText::new("Fix").size(10.0).color(p.text)).corner_radius(crate::theme::RADIUS_SMALL).min_size(egui::vec2(0.0, 18.0));
+                if !state.busy {
+                    fix_btn = fix_btn.fill(p.control).stroke(egui::Stroke::new(1.0, p.border));
+                }
                 let resp = crate::controls::add_enabled(ui, !state.busy, fix_btn)
                     .on_hover_text(format!("{tip} · {}{place}", crate::problems::signed_clock(target.time)));
                 #[cfg(test)]

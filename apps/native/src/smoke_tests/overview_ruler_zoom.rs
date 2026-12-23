@@ -765,6 +765,10 @@ fn zoom_buttons_zoom_and_keep_the_screen_keys() {
     click(&mut harness, FIT);
     assert_eq!(harness.state().overview.view, view::View::default());
     assert!(harness.query_by_label(crate::overview_screen::strip::LABEL).is_none(), "the strip goes away with the zoom");
+    // Nor does a zoom button ever take the keyboard from the rows.
+    harness.get_by_label("Zoom in").focus();
+    harness.run_steps(2);
+    assert_eq!(harness.ctx.memory(|m| m.focused()), None, "a zoom button takes no focus");
     // The screen keys still work after the clicks: Space plays, Down selects a row, Enter opens it.
     harness.state_mut().app.set_simulated_playing_for_tests(Some(false));
     harness.key_press(egui::Key::Space);

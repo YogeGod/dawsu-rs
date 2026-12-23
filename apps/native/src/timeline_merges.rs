@@ -397,6 +397,13 @@ SliderTickRate:1
         harness.run_steps(3);
         harness.get_by_role_and_label(egui::accesskit::Role::Tab, "Difficulty").click();
         harness.run_steps(2);
+        // The ranking checks run in the background. Their list pushes Coverage down when it arrives.
+        let start = std::time::Instant::now();
+        while harness.query_by_label("Checking Ranking Criteria…").is_some() {
+            assert!(start.elapsed().as_secs() < 10, "the ranking checks never finished");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            harness.step();
+        }
         let cov_rect = harness.get_by_label("Coverage").rect();
         let cov_toggle = Pos2::new(cov_rect.left() - 10.0, cov_rect.center().y);
         harness.input_mut().events.push(egui::Event::PointerMoved(cov_toggle));

@@ -331,7 +331,7 @@ fn more_menu(ui: &mut egui::Ui, app: &mut Application, asked: &mut Right, overvi
             asked.overview = true;
         }
         let stay = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-        egui::containers::menu::SubMenuButton::new("Live Sync").config(stay).ui(ui, |ui| crate::live_sync_ui::popover_contents(ui, app));
+        crate::controls::submenu_button(ui, "Live Sync").config(stay).ui(ui, |ui| crate::live_sync_ui::popover_contents(ui, app));
         if trim >= 1 {
             let text = dawsu_application::presentation::musical_position_text(app, app.visual_position_ms()).unwrap_or_default();
             ui.label(egui::RichText::new(text).weak()).on_hover_text("Bar.beat, BPM and TIME at the playhead");

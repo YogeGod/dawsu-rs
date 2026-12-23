@@ -89,6 +89,14 @@ impl Pick {
         const GAP: f32 = 2.;
         let p = palette();
         let mut picked = None;
+        // egui moves a frame to the next line of a row that wraps only when we ask for it.
+        if ui.layout().main_wrap() && self.width.is_none() && !self.wrap && !self.column && ui.cursor().left() > ui.max_rect().left() + 1. {
+            let text = |c: &Choice<'_, T>| ui.painter().layout_no_wrap(c.label.to_owned(), self.font_of(c.on), p.text).size().x;
+            let wide: f32 = choices.iter().map(|c| text(c) + 2. * self.pad + GAP).sum::<f32>() - GAP + 2. * MARGIN + 2.;
+            if wide > ui.available_size_before_wrap().x {
+                ui.end_row();
+            }
+        }
         egui::Frame::new().fill(p.canvas).stroke(Stroke::new(1., p.border)).corner_radius(theme::RADIUS_PANEL).inner_margin(MARGIN).show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(GAP, GAP);
             let inside = self.width.map(|w| w - 2. * MARGIN - 2.);
@@ -114,6 +122,10 @@ impl Pick {
         picked
     }
 
+    fn font_of(self, on: bool) -> egui::FontId {
+        if on { theme::semibold(self.font) } else { theme::medium(self.font) }
+    }
+
     fn segment<T>(self, ui: &mut Ui, choice: &Choice<'_, T>, width: Option<f32>) -> Response {
         let p = palette();
         let enabled = choice.enabled && ui.is_enabled();
@@ -124,8 +136,7 @@ impl Pick {
         } else {
             p.secondary
         };
-        let font = if choice.on { theme::semibold(self.font) } else { theme::medium(self.font) };
-        let text = ui.painter().layout_no_wrap(choice.label.to_owned(), font, ink);
+        let text = ui.painter().layout_no_wrap(choice.label.to_owned(), self.font_of(choice.on), ink);
         let size = vec2(width.unwrap_or(text.size().x + 2. * self.pad), self.height);
         let (rect, response) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
         let fill = if choice.on {
@@ -326,15 +337,17 @@ pub fn fold_arrow(ui: &mut Ui, open: f32, response: &Response) {
 
 /// `Ui::menu_button` with the small arrow when it sits inside another menu.
 pub fn submenu<R>(ui: &mut Ui, label: impl Into<egui::WidgetText>, add: impl FnOnce(&mut Ui) -> R) -> egui::InnerResponse<Option<R>> {
-    use egui::containers::menu::{SubMenuButton, is_in_menu};
-    let label: egui::WidgetText = label.into();
-    if !is_in_menu(ui) {
-        return ui.menu_button(label, add);
+    if !egui::containers::menu::is_in_menu(ui) {
+        return ui.menu_button(label.into(), add);
     }
-    let ink = if ui.is_enabled() { palette().text } else { theme::off_ink(ui) };
-    let button = egui::Button::new(label).right_text(arrow(Way::Right, ink));
-    let (response, inner) = SubMenuButton::from_button(button).ui(ui, add);
+    let (response, inner) = submenu_button(ui, label.into()).ui(ui, add);
     egui::InnerResponse::new(inner.map(|i| i.inner), response)
+}
+
+/// A menu row that opens another menu, with the small arrow at its right.
+pub fn submenu_button<'a>(ui: &Ui, label: impl egui::IntoAtoms<'a>) -> egui::containers::menu::SubMenuButton<'a> {
+    let ink = if ui.is_enabled() { palette().text } else { theme::off_ink(ui) };
+    egui::containers::menu::SubMenuButton::from_button(egui::Button::new(label).right_text(arrow(Way::Right, ink)))
 }
 
 #[cfg(test)]
@@ -509,6 +522,25 @@ mod tests {
         harness.key_press(egui::Key::Space);
         harness.run_steps(2);
         assert_eq!(value.get(), 3);
+    }
+
+    /// Beside a text in a row that wraps, such as the tilt of the spectrum.
+    #[test]
+    fn choices_that_do_not_fit_go_to_the_next_line() {
+        for (room, wraps) in [(300., false), (170., true), (90., true)] {
+            let harness = harness(move |ui| {
+                ui.set_max_width(room);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("A4 440.0 Hz");
+                    pick_value(ui, Pick::SMALL, &mut 0, &[(0, "Flat", ""), (3, "+3", ""), (4, "+4.5", "")]);
+                });
+                ui.horizontal_wrapped(|ui| pick_value(ui, Pick::SMALL, &mut 0, &[(0, "Alone", "")]));
+            });
+            let rect = |name: &str| harness.get_by_label(name).rect();
+            assert_eq!(rect("Flat").top() > rect("A4 440.0 Hz").bottom(), wraps, "{room}");
+            assert_eq!(rect("Flat").top(), rect("+4.5").top(), "the choices stay together");
+            assert!(rect("Alone").top() - rect("Flat").bottom() < 16., "no empty line before it");
+        }
     }
 
     #[test]

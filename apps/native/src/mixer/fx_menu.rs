@@ -85,7 +85,7 @@ fn body(ui: &mut egui::Ui, app: &mut Application, mixer: &mut Mixer, key: &str, 
         crate::menus::free_plugins::button(ui);
     } else {
         crate::controls::enabled_ui(ui, slots.len() < MAX_INSERTS, |ui| {
-            egui::containers::menu::SubMenuButton::new("Add effect").config(crate::list_filter::stay_open_menu_config()).ui(ui, |ui| {
+            crate::controls::submenu_button(ui, "Add effect").config(crate::list_filter::stay_open_menu_config()).ui(ui, |ui| {
                 let query = crate::list_filter::bar(ui, ("fx-effects-filter", key), "Type to filter effects…");
                 let effect_label = |e: &dawsu_application::AvailableEffectView| {
                     if e.vendor.is_empty() { e.name.clone() } else { format!("{} — {}", e.name, e.vendor) }
@@ -136,6 +136,8 @@ fn slot_rows(
 ) {
     use crate::controls::toggle;
     let p = &crate::theme::palette();
+    // These are buttons, not rows of the menu: they keep the box a menu takes away.
+    ui.visuals_mut().widgets.inactive = ui.ctx().global_style().visuals.widgets.inactive;
     for (index, slot) in slots.iter().enumerate() {
         let id = slot.slot_id.clone();
         ui.horizontal(|ui| {
@@ -248,6 +250,23 @@ mod tests {
             assert!(screen.contains_rect(rect), "{label} ({rect:?}) must be on the screen");
         }
         assert!(harness.query_all_by_label("Effect 0").next().is_some(), "the first insert is listed");
+    }
+
+    /// Off, UI and Pin look like buttons while they are off, also in this menu.
+    #[test]
+    fn the_buttons_that_are_off_keep_their_border() {
+        let scratch = dawsu_test_support::Scratch::new("fx-menu-off");
+        let harness = menu_harness(2, &scratch);
+        for name in ["Off", "UI", "Pin"] {
+            let at = harness.query_all_by_label(name).next().unwrap().rect();
+            let border = harness.output().shapes.iter().any(|clipped| match &clipped.shape {
+                egui::Shape::Rect(r) => {
+                    at.expand(1.5).contains_rect(r.rect) && r.rect.expand(1.5).contains_rect(at) && r.stroke.width > 0.0 && r.stroke.color.a() > 0
+                }
+                _ => false,
+            });
+            assert!(border, "{name} has a border");
+        }
     }
 
     /// Add effect lists every scanned effect in a list that scrolls on the screen.

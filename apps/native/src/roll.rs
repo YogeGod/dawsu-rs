@@ -861,6 +861,17 @@ fn velocity_lane(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, notes: &[Not
     crate::volume_handles::show_keysounds_velocity_overlay(ui, &painter, lane, notes, &vbars, BAR_REACH_PX, vh_suppressed, roll, x_of, y_of, asks);
 }
 
+/// The box of the instrument picker and the edit button beside it; only a line when it is off.
+fn instrument_box(ui: &egui::Ui, button: &egui::Response) {
+    if ui.is_enabled() {
+        let p = crate::theme::palette();
+        let fill = if button.hovered() { p.hover } else { p.control };
+        ui.painter().rect(button.rect, RADIUS_SMALL, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+    } else {
+        crate::chrome::off_edge(ui, button.rect);
+    }
+}
+
 /// The Inspector in Keysounds mode (Tauri `InspectorKeysounds`): the active track, its instrument
 /// slot (the piano button opens the list, the Edit icon the VST3's window), the note tools, and the
 /// scale. Uses `inspector::collapsing` + `field_row` + `static_grip` so it matches `Selection`/`Lane`.
@@ -915,14 +926,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                     let pick_w = (ui.available_width() - 32.0).max(72.0);
                     let menu = crate::controls::enabled_ui(ui, track.is_some(), |ui| {
                         let (pr, resp) = ui.allocate_exact_size(egui::vec2(pick_w, 26.0), egui::Sense::click());
-                        let fill = if track.is_none() {
-                            p.control.gamma_multiply(0.55)
-                        } else if resp.hovered() {
-                            p.hover
-                        } else {
-                            p.control
-                        };
-                        ui.painter().rect(pr, RADIUS_SMALL, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+                        instrument_box(ui, &resp);
                         let ink = p.text;
                         if let Some(icon) = crate::chrome::icon(ui.ctx(), "Piano") {
                             ui.painter().image(
@@ -947,14 +951,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                     });
                     let edit_resp = crate::controls::enabled_ui(ui, loaded, |ui| {
                         let (er, resp) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
-                        let fill = if !loaded {
-                            p.control.gamma_multiply(0.55)
-                        } else if resp.hovered() {
-                            p.hover
-                        } else {
-                            p.control
-                        };
-                        ui.painter().rect(er, RADIUS_SMALL, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+                        instrument_box(ui, &resp);
                         if let Some(t) = crate::chrome::icon(ui.ctx(), "EditInstrument") {
                             ui.painter().image(
                                 t.id(),

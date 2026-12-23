@@ -158,7 +158,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
                     // The X is higher than the row: it takes the space above and below it.
                     let (at, _) = ui.allocate_exact_size(vec2(crate::chrome::CLOSE, 22.0), Sense::hover());
                     let x = egui::Rect::from_center_size(at.center(), egui::Vec2::splat(crate::chrome::CLOSE));
-                    if crate::chrome::close_at(ui, x, "Close piano", "Close Musical Typing piano (Alt+K or Esc)").clicked() {
+                    if crate::chrome::close_at(ui, x, Sense::click(), "Close piano", "Close Musical Typing piano (Alt+K or Esc)").clicked() {
                         close_now = true;
                     }
                 });

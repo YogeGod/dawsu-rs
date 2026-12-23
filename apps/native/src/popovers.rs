@@ -61,6 +61,14 @@ pub struct LaneOptions {
     pub filter: String,
 }
 
+impl LaneOptions {
+    /// View → Lanes → Used lanes only. Like the three choices of Lane options: it ends Kit only.
+    pub fn toggle_used(&mut self, scene: Option<&SceneSnapshot>) {
+        self.used = if self.used.is_some() { None } else { scene.map(used_keys) };
+        self.kit_only &= self.used.is_none();
+    }
+}
+
 fn mode_of(scene: &SceneSnapshot) -> SnapMode {
     match scene.snap_mode {
         "objects" => SnapMode::Objects,

@@ -340,7 +340,7 @@ fn show_waveform_header(ui: &mut egui::Ui, app: &mut Application, snap: &SampleE
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let span = (snap.view_end_frac - snap.view_start_frac).max(0.05);
             let names = ["Zoom out waveform", "Zoom in waveform", "Fit: show the whole sound"];
-            let next = match crate::zoom_sliders::buttons(ui, names, span < 1.0, span > 0.05) {
+            let next = match crate::zoom_sliders::buttons(ui, egui::Sense::click(), names, span < 1.0, span > 0.05) {
                 Some(Ask::Out) => (span * 1.5).min(1.0),
                 Some(Ask::In) => (span * 0.65).max(0.05),
                 Some(Ask::Fit) => 1.0,

@@ -78,9 +78,8 @@ impl Guides {
                 }
             }
             for (index, (label, _, _)) in crate::wave::drum_legend().into_iter().enumerate() {
-                let menu = egui::Button::new((egui::RichText::new("■").color(self.color(index)), format!("{label} color")))
-                    .right_text(crate::controls::arrow(crate::controls::Way::Right, crate::theme::palette().text));
-                egui::containers::menu::SubMenuButton::from_button(menu).ui(ui, |ui| {
+                let name = (egui::RichText::new("■").color(self.color(index)), format!("{label} color"));
+                crate::controls::submenu_button(ui, name).ui(ui, |ui| {
                     let current = self.colors[index].map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}"));
                     if let Some(choice) = crate::color_popover::inline_swatch_grid(ui, ("drum-guide-color", index), current.as_deref(), None) {
                         self.colors[index] = choice.map(|hex| {

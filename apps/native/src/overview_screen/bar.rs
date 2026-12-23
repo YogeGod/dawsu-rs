@@ -90,7 +90,7 @@ fn zoom(ui: &mut egui::Ui, st: &mut State) {
     use crate::zoom_sliders::Ask;
     let zoom = st.view_target().zoom;
     let names = ["Zoom out", "Zoom in", "Fit: show the whole song • Ctrl+wheel zooms at the pointer"];
-    let to = match crate::zoom_sliders::buttons(ui, names, zoom > view::MIN_ZOOM, zoom < view::MAX_ZOOM) {
+    let to = match crate::zoom_sliders::buttons(ui, Sense::CLICK, names, zoom > view::MIN_ZOOM, zoom < view::MAX_ZOOM) {
         Some(Ask::Out) => zoom / BUTTON_STEP,
         Some(Ask::In) => zoom * BUTTON_STEP,
         Some(Ask::Fit) => view::MIN_ZOOM,

@@ -656,15 +656,14 @@ pub(crate) fn show_delete_confirm_bar(ui: &mut egui::Ui, app: &mut Application, 
                 ui.label(RichText::new(format!("Delete {} sample(s) from mapset folder? (Backed up to removed-samples)", keys.len())).size(11.0).color(p.text));
                 ui.horizontal(|ui| {
                     let danger_fill = egui::Color32::from_rgba_unmultiplied(p.error.r(), p.error.g(), p.error.b(), 36);
-                    let yes_btn = crate::controls::add_enabled(
-                        ui,
-                        !app.is_busy(),
-                        egui::Button::new(RichText::new("Yes, delete").size(11.0).color(p.error))
-                            .fill(danger_fill)
-                            .stroke(egui::Stroke::new(1.0, border))
-                            .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_SMALL))
-                            .min_size(egui::vec2(76.0, 22.0)),
-                    );
+                    let ready = !app.is_busy();
+                    let mut yes = egui::Button::new(RichText::new("Yes, delete").size(11.0).color(p.error))
+                        .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_SMALL))
+                        .min_size(egui::vec2(76.0, 22.0));
+                    if ready {
+                        yes = yes.fill(danger_fill).stroke(egui::Stroke::new(1.0, border));
+                    }
+                    let yes_btn = crate::controls::add_enabled(ui, ready, yes);
                     if yes_btn.clicked() {
                         do_delete = true;
                     }

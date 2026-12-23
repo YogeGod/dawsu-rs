@@ -80,6 +80,25 @@ fn a_double_click_opens_the_time_it_started_on_while_the_differences_slide_in() 
     }
 }
 
+#[test]
+fn the_x_of_the_differences_is_as_big_as_the_others_and_takes_no_focus() {
+    let scratch = Scratch::new("ovc-differences-x");
+    let mut harness = open(&scratch, DEFAULT_SIZE, 0);
+    let row = row_rect(&harness, "Normal");
+    super::overview_screen::click_at(&mut harness, egui::pos2(row.left() + 150.0, row.center().y), 1);
+    harness.state_mut().overview.differences.open = true;
+    harness.run_steps(30);
+    let x = harness.get_by_label("Close the differences");
+    assert_eq!(x.rect().size(), egui::Vec2::splat(crate::chrome::CLOSE));
+    x.focus();
+    harness.run_steps(2);
+    assert_eq!(harness.ctx.memory(|m| m.focused()), None, "the rows keep the keyboard");
+    let at = harness.get_by_label("Close the differences").rect().center();
+    super::overview_screen::click_at(&mut harness, at, 1);
+    harness.run_steps(3);
+    assert!(!harness.state().overview.differences.open);
+}
+
 /// A slow frame can hold a whole double-click.
 #[test]
 fn a_double_click_within_one_frame_opens_the_row() {

@@ -98,8 +98,8 @@ Picked by the owner from pictures on 2026-12-23. The shared pieces are in `apps/
 | A button that is on or off (Loop, Unused) | the border of a normal button; lit with the fill of `ribbon::active_face` and an accent edge | `controls::toggle` |
 | Slider | a 4 px line filled with the accent up to a round knob. Hit volume is pink, since pink means selected hits. Snap takes the color of the snap under the mouse | `controls::slider`, `paint_slider` |
 | A button you cannot click | only a 1 px line, no fill | `controls::add_enabled` and `enabled_ui` instead of egui's own; `chrome::off_edge` in a painted button |
-| Small arrow: opens a list, folds a group, sorts | two thin lines | `controls::paint_arrow`, `arrow`, `combo`, `submenu`, `fold_arrow` |
-| The X that closes something | 28 × 28 px, in the corner | `chrome::close_button`, `corner_close` |
+| Small arrow: opens a list, folds a group, sorts | two thin lines | `controls::paint_arrow`, `arrow`, `combo`, `submenu`, `submenu_button`, `fold_arrow` |
+| The X that closes something | 28 × 28 px, in the corner | `chrome::close_button`, `corner_close`, `close_at` |
 | Zoom | magnifier out, magnifier in, Fit. The slider between them only on the timeline and in Export | `zoom_sliders::buttons`, `time_strip` |
 | Search box | magnifier, text, a small × that clears it | `list_filter::field` |
 | Buttons under a window | extra buttons at the left; Cancel and the main button at the right | `m.footer` |

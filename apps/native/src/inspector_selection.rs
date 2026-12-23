@@ -510,17 +510,15 @@ pub fn show(
                         ("C", "Clap", additions.clap, Hitsound::Clap),
                     ] {
                         let text = if state_str == "mixed" { format!("{label}*") } else { label.to_string() };
-                        let ink = if state_str == "on" { p.hit_selection_text(p.selected) } else { p.secondary };
-                        if crate::controls::add_enabled(
-                            ui,
-                            !busy,
-                            egui::Button::selectable(state_str == "on", RichText::new(text).size(11.5).color(ink))
-                                .fill(if state_str == "on" { p.control.lerp_to_gamma(ink, 0.12) } else { p.control })
-                                .min_size(slot),
-                        )
-                        .on_hover_text(title)
-                        .clicked()
-                        {
+                        let on = state_str == "on";
+                        let ink = if on { p.hit_selection_text(p.selected) } else { p.secondary };
+                        let mut button = egui::Button::selectable(on, RichText::new(text).size(11.5).color(ink)).min_size(slot);
+                        button = match (on, busy) {
+                            (true, _) => button.fill(p.control.lerp_to_gamma(ink, 0.12)),
+                            (false, false) => button.fill(p.control),
+                            (false, true) => button.frame_when_inactive(true),
+                        };
+                        if crate::controls::add_enabled(ui, !busy, button).on_hover_text(title).clicked() {
                             app.toggle_selection_addition(sound);
                         }
                     }

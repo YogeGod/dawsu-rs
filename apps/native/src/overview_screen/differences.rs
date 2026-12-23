@@ -125,7 +125,8 @@ pub(crate) fn show(ui: &mut egui::Ui, rect: Rect, app: &Application, st: &mut St
     // The heading: the difficulty, what it is compared with, previous, next and close.
     let right = rect.right() - 12.0;
     let slot = |i: f32| Rect::from_center_size(pos2(right - 12.0 - 28.0 * i, rect.top() + 21.0), vec2(26.0, 26.0));
-    if button::icon(ui, slot(0.0), egui::Id::unique("differences-close"), "Close", "Close the differences", true, &p).on_hover_text("Close").clicked() {
+    let x = Rect::from_center_size(slot(0.0).center(), egui::Vec2::splat(crate::chrome::CLOSE));
+    if crate::chrome::close_at(ui, x, egui::Sense::CLICK, "Close the differences", "Close").clicked() {
         st.open = false;
     }
     for (i, name, label, forward) in [(1.0, "ChevronRight", "Next difference", true), (2.0, "ChevronLeft", "Previous difference", false)] {

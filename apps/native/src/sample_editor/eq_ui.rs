@@ -194,19 +194,22 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
                     });
                 });
                 ui.add_space(2.0);
+                // In a small window the slope button gets the room of the unit.
+                let hertz = if ui.available_width() < 150.0 { "" } else { " Hz" };
                 if crate::chrome::switch_row(ui, &mut recipe.eq_enabled, "EQ On", true).changed() {
                     immediate_commit = true;
                 }
                 ui.horizontal(|ui| {
                     ui.set_min_height(28.0);
                     ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.spacing_mut().button_padding.x = 4.0;
                     if crate::chrome::switch_row(ui, &mut recipe.pre_hp_enabled, "HP", true).changed() {
                         immediate_commit = true;
                     }
                     let hp = crate::controls::add_enabled(
                         ui,
                         recipe.pre_hp_enabled,
-                        egui::DragValue::new(&mut recipe.pre_hp_freq_hz).range(20.0..=2_000.0).speed(5.0).suffix(" Hz").fixed_decimals(0),
+                        egui::DragValue::new(&mut recipe.pre_hp_freq_hz).range(20.0..=2_000.0).speed(5.0).suffix(hertz).fixed_decimals(0),
                     );
                     track_drag(&hp, &mut live_change, &mut drag_started, &mut drag_stopped);
                     let hp_short = if recipe.pre_hp_slope == FilterSlope::Slope12 { "12" } else { "24" };
@@ -221,13 +224,14 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
                 ui.horizontal(|ui| {
                     ui.set_min_height(28.0);
                     ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.spacing_mut().button_padding.x = 4.0;
                     if crate::chrome::switch_row(ui, &mut recipe.pre_lp_enabled, "LP", true).changed() {
                         immediate_commit = true;
                     }
                     let lp = crate::controls::add_enabled(
                         ui,
                         recipe.pre_lp_enabled,
-                        egui::DragValue::new(&mut recipe.pre_lp_freq_hz).range(500.0..=20_000.0).speed(40.0).suffix(" Hz").fixed_decimals(0),
+                        egui::DragValue::new(&mut recipe.pre_lp_freq_hz).range(500.0..=20_000.0).speed(40.0).suffix(hertz).fixed_decimals(0),
                     );
                     track_drag(&lp, &mut live_change, &mut drag_started, &mut drag_stopped);
                     let lp_short = if recipe.pre_lp_slope == FilterSlope::Slope12 { "12" } else { "24" };
