@@ -161,7 +161,7 @@ fn a_group_moves_as_a_whole_and_a_color_goes_to_its_main_sound() {
     let state = h.state_mut();
     let picked = state.lanes.rows[0].members.clone();
     let main = state.lanes.rows[0].colour_key.clone();
-    assert_eq!(crate::lane_select::picked_colour_keys(&state.lanes, &picked), [main.clone()], "the others are shades of it");
+    assert_eq!(crate::lane_select::picked_colour_keys(&state.lanes, &picked), std::slice::from_ref(&main), "the others are shades of it");
 
     let moves = |state: &Native, from: &str, to: &str, after| {
         let scene = state.scene.as_ref().unwrap();

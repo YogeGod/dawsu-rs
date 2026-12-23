@@ -567,14 +567,8 @@ impl dawsu_application::drum_vst::DrumBlockProcessor for SilentDrumProcessor {
 
 /// Puts a silent Drum VST3 called `kit` live on the open map and builds its drum map.
 pub(crate) fn build_silent_kit(native: &mut crate::Native, kit: &str) {
-    let (handle, _source) = dawsu_application::drum_vst::DrumVstLiveHandle::new(
-        "vst-smoke".into(),
-        kit.into(),
-        format!("{kit}.vst3").into(),
-        None,
-        true,
-        Box::new(SilentDrumProcessor),
-    );
+    let (handle, _source) =
+        dawsu_application::drum_vst::DrumVstLiveHandle::new("vst-smoke".into(), kit.into(), format!("{kit}.vst3"), None, true, Box::new(SilentDrumProcessor));
     let doc_path = native.app.document().expect("a map is open").path.clone();
     native.app.install_drum_vst_for_test(handle);
     native.drums.build_from_instrument(&mut native.app, &doc_path, Some(kit), false, Some(true), false).unwrap_or_else(|e| panic!("build the {kit} kit: {e}"));
