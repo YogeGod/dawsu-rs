@@ -212,10 +212,6 @@ pub(crate) fn plan_osu_named_drum_export(
     // only within their own row and pitch, independently of osu! loudness.
     let mut groups = std::collections::BTreeMap::new();
     let mut by_row = std::collections::BTreeMap::new();
-    let interval = match mode {
-        crate::vst3::VelocityExportMode::ExactPerVolume => 0,
-        crate::vst3::VelocityExportMode::Tiered { max_interval } => max_interval,
-    };
     for (i, hit) in hits.iter().enumerate() {
         let lane = lanes.get(i);
         if let Some(strike) = strikes.get(i).copied().flatten() {
@@ -228,6 +224,9 @@ pub(crate) fn plan_osu_named_drum_export(
     let mut saved = 0;
     for ((lane, row, pitch), mut notes) in by_row {
         notes.sort_unstable();
+        let mut strengths: Vec<u8> = notes.iter().map(|(v, _)| *v).collect();
+        strengths.dedup();
+        let interval = mode.span(pitch, &strengths);
         let mut rest = notes.as_slice();
         while let Some(&(low, _)) = rest.first() {
             let end = rest.partition_point(|(v, _)| *v - low <= interval);

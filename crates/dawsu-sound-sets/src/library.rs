@@ -20,7 +20,7 @@ pub fn read_set_file(path: &Path) -> Result<(Vec<u8>, SoundSet), String> {
         return Err(format!("{name} is over 96 MB."));
     }
     let bytes = std::fs::read(path).map_err(|_| format!("Could not read {name}. Check that another program is not using it."))?;
-    let text = std::str::from_utf8(&bytes).map_err(|_| format!("{name} is not a sound set file."))?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| format!("{name} is not a saved hit file."))?;
     let set = read_dawsuset(text).map_err(|e| format!("{name}: {e}"))?;
     Ok((bytes, set))
 }
@@ -375,8 +375,8 @@ pub enum InLibrary {
     Unsure(String),
 }
 
-pub const READING: &str = "Still reading the sound set library.";
-pub const READING_TRY_AGAIN: &str = "Still reading the sound set library. Try again.";
+pub const READING: &str = "Still reading the saved hits.";
+pub const READING_TRY_AGAIN: &str = "Still reading the saved hits. Try again.";
 
 /// An open-time question: placements that use an older version of a library set (M9).
 #[derive(Clone, Debug, PartialEq)]
@@ -440,7 +440,7 @@ pub fn resolve_library_set_path(library: &Path, id: &str) -> Result<PathBuf, Str
     }
     let found: Vec<_> = listed.into_iter().filter(|(_, set)| set.id == id).collect();
     match found.as_slice() {
-        [] => Err("That sound set is no longer in the library.".into()),
+        [] => Err("That saved hit is no longer in the library.".into()),
         [(path, _)] => Ok(path.clone()),
         [(_, set), ..] => Err(duplicate_refusal(found.len(), &set.name)),
     }

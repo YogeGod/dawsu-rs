@@ -46,7 +46,7 @@ Click the Color swatch to switch between Volume and Lane colors. If the swatch i
 
 ![Step 7: Editing Tools (Select, Draw, Erase & More)](../tour/step-07-editing-tools.png)
 
-Use Select to box-select and drag hits, Draw (3) to place hits on the grid, and Erase to delete them. Open the dropdown arrow for Grab (pan), Range, Mute, and Ramp (smooth volume fades).
+Use Select to box-select and drag hits, Draw (2) to place hits on the grid, and Erase to delete them. Open the dropdown arrow for Grab (pan), Range, Mute, and Ramp (smooth volume fades).
 
 ## 8. Insert Volume & Quick Presets
 

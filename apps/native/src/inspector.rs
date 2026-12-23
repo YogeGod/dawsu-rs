@@ -919,6 +919,7 @@ mod tests {
             header: Vec::new(),
             hidden_skin: 0,
             folder_colours: Default::default(),
+            others: Default::default(),
             overview: Vec::new(),
         };
         // The muted hit (None) counts for no volume; the unselected 100% and 40% stay out.
@@ -929,6 +930,7 @@ mod tests {
             header: Vec::new(),
             hidden_skin: 0,
             folder_colours: Default::default(),
+            others: Default::default(),
             overview: Vec::new(),
         };
         assert_eq!(selected_volume_range(&none), None);
@@ -939,6 +941,7 @@ mod tests {
             header: Vec::new(),
             hidden_skin: 0,
             folder_colours: Default::default(),
+            others: Default::default(),
             overview: Vec::new(),
         };
         assert_eq!(selected_sounds(&drum), "Snare 2");

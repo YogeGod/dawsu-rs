@@ -56,7 +56,7 @@ Click the Color swatch on the toolbar or under … (More toolbar controls). Choo
 
 ![Step 8: Full Toolset: Select, Grab, Range, Draw, Erase, Mute & Ramp](../tour-extended/step-08-ext-08-tools-full.png)
 
-Use Select to move and box-select hits, Draw (3) to place hits, and Erase to remove them. Open the arrow menu for Grab (pan), Range (copy/paste sections), Mute (silence hits), and Ramp (linear, ease, or S-curve volume fades).
+Use Select to move and box-select hits, Draw (2) to place hits, and Erase to remove them. Open the arrow menu for Grab (pan), Range (copy/paste sections), Mute (silence hits), and Ramp (linear, ease, or S-curve volume fades).
 
 ### 9. Insert Volume & Section-Matched Presets
 

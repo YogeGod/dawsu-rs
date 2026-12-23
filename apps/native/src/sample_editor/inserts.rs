@@ -13,7 +13,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
 
         // Header bar
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Inserts (VST3)").strong().size(12.0).color(p.text));
+            let title = ui.label(RichText::new("Inserts (VST3)").strong().size(12.0).color(p.text));
+            if snap.shared_with_mixer {
+                title.on_hover_text("The same effects as on this lane in the Mixer. Bounce & Replace lane writes the ones that are on into the sound.");
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let can_refresh = !snap.vst3_slots.is_empty() && !snap.rendering && !snap.bouncing;
                 if ui.add_enabled(can_refresh, egui::Button::new("↻").small()).on_hover_text("Re-render sample through current VST3 plugin settings").clicked()
@@ -57,7 +60,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
                         .inner_margin(egui::Margin::symmetric(8, 8))
                         .show(ui, |ui| {
                             ui.set_width(INSERTS_WIDTH - 16.0);
-                            ui.label(RichText::new("No VST3 FX loaded.\nAdd effects to bake into the bounced sample.").size(10.5).color(p.muted));
+                            let hint = if snap.shared_with_mixer {
+                                "No effects on this lane.\nThe Mixer shows the ones you add here."
+                            } else {
+                                "No VST3 FX loaded.\nAdd effects to bake into the bounced sample."
+                            };
+                            ui.label(RichText::new(hint).size(10.5).color(p.muted));
                         });
                 }
             }
@@ -94,10 +102,17 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
                                 .on_hover_text(&slot.plugin_path);
                         });
                         ui.horizontal(|ui| {
-                            let mut pct = (slot.wet_dry * 100.0).round();
+                            // One change and one undo step per drag, as in the Mixer.
+                            let held = egui::Id::unique(("se-vst3-mix", &id));
+                            let mut pct = ui.data(|d| d.get_temp(held)).unwrap_or((slot.wet_dry * 100.0).round());
                             let drag = ui.add(egui::DragValue::new(&mut pct).range(0.0..=100.0).speed(1.0).suffix("%").fixed_decimals(0));
-                            if drag.changed() {
-                                app.sample_editor_set_vst3_wet_dry(&id, pct / 100.0);
+                            if drag.dragged() {
+                                ui.data_mut(|d| d.insert_temp(held, pct));
+                            } else {
+                                ui.data_mut(|d| d.remove::<f32>(held));
+                                if drag.drag_stopped() || drag.changed() {
+                                    app.sample_editor_set_vst3_wet_dry(&id, pct / 100.0);
+                                }
                             }
                             if slot.latency_samples > 0 {
                                 ui.label(RichText::new(format!("{} smp", slot.latency_samples)).size(9.5).color(p.muted))

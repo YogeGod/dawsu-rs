@@ -38,6 +38,16 @@ pub struct FxSlotConfig {
     pub pinned: bool,
 }
 
+impl FxSlotConfig {
+    /// The saved settings of the bank in use.
+    pub fn active_state(&self) -> Option<&str> {
+        match self.active_bank {
+            AbBank::A => self.state_a_b64.as_deref(),
+            AbBank::B => self.state_b_b64.as_deref().or(self.state_a_b64.as_deref()),
+        }
+    }
+}
+
 fn default_wet_dry() -> f32 {
     1.0
 }

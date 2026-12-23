@@ -123,9 +123,9 @@ fn updating_every_placement_of_a_set_is_one_undo_step_and_its_new_lanes_are_rows
     let at = steps(&c);
     let new: Vec<_> =
         ["drum-hitnormal3.wav", "drum-hitclap3.wav"].iter().enumerate().map(|(i, name)| (format!("m{i}"), read_sample_file_name(name).unwrap(), 70)).collect();
-    c.update_placements("Update sound set Kick", &[(a, "d2".to_string(), 100, new.clone()), (b, "d2".to_string(), 50, new.clone())]);
+    c.update_placements("Update saved hit Kick", &[(a, "d2".to_string(), 100, new.clone()), (b, "d2".to_string(), 50, new.clone())]);
     assert_eq!(steps(&c), at + 1, "one undo step");
-    assert_eq!(c.history.steps().last().copied(), Some("Update sound set Kick"));
+    assert_eq!(c.history.steps().last().copied(), Some("Update saved hit Kick"));
     assert!(c.lanes.contains(&new[1].1), "the new lanes are rows");
     assert!(c.hitsounds().placements().iter().all(|p| p.set_digest == "d2"));
     c.undo();

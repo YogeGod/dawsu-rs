@@ -18,6 +18,8 @@ use std::path::{Path, PathBuf};
 // Declared here, not in lib.rs, so the Drum Map Setup files stay together (issue #129 S4).
 #[path = "drum_defaults.rs"]
 pub(crate) mod drum_defaults;
+#[path = "drum_setup_listen.rs"]
+pub(crate) mod drum_setup_listen;
 #[path = "drum_setup_presets.rs"]
 pub(crate) mod drum_setup_presets;
 #[path = "drum_setup_slots.rs"]
@@ -127,6 +129,8 @@ pub struct SetupState {
     pub confirm_remove: Option<(String, String)>,
     /// "Auto-detect now" (or turning "Auto-detect on open" on) waits for "Yes, replace rows".
     pub confirm_auto_detect: Option<crate::drum_setup_table::AutoDetectAsk>,
+    /// A double-clicked sound opened in the Sample Editor: this window closes so it shows.
+    pub close_for_editor: bool,
     /// The file Save writes in a test, in place of the native save dialog.
     #[cfg(test)]
     pub save_path_for_test: Option<std::path::PathBuf>,
@@ -240,6 +244,9 @@ pub fn show_setup_window(
     });
     drum_defaults::show(ctx, app, drums, &mut state.setup_ui.defaults);
     open |= child_open;
+    if std::mem::take(&mut state.setup_ui.close_for_editor) {
+        open = false;
+    }
     if !open {
         state.setup_ui.drag_from = None;
         state.setup_ui.confirm_remove = None;
@@ -789,12 +796,16 @@ mod tests {
         if harness.state().drum_view.as_ref().unwrap().auto_detect {
             // Switching it off replaces nothing, so it does not ask.
             settle_jobs(&mut harness, "before switching Auto-detect on open off");
+            harness.get_by_label("Options").click();
+            harness.run_steps(3);
             harness.get_by_label("Auto-detect on open").click();
             harness.run_steps(3);
             assert!(harness.query_by_label("Yes, replace rows").is_none(), "switching it off does not ask");
             assert!(!harness.state().drum_view.as_ref().unwrap().auto_detect);
         }
         let edited = rows(&harness);
+        harness.get_by_label("Options").click();
+        harness.run_steps(3);
         harness.get_by_label("Auto-detect on open").click();
         harness.run_steps(3);
         assert!(!harness.state().drum_view.as_ref().unwrap().auto_detect, "switching it on waits for the answer");

@@ -344,7 +344,12 @@ fn i8_a_key_clash_in_one_scope_fails_and_different_editors_may_share_a_key() {
 fn i8_the_kernel_commands_have_no_key_clash_in_either_preset() {
     // kernel_catalog() panics on any problem, including clashes in the DAW-like and osu! presets.
     let catalog = kernel_catalog();
+    let daw = KeyMap::from_preset(catalog.definitions(), KeyPreset::DawLike);
+    for (key, tool) in [(Key::D1, "toolSelect"), (Key::D2, "toolDraw"), (Key::D3, "toolErase"), (Key::D4, "toolErase")] {
+        assert_eq!(daw.command_for(KeyCombination::plain(key)), Some(tool), "DAW-like keys follow the toolbar's order");
+    }
     let osu = KeyMap::from_preset(catalog.definitions(), KeyPreset::Osu);
+    assert_eq!(osu.command_for(KeyCombination::plain(Key::D3)), None, "the osu! keys are unchanged");
     assert_eq!(osu.command_for(KeyCombination::plain(Key::D2)), Some("toolDraw"), "2 is the placing tool in osu!");
     assert!(osu.keys_of("toolGrab").is_empty());
     assert_eq!(osu.command_for(KeyCombination::new(Key::Left, Mods::SHIFT)), Some("seekBackFar"));
@@ -359,6 +364,19 @@ fn key_changes_take_their_keys_away_from_other_commands() {
     assert!(keys.keys_of("undo").is_empty());
     keys.take("undo", &[KeyCombination::new(Key::Z, Mods::CTRL), KeyCombination::new(Key::U, Mods::CTRL)]);
     assert_eq!(keys.keys_of("undo"), &[KeyCombination::new(Key::U, Mods::CTRL)], "take only gets free keys");
+}
+
+#[test]
+fn a_key_that_two_screens_share_stays_on_both_when_another_key_of_one_changes() {
+    let (shared, extra) = (KeyCombination::plain(Key::F7), KeyCombination::plain(Key::F8));
+    let definitions = ["hits", "keys"].map(|id| CommandDefinition::new(id, id).keys(&[shared]));
+    let mut keys = KeyMap::from_preset(&definitions, KeyPreset::DawLike);
+    keys.change("hits", &[shared, extra]);
+    keys.change("hits", &[shared]);
+    assert_eq!((keys.keys_of("hits"), keys.keys_of("keys")), (&[shared][..], &[shared][..]));
+    keys.change("hits", &[]);
+    keys.change("hits", &[shared]);
+    assert!(keys.keys_of("keys").is_empty(), "a key it did not have moves");
 }
 
 #[test]

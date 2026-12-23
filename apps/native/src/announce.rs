@@ -153,7 +153,7 @@ mod tests {
         for status in [
             "Saved with backup",
             "Saved drum map to x",
-            "Saved sound set x",
+            "Saved hit x",
             "Saved the earlier revision. Newer edits are still open.",
             "Save did not complete; edits kept",
         ] {

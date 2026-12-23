@@ -282,6 +282,14 @@ pub(crate) fn with_set(identity: &SampleIdentity, set: SampleSet) -> SampleIdent
     }
 }
 
+/// How `hidden_lanes` names a lane that does not play in another one's place.
+fn own_visibility_key(lane: &SampleIdentity) -> SampleIdentity {
+    match lane {
+        SampleIdentity::File(name) => SampleIdentity::File(name.replace('\\', "/").to_ascii_lowercase()),
+        _ => lane.clone(),
+    }
+}
+
 fn set_of(identity: &SampleIdentity) -> Option<SampleSet> {
     match identity {
         SampleIdentity::Standard { set, .. } => Some(*set),
@@ -322,11 +330,7 @@ impl Hitsounds {
     }
 
     pub(crate) fn visibility_key(&self, lane: &SampleIdentity) -> SampleIdentity {
-        let slot = self.lane_slot(lane).unwrap_or(lane);
-        match slot {
-            SampleIdentity::File(name) => SampleIdentity::File(name.replace('\\', "/").to_ascii_lowercase()),
-            _ => slot.clone(),
-        }
+        own_visibility_key(self.lane_slot(lane).unwrap_or(lane))
     }
 
     pub fn is_lane_hidden(&self, lane: &SampleIdentity) -> bool {
@@ -347,10 +351,15 @@ impl Hitsounds {
     }
 
     /// A saved hide only applies to empty lanes. Hits in the map may have come back by discarding
-    /// an edit or from another mapper's changes.
+    /// an edit or from another mapper's changes. A sound that plays in the place of another lane
+    /// stays marked: it hides again when that lane gets its next sound.
     pub fn restore_hidden_lanes(&mut self, lanes: impl IntoIterator<Item = SampleIdentity>) {
         let occupied: BTreeSet<_> = self.moments.iter().flat_map(Moment::hits).map(|lane| self.visibility_key(lane)).collect();
-        self.hidden_lanes = lanes.into_iter().map(|lane| self.visibility_key(&lane)).filter(|slot| !occupied.contains(slot)).collect();
+        let key = |lane: SampleIdentity| match self.lane_slot(&lane) {
+            Some(_) => Some(own_visibility_key(&lane)),
+            None => Some(self.visibility_key(&lane)).filter(|slot| !occupied.contains(slot)),
+        };
+        self.hidden_lanes = lanes.into_iter().filter_map(key).collect();
     }
 
     /// The sound set placements, in the order they were made.

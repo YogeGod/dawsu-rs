@@ -79,7 +79,7 @@ impl Application {
                     DrumVstProcessedSample::verify_reused(&take.staged_samples, &root, &pending)?;
                     Ok(DrumVstBounceWorkerDone::Rendered {
                         revision,
-                        plan: take.plan,
+                        plan: Box::new(take.plan),
                         outputs: take.outputs,
                         hit_sources: sources,
                         staged_samples: take.staged_samples,

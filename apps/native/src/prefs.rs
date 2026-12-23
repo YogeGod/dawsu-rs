@@ -11,13 +11,14 @@ use dawsu_application::folders::Folder;
 use dawsu_application::{Application, OutputBackend};
 use eframe::egui::{self, RichText};
 
+pub(crate) mod data;
 mod shortcuts;
 use shortcuts::{capture, shortcuts};
 
 pub const SCALES: [u32; 7] = [90, 100, 110, 125, 150, 175, 200];
 
 fn scale_file() -> std::path::PathBuf {
-    dawsu_application::data_folder().join("ui-scale.txt")
+    data::folder().join("ui-scale.txt")
 }
 
 /// Reads the persisted interface scale (0.9..=2.0), defaulting to 1.0.
@@ -128,6 +129,7 @@ pub struct Prefs {
     query: String,
     /// The shortcut waiting for its new keys.
     pub capturing: Option<String>,
+    shortcut_edit: shortcuts::ShortcutEdit,
     /// The VST3 scan running from this tab, its report or error, and the SoundFont tested.
     scanning: bool,
     scan: Option<Result<serde_json::Value, String>>,
@@ -163,6 +165,7 @@ impl Default for Prefs {
             apply_error: String::new(),
             query: String::new(),
             capturing: None,
+            shortcut_edit: Default::default(),
             scanning: false,
             scan: None,
             soundfont: None,
@@ -355,6 +358,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
     if let Some(id) = state.capturing.clone() {
         capture(ctx, app, state, &id);
     }
+    shortcuts::cancel_question(ctx, state);
     // Esc on an open reset question cancels only the question, not all of Preferences.
     if state.confirm_reset.is_some() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
         state.confirm_reset = None;
@@ -436,7 +440,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
             }
             let reset = match (state.map_scope, state.tab) {
                 (false, "general") => Some(("Reset scale to 100%", None)),
-                (false, "shortcuts") => Some(("Reset all", Some(("Reset every shortcut to its preset keys?", "Reset all shortcuts")))),
+                (false, "shortcuts") => Some(("Reset all", Some(("Reset every shortcut and the wheel to the preset?", "Reset all shortcuts")))),
                 // Only a user with custom color rows loses them; the others only leave their scheme.
                 (false, "colours") if state.colours.rows.is_empty() => {
                     Some(("Defaults", Some(("Switch back to the Obsidian scheme?", "Restore default colors"))))
@@ -1218,7 +1222,7 @@ mod tests {
 
             click(&mut harness, "Reset all");
             assert_eq!(keys(&harness), custom, "the reset button alone changes nothing");
-            assert!(harness.query_by_label("Reset every shortcut to its preset keys?").is_some(), "it asks first");
+            assert!(harness.query_by_label("Reset every shortcut and the wheel to the preset?").is_some(), "it asks first");
             assert!(harness.get_by_label("Cancel").is_focused(), "keyboard focus starts on Cancel");
             click(&mut harness, "Cancel");
             assert_eq!(keys(&harness), custom, "Cancel keeps the shortcuts");
@@ -1267,6 +1271,55 @@ mod tests {
             assert!(harness.query_by_label("Switch back to the Obsidian scheme?").is_some());
             assert!(harness.query_by_label_contains("custom colors").is_none(), "no custom colors to discard");
             click(&mut harness, "Cancel");
+        }
+
+        #[test]
+        fn a_key_of_another_command_is_asked_about_and_found_by_pressing_it() {
+            let _palette = palette_lock();
+            let scratch = Scratch::new("prefs-shortcut-taken");
+            let mut harness = build_harness(&scratch);
+            harness.state_mut().prefs.show_tab("shortcuts");
+            harness.run_steps(3);
+            let press = |harness: &mut Harness<'_, Native>, id: &str| {
+                harness.state_mut().prefs.capturing = Some(id.into());
+                harness.run_steps(2);
+                harness.key_press_modifiers(egui::Modifiers { ctrl: true, command: true, ..Default::default() }, egui::Key::Z);
+                harness.run_steps(3);
+            };
+            let has = |harness: &Harness<'_, Native>, id: &str| harness.state().app.keymap().keys_of(id).iter().any(|key| key.to_string() == "Ctrl+Z");
+            press(&mut harness, "play");
+            assert!(harness.query_by_label_contains("Ctrl+Z belongs to").is_some(), "it says who has the key");
+            harness.key_press(egui::Key::Escape);
+            harness.run_steps(3);
+            assert!(harness.state().prefs.open && has(&harness, "undo") && !has(&harness, "play"), "Escape leaves everything as it is");
+            press(&mut harness, "play");
+            harness.state_mut().app.change_shortcut("undo", None).unwrap();
+            harness.run_steps(3);
+            assert!(harness.query_by_label_contains("Ctrl+Z belongs to").is_none(), "nothing to ask once no command has the key");
+            harness.state_mut().app.reset_shortcut("undo");
+            press(&mut harness, "play");
+            // Both are in one long list: scroll there first, as a user does.
+            let find_and_click = |harness: &mut Harness<'_, Native>, label: &str| {
+                harness.get_by_label(label).scroll_to_me();
+                harness.run_steps(24);
+                click(harness, label);
+            };
+            find_and_click(&mut harness, "Use it here");
+            assert!(has(&harness, "play") && !has(&harness, "undo"));
+            press(&mut harness, "undo");
+            harness.state_mut().app.reset_shortcut("undo");
+            harness.run_steps(3);
+            assert!(harness.query_by_label_contains("Ctrl+Z belongs to").is_none(), "Reset gave it back, so nothing is asked about its own key");
+            press(&mut harness, "play");
+            find_and_click(&mut harness, "Use it here");
+
+            find_and_click(&mut harness, "Find by key");
+            harness.key_press_modifiers(egui::Modifiers { ctrl: true, command: true, ..Default::default() }, egui::Key::Z);
+            harness.run_steps(3);
+            assert_eq!(harness.query_all_by_label("+ Add key").count(), 1, "only the command that has the key");
+            click(&mut harness, "Reset");
+            assert!(!has(&harness, "play"), "one command goes back to its preset keys");
+            assert!(harness.query_by_label("No command has Ctrl+Z").is_some());
         }
 
         #[test]

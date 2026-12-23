@@ -219,6 +219,62 @@ pub fn general_midi_kit() -> Vec<Articulation> {
     ]
 }
 
+/// The General MIDI names of the percussion notes 35 to 81.
+const GM_DRUM_NAMES: [&str; 47] = [
+    "Kick 2",
+    "Kick",
+    "Side Stick",
+    "Snare",
+    "Hand Clap",
+    "Snare 2",
+    "Floor Tom Low",
+    "Closed Hi-Hat",
+    "Floor Tom High",
+    "Pedal Hi-Hat",
+    "Tom Low",
+    "Open Hi-Hat",
+    "Tom Low-Mid",
+    "Tom High-Mid",
+    "Crash",
+    "Tom High",
+    "Ride",
+    "China",
+    "Ride Bell",
+    "Tambourine",
+    "Splash",
+    "Cowbell",
+    "Crash 2",
+    "Vibraslap",
+    "Ride 2",
+    "Bongo High",
+    "Bongo Low",
+    "Conga High Mute",
+    "Conga High",
+    "Conga Low",
+    "Timbale High",
+    "Timbale Low",
+    "Agogo High",
+    "Agogo Low",
+    "Cabasa",
+    "Maracas",
+    "Whistle Short",
+    "Whistle Long",
+    "Guiro Short",
+    "Guiro Long",
+    "Claves",
+    "Wood Block High",
+    "Wood Block Low",
+    "Cuica Mute",
+    "Cuica Open",
+    "Triangle Mute",
+    "Triangle Open",
+];
+
+/// The General MIDI name of drum `note`, or `None` outside 35 to 81.
+pub fn general_midi_drum_name(note: u8) -> Option<&'static str> {
+    GM_DRUM_NAMES.get(usize::from(note).checked_sub(35)?).copied()
+}
+
 /// Bundled VST3 instrument kit presets selectable directly in the Drum Map Editor.
 pub const INSTRUMENT_KIT_PRESETS: &[&str] = &["GGD P5", "GGD Matt Garstka", "GGD Invasion", "General MIDI"];
 

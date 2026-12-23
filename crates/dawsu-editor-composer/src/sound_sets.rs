@@ -61,7 +61,7 @@ impl Composer {
         let volume = self.insert_volume;
         let mut placed = None;
         let mut hits = hits.to_vec();
-        self.apply("Place sound set", |h| {
+        self.apply("Place saved hit", |h| {
             let moment = destination_at(h, time, volume, tolerance);
             // Hitnormals another set placed here belong to that set and stay.
             let kept = h.placed_lanes(moment);
@@ -115,7 +115,7 @@ impl Composer {
     /// Removes a placement's link as one undo step; its hits stay.
     pub fn unlink_placement(&mut self, id: u64) {
         if self.hitsounds().placements().iter().any(|p| p.id == id) {
-            self.apply("Unlink sound set", |h| h.unlink_placement(id));
+            self.apply("Unlink saved hit", |h| h.unlink_placement(id));
         }
     }
 
@@ -144,7 +144,7 @@ impl Composer {
     /// Members edited by hand keep their hits.
     pub fn set_placement_gain(&mut self, id: u64, set_digest: &str, gain: i32, hits: &[SoundSetHit]) {
         if self.hitsounds().placements().iter().any(|p| p.id == id) {
-            self.apply("Set sound set volume", |h| {
+            self.apply("Set saved hit volume", |h| {
                 h.update_placement(id, set_digest, gain, hits);
             });
             self.add_rows(hits.iter().map(|(_, lane, _)| lane));
@@ -155,7 +155,7 @@ impl Composer {
     /// digest and its hits at the placement's gain), members then follow the set's values.
     pub fn reset_placement(&mut self, id: u64, current: Option<(&str, &[SoundSetHit])>) {
         let Some(gain) = self.hitsounds().placements().iter().find(|p| p.id == id).map(|p| p.gain) else { return };
-        self.apply("Reset sound set edits", |h| {
+        self.apply("Reset saved hit edits", |h| {
             h.reset_placement(id);
             if let Some((digest, hits)) = current {
                 h.update_placement(id, digest, gain, hits);

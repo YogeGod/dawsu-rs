@@ -103,6 +103,10 @@ struct OpcodeScope {
     loop_start: Option<usize>,
     loop_end: Option<usize>,
     sample: Option<String>,
+    /// Another take of the same note, in a round robin or by a random choice. dawsu! plays only the
+    /// first take: all of them at once is wrong, and a hitsound must sound the same every time.
+    later_in_turn: bool,
+    later_at_random: bool,
 }
 
 impl Default for OpcodeScope {
@@ -125,6 +129,8 @@ impl Default for OpcodeScope {
             loop_start: None,
             loop_end: None,
             sample: None,
+            later_in_turn: false,
+            later_at_random: false,
         }
     }
 }
@@ -220,6 +226,8 @@ impl OpcodeScope {
                     self.off_by = Some(v);
                 }
             }
+            "seq_position" => self.later_in_turn = val.parse::<u32>().is_ok_and(|v| v > 1),
+            "lorand" => self.later_at_random = val.parse::<f32>().is_ok_and(|v| v > 0.0),
             "loop_mode" => {
                 self.loop_continuous = matches!(val.to_ascii_lowercase().as_str(), "loop_continuous" | "loop_sustain");
             }
@@ -238,7 +246,7 @@ impl OpcodeScope {
     }
 
     fn finish_region(&self, base_dir: &Path, default_path: &str) -> Option<SfzRegion> {
-        let raw_sample = self.sample.as_deref()?;
+        let raw_sample = self.sample.as_deref().filter(|_| !self.later_in_turn && !self.later_at_random)?;
         let normalized_default = default_path.replace('\\', "/");
         let normalized_sample = raw_sample.replace('\\', "/");
         let combined = if normalized_default.is_empty() {
@@ -793,6 +801,16 @@ mod tests {
         assert_eq!(parse_sfz_note("bb3"), Some(58));
         assert_eq!(parse_sfz_note("A4"), Some(69));
         assert_eq!(parse_sfz_note("128"), None);
+    }
+
+    #[test]
+    fn a_note_with_several_takes_plays_the_first_one() {
+        let text = "<group> key=60 seq_length=2\n<region> seq_position=1 sample=a1.wav\n<region> seq_position=2 sample=a2.wav\n\
+                    <group> key=62\n<region> hirand=0.5 sample=b1.wav\n<region> lorand=0.5 sample=b2.wav\n<region> key=64 sample=c.wav\n\
+                    <group> key=65 seq_position=2\n<region> lorand=0.0 sample=d2.wav\n<group> key=66 lorand=0.5\n<region> seq_position=1 sample=e2.wav";
+        let inst = SfzInstrument::parse(text, Path::new("kit"), "Takes").unwrap();
+        let samples: Vec<_> = inst.regions.iter().map(|r| r.sample_path.file_name().unwrap().to_str().unwrap()).collect();
+        assert_eq!(samples, ["a1.wav", "b1.wav", "c.wav"]);
     }
 
     #[test]

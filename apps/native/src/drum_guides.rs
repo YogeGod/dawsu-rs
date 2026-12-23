@@ -1,5 +1,6 @@
-//! Session-only waveform guides. All positions are in the same time space as notes.
+//! Waveform guides; their look is saved, which drums show is per session. All positions are in the same time space as notes.
 use super::*;
+use dawsu_application::DrumGuidePreferences;
 use dawsu_foundation::SongTime;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -9,15 +10,31 @@ pub(crate) struct Guides {
     pub(super) width: f32,
     contrast: f32,
     sensitivity: f32,
+    colors: [Option<[u8; 3]>; 3],
 }
 
 impl Default for Guides {
     fn default() -> Self {
-        Self { bands: 7, extend: false, width: 2., contrast: 0.4, sensitivity: 1. }
+        Self::from_look(Default::default())
     }
 }
 
 impl Guides {
+    fn from_look(look: DrumGuidePreferences) -> Self {
+        let DrumGuidePreferences { extend, width, contrast, sensitivity, colors } = look;
+        Self { bands: 7, extend, width, contrast, sensitivity, colors }
+    }
+
+    fn look(self) -> DrumGuidePreferences {
+        let Self { extend, width, contrast, sensitivity, colors, .. } = self;
+        DrumGuidePreferences { extend, width, contrast, sensitivity, colors }
+    }
+
+    /// The guide color of `drum` (0 kick, 1 snare, 2 hats).
+    pub(crate) fn color(self, drum: usize) -> Color32 {
+        self.colors[drum].map_or_else(|| crate::wave::transient_colors()[drum], |[r, g, b]| Color32::from_rgb(r, g, b))
+    }
+
     pub(crate) fn read(ctx: &egui::Context) -> Self {
         ctx.data(|d| d.get_temp(egui::Id::unique("song-guides")).unwrap_or_default())
     }
@@ -60,6 +77,19 @@ impl Guides {
                     self.bands ^= 1 << index;
                 }
             }
+            for (index, (label, _, _)) in crate::wave::drum_legend().into_iter().enumerate() {
+                let menu = egui::Button::new((egui::RichText::new("■").color(self.color(index)), format!("{label} color")));
+                egui::containers::menu::SubMenuButton::from_button(menu).ui(ui, |ui| {
+                    let current = self.colors[index].map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}"));
+                    if let Some(choice) = crate::color_popover::inline_swatch_grid(ui, ("drum-guide-color", index), current.as_deref(), None) {
+                        self.colors[index] = choice.map(|hex| {
+                            let color = crate::colour::colour32(&hex, 255);
+                            [color.r(), color.g(), color.b()]
+                        });
+                        ui.close();
+                    }
+                });
+            }
             ui.checkbox(&mut self.extend, "Extend guides through lanes");
             ui.add(egui::Slider::new(&mut self.width, 1.0..=4.0).text("Width"));
             ui.add(egui::Slider::new(&mut self.contrast, 0.1..=1.0).text("Grid contrast"));
@@ -76,6 +106,19 @@ impl Guides {
         legend.on_hover_text(format!(
             "{name} estimate from the {band} band. Click to solo or restore all. Ctrl+click to combine. Right-click for guide settings."
         ));
+    }
+}
+
+/// Loads the saved look once, then saves each change when the mouse button is up.
+pub(crate) fn sync(ctx: &egui::Context, app: &mut dawsu_application::Application) {
+    let id = egui::Id::unique("song-guides");
+    let saved = app.preferences().drum_guides.unwrap_or_default();
+    match ctx.data(|d| d.get_temp::<Guides>(id)) {
+        None => {
+            ctx.data_mut(|d| d.insert_temp(id, Guides::from_look(saved)));
+        }
+        Some(guides) if guides.look() != saved && !ctx.input(|i| i.pointer.any_down()) => app.set_drum_guides(guides.look()),
+        Some(_) => {}
     }
 }
 
@@ -119,7 +162,7 @@ pub(crate) fn overlay(
             last[t.drum] = at;
             if guides.extend {
                 let (top, bottom) = guides.span(group, t.drum, lanes.top(), lanes.bottom());
-                painter.vline(at, top..=bottom, Stroke::new(guides.width, t.color.gamma_multiply(guides.contrast)));
+                painter.vline(at, top..=bottom, Stroke::new(guides.width, guides.color(t.drum).gamma_multiply(guides.contrast)));
             }
             if let Some(pos) = hover
                 && (at - pos.x).abs() < distance
@@ -177,5 +220,26 @@ pub(super) fn sync_stem(app: &dawsu_application::Application, painter: &Painter,
     mipmap.stem_guides = job.result.get().cloned();
     if mipmap.stem_guides.is_none() {
         painter.text(row.left_center(), egui::Align2::LEFT_CENTER, "Analyzing drum guides…", egui::FontId::proportional(11.), crate::theme::palette().text);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_changed_guide_look_is_saved_and_comes_back_after_a_restart() {
+        let scratch = dawsu_test_support::Scratch::new("drum-guide-sync");
+        let start = || (egui::Context::default(), dawsu_application::Application::with_data_root(scratch.path("data")));
+        let (ctx, mut app) = start();
+        sync(&ctx, &mut app);
+        let mine = Guides { width: 3., colors: [None, Some([1, 2, 3]), None], ..Guides::read(&ctx) };
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("song-guides"), mine));
+        sync(&ctx, &mut app);
+        let (ctx, mut app) = start();
+        sync(&ctx, &mut app);
+        assert!(Guides::read(&ctx) == mine);
+        assert_eq!(mine.color(1), Color32::from_rgb(1, 2, 3));
+        assert_eq!(mine.color(0), crate::wave::transient_colors()[0], "a drum without an own color keeps the standard one");
     }
 }

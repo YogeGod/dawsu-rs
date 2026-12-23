@@ -16,7 +16,9 @@ Ported at commit `131fe72a15581049401a588a13684938d4d0e0c7` (release 2026.1026.0
 - `samples.rs`: osu.Game/Rulesets/Objects/Legacy/ConvertHitObjectParser.cs, osu.Game/Audio/HitSampleInfo.cs, osu.Game/Skinning/LegacySkin.cs, osu.Game/Skinning/LegacyBeatmapSkin.cs
 - `slider_path.rs`: osu.Game/Rulesets/Objects/Legacy/ConvertHitObjectParser.cs, osu.Game/Rulesets/Objects/SliderPath.cs
 - `slider_events.rs`: osu.Game/Rulesets/Objects/SliderEventGenerator.cs
+- `legacy_random.rs`: osu.Game/Utils/LegacyRandom.cs
 - `crates/dawsu-hitsounding/src/rules.rs` follows osu.Game.Rulesets.Osu/Objects/Slider.cs, osu.Game.Rulesets.Osu/Beatmaps/OsuBeatmapConverter.cs, osu.Game/Rulesets/Objects/Legacy/ConvertSlider.cs and osu.Game/Rulesets/Objects/Legacy/LegacyRulesetExtensions.cs
+- `crates/dawsu-hitsounding/src/playfield/catch.rs` follows osu.Game.Rulesets.Catch/Objects/JuiceStream.cs, osu.Game.Rulesets.Catch/Objects/BananaShower.cs and osu.Game.Rulesets.Catch/Beatmaps/CatchBeatmapProcessor.cs
 - `crates/dawsu-osu-format/src/number.rs` and `records.rs` follow osu.Game/Beatmaps/Formats/Parsing.cs and ConvertHitObjectParser.cs
 - `crates/dawsu-editor/src/tempo.rs` (section lookup and snapping) follows osu.Game/Beatmaps/ControlPoints/ControlPointInfo.cs
 - `apps/native/src/theme.rs` (snap colours) follows osu.Game/Screens/Edit/BindableBeatDivisor.cs and osu.Game/Graphics/OsuColour.cs

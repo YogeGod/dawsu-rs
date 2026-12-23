@@ -84,13 +84,13 @@ impl Application {
     /// write, so a refusal leaves no file behind.
     pub fn place_sound_set_file(&mut self, map: &Path, file: &Path) -> Result<(), String> {
         if self.jobs.busy || self.is_stroke_open() {
-            return Err("Finish the current operation before placing a sound set.".into());
+            return Err("Finish the current operation before placing a saved hit.".into());
         }
         let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
         if document.path != map {
-            return Err("The difficulty changed while choosing a sound set.".into());
+            return Err("The difficulty changed while choosing a saved hit.".into());
         }
-        let library = self.shell.preferences.hitsound_library.clone().ok_or("Choose a hitsound library folder first: sound sets are kept there.")?;
+        let library = self.shell.preferences.hitsound_library.clone().ok_or("Choose a hitsound library folder first: saved hits are kept there.")?;
         let (bytes, set) = read_set_file(file)?;
         // M10: a set whose id more than one library file holds can't be placed, picked from the
         // list or browsed to.
@@ -197,9 +197,9 @@ impl Application {
     /// than one library file holds is refused (M10).
     pub fn place_library_sound_set(&mut self, map: &Path, id: &str) -> Result<(), String> {
         if self.jobs.busy || self.is_stroke_open() {
-            return Err("Finish the current operation before placing a sound set.".into());
+            return Err("Finish the current operation before placing a saved hit.".into());
         }
-        let library = self.shell.preferences.hitsound_library.clone().ok_or("Choose a hitsound library folder first: sound sets are kept there.")?;
+        let library = self.shell.preferences.hitsound_library.clone().ok_or("Choose a hitsound library folder first: saved hits are kept there.")?;
         let path = resolve_library_set_path(&library, id)?;
         self.place_sound_set_file(map, &path)
     }
@@ -218,18 +218,18 @@ impl Application {
     pub(crate) fn prepare_save_sound_set_from_selection(&self, map: &Path, name: &str) -> Result<PreparedSaveSoundSet, SaveSetError> {
         let refused = |why: String| SaveSetError::Refused(why);
         if self.jobs.busy || self.is_stroke_open() {
-            return Err(refused("Finish the current operation before saving a sound set.".into()));
+            return Err(refused("Finish the current operation before saving the hit.".into()));
         }
         let document = self.doc_session.document.as_ref().ok_or_else(|| refused("Open a difficulty first.".into()))?;
         if document.path != map {
-            return Err(refused("The difficulty changed while naming the sound set.".into()));
+            return Err(refused("The difficulty changed while naming the saved hit.".into()));
         }
         let library = self
             .shell
             .preferences
             .hitsound_library
             .clone()
-            .ok_or_else(|| refused("Choose a hitsound library folder first: sound sets are kept there.".into()))?;
+            .ok_or_else(|| refused("Choose a hitsound library folder first: saved hits are kept there.".into()))?;
         if !library.is_dir() {
             return Err(refused(format!("Hitsound library folder not found: {}", library.display())));
         }
@@ -243,7 +243,7 @@ impl Application {
     }
 
     pub(crate) fn apply_save_sound_set_success(&mut self, name: &str, silent: usize) {
-        self.shell.status = format!("Saved sound set \"{name}\".");
+        self.shell.status = format!("Saved hit \"{name}\".");
         if silent > 0 {
             self.shell.status += &format!(" Left out {silent} silent {}.", if silent == 1 { "sound" } else { "sounds" });
         }
@@ -306,7 +306,7 @@ impl Application {
             return Err(problem.clone());
         }
         if self.jobs.busy || self.is_stroke_open() {
-            return Err("Finish the current operation before updating a sound set.".into());
+            return Err("Finish the current operation before updating a saved hit.".into());
         }
         if update {
             self.update_sound_set(set_id)?;
@@ -496,13 +496,13 @@ impl Application {
     /// one undo step, "Update sound set <name>" (M5: the hits play the mapset copies).
     pub fn update_sound_set(&mut self, set_id: &str) -> Result<(), String> {
         if self.jobs.busy || self.is_stroke_open() {
-            return Err("Finish the current operation before updating a sound set.".into());
+            return Err("Finish the current operation before updating a saved hit.".into());
         }
         let count = self.doc_session.document.as_ref().map_or(0, |d| {
             let hits = d.composer.hitsounds();
             hits.placements().iter().filter(|p| p.set_id == set_id && hits.is_placement_live(p)).count()
         });
-        let (set, note) = self.rerender_set(set_id, |name| format!("Update sound set {name}"), None)?;
+        let (set, note) = self.rerender_set(set_id, |name| format!("Update saved hit {name}"), None)?;
         self.shell.status = format!("Updated {count} {} of \"{}\".{note}", if count == 1 { "placement" } else { "placements" }, set.name);
         self.bump_view_revision();
         Ok(())
@@ -510,7 +510,7 @@ impl Application {
 
     fn placement(&self, id: u64) -> Result<dawsu_hitsounding::sound_sets::SoundSetPlacement, String> {
         let hits = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?.composer.hitsounds();
-        hits.placements().iter().find(|p| p.id == id && hits.is_placement_live(p)).cloned().ok_or_else(|| "That sound set placement is gone.".into())
+        hits.placements().iter().find(|p| p.id == id && hits.is_placement_live(p)).cloned().ok_or_else(|| "That saved hit placement is gone.".into())
     }
 
     /// The Sound set placement dialog's view of one placement, from the library index.
@@ -524,7 +524,7 @@ impl Application {
     /// keep their hits. Needs the set's version in the library.
     pub fn set_sound_set_placement_gain(&mut self, id: u64, gain: i32) -> Result<(), String> {
         if self.jobs.busy || self.is_stroke_open() {
-            return Err("Finish the current operation before changing a sound set.".into());
+            return Err("Finish the current operation before changing a saved hit.".into());
         }
         validate_placement_gain(gain)?;
         let p = self.placement(id)?;
@@ -532,7 +532,7 @@ impl Application {
         if digest != p.set_digest {
             return Err(format!("The library has another version of \"{}\". Update the set first.", set.name));
         }
-        let (set, note) = self.rerender_set(&p.set_id, |_| "Set sound set volume".into(), Some((id, gain)))?;
+        let (set, note) = self.rerender_set(&p.set_id, |_| "Set saved hit volume".into(), Some((id, gain)))?;
         self.shell.status = format!("{} set to {gain}%.{note}", set.name);
         self.bump_view_revision();
         Ok(())
@@ -542,7 +542,7 @@ impl Application {
     /// version in the library and its files in the mapset, they follow its values.
     pub fn reset_sound_set_placement(&mut self, id: u64) -> Result<(), String> {
         if self.jobs.busy || self.is_stroke_open() {
-            return Err("Finish the current operation before changing a sound set.".into());
+            return Err("Finish the current operation before changing a saved hit.".into());
         }
         let p = self.placement(id)?;
         let current = match read_library_version(self.shell.preferences.hitsound_library.as_deref(), &p.set_id) {
@@ -557,7 +557,7 @@ impl Application {
         };
         let composer = &mut self.doc_session.document.as_mut().expect("open document").composer;
         composer.reset_placement(id, current.as_ref().map(|(d, h)| (d.as_str(), h.as_slice())));
-        self.shell.status = "Sound set edits reset.".into();
+        self.shell.status = "Saved hit edits reset.".into();
         self.sync_audio();
         self.bump_view_revision();
         Ok(())
@@ -566,11 +566,11 @@ impl Application {
     /// Unlink: removes the placement's link as one undo step; its hits stay.
     pub fn unlink_sound_set_placement(&mut self, id: u64) -> Result<(), String> {
         if self.jobs.busy || self.is_stroke_open() {
-            return Err("Finish the current operation before changing a sound set.".into());
+            return Err("Finish the current operation before changing a saved hit.".into());
         }
         self.placement(id)?;
         self.doc_session.document.as_mut().expect("open document").composer.unlink_placement(id);
-        self.shell.status = "Sound set unlinked. Its hits stay.".into();
+        self.shell.status = "Saved hit unlinked. Its hits stay.".into();
         self.bump_view_revision();
         Ok(())
     }
@@ -1087,7 +1087,7 @@ pub(crate) mod tests {
         std::fs::write(&f.map, &edited).unwrap();
         let reopened = reopen(&f);
         assert!(links(&reopened).is_empty());
-        assert!(reopened.shell.warnings.iter().any(|w| w.contains("sound set links were not restored")), "{:?}", reopened.shell.warnings);
+        assert!(reopened.shell.warnings.iter().any(|w| w.contains("saved hit links were not restored")), "{:?}", reopened.shell.warnings);
         let hits = reopened.document().unwrap().composer.hitsounds();
         // The set's hitnormal replaced the circle's (D6), so the set saved natively.
         assert_eq!(
@@ -1224,7 +1224,7 @@ pub(crate) mod tests {
         assert_eq!(app.shell.status, "Removed Normal 2 and 1 hit. Undo restores them.");
         assert_eq!(live(&app), 1);
         remove(&mut app, &added[1]);
-        assert_eq!(app.shell.status, "Removed Clap 2 and 1 hit. 1 sound set link no longer applies. Undo restores them.");
+        assert_eq!(app.shell.status, "Removed Clap 2 and 1 hit. 1 saved hit link no longer applies. Undo restores them.");
         assert_eq!(live(&app), 0);
         app.command("undo");
         assert_eq!(live(&app), 1);
@@ -1822,7 +1822,7 @@ Mode:0
         app.doc_session.project = None;
         app.save_with_backups(f.scratch.path("backups"));
         wait(&mut app);
-        assert!(app.shell.error.as_deref().is_some_and(|e| e.contains("Sound set links need a writable editor project")), "{:?}", app.shell.error);
+        assert!(app.shell.error.as_deref().is_some_and(|e| e.contains("Saved hit links need a writable editor project")), "{:?}", app.shell.error);
         assert_eq!(std::fs::read(&f.map).unwrap(), MAP);
     }
 
@@ -1908,8 +1908,8 @@ Mode:0
         assert_eq!(crate::unfinished_record(true, false, false), "Gain recovery could not be finalized.");
         assert_eq!(crate::unfinished_record(false, true, false), "Left-out moments could not be recorded.");
         assert_eq!(crate::unfinished_record(true, true, false), "Gain recovery and left-out moments could not be recorded.");
-        assert_eq!(crate::unfinished_record(false, false, true), "Sound set links could not be recorded.");
-        assert_eq!(crate::unfinished_record(true, true, true), "Gain recovery, left-out moments and sound set links could not be recorded.");
+        assert_eq!(crate::unfinished_record(false, false, true), "Saved hit links could not be recorded.");
+        assert_eq!(crate::unfinished_record(true, true, true), "Gain recovery, left-out moments and saved hit links could not be recorded.");
     }
 
     #[test]
@@ -2017,7 +2017,7 @@ Mode:0
         assert_eq!(sounds_at(&app, 0).iter().map(|s| s.1).collect::<Vec<_>>(), [80, 80]);
         let composer = &app.document().unwrap().composer;
         assert_eq!(composer.history.position(), at + 1);
-        assert_eq!(composer.history.steps().last().copied(), Some("Update sound set Kick and clap"));
+        assert_eq!(composer.history.steps().last().copied(), Some("Update saved hit Kick and clap"));
         assert_eq!(mapset_files(&f), files, "only volumes changed: the snapshot is reused");
         app.command("undo");
         assert_eq!(sounds_at(&app, 0).iter().map(|s| s.1).collect::<Vec<_>>(), [60, 60], "undo takes the update back");
@@ -2395,7 +2395,7 @@ Mode:0
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::copy(&f.set, folder.join("Kick and clap.dawsuset")).unwrap();
         app.seek(1000.0);
-        assert_eq!(app.place_library_sound_set(&map, SET_ID).unwrap_err(), "Still reading the sound set library. Try again.");
+        assert_eq!(app.place_library_sound_set(&map, SET_ID).unwrap_err(), "Still reading the saved hits. Try again.");
         listed(&app);
         app.place_library_sound_set(&map, SET_ID).unwrap();
     }
@@ -2408,7 +2408,7 @@ Mode:0
         let id = app.document().unwrap().composer.hitsounds().placements()[0].id;
         assert_eq!(app.sound_set_placement(id).unwrap().frozen, None);
         std::fs::copy(library_set(&f), f.scratch.path("library").join(LIBRARY_FOLDER).join("copy.dawsuset")).unwrap();
-        assert_eq!(app.sound_set_placement(id).unwrap().frozen.as_deref(), Some("Still reading the sound set library."));
+        assert_eq!(app.sound_set_placement(id).unwrap().frozen.as_deref(), Some("Still reading the saved hits."));
     }
 
     #[test]

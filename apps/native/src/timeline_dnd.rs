@@ -774,6 +774,7 @@ mod tests {
         let lanes = Lanes {
             rows: vec![sample_row(false), sample_row(true)],
             header: vec![HeaderRow::Lane(0), HeaderRow::Lane(1)],
+            others: Default::default(),
             overview: Vec::new(),
             hidden_skin: 0,
             folder_colours: Default::default(),
@@ -805,6 +806,7 @@ mod tests {
         let lanes = Lanes {
             rows: vec![sample_row(true)],
             header: vec![HeaderRow::Lane(0), HeaderRow::Drum { name: "Crash".into(), index: Some(4) }],
+            others: Default::default(),
             overview: Vec::new(),
             hidden_skin: 0,
             folder_colours: Default::default(),
@@ -886,6 +888,7 @@ mod tests {
         let lanes = Lanes {
             rows: vec![make_row("a"), make_row("b"), make_row("c"), make_row("d")],
             header: vec![HeaderRow::Lane(0), HeaderRow::Lane(1), HeaderRow::Lane(2), HeaderRow::Lane(3)],
+            others: Default::default(),
             overview: Vec::new(),
             hidden_skin: 0,
             folder_colours: Default::default(),

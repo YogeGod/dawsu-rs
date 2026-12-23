@@ -216,16 +216,50 @@ pub fn family_order(scene: &SceneSnapshot, rows: Vec<usize>) -> Vec<usize> {
 /// The divider row's label.
 pub const OTHER_LANES_LABEL: &str = "Other lanes in this map";
 
-/// Appends `others` after the listed rows: a [`HeaderRow::Divider`], then one header row each.
-/// Nothing when `others` is empty.
-pub fn append_other_lanes<R>(header: &mut Vec<HeaderRow>, rows: &mut Vec<R>, others: Vec<R>) {
-    if others.is_empty() {
-        return;
+/// The divider group's name in the saved folded folders.
+pub const OTHER_LANES_FOLDER: &str = "other";
+
+/// The lanes under the divider: how many, and whether a click folded them away.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct OtherLanes {
+    pub count: usize,
+    pub folded: bool,
+}
+
+/// Appends `others` after the listed rows: a [`HeaderRow::Divider`], then one header row each
+/// unless they are `folded`. Nothing when `others` is empty.
+pub fn append_other_lanes<R>(header: &mut Vec<HeaderRow>, rows: &mut Vec<R>, others: Vec<R>, folded: bool) -> OtherLanes {
+    let count = others.len();
+    if count > 0 {
+        header.push(HeaderRow::Divider);
     }
-    header.push(HeaderRow::Divider);
     for row in others {
-        header.push(HeaderRow::Lane(rows.len()));
+        if !folded {
+            header.push(HeaderRow::Lane(rows.len()));
+        }
         rows.push(row);
+    }
+    OtherLanes { count, folded }
+}
+
+/// Draws the divider with its lane count; a click folds or shows its lanes.
+pub fn paint_other_lanes(
+    ui: &eframe::egui::Ui,
+    painter: &eframe::egui::Painter,
+    rect: eframe::egui::Rect,
+    others: OtherLanes,
+    actions: &mut Vec<crate::timeline::Action>,
+) {
+    use eframe::egui::{Align2, FontId, Pos2, Role, Sense, WidgetInfo};
+    let p = crate::theme::palette();
+    let resp = ui.interact(rect, ui.scope_id().with("other-lanes-fold"), Sense::click());
+    let label = format!("{OTHER_LANES_LABEL} ({})", others.count);
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
+    let ink = if resp.hovered() { p.text } else { p.muted };
+    let arrow = if others.folded { "▸" } else { "▾" };
+    painter.text(Pos2::new(rect.left() + 12.0, rect.center().y), Align2::LEFT_CENTER, format!("{arrow} {label}"), FontId::proportional(13.0), ink);
+    if resp.on_hover_text(if others.folded { "Show these lanes" } else { "Hide these lanes" }).clicked() {
+        actions.push(crate::timeline::Action::ToggleFolder(OTHER_LANES_FOLDER.to_owned()));
     }
 }
 
@@ -416,11 +450,14 @@ mod tests {
     #[test]
     fn other_lanes_follow_a_divider_and_none_adds_no_divider() {
         let (mut header, mut rows) = (vec![HeaderRow::Lane(0)], vec!["skin"]);
-        append_other_lanes(&mut header, &mut rows, Vec::new());
+        append_other_lanes(&mut header, &mut rows, Vec::new(), false);
         assert_eq!(header, [HeaderRow::Lane(0)]);
-        append_other_lanes(&mut header, &mut rows, vec!["index 2", "file"]);
+        append_other_lanes(&mut header, &mut rows, vec!["index 2", "file"], false);
         assert_eq!(header, [HeaderRow::Lane(0), HeaderRow::Divider, HeaderRow::Lane(1), HeaderRow::Lane(2)]);
-        assert_eq!(rows, ["skin", "index 2", "file"]);
+        let (mut header, mut rows) = (vec![HeaderRow::Lane(0)], vec!["kick"]);
+        let others = append_other_lanes(&mut header, &mut rows, vec!["index 2", "file"], true);
+        assert_eq!((header.len(), rows.len(), others), (2, 3, OtherLanes { count: 2, folded: true }), "folded lanes keep their hits and lose their rows");
+        assert_eq!(rows, ["kick", "index 2", "file"]);
     }
 
     /// (name, group, index, family) of a scene lane.

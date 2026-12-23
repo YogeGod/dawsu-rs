@@ -7,7 +7,7 @@
 use crate::drums::format_midi_note_label;
 use dawsu_application::{
     Application,
-    drum_view::{DrumView, RebuildChanges, RebuildKitPreview, RebuildKitSource, RebuildMode},
+    drum_view::{DrumView, RebuildChanges, RebuildKitItem, RebuildKitPreview, RebuildKitSource, RebuildMode},
 };
 use eframe::egui::{self, CornerRadius, RichText, Stroke};
 use std::collections::HashSet;
@@ -32,6 +32,73 @@ struct ActiveRebuildDialog {
     selection: Vec<bool>,
     confirmed: bool,
     history: u64,
+    list: KitList,
+}
+
+/// Which sounds of the kit the checklist shows. It never changes what is ticked.
+#[derive(Default)]
+struct KitList {
+    search: String,
+    show: KitShow,
+    /// MIDI notes with hits in the open difficulty.
+    used: HashSet<u8>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum KitShow {
+    #[default]
+    All,
+    Core,
+    Used,
+}
+
+/// The pieces a basic kit has, as words in a kit piece's name.
+const CORE_KIT: [&str; 6] = ["kick", "snare", "hat", "tom", "crash", "ride"];
+
+impl KitList {
+    /// The search box and the three filter buttons.
+    fn controls(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            let search = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search kit sounds").desired_width(170.0));
+            search.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Search kit sounds"));
+            for (show, label, hint) in [
+                (KitShow::All, "All sounds", "Show the whole kit"),
+                (KitShow::Core, "Core kit", "Show kicks, snares, hats, toms, crashes and rides"),
+                (KitShow::Used, "Used in map", "Show the drums that have hits in this difficulty"),
+            ] {
+                ui.selectable_value(&mut self.show, show, label).on_hover_text(hint);
+            }
+        });
+    }
+
+    fn searching(&self) -> bool {
+        !self.search.trim().is_empty()
+    }
+
+    fn shows(&self, piece: &str, item: &RebuildKitItem) -> bool {
+        let piece = piece.to_lowercase();
+        let search = self.search.trim().to_lowercase();
+        let found = search.is_empty() || piece.contains(&search) || item.display_name.to_lowercase().contains(&search);
+        found
+            && match self.show {
+                KitShow::All => true,
+                KitShow::Core => CORE_KIT.iter().any(|word| piece.contains(word)),
+                KitShow::Used => self.used.contains(&item.midi_note),
+            }
+    }
+}
+
+/// Plays one kit sound on the loaded instrument, then its MIDI note at the row's right end.
+fn note_and_play(ui: &mut egui::Ui, app: &Application, item: &RebuildKitItem, muted: egui::Color32) {
+    let vst = app.drum_vst().filter(|v| v.is_enabled());
+    let play = ui.add_enabled(vst.is_some(), egui::Button::new(RichText::new("▶").size(10.5)).small());
+    play.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, vst.is_some(), format!("Play {}", item.display_name)));
+    if play.on_disabled_hover_text("Turn the drum instrument on to hear this").clicked()
+        && let Some(vst) = vst
+    {
+        vst.preview(item.midi_note, 100);
+    }
+    ui.label(RichText::new(format_midi_note_label(Some(item.midi_note))).size(11.5).color(muted));
 }
 
 impl RebuildDialogState {
@@ -67,6 +134,7 @@ impl RebuildDialogState {
                     selection: Vec::new(),
                     confirmed: false,
                     history: app.document().unwrap().composer.history.version(),
+                    list: KitList { used: drums.notes_with_hits(app), ..Default::default() },
                 });
             }
             Err(error) => app.set_error(Some(format!("Rebuild Drum Map: {error}"))),
@@ -87,7 +155,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
     let screen = ctx.content_rect();
     let width = 560.0f32.min((screen.width() - 32.0).max(360.0));
     let max_height = 700.0f32.min((screen.height() - 36.0).max(360.0));
-    let scroll_h = (max_height - 345.0).clamp(120.0, 360.0);
+    let scroll_h = (max_height - 373.0).clamp(120.0, 360.0);
 
     let mut spec = crate::chrome::ModalSpec::new("drum-rebuild-dialog", "Rebuild from Instrument", width);
     spec.max_height = max_height;
@@ -183,6 +251,8 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
                     .color(p.muted),
             );
 
+            dialog.list.controls(ui);
+            let list = &dialog.list;
             // Scrollable checklist of kit-piece groups.
             egui::Frame::new()
                 .fill(p.canvas)
@@ -192,12 +262,17 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical().id_salt("drum-rebuild-checklist").max_height(scroll_h).auto_shrink([false, false]).show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 3.0;
+                        let mut hidden = true;
                         for (g_idx, group) in dialog.preview.groups.iter_mut().enumerate() {
+                            if !group.items.iter().any(|item| list.shows(&group.name, item)) {
+                                continue;
+                            }
+                            hidden = false;
                             let total = group.items.len();
                             let selected = group.items.iter().filter(|i| i.included).count();
                             let partial = selected > 0 && selected < total;
                             let mut group_checked = selected > 0;
-                            let expanded = dialog.expanded_groups.contains(&g_idx);
+                            let expanded = list.searching() || dialog.expanded_groups.contains(&g_idx);
 
                             ui.horizontal(|ui| {
                                 if total > 1 {
@@ -234,7 +309,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
 
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     if total == 1 {
-                                        ui.label(RichText::new(format_midi_note_label(Some(group.items[0].midi_note))).size(11.5).color(p.muted));
+                                        note_and_play(ui, app, &group.items[0], p.muted);
                                     } else {
                                         let badge_color = if selected > 0 { p.accent } else { p.muted };
                                         egui::Frame::new()
@@ -250,7 +325,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
                             });
 
                             if total > 1 && expanded {
-                                for item in &mut group.items {
+                                for item in group.items.iter_mut().filter(|item| list.shows(&group.name, item)) {
                                     ui.horizontal(|ui| {
                                         ui.add_space(36.0);
                                         ui.checkbox(&mut item.included, &item.display_name);
@@ -262,11 +337,14 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
                                             ui.label(RichText::new("flex").size(10.5).color(p.muted));
                                         }
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                            ui.label(RichText::new(format_midi_note_label(Some(item.midi_note))).size(11.5).color(p.muted));
+                                            note_and_play(ui, app, item, p.muted);
                                         });
                                     });
                                 }
                             }
+                        }
+                        if hidden {
+                            ui.label(RichText::new("No kit sound matches.").color(p.muted));
                         }
                     });
                 });

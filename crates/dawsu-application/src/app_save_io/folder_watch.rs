@@ -79,7 +79,7 @@ impl Application {
         d.files.sort();
         d.files.dedup();
         if let Err(error) = self.record_written_sets(&[names, kept].concat()) {
-            self.shell.error = Some(format!("The files were written. The sound set record could not be updated: {error}"));
+            self.shell.error = Some(format!("The files were written. The saved hit record could not be updated: {error}"));
             self.bump_view_revision();
         }
     }

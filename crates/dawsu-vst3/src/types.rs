@@ -147,6 +147,36 @@ pub enum VelocityExportMode {
     Tiered { max_interval: u8 },
     /// Emits a separate WAV file for every distinct volume level on each drum pitch.
     ExactPerVolume,
+    /// [`Self::Tiered`] (exact when `max_interval` is 0), but a MIDI pitch with a number above 0
+    /// in `files` gets at most that many WAVs.
+    #[serde(skip)]
+    PerDrum { max_interval: u8, files: [u8; 128] },
+}
+
+impl VelocityExportMode {
+    /// How far apart two strengths of `pitch` may be to share one WAV. `strengths` are sorted,
+    /// each once.
+    pub fn span(self, pitch: u8, strengths: &[u8]) -> u8 {
+        match self {
+            Self::ExactPerVolume => 0,
+            Self::Tiered { max_interval } => max_interval,
+            Self::PerDrum { max_interval, files } => match files.get(usize::from(pitch)) {
+                Some(&most) if most > 0 => (0..127).find(|&span| tier_count(strengths, span) <= usize::from(most)).unwrap_or(127),
+                _ => max_interval,
+            },
+        }
+    }
+}
+
+/// How many groups of strengths at most `span` apart the sorted `strengths` make.
+fn tier_count(strengths: &[u8], span: u8) -> usize {
+    let mut rest = strengths;
+    let mut tiers = 0;
+    while let Some(&low) = rest.first() {
+        rest = &rest[rest.partition_point(|v| v - low <= span)..];
+        tiers += 1;
+    }
+    tiers
 }
 
 impl Default for VelocityExportMode {
@@ -256,22 +286,17 @@ pub fn plan_vst3_drum_export(hits: &[Vst3DrumHit], mode: VelocityExportMode) -> 
         let base_slug = &pitch_slugs[&pitch];
         let slug = if slug_counts.get(base_slug).copied().unwrap_or(0) > 1 { format!("{base_slug}-p{pitch}") } else { base_slug.clone() };
 
-        let clusters: Vec<Vec<(u8, Vec<usize>)>> = match mode {
-            VelocityExportMode::ExactPerVolume => volume_groups.into_iter().map(|entry| vec![entry]).collect(),
-            VelocityExportMode::Tiered { max_interval } => {
-                let mut grouped: Vec<Vec<(u8, Vec<usize>)>> = Vec::new();
-                for (vol, indices) in volume_groups {
-                    if let Some(last) = grouped.last_mut()
-                        && last.first().is_some_and(|(min_vol, _)| vol.saturating_sub(*min_vol) <= max_interval)
-                    {
-                        last.push((vol, indices));
-                    } else {
-                        grouped.push(vec![(vol, indices)]);
-                    }
-                }
-                grouped
+        let span = mode.span(pitch, &volume_groups.keys().copied().collect::<Vec<_>>());
+        let mut clusters: Vec<Vec<(u8, Vec<usize>)>> = Vec::new();
+        for (vol, indices) in volume_groups {
+            if let Some(last) = clusters.last_mut()
+                && last.first().is_some_and(|(min_vol, _)| vol.saturating_sub(*min_vol) <= span)
+            {
+                last.push((vol, indices));
+            } else {
+                clusters.push(vec![(vol, indices)]);
             }
-        };
+        }
 
         for cluster in clusters {
             let min_volume = cluster.first().map(|(v, _)| *v).unwrap_or(5);
@@ -406,6 +431,25 @@ mod tests {
         assert_eq!(weighted_plan.jobs[0].midi_velocity, 95);
         assert_eq!(weighted_plan.jobs[0].hit_count, 4);
         assert_eq!(weighted_plan.saved_files_vs_exact, 1);
+    }
+
+    #[test]
+    fn a_drum_with_a_file_limit_keeps_it_and_the_others_follow_the_shared_mode() {
+        let hit = |pitch, volume| Vst3DrumHit { time_ms: 0.0, pitch, volume, name: format!("Drum {pitch}") };
+        let volumes = [25_u8, 30, 35, 70, 75, 95, 100];
+        let hits: Vec<Vst3DrumHit> = [36, 38].iter().flat_map(|&pitch| volumes.iter().map(move |&volume| hit(pitch, volume))).collect();
+        let count = |max_interval, limit| {
+            let mut files = [0_u8; 128];
+            files[38] = limit;
+            let plan = plan_vst3_drum_export(&hits, VelocityExportMode::PerDrum { max_interval, files });
+            assert_eq!(plan.assignments.len(), hits.len(), "every hit keeps a file");
+            [36, 38].map(|pitch| plan.jobs.iter().filter(|job| job.pitch == pitch).count())
+        };
+        assert_eq!(count(20, 0), [3, 3], "no limit follows the shared mode");
+        assert_eq!(count(20, 1), [3, 1]);
+        assert_eq!(count(20, 2), [3, 2]);
+        assert_eq!(count(20, 5), [3, 4], "5 and 10 apart: no span makes exactly five groups");
+        assert_eq!(count(0, 100), [7, 7], "a high limit is one file per strength");
     }
 
     #[test]

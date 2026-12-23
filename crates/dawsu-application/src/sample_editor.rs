@@ -5,10 +5,11 @@ use crate::Application;
 use crate::media_preview::ListenOwner;
 use crate::mixer_fx::AvailableEffectView;
 use crate::sample_checks::{SampleHealthReport, inspect_pcm};
+pub use crate::sample_editor_bounce::SampleBounceTarget;
 pub use crate::sample_editor_target::SampleEditTarget;
 use crate::sample_editor_vst::SampleEditorVstState;
-pub use crate::sample_editor_vst::{MAX_SAMPLE_EDITOR_VST3, SampleBounceTarget, SampleEditorFxSlotView};
-use crate::sample_editor_vst_chain::{VstSlotRunReport, process_clip_through_vst3_chain};
+pub use crate::sample_editor_vst::{MAX_SAMPLE_EDITOR_VST3, SampleEditorFxSlotView};
+use crate::sample_editor_vst_chain::VstSlotRunReport;
 pub use dawsu_audio::AudioClip;
 use dawsu_foundation::{SampleIdentity, Sound};
 pub use dawsu_sample_editor::{
@@ -60,6 +61,8 @@ pub struct SampleEditorSnapshot {
     /// at the trim start (or the trim result is unclear, then `false`).
     pub leading_silence_trims_nothing: bool,
     pub vst3_slots: Vec<SampleEditorFxSlotView>,
+    /// Whether `vst3_slots` is the lane's list in the Mixer, which Reset leaves alone.
+    pub shared_with_mixer: bool,
     pub available_effects: Vec<AvailableEffectView>,
     pub vst3_sidecar_available: bool,
     pub vst3_loading: bool,
@@ -81,6 +84,8 @@ struct RenderOutcome {
 
 struct RenderSuccess {
     clip: Arc<AudioClip>,
+    /// `clip` without the effects, which the Mixer adds when the timeline plays the lane.
+    lane_clip: Arc<AudioClip>,
     metrics: SampleMetrics,
     waveform: WaveformSummary,
     layer_b_aligned: Option<Arc<AudioClip>>,
@@ -100,6 +105,7 @@ pub(crate) struct SampleEditorState {
     pub(crate) source_clip: Option<Arc<AudioClip>>,
     source_waveform: WaveformSummary,
     edited_clip: Option<Arc<AudioClip>>,
+    lane_clip: Option<Arc<AudioClip>>,
     edited_waveform: WaveformSummary,
     pub(crate) layer_b_clip: Option<Arc<AudioClip>>,
     layer_b_label: Option<String>,
@@ -159,6 +165,7 @@ impl SampleEditorState {
         self.source_clip = None;
         self.source_waveform = WaveformSummary::default();
         self.edited_clip = None;
+        self.lane_clip = None;
         self.edited_waveform = WaveformSummary::default();
         self.layer_b_clip = None;
         self.layer_b_label = None;
@@ -284,7 +291,7 @@ impl Application {
         if &target_played != played {
             return None;
         }
-        self.editor_view.sample_editor.edited_clip.as_ref()
+        self.editor_view.sample_editor.lane_clip.as_ref()
     }
 
     pub fn sample_editor_is_open(&self) -> bool {
@@ -302,6 +309,7 @@ impl Application {
         let target = self.editor_view.sample_editor.target.as_ref()?;
         let source_duration_ms = self.editor_view.sample_editor.source_clip.as_ref().map_or(0.0, |c| c.duration_ms());
         let (is_playing, playhead_frac) = self.sample_editor_playback_state();
+        let vst3_slots = self.sample_editor_vst3_slot_views();
         let available_lanes = self
             .doc_session
             .document
@@ -323,9 +331,7 @@ impl Application {
             can_replace_lane: target.can_replace_lane() && self.doc_session.document.is_some(),
             can_bounce_new_lane: self.doc_session.document.is_some(),
             recipe: self.editor_view.sample_editor.recipe.clone(),
-            is_dirty: !self.editor_view.sample_editor.recipe.is_default()
-                || self.editor_view.sample_editor.layer_b_clip.is_some()
-                || !self.editor_view.sample_editor.vst.slots.is_empty(),
+            is_dirty: !self.editor_view.sample_editor.recipe.is_default() || self.editor_view.sample_editor.layer_b_clip.is_some() || !vst3_slots.is_empty(),
             can_undo: !self.editor_view.sample_editor.undo.is_empty(),
             can_redo: !self.editor_view.sample_editor.redo.is_empty(),
             ab_original: self.editor_view.sample_editor.ab_original,
@@ -345,10 +351,11 @@ impl Application {
             view_start_frac: self.editor_view.sample_editor.view_start_frac,
             view_end_frac: self.editor_view.sample_editor.view_end_frac,
             leading_silence_trims_nothing: self.leading_silence_trims_nothing(),
-            vst3_slots: self.sample_editor_vst3_slot_views(),
+            vst3_slots,
+            shared_with_mixer: matches!(target, SampleEditTarget::Lane { .. }),
             available_effects: self.sample_editor_available_effects(),
             vst3_sidecar_available: self.editor_view.sample_editor.vst.sidecar_available,
-            vst3_loading: self.editor_view.sample_editor.vst.is_loading(),
+            vst3_loading: self.editor_view.sample_editor.vst.is_loading() || self.jobs.async_jobs.is_adding_mixer_fx(),
             bouncing: self.editor_view.sample_editor.vst.is_bouncing(),
             pending_silent_bounce: self.editor_view.sample_editor.vst.pending_silent_bounce.clone(),
         })
@@ -429,7 +436,7 @@ impl Application {
         if !self.editor_view.sample_editor.open {
             return;
         }
-        let had_vst = !self.editor_view.sample_editor.vst.slots.is_empty()
+        let had_vst = !self.sample_editor_vst3_slot_views().is_empty()
             || self.editor_view.sample_editor.vst.is_loading()
             || self.editor_view.sample_editor.vst.is_bouncing()
             || self.editor_view.sample_editor.vst.pending_silent_bounce.is_some();
@@ -661,7 +668,7 @@ impl Application {
         let generation = self.editor_view.sample_editor.generation;
         let recipe = self.editor_view.sample_editor.recipe.clone();
         let layer_b = self.editor_view.sample_editor.layer_b_clip.clone();
-        let vst_slots = self.editor_view.sample_editor.vst.active_job_slots();
+        let effects = self.sample_editor_job_effects();
         let label = self.editor_view.sample_editor.target.as_ref().map_or_else(|| "sample.wav".into(), |t| t.label().to_string());
         let view_start = self.editor_view.sample_editor.view_start_frac;
         let view_end = self.editor_view.sample_editor.view_end_frac;
@@ -669,18 +676,21 @@ impl Application {
         let spawned = std::thread::Builder::new().name("dawsu-sample-editor".into()).spawn(move || {
             let outcome = match render_pre_fx(&source, layer_b.as_deref(), &recipe) {
                 Err(e) => RenderOutcome { generation, result: RenderResult::Err(e.to_string()), slot_reports: Vec::new() },
-                Ok(pre) => match process_clip_through_vst3_chain(pre.clip.clone(), &vst_slots, &cancel) {
+                Ok(pre) => match effects.run(pre.clip.clone(), &cancel) {
                     None => RenderOutcome { generation, result: RenderResult::Cancelled, slot_reports: Vec::new() },
                     Some((fx_clip, slot_reports)) => {
-                        let rendered = finalize_post_fx(pre, if vst_slots.is_empty() { None } else { Some(fx_clip) }, &recipe);
+                        let without_effects = (!effects.is_empty()).then(|| Arc::new(finalize_post_fx(pre.clone(), None, &recipe).clip));
+                        let rendered = finalize_post_fx(pre, (!effects.is_empty()).then_some(fx_clip), &recipe);
                         let waveform = build_waveform_summary(&rendered.clip, view_start, view_end, WAVEFORM_COLUMNS);
                         let layer_b_waveform =
                             rendered.layer_b_aligned.as_ref().map(|b| build_waveform_summary(b, view_start, view_end, WAVEFORM_COLUMNS)).unwrap_or_default();
                         let health = inspect_rendered(&label, &rendered.clip);
+                        let clip = Arc::new(rendered.clip);
                         RenderOutcome {
                             generation,
                             result: RenderResult::Ready(Box::new(RenderSuccess {
-                                clip: Arc::new(rendered.clip),
+                                lane_clip: without_effects.unwrap_or_else(|| Arc::clone(&clip)),
+                                clip,
                                 metrics: rendered.metrics,
                                 waveform,
                                 layer_b_aligned: rendered.layer_b_aligned.map(Arc::new),
@@ -740,6 +750,7 @@ impl Application {
                             ok.layer_b_waveform
                         };
                         se.edited_clip = Some(ok.clip);
+                        se.lane_clip = Some(ok.lane_clip);
                         se.metrics = Some(ok.metrics);
                         se.edited_waveform = waveform;
                         se.layer_b_aligned = ok.layer_b_aligned;

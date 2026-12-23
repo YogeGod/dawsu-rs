@@ -161,7 +161,7 @@ pub fn record_recent(recent: &[String], id: &str) -> Vec<String> {
 
 /// Where the recent commands are kept (Tauri keeps them in its localStorage).
 fn recent_file() -> std::path::PathBuf {
-    dawsu_application::data_folder().join("palette-recent.json")
+    crate::prefs::data::folder().join("palette-recent.json")
 }
 
 /// `readRecent`: the kept list, or none when it is missing or unreadable.

@@ -290,7 +290,7 @@ It keeps the workflow focused on straightforward hitsounding for **osu!stable** 
 <tr>
 <td width="33%" valign="top">
 <b>No accounts, no telemetry</b><br>
-Only goes online to check GitHub Releases for updates and, if you ask for drum stems, download the local model once. See <a href="PRIVACY.md">PRIVACY.md</a>.
+Only goes online to check GitHub Releases for updates and, if you ask for drum stems or a free SoundFont, download it once. See <a href="PRIVACY.md">PRIVACY.md</a>.
 </td>
 <td width="33%" valign="top">
 <b>Verified updates</b><br>

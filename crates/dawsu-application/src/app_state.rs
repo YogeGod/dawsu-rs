@@ -141,6 +141,7 @@ pub(crate) struct DocSessionState {
     pub(crate) external_osu_changed: bool,
     pub(crate) sample_watch: sample_watch::Watch,
     pub(crate) osu_watch: osu_watch::OsuWatch,
+    pub(crate) played_on_disk: crate::unused_sounds::PlayedOnDisk,
 }
 
 pub(crate) struct PlaybackState {
@@ -272,6 +273,9 @@ pub(crate) struct KeysoundState {
 pub(crate) struct PluginsState {
     pub(crate) vst3: vst3::Vst3Manager,
     pub(crate) mixer_fx: mixer_fx::MixerFxManager,
+    pub(crate) mixer_write: Option<crate::mixer_write::MixerWrite>,
+    /// Sounds that a bounce or the Mixer made a new version of, and those versions.
+    pub(crate) mixer_versions: BTreeSet<SampleIdentity>,
     pub(crate) drum_vst: Option<drum_vst::DrumVstLiveHandle>,
     pub(crate) drum_vst_loading: bool,
     pub(crate) drum_vst_job: Option<mpsc::Receiver<JobResult>>,
@@ -282,6 +286,7 @@ pub(crate) struct PluginsState {
     #[cfg(test)]
     pub(crate) drum_vst_restore_hold: Option<Arc<AtomicBool>>,
     pub(crate) stem_separation: stem_separation::StemSeparationManager,
+    pub(crate) free_soundfont: Option<crate::free_soundfonts::FreeSoundFontDownload>,
     pub(crate) live_sync: live_sync::LiveSyncHandle,
 }
 

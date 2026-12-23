@@ -9,6 +9,7 @@
 
 use dawsu_application::Application;
 use dawsu_application::view::SceneSnapshot;
+use dawsu_application::wheel::{WheelAction, WheelKeys};
 use eframe::egui::{self, RichText};
 
 pub const PLAYBACK_SPEEDS: [f64; 6] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5];
@@ -70,6 +71,33 @@ pub fn wheel_intent(osu: bool, ctrl: bool, shift: bool, alt: bool, horizontal: b
     [rows, snap, zoom, pan, seek]
 }
 
+/// What the wheel does over the timeline with `keys` held, in a preset the user did not change.
+pub fn preset_wheel(osu: bool, keys: WheelKeys) -> WheelAction {
+    let ctrl = matches!(keys, WheelKeys::Ctrl | WheelKeys::CtrlShift);
+    let shift = matches!(keys, WheelKeys::Shift | WheelKeys::CtrlShift);
+    let [rows, snap, zoom, pan, seek] = wheel_intent(osu, ctrl, shift, keys == WheelKeys::Alt, false, true);
+    match () {
+        () if rows => WheelAction::LaneHeight,
+        () if snap => WheelAction::Snap,
+        () if zoom => WheelAction::Zoom,
+        () if pan => WheelAction::Pan,
+        () if seek && shift => WheelAction::SeekFar,
+        () if seek => WheelAction::Seek,
+        () => WheelAction::ScrollLanes,
+    }
+}
+
+/// What the wheel does over the timeline with `keys` held.
+pub fn wheel_action(app: &Application, osu: bool, keys: WheelKeys) -> WheelAction {
+    app.wheel_choice(osu, keys).unwrap_or_else(|| preset_wheel(osu, keys))
+}
+
+/// `wheel_hints` with the user's own choices.
+fn wheel_hints_now(app: &Application, osu: bool) -> [Option<&'static str>; 5] {
+    [WheelAction::LaneHeight, WheelAction::Snap, WheelAction::Zoom, WheelAction::Pan, WheelAction::Seek]
+        .map(|action| WheelKeys::ALL.into_iter().find(|keys| wheel_action(app, osu, *keys) == action).map(WheelKeys::name))
+}
+
 pub fn tool_title(name: &str, key: Option<&str>) -> String {
     match key.filter(|k| !k.is_empty()) {
         Some(key) => format!("{name} ({key})"),
@@ -81,7 +109,7 @@ pub fn tool_title(name: &str, key: Option<&str>) -> String {
 pub fn preset_summary(preset: &str) -> String {
     let osu = preset == "osu!";
     let lead = if osu { "osu! Editor: arrow keys move on snap, Space plays." } else { "DAW-like: the editor\u{2019}s default timeline shortcuts." };
-    let tools = if osu { "1 Select, 2 Draw, 4 Erase, 5 Mute, 6 Ramp" } else { "1 Select, 2 Grab, 3 Draw, 4 Erase, 5 Mute, 6 Ramp" };
+    let tools = if osu { "1 Select, 2 Draw, 4 Erase, 5 Mute, 6 Ramp" } else { "1 Select, 2 Draw, 3 Erase, 4 More tools, 5 Mute, 6 Ramp" };
     let hints = wheel_hints(preset);
     let wheel: Vec<String> = [(2, "zooms"), (1, "steps the snap"), (3, "pans"), (4, "seeks")]
         .iter()
@@ -90,10 +118,9 @@ pub fn preset_summary(preset: &str) -> String {
     format!("{lead} Tools: {tools}. {}.", wheel.join(", "))
 }
 
-/// `hintsFor`: the hover hints for a zone (and, on the timeline, the tool and preset).
-pub fn hints_for(zone: &str, tool: &str, preset: &str) -> Vec<(String, &'static str)> {
+/// `hintsFor`: the hover hints for a zone (and, on the timeline, the tool and the wheel's gestures).
+pub fn hints_for(zone: &str, tool: &str, wheel: [Option<&'static str>; 5]) -> Vec<(String, &'static str)> {
     let row = |keys: &str, action: &'static str| (keys.to_string(), action);
-    let wheel = wheel_hints(preset);
     match zone {
         "timeline" => {
             // A wheel row (zoom 2, seek 4) is left out when the preset has no wheel for it.
@@ -330,8 +357,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                     .map(str::to_string)
                     .unwrap_or_else(|| if app.status().is_empty() && busy { "Working…".into() } else { app.status().to_string() });
                 let priority = app.error().is_some() || busy;
-                let effective_preset = if app.live_sync_osu_scroll_active() { "osu!" } else { app.preferences().key_preset.as_str() };
-                let hints = if has_map && !priority { hints_for(zone, crate::tools::name(app.tool()), effective_preset) } else { Vec::new() };
+                let osu = app.live_sync_osu_scroll_active() || app.preferences().key_preset == "osu!";
+                let hints = if has_map && !priority { hints_for(zone, crate::tools::name(app.tool()), wheel_hints_now(app, osu)) } else { Vec::new() };
                 if hints.is_empty() {
                     ui.add(egui::Label::new(RichText::new(&status).size(13.0).color(if app.error().is_some() { p.error } else { p.secondary })).truncate())
                         .on_hover_text(&status);
@@ -381,7 +408,7 @@ mod tests {
             assert_eq!(crate::zoom_sliders::zoom_slider_value(x[0].as_f64().unwrap_or(f64::NAN)), x[1].as_f64().unwrap(), "{x}");
         }
         for x in c["hints"].as_array().unwrap() {
-            let got = hints_for(x[0].as_str().unwrap_or(""), x[1].as_str().unwrap(), x[2].as_str().unwrap());
+            let got = hints_for(x[0].as_str().unwrap_or(""), x[1].as_str().unwrap(), wheel_hints(x[2].as_str().unwrap()));
             let want: Vec<(String, &str)> =
                 x[3].as_array().unwrap().iter().map(|h| (h["keys"].as_str().unwrap().to_string(), h["action"].as_str().unwrap())).collect();
             assert_eq!(got, want, "{x}");
@@ -403,6 +430,19 @@ mod tests {
                 assert_eq!(got[i], x[1][name].as_bool().unwrap(), "{x} {name}");
             }
         }
+    }
+
+    #[test]
+    fn the_hints_follow_the_users_wheel() {
+        let mut app = Application::headless();
+        for preset in ["osu!", "DAW"] {
+            app.choose_key_preset(preset);
+            assert_eq!(wheel_hints_now(&app, preset == "osu!"), wheel_hints(preset), "{preset}");
+        }
+        app.choose_wheel(WheelKeys::None, Some(WheelAction::Zoom));
+        app.choose_wheel(WheelKeys::Ctrl, Some(WheelAction::Nothing));
+        assert_eq!(wheel_hints_now(&app, false)[2], Some("Wheel"));
+        assert_eq!(wheel_hints_now(&app, true), wheel_hints("osu!"), "the other preset keeps its own");
     }
 
     #[test]

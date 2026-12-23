@@ -9,8 +9,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Hard ceiling on indexed audio files per media root so huge folders stay bounded.
-pub const MAX_MEDIA_POOL_FILES: usize = 8_000;
+/// Ceiling on indexed audio files per media root, far above real sample libraries: it only stops a
+/// wrong folder (a whole drive) from filling memory.
+pub const MAX_MEDIA_POOL_FILES: usize = 100_000;
 const CACHE_VERSION: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

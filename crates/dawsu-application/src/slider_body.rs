@@ -540,8 +540,8 @@ impl Application {
             .find(|idx| !reserved.contains(idx) && !taken_stems.contains(&format!("{slug}-slidertick{idx}")))
             .ok_or("No free custom slider tick index available in this mapset")?;
         let filename = format!("{slug}-slidertick{idx}.{ext}");
+        self.add_new_sound(&filename, &bytes)?;
         let doc = self.doc_session.document.as_mut().expect("checked above");
-        doc.pending.add(&filename, &bytes)?;
         doc.composer.history.update_external(|hits| hits.add_folder_samples(std::slice::from_ref(&filename)));
         self.playback.samples.insert(SampleIdentity::File(filename.clone()), clip);
         self.set_slider_tick_override(body_index, time_ms, Some((set, idx)))?;

@@ -388,9 +388,13 @@ pub(crate) fn active_row(ui: &mut egui::Ui, filters: &mut BrowserFilters, facets
 
 pub(crate) const AUTO_FIT_TOOLTIP: &str = "Replace samples in matching osu! slots and add unmatched samples as lanes. Undo once to reverse the batch.";
 
-pub(crate) fn group_label(scope: &str, count: usize, auto: bool) -> String {
-    let verb = if auto { "Auto-fit" } else { "Import" };
-    format!("{verb} {scope} ({count})")
+/// What the import button does: new lanes, or replacing the sounds that share an osu! slot.
+pub(crate) fn group_label(count: usize, auto: bool) -> String {
+    match (auto, count) {
+        (true, _) => format!("Replace matching slots ({count})"),
+        (false, 1) => "Add 1 lane".into(),
+        (false, _) => format!("Add {count} lanes"),
+    }
 }
 
 pub(crate) struct PackImportState {
@@ -417,7 +421,7 @@ pub(crate) fn pack_import_strip(ui: &mut egui::Ui, info: PackImportState, auto_f
             return false;
         }
     }
-    let label = group_label(scope, info.shown, *auto_fit_pack);
+    let label = group_label(info.shown, *auto_fit_pack);
     let tip = if *auto_fit_pack { AUTO_FIT_TOOLTIP.to_owned() } else { format!("Add or reveal lanes for all matching files in this {scope}.") };
     let clicked = button(ui, &label, egui::vec2(ui.available_width(), 30.), Style::Group, reason, &tip).clicked();
     ui.checkbox(auto_fit_pack, RichText::new("Auto-fit to current map").size(11.)).on_hover_text(AUTO_FIT_TOOLTIP);

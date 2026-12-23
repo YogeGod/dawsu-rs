@@ -16,9 +16,9 @@ Switch the mode bar from **Hitsounds** to **Drums** to work in drum-kit rows ins
 - **Musical Typing on drums:** Press <kbd>Alt</kbd>+<kbd>K</kbd> to play drum rows from your computer keyboard without recording, or arm a row to tap-record into it.
 - **Drum VST3 instrument menu:** Click **Scan VST3** to find installed VST3 drum instruments, select one to hear mapped lanes played live by your VST3 plugin, and open **VST3 Settings & State…** when needed.
 - **Bounce VST3 Kit…:** Render your VST3 drum performance into osu!-ready hitsound samples:
-  - Set **Velocity mode** to **Smart 3-Tier (Ghost / Mid / Hard)** or **Exact per volume**, and **Format** to **Ogg Vorbis (.ogg · -1.5 dBFS)** or **16-bit WAV (.wav · -1.0 dBFS)**.
+  - Set **Velocity mode** to **Group nearby strengths** or **Exact strengths**, give a drum its own number of files in the list if you want, and set **Format** to **Ogg Vorbis (.ogg · -1.5 dBFS)** or **16-bit WAV (.wav · -1.0 dBFS)**.
   - Enable **Auto-trim (-60 dBFS)** and **Uniform kit peak normalize**.
-  - Click **Render preview**, watch the live **.osz size estimate** against osu!'s `10.0 MB` ranking ceiling, audition individual rendered samples, then click **Commit N Samples to [Hitsounds] →**.
+  - Click **Render preview**, watch the live **.osz size estimate** against osu!'s `10.0 MB` ranking ceiling, audition individual rendered samples, then click **Commit N Samples to [Hitsounds] →**. To do both in one click, use **Render and commit to [Hitsounds] →**: it stops at the preview when a sound is cut off or the files are too big.
 
 ---
 
@@ -46,6 +46,7 @@ To make dense tracks easier to hear when mapping drums or percussion:
 
 Click **Keysounds** on the mode bar (or **Map → Keysounds & VST3…**) to swap the timeline into the **Keysounding Piano Roll** (click **Hitsounds** to return):
 
+- **Free instruments:** Open the instrument menu and choose **Free SoundFonts**: an upright piano, glass bells, a Spanish guitar and synth drums. dawsu! downloads one when you click it and loads it on the track. All are public domain (CC0), so you may use the sounds in any map. **Free plug-ins…** lists free VST3 plug-ins with links to their makers; dawsu! installs none of them.
 - **Instruments without extra plugins:** Click **Load SFZ / SF2…** to load any `.sfz` or `.sf2` SoundFont directly using dawsu!'s built-in sampler (with preset selection), or open the track's instrument menu (`▾`) and pick a plugin under **VST3 instruments** (click **Scan VST3** first if the list is empty). You can also test `.sf2`/`.sfz` files in **Preferences → MIDI Input & VST3**.
 - **Composing, recording & importing:**
   - Click in the grid to place notes, drag to move, drag the right edge to resize, right-click or press <kbd>Delete</kbd> to remove, and drag velocity bars underneath.

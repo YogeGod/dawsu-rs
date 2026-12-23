@@ -3,6 +3,8 @@
 //! the current keymap; a row whose Tauri version opens a JavaScript flow stays off until that flow
 //! is ported, and says so.
 
+pub(crate) mod free_plugins;
+
 use crate::menus_data::{MENUS, Row};
 use crate::ux_hints::{self, HintContext};
 use dawsu_application::Application;
@@ -20,7 +22,7 @@ pub enum Ask {
 }
 
 /// The menu rows (by id) the native app answers itself (a window, a file pick) instead of running a catalogue command.
-pub const WINDOWS: [&str; 36] = [
+pub const WINDOWS: [&str; 37] = [
     "sampleBrowser",
     "separateDrumsAi",
     "attachDrumStem",
@@ -39,6 +41,7 @@ pub const WINDOWS: [&str; 36] = [
     "helpWiki",
     "helpFaq",
     "helpBugReport",
+    "freePlugins",
     "revertOriginal",
     "undoRevert",
     "copyHitsounds",
@@ -60,7 +63,7 @@ pub const WINDOWS: [&str; 36] = [
 ];
 
 /// The rows that work with no difficulty open (`enabled: "idle"` in Tauri `commands.js`, plus `quickStart`).
-const WITHOUT_MAP: [&str; 12] = [
+const WITHOUT_MAP: [&str; 13] = [
     "preferences",
     "folders",
     "quickStart",
@@ -70,6 +73,7 @@ const WITHOUT_MAP: [&str; 12] = [
     "helpWiki",
     "helpFaq",
     "helpBugReport",
+    "freePlugins",
     "audioOutput",
     "importOsz",
     "shortcuts",
@@ -367,6 +371,7 @@ const OVERVIEW_ON: &[&str] = &[
     "helpWiki",
     "helpFaq",
     "helpBugReport",
+    "freePlugins",
     "openCrashLogs",
 ];
 
@@ -804,6 +809,7 @@ mod tests {
             "helpWiki",
             "helpFaq",
             "helpBugReport",
+            "freePlugins",
             "openCrashLogs",
         ];
         let most = Rules {

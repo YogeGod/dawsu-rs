@@ -9,13 +9,15 @@
 //!   osu.Game.Rulesets.Osu/Beatmaps/OsuBeatmapProcessor.cs (ApplyStacking, applyStacking, applyStackingOld)
 //!   osu.Game/Rulesets/Objects/Types/IHasPathWithRepeats.cs (CurvePositionAt, ProgressAt, SpanAt)
 
+pub mod catch;
+
 use std::collections::HashMap;
 
 use crate::lazer::slider_path::{self, FIRST_LAZER_VERSION, SliderGeometry};
 use crate::lazer::vector::Vector2;
 use crate::rules::{self, Answer, Kind};
 use dawsu_osu_format::number::{MAX_PARSE_VALUE, parse_float, parse_int};
-use dawsu_osu_format::{LineId, ObjectKind, OsuFile};
+use dawsu_osu_format::{HitObject, LineId, ObjectKind, OsuFile, SliderFields};
 
 /// `OsuHitObject.OBJECT_RADIUS`.
 pub const OBJECT_RADIUS: f32 = 64.0;
@@ -91,33 +93,20 @@ pub fn playfield(file: &OsuFile) -> Option<Playfield> {
     let Answer::Objects(answers) = rules::answer(file, &[]) else { return None };
     let version = file.format_version().unwrap_or(LATEST_VERSION);
     let hit_objects = file.hit_objects();
-    let raw: HashMap<LineId, &dawsu_osu_format::HitObject> = hit_objects.iter().map(|o| (o.line(), o)).collect();
-
-    let float = |key: &str| file.value("Difficulty", key).and_then(|v| parse_float(&v, MAX_PARSE_VALUE).ok());
-    // BeatmapDifficulty defaults to 5; without its own line the approach rate is the overall difficulty.
-    let overall = float("OverallDifficulty").unwrap_or(5.0);
-    let circle_size = float("CircleSize").unwrap_or(5.0).clamp(0.0, 10.0);
-    let approach_rate = float("ApproachRate").unwrap_or(overall).clamp(0.0, 10.0);
+    let raw: HashMap<LineId, &HitObject> = hit_objects.iter().map(|o| (o.line(), o)).collect();
     let stack_leniency = file.general("StackLeniency").and_then(|v| parse_float(&v, MAX_PARSE_VALUE).ok()).unwrap_or(0.7);
 
-    let scale = scale_from_circle_size(circle_size);
-    let preempt = f64::from(difficulty_range_int(f64::from(approach_rate), 1800.0, 1200.0, 450.0));
+    let (scale, preempt) = scale_and_preempt(file);
     let fade_in = 400.0 * (preempt / 450.0).min(1.0);
 
     let mut objects: Vec<PlayfieldObject> = answers
         .iter()
         .filter_map(|answer| {
             let o = raw.get(&answer.line)?;
-            let (x, y) = (o.x().clamp(0.0, 512.0), o.y().clamp(0.0, 512.0));
-            let position = if version >= FIRST_LAZER_VERSION { Vector2::new(x, y) } else { Vector2::new(x.trunc(), y.trunc()) };
             // Every spinner sits in the playfield's centre (ConvertHitObjectParser.cs:162).
-            let position = if matches!(o.kind(), ObjectKind::Spinner { .. }) { Vector2::new(256.0, 192.0) } else { position };
+            let position = if matches!(o.kind(), ObjectKind::Spinner { .. }) { Vector2::new(256.0, 192.0) } else { position(o, version) };
             let (path, span_count) = match (o.kind(), &answer.slider) {
-                (ObjectKind::Slider(fields), Some(slider)) => {
-                    let points = slider_path::parse_curve(&fields.curve, position, version).ok()?;
-                    let length = fields.length.map(|l| l.max(0.0)).filter(|l| *l != 0.0);
-                    (Some(SliderGeometry::new(&points, length, true)), slider.repeat_count + 1)
-                }
+                (ObjectKind::Slider(fields), Some(slider)) => (Some(geometry(fields, position, version)?), slider.repeat_count + 1),
                 _ => (None, 1),
             };
             Some(PlayfieldObject {
@@ -144,6 +133,29 @@ pub fn playfield(file: &OsuFile) -> Option<Playfield> {
         apply_stacking_old(&mut objects, threshold);
     }
     Some(Playfield { scale, radius: OBJECT_RADIUS * scale, preempt, fade_in, objects })
+}
+
+/// `Scale` from the circle size and `TimePreempt` from the approach rate.
+fn scale_and_preempt(file: &OsuFile) -> (f32, f64) {
+    let float = |key: &str| file.value("Difficulty", key).and_then(|v| parse_float(&v, MAX_PARSE_VALUE).ok());
+    // BeatmapDifficulty defaults to 5; without its own line the approach rate is the overall difficulty.
+    let overall = float("OverallDifficulty").unwrap_or(5.0);
+    let circle_size = float("CircleSize").unwrap_or(5.0).clamp(0.0, 10.0);
+    let approach_rate = float("ApproachRate").unwrap_or(overall).clamp(0.0, 10.0);
+    (scale_from_circle_size(circle_size), f64::from(difficulty_range_int(f64::from(approach_rate), 1800.0, 1200.0, 450.0)))
+}
+
+/// `Position`, as the decoder reads it.
+fn position(o: &HitObject, version: u32) -> Vector2 {
+    let (x, y) = (o.x().clamp(0.0, 512.0), o.y().clamp(0.0, 512.0));
+    if version >= FIRST_LAZER_VERSION { Vector2::new(x, y) } else { Vector2::new(x.trunc(), y.trunc()) }
+}
+
+/// A slider's path from its head at `position`.
+fn geometry(fields: &SliderFields, position: Vector2, version: u32) -> Option<SliderGeometry> {
+    let points = slider_path::parse_curve(&fields.curve, position, version).ok()?;
+    let length = fields.length.map(|l| l.max(0.0)).filter(|l| *l != 0.0);
+    Some(SliderGeometry::new(&points, length, true))
 }
 
 /// `LegacyRulesetExtensions.CalculateScaleFromCircleSize` with the fudge the osu! ruleset applies.

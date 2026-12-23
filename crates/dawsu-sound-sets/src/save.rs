@@ -46,23 +46,23 @@ pub fn validate_save_selection(hits: &Hitsounds, selected: &[(MomentId, SampleId
     let refused = |why: String| SaveSetError::Refused(why);
     let name = name.trim();
     if name.is_empty() {
-        return Err(refused("Name the sound set.".into()));
+        return Err(refused("Name the saved hit.".into()));
     }
     if name.encode_utf16().count() > 128 {
-        return Err(refused("A sound set name can have at most 128 characters.".into()));
+        return Err(refused("A saved hit name can have at most 128 characters.".into()));
     }
     if selected.is_empty() {
-        return Err(refused("Select the sounds to save as a sound set.".into()));
+        return Err(refused("Select the sounds to save.".into()));
     }
     let mut keys: Vec<(usize, &SampleIdentity)> = selected.iter().map(|(m, lane)| (m.0, lane)).collect();
     keys.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
     let mut times: BTreeSet<u64> = BTreeSet::new();
     for &(moment_idx, _) in &keys {
-        let moment = hits.moments().get(moment_idx).ok_or_else(|| refused("Select the sounds to save as a sound set.".into()))?;
+        let moment = hits.moments().get(moment_idx).ok_or_else(|| refused("Select the sounds to save.".into()))?;
         times.insert(moment.time().ms().to_bits());
     }
     if times.len() != 1 {
-        return Err(refused("Select sounds at one time to save a sound set.".into()));
+        return Err(refused("Select sounds at one time to save them as one hit.".into()));
     }
     let mut lanes: Vec<(SampleIdentity, i32)> = Vec::new();
     let mut silent = 0;
@@ -82,7 +82,7 @@ pub fn validate_save_selection(hits: &Hitsounds, selected: &[(MomentId, SampleId
         return Err(refused("Every selected sound is silent. Select sounds you can hear.".into()));
     }
     if lanes.len() > 128 {
-        return Err(refused("A sound set holds at most 128 sounds.".into()));
+        return Err(refused("A saved hit holds at most 128 sounds.".into()));
     }
     Ok(SelectionValidation { name: name.to_string(), silent, lanes })
 }
@@ -100,7 +100,7 @@ pub fn prepare_save_sound_set_items(
     let mut total = 0u64;
     for (identity, volume) in validation.lanes {
         let name = lane_name(&identity);
-        let unusable = |why: &str| refused(format!("{name} {why}, so it can't go in a sound set."));
+        let unusable = |why: &str| refused(format!("{name} {why}, so it can't go in a saved hit."));
         let unreadable = || refused(format!("Could not read {name}. Check that another program is not using it."));
         let model = hits.lane(&identity).ok_or_else(|| unusable("has no lane"))?;
         let path = resolve_sample(model).map_err(|_| unusable("wasn't found"))?;
@@ -117,7 +117,7 @@ pub fn prepare_save_sound_set_items(
         }
         total += size;
         if total > 64 * 1024 * 1024 {
-            return Err(refused("The selected sounds are over 64 MB together, so they can't be one sound set.".into()));
+            return Err(refused("The selected sounds are over 64 MB together, so they can't be one saved hit.".into()));
         }
         let lane = SetLane { source, name: file, missing: false, kept: Default::default() };
         items.push(PreparedSaveSoundSetItem { original_key: lane.key(), lane, volume, path, lane_name: name });
@@ -130,7 +130,7 @@ pub fn execute_save_sound_set(prepared: PreparedSaveSoundSet) -> Result<(String,
     let PreparedSaveSoundSet { library, name, silent, items } = prepared;
     let lower = name.to_lowercase();
     if library_sets(&library).0.iter().any(|(_, s)| s.name.trim().to_lowercase() == lower) {
-        return Err(SaveSetError::NameTaken(format!("The library already has a sound set named \"{name}\". Choose another name.")));
+        return Err(SaveSetError::NameTaken(format!("The library already has a saved hit named \"{name}\". Choose another name.")));
     }
     let mut captured = Vec::with_capacity(items.len());
     for item in items {
