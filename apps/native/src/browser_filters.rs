@@ -49,6 +49,7 @@ pub fn show_top_bar(ui: &mut egui::Ui, app: &mut Application, state: &mut Browse
         let custom_folders = app.preferences().custom_media_folders.clone();
         let is_custom = matches!(state.location, MediaLocation::Custom { .. });
         let has_doc = app.document().is_some();
+        let keysounds = state.editor_mode.is_keysounds();
 
         let menu = |ui: &mut egui::Ui| {
             if ui.selectable_label(state.location == MediaLocation::Mapset, "Mapset Folder").clicked() {
@@ -75,11 +76,8 @@ pub fn show_top_bar(ui: &mut egui::Ui, app: &mut Application, state: &mut Browse
                 open_os = true;
             }
             // A lane needs an open difficulty: without one the picker would open and do nothing.
-            if ui
-                .add_enabled(has_doc, egui::Button::new("Browse file for active lane…"))
-                .on_disabled_hover_text("Open a difficulty first: the file goes to one of its lanes.")
-                .clicked()
-            {
+            let why = if has_doc { crate::browser::KEYSOUNDS_BLOCK } else { "Open a difficulty first: the file goes to one of its lanes." };
+            if ui.add_enabled(has_doc && !keysounds, egui::Button::new("Browse file for active lane…")).on_disabled_hover_text(why).clicked() {
                 browse_file = true;
             }
         };

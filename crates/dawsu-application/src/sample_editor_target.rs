@@ -30,6 +30,15 @@ impl SampleEditTarget {
         }
     }
 
+    /// A save gives the open map its next generation, and the lane being edited stays the same lane.
+    pub(crate) fn on_save_generation_bump(&mut self, prev_gen: u64, next_gen: u64) {
+        if let Self::Lane { doc_generation, .. } = self
+            && *doc_generation == prev_gen
+        {
+            *doc_generation = next_gen;
+        }
+    }
+
     pub fn can_replace_lane(&self) -> bool {
         matches!(self, SampleEditTarget::Lane { can_replace: true, .. })
     }

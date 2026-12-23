@@ -182,6 +182,26 @@ pub(crate) fn disarm_recording(app: &mut Application) -> Result<(), String> {
     }
 }
 
+/// A yellow button for something that is on and easy to forget; a click ends it.
+fn warning_pill(text: &str) -> egui::Button<'static> {
+    let ink = crate::theme::palette().warning;
+    egui::Button::new(RichText::new(text).size(11.5).family(crate::theme::semi_family()).color(ink))
+        .fill(egui::Color32::from_rgba_unmultiplied(ink.r(), ink.g(), ink.b(), 28))
+        .stroke(egui::Stroke::new(1.0, ink))
+        .corner_radius(crate::theme::RADIUS_SMALL)
+        .min_size(egui::vec2(0.0, 22.0))
+}
+
+/// The sign that Playback > Skin sounds only is on, in the bottom bar of the editor and of the Overview: without
+/// it a forgotten tick in the menu makes every custom sound seem wrong. True when a click turns it off.
+pub(crate) fn skin_sounds_sign(ui: &mut egui::Ui, app: &Application) -> bool {
+    app.skin_sounds_only()
+        && ui
+            .add(warning_pill("Skin sounds only"))
+            .on_hover_text("You hear the skin's sounds instead of the map's own. Click to turn this off (also in the Playback menu).")
+            .clicked()
+}
+
 /// Draws the bar. `zone` is where the pointer is (for the hints). `musical_typing` is the
 /// Hitsounds/Drums Alt+K mode: an accent chip shows while it is on, and a click ends it.
 pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, zone: &str, musical_typing: &mut bool) -> Option<Ask> {
@@ -225,6 +245,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 {
                     *musical_typing = false;
                 }
+                if skin_sounds_sign(ui, app) {
+                    app.set_skin_sounds_only(false);
+                }
                 if app.tap_recording_armed() {
                     let midi_port = app.midi_recording_port_name().map(str::to_string);
                     let pill_text = tap_record_pill_label(midi_port.as_deref());
@@ -232,12 +255,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                         Some(port) => format!("Recording MIDI from {port}. Press Esc or click here to stop and commit."),
                         None => "Space commits each pass into one Undo step. Press Esc or click here to stop recording.".to_string(),
                     };
-                    let rec_btn = egui::Button::new(RichText::new(&pill_text).size(11.5).family(crate::theme::semi_family()).color(p.warning))
-                        .fill(egui::Color32::from_rgba_unmultiplied(p.warning.r(), p.warning.g(), p.warning.b(), 28))
-                        .stroke(egui::Stroke::new(1.0, p.warning))
-                        .corner_radius(crate::theme::RADIUS_SMALL)
-                        .min_size(egui::vec2(0.0, 22.0));
-                    let resp = ui.add_enabled(!busy, rec_btn);
+                    let resp = ui.add_enabled(!busy, warning_pill(&pill_text));
                     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy, &pill_text));
                     if resp.on_hover_text(tip).on_disabled_hover_text("Wait for the current background operation to finish.").clicked()
                         && let Err(error) = disarm_recording(app)

@@ -82,6 +82,8 @@ pub struct TableState<'a> {
     pub visible_picks: usize,
     pub drag_ctx: DragContext<'a>,
     pub is_mapset: bool,
+    /// Keysounds hides the lanes: no delete from here.
+    pub keysounds: bool,
     pub focus_next: &'a mut Option<String>,
     pub scroll_to_row: &'a mut Option<usize>,
     pub scroll_offset_y: &'a mut f32,
@@ -258,7 +260,7 @@ pub fn show(
                         focused = Some(idx);
                     }
                     let mut menu_action = None;
-                    resp.context_menu(|ui| menu_action = tag_menu(ui, table_id, entry, &state.data, state.is_mapset));
+                    resp.context_menu(|ui| menu_action = tag_menu(ui, table_id, entry, &state.data, state.is_mapset, state.keysounds));
                     if let Some(RowMenuAction::SetTag(tag, on)) = menu_action {
                         event = Some(TableEvent::SetTag { idx, tag, on });
                     } else if matches!(menu_action, Some(RowMenuAction::DeleteMapset)) {
@@ -327,7 +329,7 @@ enum RowMenuAction {
 
 /// A row's right-click menu: a field to add a new tag, one-click buttons for this place's other
 /// tags, a Remove button for each tag the row has, and (in Mapset only) "Delete from mapset…".
-fn tag_menu(ui: &mut egui::Ui, table_id: egui::Id, entry: &MediaSampleEntry, data: &RowData<'_>, is_mapset: bool) -> Option<RowMenuAction> {
+fn tag_menu(ui: &mut egui::Ui, table_id: egui::Id, entry: &MediaSampleEntry, data: &RowData<'_>, is_mapset: bool, keysounds: bool) -> Option<RowMenuAction> {
     let draft_id = table_id.with("tag-draft");
     let mut draft: String = ui.data_mut(|d| d.get_temp(draft_id)).unwrap_or_default();
     let mut out = None;
@@ -359,7 +361,8 @@ fn tag_menu(ui: &mut egui::Ui, table_id: egui::Id, entry: &MediaSampleEntry, dat
     if is_mapset {
         ui.separator();
         let p = crate::theme::palette();
-        if ui.button(RichText::new("Delete from mapset…").color(p.error)).clicked() {
+        let delete = ui.add_enabled(!keysounds, egui::Button::new(RichText::new("Delete from mapset…").color(p.error)));
+        if delete.on_disabled_hover_text(crate::browser::KEYSOUNDS_NO_DELETE).clicked() {
             out = Some(RowMenuAction::DeleteMapset);
         }
     }

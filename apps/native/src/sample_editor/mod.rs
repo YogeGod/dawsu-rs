@@ -36,6 +36,8 @@ pub struct SampleEditorUiState {
     pub(crate) docked: bool,
     /// The drum map's name for the edited lane, shown before its file name.
     pub(crate) drum_name: Option<String>,
+    /// Keysounds hides the hitsound lanes: a bounce may not change or add one there.
+    pub(crate) keysounds: bool,
 }
 
 /// The drum map's name for the lane the Sample Editor edits.
@@ -160,11 +162,16 @@ pub fn show(parent: &mut egui::Ui, app: &mut Application, state: &mut SampleEdit
             ui.label(RichText::new(err).color(crate::theme::palette().error));
         }
         if let Some(target) = &snap.pending_silent_bounce {
-            ui.add_space(4.0);
-            show_silent_confirm_banner(ui, app, target.clone());
+            if state.keysounds && !matches!(target, SampleBounceTarget::SaveWav(_)) {
+                // Asked in Hitsounds, and Keysounds hides the lane it would change.
+                app.sample_editor_cancel_silent_bounce();
+            } else {
+                ui.add_space(4.0);
+                show_silent_confirm_banner(ui, app, target.clone());
+            }
         }
         ui.add_space(6.0);
-        show_bounce_bar(ui, app, snap);
+        show_bounce_bar(ui, app, snap, state.keysounds);
     };
     let rect = if state.docked {
         let limit = (parent.available_height() * 0.6).max(120.);
@@ -476,13 +483,14 @@ fn show_silent_confirm_banner(ui: &mut egui::Ui, app: &mut Application, target: 
         });
 }
 
-fn show_bounce_bar(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapshot) {
+fn show_bounce_bar(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapshot, keysounds: bool) {
+    let why = |reason| if keysounds { "Switch to Hitsounds or Drums to change lanes. Save WAV copy… works here." } else { reason };
     let busy = app.is_busy() || app.is_stroke_open() || snap.bouncing;
     ui.horizontal(|ui| {
         let replace_btn = ui
-            .add_enabled(snap.can_replace_lane && !busy, egui::Button::new("Bounce & Replace lane").min_size(vec2(150.0, 28.0)))
+            .add_enabled(snap.can_replace_lane && !busy && !keysounds, egui::Button::new("Bounce & Replace lane").min_size(vec2(150.0, 28.0)))
             .on_hover_text("Every hit on this lane plays the new sound. Ctrl+Z in the timeline brings the old one back.")
-            .on_disabled_hover_text("Unavailable for slider-body or standalone samples; use Bounce to new lane or Save WAV copy.");
+            .on_disabled_hover_text(why("Unavailable for slider-body or standalone samples; use Bounce to new lane or Save WAV copy."));
         if replace_btn.clicked()
             && let Err(err) = app.sample_editor_start_bounce(SampleBounceTarget::ReplaceLane, false)
         {
@@ -490,9 +498,9 @@ fn show_bounce_bar(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditor
         }
 
         let new_lane_btn = ui
-            .add_enabled(snap.can_bounce_new_lane && !busy, egui::Button::new("Bounce to new lane").min_size(vec2(140.0, 28.0)))
+            .add_enabled(snap.can_bounce_new_lane && !busy && !keysounds, egui::Button::new("Bounce to new lane").min_size(vec2(140.0, 28.0)))
             .on_hover_text("Adds the new sound as its own lane without hits. The lanes you have keep their sounds.")
-            .on_disabled_hover_text("Open a difficulty to add a bounced lane.");
+            .on_disabled_hover_text(why("Open a difficulty to add a bounced lane."));
         if new_lane_btn.clicked()
             && let Err(err) = app.sample_editor_start_bounce(SampleBounceTarget::NewLane, false)
         {

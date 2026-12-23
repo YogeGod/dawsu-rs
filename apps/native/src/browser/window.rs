@@ -114,7 +114,7 @@ pub fn show_wide(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
                         pack_active: !state.filters.packs.is_empty(),
                         folder_active: state.query.folder.is_some(),
                         shown: cache.result.rows.len(),
-                        blocked: crate::browser::edit_block(app),
+                        blocked: super::lane_block(app, state),
                     },
                     &mut state.auto_fit_pack,
                 );

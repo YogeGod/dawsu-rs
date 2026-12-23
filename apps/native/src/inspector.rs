@@ -627,12 +627,17 @@ mod difficulty_checks;
 mod inspector_difficulty;
 pub use inspector_difficulty::show_difficulty_body;
 
+/// `text` with the key the command has now, as in "Next bookmark (])".
+fn key_tip(app: &Application, text: &str, command: &str) -> String {
+    let key = app.keymap().keys_of(command).first().map(ToString::to_string);
+    crate::status::tool_title(text, key.as_deref())
+}
+
 /// Right Zone `Bookmarks` tab body: add-at-playhead header, full-height scrollable bookmark list, and actions.
-pub fn show_bookmarks_body(ui: &mut egui::Ui, app: &mut Application, state: &mut Inspector, keys: bool) {
+pub fn show_bookmarks_body(ui: &mut egui::Ui, app: &mut Application, state: &mut Inspector) {
     let p = crate::theme::palette();
-    let busy = app.is_busy() || app.is_stroke_open();
+    let locked = app.is_busy() || app.is_stroke_open();
     let path = app.document().map(|d| d.path.clone());
-    let locked = busy || keys;
     let ready = !locked && path.is_some();
     let bookmarks: Vec<(f64, Option<String>)> =
         app.document().map(|d| d.bookmarks().iter().map(|b| (b.time.ms(), b.label.clone())).collect()).unwrap_or_default();
@@ -642,10 +647,6 @@ pub fn show_bookmarks_body(ui: &mut egui::Ui, app: &mut Application, state: &mut
     }
     let rows = bookmark_rows(&bookmarks, picked_time);
 
-    if keys {
-        ui.label(RichText::new("Switch to Hitsounds or Drums to edit bookmarks.").size(11.0).color(p.muted));
-        ui.add_space(4.0);
-    }
     let mut add_clicked = false;
     ui.horizontal(|ui| {
         let count_text = match rows.len() {
@@ -657,7 +658,7 @@ pub fn show_bookmarks_body(ui: &mut egui::Ui, app: &mut Application, state: &mut
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let add_btn = button(ui, ready, "+ Add");
             add_btn.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ready, "Add bookmark"));
-            if add_btn.on_hover_text("Add bookmark at the playhead (Ctrl+B)").clicked() && ready {
+            if add_btn.on_hover_text(key_tip(app, "Add bookmark at the playhead", "addBookmark")).clicked() && ready {
                 add_clicked = true;
             }
         });
@@ -668,7 +669,8 @@ pub fn show_bookmarks_body(ui: &mut egui::Ui, app: &mut Application, state: &mut
     let list_h = (ui.available_height() - footer_h).max(80.0);
     if rows.is_empty() {
         ui.allocate_ui(egui::vec2(ui.available_width(), list_h), |ui| {
-            ui.label(RichText::new("Press + Add (Ctrl+B) to mark the playhead.").size(12.0).color(p.muted));
+            let text = format!("Press {} to mark the playhead.", key_tip(app, "+ Add", "addBookmark"));
+            ui.label(RichText::new(text).size(12.0).color(p.muted));
         });
     } else {
         egui::ScrollArea::vertical().id_salt("right-zone-bookmarks").max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
@@ -738,10 +740,10 @@ pub fn show_bookmarks_body(ui: &mut egui::Ui, app: &mut Application, state: &mut
     });
     let nav_enabled = ready && !rows.is_empty();
     ui.horizontal(|ui| {
-        if button(ui, nav_enabled, "Previous").on_hover_text("Previous bookmark (Ctrl+←)").clicked() {
+        if button(ui, nav_enabled, "Previous").on_hover_text(key_tip(app, "Previous bookmark", "previousBookmark")).clicked() {
             app.command("previousBookmark");
         }
-        if button(ui, nav_enabled, "Next").on_hover_text("Next bookmark (Ctrl+→)").clicked() {
+        if button(ui, nav_enabled, "Next").on_hover_text(key_tip(app, "Next bookmark", "nextBookmark")).clicked() {
             app.command("nextBookmark");
         }
     });

@@ -212,7 +212,11 @@ pub(crate) fn import_source(app: &Application, location: &MediaLocation, rel_key
 
 /// Puts `rel_key` on the active lane (Enter, double-click, Select, Assign).
 pub(crate) fn assign_to_active_lane(app: &mut Application, scene: Option<&SceneSnapshot>, state: &mut Browser, rel_key: &str) {
-    if super::edit_block(app).is_some() {
+    if let Some(reason) = super::lane_block(app, state) {
+        // A double-click or Enter has no greyed-out button to say why nothing happens.
+        if reason == super::KEYSOUNDS_BLOCK {
+            crate::toasts::show(crate::toasts::Input { title: "Sample not assigned".into(), body: reason.into(), ..Default::default() });
+        }
         return;
     }
     let Some(map) = app.document().map(|d| d.path.clone()) else { return };
@@ -266,7 +270,7 @@ pub(crate) fn import_as_lanes(app: &mut Application, state: &mut Browser, keys: 
 /// Imports every currently shown row (a filtered pack or folder) as lanes, or auto-fits matching
 /// osu! slots in place when `state.auto_fit_pack` is on.
 pub(crate) fn import_visible_pack(app: &mut Application, state: &mut Browser) {
-    if super::edit_block(app).is_some() {
+    if super::lane_block(app, state).is_some() {
         return;
     }
     let keys = visible_keys(state);
@@ -345,7 +349,7 @@ pub(crate) fn handle_preview_action(app: &mut Application, scene: Option<&SceneS
 /// selection and forces an immediate Mapset list refresh.
 pub(crate) fn confirm_delete_mapset(app: &mut Application, state: &mut Browser, keys: &[String]) {
     state.confirm_delete_mapset = None;
-    if !matches!(state.location, MediaLocation::Mapset) || app.is_busy() || keys.is_empty() {
+    if !matches!(state.location, MediaLocation::Mapset) || app.is_busy() || keys.is_empty() || state.editor_mode.is_keysounds() {
         return;
     }
     let Some(map) = app.document().map(|d| d.path.clone()) else { return };

@@ -1,10 +1,25 @@
 //! Phase D3 UI controls for two-sample layering (Layer A + Layer B).
 
+use crate::inspector_chrome::compact_toggle_chip;
 use crate::sample_editor::SampleEditorUiState;
 use crate::sample_editor::fades_trim::{apply_recipe_change, track_drag};
 use dawsu_application::Application;
 use dawsu_application::sample_editor::SampleEditorSnapshot;
 use eframe::egui::{self, RichText};
+
+/// A layer's M (blue) and S (yellow), as on every lane and track. True when a click changed one.
+fn mute_solo(ui: &mut egui::Ui, enabled: bool, layer: &str, mute: &mut bool, solo: &mut bool) -> bool {
+    let p = crate::theme::palette();
+    let mut changed = false;
+    for (on, fill, text, verb) in [(mute, p.accent, "M", "Mute"), (solo, p.warning, "S", "Solo")] {
+        let tip = format!("{verb} {layer}");
+        if compact_toggle_chip(ui, enabled, *on, fill, text, egui::vec2(24.0, 24.0), &tip, &tip).clicked() {
+            *on = !*on;
+            changed = true;
+        }
+    }
+    changed
+}
 
 pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapshot, state: &mut SampleEditorUiState) {
     let p = crate::theme::palette();
@@ -68,23 +83,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
                 ui.label(RichText::new("Layer Monitoring").strong().color(p.text));
                 ui.horizontal(|ui| {
                     ui.label("Layer A:");
-                    if ui.toggle_value(&mut recipe.layer_b.layer_a_mute, "Mute").changed() {
-                        immediate_commit = true;
-                    }
-                    if ui.toggle_value(&mut recipe.layer_b.layer_a_solo, "Solo").changed() {
-                        immediate_commit = true;
-                    }
+                    let layer = &mut recipe.layer_b;
+                    immediate_commit |= mute_solo(ui, true, "Layer A", &mut layer.layer_a_mute, &mut layer.layer_a_solo);
                 });
                 ui.horizontal(|ui| {
                     ui.label("Layer B:");
-                    if ui.add_enabled(has_b, egui::Button::selectable(recipe.layer_b.mute, "Mute")).clicked() {
-                        recipe.layer_b.mute = !recipe.layer_b.mute;
-                        immediate_commit = true;
-                    }
-                    if ui.add_enabled(has_b, egui::Button::selectable(recipe.layer_b.solo, "Solo")).clicked() {
-                        recipe.layer_b.solo = !recipe.layer_b.solo;
-                        immediate_commit = true;
-                    }
+                    immediate_commit |= mute_solo(ui, has_b, "Layer B", &mut recipe.layer_b.mute, &mut recipe.layer_b.solo);
                 });
             });
         });

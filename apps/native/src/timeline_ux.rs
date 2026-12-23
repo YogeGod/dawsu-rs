@@ -174,10 +174,16 @@ pub fn paint_song_header(ui: &mut egui::Ui, painter: &egui::Painter, app: &Appli
         let x = if song_head.width() < 146.0 { x - 6.0 } else { x };
         let r = Rect::from_min_size(Pos2::new(song_head.left() + x, btn_y), egui::vec2(w, btn_h));
         let response = ui.interact(r, ui.scope_id().with(("song-tool", text)), if enabled { Sense::click() } else { Sense::hover() });
-        let fill = if on { crate::ribbon::active_face(p).0 } else { p.control };
-        head_painter.rect_filled(r, crate::theme::RADIUS_SMALL, fill);
+        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, on, tip));
+        // A lit M is blue and a lit S yellow, as on every lane; the two view buttons keep the soft face.
+        let (lit, lit_ink) = match text {
+            "M" => (p.accent, p.accent_ink),
+            "S" => (p.warning, Color32::BLACK),
+            _ => (crate::ribbon::active_face(p).0, p.accent),
+        };
+        head_painter.rect_filled(r, crate::theme::RADIUS_SMALL, if on { lit } else { p.control });
         let ink = if on {
-            p.accent
+            lit_ink
         } else if enabled {
             p.secondary
         } else {

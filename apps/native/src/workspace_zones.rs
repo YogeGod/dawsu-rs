@@ -284,7 +284,7 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
         match active_tab {
             RightZoneTab::Media => browser::show(ui, app, scene, browser),
             RightZoneTab::History => inspector::show_history_body(ui, app, scene, inspector, keys_mode),
-            RightZoneTab::Bookmarks => inspector::show_bookmarks_body(ui, app, inspector, keys_mode),
+            RightZoneTab::Bookmarks => inspector::show_bookmarks_body(ui, app, inspector),
             RightZoneTab::Difficulty => {
                 inspector_ask = inspector_ask.take().or(inspector::show_difficulty_body(ui, app, scene, inspector, keys_mode));
             }

@@ -100,7 +100,7 @@ const DOCUMENT_ROWS: [&str; 14] = [
 ];
 
 /// Rows that stay enabled in Keysounds mode under the default `"edit"` rule (Tauri `keysoundsSafe` in `commands.js`).
-const KEYSOUNDS_SAFE: [&str; 31] = [
+const KEYSOUNDS_SAFE: [&str; 34] = [
     "sampleBrowser",
     "openFolder",
     "save",
@@ -132,6 +132,10 @@ const KEYSOUNDS_SAFE: [&str; 31] = [
     "zoomOut",
     "fit",
     "viewSettings",
+    // Bookmarks belong to the song, not to a lane; their keys work in Keysounds too.
+    "addBookmark",
+    "previousBookmark",
+    "nextBookmark",
 ];
 
 /// Tauri's `PLAYBACK_SPEEDS`.
@@ -736,6 +740,9 @@ mod tests {
         assert!(!enabled("exportOsz", true, &Rules { busy_job: true, ..idle }), "exportOsz off while job runs");
         assert!(enabled("save", true, &Rules { keys_mode: true, ..idle }), "keysoundsSafe stays on");
         assert!(enabled("play", true, &Rules { keys_mode: true, ..idle }), "keysoundsSafe stays on");
+        for id in ["addBookmark", "previousBookmark", "nextBookmark"] {
+            assert!(enabled(id, true, &Rules { keys_mode: true, ..idle }), "{id} stays on in Keysounds, like its key");
+        }
         assert!(!enabled("paste", true, &Rules { keys_mode: true, ..idle }), "default edit off in Keysounds");
         assert!(!enabled("selectAll", true, &Rules { keys_mode: true, ..idle }), "default edit off in Keysounds");
         assert!(!enabled("addLane", true, &Rules { keys_mode: true, ..idle }), "default edit off in Keysounds");

@@ -58,7 +58,7 @@ Every sample file in your mapset appears as a timeline lane grouped under `Norma
   - Filter to only lanes with hits via **View → Used lanes only**, or collapse numbered variations under their base lane with **View → Collapse sample layers**.
 
 > [!TIP]
-> **Keep your hitsounds skin-safe.** Many players enable *Ignore beatmap hitsounds*, so their skin plays instead of your custom samples. Toggle **Playback → Skin sounds only** to preview what they'll hear: keep whistle for melody/vocals rather than kicks, put kicks on hitnormal or clap, snares on clap, and cymbals on finish, and leave default hitnormals intact unless you intend to replace them.
+> **Keep your hitsounds skin-safe.** Many players enable *Ignore beatmap hitsounds*, so their skin plays instead of your custom samples. Toggle **Playback → Skin sounds only** to preview what they'll hear (a yellow sign shows while it is on; click it to go back): keep whistle for melody/vocals rather than kicks, put kicks on hitnormal or clap, snares on clap, and cymbals on finish, and leave default hitnormals intact unless you intend to replace them.
 
 ---
 

@@ -2,7 +2,8 @@
 //!
 //! Handles Musical Typing (`Alt+K`), stroke-aware `Escape` cancellation (without deselecting),
 //! `Ctrl+A` multi-note select, multi-note `Delete`/`Backspace`, `Ctrl+Z`/`Ctrl+Y` undo/redo,
-//! and transport keys (`Space`, `Home`, `L`).
+//! transport keys (`Space`, `Home`, `L`), and the commands of the normal key list that never touch
+//! a hitsound (Save, Open, Help, the jumps, bookmarks).
 
 use crate::{keysounds, roll};
 use dawsu_application::Application;
@@ -501,6 +502,40 @@ pub fn release_key_ups(ctx: &egui::Context, app: &mut Application, roll: &mut ro
     }
 }
 
+/// Commands of the normal key list (Preferences > Shortcuts) that run in Keysounds too, with the
+/// key the user gave them. None of them changes a hitsound.
+const SHARED: [&str; 14] = [
+    "save",
+    "open",
+    "openFolder",
+    "help",
+    "stop",
+    "first",
+    "last",
+    "playLocatorRange",
+    "addBookmark",
+    "removeBookmark",
+    "previousBookmark",
+    "nextBookmark",
+    "jumpToTime",
+    "copyOsuTimestamp",
+];
+
+/// The [`SHARED`] command a key press runs, if any.
+fn shared_command(app: &Application, key: Key, modifiers: egui::Modifiers) -> Option<&'static str> {
+    let pressed = crate::input::chord(key, modifiers)?.combination();
+    SHARED.into_iter().find(|id| app.keymap().keys_of(id).contains(&pressed))
+}
+
+/// Whether this frame has a press of the Save key (holding it saves once).
+pub fn save_pressed(ctx: &egui::Context, app: &Application) -> bool {
+    ctx.input(|i| {
+        i.events.iter().any(
+            |e| matches!(e, egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } if shared_command(app, *key, *modifiers) == Some("save")),
+        )
+    })
+}
+
 /// Processes Keysounds keyboard shortcuts for the current frame.
 pub fn handle(
     ctx: &egui::Context,
@@ -591,6 +626,13 @@ pub fn handle(
                 }
                 // Suppress mutating shortcuts while a velocity handle, marquee, ramp, or roll drag is open (C2).
                 if roll.has_active_stroke() {
+                    continue;
+                }
+                if let Some(id) = shared_command(app, key, m) {
+                    // A held key steps on through the bookmarks; everything else runs once.
+                    if !repeat || matches!(id, "previousBookmark" | "nextBookmark") {
+                        app.command(id);
+                    }
                     continue;
                 }
                 let cmd = m.command || m.ctrl;

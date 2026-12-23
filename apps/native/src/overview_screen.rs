@@ -79,6 +79,8 @@ pub(crate) enum Ask {
     Curve(volume_lane::Act),
     /// Group editing or the reviewed Write (P3-05 S7); never the document.
     Volume(volume_header::Ask),
+    /// A click on the Skin sounds only sign. Only what you hear, never the document.
+    SkinSoundsOff,
     /// Plays only this difficulty (`None`: the open one again; P3-04 S5). Never the document.
     Solo(Option<PathBuf>),
     /// Back to the songs.
@@ -391,6 +393,7 @@ impl Native {
             Some(Ask::Curve(act)) => {
                 volume_lane::apply(&mut self.app, &mut self.overview.vol, act);
             }
+            Some(Ask::SkinSoundsOff) => self.app.set_skin_sounds_only(false),
             Some(Ask::Volume(header)) => volume_header::apply(&mut self.app, header),
             Some(Ask::Solo(path)) => {
                 if let Err(body) = self.app.set_overview_solo(path) {
