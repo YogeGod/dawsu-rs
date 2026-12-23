@@ -143,6 +143,11 @@ impl Mixer {
         self.open = true;
         self.fx = None;
     }
+
+    /// Whether the "Write into sounds…" window waits for an answer.
+    pub fn modal(&self) -> bool {
+        self.write.is_open()
+    }
 }
 
 /// `faderKey`: the gain a key moves a fader to: arrows a step, Page six, Home and End the ends;

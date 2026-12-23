@@ -611,6 +611,7 @@ impl Native {
             || self.add_lane.open
             || self.bulk_delete.is_some()
             || self.lane_menu.modal()
+            || self.mixer.modal()
             || self.inspector.modal()
             || self.copy.open
             || self.generate.open

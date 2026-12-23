@@ -29,6 +29,10 @@ impl WriteWindow {
         }
     }
 
+    pub(super) fn is_open(&self) -> bool {
+        self.open
+    }
+
     pub(super) fn show(&mut self, ctx: &egui::Context, app: &mut Application, lanes: &Lanes) {
         if !self.open {
             return;

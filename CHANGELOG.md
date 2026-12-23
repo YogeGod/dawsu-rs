@@ -68,6 +68,7 @@
 - Importing the same drum map again uses the saved one instead of adding a numbered copy.
 - The same error twice shows as one message.
 - **Ctrl+S saves in Keysounds too.** Before, the key did nothing there. The keys for Open, Help, the jumps and the bookmarks work there as well, also when you gave them another key in **Preferences > Shortcuts**. While you play notes on the keyboard, the letters stay notes. In every mode, Ctrl+S now also works while a menu or the Sample Editor is open, and after a click on a sample in **Media**.
+- **Bounce & Replace lane** in the Sample Editor still works after you save. Before, it said that the open difficulty had changed.
 - In Keysounds, **Media** and the Sample Editor no longer change a hitsound lane you can't see. Assigning, adding, replacing and deleting samples wait until you switch to Hitsounds or Drums, and dawsu! says so. **Save WAV copy…** works everywhere.
 - A yellow **Skin sounds only** sign at the bottom shows while you hear the skin instead of the map's own sounds. Click it to turn that off.
 - A lit **M** is now blue and a lit **S** yellow on the Song row, in Drum Map Setup and for the two layers in the Sample Editor too, as on every lane.

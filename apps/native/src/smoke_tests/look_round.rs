@@ -7,6 +7,7 @@ use super::media_browser::write_wav;
 use super::overview_screen::click_at;
 use super::*;
 use dawsu_application::media_pool::{MediaLocation, MediaPoolIndex};
+use dawsu_application::sample_editor::{LayerBRecipe, SampleEditRecipe};
 use dawsu_editor::keys::{Key as EditorKey, KeyCombination, Mods};
 use eframe::egui::{Color32, Key, Modifiers, Shape};
 
@@ -78,6 +79,88 @@ fn ctrl_s_saves_after_a_click_in_media_and_with_the_sample_editor_open() {
         assert!(harness.state().sample_editor_ui.has_focus_or_hover, "the Sample Editor has the keys");
         saves(&mut harness, "with the Sample Editor open");
     }
+}
+
+/// What you type into, and every window that waits for an answer, keeps Ctrl+S to itself. The
+/// mouse rests on a floating layer each time, where the shortcut otherwise works.
+#[test]
+fn ctrl_s_waits_while_you_type_or_a_window_is_open() {
+    let scratch = Scratch::new("look-round-ctrl-s-waits");
+    fs::create_dir_all(scratch.path("mapset")).unwrap();
+    write_wav(&scratch.path("mapset/soft-hitclap.wav"), 44_100, 1, 16, 6_000);
+    let mut harness = open(&scratch, true);
+    change_something(&mut harness);
+    let stays = |h: &mut Harness<'_, Native>, what: &str| {
+        h.run_steps(3);
+        h.key_press_modifiers(CTRL, Key::S);
+        h.run_steps(2);
+        settle_jobs(h, what);
+        assert!(h.state().app.is_dirty(), "{what} keeps Ctrl+S");
+    };
+
+    harness.state_mut().prefs.open = true;
+    stays(&mut harness, "Preferences");
+    harness.state_mut().prefs.open = false;
+
+    harness.state_mut().palette.open();
+    stays(&mut harness, "the Ctrl+K list");
+    harness.state_mut().palette.close();
+    harness.run_steps(2);
+
+    harness.state_mut().transport.open_jump(1000.0);
+    stays(&mut harness, "typing a time");
+    harness.key_press(Key::Escape);
+    harness.run_steps(3);
+    assert!(!crate::transport::typing(&harness.state().transport));
+
+    harness.get_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().as_deref() == Some("Chromatic")).click();
+    harness.run_steps(3);
+    assert!(crate::list_filter::is_active(&harness.ctx), "the list of scales takes what you type");
+    stays(&mut harness, "a list you type in");
+    harness.key_press(Key::Escape);
+    harness.run_steps(3);
+
+    // The Mixer's window writes sound files: a save under it would make its Write button fail.
+    harness.state_mut().keys_mode = false;
+    for lane in harness.state().app.document().unwrap().composer.lanes.clone() {
+        harness.state_mut().app.set_lane_gain(lane, 0.5);
+    }
+    harness.set_size(egui::vec2(1936.0, 1048.0));
+    harness.state_mut().open_mixer();
+    harness.run_steps(8);
+    harness.get_by_label("Write into sounds…").click();
+    harness.run_steps(3);
+    assert!(harness.state().app.mixer_write().is_some(), "{:?}", harness.state().app.error());
+    let button = harness.get_by_label("Cancel").rect().center();
+    harness.hover_at(button);
+    stays(&mut harness, "Write into sounds");
+}
+
+/// A save must not cut the Sample Editor off from the lane it edits.
+#[test]
+fn a_lane_can_still_be_replaced_from_the_sample_editor_after_ctrl_s() {
+    let scratch = Scratch::new("look-round-save-then-bounce");
+    let mut harness = edit_a_lane(&scratch);
+    let lane = |h: &Harness<'_, Native>| h.state().app.document().unwrap().composer.lanes[h.state().app.active_lane()].clone();
+    let before = lane(&harness);
+    let row = harness.state().app.active_lane();
+    assert!(harness.state_mut().app.toggle_step_hit(row, 750.0));
+    harness.run_steps(2);
+    assert!(harness.state().app.is_dirty());
+    harness.key_press_modifiers(CTRL, Key::S);
+    harness.run_steps(2);
+    settle_jobs(&mut harness, "Ctrl+S");
+    assert!(!harness.state().app.is_dirty(), "{:?}", harness.state().app.error());
+
+    let recipe = SampleEditRecipe { gain_db: 3.0, ..Default::default() };
+    harness.state_mut().app.sample_editor_set_recipe(recipe, true);
+    settle_jobs(&mut harness, "the edit");
+    harness.run_steps(3);
+    harness.get_by_label("Bounce & Replace lane").click();
+    harness.run_steps(3);
+    settle_jobs(&mut harness, "the bounce");
+    assert_eq!(harness.state().app.error(), None);
+    assert_ne!(lane(&harness), before, "the lane plays the edited sound");
 }
 
 #[test]
@@ -258,6 +341,52 @@ fn enter_in_media_still_assigns_in_hitsounds() {
     assert_ne!(harness.state().app.document().unwrap().composer.history.position(), history, "Enter put the sample on the lane");
 }
 
+/// Hitsounds with the Sample Editor open on a lane it can replace.
+fn edit_a_lane(scratch: &Scratch) -> Harness<'static, Native> {
+    fs::create_dir_all(scratch.path("mapset")).unwrap();
+    write_wav(&scratch.path("mapset/normal-hitclap.wav"), 44_100, 1, 16, 6_000);
+    let mut harness = open(scratch, false);
+    let row = harness.state().scene.as_ref().unwrap().lanes.iter().position(|l| l.can_replace).unwrap();
+    harness.state_mut().app.set_active_lane(row);
+    harness.state_mut().app.open_sample_editor_for_lane(row).unwrap();
+    settle_jobs(&mut harness, "open the lane's sound");
+    harness.run_steps(5);
+    harness
+}
+
+/// A lane of the Sample Editor is replaced in Hitsounds only. A question left open there about a
+/// silent result goes away with the switch to Keysounds.
+#[test]
+fn keysounds_replaces_no_lane_from_the_sample_editor() {
+    let scratch = Scratch::new("look-round-replace");
+    let mut harness = edit_a_lane(&scratch);
+    let replace = |h: &Harness<'_, Native>| !h.get_by_label("Bounce & Replace lane").accesskit_node().is_disabled();
+    assert!(replace(&harness), "Hitsounds may replace the lane");
+    harness.state_mut().keys_mode = true;
+    harness.run_steps(3);
+    assert!(!replace(&harness), "Keysounds hides the lane");
+    harness.state_mut().keys_mode = false;
+    harness.run_steps(3);
+
+    harness
+        .state_mut()
+        .app
+        .sample_editor_set_recipe(SampleEditRecipe { layer_b: LayerBRecipe { layer_a_mute: true, ..Default::default() }, ..Default::default() }, true);
+    settle_jobs(&mut harness, "a silent sound");
+    harness.run_steps(3);
+    harness.get_by_label("Bounce & Replace lane").click();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Confirm silent WAV").is_some(), "{:?}", harness.state().app.error());
+    let lanes = harness.state().app.document().unwrap().composer.lanes.clone();
+    harness.state_mut().keys_mode = true;
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Confirm silent WAV").is_none());
+    harness.state_mut().keys_mode = false;
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Confirm silent WAV").is_none(), "the question is gone, not hidden");
+    assert_eq!(harness.state().app.document().unwrap().composer.lanes, lanes);
+}
+
 /// Deleting a file, and a bounce from the Sample Editor, would take or change a hidden lane too.
 #[test]
 fn keysounds_deletes_no_sample_and_bounces_into_no_lane() {
@@ -362,13 +491,15 @@ fn a_lit_m_is_blue_and_a_lit_s_is_yellow_in_the_sample_editor() {
 fn the_skin_sounds_only_sign_fits_the_smallest_overview() {
     let scratch = Scratch::new("look-round-skin-small");
     let (source, _) = copy_synthetic_multi_diff(&scratch);
-    let mut harness = build_harness_with_size(&scratch, egui::vec2(640.0, 480.0));
+    let long = fs::read_to_string(&source).unwrap().replace("Version:Hitsounds", "Version:Somebody's Collab Extra Hitsounds feat. Friends");
+    fs::write(&source, long).unwrap();
+    let mut harness = build_harness_with_size(&scratch, egui::vec2(640.0, 420.0));
     open_copied_map_to_overview(&mut harness, source);
     harness.state_mut().app.set_skin_sounds_only(true);
     step_until(&mut harness, Duration::from_secs(5), |n| !n.app.mapset_overview().rows.is_empty());
     harness.run_steps(3);
     let sign = harness.get_by_label("Skin sounds only").rect();
-    assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0)).contains_rect(sign), "{sign:?}");
+    assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 420.0)).contains_rect(sign), "{sign:?}");
     assert!(!sign.intersects(harness.get_by_label("Songs").rect()));
     click_at(&mut harness, sign.center(), 1);
     assert!(!harness.state().app.skin_sounds_only());

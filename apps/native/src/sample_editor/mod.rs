@@ -162,8 +162,13 @@ pub fn show(parent: &mut egui::Ui, app: &mut Application, state: &mut SampleEdit
             ui.label(RichText::new(err).color(crate::theme::palette().error));
         }
         if let Some(target) = &snap.pending_silent_bounce {
-            ui.add_space(4.0);
-            show_silent_confirm_banner(ui, app, target.clone());
+            if state.keysounds && !matches!(target, SampleBounceTarget::SaveWav(_)) {
+                // Asked in Hitsounds, and Keysounds hides the lane it would change.
+                app.sample_editor_cancel_silent_bounce();
+            } else {
+                ui.add_space(4.0);
+                show_silent_confirm_banner(ui, app, target.clone());
+            }
         }
         ui.add_space(6.0);
         show_bounce_bar(ui, app, snap, state.keysounds);
