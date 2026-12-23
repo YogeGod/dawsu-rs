@@ -61,14 +61,6 @@
   "enabledPlugins": {
     "rust-analyzer-lsp@claude-plugins-official": true
   },
-  "extraKnownMarketplaces": {
-    "ravenseat": {
-      "source": {
-        "source": "github",
-        "repo": "vegardjorg/ravenseat"
-      }
-    }
-  },
   "worktree": {
     "baseRef": "head"
   },
