@@ -5,7 +5,7 @@ use crate::presentation::scene_lane_key;
 use dawsu_foundation::SampleIdentity;
 use dawsu_hitsounding::{
     Lane,
-    drums::{DEFAULT_OSU_KIT_NAME, drum_map_from_kit, instrument_kit_by_name, lane_key},
+    drums::{DEFAULT_OSU_KIT_NAME, INSTRUMENT_KIT_PRESETS, drum_map_from_kit, instrument_kit_by_name, lane_key},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -254,10 +254,12 @@ impl DrumView {
             DrumMapAction::LoadBuiltin { name } => {
                 if let Some(art) = instrument_kit_by_name(&name) {
                     current_mapset(app, expected_map)?;
+                    // Each kit has row ids of its own: Undo finds the drums of an arrangement by them.
+                    let kit = INSTRUMENT_KIT_PRESETS.iter().position(|&k| k == name).unwrap_or_default();
                     let mut seq = 0u64;
                     let mut next_id = || {
                         seq += 1;
-                        format!("d0000005-0000-4000-8000-{seq:012x}")
+                        format!("d0000005-{kit:04x}-4000-8000-{seq:012x}")
                     };
                     let mut preset = drum_map_from_kit(&name, &art, false, &mut next_id);
                     app.ensure_vst_kit_lanes(&mut preset, true);

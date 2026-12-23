@@ -518,15 +518,10 @@ fn set_piece_gain(app: &mut Application, row: usize, gain: f32) {
     let Some(main) = lanes.first() else { return };
     let main_now = app.lane_gain(main);
     let loudest = lanes.iter().map(|lane| app.lane_gain(lane)).fold(FLOOR, f32::max);
-    let (wanted, limit) = (gain.max(FLOOR) / main_now.max(FLOOR), LOUDEST / loudest);
-    let (gain, factor) = if main_now <= 0.0 && loudest > 20.0 * FLOOR {
-        // Only the main sound was turned off: there is no balance to keep, so the others stay.
-        (gain, 1.0)
-    } else if wanted > limit {
-        (main_now.max(FLOOR) * limit, limit)
-    } else {
-        (gain, wanted)
-    };
+    // With only the main sound off there is no balance to it, so it comes up level with the loudest.
+    let from = if main_now <= 0.0 && loudest > 20.0 * FLOOR { loudest } else { main_now.max(FLOOR) };
+    let (wanted, limit) = (gain.max(FLOOR) / from, LOUDEST / loudest);
+    let (gain, factor) = if wanted > limit { (from * limit, limit) } else { (gain, wanted) };
     let gains: Vec<f32> = lanes.iter().enumerate().map(|(i, lane)| if i == 0 { gain } else { app.lane_gain(lane) * factor }).collect();
     for (lane, gain) in lanes.into_iter().zip(gains) {
         app.set_lane_gain(lane, gain);

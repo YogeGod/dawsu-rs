@@ -394,10 +394,30 @@ fn the_fader_of_a_folded_lane_keeps_the_balance_of_its_sounds() {
         crate::presentation::set_row_gain(&mut kit.app, kit.scene[0], fader);
         assert!(gains(&kit).iter().zip(wanted).all(|(got, want)| (got - want).abs() < 1e-3), "fader {fader}: {:?}", gains(&kit));
     }
-    // With only the main sound off, raising it leaves the others alone.
-    kit.app.set_lane_gain(plays[0].clone(), 0.0);
-    crate::presentation::set_row_gain(&mut kit.app, kit.scene[0], 0.5);
-    assert_eq!(gains(&kit), [0.5, 0.8, 1.6]);
+    // With only the main sound off, a drag brings it up level with the loudest one, however many
+    // steps the drag has.
+    for steps in [1, 50] {
+        for (i, gain) in [0.0, 0.8, 1.6].into_iter().enumerate() {
+            kit.app.set_lane_gain(plays[i].clone(), gain);
+        }
+        for step in 1..=steps {
+            crate::presentation::set_row_gain(&mut kit.app, kit.scene[0], step as f32 / steps as f32);
+        }
+        assert!(gains(&kit).iter().zip([1.0, 0.5, 1.0]).all(|(got, want)| (got - want).abs() < 1e-3), "{steps} steps: {:?}", gains(&kit));
+    }
+}
+
+#[test]
+fn undoing_an_arrangement_leaves_another_kit_alone() {
+    let scratch = Scratch::new("piece-undo-other-kit");
+    let mut kit = grouped(&scratch);
+    kit.act(DrumMapAction::LoadBuiltin { name: "GGD Matt Garstka".into() });
+    kit.act(DrumMapAction::GroupRows { rows: vec![2, 3, 4] });
+    kit.act(DrumMapAction::MakeMainRow { row_index: 4 });
+    kit.act(DrumMapAction::LoadBuiltin { name: "GGD P5".into() });
+    let other = kit.drums.active_map(&kit.app).unwrap().rows.clone();
+    kit.undo();
+    assert_eq!(kit.drums.active_map(&kit.app).unwrap().rows, other);
 }
 
 #[test]
