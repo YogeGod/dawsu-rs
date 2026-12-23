@@ -4,7 +4,9 @@ use super::drum_rebuild::{SilentProcessor, open_vst_diff};
 use crate::drum_view::{DrumMapAction, DrumView, piece_fold_key};
 use crate::drum_vst::DrumVstLiveHandle;
 use crate::{Application, PointerPhase};
+use dawsu_editor::keys::{Key, KeyChord, Mods};
 use dawsu_editor::tools::{PointerInput, ToolKind};
+use dawsu_editor_composer::HitKey;
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, SongTime, Sound};
 use dawsu_hitsounding::MomentId;
 use dawsu_hitsounding::model::DrumStrike;
@@ -192,6 +194,68 @@ fn a_hit_moved_sideways_on_a_folded_lane_keeps_its_sound() {
 }
 
 #[test]
+fn a_hit_pushed_past_the_first_or_last_lane_keeps_its_sound() {
+    for (name, up) in [("piece-edge-up", true), ("piece-edge-down", false)] {
+        let scratch = Scratch::new(name);
+        let mut kit = grouped(&scratch);
+        kit.put(1000.0, &kit.lanes[1].clone(), Some(30));
+        kit.put(2000.0, &kit.lanes[0].clone(), Some(80));
+        kit.put(2000.0, &kit.lanes[1].clone(), Some(30));
+        let ghost = kit.lanes[1].clone();
+        let composer = &mut kit.app.doc_session.document.as_mut().unwrap().composer;
+        let at = |ms: f64| composer.hitsounds().moments().iter().position(|m| (m.time().ms() - ms).abs() < 1.0).unwrap();
+        let keys: Vec<HitKey> = [1000.0, 2000.0].map(|ms| HitKey { moment: at(ms), lane: ghost.clone() }).to_vec();
+        composer.selected.replace(keys);
+        // The folded lane is the only one shown, so it is the first and the last.
+        let key = KeyChord::new(if up { Key::Up } else { Key::Down }, Mods::NONE);
+        kit.app.key_with_lane_view(key, kit.map.clone(), vec![kit.scene[0]], 5000.0);
+        assert_eq!((kit.at(1000.0), kit.at(2000.0)), (vec![(1, Some(30))], vec![(0, Some(80)), (1, Some(30))]), "{name}");
+    }
+}
+
+#[test]
+fn folding_moves_the_active_lane_to_the_main_sound() {
+    let scratch = Scratch::new("piece-active");
+    let mut kit = grouped(&scratch);
+    kit.set_folded(false);
+    kit.app.set_active_lane(kit.scene[2]);
+    kit.drums.sync_on_document_open(&mut kit.app);
+    assert_eq!(kit.app.active_lane(), kit.scene[2], "an unfolded sound can be the active lane");
+    kit.set_folded(true);
+    assert_eq!(kit.app.active_lane(), kit.scene[0], "Replace sample… goes to the main sound");
+}
+
+#[test]
+fn a_recorded_tap_on_a_folded_lane_is_its_main_sound() {
+    let scratch = Scratch::new("piece-tap");
+    let mut kit = grouped(&scratch);
+    kit.app.reset_fresh_open_for_tests();
+    assert!(kit.app.toggle_tap_recording().unwrap().armed);
+    kit.app.seek(3000.0);
+    assert!(kit.app.tap_lane(kit.scene[2]));
+    assert_eq!(kit.app.toggle_tap_recording().unwrap().committed_taps, 1);
+    let hits = kit.app.document().unwrap().composer.hitsounds();
+    let sounds: Vec<_> = hits
+        .moments()
+        .iter()
+        .filter(|m| m.time().ms() > 2500.0)
+        .flat_map(|m| kit.lanes.iter().map(|l| (m.has_hit(l), m.strike(l).map(|s| s.velocity))))
+        .collect();
+    assert_eq!(sounds.iter().filter(|s| s.0).collect::<Vec<_>>(), [&(true, Some(80))]);
+}
+
+#[test]
+fn undoing_a_group_stays_in_the_view_you_are_in() {
+    let scratch = Scratch::new("piece-undo-view");
+    let mut kit = grouped(&scratch);
+    kit.drums.open_or_toggle_and_sync(&mut kit.app, &kit.map, None, false).unwrap();
+    kit.undo();
+    assert!(kit.drums.active_map(&kit.app).is_none(), "still in Hitsounds");
+    kit.drums.open_or_toggle_and_sync(&mut kit.app, &kit.map, None, true).unwrap();
+    assert!(kit.drums.active_map(&kit.app).unwrap().rows.iter().all(|r| r.piece.is_none()), "the group is undone");
+}
+
+#[test]
 fn a_hit_dragged_to_another_sound_plays_at_that_sounds_velocity() {
     let scratch = Scratch::new("piece-row-change");
     let mut kit = grouped(&scratch);
@@ -245,7 +309,13 @@ fn a_group_its_fold_and_its_main_sound_survive_reopening() {
     let scratch = Scratch::new("piece-reopen");
     let mut kit = grouped(&scratch);
     kit.act(DrumMapAction::MakeMainRow { row_index: kit.rows[1] });
-    kit.app.save_session().unwrap();
+    reopens_the_same(&kit, &scratch, 3);
+    kit.act(DrumMapAction::UngroupRow { row_index: kit.rows[2] });
+    reopens_the_same(&kit, &scratch, 2);
+}
+
+/// Opens the map again and expects the same drum map, with a folded piece of `sounds` sounds.
+fn reopens_the_same(kit: &Kit, scratch: &Scratch, sounds: usize) {
     let map = kit.drums.active_map(&kit.app).unwrap().clone();
     let mut again = Application::headless_with_projects(scratch.path("data"));
     super::open(&mut again, kit.map.clone());
@@ -254,7 +324,7 @@ fn a_group_its_fold_and_its_main_sound_survive_reopening() {
     assert_eq!(drums.active_map(&again).unwrap(), &map);
     let shown = drums.build_view(&again, true).unwrap().drum_rows.unwrap();
     let main = shown.iter().find(|r| r.piece.is_some()).unwrap().row.unwrap();
-    assert_eq!(again.drum_row_groups().unwrap().members_for_row(main).unwrap().len(), 3, "still folded");
+    assert_eq!(again.drum_row_groups().unwrap().members_for_row(main).unwrap().len(), sounds, "still folded");
 }
 
 /// Writes a WAV of `level` and puts it on the lane at scene `row`, as a dropped file does.
@@ -306,9 +376,41 @@ fn the_fader_of_a_folded_lane_keeps_the_balance_of_its_sounds() {
     let mut kit = grouped_with_files(&scratch);
     let plays: Vec<SampleIdentity> = kit.lanes.iter().map(|l| kit.app.lane_plays(l)).collect();
     kit.app.set_lane_gain(plays[1].clone(), 0.5);
-    for (fader, wanted) in [(0.8, [0.8, 0.4, 0.8]), (0.0, [0.0, 0.0005, 0.001]), (1.0, [1.0, 0.5, 1.0])] {
+    // The fader stops where the loudest sound is at 200%, so the way back keeps the balance too.
+    let steps = [(0.8, [0.8, 0.4, 0.8]), (0.0, [0.0, 0.0005, 0.001]), (1.0, [1.0, 0.5, 1.0])];
+    for (fader, wanted) in steps {
         crate::presentation::set_row_gain(&mut kit.app, kit.scene[0], fader);
         let gains: Vec<f32> = plays.iter().map(|l| kit.app.lane_gain(l)).collect();
         assert!(gains.iter().zip(wanted).all(|(got, want)| (got - want).abs() < 1e-3), "fader {fader}: {gains:?}");
     }
+    for (i, gain) in [0.8, 0.8, 1.6].into_iter().enumerate() {
+        kit.app.set_lane_gain(plays[i].clone(), gain);
+    }
+    let gains = |kit: &Kit| -> Vec<f32> { plays.iter().map(|l| kit.app.lane_gain(l)).collect() };
+    for (fader, wanted) in [(2.0, [1.0, 1.0, 2.0]), (0.8, [0.8, 0.8, 1.6])] {
+        crate::presentation::set_row_gain(&mut kit.app, kit.scene[0], fader);
+        assert!(gains(&kit).iter().zip(wanted).all(|(got, want)| (got - want).abs() < 1e-3), "fader {fader}: {:?}", gains(&kit));
+    }
+    // With only the main sound off, raising it leaves the others alone.
+    kit.app.set_lane_gain(plays[0].clone(), 0.0);
+    crate::presentation::set_row_gain(&mut kit.app, kit.scene[0], 0.5);
+    assert_eq!(gains(&kit), [0.5, 0.8, 1.6]);
+}
+
+#[test]
+fn two_sounds_with_the_same_file_stay_two_sounds() {
+    let scratch = Scratch::new("piece-same-file");
+    let mut kit = grouped(&scratch);
+    kit.set_folded(false);
+    for i in [0, 1] {
+        let row = kit.scene[i];
+        drop_file(&mut kit, &scratch, row, 0.5);
+    }
+    kit.set_folded(true);
+    let groups = kit.app.drum_row_groups().unwrap();
+    assert_eq!(groups.members_for_row(kit.scene[1]), groups.members_for_row(kit.scene[0]), "one folded lane");
+    assert!(!groups.sound_members_for_row(kit.scene[0]).unwrap().contains(&kit.scene[1]), "each keeps its own lane");
+    kit.app.set_snap(true, 4);
+    kit.click(ToolKind::Draw, 1000.0, kit.scene[0]);
+    assert_eq!(kit.at(1000.0), [(0, Some(80))]);
 }

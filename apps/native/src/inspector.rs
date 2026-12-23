@@ -519,7 +519,7 @@ fn section(
                         .on_hover_text(format!("{title_text}\nAlt-click to choose track color"));
                     if title_resp.clicked() && ui.input(|i| i.modifiers.alt) {
                         asked = Some(Ask::TrackColor {
-                            keys: row.member_colour_keys.clone(),
+                            keys: row.own_colour_keys(),
                             label: row.name.clone(),
                             current: row.colour.clone(),
                             at: title_resp.rect.left_bottom(),
@@ -578,7 +578,7 @@ fn section(
                             .on_hover_text("Click or Alt-click to choose track color");
                         if pill_resp.clicked() {
                             asked = Some(Ask::TrackColor {
-                                keys: row.member_colour_keys.clone(),
+                                keys: row.own_colour_keys(),
                                 label: row.name.clone(),
                                 current: row.colour.clone(),
                                 at: pill_resp.rect.left_bottom(),

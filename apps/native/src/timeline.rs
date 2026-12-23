@@ -1368,7 +1368,9 @@ pub fn show(
                 volume_lanes: volume_scope.clone(),
             };
             // Select and Range can start a box anywhere on the lanes; the other tools need a lane.
-            let boxes = !pressed_right && matches!(tool, dawsu_editor::tools::ToolKind::Select | dawsu_editor::tools::ToolKind::Range);
+            // An unfolded drum's own row takes no clicks, so no box starts there either.
+            let on_piece = matches!(lanes_data.header.get(((pos.y - rows_top) / ROW_H).floor() as usize), Some(HeaderRow::Piece(_)));
+            let boxes = !pressed_right && !on_piece && matches!(tool, dawsu_editor::tools::ToolKind::Select | dawsu_editor::tools::ToolKind::Range);
             let draw_tool = app.tool() == dawsu_editor::tools::ToolKind::Draw;
             let ramp = app.tool() == dawsu_editor::tools::ToolKind::Ramp || ui.input(|i| i.modifiers.shift);
             let vh_suppressed = ramp || draw_tool;

@@ -149,7 +149,6 @@ impl DrumView {
             let mut layout = app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();
             if layout.collapsed_families.insert(piece_fold_key(&piece)) {
                 app.set_lane_layout(layout)?;
-                app.save_session()?;
             }
         }
         Ok(())

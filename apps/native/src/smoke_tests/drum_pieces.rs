@@ -151,3 +151,61 @@ fn the_menu_picks_the_main_sound_and_takes_a_sound_out_and_undo_follows() {
     }
     assert_eq!(shown(&h), before, "three steps, three Undos");
 }
+
+#[test]
+fn a_group_moves_as_a_whole_and_a_color_goes_to_its_main_sound() {
+    use dawsu_application::drum_view::DrumMapAction;
+    let (_scratch, mut h) = kit("kittest-drum-pieces-move");
+    group(&mut h);
+    let folded = shown(&h);
+    let state = h.state_mut();
+    let picked = state.lanes.rows[0].members.clone();
+    let main = state.lanes.rows[0].colour_key.clone();
+    assert_eq!(crate::lane_select::picked_colour_keys(&state.lanes, &picked), [main.clone()], "the others are shades of it");
+
+    let moves = |state: &Native, from: &str, to: &str, after| {
+        let scene = state.scene.as_ref().unwrap();
+        crate::timeline_dnd::drum_rows_moves(scene.drum_rows.as_deref().unwrap(), scene, &[from.to_owned()], to, after)
+    };
+    // The lane below goes above the drum, then the drum above that lane again: its sounds stay together.
+    let next = state.lanes.rows[1].colour_key.clone();
+    for (from, to, first) in [(&next, &main, 1), (&main, &next, 0)] {
+        let moves = moves(h.state(), from, to, false);
+        let state = h.state_mut();
+        crate::drums::act(&mut state.app, &mut state.drums, DrumMapAction::MoveRows { moves });
+        h.run_steps(3);
+        assert_eq!(h.state().app.error(), None);
+        assert_eq!(shown(&h)[0], folded[first]);
+        assert_eq!(shown(&h).len(), folded.len());
+    }
+    assert_eq!(shown(&h), folded);
+}
+
+#[test]
+fn a_box_does_not_start_on_the_row_of_an_unfolded_drum() {
+    let (_scratch, mut h) = kit("kittest-drum-pieces-box");
+    group(&mut h);
+    let piece = shown(&h)[0].1.clone();
+    h.get_by_label(&format!("Show the sounds of {piece}")).click();
+    h.run_steps(3);
+    let row = h.state().lanes.rows[0].scene_row;
+    assert!(h.state_mut().app.toggle_step_hit(row, 1000.0));
+    h.state_mut().app.set_tool(ToolKind::Select);
+    h.run_steps(2);
+    let drag = |h: &mut H, slot: usize| {
+        let (from, to) = (grid(h, slot, 750.0), grid(h, 1, 1250.0));
+        h.input_mut().events.push(Event::PointerMoved(from));
+        h.step();
+        h.input_mut().events.push(Event::PointerButton { pos: from, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+        h.step();
+        for t in [0.3, 0.7, 1.0] {
+            h.input_mut().events.push(Event::PointerMoved(from + (to - from) * t));
+            h.step();
+        }
+        h.input_mut().events.push(Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+        h.run_steps(2);
+        h.state().app.document().unwrap().composer.selected.items().len()
+    };
+    assert_eq!(drag(&mut h, 0), 0, "the drum's own row takes no clicks");
+    assert!(drag(&mut h, 1) > 0, "a box on the lane under it selects the hit");
+}

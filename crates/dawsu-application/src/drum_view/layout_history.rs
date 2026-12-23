@@ -114,7 +114,8 @@ impl Application {
     }
 
     pub(crate) fn restore_kit_step(&mut self, key: u64, redo: bool) {
-        let current = self.saved_drum_map().0.and_then(|json| read_dawsudrum(json).ok());
+        let (map, enabled_now) = self.saved_drum_map();
+        let current = map.and_then(|json| read_dawsudrum(json).ok());
         let Some(doc) = self.doc_session.document.as_mut() else { return };
         let Some(step) = doc.kit_steps.get(&key) else { return };
         let index = key.saturating_sub(doc.composer.history.evicted() + 1) as usize;
@@ -127,6 +128,8 @@ impl Application {
         {
             kit.preset = arranged_as(current, &kit.preset);
             kit.auto_detected = false;
+            // Undoing an arrangement never switches between Hitsounds and Drums.
+            kit.enabled = enabled_now.unwrap_or(kit.enabled);
         }
         let json = kit.as_ref().and_then(|k| write_dawsudrum(&k.preset).ok());
         let enabled = kit.as_ref().map(|k| k.enabled);

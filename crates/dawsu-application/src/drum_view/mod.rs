@@ -220,6 +220,12 @@ impl DrumView {
             None
         };
         app.set_drum_row_groups(groups);
+        // A folded lane stands for its main sound, so the active lane is never a hidden one.
+        let active = app.active_lane();
+        let folded = app.drum_row_groups().filter(|g| g.is_folded_piece(active));
+        if let Some(main) = folded.and_then(|g| g.members_for_row(active)?.first().copied()) {
+            app.set_active_lane(main);
+        }
         app.editor_view.drum_inputs = self
             .active_map(app)
             .zip(app.document())

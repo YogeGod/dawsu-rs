@@ -292,8 +292,12 @@ struct SiblingUnit {
 fn resolve_reorder_target(drag: &LaneReorderDrag, geom: &LaneDropGeometry, lanes: &Lanes, pointer_y: f32, drums: bool) -> Option<ReorderTarget> {
     let mut units: Vec<SiblingUnit> = Vec::new();
     for (slot, header_row) in lanes.header.iter().enumerate() {
-        let HeaderRow::Lane(i) = *header_row else { continue };
-        let row = &lanes.rows[i];
+        // An unfolded drum's own row starts a unit that no drag holds; its sounds belong to it.
+        let (i, row) = match *header_row {
+            HeaderRow::Lane(i) => (i, &lanes.rows[i]),
+            HeaderRow::Piece(i) => (usize::MAX, &lanes.pieces[i]),
+            _ => continue,
+        };
         // Drum rows have no sample-set folders: any row can move past any other.
         if (!drums && row.group != drag.group) || row.colour_key.is_empty() {
             continue;
@@ -688,7 +692,7 @@ pub fn apply_os_audio_drop(
     // In Drums mode, dropping onto a mapped drum row replaces only that row (never adding unrelated lanes).
     let drop_files = if drums_mode { &files[..1.min(files.len())] } else { files };
     let merged_row = match target {
-        Some(DropTarget::ReplaceRow { lane_idx, .. }) if drums_mode && lanes.rows[lane_idx].members.len() > 1 => {
+        Some(DropTarget::ReplaceRow { lane_idx, .. }) if drums_mode && lanes.rows[lane_idx].members.len() > 1 && !lanes.rows[lane_idx].family_head => {
             Some((lanes.rows[lane_idx].name.clone(), lanes.rows[lane_idx].members.len()))
         }
         _ => None,
@@ -953,5 +957,38 @@ mod tests {
         assert_eq!(apply(vec![0, 1, 2, 3], &drum_rows_moves_by_index(3, &[0, 2], 1, false)), vec![0, 2, 1, 3]);
         // Non-contiguous [0, 2] after 1 -> [1, 0, 2, 3]
         assert_eq!(apply(vec![0, 1, 2, 3], &drum_rows_moves_by_index(3, &[0, 2], 1, true)), vec![1, 0, 2, 3]);
+    }
+
+    #[test]
+    fn an_unfolded_drum_is_one_place_to_drop_a_lane_next_to() {
+        let row = |key: &str, layer: bool| Row { colour_key: key.into(), layer, ..sample_row(true) };
+        let lanes = Lanes {
+            rows: vec![row("kick", false), row("snare", true), row("ghost", true), row("ride", false)],
+            header: vec![HeaderRow::Lane(0), HeaderRow::Piece(0), HeaderRow::Lane(1), HeaderRow::Lane(2), HeaderRow::Lane(3)],
+            pieces: vec![row("snare", false)],
+            ..Default::default()
+        };
+        let geom = LaneDropGeometry {
+            outer: egui::Rect::from_min_max(egui::pos2(0.0, 100.0), egui::pos2(1000.0, 300.0)),
+            time_left: 200.0,
+            rows_top: 100.0,
+            row_h: 40.0,
+            first_slot: 0,
+            last_slot: 4,
+        };
+        let drag = |lane_idx: usize, key: &str| LaneReorderDrag {
+            lane_idx,
+            moving_lanes: vec![lane_idx],
+            moving_keys: vec![key.into()],
+            group: None,
+            origin_y: 0.0,
+            dragging: true,
+            target: None,
+        };
+        let above = resolve_reorder_target(&drag(3, "ride"), &geom, &lanes, 165.0, true).expect("above the drum");
+        assert_eq!((above.target_key.as_str(), above.after, above.line_y), ("snare", false, 140.0));
+        // Below its middle the lane lands after all of its sounds, before the ride.
+        let below = resolve_reorder_target(&drag(0, "kick"), &geom, &lanes, 235.0, true).expect("below the drum");
+        assert_eq!((below.target_key.as_str(), below.after, below.line_y), ("ride", false, 260.0));
     }
 }

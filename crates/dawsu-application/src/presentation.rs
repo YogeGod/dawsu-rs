@@ -502,9 +502,10 @@ pub fn set_row_gain(app: &mut Application, row: usize, gain: f32) {
 
 /// The fader of a folded kit piece: its main sound gets `gain` and the others move by the same
 /// factor, so a ghost note stays as much quieter. The factor starts from -60 dB, so a fader pulled
-/// to nothing brings the same balance back.
+/// to nothing brings the same balance back, and it stops when the loudest sound is at 200%.
 fn set_piece_gain(app: &mut Application, row: usize, gain: f32) {
     const FLOOR: f32 = 0.001;
+    const LOUDEST: f32 = 2.0;
     let Some((document, groups)) = app.document().zip(app.drum_row_groups()) else { return };
     let hits = document.composer.hitsounds();
     let mut lanes: Vec<SampleIdentity> = Vec::new();
@@ -515,7 +516,17 @@ fn set_piece_gain(app: &mut Application, row: usize, gain: f32) {
         }
     }
     let Some(main) = lanes.first() else { return };
-    let factor = gain.max(FLOOR) / app.lane_gain(main).max(FLOOR);
+    let main_now = app.lane_gain(main);
+    let loudest = lanes.iter().map(|lane| app.lane_gain(lane)).fold(FLOOR, f32::max);
+    let (wanted, limit) = (gain.max(FLOOR) / main_now.max(FLOOR), LOUDEST / loudest);
+    let (gain, factor) = if main_now <= 0.0 && loudest > 20.0 * FLOOR {
+        // Only the main sound was turned off: there is no balance to keep, so the others stay.
+        (gain, 1.0)
+    } else if wanted > limit {
+        (main_now.max(FLOOR) * limit, limit)
+    } else {
+        (gain, wanted)
+    };
     let gains: Vec<f32> = lanes.iter().enumerate().map(|(i, lane)| if i == 0 { gain } else { app.lane_gain(lane) * factor }).collect();
     for (lane, gain) in lanes.into_iter().zip(gains) {
         app.set_lane_gain(lane, gain);

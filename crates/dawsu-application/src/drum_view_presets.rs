@@ -598,6 +598,26 @@ mod tests {
     }
 
     #[test]
+    fn a_folded_drum_gives_each_sound_its_own_preset_sample() {
+        let mut f = fixture("folded-piece", HITS);
+        let bytes = [wav(32, 5000), wav(48, -3000)];
+        let id = f.save(vec![audio("Skin|normal-hitclap", bytes[0].clone()), audio("Skin|normal-hitnormal", bytes[1].clone())]);
+        f.request(&id).unwrap();
+        let (clap_row, normal_row) = (f.lane_row(&clap()), f.lane_row(&normal()));
+        f.app.editor_view.drum_row_groups = Some(DrumRowGroups {
+            groups: vec![vec![clap_row, normal_row]],
+            group_of_lane: HashMap::from([(clap_row, 0), (normal_row, 0)]),
+            sounds: HashMap::from([(clap_row, vec![clap_row]), (normal_row, vec![normal_row])]),
+        });
+        assert_eq!(f.finish().unwrap(), "Applied 2 of 2 samples.");
+        let mut played: Vec<_> = f.hits_at(1).iter().map(|lane| f.pending_sha(lane)).collect();
+        let mut wanted = bytes.map(|b| Some(sha256_hex(&b)));
+        played.sort();
+        wanted.sort();
+        assert_eq!(played, wanted, "two hits, each with its own new file");
+    }
+
+    #[test]
     fn a_slider_row_is_skipped_and_named() {
         let mut f = fixture("slider", &format!("{HITS}{SLIDER}"));
         // A drum map key can never name a slider lane (the codec refuses it), but a row can merge

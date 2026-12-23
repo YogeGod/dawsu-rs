@@ -49,7 +49,7 @@ pub fn selected_rows(app: &Application) -> Vec<usize> {
 
 /// The colour keys of every selected lane's row, for a colour change on a selected header.
 pub fn picked_colour_keys(lanes: &Lanes, picked: &[usize]) -> Vec<String> {
-    lanes.rows.iter().filter(|row| row.members.iter().any(|m| picked.contains(m))).flat_map(|row| row.member_colour_keys.clone()).collect()
+    lanes.rows.iter().filter(|row| row.members.iter().any(|m| picked.contains(m))).flat_map(|row| row.own_colour_keys()).collect()
 }
 
 /// A bulk remove waiting for its confirm: the map, the lanes, the history version shown, and the

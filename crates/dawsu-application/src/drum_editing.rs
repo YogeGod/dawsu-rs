@@ -477,7 +477,8 @@ impl ToolTarget for DrumRowTarget<'_> {
                     std::slice::from_ref(&k.lane)
                 };
                 let dest_ms = (t + applied_delta).max(0.0);
-                let dest_members = self.ctx.landing(dest_members, (applied_rows == 0).then_some(&k.lane));
+                // Past the first or last lane the hit stays on its row, and so on its sound.
+                let dest_members = self.ctx.landing(dest_members, Some(&k.lane));
                 if let Some(existing) = nearest_moment(h, dest_ms, 5.0)
                     && let Some(existing_lane) =
                         dest_members.iter().find(|l| h.moments()[existing.0].has_hit(l) || items.iter().any(|(m, lane, ..)| *m == existing && lane == *l))
