@@ -191,7 +191,11 @@ pub fn compute_three_way_merge(sync_base: &Hitsounds, current: &Hitsounds, incom
 /// 3. Keeps dawsu!'s local version on conflicted moments and orphaned hits intact.
 pub fn apply_merge_to_hitsounds(target: &mut Hitsounds, incoming: &Hitsounds, plan: &ThreeWayMergeResult) {
     target.reanchor_to_disk(incoming);
+    apply_merge_edits(target, plan);
+}
 
+/// Steps 2 and 3 of [`apply_merge_to_hitsounds`], for a `target` that is reanchored already.
+pub fn apply_merge_edits(target: &mut Hitsounds, plan: &ThreeWayMergeResult) {
     for edit in &plan.external_edits {
         if edit.moment_id.0 < target.moments().len() {
             target.apply_external_moment_hits(edit.moment_id, edit.snapshot.default_volume, edit.snapshot.hits.iter().map(|(lane, vol)| (lane.clone(), *vol)));

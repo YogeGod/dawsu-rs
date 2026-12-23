@@ -1,0 +1,288 @@
+//! "Keep my edits": osu! saved the map while dawsu! had unsaved hits. They go onto osu!'s version,
+//! nothing is there twice, and Save works after it.
+
+use super::drum_round_trip::{KICK, SNARE, fixture, voices};
+use super::osu_saved::{in_osu, other_volume};
+use super::*;
+use crate::tests::moved_in_osu;
+use dawsu_hitsounding::{MomentId, Place};
+use std::fs;
+
+const AWAY: &str = "300,50,9000,1,0,0:0:0:0:\n";
+const HEAD: &str = "osu file format v14\n[General]\nMode:0\nSampleSet:Normal\n[Metadata]\nVersion:Hard\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n[TimingPoints]\n0,500,4,1,0,70,1,0\n[HitObjects]\n";
+
+fn clap() -> SampleIdentity {
+    skin(SampleSet::Normal, Hitsound::Clap)
+}
+
+fn until(app: &mut Application, what: &str, done: impl Fn(&Application) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !done(app) {
+        app.poll();
+        assert!(Instant::now() < deadline, "{what}: {} {:?}", app.shell.status, app.shell.error);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// osu! saves the open map, and dawsu! says so.
+fn osu_saves(app: &mut Application, path: &Path, change: impl FnOnce(String) -> String) {
+    std::thread::sleep(Duration::from_millis(35));
+    in_osu(path, change);
+    app.doc_session.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
+    until(app, "the notice", |app| app.external_osu_changed());
+}
+
+fn keep(app: &mut Application) {
+    let generation = app.document_generation();
+    app.keep_my_edits();
+    until(app, "the merge", |app| app.document_generation() != generation);
+    assert!(!app.external_osu_changed());
+}
+
+fn save(app: &mut Application, scratch: &Scratch) {
+    save_through_summary(app, scratch.path("backups"));
+    assert!(!app.is_dirty());
+}
+
+fn edit(app: &mut Application, change: impl FnOnce(&mut Hitsounds)) {
+    app.doc_session.document.as_mut().unwrap().composer.apply("Edit", change);
+}
+
+fn draw(app: &mut Application, time: f64, lane: &str, volume: i32) {
+    edit(app, |hits| {
+        let id = hits.add_moment(SongTime::from_ms(time), volume);
+        hits.add_hit_with_volume(id, project::lane_identity(lane).unwrap(), volume);
+    });
+}
+
+fn at(app: &Application, time: f64) -> MomentId {
+    let hits = app.document().unwrap().composer.hitsounds();
+    MomentId(hits.moments().iter().position(|m| m.time().ms() == time && m.hits().next().is_some()).unwrap_or_else(|| panic!("nothing at {time}")))
+}
+
+fn loose(app: &Application) -> Vec<f64> {
+    let hits = app.document().unwrap().composer.hitsounds();
+    hits.moments().iter().filter(|m| m.place() == Place::NoObject && m.hits().next().is_some()).map(|m| m.time().ms()).collect()
+}
+
+/// The time of every object in the map, in the order of the file.
+fn objects(path: &Path) -> Vec<i64> {
+    let text = fs::read_to_string(path).unwrap();
+    let (_, objects) = text.split_once("[HitObjects]").unwrap();
+    objects.lines().filter_map(|line| line.split(',').nth(2)?.parse().ok()).collect()
+}
+
+fn cold(scratch: &Scratch, path: &Path) -> Application {
+    let mut app = Application::headless_with_projects(scratch.path("data"));
+    open(&mut app, path.to_path_buf());
+    app
+}
+
+fn plain(scratch: &Scratch, objects: &str) -> (Application, PathBuf) {
+    let folder = scratch.path("map");
+    fs::create_dir(&folder).unwrap();
+    let path = folder.join("test [Hard].osu");
+    fs::write(&path, format!("{HEAD}{objects}")).unwrap();
+    (cold(scratch, &path), path)
+}
+
+#[test]
+fn a_hitsounds_difficulty_has_one_circle_at_each_time() {
+    // With the button and with Live Sync, which uses the same merge.
+    for (button, deleted) in [(true, false), (true, true), (false, false), (false, true)] {
+        let scratch = Scratch::new("keep-one-circle");
+        let (mut app, path) = fixture(&scratch, "1000,Snare,100\n1500,Ride Bow,70", false);
+        save(&mut app, &scratch);
+        assert_eq!(objects(&path), [1000, 1500]);
+        draw(&mut app, 2000., KICK, 80);
+        if deleted {
+            let id = at(&app, 1000.);
+            edit(&mut app, |hits| hits.remove_hit(id, &project::lane_identity(SNARE).unwrap()));
+        }
+        let expected = voices(&app);
+        if button {
+            osu_saves(&mut app, &path, |text| text + AWAY);
+            keep(&mut app);
+        } else {
+            in_osu(&path, |text| text + AWAY);
+            let generation = app.document_generation();
+            app.spawn_live_sync_disk_parse();
+            until(&mut app, "the merge", |app| app.document_generation() != generation);
+        }
+        let mine = |app: &Application| voices(app).into_iter().filter(|voice| voice.0 < 9000).collect::<Vec<_>>();
+        assert_eq!(mine(&app), expected, "button {button}, deleted {deleted}");
+        assert!(app.is_dirty());
+        save(&mut app, &scratch);
+        let times: &[i64] = if deleted { &[1500, 2000, 9000] } else { &[1000, 1500, 2000, 9000] };
+        assert_eq!(objects(&path), times, "button {button}, deleted {deleted}");
+        assert_eq!(mine(&cold(&scratch, &path)), expected, "button {button}, deleted {deleted}");
+    }
+}
+
+#[test]
+fn undo_after_the_merge_has_no_second_circle_either() {
+    let scratch = Scratch::new("keep-undo");
+    let (mut app, path) = fixture(&scratch, "1000,Snare,100", false);
+    save(&mut app, &scratch);
+    draw(&mut app, 2000., KICK, 80);
+    osu_saves(&mut app, &path, |text| text + AWAY);
+    keep(&mut app);
+    // Back to before the first hit was drawn.
+    while app.document().unwrap().composer.history.can_undo() {
+        app.command("undo");
+    }
+    save(&mut app, &scratch);
+    assert_eq!(objects(&path), [9000]);
+}
+
+#[test]
+fn two_hits_within_one_millisecond_are_still_two() {
+    let scratch = Scratch::new("keep-one-ms");
+    let (mut app, path) = fixture(&scratch, "1000,Snare,100", false);
+    draw(&mut app, 3000., KICK, 80);
+    draw(&mut app, 3000.25, KICK, 40);
+    save(&mut app, &scratch);
+    draw(&mut app, 2000., KICK, 80);
+    let expected = voices(&app);
+    osu_saves(&mut app, &path, |text| text + AWAY);
+    keep(&mut app);
+    save(&mut app, &scratch);
+    assert!(app.document().unwrap().left_out.is_empty());
+    assert_eq!(objects(&path), [1000, 2000, 3000, 9000]);
+    let app = cold(&scratch, &path);
+    assert_eq!(voices(&app).into_iter().filter(|voice| voice.0 < 9000).collect::<Vec<_>>(), expected);
+    assert!(app.document().unwrap().project_save_block.is_none());
+}
+
+#[test]
+fn saved_hits_go_with_a_map_that_moved_and_one_unsaved_hit_stays() {
+    let scratch = Scratch::new("keep-moved-map");
+    let circles: String = (0..300).map(|n| format!("100,100,{},1,0,0:0:0:0:\n", 1000 + n * 200)).collect();
+    let (mut app, path) = plain(&scratch, &circles);
+    edit(&mut app, |hits| (0..300).for_each(|index| hits.add_hit(MomentId(index), clap())));
+    save(&mut app, &scratch);
+    edit(&mut app, |hits| hits.add_hit(MomentId(5), skin(SampleSet::Normal, Hitsound::Whistle)));
+    osu_saves(&mut app, &path, |text| moved_in_osu(&text, 10));
+    keep(&mut app);
+    assert_eq!(loose(&app), [2000.]);
+    let status = &app.shell.status;
+    assert!(status.contains("1 of your hits has no object any more. It stays at its old time, 00:02.000."), "{status}");
+    assert!(status.contains("299 saved hits went with objects that moved or are gone."), "{status}");
+    save(&mut app, &scratch);
+    assert_eq!(objects(&path).len(), 300);
+    assert_eq!(loose(&cold(&scratch, &path)), [2000.]);
+    app.command("undo");
+    app.command("undo");
+    assert!(loose(&app).len() <= 1, "the saved hits do not come back beside the moved objects");
+}
+
+#[test]
+fn hits_on_circles_of_their_own_move_with_the_map() {
+    let scratch = Scratch::new("keep-moved-circles");
+    let clicks = "1000,Snare,100\n1500,Ride Bow,70\n2500,Snare,35\n2500,Ride Bow,70\n3000,Kick R,80\n3700,Kick R,60";
+    let (mut app, path) = fixture(&scratch, clicks, false);
+    save(&mut app, &scratch);
+    let mut expected: Vec<_> = voices(&app).into_iter().map(|(time, lane, volume)| (time + 10, lane, volume)).collect();
+    draw(&mut app, 8000., KICK, 80);
+    expected.push((8000, KICK.into(), 80));
+    osu_saves(&mut app, &path, |text| moved_in_osu(&text, 10));
+    keep(&mut app);
+    assert_eq!(voices(&app), expected);
+    save(&mut app, &scratch);
+    assert_eq!(objects(&path), [1010, 1510, 2510, 3010, 3710, 8000]);
+    assert_eq!(voices(&cold(&scratch, &path)), expected);
+}
+
+#[test]
+fn a_saved_layered_hit_keeps_its_lanes_and_its_mix_gets_no_row() {
+    let scratch = Scratch::new("keep-layers");
+    let files = || fs::read_dir(scratch.path("map")).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect::<Vec<_>>();
+    let (mut app, path) = fixture(&scratch, "2500,Snare,35\n2500,Ride Bow,70", false);
+    let before = files();
+    save(&mut app, &scratch);
+    let mixes: Vec<_> = files().into_iter().filter(|name| !before.contains(name)).collect();
+    assert!(!mixes.is_empty());
+    draw(&mut app, 4000., KICK, 80);
+    let expected = voices(&app);
+    osu_saves(&mut app, &path, |text| text + AWAY);
+    keep(&mut app);
+    assert_eq!(voices(&app).into_iter().filter(|voice| voice.0 < 9000).collect::<Vec<_>>(), expected);
+    let hits = app.document().unwrap().composer.hitsounds();
+    let rows: Vec<_> = hits.lanes().iter().map(|lane| &lane.identity).filter(|lane| !hits.is_lane_hidden(lane)).map(project::lane_key).collect();
+    assert!(!rows.iter().any(|row| mixes.iter().any(|mix| row.ends_with(mix.as_str()))), "{mixes:?} {rows:?}");
+    // What counts as saved did not turn into the mix, so a second time gives the same.
+    osu_saves(&mut app, &path, |text| moved_in_osu(&text, 10));
+    keep(&mut app);
+    assert_eq!(loose(&app), [4000.], "only the unsaved hit stays at its old time");
+}
+
+#[test]
+fn a_circle_of_this_session_that_osu_changed_keeps_the_hits_here() {
+    let scratch = Scratch::new("keep-own-changed");
+    let (mut app, path) = fixture(&scratch, "1000,Snare,80", false);
+    save(&mut app, &scratch);
+    draw(&mut app, 2000., KICK, 80);
+    let expected = voices(&app);
+    osu_saves(&mut app, &path, |text| other_volume(text, 1000));
+    keep(&mut app);
+    assert!(app.shell.status.contains("1 hit was changed in both. Yours is kept."), "{}", app.shell.status);
+    assert!(!app.edit_disputed());
+    save(&mut app, &scratch);
+    assert_eq!(voices(&cold(&scratch, &path)), expected);
+}
+
+#[test]
+fn a_layered_hit_that_osu_changed_is_asked_about() {
+    for take_osu in [false, true] {
+        let scratch = Scratch::new("keep-asks");
+        let (mut app, path) = fixture(&scratch, "2500,Snare,35\n2500,Ride Bow,70", false);
+        save(&mut app, &scratch);
+        drop(app);
+        let mut app = cold(&scratch, &path);
+        draw(&mut app, 4000., KICK, 80);
+        let expected = voices(&app);
+        osu_saves(&mut app, &path, |text| other_volume(text, 2500));
+        keep(&mut app);
+        assert!(app.edit_disputed());
+        assert_eq!(voices(&app), expected, "nothing is dropped before the answer");
+        let bytes = fs::read(&path).unwrap();
+        app.save();
+        assert!(!app.is_busy() && app.take_error().is_some());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        app.resolve_live_sync_conflicts(take_osu);
+        save(&mut app, &scratch);
+        assert_eq!(voices(&cold(&scratch, &path)) == expected, !take_osu);
+        assert_eq!(objects(&path), [2500, 4000]);
+    }
+}
+
+#[test]
+fn a_hit_saved_here_that_osu_did_not_have_yet_is_asked_about() {
+    let scratch = Scratch::new("keep-old-copy");
+    let (mut app, path) = plain(&scratch, "100,100,1000,1,0,0:0:0:0:\n100,100,2000,1,0,0:0:0:0:\n");
+    let old = fs::read_to_string(&path).unwrap();
+    edit(&mut app, |hits| hits.add_hit(MomentId(0), clap()));
+    save(&mut app, &scratch);
+    edit(&mut app, |hits| hits.add_hit(MomentId(1), clap()));
+    osu_saves(&mut app, &path, |_| old + AWAY);
+    keep(&mut app);
+    let has_clap = |app: &Application, index| app.document().unwrap().composer.hitsounds().moment(MomentId(index)).has_hit(&clap());
+    assert!(has_clap(&app, 0) && has_clap(&app, 1) && app.edit_disputed());
+    app.resolve_live_sync_conflicts(false);
+    save(&mut app, &scratch);
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains("100,100,1000,1,8,") && text.contains("100,100,2000,1,8,") && text.contains("300,50,9000,"), "{text}");
+}
+
+#[test]
+fn a_plain_saved_hit_takes_what_osu_changed() {
+    let scratch = Scratch::new("keep-takes-osu");
+    let (mut app, path) = plain(&scratch, "100,100,1000,1,0,0:0:0:0:\n100,100,2000,1,0,0:0:0:0:\n");
+    edit(&mut app, |hits| hits.add_hit(MomentId(1), clap()));
+    osu_saves(&mut app, &path, |text| text.replace("1000,1,0", "1000,1,4"));
+    keep(&mut app);
+    assert!(!app.edit_disputed());
+    save(&mut app, &scratch);
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains("100,100,1000,1,4,") && text.contains("100,100,2000,1,8,"), "{text}");
+}

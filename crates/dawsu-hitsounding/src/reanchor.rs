@@ -6,9 +6,12 @@
 //! on-disk object identities and baselines while preserving unsaved local hits and keeping all
 //! [`MomentId`] indices (referenced by sound-set placements) valid.
 
+use crate::hs::group_time;
+use crate::lazer::control_points::offset_for;
 use crate::model::{Hitsounds, Moment, MomentId, ObjectId, Place, SliderBody, with_set};
 use dawsu_foundation::{SampleIdentity, SongTime};
-use std::collections::{BTreeSet, HashMap};
+use dawsu_osu_format::OsuFile;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Default timestamp matching tolerance for reanchoring objects across saves (ms).
@@ -113,9 +116,25 @@ pub struct ReanchorReport {
 struct Moved {
     before: Vec<Moment>,
     partners: Vec<Option<usize>>,
+    steps: Vec<i64>,
     after: Vec<Moment>,
     bodies: Vec<(ObjectId, SongTime)>,
     body_partners: Vec<Option<usize>>,
+}
+
+/// A circle that Hitsounding mode made for loose hits, in the newly read version.
+#[derive(Debug, Clone, Copy)]
+pub struct OwnCircle {
+    /// Its number among the incoming moments.
+    pub moment: usize,
+    /// By how many ms osu! moved it.
+    pub step: i64,
+}
+
+/// Which hits go with their object when it is gone ([`Reanchor::dropping`]).
+struct Drops {
+    saved: HashMap<Place, Moment>,
+    staying: HashSet<Place>,
 }
 
 /// Moves any number of states of one map onto a newly read version of it
@@ -124,16 +143,54 @@ pub struct Reanchor<'a> {
     incoming: &'a Hitsounds,
     index: HashMap<PlaceKind, TimeIndex>,
     body_lanes: BTreeSet<SampleIdentity>,
+    offset: f64,
+    /// By the file time of the loose hits each one was made for.
+    own: BTreeMap<i64, OwnCircle>,
+    /// The own circles without their hits, by their number.
+    emptied: HashMap<usize, Moment>,
+    drops: Option<Drops>,
     last: Option<Moved>,
 }
 
 impl<'a> Reanchor<'a> {
     pub fn new(incoming: &'a Hitsounds) -> Self {
         let body_lanes = incoming.bodies.iter().flat_map(body_lanes).collect();
-        Self { incoming, index: index_moments(&incoming.moments), body_lanes, last: None }
+        Self {
+            incoming,
+            index: index_moments(&incoming.moments),
+            body_lanes,
+            offset: 0.0,
+            own: BTreeMap::new(),
+            emptied: HashMap::new(),
+            drops: None,
+            last: None,
+        }
     }
 
-    /// Which incoming moment each moment of `hits` becomes.
+    /// The loose hits keep the word over the circles that were made for them. One loose hit goes
+    /// onto its circle. With none or several, the circle is there without hits, so the next Save
+    /// takes it out of the map and makes a new one when it is needed. `file` is the new version.
+    pub fn with_own_circles(mut self, file: &OsuFile, circles: BTreeMap<i64, OwnCircle>) -> Self {
+        self.offset = offset_for(file.format_version());
+        for circle in circles.values() {
+            let mut moment = self.incoming.moments[circle.moment].clone();
+            clear(&mut moment);
+            self.emptied.insert(circle.moment, moment);
+        }
+        self.own = circles;
+        self
+    }
+
+    /// Hits go with their object when that is gone, in every Undo step. Only those on a place in
+    /// `staying` stay without one, and only where they are not as in `saved`. Without this, all
+    /// hits stay.
+    pub fn dropping(mut self, saved: &Hitsounds, staying: HashSet<Place>) -> Self {
+        let saved = saved.moments.iter().filter(|m| staying.contains(&m.place)).map(|m| (m.place, m.clone())).collect();
+        self.drops = Some(Drops { saved, staying });
+        self
+    }
+
+    /// Which incoming moment each moment of `hits` with an object becomes.
     pub fn moment_partners(&self, hits: &Hitsounds) -> Vec<Option<usize>> {
         self.partners(&hits.moments)
     }
@@ -144,7 +201,33 @@ impl<'a> Reanchor<'a> {
     }
 
     fn partners(&self, moments: &[Moment]) -> Vec<Option<usize>> {
-        match_indexed(moments, &self.index, vec![false; self.incoming.moments.len()])
+        let taken = (0..self.incoming.moments.len()).map(|index| self.emptied.contains_key(&index)).collect();
+        match_indexed(moments, &self.index, taken)
+    }
+
+    /// Finds the own circle of each loose hit, and how far it moved.
+    fn place_loose(&self, moments: &[Moment], partners: &mut [Option<usize>]) -> Vec<i64> {
+        let mut steps = vec![0; moments.len()];
+        if self.own.is_empty() {
+            return steps;
+        }
+        let mut groups = BTreeMap::<i64, Vec<usize>>::new();
+        for (index, moment) in moments.iter().enumerate().filter(|(_, m)| m.place == Place::NoObject && !m.hits.is_empty()) {
+            let time = group_time(self.offset, moment.time);
+            if self.own.contains_key(&time) {
+                groups.entry(time).or_default().push(index);
+            }
+        }
+        for (time, members) in groups {
+            let circle = self.own[&time];
+            for index in &members {
+                steps[*index] = circle.step;
+            }
+            if let [only] = members[..] {
+                partners[only] = Some(circle.moment);
+            }
+        }
+        steps
     }
 
     fn partners_of_bodies(&self, moments: &[Moment], partners: &[Option<usize>], bodies: &[SliderBody]) -> Vec<Option<usize>> {
@@ -201,14 +284,16 @@ impl<'a> Reanchor<'a> {
         let old_bodies = std::mem::take(&mut hits.bodies);
         let bodies: Vec<_> = old_bodies.iter().map(|body| (body.object, body.start)).collect();
         let last = self.last.take().filter(|last| same_objects(&last.before, &before));
-        let partners = match &last {
-            Some(last) => (0..before.len()).map(|index| last.partners.get(index).copied().flatten()).collect(),
+        let mut partners: Vec<Option<usize>> = match &last {
+            Some(last) => before.iter().enumerate().map(|(i, m)| last.partners.get(i).copied().flatten().filter(|_| m.place != Place::NoObject)).collect(),
             None => self.partners(&before),
         };
         let body_partners = match &last {
             Some(last) if last.bodies == bodies => last.body_partners.clone(),
             _ => self.partners_of_bodies(&before, &partners, &old_bodies),
         };
+
+        let steps = self.place_loose(&before, &mut partners);
 
         let mut used = vec![false; incoming.moments.len()];
         let mut after = Vec::with_capacity(before.len());
@@ -222,17 +307,19 @@ impl<'a> Reanchor<'a> {
                 None if moment.place != Place::NoObject => report.orphaned_moments += 1,
                 None => {}
             }
-            let same = last.as_ref().filter(|last| last.before.get(index).is_some_and(|old| Arc::ptr_eq(&old.0, &moment.0)));
+            let same = last.as_ref().filter(|last| {
+                last.before.get(index).is_some_and(|old| Arc::ptr_eq(&old.0, &moment.0)) && (last.partners[index], last.steps[index]) == (partner, steps[index])
+            });
             after.push(match same {
                 Some(last) => last.after[index].clone(),
-                None => moved(moment, partner.map(|found| &incoming.moments[found])),
+                None => self.moved(moment, partner.map(|found| &incoming.moments[found]), steps[index]),
             });
         }
 
         // Append brand-new object-backed moments from incoming without shifting existing MomentIds.
         for (index, moment) in incoming.moments.iter().enumerate() {
             if !used[index] && moment.place != Place::NoObject {
-                after.push(moment.clone());
+                after.push(self.emptied.get(&index).unwrap_or(moment).clone());
                 report.added_moments += 1;
             }
         }
@@ -260,8 +347,37 @@ impl<'a> Reanchor<'a> {
         let moment_count = hits.moments.len();
         hits.placements.retain(|p| p.moment.0 < moment_count);
 
-        self.last = Some(Moved { before, partners, after, bodies, body_partners });
+        self.last = Some(Moved { before, partners, steps, after, bodies, body_partners });
         report
+    }
+
+    /// `moment` on its `partner`, or without an object when that is gone. Unsaved hits stay on it.
+    /// A loose one moves by `step` ms.
+    fn moved(&self, moment: &Moment, partner: Option<&Moment>, step: i64) -> Moment {
+        let mut next = moment.clone();
+        if moment.place == Place::NoObject {
+            if step != 0 {
+                next.time = SongTime::from_ms(moment.time.ms() + step as f64);
+            }
+            if let Some(partner) = partner {
+                next.place = partner.place;
+                next.baseline = partner.baseline.clone();
+            }
+        } else if let Some(partner) = partner {
+            if next.place != partner.place || next.time != partner.time || next.baseline != partner.baseline {
+                next.place = partner.place;
+                next.time = partner.time;
+                next.baseline = partner.baseline.clone();
+            }
+        } else {
+            next.place = Place::NoObject;
+            next.baseline = None;
+            let goes = |drops: &Drops| !drops.staying.contains(&moment.place) || drops.saved.get(&moment.place).is_some_and(|m| m.is_drawn_like(moment));
+            if self.drops.as_ref().is_some_and(goes) {
+                clear(&mut next);
+            }
+        }
+        next
     }
 }
 
@@ -273,24 +389,11 @@ fn same_objects(a: &[Moment], b: &[Moment]) -> bool {
     a.iter().zip(b).all(same) && a[shared..].iter().chain(&b[shared..]).all(|moment| moment.place == Place::NoObject)
 }
 
-/// `moment` on its `partner`, or without an object when that is gone. Unsaved hits stay on it.
-fn moved(moment: &Moment, partner: Option<&Moment>) -> Moment {
-    let mut next = moment.clone();
-    match partner {
-        Some(partner) => {
-            if next.place != partner.place || next.time != partner.time || next.baseline != partner.baseline {
-                next.place = partner.place;
-                next.time = partner.time;
-                next.baseline = partner.baseline.clone();
-            }
-        }
-        None if next.place != Place::NoObject => {
-            next.place = Place::NoObject;
-            next.baseline = None;
-        }
-        None => {}
-    }
-    next
+fn clear(moment: &mut Moment) {
+    moment.hits.clear();
+    moment.hit_volumes.clear();
+    moment.hit_colors.clear();
+    moment.strikes.clear();
 }
 
 /// `incoming` with the edits of `old`, the same slider before.
@@ -509,6 +612,64 @@ mod tests {
         together.apply(&mut second);
         assert!(!first.moment(MomentId(0)).shares_allocation(second.moment(MomentId(0))), "another hit");
         assert!(first.moment(MomentId(1)).shares_allocation(second.moment(MomentId(1))), "the same hit is kept once");
+    }
+
+    /// A map with the circles 1000 and 3000, where the one at 3000 was made for loose hits.
+    fn on_own_circle(times: &[f64], step: i64) -> Hitsounds {
+        let clap = hit(SampleSet::Normal, Hitsound::Clap);
+        let mut hits = dec(&make_file("100,192,1000,1,0,0:0:0:0:\r\n"));
+        for time in times {
+            let id = hits.add_moment(SongTime::from_ms(*time), 70);
+            hits.add_hit(id, clap.clone());
+        }
+        let file = make_file(&format!("100,192,1000,1,0,0:0:0:0:\r\n256,192,{},1,8,0:0:0:0:\r\n", 3000 + step));
+        let incoming = dec(&file);
+        let own = BTreeMap::from([(3000, OwnCircle { moment: 1, step })]);
+        Reanchor::new(&incoming).with_own_circles(&file, own).apply(&mut hits);
+        hits
+    }
+
+    #[test]
+    fn one_loose_hit_goes_onto_the_circle_that_was_made_for_it() {
+        for step in [0, 10] {
+            let hits = on_own_circle(&[3000.25], step);
+            assert_eq!(hits.moments().len(), 2, "no second circle");
+            assert!(matches!(hits.moments()[1].place(), Place::Circle(_)));
+            assert_eq!(hits.moments()[1].time().ms(), 3000.25 + step as f64);
+            assert_eq!(hits.moments()[1].hits().collect::<Vec<_>>(), [&hit(SampleSet::Normal, Hitsound::Clap)]);
+        }
+    }
+
+    #[test]
+    fn an_own_circle_without_one_loose_hit_is_there_without_hits() {
+        let cases: [&[f64]; 2] = [&[], &[3000., 3000.25]];
+        for times in cases {
+            let hits = on_own_circle(times, 0);
+            assert_eq!(hits.moments().len(), 2 + times.len());
+            let circle = hits.moments().last().unwrap();
+            assert!(matches!(circle.place(), Place::Circle(_)) && circle.hits().next().is_none() && circle.is_changed());
+            let loose: Vec<_> = hits.moments().iter().filter(|m| m.place() == Place::NoObject).map(|m| m.time().ms()).collect();
+            assert_eq!(loose, times);
+        }
+    }
+
+    #[test]
+    fn saved_hits_go_with_their_object_and_unsaved_ones_stay() {
+        let saved = dec(&make_file("256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:\r\n"));
+        let mut hits = saved.clone();
+        hits.add_hit(MomentId(1), hit(SampleSet::Normal, Hitsound::Clap));
+        let incoming = dec(&make_file("256,192,1010,1,0,0:0:0:0:\r\n256,192,2010,1,0,0:0:0:0:\r\n"));
+        // The step before the last Save: neither hit is as saved.
+        let mut older = saved.clone();
+        older.set_volume(MomentId(0), 30);
+        older.set_volume(MomentId(1), 30);
+        let staying = HashSet::from([hits.moment(MomentId(1)).place()]);
+        let mut reanchor = Reanchor::new(&incoming).dropping(&saved, staying);
+        reanchor.apply(&mut hits);
+        reanchor.apply(&mut older);
+        assert!(hits.moments()[..2].iter().all(|m| m.place() == Place::NoObject));
+        assert_eq!(hits.moments().iter().map(|m| m.hits().count()).collect::<Vec<_>>(), [0, 2, 1, 1]);
+        assert_eq!(older.moments().iter().map(|m| m.hits().count()).collect::<Vec<_>>(), [0, 1, 1, 1]);
     }
 
     /// Prints how long a merge of a big map takes with a full Undo list. Run it by hand, in release.

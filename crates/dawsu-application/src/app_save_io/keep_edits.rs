@@ -1,0 +1,73 @@
+//! "Keep my edits": puts the unsaved hits on the version of the map that osu! saved meanwhile
+//! (`live_sync_merge`), and says what became of them. Nothing is written until the next Save.
+
+use crate::Application;
+
+/// "Keep my edits" was pressed, and the new version is being read. It only counts for this
+/// `document_generation`: another map, a reload or a merge ends it.
+pub(crate) struct KeepEdits {
+    generation: u64,
+}
+
+/// What a merge says about itself.
+#[derive(Default)]
+pub(crate) struct Merged {
+    pub(crate) both: usize,
+    /// The times of the hits whose object is gone.
+    pub(crate) loose: Vec<f64>,
+    pub(crate) gone: usize,
+    pub(crate) nothing_left: bool,
+}
+
+impl Merged {
+    pub(crate) fn done(&self) -> &'static str {
+        if self.nothing_left { "The new version already has all your edits." } else { "Your edits are on the new version now. Save to write them." }
+    }
+
+    pub(crate) fn with_counts(&self, mut text: String) -> String {
+        match self.both {
+            0 => {}
+            1 => text.push_str(" 1 hit was changed in both. Yours is kept."),
+            n => text.push_str(&format!(" {n} hits were changed in both. Yours are kept.")),
+        }
+        let first = self.loose.first().map(|time| dawsu_sound_sets::links::clock(*time)).unwrap_or_default();
+        match self.loose.len() {
+            0 => {}
+            1 => text.push_str(&format!(" 1 of your hits has no object any more. It stays at its old time, {first}.")),
+            n => text.push_str(&format!(" {n} of your hits have no object any more. They stay at their old time, first at {first}.")),
+        }
+        match self.gone {
+            0 => {}
+            1 => text.push_str(" 1 saved hit went with an object that moved or is gone."),
+            n => text.push_str(&format!(" {n} saved hits went with objects that moved or are gone.")),
+        }
+        text
+    }
+}
+
+impl Application {
+    /// osu! saved another version, and nothing else is going on or asked.
+    pub fn can_keep_my_edits(&self) -> bool {
+        self.doc_session.document.is_some()
+            && self.doc_session.external_osu_changed
+            && !self.keeping_my_edits()
+            && !(self.is_busy() || self.is_mapset_busy() || self.is_stroke_open())
+            && !(self.edit_disputed() || self.has_pending_open() || self.project_question().is_some())
+            && !(self.save_review_pending() || self.save_problem_review_requested() || self.doc_session.revert_requested)
+    }
+
+    /// Reads the new version in the background and then puts the unsaved hits on it.
+    pub fn keep_my_edits(&mut self) {
+        if !self.can_keep_my_edits() {
+            return;
+        }
+        self.doc_session.keep_edits = Some(KeepEdits { generation: self.doc_session.document_generation });
+        // Live Sync may be reading it already. That one is as good.
+        self.spawn_live_sync_disk_parse();
+        self.bump_view_revision();
+    }
+
+    pub(crate) fn keeping_my_edits(&self) -> bool {
+        self.doc_session.keep_edits.as_ref().is_some_and(|keep| keep.generation == self.doc_session.document_generation)
+    }
+}
