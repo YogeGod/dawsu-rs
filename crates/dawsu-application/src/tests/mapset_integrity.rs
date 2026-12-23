@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::mapset_overview::DiffSummary;
-use crate::mapset_overview::integrity::{MasterPick, OPEN_MASTER, RowIntegrity, SAVE_FIRST};
+use crate::mapset_overview::integrity::{MasterPick, RowIntegrity, SAVE_FIRST};
 use std::sync::Arc;
 use std::sync::atomic::Ordering::SeqCst;
 
@@ -281,18 +281,99 @@ fn dirty_open_child_is_not_checked() {
     let mut s = set("integrity-dirty-child", &[("Hard", NO_CLAPS), ("Hitsounds", HS), ("Easy", SAME)]);
     set_open_volume(&mut s.app, 30);
     assert_eq!(integrity(&s.app, "Hard"), not_checked(SAVE_FIRST));
-    assert_eq!(integrity(&s.app, "Easy"), not_checked(OPEN_MASTER));
+    assert!(report(&s.app, "Easy").is_clean(), "the other rows keep their comparison");
 }
 
 #[test]
-fn closed_master_rows_are_not_checked() {
+fn a_closed_master_is_compared_from_its_saved_file() {
     let s = set("integrity-closed-master", &[("Hard", NO_CLAPS), ("Hitsounds", HS), ("Easy", SAME)]);
     assert_eq!(s.app.mapset_master(), MasterPick::Auto(row(&s.app, "Hitsounds").path));
+    assert!(!s.app.mapset_master_is_open());
     assert_eq!(integrity(&s.app, "Hitsounds"), RowIntegrity::Master);
-    for version in ["Hard", "Easy"] {
-        assert_eq!(integrity(&s.app, version), not_checked(OPEN_MASTER), "{version}");
+    assert_eq!(report(&s.app, "Hard").missing, 2, "the open difficulty is compared too");
+    assert!(report(&s.app, "Easy").is_clean());
+    assert!(!s.app.mapset_integrity_stale());
+    assert!(s.app.mapset_import_targets().is_empty(), "Copy needs the master open");
+    let mut wanted = vec![row(&s.app, "Easy").path, row(&s.app, "Hard").path];
+    wanted.sort();
+    assert_eq!(take_checked(&s.app), wanted, "each child once, in the first job");
+}
+
+/// Without unsaved edits or other dawsu! data, it does not matter whether the master is open.
+#[test]
+fn an_open_and_a_closed_master_give_the_same_reports() {
+    let diffs: &[Diff] = &[("Hitsounds", HS), ("Hard", NO_CLAPS), ("Easy", SAME), ("Normal", &[(1000, CLAP), (2000, CLAP)])];
+    let mut s = set("integrity-open-or-closed", diffs);
+    poll_until(&mut s.app, "the reports", |a| ["Hard", "Easy", "Normal"].iter().all(|v| has_report(a, v)));
+    settle(&mut s.app);
+    assert!(s.app.mapset_master_is_open());
+    let open = ["Hard", "Normal"].map(|v| report(&s.app, v));
+    s.app.request_open(row(&s.app, "Easy").path);
+    poll_until(&mut s.app, "the switch", |a| !a.jobs.busy);
+    settle(&mut s.app);
+    assert!(!s.app.mapset_master_is_open() && !s.app.mapset_integrity_stale());
+    assert_eq!(["Hard", "Normal"].map(|v| report(&s.app, v)), open);
+    assert!(report(&s.app, "Easy").is_clean(), "the difficulty that is open now");
+}
+
+/// What dawsu! holds beside the `.osu` is only in the open document.
+#[test]
+fn unsaved_hits_count_only_while_the_master_is_open() {
+    let mut s = set("integrity-unsaved-master", &[("Hitsounds", HS), ("Hard", SAME), ("Easy", SAME)]);
+    s.app.jobs.async_jobs.mapset_overview.debounce = Duration::ZERO;
+    set_open_volume(&mut s.app, 30);
+    poll_until(&mut s.app, "the new volume", |a| has_report(a, "Hard") && !a.mapset_integrity_stale() && report(a, "Hard").volume_only == 1);
+    let easy = row(&s.app, "Easy").path;
+    s.app.open_now(OpenSource::Map(easy));
+    poll_until(&mut s.app, "the switch", |a| !a.jobs.busy && !a.mapset_master_is_open());
+    settle(&mut s.app);
+    assert_eq!(report(&s.app, "Hard").volume_only, 0, "the saved file has the old volume");
+}
+
+#[test]
+fn a_closed_master_written_again_is_compared_again() {
+    let mut s = set("integrity-closed-rewrite", &[("Hard", NO_CLAPS), ("Hitsounds", HS), ("Easy", SAME)]);
+    assert_eq!(report(&s.app, "Hard").missing, 2);
+    take_checked(&s.app);
+    trigger(&mut s.app);
+    settle(&mut s.app);
+    assert!(take_checked(&s.app).is_empty(), "nothing changed: the cache answers");
+    std::thread::sleep(Duration::from_millis(40));
+    write_diff(&s.folder, "Hitsounds", &[(1000, CLAP), (2000, 0), (3000, 0)]);
+    trigger(&mut s.app);
+    settle(&mut s.app);
+    assert_eq!(report(&s.app, "Hard").missing, 1);
+    assert_eq!(report(&s.app, "Easy").extra, 1);
+    assert_eq!(take_checked(&s.app).len(), 2);
+    // A new sample file changes what the maps play: both are checked again.
+    std::fs::write(s.folder.join("normal-hitclap9.wav"), b"RIFF").unwrap();
+    trigger(&mut s.app);
+    settle(&mut s.app);
+    assert_eq!(take_checked(&s.app).len(), 2, "another folder listing");
+}
+
+#[test]
+fn a_closed_master_that_cannot_be_read_says_so() {
+    let mut s = set("integrity-closed-broken", &[("Hard", NO_CLAPS), ("Normal", HS), ("Easy", SAME)]);
+    assert_eq!(s.app.mapset_master(), MasterPick::None);
+    let taiko = map("Oni", HS).replace("Mode:0", "Mode:1");
+    let path = s.folder.join("Artist - Song (m) [Oni].osu");
+    std::fs::write(&path, taiko).unwrap();
+    trigger(&mut s.app);
+    settle(&mut s.app);
+    s.app.set_mapset_master(Some(row(&s.app, "Oni").path));
+    settle(&mut s.app);
+    for version in ["Hard", "Normal", "Easy"] {
+        assert_eq!(integrity(&s.app, version), not_checked("Only osu!standard difficulties are compared"), "{version}");
     }
-    assert!(take_checked(&s.app).is_empty(), "a closed master runs no check (Q3 b)");
+    // Not a difficulty at all; it stays the main one.
+    std::fs::write(&path, "nothing osu! wrote").unwrap();
+    trigger(&mut s.app);
+    settle(&mut s.app);
+    assert_eq!(integrity(&s.app, "Hard"), not_checked("The main difficulty is not an osu! difficulty"));
+    s.app.set_mapset_master(Some(row(&s.app, "Normal").path));
+    settle(&mut s.app);
+    assert_eq!(report(&s.app, "Hard").missing, 2, "any readable difficulty can be the main one");
 }
 
 #[test]
@@ -306,7 +387,7 @@ fn import_targets_are_the_flagged_children_of_the_open_master() {
     let normal = report(&s.app, "Normal");
     assert!(normal.is_clean() && normal.volume_only > 0, "{normal:?}");
     assert_eq!(s.app.mapset_import_targets(), vec![row(&s.app, "Hard").path], "only the flagged child; the clean ones and the master stay out");
-    // The master closed: nothing is compared, so nothing is flagged (Q3 b).
+    // The master closed: Copy has no source, so nothing is ticked.
     s.app.request_open(row(&s.app, "Easy").path);
     poll_until(&mut s.app, "the switch", |a| !a.jobs.busy);
     settle(&mut s.app);
@@ -359,7 +440,7 @@ fn editing_clean_open_child_flips_to_not_checked_without_a_job() {
     let mut s = set("integrity-flip", &[("Hard", NO_CLAPS), ("Hitsounds", HS)]);
     // The row results can arrive before the initial playback and volume workers.
     poll_until(&mut s.app, "initial overview workers", |a| !a.mapset_overview_in_flight());
-    assert_eq!(integrity(&s.app, "Hard"), not_checked(OPEN_MASTER));
+    assert_eq!(report(&s.app, "Hard").missing, 2);
     take_checked(&s.app);
     s.app.jobs.async_jobs.mapset_overview.debounce = Duration::ZERO;
     hold(&mut s.app);
@@ -403,9 +484,8 @@ fn master_pick_during_job_discards_old_results() {
     // ...then the user picks the other (closed) master before its results are received.
     s.app.set_mapset_master(Some(row(&s.app, "HS").path));
     settle(&mut s.app);
-    assert_eq!(s.app.mapset_integrity_timing(), None, "the old master's results were never applied");
-    assert_eq!(s.app.overview_integrity_results(), 0);
-    assert_eq!(integrity(&s.app, "Hard"), not_checked(OPEN_MASTER));
+    assert_eq!(report(&s.app, "Hard").missing, 0, "compared with [HS]; the old master's results were never applied");
+    assert_eq!(report(&s.app, "Hitsounds").extra, 2);
     // Back to the open master: fresh results.
     s.app.set_mapset_master(Some(row(&s.app, "Hitsounds").path));
     poll_until(&mut s.app, "the reports", |a| has_report(a, "Hard"));

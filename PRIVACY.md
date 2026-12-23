@@ -59,7 +59,7 @@ dawsu! keeps its data in one folder on your computer:
 
 This folder holds your settings (`preferences.json`), backups made before each save, Shared Base data, projects and sessions, recovery copies of unsaved work, your saved drum maps (**Drum Map Setup → Drum maps**) and sample presets, cached stems and the **+ Stem** model, downloaded free SoundFonts, downloaded updates, and crash logs. **Preferences → Updates → Open crash logs folder** (or **Help → Open crash log folder**) opens it directly.
 
-One exception: **Try practice mapset** unpacks the built-in practice mapset into a `dawsu-practice` folder in your system temp folder (`%TEMP%` on Windows, usually `$TMPDIR` or `/tmp` on macOS and Linux), so practice edits never mix with your real data. Saves of the practice mapset keep their backups in that folder too, not in the data folder.
+One exception: **Practice mapset** unpacks the built-in practice mapset into a `dawsu-practice` folder in your system temp folder (`%TEMP%` on Windows, usually `$TMPDIR` or `/tmp` on macOS and Linux), so practice edits never mix with your real data. Saves of the practice mapset keep their backups in that folder too, not in the data folder.
 
 **Opening a mapset never edits its files.** dawsu! only writes to your mapset folder when you **Save**, **Export**, **Copy hitsounds**, or **Generate hitsound difficulty**, and it keeps a backup in the data folder first (the practice mapset keeps its backup in its own temp folder, see above).
 

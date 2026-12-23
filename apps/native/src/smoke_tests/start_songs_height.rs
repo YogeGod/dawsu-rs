@@ -1,6 +1,6 @@
-//! Owner bug: the Start screen's Songs folder card list showed only one row of cards, cut
-//! mid-card, while Recent took the rest of the window. The card list must fill the free height
-//! (several full rows) and Recent must stay compact.
+//! Owner bug: the Start screen's Songs folder list showed only one row of cards, cut mid-card,
+//! while Recent took the rest of the window. The list must show several full songs of the Songs
+//! folder and Recent must stay compact.
 
 use super::build_harness_with_size;
 use crate::Native;
@@ -13,7 +13,7 @@ use std::path::PathBuf;
 const PROBE: &str = "Height Probe";
 
 /// A Songs folder with `count` one-difficulty mapsets named "Height Probe NN".
-pub(super) fn songs_folder(scratch: &Scratch, count: usize) -> PathBuf {
+pub(crate) fn songs_folder(scratch: &Scratch, count: usize) -> PathBuf {
     let songs = scratch.path("Songs");
     std::fs::create_dir_all(&songs).expect("create Songs folder");
     for i in 0..count {
@@ -27,12 +27,11 @@ pub(super) fn songs_folder(scratch: &Scratch, count: usize) -> PathBuf {
     songs
 }
 
-/// Top edges of the rows of Songs cards that are drawn (the list only draws visible rows).
-fn card_row_tops(harness: &Harness<'_, Native>) -> Vec<f32> {
-    let mut tops: Vec<f32> = harness.query_all_by_label_contains(PROBE).map(|n| n.rect().min.y).collect();
-    tops.sort_by(f32::total_cmp);
-    tops.dedup_by(|a, b| (*a - *b).abs() < 2.0);
-    tops
+/// The songs of the Songs folder that are drawn (the list only draws visible rows), from the top.
+fn song_rows(harness: &Harness<'_, Native>) -> Vec<egui::Rect> {
+    let mut rows: Vec<egui::Rect> = harness.query_all_by_label_contains(&format!("Song: {PROBE}")).map(|n| n.rect()).collect();
+    rows.sort_by(|a, b| a.min.y.total_cmp(&b.min.y));
+    rows
 }
 
 fn start_with_songs(size: egui::Vec2, mapsets: usize, recent: usize) -> (Scratch, Harness<'static, Native>) {
@@ -45,7 +44,7 @@ fn start_with_songs(size: egui::Vec2, mapsets: usize, recent: usize) -> (Scratch
         p.recent = gone;
     });
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while (mapsets > 0 && card_row_tops(&harness).is_empty()) || (mapsets == 0 && harness.query_by_label_contains("No mapsets found").is_none()) {
+    while (mapsets > 0 && song_rows(&harness).is_empty()) || (mapsets == 0 && harness.query_by_label_contains("No mapsets found").is_none()) {
         assert!(std::time::Instant::now() < deadline, "the Songs search never answered");
         harness.run_steps(2);
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -54,38 +53,28 @@ fn start_with_songs(size: egui::Vec2, mapsets: usize, recent: usize) -> (Scratch
     (scratch, harness)
 }
 
-/// Height from the first row of Songs cards down to the Recent heading (the card list's height),
-/// and where the Recent heading starts.
-fn songs_list_height(harness: &Harness<'_, Native>) -> (f32, f32) {
-    let first = card_row_tops(harness)[0];
-    let recent = harness.query_by_label("Recent").expect("Recent heading").rect().min.y;
-    (recent - first, recent)
-}
-
-const THREE_ROWS: f32 = 3.0 * 122.0;
-
-#[test]
-fn songs_folder_cards_show_at_least_three_full_rows_at_1280x800() {
-    let (_scratch, harness) = start_with_songs(egui::vec2(1280.0, 800.0), 40, 12);
-    let (list_h, _) = songs_list_height(&harness);
-    assert!(list_h >= THREE_ROWS, "the Songs folder list must be at least 3 card rows ({THREE_ROWS} px) tall at 1280x800, it is {list_h} px");
+/// How many songs of the Songs folder show whole over the bottom line.
+fn whole_songs(harness: &Harness<'_, Native>, window_h: f32) -> usize {
+    song_rows(harness).iter().filter(|row| row.height() > 43.0 && row.max.y <= window_h - 32.0).count()
 }
 
 #[test]
-fn songs_folder_cards_keep_three_full_rows_in_a_720_px_window() {
-    let (_scratch, harness) = start_with_songs(egui::vec2(1280.0, 720.0), 40, 12);
-    let (list_h, _) = songs_list_height(&harness);
-    assert!(list_h >= THREE_ROWS, "the Songs folder list must be at least 3 card rows tall at 1280x720, it is {list_h} px");
+fn at_least_three_whole_songs_of_the_folder_show_under_a_full_recent_list() {
+    for height in [800.0, 720.0] {
+        let (_scratch, harness) = start_with_songs(egui::vec2(1280.0, height), 40, 12);
+        let songs = whole_songs(&harness, height);
+        assert!(songs >= 3, "{songs} whole songs at 1280x{height}");
+    }
 }
 
 #[test]
-fn songs_folder_cards_fill_a_tall_window_and_recent_stays_compact() {
+fn songs_fill_a_tall_window_and_recent_stays_compact() {
     let (_scratch, harness) = start_with_songs(egui::vec2(1280.0, 1400.0), 40, 12);
-    let (list_h, recent_top) = songs_list_height(&harness);
-    assert!(list_h >= 4.0 * 122.0, "the Songs folder list must fill a 1400 px window, it is {list_h} px");
-    // Recent (12 maps) is capped at three rows and the list takes the rest (in whole card rows),
-    // so the Recent heading sits near the window bottom.
-    assert!((1400.0 - 260.0..=1400.0 - 40.0).contains(&recent_top), "Recent must be a compact block at the bottom, it starts at {recent_top}");
+    let songs = whole_songs(&harness, 1400.0);
+    assert!(songs >= 18, "{songs} whole songs in a 1400 px window");
+    // Recent (12 maps) is capped, so the Songs folder starts in the upper half.
+    let heading = harness.query_by_label("Songs folder").expect("Songs folder heading").rect().min.y;
+    assert!(heading < 500.0, "the Songs folder starts at {heading}");
 }
 
 #[test]

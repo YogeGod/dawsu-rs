@@ -9,9 +9,9 @@ This walkthrough takes you through a complete hitsounding session in **dawsu!**,
 ## 1. Open the Practice Mapset or Your Own Map
 
 1. Launch **dawsu!**.
-2. To experiment with zero risk, click **Try practice mapset** on the Start screen. This opens a temporary two-difficulty sandbox (`dawsu! Studio - dawsu! Demo Track [Hard]` and `[Normal]`) with a backing song and three samples (`drum-hitnormal.wav`, `drum-hitclap.wav`, `soft-hitwhistle.wav`) — it never touches your real maps, recent list, or backups.
+2. To experiment with zero risk, click **Practice mapset** at the top of the start screen. This opens a temporary two-difficulty sandbox (`dawsu! Studio - dawsu! Demo Track [Hard]` and `[Normal]`) with a backing song and three samples (`drum-hitnormal.wav`, `drum-hitclap.wav`, `soft-hitwhistle.wav`) — it never touches your real maps, recent list, or backups.
 3. To work on your own mapset instead:
-   - Click any mapset in **Songs folder** on the Start screen, drag and drop a `.osu`, `.osz`, or mapset folder anywhere onto the window, or use **Open map…** / **Import .osz…** / **Open from osu!**.
+   - Click a song on the start screen to see its difficulties and how far it is hitsounded, then click **Open mapset**. You can also drop a `.osu`, `.osz`, or mapset folder anywhere onto the window, or use **Open file…** / **Open from osu!** at the top.
    - Choose one of the four ways to open it:
 
 | Option | Starting state |
@@ -78,7 +78,7 @@ Every sample file in your mapset appears as a timeline lane grouped under `Norma
 - **Silent hitnormals:** Click the arrow next to **Save** for the save options. With **Silent hitnormals** on (the default), a hit you drew without a hitnormal plays alone in osu!, because dawsu! puts a blank hitnormal next to it. Turn it off to hear the skin's hitnormal under it. Save, Export and Copy hitsounds all follow this switch.
 - **Save and export in one go:** Turn on **Also export to my difficulties** in the same menu. <kbd>Ctrl</kbd>+<kbd>S</kbd> then also writes the other difficulties of the mapset, with your last choices in **Export**, and backs up each file it changes. The switch is kept per mapset difficulty and is off until you turn it on. It waits while the mapset has a Shared Base volume curve, because every export with a curve lowers the volumes again. Clear the curve in **Shared Base** to use it.
 - **Full mapset rollback:** To restore an entire mapset to how it was when dawsu! first opened it, use **File → Revert mapset to original…** (and **File → Undo revert** if you change your mind).
-- **Switch difficulties & Mapset Overview (<kbd>F2</kbd>):** Switch diffs via the **Base & Difficulty** strip above the timeline, or press <kbd>F2</kbd> (**View → Overview**) for a read-only bird's-eye view of every difficulty colored by star rating, with its hitsounds drawn inside. Click any row to listen, and double-click (or press <kbd>Enter</kbd>) to open it in the editor.
+- **Switch difficulties & Mapset Overview (<kbd>F2</kbd>):** Switch diffs via the **Base & Difficulty** strip above the timeline, or press <kbd>F2</kbd> (**View → Overview**) to see every difficulty under the song, with its hitsounds as diamonds in the color of their volume. Click a row to unfold its lanes, click its speaker to listen, and double-click it (or press <kbd>Enter</kbd>) to open it in the editor.
 
 ---
 

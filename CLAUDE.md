@@ -26,6 +26,9 @@ When compacting, preserve: active slice ID from `roadmap-tasks.json`, modified f
 ## Owner rules
 - **PR branches may be pushed.** Every change merges into `main` through a GitHub PR, except rule and docs changes (next line). Use the T3 Code pull request tools. Never force push.
 - **Rule and docs changes skip the PR (owner, 2026-12-23).** When a change touches only Markdown files, commit it on current `origin/main` and push it straight to `main`, with no PR, full gate or review. Run `git diff --check` first. Anything else in the same change, such as code, scripts, settings or CI, needs the PR.
+- **One thread builds at a time (owner, 2026-12-23).** When several threads work on this repo, one builds and tests. Another may write code meanwhile, without cargo builds or tests. The owner, or the thread they put in charge, sets the order. A paused thread commits its work, stops its own background tasks and waits for GO.
+- **Builds on the owner's PC** go through the build line of the `dawsu-parallel-builds` skill: one queued command per work folder, and no separate compile check when the tests compile the same crates. Never download, unpack or run internet files in `E:\dev-caches`: the antivirus skips that folder.
+- **One full check per merge, not per step (owner, 2026-12-23).** Small steps that build on each other share a PR when they are finished close together. Until the step below is settled, run only the tests of what you changed.
 - **No other GitHub posts** (issue, gist, release, comment) unless the owner asked for it this session. Pull requests and their review comments are fine.
 - **Commit only your own files**, named in the commit (`git commit -m "..." -- <files>`): others may have staged files.
 - **Popups** only for required approvals, decisions the owner must make, or requested interviews. Finish verified work without a follow-up popup.

@@ -55,6 +55,8 @@ impl DrumView {
         self.library.ensure_loaded(app.data_root());
         if let Some((path, kit)) = app.doc_session.document.as_mut().and_then(|d| d.restored_kit.take().map(|kit| (d.path.clone(), kit))) {
             self.generated_lanes.remove(&path);
+            // The song's Undo changed the rows: Drum Map Setup's own Undo starts over.
+            self.window_edits = None;
             if let Some(kit) = kit {
                 self.per_diff.insert(path, kit);
             } else {

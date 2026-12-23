@@ -112,6 +112,25 @@ fn walk_src_dir(root_src: &Path, dir: &Path, excluded: &mut HashSet<PathBuf>, ou
     }
 }
 
+/// `collect_production_rs_files`, minus test modules gated in a non-`mod.rs` parent
+/// (`hitsound_only.rs` declaring `#[cfg(test)] mod tests;` lives in `hitsound_only/tests.rs`).
+pub fn production_files(src: &Path) -> Vec<PathBuf> {
+    let files = collect_production_rs_files(src);
+    let mut gated = Vec::new();
+    for path in &files {
+        let is_mod_root = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| matches!(n, "lib.rs" | "main.rs" | "mod.rs"));
+        if is_mod_root {
+            continue;
+        }
+        let child_dir = path.with_extension("");
+        for name in parent_gated_test_mods(&fs::read_to_string(path).unwrap()) {
+            gated.push(child_dir.join(format!("{name}.rs")));
+            gated.push(child_dir.join(name));
+        }
+    }
+    files.into_iter().filter(|p| !gated.iter().any(|g| p.starts_with(g))).collect()
+}
+
 /// Finds external module names declared under `#[cfg(test)] mod <name>;` in `source`.
 pub fn parent_gated_test_mods(source: &str) -> Vec<String> {
     let mut mods = Vec::new();

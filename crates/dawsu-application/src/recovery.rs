@@ -78,6 +78,9 @@ pub struct RecoveryOffer {
     pub mapset: String,
     pub difficulty: String,
     pub created_ms: u64,
+    /// The difficulty the copy was made of. It is in the copy itself, not in this part of the file.
+    #[serde(skip)]
+    pub source: PathBuf,
 }
 
 #[derive(Clone)]
@@ -104,6 +107,13 @@ pub(super) struct Record<T> {
 }
 
 pub(super) type RecoveryCopy = Record<CheckpointData>;
+
+/// What the start screen needs of a copy.
+#[derive(Deserialize)]
+struct SourceOnly {
+    #[serde(default)]
+    source: PathBuf,
+}
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct CheckpointData {
@@ -726,9 +736,9 @@ pub(super) fn offers(root: &Path) -> Result<Vec<RecoveryOffer>, String> {
         let entry = entry.map_err(|error| error.to_string())?;
         if entry.file_name().to_str().is_some_and(valid_id)
             && entry.file_type().is_ok_and(|kind| kind.is_file())
-            && let Ok(record) = read_record::<de::IgnoredAny>(&entry.path())
+            && let Ok(record) = read_record::<SourceOnly>(&entry.path())
         {
-            offers.push(record.offer);
+            offers.push(RecoveryOffer { source: record.checkpoint.source, ..record.offer });
         }
     }
     offers.sort_by(|left, right| right.created_ms.cmp(&left.created_ms).then_with(|| left.id.cmp(&right.id)));

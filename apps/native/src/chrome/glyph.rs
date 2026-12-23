@@ -51,6 +51,10 @@ pub(crate) fn draw(ui: &Ui, name: &str, center: Pos2, size: f32, ink: Color32) {
             line(&[(2., 8.), (2., 6.), (4., 4.), (14., 4.), (11., 1.)]);
             line(&[(14., 8.), (14., 10.), (12., 12.), (2., 12.), (5., 15.)]);
         }
+        "Close" => {
+            line(&[(3.5, 3.5), (12.5, 12.5)]);
+            line(&[(12.5, 3.5), (3.5, 12.5)]);
+        }
         "Play" => {
             paint.add(Shape::convex_polygon(vec![at(4., 2.), at(14., 8.), at(4., 14.)], ink, Stroke::NONE));
         }

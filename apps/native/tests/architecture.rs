@@ -2,7 +2,7 @@
 //! - Allowed `dawsu-*` dependencies only (no direct format/audio/graph/keysounding imports).
 //! - No `thread::sleep` or raw `fs::write(` in non-test production code.
 
-use dawsu_test_support::rust_source::{cargo_production_dependencies, collect_production_rs_files, non_test_lines};
+use dawsu_test_support::rust_source::{cargo_production_dependencies, non_test_lines, production_files};
 use std::fs;
 use std::path::PathBuf;
 
@@ -23,7 +23,7 @@ fn crate_references_allowed_dawsu_dependencies_only() {
 fn no_forbidden_low_level_crate_imports_in_production_sources() {
     let banned = ["dawsu_osu_format", "dawsu_audio", "dawsu_audio_instruments", "dawsu_keysounding", "dawsu_editor_composer"];
     let src_dir = manifest_dir().join("src");
-    for path in collect_production_rs_files(&src_dir) {
+    for path in production_files(&src_dir) {
         let rel = path.strip_prefix(&src_dir).unwrap().display();
         let text = fs::read_to_string(&path).unwrap();
         for (line_no, line) in non_test_lines(&text) {
@@ -41,7 +41,7 @@ fn no_forbidden_low_level_crate_imports_in_production_sources() {
 #[test]
 fn no_blocking_sleep_or_raw_fs_write_in_production_sources() {
     let src_dir = manifest_dir().join("src");
-    for path in collect_production_rs_files(&src_dir) {
+    for path in production_files(&src_dir) {
         let rel = path.strip_prefix(&src_dir).unwrap().display();
         let text = fs::read_to_string(&path).unwrap();
         for (line_no, line) in non_test_lines(&text) {
@@ -64,7 +64,7 @@ fn floating_surfaces_use_the_shared_frames() {
     let allowed = ["theme.rs", "chrome.rs", "palette.rs"];
     let banned = ["Modal::new(", "Frame::popup(", "Frame::menu(", "Shadow {"];
     let src_dir = manifest_dir().join("src");
-    for path in collect_production_rs_files(&src_dir) {
+    for path in production_files(&src_dir) {
         let rel = path.strip_prefix(&src_dir).unwrap();
         // The Test Helper (`beta-helper` feature) is a separate debug window with its own look.
         if allowed.iter().any(|a| rel == std::path::Path::new(a)) || rel.starts_with("test_helper") {

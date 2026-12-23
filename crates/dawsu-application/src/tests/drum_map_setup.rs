@@ -308,6 +308,101 @@ fn copying_long_name_map_truncates_utf16_safely_within_128_units() {
     assert_eq!(copy2.maps.iter().filter(|m| !m.builtin).count(), 3);
 }
 
+/// Several rows put on one hitsound get the next index each, top to bottom, up to 99. Lanes a
+/// pick made that nothing plays any more are hidden again.
+#[test]
+fn rows_put_on_one_hitsound_count_up_and_leave_no_empty_lanes() {
+    let (scratch, _folder, mut app) = open_drum_fixture("drum-fill-indexes");
+    let map = app.document().unwrap().path.clone();
+    let mut drums = DrumView::for_editor();
+    drums.sync_on_document_open(&mut app);
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::NewMap).unwrap();
+    let keys = |drums: &DrumView, app: &Application| -> Vec<Option<String>> {
+        drums.build_view(app, true).unwrap().drum_view.rows.iter().map(|r| r.lane_key.clone()).collect()
+    };
+    let shown = |app: &Application, sound, index| {
+        let id = crate::drum_library::drum_osu_target(SampleSet::Normal, sound, index);
+        let composer = &app.document().unwrap().composer;
+        composer.lanes.contains(&id) && !composer.hitsounds().is_lane_hidden(&id)
+    };
+    let untouched = keys(&drums, &app)[1].clone();
+
+    assert_eq!(drums.assign_osu_sounds(&mut app, &map, &[0, 2, 3], (SampleSet::Normal, Hitsound::Finish, 5)), Ok(0));
+    assert!((5..=7).all(|i| shown(&app, Hitsound::Finish, i)));
+
+    assert_eq!(drums.assign_osu_sounds(&mut app, &map, &[0, 2, 3], (SampleSet::Normal, Hitsound::Whistle, 1)), Ok(0));
+    let now = keys(&drums, &app);
+    assert_eq!(
+        [&now[0], &now[2], &now[3]].map(|k| k.as_deref()),
+        [Some("Skin|normal-hitwhistle1"), Some("Skin|normal-hitwhistle2"), Some("Skin|normal-hitwhistle3")]
+    );
+    assert_eq!(now[1], untouched, "a row outside the selection keeps its lane");
+    assert!((1..=3).all(|i| shown(&app, Hitsound::Whistle, i)));
+    assert!((5..=7).all(|i| !shown(&app, Hitsound::Finish, i)), "the tried lanes are gone");
+
+    assert_eq!(drums.assign_osu_sounds(&mut app, &map, &[0, 2, 3], (SampleSet::Normal, Hitsound::Clap, 98)), Ok(1));
+    let now = keys(&drums, &app);
+    assert_eq!([&now[2], &now[3]].map(|k| k.as_deref()), [Some("Skin|normal-hitclap99"), Some("Skin|normal-hitwhistle3")]);
+
+    // A note placed on a tried lane and undone can come back with Redo: the lane stays.
+    let clap = crate::drum_library::drum_osu_target(SampleSet::Normal, Hitsound::Clap, 98);
+    let history = &mut app.doc_session.document.as_mut().unwrap().composer.history;
+    history.begin("Place hit");
+    let _ = history.edit(true, |hits| {
+        hits.add_hit(dawsu_hitsounding::MomentId(0), clap.clone());
+        Ok::<_, std::convert::Infallible>(())
+    });
+    history.commit();
+    assert!(history.undo());
+    assert_eq!(drums.assign_osu_sounds(&mut app, &map, &[0, 2], (SampleSet::Normal, Hitsound::Finish, 5)), Ok(0));
+    assert!(shown(&app, Hitsound::Clap, 98), "Redo would bring its note back");
+
+    // A picked lane that got a sample since stays: its notes may sit on another index.
+    let clap_file = scratch.path("new_clap.wav");
+    wav(&clap_file, 8000);
+    let skin = crate::drum_library::drum_osu_target(SampleSet::Drum, Hitsound::Clap, 0);
+    assert_eq!(drums.assign_osu_sounds(&mut app, &map, &[0], (SampleSet::Drum, Hitsound::Clap, 0)), Ok(0));
+    let row = app.document().unwrap().composer.lanes.iter().position(|l| *l == skin).unwrap();
+    app.set_active_lane(row);
+    app.replace_lane_sample(&map, &skin, &clap_file).unwrap();
+    assert_eq!(drums.assign_osu_sounds(&mut app, &map, &[0], (SampleSet::Normal, Hitsound::Finish, 9)), Ok(0));
+    assert!(!app.document().unwrap().composer.hitsounds().is_lane_hidden(&skin));
+}
+
+/// A deleted lane that is picked and left again comes back with its notes on Undo.
+#[test]
+fn undo_shows_a_deleted_lane_that_was_picked_and_left() {
+    let (_scratch, _folder, mut app) = open_drum_fixture("drum-pick-deleted-lane");
+    let map = app.document().unwrap().path.clone();
+    let mut drums = DrumView::for_editor();
+    drums.sync_on_document_open(&mut app);
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::NewMap).unwrap();
+    let lane = crate::drum_library::drum_osu_target(SampleSet::Soft, Hitsound::Finish, 7);
+    let at = dawsu_hitsounding::MomentId(0);
+    let step = |app: &mut Application, name: &'static str, edit: &dyn Fn(&mut dawsu_hitsounding::Hitsounds)| {
+        let history = &mut app.doc_session.document.as_mut().unwrap().composer.history;
+        history.begin(name);
+        let _ = history.edit(true, |hits| {
+            edit(hits);
+            Ok::<_, std::convert::Infallible>(())
+        });
+        history.commit();
+    };
+    step(&mut app, "Place hit", &|hits| hits.add_hit(at, lane.clone()));
+    step(&mut app, "Delete lane", &|hits| {
+        hits.remove_hit(at, &lane);
+        hits.set_lane_hidden(&lane, true);
+    });
+
+    for (sound, index) in [(Hitsound::Finish, 7), (Hitsound::Clap, 8)] {
+        assert_eq!(drums.assign_osu_sounds(&mut app, &map, &[0], (SampleSet::Soft, sound, index)), Ok(0));
+    }
+    let history = &mut app.doc_session.document.as_mut().unwrap().composer.history;
+    assert!(history.undo());
+    let hits = app.document().unwrap().composer.hitsounds();
+    assert!(hits.moment(at).has_hit(&lane) && !hits.is_lane_hidden(&lane));
+}
+
 /// Index 1 picked in the slot grid, without its file: the row keeps its lane when a sample lands.
 #[test]
 fn a_drum_on_index_1_keeps_its_lane_when_it_gets_a_sample() {

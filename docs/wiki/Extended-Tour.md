@@ -12,7 +12,7 @@ This 32-step tutorial mirrors the skippable **Extended deep-dive tour** (**Help 
 
 ![Step 1: Mapset Overview Screen (F2)](../tour-extended/step-01-ext-01-mapset-overview.png)
 
-Press F2 anytime to see every difficulty in your mapset stacked as star-rating-colored tracks with kiai section bands and volume tiers. Click a track to audition it live, or double-click any difficulty to jump straight into editing.
+Press F2 anytime to see every difficulty of your mapset under the song. Diamonds are hitsounds in the color of their volume, and each row says how many hits differ from the main difficulty. Click a row to unfold its lanes, click its speaker to hear it, or double-click it to edit.
 
 ### 2. Safe Saving, Automatic Backups & Export
 

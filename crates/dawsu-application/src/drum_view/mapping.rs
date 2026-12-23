@@ -2,7 +2,7 @@ use super::{DrumMapAction, DrumView, Kit, colors, current_mapset, hit_counts_for
 use crate::Application;
 use crate::drum_library::{self, apply_persisted_mutes, bind_preset_lanes, parse_builtin_id};
 use crate::presentation::scene_lane_key;
-use dawsu_foundation::SampleIdentity;
+use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet};
 use dawsu_hitsounding::{
     Lane,
     drums::{DEFAULT_OSU_KIT_NAME, INSTRUMENT_KIT_PRESETS, drum_map_from_kit, instrument_kit_by_name, lane_key},
@@ -11,6 +11,9 @@ use std::{
     collections::{HashMap, HashSet},
     path::Path,
 };
+
+/// The highest custom index the osu! lane picker offers.
+pub(super) const MAX_OSU_INDEX: u32 = 99;
 
 impl DrumView {
     pub fn move_row(&mut self, app: &Application, expected_map: &Path, from_index: usize, to_index: usize) -> Result<(), String> {
@@ -56,6 +59,23 @@ impl DrumView {
         }
         self.bump_revision();
         Ok(())
+    }
+
+    /// Puts `rows`, in order, on one osu! hitsound with an index each: `first`, `first + 1` and so
+    /// on. Lanes that the picks just before showed and no row plays now are hidden again, so trying
+    /// sounds leaves no lanes behind. The number of rows left as they were, past index 99.
+    pub fn assign_osu_sounds(
+        &mut self,
+        app: &mut Application,
+        expected_map: &Path,
+        rows: &[usize],
+        (set, sound, first): (SampleSet, Hitsound, u32),
+    ) -> Result<usize, String> {
+        current_mapset(app, expected_map)?;
+        let lanes: Vec<_> = rows.iter().zip(first..=MAX_OSU_INDEX).map(|(&row, index)| (row, drum_library::drum_osu_target(set, sound, index))).collect();
+        let left = rows.len() - lanes.len();
+        self.assign_lanes(app, expected_map, lanes)?;
+        Ok(left)
     }
 
     pub fn set_midi_note(&mut self, app: &Application, expected_map: &Path, row_index: usize, midi_note: Option<u8>) -> Result<(), String> {
@@ -224,10 +244,11 @@ impl DrumView {
         let is_row_edit = matches!(
             action,
             DrumMapAction::AssignRow { .. }
+                | DrumMapAction::AssignRows { .. }
                 | DrumMapAction::SetMidiNote { .. }
                 | DrumMapAction::MoveRow { .. }
                 | DrumMapAction::AddRow
-                | DrumMapAction::RemoveRow { .. }
+                | DrumMapAction::RemoveRows { .. }
                 | DrumMapAction::RenameRow { .. }
                 | DrumMapAction::SetInputNote { .. }
                 | DrumMapAction::SetMidiChannel { .. }
@@ -324,6 +345,12 @@ impl DrumView {
                 self.assign_row(app, expected_map, row_index, lane_key.as_deref())?;
                 Ok(true)
             }
+            DrumMapAction::AssignRows { lanes } => {
+                for (row_index, lane_key) in lanes {
+                    self.assign_row(app, expected_map, row_index, lane_key.as_deref())?;
+                }
+                Ok(true)
+            }
             DrumMapAction::SetMidiNote { row_index, midi_note } => {
                 self.set_midi_note(app, expected_map, row_index, midi_note)?;
                 Ok(true)
@@ -351,7 +378,7 @@ impl DrumView {
                 self.bump_revision();
                 Ok(true)
             }
-            DrumMapAction::RemoveRow { .. }
+            DrumMapAction::RemoveRows { .. }
             | DrumMapAction::RenameRow { .. }
             | DrumMapAction::SetInputNote { .. }
             | DrumMapAction::SetMidiChannel { .. }
@@ -360,7 +387,7 @@ impl DrumView {
                 let folder = current_mapset(app, expected_map)?.to_path_buf();
                 let kit = self.kit_for_mut(expected_map, &folder).ok_or("Open a drum map first.")?;
                 match action {
-                    DrumMapAction::RemoveRow { row_index } => drum_library::remove_row(&mut kit.preset, row_index)?,
+                    DrumMapAction::RemoveRows { row_indexes } => drum_library::remove_rows(&mut kit.preset, &row_indexes)?,
                     DrumMapAction::RenameRow { row_index, name } => drum_library::rename_row(&mut kit.preset, row_index, &name)?,
                     DrumMapAction::SetInputNote { row_index, note } => drum_library::set_input_note(&mut kit.preset, row_index, note)?,
                     DrumMapAction::SetMidiChannel { row_index, channel } => drum_library::set_midi_channel(&mut kit.preset, row_index, channel)?,

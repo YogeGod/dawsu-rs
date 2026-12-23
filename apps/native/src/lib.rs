@@ -61,6 +61,7 @@ mod lane_select;
 mod lanes;
 mod list_filter;
 mod live_sync_ui;
+mod map_scene;
 mod menu_requests;
 mod menus;
 mod menus_data;
@@ -89,6 +90,7 @@ mod roll;
 mod roll_tracks;
 mod sample_editor;
 pub mod schemes;
+mod screens;
 mod shared_base;
 mod skin;
 mod slider_lanes;
@@ -128,6 +130,7 @@ mod volume_handles_paint;
 mod wave;
 mod workspace_preset;
 mod workspace_zones;
+mod zoom;
 mod zoom_sliders;
 
 use dawsu_application::Application;
@@ -229,6 +232,8 @@ pub struct Native {
     prefs: prefs::Prefs,
     /// The start screen.
     start: start::Start,
+    /// The zoom between the song list, the Overview and the editor.
+    zoom: Option<zoom::Zoom>,
     /// The Quick start tour.
     quick: quick_start::QuickStart,
     /// The window's close, held for unsaved changes.
@@ -359,6 +364,7 @@ impl Native {
             key_bounce: bounce::KeyBounce::default(),
             prefs,
             start: start::Start::default(),
+            zoom: None,
             // Test builds never auto-open the first-run tour: its "done" marker is in the real
             // %LOCALAPPDATA%, so on a fresh machine (the release CI runner) it covered the editor
             // and swallowed the headless tests' clicks and drags.
@@ -576,6 +582,10 @@ impl Native {
             ctx.request_repaint();
         }
         self.overview_frame(self.app.document().is_none() || self.start.home);
+        if let Some(path) = self.overview.opened.take() {
+            self.zoom_into_editor(&ctx, &path);
+        }
+        self.zoom_frame(&ctx);
         let editor = self.overview.is_editor();
         // PR #174: auto-open drum instrument picker once when opening a `vst3_kit` starter map with no VST3 loaded.
         if let Some(scene) = self.scene.as_ref()
@@ -1019,6 +1029,7 @@ impl Native {
         let mut header_right = header::Right::default();
         let mut open_palette_from_bar = false;
         let mut go_home = false;
+        let mut start_ask = None;
         let narrow = editor && ui.available_width() < ribbon::STACK_WIDTH;
         let asked = egui::Panel::top("menu")
             .exact_size(52.0)
@@ -1039,6 +1050,15 @@ impl Native {
                         perf_probe::probe!(segment = "menu_buttons");
                         let asked = top_bar::menus_row(ui, &mut self.app, menu_checks, (!showing_start).then(|| bar_rect.center().x));
                         perf_probe::probe_end!(segment);
+                        if showing_start {
+                            let free = ui.available_rect_before_wrap();
+                            start_ask = start::top_actions::show(
+                                ui,
+                                free,
+                                self.app.is_busy() || other_modal || self.zoom.as_ref().is_some_and(zoom::Zoom::covers_list),
+                                &theme::palette(),
+                            );
+                        }
                         if !showing_start {
                             let mut flex_w = 0.;
                             if !narrow {
@@ -1091,11 +1111,17 @@ impl Native {
                 asked
             })
             .inner;
+        if let Some(ask) = start_ask {
+            start::run(&mut self.app, &mut self.start, ask);
+            if self.app.is_busy() || self.app.has_pending_open() {
+                self.overview.arm_origin();
+            }
+        }
         if go_home && !other_modal {
             self.lane_menu.open = None;
             self.tool_picker = None;
             self.palette.close();
-            self.start.home = true;
+            self.go_to_songs(&ctx);
         }
         if open_palette_from_bar && editor && !other_modal {
             self.lane_menu.open = None;
@@ -1136,7 +1162,7 @@ impl Native {
                 Some(menus::Ask::Window("preferences")) => self.prefs.show(),
                 Some(menus::Ask::Window("folders")) => self.prefs.show_tab("folders"),
                 Some(menus::Ask::Window("viewSettings")) => self.prefs.show_tab("view"),
-                Some(menus::Ask::Window("startScreen")) => self.start.home = true,
+                Some(menus::Ask::Window("startScreen")) => self.go_to_songs(&ctx),
                 Some(menus::Ask::Window("export")) => self.export.open = true,
                 Some(menus::Ask::Window("quickStart")) => self.quick.open(),
                 Some(menus::Ask::Window("extendedTour")) => self.quick.open_extended(),
@@ -1267,11 +1293,11 @@ impl Native {
             }
         }
         let showing_start = self.app.document().is_none() || self.start.home;
-        if !showing_start && self.start.has_thumbs() {
-            self.start.clear_thumbs();
+        if !showing_start {
+            self.start.leave(&mut self.app);
         }
         // The one summary-job request per frame: it runs only while the Overview shows (plan § 8.2 M3).
-        let overview_visible = !showing_start && !self.overview.is_editor() && !self.keys_mode;
+        let overview_visible = (!showing_start && !self.overview.is_editor() && !self.keys_mode) || self.zoom.as_ref().is_some_and(zoom::Zoom::needs_overview);
         self.app.request_mapset_overview(overview_visible, if overview_visible { self.start.songs_cache() } else { None });
         perf_probe::probe_end!(menu_bar);
         if self.drum_ui.pack.is_none() {
@@ -1280,33 +1306,7 @@ impl Native {
         timeline_paint::drum_guides::sync(ui.ctx(), &mut self.app);
         self.sample_editor_ui.drum_name = sample_editor::drum_name(&self.app, self.scene.as_ref());
         sample_editor::show(ui, &mut self.app, &mut self.sample_editor_ui);
-        let mut picker_opened_by_editor = false;
-        if showing_start {
-            let _ = self.transport.take_jumped_ms();
-            self.mixer_rect = None;
-            self.zones = workspace_zones::ZoneRects::default();
-            self.view.mixer = false;
-            let opening = self.app.is_busy() || self.app.has_pending_open();
-            egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::palette().canvas)).show(ui, |ui| {
-                self.revert.start_button(ui, &mut self.app);
-                if let Some(start::Ask::Preferences(tab)) = start::show(ui, &mut self.app, &mut self.start) {
-                    self.prefs.show_tab(tab);
-                }
-            });
-            if !opening && (self.app.is_busy() || self.app.has_pending_open()) {
-                self.overview.arm_origin();
-            }
-        } else if !self.overview.is_editor() {
-            // The Overview screen in place of the editor body (plan § 8.2 M3, M5).
-            self.mixer_rect = None;
-            self.zones = workspace_zones::ZoneRects::default();
-            self.show_overview(ui, overview_ask);
-        } else {
-            let picker_before = self.tool_picker.is_some();
-            perf_probe::probe!("show_editor");
-            self.show_editor(ui, &ctx, &path, other_modal);
-            picker_opened_by_editor = !picker_before && self.tool_picker.is_some();
-        }
+        let picker_opened_by_editor = self.show_screen(ui, showing_start, overview_ask, &path, other_modal);
         perf_probe::probe!(windows = "windows");
         let editing_text = ctx.text_edit_focused();
         ctx.data_mut(|d| d.insert_temp(text_focus, editing_text));
