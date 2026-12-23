@@ -49,7 +49,8 @@ fn move_selection_lanes(app: &mut Application, delta: i32) -> Result<(), String>
         if items.is_empty() {
             return Ok(());
         }
-        let ctx = crate::drum_editing::DrumGroupContext::new(groups, &d.composer.lanes, visible_rows.as_deref());
+        let mut ctx = crate::drum_editing::DrumGroupContext::new(groups, &d.composer.lanes, visible_rows.as_deref());
+        ctx.defaults = app.editor_view.drum_inputs.as_ref().map(|(_, routes)| routes.defaults.clone());
         let mut target =
             crate::drum_editing::DrumRowTarget { composer: &mut d.composer, file: &d.file, ctx, move_stroke: &mut app.editor_view.drum_move_stroke };
         dawsu_editor::tools::ToolTarget::begin(&mut target, "Move hits between lanes");

@@ -276,6 +276,9 @@ pub struct LaneLayout {
     pub plain_list: bool,
 }
 
+/// A folded drum piece among [`LaneLayout::collapsed_families`]: this, then its name in lower case.
+pub(crate) const PIECE_FOLD_PREFIX: &str = "drum:";
+
 const SAMPLE_FOLDERS: [&str; 3] = ["normal", "soft", "drum"];
 
 impl LaneLayout {
@@ -309,8 +312,11 @@ impl LaneLayout {
         self.folder_order.extend(SAMPLE_FOLDERS.into_iter().filter(|group| !seen.contains(*group)).map(str::to_string));
         // "other" is the timeline's "Other lanes in this map" group.
         self.collapsed_folders.retain(|group| SAMPLE_FOLDERS.contains(&group.as_str()) || group == "other");
-        self.collapsed_families =
-            self.collapsed_families.iter().filter_map(|family| lane_identity(&format!("Skin|{family}")).map(|lane| super::lane_name(&lane))).collect();
+        let family = |family: &String| match family.strip_prefix(PIECE_FOLD_PREFIX) {
+            Some(piece) => dawsu_hitsounding::drums::clean_piece_name(piece).map(|_| family.to_lowercase()),
+            None => lane_identity(&format!("Skin|{family}")).map(|lane| super::lane_name(&lane)),
+        };
+        self.collapsed_families = self.collapsed_families.iter().filter_map(family).collect();
     }
 }
 

@@ -905,6 +905,7 @@ mod tests {
             volumes: volumes.to_vec(),
             selected: selected.to_vec(),
             hit_colors: vec![None; volumes.len()],
+            piece: None,
         }
     }
 
@@ -918,6 +919,7 @@ mod tests {
             ],
             header: Vec::new(),
             hidden_skin: 0,
+            pieces: Vec::new(),
             folder_colours: Default::default(),
             others: Default::default(),
             overview: Vec::new(),
@@ -929,6 +931,7 @@ mod tests {
             rows: vec![row("Clap", "Soft", &[Some(60)], &[false])],
             header: Vec::new(),
             hidden_skin: 0,
+            pieces: Vec::new(),
             folder_colours: Default::default(),
             others: Default::default(),
             overview: Vec::new(),
@@ -940,6 +943,7 @@ mod tests {
             rows: vec![row("Snare 2", "", &[Some(100)], &[true])],
             header: Vec::new(),
             hidden_skin: 0,
+            pieces: Vec::new(),
             folder_colours: Default::default(),
             others: Default::default(),
             overview: Vec::new(),

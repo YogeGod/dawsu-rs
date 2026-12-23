@@ -228,6 +228,7 @@ pub(crate) fn read_pack_preset(id: &str) -> Result<DrumMap, String> {
             input_velocity: None,
             snap_divisor: None,
             muted: false,
+            piece: None,
             color: None,
         });
         audio.push(DrumAudio { lane: String::new(), slot, bytes });

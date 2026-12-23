@@ -230,6 +230,7 @@ impl PackPreset {
                     input_velocity: None,
                     snap_divisor: None,
                     muted: false,
+                    piece: None,
                     kind: dawsu_hitsounding::drums::DrumKind::from_name(&s.role),
                     color: None,
                 }

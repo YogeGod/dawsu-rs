@@ -753,6 +753,8 @@ mod tests {
             input_velocity: None,
             snap_divisor: None,
             muted: false,
+            piece: None,
+            piece: None,
             kind: crate::drums::DrumKind::from_name(name),
             color: None,
         }

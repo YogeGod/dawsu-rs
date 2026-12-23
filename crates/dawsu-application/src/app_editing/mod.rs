@@ -310,7 +310,7 @@ impl Application {
         let d = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
         let lane = d.composer.lanes.get(lane_row).ok_or("That lane does not exist.")?;
         let member_lanes: Vec<SampleIdentity> = groups
-            .and_then(|g| g.members_for_row(lane_row))
+            .and_then(|g| g.sound_members_for_row(lane_row))
             .map(|rows| rows.iter().filter_map(|&r| d.composer.lanes.get(r).cloned()).collect::<Vec<_>>())
             .filter(|v| v.len() > 1 && v.contains(lane))
             .unwrap_or_else(|| vec![lane.clone()]);

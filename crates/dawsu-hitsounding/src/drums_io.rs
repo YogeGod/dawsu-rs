@@ -52,6 +52,9 @@ struct RowJson {
     snap_divisor: Option<i64>,
     #[serde(default, skip_serializing_if = "is_false")]
     muted: bool,
+    /// The kit piece the row shares a lane with; a value this version cannot read is no piece.
+    #[serde(default, deserialize_with = "piece", skip_serializing_if = "Option::is_none")]
+    piece: Option<String>,
     /// Written only when it differs from the kind the row's name gives (older files have none).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     kind: Option<String>,
@@ -66,6 +69,10 @@ struct AudioJson {
     lane_key: Option<String>,
     slot_key: Option<String>,
     bytes: Option<String>,
+}
+
+fn piece<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?.as_str().and_then(crate::drums_piece::clean_piece_name))
 }
 
 fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<i64>>, D::Error> {
@@ -133,6 +140,7 @@ pub fn read_dawsudrum(text: &str) -> Result<DrumMap, DrumFileRefusal> {
                 input_velocity: r.input_velocity,
                 snap_divisor,
                 muted: r.muted,
+                piece: r.piece,
             })
         })
         .collect::<Result<Vec<_>, DrumFileRefusal>>()?;
@@ -176,6 +184,7 @@ pub fn write_dawsudrum(map: &DrumMap) -> Result<String, DrumFileRefusal> {
                         input_velocity: r.input_velocity,
                         snap_divisor: r.snap_divisor.map(i64::from),
                         muted: r.muted,
+                        piece: r.piece.clone(),
                         kind: (r.kind != DrumKind::from_name(&r.name)).then(|| r.kind.as_str().to_owned()),
                         color: r.color.clone(),
                     })
@@ -278,6 +287,7 @@ pub fn read_drm(text: &str, fallback_name: &str, new_id: &mut dyn FnMut() -> Str
             input_velocity: None,
             snap_divisor: None,
             muted: false,
+            piece: None,
         });
     }
     let title = named(root, "string", "Name").and_then(|n| n.attribute("value")).unwrap_or("").trim();

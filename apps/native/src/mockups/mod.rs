@@ -99,6 +99,11 @@ fn render_mockup_overview_integrity() {
 }
 
 #[test]
+fn render_mockup_drum_pieces() {
+    render_to_gallery(&examples::DRUM_PIECES);
+}
+
+#[test]
 fn mockups_are_skipped_without_env() {
     let scratch = dawsu_test_support::Scratch::new("mockups-skip");
     let dir = scratch.path("out");

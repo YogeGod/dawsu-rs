@@ -7,6 +7,7 @@ use dawsu_editor::tools::{PointerInput, PointerSurface, TimeRange, ToolPreview, 
 use dawsu_editor_composer::{Composer, HitKey};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SongTime, Sound};
 use dawsu_hitsounding::lazer::control_points::{CONTROL_POINT_LENIENCY, ControlPoints};
+use dawsu_hitsounding::model::DrumStrike;
 use dawsu_hitsounding::{Hitsounds, MomentId};
 use dawsu_osu_format::OsuFile;
 use std::collections::{HashMap, HashSet};
@@ -147,6 +148,8 @@ pub(crate) struct DrumGroupContext {
     group_of_identity: HashMap<SampleIdentity, usize>,
     coord_of_group: HashMap<usize, usize>,
     row_to_coord: HashMap<usize, usize>,
+    /// For each lane of a folded piece, the lanes with the same sound.
+    sounds: HashMap<SampleIdentity, Vec<SampleIdentity>>,
 }
 
 impl DrumGroupContext {
@@ -194,7 +197,31 @@ impl DrumGroupContext {
             }
         }
 
-        Self { defaults: None, preview_move: false, coord_lanes, all_group_lanes, group_of_identity, coord_of_group, row_to_coord }
+        let lane = |&row: &usize| composer_lanes.get(row).cloned();
+        let sounds = groups.sounds.iter().filter_map(|(row, same)| Some((lane(row)?, same.iter().filter_map(lane).collect()))).collect();
+        Self { defaults: None, preview_move: false, coord_lanes, all_group_lanes, group_of_identity, coord_of_group, row_to_coord, sounds }
+    }
+
+    /// Which of `members` a hit may land on: in a folded piece, those with the sound of `own` (the
+    /// lane the hit already has) or else of the main sound; in any other row, all of them.
+    fn landing<'a>(&'a self, members: &'a [SampleIdentity], own: Option<&SampleIdentity>) -> &'a [SampleIdentity] {
+        let lane = own.filter(|lane| members.contains(lane)).or(members.first());
+        lane.and_then(|lane| self.sounds.get(lane)).map_or(members, Vec::as_slice)
+    }
+
+    /// The strike of a hit that changes from lane `from` to lane `to`: a lane with a velocity of
+    /// its own gives it, so a medium hit dragged to the ghost notes plays as one.
+    fn moved_strike(&self, from: &SampleIdentity, to: &SampleIdentity, old: Option<&DrumStrike>) -> Option<DrumStrike> {
+        if from == to {
+            return old.cloned();
+        }
+        let row_of = |lane: &SampleIdentity| self.sounds.get(lane).or_else(|| self.all_group_lanes.get(*self.group_of_identity.get(lane)?));
+        let same_row = row_of(from).is_some_and(|row| row.contains(to));
+        let own = || {
+            let defaults = self.defaults.as_ref()?;
+            defaults.get(to).or_else(|| row_of(to)?.iter().find_map(|lane| defaults.get(lane)))
+        };
+        (!same_row).then(own).flatten().cloned().or_else(|| old.map(|old| DrumStrike { velocity: old.velocity, row_id: None }))
     }
 
     pub(crate) fn translate_pointer(&self, mut input: PointerInput) -> PointerInput {
@@ -335,7 +362,7 @@ impl ToolTarget for DrumRowTarget<'_> {
         } else {
             self.composer.effective_insert_volume(existing)
         };
-        let chosen = choose_member_lane(self.composer.hitsounds(), self.file, at.ms(), lanes, None);
+        let chosen = choose_member_lane(self.composer.hitsounds(), self.file, at.ms(), self.ctx.landing(lanes, None), None);
         if default_mode && !dawsu_editor_composer::default_mode::is_default_skin_lane(self.composer.hitsounds(), &chosen) {
             return None;
         }
@@ -450,6 +477,7 @@ impl ToolTarget for DrumRowTarget<'_> {
                     std::slice::from_ref(&k.lane)
                 };
                 let dest_ms = (t + applied_delta).max(0.0);
+                let dest_members = self.ctx.landing(dest_members, (applied_rows == 0).then_some(&k.lane));
                 if let Some(existing) = nearest_moment(h, dest_ms, 5.0)
                     && let Some(existing_lane) =
                         dest_members.iter().find(|l| h.moments()[existing.0].has_hit(l) || items.iter().any(|(m, lane, ..)| *m == existing && lane == *l))
@@ -467,11 +495,7 @@ impl ToolTarget for DrumRowTarget<'_> {
             // put_back keeps a hit on a lane outside the default skin (index 2+, a map file).
             let strikes = slots.iter().zip(&items).map(|(&slot, (_, lane, ..))| {
                 let key = &values[slot].0;
-                let mut strike = base_hits.moments()[key.moment].strike(&key.lane)?.clone();
-                if lane != &key.lane {
-                    strike.row_id = None;
-                }
-                Some(strike)
+                self.ctx.moved_strike(&key.lane, lane, base_hits.moments()[key.moment].strike(&key.lane))
             });
             let placed = dawsu_editor_composer::default_mode::put_back_recorded(h, &items, default_mode, strikes);
             for ((slot, (moment, ..)), lane) in slots.into_iter().zip(&items).zip(placed) {
@@ -562,7 +586,7 @@ impl ToolTarget for DrumRowTarget<'_> {
     }
 }
 
-pub(crate) use crate::drum_paint::{paint_hits_on_group, toggle_step_hit_group};
+pub(crate) use crate::drum_paint::{PaintRow, paint_hits_on_group, toggle_step_hit_group};
 
 pub(crate) fn select_across_drum_groups(composer: &mut Composer, rows: &[usize], groups: &DrumRowGroups, direction: isize, max_distance: f64) {
     let mut keys: Vec<HitKey> = composer.selected.items().iter().cloned().collect();
@@ -711,6 +735,10 @@ mod tests {
         std_id(SampleSet::Normal, Hitsound::Normal, 0)
     }
 
+    fn merged(rows: &[usize]) -> PaintRow<'_> {
+        PaintRow { members: rows, sounds: rows, strike: None }
+    }
+
     fn grouped_fixture() -> (Composer, OsuFile, DrumRowGroups) {
         let osu = "osu file format v14\n\n[General]\nMode:0\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n";
         let (hits, file) = decompile_fixture(osu, &[]);
@@ -721,7 +749,8 @@ mod tests {
             beat_length_ms: 500.0,
             beats_per_bar: 4,
         }]);
-        let groups = DrumRowGroups { groups: vec![vec![0, 1], vec![2], vec![3]], group_of_lane: HashMap::from([(0, 0), (1, 0), (2, 1), (3, 2)]) };
+        let groups =
+            DrumRowGroups { groups: vec![vec![0, 1], vec![2], vec![3]], group_of_lane: HashMap::from([(0, 0), (1, 0), (2, 1), (3, 2)]), ..Default::default() };
         (composer, file, groups)
     }
 
@@ -1077,15 +1106,15 @@ mod tests {
         seed(&mut composer, 1000.0, &[kick_b()], 100);
         let steps = composer.paint_stroke_steps(1000.0, 1500.0).len();
         assert!(steps > 1);
-        let placed = paint_hits_on_group(&mut composer, &file, &[0, 1], 1000.0, 1500.0);
+        let placed = paint_hits_on_group(&mut composer, &file, &merged(&[0, 1]), 1000.0, 1500.0);
         assert_eq!(placed, steps - 1, "the occupied 1000 ms step is skipped");
         assert!(has(&composer, 1500.0, &kick_a()));
         assert!(!has(&composer, 1000.0, &kick_a()));
         assert_eq!(composer.audition_requests, vec![kick_a()]);
         // Repainting the same span places nothing; empty members place nothing.
-        assert_eq!(paint_hits_on_group(&mut composer, &file, &[0, 1], 1000.0, 1500.0), 0);
-        assert_eq!(paint_hits_on_group(&mut composer, &file, &[99], 1000.0, 1500.0), 0);
-        assert_eq!(paint_hits_on_group(&mut composer, &file, &[0], f64::NAN, 1500.0), 0);
+        assert_eq!(paint_hits_on_group(&mut composer, &file, &merged(&[0, 1]), 1000.0, 1500.0), 0);
+        assert_eq!(paint_hits_on_group(&mut composer, &file, &merged(&[99]), 1000.0, 1500.0), 0);
+        assert_eq!(paint_hits_on_group(&mut composer, &file, &merged(&[0]), f64::NAN, 1500.0), 0);
 
         composer.undo();
         assert!(!has(&composer, 1500.0, &kick_a()));
@@ -1095,19 +1124,19 @@ mod tests {
     #[test]
     fn toggle_step_hit_group_adds_snapped_hit_then_removes_it() {
         let (mut composer, file, _groups) = grouped_fixture();
-        assert!(toggle_step_hit_group(&mut composer, &file, &[0, 1], 1010.0));
+        assert!(toggle_step_hit_group(&mut composer, &file, &merged(&[0, 1]), 1010.0));
         assert!(has(&composer, 1000.0, &kick_a()), "grid snap moves the step onto 1000 ms");
         assert_eq!(composer.audition_requests, vec![kick_a()]);
-        assert!(toggle_step_hit_group(&mut composer, &file, &[0, 1], 1002.0));
+        assert!(toggle_step_hit_group(&mut composer, &file, &merged(&[0, 1]), 1002.0));
         assert!(!has(&composer, 1000.0, &kick_a()));
 
         composer.snap_mode = dawsu_editor::tempo::SnapMode::Objects;
-        assert!(toggle_step_hit_group(&mut composer, &file, &[2], 1010.0));
+        assert!(toggle_step_hit_group(&mut composer, &file, &merged(&[2]), 1010.0));
         assert!(has(&composer, 1010.0, &snare()), "object snap keeps the raw time");
 
-        assert!(!toggle_step_hit_group(&mut composer, &file, &[0], f64::NAN));
-        assert!(!toggle_step_hit_group(&mut composer, &file, &[0], -1.0));
-        assert!(!toggle_step_hit_group(&mut composer, &file, &[99], 100.0));
+        assert!(!toggle_step_hit_group(&mut composer, &file, &merged(&[0]), f64::NAN));
+        assert!(!toggle_step_hit_group(&mut composer, &file, &merged(&[0]), -1.0));
+        assert!(!toggle_step_hit_group(&mut composer, &file, &merged(&[99]), 100.0));
 
         composer.undo();
         assert!(!has(&composer, 1010.0, &snare()));
@@ -1123,10 +1152,10 @@ mod tests {
         let mut composer = Composer::new(hits);
         composer.lanes = vec![kick_a(), kick_b(), snare(), normal()];
         composer.snap_mode = dawsu_editor::tempo::SnapMode::Objects;
-        assert!(toggle_step_hit_group(&mut composer, &file, &[2], 1130.0));
+        assert!(toggle_step_hit_group(&mut composer, &file, &merged(&[2]), 1130.0));
         assert!(has(&composer, 1000.0, &snare()), "the step snaps to the object at 1000 ms");
         assert!(!has(&composer, 1130.0, &snare()), "no hit at the raw click time");
-        assert!(toggle_step_hit_group(&mut composer, &file, &[0, 1], 1800.0));
+        assert!(toggle_step_hit_group(&mut composer, &file, &merged(&[0, 1]), 1800.0));
         assert!(has(&composer, 2000.0, &kick_a()) || has(&composer, 2000.0, &kick_b()), "a grouped step snaps to the object at 2000 ms");
     }
 
@@ -1150,7 +1179,7 @@ mod tests {
         assert_eq!(composer.selected.len(), 1);
 
         // An anchor outside every group falls back to plain lane stepping.
-        let loose = DrumRowGroups { groups: vec![vec![2]], group_of_lane: HashMap::from([(2, 0)]) };
+        let loose = DrumRowGroups { groups: vec![vec![2]], group_of_lane: HashMap::from([(2, 0)]), ..Default::default() };
         select_across_drum_groups(&mut composer, &rows, &loose, 1, 50.0);
         // Anchor group not among the given rows: nothing happens.
         let before = composer.selected.len();

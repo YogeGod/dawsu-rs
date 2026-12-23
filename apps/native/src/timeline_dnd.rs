@@ -96,7 +96,7 @@ pub fn hit_test_lane_drop(geom: &LaneDropGeometry, lanes: &Lanes, pos: Pos2, all
                     .intersect(geom.outer);
                     Some(DropTarget::ReplaceDrumRow { header_slot: slot, drum_row_index: *drum_row_index, band })
                 }
-                HeaderRow::Drum { index: None, .. } | HeaderRow::Divider => None,
+                HeaderRow::Drum { index: None, .. } | HeaderRow::Divider | HeaderRow::Piece(_) => None,
                 HeaderRow::Folder { .. } => allow_add_new.then(|| add_new_lane_target(geom, lanes)),
             };
         }
@@ -548,7 +548,8 @@ pub fn commit_lanes_reorder(
     }
 }
 
-/// Sequence of drum map `MoveRow` operations for dragging one or more selected rows in Drums view.
+/// Sequence of drum map row moves for dragging one or more selected rows in Drums view. A kit piece
+/// moves as a whole, and nothing lands between its sounds.
 pub fn drum_rows_moves(
     drums: &[dawsu_application::drum_view::DrumRowSnapshot],
     scene: &dawsu_application::view::SceneSnapshot,
@@ -556,17 +557,20 @@ pub fn drum_rows_moves(
     target_key: &str,
     after: bool,
 ) -> Vec<(usize, usize)> {
-    let index_of =
-        |key: &str| drums.iter().find(|d| d.row.and_then(|r| scene.lanes.get(r)).is_some_and(|l| l.colour_key == key)).and_then(|d| d.drum_row_index);
-    let Some(target_orig) = index_of(target_key) else {
+    let pieces = dawsu_application::drum_view::shown_pieces(drums);
+    // The drum map rows that a lane stands for: its own, or all of its piece's.
+    let rows_of = |key: &str| -> Vec<usize> {
+        let Some(at) = drums.iter().position(|d| d.row.and_then(|r| scene.lanes.get(r)).is_some_and(|l| l.colour_key == key)) else { return Vec::new() };
+        let shown = pieces.iter().find(|p| p.rows.contains(&at)).map_or_else(|| vec![at], |p| p.rows.clone());
+        shown.into_iter().filter_map(|i| drums[i].drum_row_index).collect()
+    };
+    let target = rows_of(target_key);
+    let Some(target_orig) = (if after { target.iter().max() } else { target.iter().min() }).copied() else {
         return Vec::new();
     };
     let mut moving_orig: Vec<usize> = Vec::new();
-    for key in moving_keys {
-        if let Some(idx) = index_of(key)
-            && idx != target_orig
-            && !moving_orig.contains(&idx)
-        {
+    for idx in moving_keys.iter().flat_map(|key| rows_of(key)) {
+        if !target.contains(&idx) && !moving_orig.contains(&idx) {
             moving_orig.push(idx);
         }
     }
@@ -757,6 +761,7 @@ mod tests {
             on_object: Vec::new(),
             selected: Vec::new(),
             hit_colors: Vec::new(),
+            piece: None,
         }
     }
 
@@ -777,6 +782,7 @@ mod tests {
             others: Default::default(),
             overview: Vec::new(),
             hidden_skin: 0,
+            pieces: Vec::new(),
             folder_colours: Default::default(),
         };
         // Non-replaceable row (e.g. slider slide) returns None even with allow_add_new=true.
@@ -809,6 +815,7 @@ mod tests {
             others: Default::default(),
             overview: Vec::new(),
             hidden_skin: 0,
+            pieces: Vec::new(),
             folder_colours: Default::default(),
         };
         assert!(matches!(
@@ -891,6 +898,7 @@ mod tests {
             others: Default::default(),
             overview: Vec::new(),
             hidden_skin: 0,
+            pieces: Vec::new(),
             folder_colours: Default::default(),
         };
 

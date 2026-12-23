@@ -34,7 +34,7 @@ pub fn lane_matches(names: &[&str], filter: &str) -> bool {
 /// Collapse sample layers: every family folded, kept in the lane layout.
 pub fn collapse_layers(app: &mut Application, lanes: &crate::timeline::Lanes) {
     let mut layout = app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();
-    for family in lanes.rows.iter().filter(|r| r.family_head).filter_map(|r| r.family.clone()) {
+    for family in lanes.rows.iter().chain(&lanes.pieces).filter(|r| r.family_head).filter_map(|r| r.family.clone()) {
         layout.collapsed_families.insert(family);
     }
     if let Err(error) = app.set_lane_layout(layout).and_then(|()| app.save_session()) {

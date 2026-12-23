@@ -547,8 +547,8 @@ impl Native {
                 Ok(())
             }
             Item::Colour => {
-                self.lane_menu.colour_instrument = self.drums.instrument_color_of_colour_keys(&self.app, self.scene.as_ref(), &lane.member_colour_keys);
-                self.lane_menu.colour = Some((map, lane.member_colour_keys.clone(), lane.name.clone()));
+                self.lane_menu.colour_instrument = self.drums.instrument_color_of_colour_keys(&self.app, self.scene.as_ref(), &lane.own_colour_keys());
+                self.lane_menu.colour = Some((map, lane.own_colour_keys(), lane.name.clone()));
                 Ok(())
             }
             Item::AddLayer => {
@@ -567,6 +567,17 @@ impl Native {
             Item::Delete => {
                 self.ask_delete(target.source_key, lane.name.clone(), lane.hit_count);
                 Ok(())
+            }
+            Item::OneLane | Item::MainSound | Item::TakeOut => {
+                use dawsu_application::drum_view::DrumMapAction;
+                let picked = if item == Item::OneLane { lane_select::selected_rows(&self.app) } else { vec![lane.scene_row] };
+                let rows = lane_select::drum_rows_of(self.scene.as_ref(), &picked);
+                let action = match (item, rows.first()) {
+                    (Item::MainSound, Some(&row_index)) => DrumMapAction::MakeMainRow { row_index },
+                    (Item::TakeOut, Some(&row_index)) => DrumMapAction::UngroupRow { row_index },
+                    _ => DrumMapAction::GroupRows { rows },
+                };
+                self.drums.apply_action_and_sync(&mut self.app, &map, action)
             }
         };
         if let Err(error) = result {
@@ -1441,6 +1452,7 @@ impl Native {
             drum_view: self.inspector.mode.is_drums(),
             selection: self.scene.as_ref().and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count),
             lane_count: self.scene.as_ref().map_or(0, |s| s.lanes.len()),
+            picked_drums: lane_select::drum_rows_of(self.scene.as_ref(), &lane_select::selected_rows(&self.app)).len(),
         };
         if self.bulk_delete.as_ref().is_some_and(|d| d.show(&ctx, &mut self.app)) {
             self.bulk_delete = None;

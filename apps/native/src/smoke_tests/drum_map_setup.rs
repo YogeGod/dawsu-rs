@@ -420,6 +420,7 @@ fn seed_smoke_preset(scratch: &Scratch) -> (String, String) {
                 input_velocity: None,
                 snap_divisor: None,
                 muted: false,
+                piece: None,
                 kind: dawsu_hitsounding::drums::DrumKind::Other,
                 color: None,
             });
@@ -564,6 +565,21 @@ impl dawsu_application::drum_vst::DrumBlockProcessor for SilentDrumProcessor {
     }
 }
 
+/// Puts a silent Drum VST3 called `kit` live on the open map and builds its drum map.
+pub(crate) fn build_silent_kit(native: &mut crate::Native, kit: &str) {
+    let (handle, _source) = dawsu_application::drum_vst::DrumVstLiveHandle::new(
+        "vst-smoke".into(),
+        kit.into(),
+        format!("{kit}.vst3").into(),
+        None,
+        true,
+        Box::new(SilentDrumProcessor),
+    );
+    let doc_path = native.app.document().expect("a map is open").path.clone();
+    native.app.install_drum_vst_for_test(handle);
+    native.drums.build_from_instrument(&mut native.app, &doc_path, Some(kit), false, Some(true), false).unwrap_or_else(|e| panic!("build the {kit} kit: {e}"));
+}
+
 /// Opens a copy of the synthetic map with a silent "GGD P5" Drum VST3 live and its kit built,
 /// with Drum Map Setup open.
 pub(crate) fn harness_with_a_drum_vst_kit<'a>(scratch: &Scratch, file_name: &str) -> egui_kittest::Harness<'a, crate::Native> {
@@ -573,23 +589,7 @@ pub(crate) fn harness_with_a_drum_vst_kit<'a>(scratch: &Scratch, file_name: &str
     harness.get_by_label("Drums").click();
     harness.run_steps(3);
     settle_jobs(&mut harness, "before building the VST kit");
-    {
-        let native = harness.state_mut();
-        let (handle, _source) = dawsu_application::drum_vst::DrumVstLiveHandle::new(
-            "vst-smoke".into(),
-            "GGD P5".into(),
-            "GGD P5.vst3".into(),
-            None,
-            true,
-            Box::new(SilentDrumProcessor),
-        );
-        let doc_path = native.app.document().expect("a map is open").path.clone();
-        native.app.install_drum_vst_for_test(handle);
-        native
-            .drums
-            .build_from_instrument(&mut native.app, &doc_path, Some("GGD P5"), false, Some(true), false)
-            .unwrap_or_else(|e| panic!("build the GGD P5 kit: {e}"));
-    }
+    build_silent_kit(harness.state_mut(), "GGD P5");
     harness.run_steps(2);
     harness.get_by_label("Drums").click();
     harness.run_steps(3);

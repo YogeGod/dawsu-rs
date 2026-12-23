@@ -234,6 +234,10 @@ impl DrumView {
                 | DrumMapAction::SetSnapDivisor { .. }
                 | DrumMapAction::ToggleRowMute { .. }
                 | DrumMapAction::SetRowColor { .. }
+                | DrumMapAction::MoveRows { .. }
+                | DrumMapAction::GroupRows { .. }
+                | DrumMapAction::UngroupRow { .. }
+                | DrumMapAction::MakeMainRow { .. }
         );
         let before = if is_row_edit { None } else { self.map_before(app) };
         let promoted_now = if is_row_edit && !self.per_diff.contains_key(expected_map) {
@@ -366,6 +370,13 @@ impl DrumView {
             }
             DrumMapAction::ToggleRowMute { row_index } => {
                 self.toggle_row_mute(app, expected_map, row_index)?;
+                Ok(true)
+            }
+            action @ (DrumMapAction::MoveRows { .. }
+            | DrumMapAction::GroupRows { .. }
+            | DrumMapAction::UngroupRow { .. }
+            | DrumMapAction::MakeMainRow { .. }) => {
+                self.arrange_rows(app, expected_map, action)?;
                 Ok(true)
             }
             DrumMapAction::Preset(action) => self.preset_action_with_groups(app, expected_map, action),

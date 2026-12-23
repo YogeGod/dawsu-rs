@@ -476,6 +476,9 @@ pub fn mix_rows(app: &mut Application, rows: &[usize], operation: &str) {
 /// Sets the gain of the lane at scene `row` (a drum row's merged lanes together), on the sample each
 /// lane plays: the Mixer's lane fader (the Tauri `lane_gain` action).
 pub fn set_row_gain(app: &mut Application, row: usize, gain: f32) {
+    if app.drum_row_groups().is_some_and(|g| g.is_folded_piece(row)) {
+        return set_piece_gain(app, row, gain);
+    }
     let targets: Vec<SampleIdentity> = app
         .document()
         .map(|d| {
@@ -493,6 +496,28 @@ pub fn set_row_gain(app: &mut Application, row: usize, gain: f32) {
         })
         .unwrap_or_default();
     for lane in targets {
+        app.set_lane_gain(lane, gain);
+    }
+}
+
+/// The fader of a folded kit piece: its main sound gets `gain` and the others move by the same
+/// factor, so a ghost note stays as much quieter. The factor starts from -60 dB, so a fader pulled
+/// to nothing brings the same balance back.
+fn set_piece_gain(app: &mut Application, row: usize, gain: f32) {
+    const FLOOR: f32 = 0.001;
+    let Some((document, groups)) = app.document().zip(app.drum_row_groups()) else { return };
+    let hits = document.composer.hitsounds();
+    let mut lanes: Vec<SampleIdentity> = Vec::new();
+    for lane in groups.members_for_row(row).unwrap_or(&[]).iter().filter_map(|&r| document.composer.lanes.get(r)) {
+        let plays = hits.lane(lane).map_or_else(|| lane.clone(), |l| l.plays_as());
+        if !lanes.contains(&plays) {
+            lanes.push(plays);
+        }
+    }
+    let Some(main) = lanes.first() else { return };
+    let factor = gain.max(FLOOR) / app.lane_gain(main).max(FLOOR);
+    let gains: Vec<f32> = lanes.iter().enumerate().map(|(i, lane)| if i == 0 { gain } else { app.lane_gain(lane) * factor }).collect();
+    for (lane, gain) in lanes.into_iter().zip(gains) {
         app.set_lane_gain(lane, gain);
     }
 }
