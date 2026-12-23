@@ -621,6 +621,36 @@ fn a_save_as_that_fails_leaves_the_file_that_was_there() {
     wait(&mut app);
     assert!(app.error().unwrap().contains("changed on disk"), "{:?}", app.error());
     nothing_left(&app);
+
+    // The last step: the old file can't be kept, because a file has the name of the backup folder.
+    app.set_error(None);
+    std::fs::write(&desk.map, MAP).unwrap();
+    let blocked = desk.scratch.path("data/backups/projects");
+    std::fs::create_dir_all(blocked.parent().unwrap()).unwrap();
+    std::fs::write(&blocked, b"").unwrap();
+    app.save_project_as(desk.target.clone());
+    wait(&mut app);
+    assert!(app.error().unwrap().starts_with("The project was not saved"), "{:?}", app.error());
+    nothing_left(&app);
+}
+
+#[test]
+fn dropped_hits_stay_dropped_beside_an_unreadable_copy() {
+    let desk = Desk::new("open-project-drop-unreadable");
+    let mut app = desk.project();
+    add_clap(&mut app);
+    app.refresh_recovery_edit();
+    app.write_recovery_copy().unwrap().expect("a copy");
+    drop(app);
+    std::fs::write(desk.scratch.path("data/recovery/x.json"), b"{}").unwrap();
+    let mut app = desk.window();
+    app.request_open(desk.target.clone());
+    wait(&mut app);
+    assert!(app.project_question().is_some());
+    app.answer_project_question(Some(false));
+    settle(&mut app);
+    drop(app);
+    assert!(desk.open(&desk.target).project_question().is_none());
 }
 
 #[test]

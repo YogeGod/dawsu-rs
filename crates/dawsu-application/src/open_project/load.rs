@@ -84,9 +84,16 @@ impl Found {
 
     /// The map has loaded. The project file is put in place last, so whatever fails before leaves
     /// the file that was there.
-    pub(crate) fn loaded(&self) -> Result<(), String> {
+    pub(crate) fn loaded(&mut self) -> Result<(), String> {
         let Some(NewFile { finished, backups }) = &self.new_file else { return Ok(()) };
-        finished.put_in_place(&Expected::Anything, backups).map(|_| ())
+        finished.put_in_place(&Expected::Anything, backups)?;
+        // From now on there is a file that can offer the unsaved work that came along.
+        if let Belongs::Project(project) = &mut self.belongs {
+            project.state.unsaved = true;
+            project.packed = None;
+            self.warning = project.folder.write_state(&project.state).err();
+        }
+        Ok(())
     }
 
     /// The map did not load: removes what was made for it.
@@ -134,6 +141,7 @@ impl Here {
             let (held, mut state) = WorkingFolder::enter(&folder)?.ok_or(OPEN_ELSEWHERE)?;
             state.file = file.to_path_buf();
             state.unsaved = true;
+            held.write_state(&state)?;
             let map = held.path().join("map").join(&state.open_difficulty);
             let copies = recovery::restorable_copies(&roots.data, map.parent().ok_or("Missing mapset folder")?);
             let newest = copies.readable.iter().max_by_key(|copy| copy.created_ms());
@@ -157,7 +165,7 @@ impl Here {
         }
         let places = links::read(&roots.data, &ids.project).map(|links| links.places()).unwrap_or_default();
         let (held, opened) = self.unpack(file, &ids.project, &places, cancel, progress)?;
-        let mut project = self.finish(held, &opened, file.to_path_buf(), false)?;
+        let mut project = self.finish(held, &opened, file.to_path_buf())?;
         if let Choice::Saved(folder) = choice {
             project.replaces = Some(folder);
         }
@@ -172,7 +180,10 @@ impl Here {
             return Ok(Belongs::SameProject);
         }
         let (held, mut state) = WorkingFolder::enter(&folder)?.ok_or(OPEN_ELSEWHERE)?;
-        state.unsaved |= recovered;
+        if recovered && !state.unsaved {
+            state.unsaved = true;
+            held.write_state(&state)?;
+        }
         let mut project = OpenProject::new(held, state);
         if !project.state.unsaved {
             project.packed = Some(read_content(roots, map)?);
@@ -197,7 +208,7 @@ impl Here {
             if let Some(copy) = &request.checkpoint
                 && !copy.fits(&std::fs::read(&request.map).map_err(|e| e.to_string())?)
             {
-                return Err("The map changed on disk since you opened it. Save it first, or reload it.".into());
+                return Err("The map changed on disk since you opened it, so your edits no longer fit it. Reload it first. That drops your edits.".into());
             }
             let open_keysounds = request.open_keysounds.as_deref();
             let pack = PackRequest { map: &request.map, roots: roots.as_ref(), open_keysounds, origin: request.origin.as_ref(), plugins: &self.plugins };
@@ -207,7 +218,7 @@ impl Here {
         let mut places = links::read(&roots.data, &id).map(|links| links.places()).unwrap_or_default();
         places.extend(packed.places);
         let (held, opened) = self.unpack(finished.path(), &id, &places, cancel, progress)?;
-        let project = self.finish(held, &opened, request.target, true)?;
+        let project = self.finish(held, &opened, request.target)?;
         let made = (|| {
             if let Some(keysounds) = &request.keysounds {
                 let [record, _] = records_of_map(&roots.as_ref(), &opened.map);
@@ -253,18 +264,16 @@ impl Here {
         }
     }
 
-    /// Writes the state of a folder that was just unpacked. `unsaved` when work goes into it that
-    /// the file does not have.
-    fn finish(&self, held: WorkingFolder, opened: &Opened, file: PathBuf, unsaved: bool) -> Result<OpenProject, String> {
+    /// Writes the state of a folder that was just unpacked.
+    fn finish(&self, held: WorkingFolder, opened: &Opened, file: PathBuf) -> Result<OpenProject, String> {
         let roots = self.roots()?;
         let open = opened.map.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let mut project = OpenProject::new(held, State::new(file, opened.save_id.clone(), opened.origin.clone(), open));
-        project.state.unsaved = unsaved;
         project.fresh = true;
         let written = project.folder.write_state(&project.state).and_then(|()| read_content(roots, &opened.map));
         match written {
             Ok(content) => {
-                project.packed = (!project.state.unsaved).then_some(content);
+                project.packed = Some(content);
                 Ok(project)
             }
             Err(error) => {

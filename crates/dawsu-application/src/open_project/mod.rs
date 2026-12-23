@@ -207,7 +207,7 @@ impl Application {
         let Some(mut project) = self.doc_session.project_file.take() else { return };
         if project.let_go {
             self.archive_restored_copy();
-            archive_copies(&self.shell.data_root, project.folder.path());
+            recovery::archive_copies(&self.shell.data_root, &project.folder.path().join("map"));
             project.state.unsaved = false;
             let _ = project.folder.write_state(&project.state);
         }
@@ -299,9 +299,10 @@ impl Application {
         }
         project.check.seen = Some(revision);
         project.check.last = Some(Instant::now());
-        project.state.open_difficulty = open;
-        if let Err(error) = project.folder.write_state(&project.state) {
-            self.shell.warnings.push(error);
+        // The worker wrote the rest. After it wrote a big file, a write here would wait for the disk.
+        if project.state.open_difficulty != open {
+            project.state.open_difficulty = open;
+            self.shell.warnings.extend(project.folder.write_state(&project.state).err());
         }
         self.shell.warnings.extend(self.missing_in_project());
     }
@@ -460,16 +461,8 @@ impl Application {
 /// Marks the work in `folder` as not wanted. A folder that another window took meanwhile stays.
 fn let_go(data: &Path, folder: &Path) {
     if let Ok(Some((held, mut state))) = WorkingFolder::enter(folder) {
-        archive_copies(data, folder);
+        recovery::archive_copies(data, &folder.join("map"));
         state.unsaved = false;
         let _ = held.write_state(&state);
-    }
-}
-
-/// Puts the recovery copies of a working folder away, so the start screen does not offer work that
-/// the mapper dropped.
-fn archive_copies(data: &Path, folder: &Path) {
-    for copy in recovery::mapset_copies(data, &folder.join("map")).unwrap_or_default() {
-        let _ = recovery::archive(data, copy.id());
     }
 }

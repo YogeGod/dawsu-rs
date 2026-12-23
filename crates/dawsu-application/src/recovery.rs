@@ -4,7 +4,7 @@ mod capture;
 mod listed;
 mod write;
 
-pub(super) use listed::{copies_play, mapset_copies, restorable_copies};
+pub(super) use listed::{archive_copies, copies_play, mapset_copies, restorable_copies};
 
 use super::{Document, compile_snapshot};
 use crate::tick_sounds::{TickChange, tick_changes};
@@ -545,7 +545,7 @@ impl RecoveryCopy {
         if path != self.source() {
             return Err("The difficulty has moved. Put it back at its original path and retry. Use Discard to remove this card.".into());
         }
-        if !self.checkpoint.fits(bytes) {
+        if sha256_hex(bytes) != self.checkpoint.digest {
             return Err("The difficulty changed on disk. The recovery copy was kept. Use Discard to remove this card.".into());
         }
         Ok(())
@@ -749,6 +749,7 @@ impl WorkingHits {
 
 #[cfg(test)]
 mod tests {
+    use super::listed::read_listed_copies;
     use super::*;
     use crate::pending::Pending;
     use dawsu_test_support::Scratch;

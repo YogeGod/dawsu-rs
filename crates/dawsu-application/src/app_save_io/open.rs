@@ -234,7 +234,7 @@ impl Application {
                     Ok(Found::new(map, recovery, belongs))
                 };
                 let mut report = |done, total| progress.report(done, total);
-                let found = match source {
+                let mut found = match source {
                     OpenSource::Map(path) if is_project_file(&path) => here.open_file(&path, Choice::Ask, &cancelled, &mut report)?,
                     OpenSource::Map(path) => direct(resolve_osz(path)?, None)?,
                     OpenSource::Project(path, choice) => here.open_file(&path, choice, &cancelled, &mut report)?,

@@ -21,6 +21,15 @@ fn in_mapset(copy: &RecoveryCopy, mapset: &Path) -> bool {
     copy.source().parent().is_some_and(same)
 }
 
+/// Puts the recovery copies of a mapset away, so the start screen does not offer work that the
+/// mapper dropped. One that can't be read stays: it could be of any mapset.
+pub(crate) fn archive_copies(data_root: &Path, mapset: &Path) {
+    let copies: Vec<_> = listed(data_root).filter_map(|path| read_copy(&path).ok()).filter(|copy| in_mapset(copy, mapset)).collect();
+    for copy in copies {
+        let _ = archive(data_root, copy.id());
+    }
+}
+
 pub(crate) struct Restorable {
     pub(crate) readable: Vec<RecoveryCopy>,
     /// A copy that can't be read. It could be of any mapset.
@@ -33,7 +42,9 @@ pub(crate) fn restorable_copies(data_root: &Path, mapset: &Path) -> Restorable {
     let mut found = Restorable { readable: Vec::new(), unreadable: None };
     for path in listed(data_root) {
         match read_copy(&path) {
-            Ok(copy) if in_mapset(&copy, mapset) && fs::read(copy.source()).is_ok_and(|bytes| copy.checkpoint.fits(&bytes)) => found.readable.push(copy),
+            Ok(copy) if in_mapset(&copy, mapset) && fs::read(copy.source()).is_ok_and(|bytes| copy.verify_source(copy.source(), &bytes).is_ok()) => {
+                found.readable.push(copy)
+            }
             Err(_) if path.exists() => found.unreadable = Some(path),
             _ => {}
         }
@@ -43,7 +54,7 @@ pub(crate) fn restorable_copies(data_root: &Path, mapset: &Path) -> Restorable {
 
 /// Reads listed copies. One removed since the listing, as a timed copy is after its successor is
 /// written, is skipped; any other read failure is an error that names the copy.
-fn read_listed_copies(paths: impl Iterator<Item = PathBuf>) -> Result<Vec<RecoveryCopy>, String> {
+pub(crate) fn read_listed_copies(paths: impl Iterator<Item = PathBuf>) -> Result<Vec<RecoveryCopy>, String> {
     let mut out = Vec::new();
     for path in paths {
         match read_copy(&path) {
