@@ -12,6 +12,7 @@ mod drum_velocity;
 mod drum_vst_routing;
 mod export_unsaved;
 mod greenline_cleanup;
+mod keysound_recovery;
 mod lane_bulk;
 mod lane_drop;
 mod lane_folders;

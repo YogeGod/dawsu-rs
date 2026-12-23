@@ -436,7 +436,7 @@ impl Application {
                     self.recovery.restored_recovery = restored_id;
                     // The restored copy already holds this state: no timed copy until an edit.
                     if self.recovery.restored_recovery.is_some() {
-                        self.recovery.autosaved_key = self.recovery.checkpoint.as_ref().map(recovery::Checkpoint::autosave_key);
+                        self.recovery.autosaved_key = self.autosave_key();
                     }
                     self.project_difficulty_opened();
                     self.ask_about_set_versions();

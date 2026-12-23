@@ -14,15 +14,23 @@ struct CheckpointDataRef<'a> {
     pending: &'a [crate::pending::PendingSample],
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     replacements: std::collections::BTreeMap<String, Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    keysounds: Option<SavedKeysounds>,
 }
 
 impl Checkpoint {
     pub(crate) fn write(&self, root: &Path) -> Result<RecoveryOffer, String> {
-        self.write_with(root, || Ok(()))
+        self.write_with(root, None, || Ok(()))
     }
 
-    /// As [`Self::write`]; `before_create` runs right before the file is created and can stop it.
-    pub(crate) fn write_with(&self, root: &Path, before_create: impl FnOnce() -> Result<(), String>) -> Result<RecoveryOffer, String> {
+    /// As [`Self::write`], with the unsaved keysounds. `before_create` runs right before the file is
+    /// created and can stop it.
+    pub(crate) fn write_with(
+        &self,
+        root: &Path,
+        keysounds: Option<UnsavedKeysounds>,
+        before_create: impl FnOnce() -> Result<(), String>,
+    ) -> Result<RecoveryOffer, String> {
         let created_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|error| error.to_string())?.as_millis() as u64;
         let id = format!(
             "{} - {} - {created_ms}-{}-{}.json",
@@ -51,6 +59,7 @@ impl Checkpoint {
                     Ok::<_, String>((name.clone(), prior))
                 })
                 .collect::<Result<_, _>>()?,
+            keysounds: keysounds.map(UnsavedKeysounds::into_saved).transpose()?,
         };
         let offer = RecoveryOffer { id, mapset: self.mapset.clone(), difficulty: self.difficulty.clone(), created_ms, source: self.source.clone() };
         let record = Record { version: VERSION, offer, checkpoint };

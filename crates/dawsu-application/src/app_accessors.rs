@@ -17,6 +17,10 @@ impl Application {
     pub(crate) fn has_unsaved_edits(&self) -> bool {
         self.doc_session.document.as_ref().is_some_and(|d| d.composer.dirty() || d.pending.has_overwrite())
     }
+    /// Work that a crash would lose, so that a recovery copy has to hold it.
+    pub(crate) fn needs_recovery_copy(&self) -> bool {
+        self.has_unsaved_edits() || self.has_dirty_keysounds()
+    }
     pub fn has_dirty_keysounds(&self) -> bool {
         self.keysound.keysound_history.dirty
     }
