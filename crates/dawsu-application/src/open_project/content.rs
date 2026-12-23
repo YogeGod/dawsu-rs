@@ -24,13 +24,6 @@ impl Content {
     pub(super) fn set_session(&mut self, difficulty: &str, mark: String) {
         self.0.insert(session_key(difficulty), mark);
     }
-
-    /// The names of the parts that differ, for tests.
-    #[cfg(test)]
-    pub(super) fn changed<'a>(&'a self, other: &'a Self) -> Vec<&'a str> {
-        let names: std::collections::BTreeSet<&str> = self.0.keys().chain(other.0.keys()).map(String::as_str).collect();
-        names.into_iter().filter(|name| self.0.get(*name) != other.0.get(*name)).collect()
-    }
 }
 
 /// The mark of a session. It goes through the file format first, as a session on disk has, so the
@@ -123,8 +116,8 @@ pub(super) struct Reading {
     pub(super) roots: Roots,
     /// The canonical `map` folder.
     pub(super) folder: PathBuf,
-    /// The open difficulty and the mark of its live session, which the disk may not have yet.
-    pub(super) open: Option<(String, String)>,
+    /// The open difficulty and its live session, which the disk may not have yet.
+    pub(super) open: Option<(String, Box<SessionSettings>)>,
     /// The open keysound project, when it is kept somewhere else than dawsu!'s own place for it.
     pub(super) open_keysounds: Option<PathBuf>,
 }
@@ -156,7 +149,7 @@ impl Reading {
             add(
                 session_key(name),
                 match open {
-                    Some((_, mark)) => Ok(Some(mark.clone())),
+                    Some((_, settings)) => session_mark(settings).map(Some),
                     None => read(&Project::files(roots.projects, &map)[0]).and_then(|bytes| bytes.map(|b| disk_session_mark(&b)).transpose()),
                 },
             );

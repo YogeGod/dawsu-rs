@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::project::{DrumVstSession, LaneLayout, lane_key};
-use crate::project_file::{save_id, working};
+use crate::project_file::{links, save_id, working};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SongTime, Sound};
 use dawsu_hitsounding::MomentId;
 use dawsu_test_support::Scratch;
@@ -134,7 +134,7 @@ fn a_project_opens_like_a_map_and_shows_its_own_name() {
     let mut app = desk.open(&desk.target);
     assert_eq!(app.project_name().as_deref(), Some("Thrash.dawsuhs"));
     assert!(working::containing(&desk.scratch.path("data"), &app.document().unwrap().path).is_some(), "the map is in the working folder");
-    assert_eq!(app.preferences().recent, [desk.target.clone()], "Recent never shows the working folder");
+    assert_eq!(app.preferences().recent, std::slice::from_ref(&desk.target), "Recent never shows the working folder");
     assert!(!app.is_dirty(), "opening is not a change");
 
     let easy = app.document().unwrap().path.with_file_name("easy.osu");
@@ -142,7 +142,7 @@ fn a_project_opens_like_a_map_and_shows_its_own_name() {
     settle(&mut app);
     assert_eq!(app.document().unwrap().version(), "Easy");
     assert_eq!(app.project_file(), Some(desk.target.as_path()), "another difficulty stays in the project");
-    assert_eq!(app.preferences().recent, [desk.target.clone()]);
+    assert_eq!(app.preferences().recent, std::slice::from_ref(&desk.target));
     assert!(!app.is_dirty(), "looking at another difficulty is not a change");
 
     app.request_open(desk.map.clone());
@@ -522,26 +522,170 @@ fn unsaved_hits_after_a_crash_come_back_inside_the_project() {
     }
 }
 
+/// The window is gone in the middle of a Save. Then the file is opened again, with the work.
+fn crash_and_continue(desk: &Desk, mut app: Application) -> Application {
+    // A crash ends the worker, too.
+    if let Some(ProjectSave::Packing(receive, _)) = app.doc_session.project_save.take() {
+        app.jobs.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        let _ = receive.recv();
+    }
+    drop(app);
+    let mut app = desk.window();
+    app.request_open(desk.target.clone());
+    wait(&mut app);
+    assert!(app.project_question().is_some(), "{:?}", app.error());
+    app.answer_project_question(Some(true));
+    settle(&mut app);
+    assert_eq!(app.project_file(), Some(desk.target.as_path()));
+    app
+}
+
+fn save_until(app: &mut Application, stop: impl Fn(&Application) -> bool) {
+    app.save();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !stop(app) {
+        assert!(Instant::now() < deadline, "{}", app.status());
+        app.poll();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn is_packing(app: &Application) -> bool {
+    matches!(app.doc_session.project_save, Some(ProjectSave::Packing(..)))
+}
+
 #[test]
 fn work_that_stopped_between_save_and_pack_is_offered() {
     let desk = Desk::new("open-project-crash-between");
     let mut app = desk.project();
     add_clap(&mut app);
+    app.refresh_recovery_edit();
+    // The Save writes the edits of this copy into the map, so it does not fit the map any more.
+    app.write_recovery_copy().unwrap().expect("a copy");
+    save_until(&mut app, |app| !matches!(app.doc_session.project_save, Some(ProjectSave::Saving { done: false })));
+    assert!(!app.has_dirty_beatmap(), "the map in the working folder is written");
+    let mut app = crash_and_continue(&desk, app);
+    assert!(has_clap(&app) && app.is_dirty());
     app.save();
-    while matches!(app.doc_session.project_save, Some(ProjectSave::Saving { done: false })) {
+    settle(&mut app);
+    assert!(!app.is_dirty());
+}
+
+#[test]
+fn work_goes_on_after_a_crash_right_after_the_file_was_written() {
+    let desk = Desk::new("open-project-crash-after");
+    let mut app = desk.project();
+    let first = save_id(&desk.target).unwrap();
+    add_clap(&mut app);
+    save_until(&mut app, is_packing);
+    let state = app.doc_session.project_file.as_ref().unwrap().folder.path().join("state.json");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    // Not polled: the window never hears that the file is written.
+    while save_id(&desk.target).unwrap() == first || !std::fs::read_to_string(&state).unwrap().contains(&save_id(&desk.target).unwrap()) {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let mut app = crash_and_continue(&desk, app);
+    draw(&mut app, 1250.0);
+    app.save();
+    settle(&mut app);
+    assert!(!app.is_dirty(), "it knows the file as its own: {}", app.status());
+}
+
+#[test]
+fn a_crash_before_the_first_save_of_a_new_project_loses_nothing() {
+    let desk = Desk::new("open-project-crash-first");
+    let mut app = desk.open(&desk.map);
+    add_clap(&mut app);
+    app.keysounds_action(&serde_json::json!({ "kind": "add_track", "name": "Lead" })).unwrap();
+    app.save_project_as(desk.target.clone());
+    // Until the map in the working folder is saved, which puts the recovery copy away.
+    while matches!(app.doc_session.project_save, Some(ProjectSave::Opening | ProjectSave::Saving { done: false })) {
         app.poll();
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert!(!app.has_dirty_beatmap(), "the map in the working folder is written");
-    // The window is gone before the file is.
-    app.doc_session.project_save = None;
-    drop(app);
-    let mut app = desk.window();
-    app.request_open(desk.target.clone());
-    wait(&mut app);
-    app.answer_project_question(Some(true));
+    assert!(app.project_file().is_some(), "{:?}", app.error());
+    assert_eq!(app.preferences().recent.first(), Some(&desk.target));
+    let mut app = crash_and_continue(&desk, app);
+    assert!(has_clap(&app));
+    assert!(app.keysound.keysounds.document.tracks.iter().any(|track| track.name == "Lead"));
+    app.save();
     settle(&mut app);
-    assert!(has_clap(&app) && app.is_dirty());
+    assert!(!app.is_dirty());
+}
+
+#[test]
+fn a_copy_of_the_file_does_not_take_the_work_of_the_original() {
+    let desk = Desk::new("open-project-copied");
+    let mut app = desk.project();
+    name_lane(&mut app, "Snare");
+    app.save_session().unwrap();
+    app.check_project_now();
+    drop(app);
+    let copy = desk.scratch.path("Projects/Copy.dawsuhs");
+    std::fs::copy(&desk.target, &copy).unwrap();
+    let app = desk.open(&copy);
+    assert!(app.project_question().is_none() && lane_name(&app).is_none());
+    drop(app);
+    std::fs::rename(&desk.target, desk.scratch.path("Projects/Renamed.dawsuhs")).unwrap();
+    let mut app = desk.window();
+    app.request_open(desk.scratch.path("Projects/Renamed.dawsuhs"));
+    wait(&mut app);
+    assert!(app.project_question().is_some(), "a renamed file is the same one");
+}
+
+#[test]
+fn a_change_while_the_file_is_written_is_not_forgotten() {
+    let desk = Desk::new("open-project-change-meanwhile");
+    let mut app = desk.project();
+    add_clap(&mut app);
+    save_until(&mut app, is_packing);
+    // Only once the worker has read the project.
+    while is_packing(&app) && !app.status().starts_with("Saving the project") {
+        app.poll();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    app.set_lane_gain(clap(), 0.5);
+    wait(&mut app);
+    app.check_project_now();
+    assert!(app.project_unsaved());
+}
+
+#[test]
+fn a_map_asked_for_during_the_export_after_a_save_opens_once_the_file_is_written() {
+    let desk = Desk::new("open-project-export-then-open");
+    let mut app = desk.project();
+    app.set_export_on_save(true);
+    add_clap(&mut app);
+    save_until(&mut app, Application::exports_after_save);
+    app.request_open(desk.map.clone());
+    settle(&mut app);
+    assert_eq!(app.project_file(), None, "{}", app.status());
+    assert_eq!(app.document().unwrap().path, desk.map.canonicalize().unwrap());
+    assert!(has_clap(&desk.open(&desk.target)), "and the project was saved first");
+}
+
+#[test]
+fn dropping_the_edits_of_one_difficulty_keeps_the_other_work() {
+    let desk = Desk::new("open-project-drop-one");
+    let mut app = desk.project();
+    name_lane(&mut app, "Snare");
+    add_clap(&mut app);
+    app.refresh_recovery_edit();
+    app.write_recovery_copy().unwrap().expect("a copy");
+    app.save_session().unwrap();
+    app.check_project_now();
+    let mut app = crash_and_continue(&desk, app);
+    assert!(has_clap(&app));
+    let easy = app.document().unwrap().path.with_file_name("easy.osu");
+    app.request_open(easy);
+    assert!(app.has_pending_open(), "the clap is not saved");
+    app.discard_and_open();
+    settle(&mut app);
+    assert!(app.recovery_offers().unwrap().is_empty(), "the clap is dropped for good");
+    assert!(app.project_unsaved());
+    let app = crash_and_continue(&desk, app);
+    assert_eq!(app.document().unwrap().version(), "Easy");
 }
 
 #[test]

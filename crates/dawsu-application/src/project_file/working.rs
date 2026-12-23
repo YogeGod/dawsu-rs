@@ -20,8 +20,6 @@ const STATE: &str = "state.json";
 const VERSION: u32 = 1;
 /// How many folders without unsaved work are kept.
 const KEPT: usize = 5;
-/// The ending of a [`ScratchFile`].
-const SCRATCH: &str = "copy";
 /// A temporary file this old was left by a crash: a save that runs keeps writing to its own.
 pub(super) const LEFT_BEHIND: Duration = Duration::from_secs(60 * 60);
 
@@ -31,9 +29,8 @@ pub(crate) struct State {
     version: u32,
     /// The project file.
     pub(crate) file: PathBuf,
-    /// The version of the file this folder was opened from or last saved to. `None` until a new
-    /// project is saved for the first time.
-    pub(crate) save_id: Option<String>,
+    /// The version of the file this folder was opened from or last saved to.
+    pub(crate) save_id: String,
     pub(crate) origin: Origin,
     /// The `.osu` file that is open.
     pub(crate) open_difficulty: String,
@@ -42,9 +39,13 @@ pub(crate) struct State {
 }
 
 impl State {
-    pub(crate) fn new(file: PathBuf, save_id: Option<String>, origin: Origin, open_difficulty: String) -> Self {
-        let unsaved = save_id.is_none();
-        Self { version: VERSION, file, save_id, origin, open_difficulty, unsaved }
+    pub(crate) fn new(file: PathBuf, save_id: String, origin: Origin, open_difficulty: String) -> Self {
+        Self { version: VERSION, file, save_id, origin, open_difficulty, unsaved: false }
+    }
+
+    /// Writes it into its working folder, which the caller holds.
+    pub(crate) fn write(&self, folder: &Path) -> Result<(), String> {
+        safe_write::write_new(&folder.join(STATE), &stores::encode(self)?).map_err(|e| format!("Writing the project's state: {e}"))
     }
 }
 
@@ -140,7 +141,7 @@ impl WorkingFolder {
     }
 
     pub(crate) fn write_state(&self, state: &State) -> Result<(), String> {
-        safe_write::write_new(&self.folder.join(STATE), &stores::encode(state)?).map_err(|e| format!("Writing the project's state: {e}"))
+        state.write(&self.folder)
     }
 
     /// Whether `path` is in this folder.
@@ -172,22 +173,6 @@ fn gone(removed: std::io::Result<()>, path: &Path) -> Result<(), String> {
     }
 }
 
-/// A file beside the working folders that is removed again when this is dropped.
-pub(crate) struct ScratchFile(pub(crate) PathBuf);
-
-impl Drop for ScratchFile {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
-/// A free name for one. The file is not made yet.
-pub(crate) fn scratch_file(data: &Path) -> Result<ScratchFile, String> {
-    let root = data.join(FOLDER);
-    std::fs::create_dir_all(&root).map_err(|e| format!("Creating {}: {e}", root.display()))?;
-    Ok(ScratchFile(root.join(format!("{}.{SCRATCH}", new_id("copy")))))
-}
-
 /// Whether the canonical `folder` is where the working folders are, or in one of them.
 pub(crate) fn is_inside(data: &Path, folder: &Path) -> bool {
     data.join(FOLDER).canonicalize().is_ok_and(|root| folder.starts_with(root))
@@ -217,7 +202,9 @@ pub(crate) fn earlier(data: &Path, file: &Path, project_id: &str, save_id: &str,
         // One that can't be read is left alone, by the clean-up too.
         let Ok(Some(state)) = read_state(&folder) else { continue };
         let same_file = same_normalized_path(&state.file, file);
-        if !same_file && state.save_id.as_deref() != Some(save_id) {
+        // A file that is still there is not moved: `file` is then a copy of it, without that work.
+        let moved = || state.save_id == save_id && !super::save_id(&state.file).is_ok_and(|now| now == save_id);
+        if !same_file && !moved() {
             continue;
         }
         if take_lock(&folder)?.is_none() {
@@ -229,7 +216,7 @@ pub(crate) fn earlier(data: &Path, file: &Path, project_id: &str, save_id: &str,
             continue;
         }
         // After a crash the unsaved hits are in a recovery copy, which the state does not know of.
-        let copies = recovery::mapset_copies(data, &folder.join("map")).unwrap_or_default();
+        let copies = recovery::restorable_copies(data, &folder.join("map")).unwrap_or_default();
         let copied = copies.iter().map(|copy| SystemTime::UNIX_EPOCH + Duration::from_millis(copy.created_ms())).max();
         let written = copied.map_or_else(|| written(&folder), |copied| copied.max(written(&folder)));
         if (state.unsaved || copied.is_some()) && unsaved.as_ref().is_none_or(|(_, newest)| written > *newest) {
@@ -254,7 +241,6 @@ fn written(folder: &Path) -> SystemTime {
 /// Removes old working folders. One that is open, has unsaved work or a recovery copy, or can't
 /// be read, always stays; of the others the five newest stay.
 pub(crate) fn clean_up(roots: &DataRoots<'_>) {
-    remove_left_behind(&roots.data.join(FOLDER), |name| name.strip_suffix(SCRATCH).and_then(|id| id.strip_suffix('.')).is_some_and(valid_id));
     let mut done = Vec::new();
     for folder in folders(roots.data) {
         // Held for this one question only: a window that opens the project now must not find it taken.

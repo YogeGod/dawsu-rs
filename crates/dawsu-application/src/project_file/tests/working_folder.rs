@@ -18,7 +18,7 @@ fn folder(scratch: &Scratch, computer: &Computer, n: usize, change: impl FnOnce(
     }
     let held = WorkingFolder::reserve(&computer.data, PROJECT).unwrap();
     let opened = computer.open(&file, held.path()).unwrap();
-    let mut state = State::new(file, Some(format!("save-{n}")), opened.origin, "hard.osu".into());
+    let mut state = State::new(file, format!("save-{n}"), opened.origin, "hard.osu".into());
     change(&mut state);
     held.write_state(&state).unwrap();
     // The clean-up goes by age, and two writes in a row can have one time.

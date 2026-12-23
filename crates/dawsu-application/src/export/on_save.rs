@@ -117,6 +117,12 @@ impl Application {
     /// Opens `path` once the running export is done. False when none runs, or when another job
     /// holds the map.
     pub(crate) fn open_after_export(&mut self, path: PathBuf) -> bool {
+        // A project first writes its file, and then opens it.
+        if self.doc_session.project_file.is_some() && self.exports_after_save() {
+            self.shell.pending_open = Some(path);
+            self.bump_view_revision();
+            return true;
+        }
         let Some(run) = self.save_export.on_save.as_mut() else { return false };
         if let Step::Opening(next) = &mut run.step {
             // Nothing opens yet, so the last map asked for is the one.

@@ -134,6 +134,7 @@ impl Application {
                 self.jobs.job_progress = None;
                 self.shell.error = Some("The background job stopped unexpectedly. Your open edits are kept.".into());
                 self.wrote_after_save(Some("The write stopped unexpectedly.".into()));
+                self.project_open_stopped();
                 self.bump_view_revision();
                 None
             }

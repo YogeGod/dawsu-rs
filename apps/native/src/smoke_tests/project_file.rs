@@ -5,6 +5,7 @@ use super::{build_harness, copy_synthetic_multi_diff, open_copied_map, step_unti
 use crate::Native;
 use crate::project_title::title;
 use dawsu_application::Application;
+use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
 use dawsu_test_support::Scratch;
 use eframe::egui;
 use egui_kittest::Harness;
@@ -91,6 +92,25 @@ fn a_close_during_a_project_save_waits_until_the_file_is_written() {
     let (harness, asks) = reopen(&scratch, target);
     assert!(!asks, "everything is in the file");
     assert_eq!(marks(&harness), 1);
+}
+
+#[test]
+fn a_change_during_the_save_gets_the_question_at_a_close() {
+    let scratch = Scratch::new("kittest-project-close-late-change");
+    let (mut harness, _) = with_project(&scratch);
+    let app = &mut harness.state_mut().app;
+    bookmark(app);
+    app.save();
+    // Until the worker has read what it writes.
+    while app.is_busy() && !app.status().starts_with("Saving the project") {
+        app.poll();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let clap = Sound::Hit(Hitsound::Clap);
+    app.set_lane_gain(SampleIdentity::Standard { set: SampleSet::Soft, sound: clap, index: CustomIndex::new(2) }, 0.5);
+    close_window(&mut harness);
+    step_until(&mut harness, WAIT, |n| n.closing.asking || n.closing.allowed);
+    assert!(harness.state().closing.asking, "the fader is not in the file");
 }
 
 #[test]

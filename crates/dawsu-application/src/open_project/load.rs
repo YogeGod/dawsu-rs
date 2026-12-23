@@ -4,7 +4,7 @@
 use super::content::Reading;
 use super::{OpenProject, Roots};
 use crate::project_file::working::{self, Earlier, State, WorkingFolder};
-use crate::project_file::{self, LocalPlaces, NeededFile, OpenRequest, Opened, Origin, PackRequest, links, records_of_map};
+use crate::project_file::{self, Expected, LocalPlaces, NeededFile, OpenRequest, Opened, Origin, PackRequest, links, records_of_map};
 use crate::recovery;
 use crate::vst3::Vst3PluginInfo;
 use dawsu_foundation::safe_write;
@@ -120,7 +120,7 @@ impl Here {
         }
         let places = links::read(&roots.data, &ids.project).map(|links| links.places()).unwrap_or_default();
         let (held, opened) = self.unpack(file, &ids.project, &places, cancel, progress)?;
-        let mut project = self.finish(held, &opened, file.to_path_buf(), Some(opened.save_id.clone()))?;
+        let mut project = self.finish(held, &opened, file.to_path_buf(), false)?;
         if let Choice::Saved(folder) = choice {
             project.replaces = Some(folder);
         }
@@ -143,28 +143,29 @@ impl Here {
         Ok(Belongs::Project(Box::new(project)))
     }
 
-    /// Copies the open map with its unsaved work into a new working folder. The map and its
-    /// records are only read.
+    /// Saves the open map as a project file, as it was last saved, and opens that with the unsaved
+    /// work. The map and its records are only read. The file comes first: from then on a crash
+    /// leaves something to open, which offers the work.
     pub(crate) fn save_as(&self, request: SaveAs, cancel: &dyn Fn() -> bool, progress: Progress<'_>) -> Result<Found, String> {
         let roots = self.roots()?;
         let source = request.map.parent().ok_or("Missing mapset folder")?;
         if working::is_open_elsewhere(&roots.data, &request.target, self.own.as_deref()) {
             return Err(format!("{} is open in another dawsu! window. Choose another name.", dawsu_foundation::display_path(&request.target)));
         }
-        // Beside the working folders, on the same drive, with an ending no clean-up takes for one.
-        let copy = working::scratch_file(&roots.data)?;
+        // A file that is replaced goes to the backups of the project it is of.
+        let replaced = project_file::ids(&request.target).map_or_else(|_| "replaced".to_owned(), |ids| ids.project);
+        let backups = roots.data.join("backups").join("projects").join(replaced);
         let packed = {
             let _lock = crate::original_snapshot::lock(&roots.data, source)?;
             let open_keysounds = request.open_keysounds.as_deref();
             let pack = PackRequest { map: &request.map, roots: roots.as_ref(), open_keysounds, origin: request.origin.as_ref(), plugins: &self.plugins };
-            project_file::pack_project(&pack, &copy.0, cancel, progress)?
+            project_file::save_project(&pack, &request.target, &Expected::Anything, &backups, cancel, progress)?.0
         };
         let id = packed.origin.project_id.clone();
         let mut places = links::read(&roots.data, &id).map(|links| links.places()).unwrap_or_default();
         places.extend(packed.places);
-        let (held, opened) = self.unpack(&copy.0, &id, &places, cancel, progress)?;
-        drop(copy);
-        let project = self.finish(held, &opened, request.target, None)?;
+        let (held, opened) = self.unpack(&request.target, &id, &places, cancel, progress)?;
+        let project = self.finish(held, &opened, request.target, true)?;
         let made = (|| {
             if let Some(keysounds) = &request.keysounds {
                 let [record, _] = records_of_map(&roots.as_ref(), &opened.map);
@@ -208,16 +209,18 @@ impl Here {
         }
     }
 
-    /// Writes the state of a folder that was just unpacked.
-    fn finish(&self, held: WorkingFolder, opened: &Opened, file: PathBuf, save_id: Option<String>) -> Result<OpenProject, String> {
+    /// Writes the state of a folder that was just unpacked. `unsaved` when work goes into it that
+    /// the file does not have.
+    fn finish(&self, held: WorkingFolder, opened: &Opened, file: PathBuf, unsaved: bool) -> Result<OpenProject, String> {
         let roots = self.roots()?;
         let open = opened.map.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let mut project = OpenProject::new(held, State::new(file, save_id, opened.origin.clone(), open));
+        let mut project = OpenProject::new(held, State::new(file, opened.save_id.clone(), opened.origin.clone(), open));
+        project.state.unsaved = unsaved;
         project.fresh = true;
         let written = project.folder.write_state(&project.state).and_then(|()| read_content(roots, &opened.map));
         match written {
             Ok(content) => {
-                project.packed = Some(content).filter(|_| !project.state.unsaved);
+                project.packed = (!project.state.unsaved).then_some(content);
                 Ok(project)
             }
             Err(error) => {
@@ -236,7 +239,7 @@ fn read_content(roots: &Roots, map: &Path) -> Result<super::content::Content, St
 /// The newest recovery copy of a difficulty beside `map`: its file, and the map it is of.
 fn newest_copy(data: &Path, map: &Path) -> Result<Option<(PathBuf, PathBuf)>, String> {
     let folder = map.parent().ok_or("Missing mapset folder")?;
-    let copies = recovery::mapset_copies(data, folder)?;
+    let copies = recovery::restorable_copies(data, folder)?;
     let Some(newest) = copies.iter().max_by_key(|copy| copy.created_ms()) else { return Ok(None) };
     Ok(Some((recovery::pending_path(data, newest.id())?, newest.source().to_path_buf())))
 }

@@ -154,7 +154,8 @@ impl Application {
         let map = self.doc_session.document.as_ref().ok_or("The project is not open any more.")?.path.clone();
         let project = self.doc_session.project_file.as_ref().ok_or("The project is not open any more.")?;
         let (target, origin) = (project.state.file.clone(), project.state.origin.clone());
-        let expected = project.state.save_id.clone().map_or(Expected::Anything, Expected::Save);
+        let expected = Expected::Save(project.state.save_id.clone());
+        let (folder, mut state) = (project.folder.path().to_path_buf(), project.state.clone());
         let backups = self.shell.data_root.join("backups").join("projects").join(&origin.project_id);
         let plugins = self.plugins.vst3.scanned_plugins().to_vec();
         let notes = self.shell.status.clone();
@@ -188,6 +189,10 @@ impl Application {
                                 format!("An old version of the project could not be deleted: {} ({reason})", dawsu_foundation::display_path(path))
                             })
                             .collect();
+                        // At once, so that a crash from here on leaves a folder that knows the new file.
+                        state.save_id.clone_from(&packed.save_id);
+                        state.origin = packed.origin.clone();
+                        warnings.extend(state.write(&folder).err());
                         warnings.extend(links::remember(&roots.data, &origin.project_id, &packed.places, None).err());
                         Ok(Written { content, packed, warnings })
                     }
@@ -203,7 +208,7 @@ impl Application {
     fn project_saved(&mut self, written: Written, notes: &str) {
         let Written { content, packed, warnings } = written;
         let Some(project) = &mut self.doc_session.project_file else { return };
-        project.state.save_id = Some(packed.save_id);
+        project.state.save_id = packed.save_id;
         project.state.origin = packed.origin;
         project.state.unsaved = false;
         project.packed = Some(content);

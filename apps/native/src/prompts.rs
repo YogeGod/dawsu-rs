@@ -185,7 +185,11 @@ impl ExportOszDialog {
             self.budget_probe.clear();
             return;
         }
-        let beatmap_dirty = app.has_dirty_beatmap();
+        let what = match (app.has_dirty_beatmap(), app.has_dirty_keysounds()) {
+            (true, _) => "This difficulty has unsaved changes.",
+            (_, true) => "Your Keysound project has unsaved changes.",
+            _ => "Your project has unsaved changes.",
+        };
         let probed_bytes = self.budget_probe.poll(ctx, self.source.parent(), app.document_generation());
         let bancho_limit = app.bancho_osz_limit_bytes();
         let (picked, _) = modal_sized(
@@ -194,7 +198,7 @@ impl ExportOszDialog {
             540.0,
             320.0,
             |ui| {
-                ui.label(if beatmap_dirty { "This difficulty has unsaved changes." } else { "Your Keysound project has unsaved changes." });
+                ui.label(what);
                 ui.add_space(4.0);
                 ui.label("Save your changes before exporting the .osz archive, or export the files currently saved on disk.");
                 ui.add_space(8.0);

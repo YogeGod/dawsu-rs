@@ -93,10 +93,17 @@ fn recent_rows(ui: &mut egui::Ui, app: &mut Application, start_home: &mut bool, 
                     let link = if lhov { p.text } else { p.muted };
                     let lg = ui.painter().layout_no_wrap("Locate…".into(), egui::FontId::proportional(11.0), link);
                     ui.painter().galley(egui::pos2(lr.center().x - lg.size().x * 0.5, lr.center().y - lg.size().y * 0.5), lg, link);
-                    if !busy
-                        && lresp.on_hover_text("This map moved: find its new folder").clicked()
-                        && let Some(folder) = rfd::FileDialog::new().set_title("Find the moved mapset folder").pick_folder()
-                    {
+                    let project = dawsu_application::project_file::is_project_file(path);
+                    let tip = if project { "This project moved: find the file" } else { "This map moved: find its new folder" };
+                    let clicked = lresp.on_hover_text(tip).clicked() && !busy;
+                    if clicked && project {
+                        let dialog = rfd::FileDialog::new().set_title("Find the moved project").add_filter("dawsu! project", &["dawsuhs"]);
+                        if let Some(file) = dialog.pick_file() {
+                            app.update_preferences(|p| p.recent.retain(|known| known != path));
+                            app.request_open(file);
+                            *start_home = false;
+                        }
+                    } else if clicked && let Some(folder) = rfd::FileDialog::new().set_title("Find the moved mapset folder").pick_folder() {
                         match app.relink_moved_mapset(path, Some(&folder)) {
                             Ok(relinked) => {
                                 app.request_open(PathBuf::from(relinked.new_path));

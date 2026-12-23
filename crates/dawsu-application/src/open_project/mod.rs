@@ -14,7 +14,7 @@ pub(crate) use save::ProjectSave;
 use crate::app_state::Loaded;
 use crate::project::SessionSettings;
 use crate::project_file::working::{State, WorkingFolder};
-use crate::project_file::{self, DataRoots, LocalPlaces, links};
+use crate::project_file::{self, DataRoots, LocalPlaces};
 use crate::{Application, OpenSource, recovery};
 use content::{Content, Reading};
 use dawsu_keysounding::KeysoundProject;
@@ -166,7 +166,14 @@ impl Application {
     pub(crate) fn enter_project(&mut self, belongs: Belongs) {
         let saving_as = matches!(self.doc_session.project_save, Some(ProjectSave::Opening));
         match belongs {
-            Belongs::SameProject => {}
+            // Only the hits and keysounds of the last difficulty are dropped. The rest of the
+            // project's work stays.
+            Belongs::SameProject => {
+                if self.doc_session.project_file.as_ref().is_some_and(|project| project.let_go) {
+                    self.archive_restored_copy();
+                    self.keep_project_work();
+                }
+            }
             Belongs::Map => self.leave_project(),
             Belongs::Project(mut project) => {
                 if saving_as {
@@ -199,9 +206,7 @@ impl Application {
     fn leave_project(&mut self) {
         let Some(mut project) = self.doc_session.project_file.take() else { return };
         if project.let_go {
-            if let Some(id) = &self.recovery.restored_recovery {
-                let _ = recovery::archive(&self.shell.data_root, id);
-            }
+            self.archive_restored_copy();
             archive_copies(&self.shell.data_root, project.folder.path());
             project.state.unsaved = false;
             let _ = project.folder.write_state(&project.state);
@@ -209,13 +214,26 @@ impl Application {
         self.bump_view_revision();
     }
 
-    /// The open ended without a map. Returns the error to show; a question shows none.
-    pub(crate) fn project_open_failed(&mut self, failed: OpenFailed) -> Option<String> {
+    /// Puts the recovery copy that the open difficulty came from away.
+    fn archive_restored_copy(&self) {
+        if let Some(id) = &self.recovery.restored_recovery {
+            let _ = recovery::archive(&self.shell.data_root, id);
+        }
+    }
+
+    /// The open ended without a map. True when it was for Save project as….
+    pub(crate) fn project_open_stopped(&mut self) -> bool {
         self.keep_project_work();
         let saving_as = matches!(self.doc_session.project_save, Some(ProjectSave::Opening));
         if saving_as {
             self.doc_session.project_save = None;
         }
+        saving_as
+    }
+
+    /// The same, for a reason. Returns the error to show; a question shows none.
+    pub(crate) fn project_open_failed(&mut self, failed: OpenFailed) -> Option<String> {
+        let saving_as = self.project_open_stopped();
         match failed {
             OpenFailed::Error(error) if saving_as => Some(format!("The project was not saved: {error}")),
             OpenFailed::Error(error) => Some(error),
@@ -229,13 +247,9 @@ impl Application {
 
     /// What was loaded is not opened after all. True when it was for Save project as….
     pub(crate) fn give_up_open(&mut self, loaded: Loaded) -> bool {
-        self.keep_project_work();
-        let saving_as = matches!(self.doc_session.project_save, Some(ProjectSave::Opening));
-        if saving_as {
-            if let Some(copy) = &loaded.recovery {
-                recovery::remove_copy(&self.shell.data_root, copy.id());
-            }
-            self.doc_session.project_save = None;
+        let saving_as = self.project_open_stopped();
+        if saving_as && let Some(copy) = &loaded.recovery {
+            recovery::remove_copy(&self.shell.data_root, copy.id());
         }
         loaded.belongs.abandon(self.project_roots().as_ref());
         saving_as
@@ -255,14 +269,9 @@ impl Application {
         self.shell.status = "The outgoing difficulty changed. Review your edits before switching.".into();
     }
 
-    /// Puts what was opened in Recent: the project file, not the map in its working folder. A new
-    /// project comes there once it is saved.
+    /// Puts what was opened in Recent: the project file, not the map in its working folder.
     pub(crate) fn remember_opened(&mut self, map: PathBuf) {
-        let opened = match &self.doc_session.project_file {
-            Some(project) if project.state.save_id.is_none() => return,
-            Some(project) => project.state.file.clone(),
-            None => map,
-        };
+        let opened = self.project_file().map_or(map, Path::to_path_buf);
         crate::preferences::remember_recent(&mut self.shell.preferences.recent, opened);
     }
 
@@ -303,16 +312,15 @@ impl Application {
 
     /// Names the plug-ins, SoundFonts and stem of the open difficulty that are not on this computer.
     fn missing_in_project(&self) -> Option<String> {
-        let (_, _, missing) = self.project_with_places()?;
+        let (_, _, missing) = self.project_with_plugins()?;
         (!missing.is_empty()).then(|| format!("Not on this computer: {}. Their settings stay in the project.", missing.join(", ")))
     }
 
-    /// The live session and keysounds with everything that is on this computer now, and the names
-    /// of what is not.
-    fn project_with_places(&self) -> Option<(SessionSettings, KeysoundProject, Vec<String>)> {
-        let project = self.doc_session.project_file.as_ref()?;
-        let places = links::read(&self.shell.data_root, &project.state.origin.project_id).map(|links| links.places()).unwrap_or_default();
-        let here = LocalPlaces { plugins: self.plugins.vst3.scanned_plugins(), files: Some(&places) };
+    /// The live session and keysounds with every plug-in that is on this computer now, and the names
+    /// of what is not. The open looked for SoundFonts and the stem already, on its worker.
+    fn project_with_plugins(&self) -> Option<(SessionSettings, KeysoundProject, Vec<String>)> {
+        self.doc_session.project_file.as_ref()?;
+        let here = LocalPlaces { plugins: self.plugins.vst3.scanned_plugins(), files: None };
         let (mut settings, mut keysounds) = (self.session_settings(None, None, None, None)?, self.keysound.keysounds.clone());
         let missing = project_file::find_missing(&mut settings, &mut keysounds, here);
         Some((settings, keysounds, missing))
@@ -320,7 +328,12 @@ impl Application {
 
     /// After a plug-in scan: loads the plug-ins that the open project lacked and that are there now.
     pub(crate) fn find_project_plugins(&mut self) {
-        let Some((settings, keysounds, _)) = self.project_with_places() else { return };
+        if self.doc_session.project_file.is_none() {
+            return;
+        }
+        // The effects that are there load again too, and must not lose what was set in their windows.
+        self.remember_vst3_instruments();
+        let Some((settings, keysounds, _)) = self.project_with_plugins() else { return };
         let is_lacking = |path: &str| !path.is_empty() && !Path::new(path).is_absolute();
         if let Some(kit) = settings.drum_vst
             && self.plugins.drum_vst_saved.as_ref().is_some_and(|saved| is_lacking(&saved.plugin_path))
@@ -346,7 +359,7 @@ impl Application {
         Some(Reading {
             roots: self.project_roots()?,
             folder: map.parent()?.to_path_buf(),
-            open: self.open_difficulty_name().zip(self.live_session_mark()),
+            open: self.open_difficulty_name().zip(self.session_settings(None, None, None, None).map(Box::new)),
             open_keysounds: self.keysounds_elsewhere(),
         })
     }
@@ -363,6 +376,8 @@ impl Application {
         if self.doc_session.project_file.as_ref().is_none_or(|project| project.packed.is_none()) {
             return;
         }
+        // What is set in a plug-in's own window is work, too.
+        self.remember_vst3_instruments();
         let Some(reading) = self.project_reading() else { return };
         self.compare_project(&reading.read());
     }

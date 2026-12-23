@@ -261,7 +261,7 @@ impl Application {
                         }
                         let first = ok_paths.remove(0);
                         extra_imported = ok_paths;
-                        direct(first, None)?
+                        if is_project_file(&first) { here.open_file(&first, Choice::Ask, &cancelled, &mut report)? } else { direct(first, None)? }
                     }
                     OpenSource::Recovery(copy) => direct(recovery::read_copy(&copy)?.source().to_owned(), Some(copy))?,
                     OpenSource::Practice => direct(crate::practice::materialize_practice_mapset(outgoing_mapset.as_deref())?, None)?,

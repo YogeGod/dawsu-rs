@@ -38,14 +38,16 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
     if state.pending_close_after_save && !state.allowed {
         if app.is_busy() || app.has_disk_write_in_flight() || app.save_problem_review() || app.save_review_files().is_some() {
             // Wait for the async save, any Save review prompt and any file-writing job to finish.
-        } else if !app.is_dirty() && app.error().is_none() {
-            state.pending_close_after_save = false;
-            tidy(app);
-            state.allowed = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            return false;
         } else {
+            // What changed while it saved is not in the project's file yet.
+            app.check_project_now();
             state.pending_close_after_save = false;
+            if !app.is_dirty() && app.error().is_none() {
+                tidy(app);
+                state.allowed = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return false;
+            }
             state.asking = std::mem::take(&mut state.waits_for_export) && app.error().is_none();
             if !state.asking {
                 // Save failed or was cancelled: stay open and disarm any staged update.
@@ -122,6 +124,8 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
         Some("save") => {
             state.asking = false;
             state.pending_close_after_save = true;
+            // A project can change while its file is written. That gets the question again.
+            state.waits_for_export = app.project_file().is_some();
             app.clear_error();
             app.save();
         }

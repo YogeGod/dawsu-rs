@@ -754,6 +754,13 @@ pub(super) fn mapset_copies(data_root: &Path, mapset: &Path) -> Result<Vec<Recov
     Ok(out)
 }
 
+/// The copies in [`mapset_copies`] that still fit their difficulty on disk. A Save can have written
+/// the edits of one that a crash then left behind.
+pub(super) fn restorable_copies(data_root: &Path, mapset: &Path) -> Result<Vec<RecoveryCopy>, String> {
+    let fits = |copy: &RecoveryCopy| fs::read(copy.source()).is_ok_and(|bytes| copy.verify_source(copy.source(), &bytes).is_ok());
+    Ok(mapset_copies(data_root, mapset)?.into_iter().filter(fits).collect())
+}
+
 /// Reads listed copies. One removed since the listing, as a timed copy is after its successor is
 /// written, is skipped; any other read failure is an error that names the copy.
 fn read_listed_copies(paths: impl Iterator<Item = PathBuf>) -> Result<Vec<RecoveryCopy>, String> {
