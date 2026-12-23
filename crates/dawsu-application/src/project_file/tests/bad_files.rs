@@ -218,7 +218,7 @@ fn a_stop_or_a_failure_half_way_removes_what_was_made() {
 
     // A marker an earlier session left under the same name is not this open's to remove.
     let map = folder.parent().unwrap().canonicalize().unwrap().join("bad").join("map").join("hard.osu");
-    let marker = Project::load(&case.there.projects, None, &map).unwrap().files().pop().unwrap();
+    let marker = Project::files(&case.there.projects, &map).pop().unwrap();
     stores::create(&marker, b"").unwrap();
     assert!(open_project(&request, RUN, &mut |_, _| {}).is_err());
     assert!(marker.exists(), "what was there before stays");

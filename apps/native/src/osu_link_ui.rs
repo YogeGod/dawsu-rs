@@ -11,7 +11,10 @@ pub(crate) enum OsuLinkDone {
 }
 
 pub(crate) fn resolve_dropped_path(paths: &[PathBuf]) -> Option<PathBuf> {
-    if let Some(file) = paths.iter().find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu") || e.eq_ignore_ascii_case("osz"))) {
+    let opens = |p: &&PathBuf| {
+        dawsu_application::project_file::is_project_file(p) || p.extension().is_some_and(|e| ["osu", "osz"].iter().any(|x| e.eq_ignore_ascii_case(x)))
+    };
+    if let Some(file) = paths.iter().find(opens) {
         return Some(file.clone());
     }
     for dir in paths.iter().filter(|p| p.is_dir()) {

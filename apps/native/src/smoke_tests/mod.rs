@@ -46,6 +46,7 @@ mod pack_maker;
 mod palette_menus_prefs_modes;
 mod perf_hit_edits;
 mod perf_timeline;
+mod project_file;
 mod redesign;
 mod redesign_fixes;
 mod ruler_zoom;

@@ -371,6 +371,7 @@ pub(crate) fn load(
         recovery,
         outgoing_keep: None,
         extra_imported: Vec::new(),
+        belongs: crate::open_project::Belongs::Map,
     })
 }
 

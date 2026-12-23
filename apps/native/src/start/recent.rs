@@ -62,7 +62,8 @@ impl Recent {
                 .into_iter()
                 .map(|path| {
                     let missing = !path.is_file();
-                    let hs = !missing && dawsu_application::desktop_services::is_osu_hs_diff(&path);
+                    let osu = !missing && !dawsu_application::project_file::is_project_file(&path);
+                    let hs = osu && dawsu_application::desktop_services::is_osu_hs_diff(&path);
                     Row { path, hs, missing, checking: false }
                 })
                 .collect();

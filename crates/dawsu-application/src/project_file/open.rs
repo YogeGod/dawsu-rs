@@ -239,13 +239,14 @@ fn write_records(checked: &Checked, roots: DataRoots<'_>, folder: &Path, made: &
     }
     for data in &checked.difficulties {
         let Some(settings) = &data.session else { continue };
-        let mut project = Project::load(roots.projects, None, &folder.join(&data.file))?;
+        let map = folder.join(&data.file);
+        let mut project = Project::load(roots.projects, None, &map)?;
         if project.has_saved_file {
             return Err("A session for this folder is there already.".into());
         }
         // An earlier session can have left its marker files, which are not ours to remove. A
         // failed save makes none.
-        let new: Vec<PathBuf> = project.files().into_iter().filter(|file| !file.exists()).collect();
+        let new: Vec<PathBuf> = Project::files(roots.projects, &map).into_iter().filter(|file| !file.exists()).collect();
         project.save(settings.clone())?;
         made.records.extend(new);
     }
