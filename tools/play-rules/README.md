@@ -7,7 +7,7 @@ Needs Python 3.13 with numpy, and ffmpeg. The recorder runs on Windows only.
 ## Make a recording
 
 1. `python make_map.py OUT` writes `OUT/dawsu-play-rules.osz`. Open it in osu!.
-2. `python record.py OUT/stable-1.wav` listens to every sound output of the PC. It keeps only the part from the map's first tone to its last, about 52 seconds.
+2. `python record.py OUT/stable-1.wav` listens to every sound output of the PC. It keeps only the part from the map's first tone to its last, about 60 seconds.
 3. Close music and chat. In osu!, turn off **Ignore beatmap hitsounds**, set the effect volume to 50% or more, and play the map with **Auto**.
 4. Do steps 2 and 3 twice.
 

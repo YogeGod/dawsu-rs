@@ -117,7 +117,7 @@ class Player:
 
     def mix(self, lead=1.234):
         sounds = {name: self.sound(name) for name in {start[1] for start in self.starts}}
-        out = np.zeros((int((lead + 62) * OUT_RATE), 2))
+        out = np.zeros((int((lead + 70) * OUT_RATE), 2))
         ringing = {}
         jobs = []
         for at, name, gain, side, until in sorted(self.starts, key=lambda start: start[0]):
@@ -184,7 +184,10 @@ class PlayRules(unittest.TestCase):
         self.assertEqual(found['a line this many ms after a slider tick still counts'], list(range(game.late_tick + 1)))
         order = [end for end in game.ends if end != 'wav']
         self.assertEqual(found['same number, plays'], {'wav, ogg and mp3': [f'soft-hitclap6.{game.ends[0]}'], 'ogg and mp3': [f'soft-hitclap7.{order[0]}']})
-        self.assertEqual(found['line without a set plays'], [f'{SETS[game.no_set]}-hitnormal2.wav'])
+        heard = found['line without a set plays']
+        self.assertEqual(len(heard), 12)
+        for key, files in heard.items():
+            self.assertEqual(files, [f"{SETS[game.no_set]}-hitnormal{5 if 'number 5' in key else 2}.wav"], key)
         self.assertEqual(found['file of this many bytes plays'], {1000: 1000 >= game.smallest, 1100: 1100 >= game.smallest})
         return found
 
@@ -249,7 +252,7 @@ class PlayRules(unittest.TestCase):
             if done is not None:
                 break
         self.assertIsNotNone(done, 'the end tone stops it')
-        self.assertLess(len(done), OUT_RATE * 60)
+        self.assertLess(len(done), OUT_RATE * 65)
         self.assertEqual(measure.differences(measure.measure(done, OUT_RATE), measure.measure(whole, OUT_RATE)), [])
 
 

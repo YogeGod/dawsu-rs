@@ -32,7 +32,7 @@ PITCH = {
     'soft-slidertick2.wav': 2700, 'soft-sliderslide2.wav': 430, 'soft-sliderwhistle2.wav': 3300,
     'soft-hitnormal4.wav': 700, 'soft-slidertick4.wav': 2850, 'soft-sliderslide4.wav': 520,
     'soft-hitnormal5.wav': 750, 'soft-slidertick5.wav': 3000, 'soft-sliderslide5.wav': 470,
-    'normal-hitnormal2.wav': 1250, 'drum-hitnormal2.wav': 1450,
+    'normal-hitnormal2.wav': 1250, 'drum-hitnormal2.wav': 1450, 'normal-hitnormal5.wav': 1000, 'drum-hitnormal5.wav': 1200,
     NAMED: 1100,
     'soft-hitclap6.wav': 1500, 'soft-hitclap6.ogg': 1650, 'soft-hitclap6.mp3': 1800,
     'soft-hitclap7.ogg': 1650, 'soft-hitclap7.mp3': 1800,
@@ -58,7 +58,8 @@ class Probe:
 @dataclass
 class Map:
     now: int = 3000
-    lines: dict = field(default_factory=lambda: {0: (2, 2, 100)})
+    # The set, number and volume of each timing line, and whether it is a red one.
+    lines: dict = field(default_factory=lambda: {0: (2, 2, 100, True)})
     objects: list = field(default_factory=list)
     probes: list = field(default_factory=list)
 
@@ -75,8 +76,8 @@ class Map:
         self.now += beats * BEAT + 600
         return at
 
-    def line(self, at, sample_set=2, index=2, volume=100):
-        self.lines[at] = (sample_set, index, volume)
+    def line(self, at, sample_set=2, index=2, volume=100, red=False):
+        self.lines[at] = (sample_set, index, volume, red)
 
     def listen(self, question, key, hit, *files, after=60, length=200):
         self.probes.append(Probe(question, key, hit + after, list(files), length))
@@ -138,8 +139,14 @@ def schedule():
 
     m.listen('same number', 'wav, ogg and mp3', m.circle(8, index=6), *[f'soft-hitclap6.{end}' for end in ['wav', 'ogg', 'mp3']])
     m.listen('same number', 'ogg and mp3', m.circle(8, index=7), *[f'soft-hitclap7.{end}' for end in ['ogg', 'mp3']])
-    m.line(m.now - 50, sample_set=0)
-    m.listen('line without a set', '[General] says Drum', m.circle(index=0, volume=0), normal, 'normal-hitnormal2.wav', 'drum-hitnormal2.wav')
+    # Does the set come from the line before, from [General], which says Drum, or from neither?
+    for red in [False, True]:
+        for index in [2, 5]:
+            for before, name in [(1, 'Normal'), (2, 'Soft'), (3, 'Drum')]:
+                m.line(m.now - 250, sample_set=before, index=index)
+                m.line(m.now - 50, sample_set=0, index=index, red=red)
+                key = f"{'red' if red else 'green'}, number {index}, after {name}"
+                m.listen('line without a set', key, m.circle(index=0, volume=0), *[f'{set}-hitnormal{index}.wav' for set in ['normal', 'soft', 'drum']])
     m.line(m.now - 50)
     m.listen('small file', 1000, m.circle(8, index=9), 'soft-hitclap9.wav', after=20, length=80)
     m.listen('small file', 1100, m.circle(8, index=10), 'soft-hitclap10.wav', after=20, length=80)
@@ -151,7 +158,7 @@ def schedule():
 
 def osu_text(m):
     lines = '\n'.join(
-        f'{at},{BEAT if at == 0 else -100},4,{sample_set},{index},{volume},{int(at == 0)},0' for at, (sample_set, index, volume) in sorted(m.lines.items())
+        f'{at},{BEAT if red else -100},4,{sample_set},{index},{volume},{int(red)},0' for at, (sample_set, index, volume, red) in sorted(m.lines.items())
     )
     objects = '\n'.join(text for _, text in m.objects)
     return f'''osu file format v14
@@ -174,8 +181,8 @@ GridSize: 4
 TimelineZoom: 1
 
 [Metadata]
-Title:How osu! plays hitsounds
-TitleUnicode:How osu! plays hitsounds
+Title:How osu! plays hitsounds 2
+TitleUnicode:How osu! plays hitsounds 2
 Artist:Test tones
 ArtistUnicode:Test tones
 Creator:dawsu!
@@ -242,7 +249,7 @@ def convert(data, *options):
 
 
 def files(m):
-    out = {'Test tones - How osu! plays hitsounds (dawsu!) [Play with Auto].osu': osu_text(m).replace('\n', '\r\n').encode()}
+    out = {'Test tones - How osu! plays hitsounds 2 (dawsu!) [Play with Auto].osu': osu_text(m).replace('\n', '\r\n').encode()}
     seconds = m.now / 1000 + 5
     out['audio.mp3'] = convert(wav(np.zeros(int(RATE * seconds))), '-i', 'pipe:0', '-b:a', '128k', '-f', 'mp3')
     for name in [*PITCH, RISING]:

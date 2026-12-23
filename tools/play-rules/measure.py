@@ -154,7 +154,7 @@ def measure(sound, rate):
     for question, name, file in [('late line, hit', 'hit', 'soft-hitnormal5.wav'), ('late line, tick', 'slider tick', 'soft-slidertick5.wav')]:
         table[f'a line this many ms after a {name} still counts'] = [late for late, levels in by[question].items() if file in played(levels)]
     table['same number, plays'] = {key: played(levels) for key, levels in by['same number'].items()}
-    table['line without a set plays'] = played(by['line without a set']['[General] says Drum'])
+    table['line without a set plays'] = {key: played(levels) for key, levels in by['line without a set'].items()}
     table['file of this many bytes plays'] = {size: bool(played(levels)) for size, levels in by['small file'].items()}
     return table
 
