@@ -301,15 +301,21 @@ fn gone(roots: &DataRoots<'_>, folder: &Path, names: &[String], known: &[PathBuf
 }
 
 /// The gone names against the difficulties of the folder, and which of these work can go to.
-fn in_folder(search: &Search, roots: &DataRoots<'_>, folder: &Path, gone: Vec<PathBuf>, files: &[Now]) -> (Table, Vec<bool>) {
+/// `all_gone` has the names without work, too.
+fn in_folder(search: &Search, roots: &DataRoots<'_>, folder: &Path, gone: Vec<PathBuf>, all_gone: &[PathBuf], files: &[Now]) -> (Table, Vec<bool>) {
     let snapshot = stores::snapshot(roots, folder);
     let old = |map: &PathBuf| Old::read(roots, &search.backups, map.clone(), &snapshot, false);
     let mut olds: Vec<Old> = gone.iter().map(old).collect();
     let mut open: Vec<bool> = files.iter().map(|now| now.free).collect();
-    // [Hard] became [Insane] and [Normal] became [Hard]: the work under [Hard] is of [Insane].
+    // [Hard] became [Insane] and [Normal] became [Hard]: the work under [Hard] is of [Insane]. One
+    // that was only mapped anew keeps its work, also beside a copy of its old version.
+    let took_the_name = |now: &Now| {
+        let has_enough = |gone: &Old| gone.versions.iter().any(|version| version.hit_objects().len() >= ENOUGH);
+        all_gone.iter().map(old).any(|gone| has_enough(&gone) && gone.answers(std::iter::once(now)) != [Same::No])
+    };
     for (now, open) in files.iter().zip(&mut open).filter(|(now, _)| !now.free) {
         let old = old(&now.map);
-        if !old.versions.is_empty() && old.answers(std::iter::once(now)) == [Same::No] {
+        if !old.versions.is_empty() && old.answers(std::iter::once(now)) == [Same::No] && took_the_name(now) {
             *open = true;
             olds.push(old);
         }
@@ -323,18 +329,17 @@ pub(super) fn plan(search: &Search, roots: &DataRoots<'_>, map: &Path, answer: O
     let is_new = !has_work(roots, map);
     let known = search.recent.iter().cloned().chain(if is_new { maps_with_work(roots.projects) } else { Vec::new() });
     let known: Vec<PathBuf> = known.filter(|map| is_difficulty(map) && map.is_absolute()).collect();
-    let mut gone = gone(roots, folder, &names, &known);
-    // Without work of its own, a name that is gone still says that another one can have its place.
-    let is_none_gone = gone.is_empty();
-    gone.retain(|map| has_work(roots, map) || has_export(roots, map));
+    let all_gone = gone(roots, folder, &names, &known);
     let former = former::folders(search, roots, map, &names, &known, is_new, answer);
-    if names.len() > MAX_FILES || is_none_gone && former.is_empty() {
+    if names.len() > MAX_FILES || all_gone.is_empty() && former.is_empty() {
         return Ok(Plan::default());
     }
 
     let files = read(search, roots, folder, &names, Some(map))?;
     let Some(opened) = files.iter().position(|now| text(&now.map) == text(map)) else { return Ok(Plan::default()) };
-    let (table, open) = in_folder(search, roots, folder, gone, &files);
+    let mut gone = all_gone.clone();
+    gone.retain(|map| has_work(roots, map) || has_export(roots, map));
+    let (table, open) = in_folder(search, roots, folder, gone, &all_gone, &files);
     let mut plan = Plan::default();
     let pairs = table.certain(&open).into_iter().map(|(old, new)| (table.olds[old].map.clone(), files[new].map.clone()));
     plan.pairs = pairs.collect();
@@ -364,14 +369,16 @@ pub(super) fn new_name(search: &Search, roots: &DataRoots<'_>, old: &Path) -> Re
     }
     let folder = old.parent().ok_or("Missing mapset folder")?;
     let names = difficulties(folder);
-    let mut gone = gone(roots, folder, &names, &search.recent);
-    gone.retain(|map| has_work(roots, map) && text(map) != text(old));
-    gone.insert(0, old.to_path_buf());
+    let mut all_gone = gone(roots, folder, &names, &search.recent);
+    all_gone.retain(|map| text(map) != text(old));
+    all_gone.insert(0, old.to_path_buf());
     if names.len() > MAX_FILES {
         return Ok(None);
     }
     let files = read(search, roots, folder, &names, None)?;
-    let (table, open) = in_folder(search, roots, folder, gone, &files);
+    let mut gone = all_gone.clone();
+    gone.retain(|map| map == old || has_work(roots, map));
+    let (table, open) = in_folder(search, roots, folder, gone, &all_gone, &files);
     let sure = table.certain(&open).into_iter().find(|(old, _)| *old == 0).map(|(_, new)| new);
     // The only one it can be is opened, and the open asks whether it is.
     let mut possible = (0..files.len()).filter(|new| files[*new].free && table.answers[0][*new] != Same::No);

@@ -353,6 +353,25 @@ fn a_chain_with_a_difficulty_that_was_never_opened_mixes_nothing_up() {
 }
 
 #[test]
+fn a_difficulty_that_was_mapped_anew_keeps_its_work_beside_a_copy_of_the_old_one() {
+    let text = map_text("Hard", 0, hard());
+    for normal_had_work in [false, true] {
+        let set = Set::new("moved-mapped-anew", &[("Hard", text.clone(), -77.), ("Normal", map_text("Normal", 0, normal()), -5.)]);
+        if !normal_had_work {
+            for file in Project::files(&set.here.projects, &set.map("Normal")) {
+                let _ = fs::remove_file(file);
+            }
+        }
+        fs::remove_file(set.map("Normal")).unwrap();
+        fs::write(set.map("Hard old"), text.replace("Version:Hard", "Version:Hard old")).unwrap();
+        // The same rhythm at other places.
+        fs::write(set.map("Hard"), map_text("Hard", 0, hard().map(|(time, x)| (time, x + 60)))).unwrap();
+        assert!(set.opens("Hard").maps.is_empty());
+        assert_eq!((set.offset("Hard"), set.offset("Hard old")), (Some(-77.), None));
+    }
+}
+
+#[test]
 fn a_typo_and_back_shows_the_newest_work() {
     let text = map_text("Hard", 0, hard());
     let set = Set::new("moved-typo", &[("Hard", text.clone(), -77.)]);
