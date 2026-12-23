@@ -7,9 +7,11 @@
 //! - `save_done`: what follows a finished Save job.
 //! - `keep_edits`: "Keep my edits" after osu! saved the map.
 //! - `hs_diff`: creating a Hitsounds difficulty.
+//! - `cut_off`: the question about a write that was cut off.
 //! - `folder_watch`: mapset sample folder and `.osu` watch, sample registration.
 //! - `load`: the open worker that reads a difficulty and restores its project.
 
+pub(crate) mod cut_off;
 mod folder_watch;
 mod follow;
 mod hs_diff;

@@ -4,7 +4,10 @@
 use super::{CANCELLED, Cancel, FileWrite, Plan, Request, is_difficulty};
 use crate::export::{
     last_export,
-    transaction::{self, Journal},
+    transaction::{
+        self, Journal,
+        settle::{self, Clear},
+    },
 };
 use crate::original_snapshot::{
     self,
@@ -33,6 +36,7 @@ pub(crate) fn write(request: &Request<'_>, plan: &Plan, backups: &Path, cancel: 
     if !plan.can_export() {
         return Err("There is nothing to export.".into());
     }
+    settle::look(roots.data, folder, Clear::All)?;
     let _lock = original_snapshot::writer(roots.data, folder)?;
     let ledger = Pending::for_mapset(roots.data, folder).ledger().ok_or("The list of dawsu!'s own sounds has no place.")?;
     let mut journal = Journal::new(roots.data)?;

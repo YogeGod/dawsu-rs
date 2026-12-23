@@ -215,7 +215,9 @@ pub(crate) fn run_commit_cleanup(mut job: CommitCleanup) -> StaleCleanupReport {
             ownership.forget(&dropped);
             ownership.save(&job.data_root, root)?;
         }
-        fs::remove_file(&marker).map_err(|e| e.to_string())
+        // All is recorded: a marker that another program holds waits for the next look.
+        let _ = dawsu_foundation::safe_write::remove_waiting(&marker);
+        Ok(())
     })();
     if let Err(error) = persisted {
         let note = format!("Export saved. Cleanup incomplete: {error}. Recovery record: {}", marker.display());

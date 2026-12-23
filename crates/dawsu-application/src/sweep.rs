@@ -6,6 +6,7 @@
 //! builds before the ledger (`dawsu-mix-…`) are cleaned up the same way.
 
 use super::{Application, layers, mixes, pending, project, recovery, safe_child};
+use crate::export::transaction::settle;
 use dawsu_foundation::{SampleIdentity, digest::sha256_hex};
 use dawsu_hitsounding::rules::read_sample_file_name;
 use dawsu_osu_format::list_folder;
@@ -240,6 +241,8 @@ pub(crate) fn run(mut request: Request) -> Outcome {
         opens: request.opens,
     };
     let root = request.root.clone();
+    // The marker of a Save that another program held for too long. When it stays, the lock says why.
+    let _ = settle::look(&request.data_root, &root, settle::Clear::OnOpen);
     let _guard = match crate::original_snapshot::lock(&request.data_root, &root) {
         Ok(g) => g,
         Err(e) => {

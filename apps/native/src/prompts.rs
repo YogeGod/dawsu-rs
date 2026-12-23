@@ -3,6 +3,8 @@
 //! action will write, Generate hitsound difficulty options, and the first launch's keyboard preset.
 //! One shows at a time, in the Tauri order; each answer is the call the Tauri `act` action makes.
 
+mod cut_off;
+
 use crate::export::default_copies::{Asked, section_with};
 use dawsu_application::{Application, DefaultCopy};
 use eframe::egui::{self, RichText};
@@ -422,6 +424,9 @@ pub struct PromptCache {
 /// keys wait, as Tauri's open modal holds them).
 pub fn show(ctx: &egui::Context, app: &mut Application, cache: &mut PromptCache) -> bool {
     let p = &crate::theme::palette();
+    if cut_off::show(ctx, app) {
+        return true;
+    }
     if let Some(error) = app.error().map(str::to_string) {
         if modal(ctx, "Editor message", |ui| drop(ui.label(&error)), &["OK"]).is_some() {
             app.clear_error();

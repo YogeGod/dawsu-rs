@@ -76,6 +76,7 @@ impl Check {
     fn run(self, cancel: &dyn Fn() -> bool, problems: &mut Vec<OutputProblem>, progress: &mut dyn FnMut(usize, usize)) -> Result<Previewed, String> {
         let Check { source, mut options, defaults, clean_redundant_greenlines, settings, projects, envelopes, data, cleanup_keeps } = self;
         let root = source.path.parent().ok_or("Missing mapset folder")?;
+        transaction::settle::look(&data, root, transaction::settle::Clear::All)?;
         let _guard = crate::original_snapshot::lock(&data, root)?;
         let stamp = transaction::fingerprint(&data, root)?;
         let manifest = transaction::strict(&data, root)?;

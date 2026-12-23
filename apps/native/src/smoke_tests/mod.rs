@@ -7,6 +7,7 @@
 mod color_schemes;
 pub(crate) mod corpus_sampler;
 mod corpus_sweep;
+mod cut_off_card;
 mod cycle_ruler;
 mod default_mode_and_sliders;
 mod design_gallery;
