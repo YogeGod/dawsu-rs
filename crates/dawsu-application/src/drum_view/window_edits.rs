@@ -210,10 +210,13 @@ impl DrumView {
         self.picked_lanes = PickedLanes { at: song_version(app), lanes: keep };
     }
 
-    /// Shows `lane` for a row and gives its key. A lane that was not shown before is remembered,
+    /// Shows `lane` for a row and gives its key. A lane that was never shown before is remembered,
     /// so it is hidden again once nothing plays it.
     fn show_picked_lane(&mut self, app: &mut Application, lane: &SampleIdentity) -> Option<String> {
-        let shown = visible_lanes(app).iter().any(|l| l.identity == *lane);
+        // Hiding a lane hides it in every Undo and Redo state, so one that a state shows (before
+        // "Delete lane", say) stays: Undo may bring its notes back.
+        let shown = visible_lanes(app).iter().any(|l| l.identity == *lane)
+            || app.document()?.composer.history.states().any(|hits| hits.lane(lane).is_some() && !hits.is_lane_hidden(lane));
         let key = app.ensure_drum_target_lane(lane)?;
         if !shown {
             self.picked_lanes.lanes.push(lane.clone());

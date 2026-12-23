@@ -369,6 +369,40 @@ fn rows_put_on_one_hitsound_count_up_and_leave_no_empty_lanes() {
     assert!(!app.document().unwrap().composer.hitsounds().is_lane_hidden(&skin));
 }
 
+/// A deleted lane that is picked and left again comes back with its notes on Undo.
+#[test]
+fn undo_shows_a_deleted_lane_that_was_picked_and_left() {
+    let (_scratch, _folder, mut app) = open_drum_fixture("drum-pick-deleted-lane");
+    let map = app.document().unwrap().path.clone();
+    let mut drums = DrumView::for_editor();
+    drums.sync_on_document_open(&mut app);
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::NewMap).unwrap();
+    let lane = crate::drum_library::drum_osu_target(SampleSet::Soft, Hitsound::Finish, 7);
+    let at = dawsu_hitsounding::MomentId(0);
+    let step = |app: &mut Application, name: &'static str, edit: &dyn Fn(&mut dawsu_hitsounding::Hitsounds)| {
+        let history = &mut app.doc_session.document.as_mut().unwrap().composer.history;
+        history.begin(name);
+        let _ = history.edit(true, |hits| {
+            edit(hits);
+            Ok::<_, std::convert::Infallible>(())
+        });
+        history.commit();
+    };
+    step(&mut app, "Place hit", &|hits| hits.add_hit(at, lane.clone()));
+    step(&mut app, "Delete lane", &|hits| {
+        hits.remove_hit(at, &lane);
+        hits.set_lane_hidden(&lane, true);
+    });
+
+    for (sound, index) in [(Hitsound::Finish, 7), (Hitsound::Clap, 8)] {
+        assert_eq!(drums.assign_osu_sounds(&mut app, &map, &[0], (SampleSet::Soft, sound, index)), Ok(0));
+    }
+    let history = &mut app.doc_session.document.as_mut().unwrap().composer.history;
+    assert!(history.undo());
+    let hits = app.document().unwrap().composer.hitsounds();
+    assert!(hits.moment(at).has_hit(&lane) && !hits.is_lane_hidden(&lane));
+}
+
 /// Index 1 picked in the slot grid, without its file: the row keeps its lane when a sample lands.
 #[test]
 fn a_drum_on_index_1_keeps_its_lane_when_it_gets_a_sample() {
