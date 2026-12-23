@@ -51,6 +51,18 @@ pub(crate) enum Loaded {
     ReadError(String),
 }
 
+impl Loaded {
+    /// The curves, or why this build cannot use the file.
+    pub(crate) fn into_result(self) -> Result<Curves, String> {
+        match self {
+            Loaded::Missing => Ok(Curves::new()),
+            Loaded::Curves(curves) => Ok(curves),
+            Loaded::Newer(version) => Err(format!("Unsupported volume curves version {version}.")),
+            Loaded::Corrupt(e) | Loaded::ReadError(e) => Err(e),
+        }
+    }
+}
+
 /// What the loader thread sends back.
 struct LoadMsg {
     path: PathBuf,
@@ -319,7 +331,11 @@ pub(crate) fn load(path: &Path) -> Loaded {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Loaded::Missing,
         Err(e) => return Loaded::ReadError(e.to_string()),
     };
-    let value: serde_json::Value = match serde_json::from_slice(&bytes) {
+    parse(&bytes)
+}
+
+pub(crate) fn parse(bytes: &[u8]) -> Loaded {
+    let value: serde_json::Value = match serde_json::from_slice(bytes) {
         Ok(v) => v,
         Err(e) => return Loaded::Corrupt(e.to_string()),
     };
@@ -354,8 +370,11 @@ fn normalise(curves: Curves) -> Curves {
 fn write_curves(path: &Path, curves: &Curves) -> Result<(), String> {
     let parent = path.parent().ok_or("Invalid volume curves path.")?;
     std::fs::create_dir_all(parent).map_err(|e| format!("Could not save volume curves: {e}"))?;
-    let bytes = serde_json::to_vec_pretty(&FileOut { version: CURVES_FILE_VERSION, curves }).map_err(|e| format!("Could not save volume curves: {e}"))?;
-    dawsu_foundation::safe_write::write_new(path, &bytes).map_err(|e| format!("Could not save volume curves: {e}"))
+    dawsu_foundation::safe_write::write_new(path, &encode(curves)?).map_err(|e| format!("Could not save volume curves: {e}"))
+}
+
+pub(crate) fn encode(curves: &Curves) -> Result<Vec<u8>, String> {
+    serde_json::to_vec_pretty(&FileOut { version: CURVES_FILE_VERSION, curves }).map_err(|e| format!("Could not save volume curves: {e}"))
 }
 
 /// The loader thread's work: read, and rename an unreadable file aside before anything writes.

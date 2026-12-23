@@ -64,9 +64,12 @@ impl BaseLayerCache {
 }
 
 pub(crate) fn storage_path(projects_root: &Path, map_path: &Path) -> Result<PathBuf, String> {
-    let folder = canonical_mapset_folder(map_path)?;
-    let hash = mapset_base_digest(&folder);
-    Ok(projects_root.join(format!("base-{hash}.json")))
+    Ok(folder_storage_path(projects_root, &canonical_mapset_folder(map_path)?))
+}
+
+/// The Shared Base file of the canonical mapset folder `folder`.
+pub(crate) fn folder_storage_path(projects_root: &Path, folder: &Path) -> PathBuf {
+    projects_root.join(format!("base-{}.json", mapset_base_digest(folder)))
 }
 
 pub(super) fn read_mtime(path: &Path) -> Result<Option<SystemTime>, String> {
@@ -111,12 +114,16 @@ pub(super) fn load_base(path: &Path) -> Result<Option<SharedBaseLayer>, String> 
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(format!("Could not read Shared Base file: {err}")),
     };
-    let mut layer: SharedBaseLayer = serde_json::from_slice(&bytes).map_err(|err| format!("Could not parse Shared Base file: {err}"))?;
+    parse_base(&bytes).map(Some)
+}
+
+pub(crate) fn parse_base(bytes: &[u8]) -> Result<SharedBaseLayer, String> {
+    let mut layer: SharedBaseLayer = serde_json::from_slice(bytes).map_err(|err| format!("Could not parse Shared Base file: {err}"))?;
     if layer.version != SHARED_BASE_VERSION {
         return Err(format!("Unsupported Shared Base file version {}.", layer.version));
     }
     normalize_layer_keys(&mut layer);
-    Ok(Some(layer))
+    Ok(layer)
 }
 
 pub(super) fn save_base(path: &Path, layer: &SharedBaseLayer) -> Result<(), String> {

@@ -1,6 +1,6 @@
 # dawsu-osu-format
 
-Layer 2 osu! file adapter: byte-preserving `.osu` parser/writer (`OsuFile`), case-insensitive mapset folder index (`FolderIndex`, `check_map_path`), and `.osz` archive import/export (`osz`).
+Layer 2 osu! file adapter: byte-preserving `.osu` parser/writer (`OsuFile`), case-insensitive mapset folder index (`FolderIndex`, `check_map_path`), `.osz` archive import/export (`osz`), and the zip container of `.dawsuhs` project files (`project_archive`; what goes in is `dawsu-application`'s `project_file`).
 
 - Depend only on `dawsu-foundation` (workspace boundary enforced by `crates/dawsu-application/tests/architecture.rs`) and `zip`. Never depend on domain crates, `dawsu-application`, or UI toolkits.
 - Preserve every untouched line, BOM, CRLF/LF line ending, section/key order, number spelling, `[Events]`, `[Colours]`, and unknown key byte-for-byte on write; publish files through `dawsu_foundation::safe_write`.

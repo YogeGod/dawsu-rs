@@ -89,6 +89,7 @@ pub mod presentation;
 pub mod preview_diff;
 mod preview_skin_audio;
 mod project;
+pub mod project_file;
 pub mod rc_audit;
 pub mod sample_editor;
 mod sample_editor_bounce;
