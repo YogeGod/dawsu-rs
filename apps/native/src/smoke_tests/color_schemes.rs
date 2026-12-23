@@ -74,6 +74,7 @@ fn a_lit_icon_is_easy_to_see_in_every_scheme() {
         for label in ["Show or hide the song waveform", "Left Inspector"] {
             let (face, icon) = face_and_icon(&harness, harness.get_by_label(label).rect().center());
             assert!(contrast32(icon, face) >= 4.5, "{scheme}: {label} has {icon:?} on {face:?}, {:.1}:1", contrast32(icon, face));
+            assert!(![p.control, p.hover, p.chrome, p.panel, p.selected].contains(&face), "{scheme}: {label} has a wash of the accent");
         }
     }
 }

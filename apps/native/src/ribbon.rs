@@ -52,14 +52,15 @@ pub(crate) fn group_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) ->
         .inner
 }
 
-/// A lit workspace button: its fill, its edge, and the accent for its icon and text, which reads on
-/// that fill in every color scheme.
+/// A lit workspace button: a wash of the accent, its edge, and the accent for its icon and text,
+/// which reads on that wash in every color scheme.
 pub(crate) fn active_face(p: &theme::Palette) -> (Color32, Stroke, Color32) {
     if *p == theme::DARK {
         return (Color32::from_rgb(24, 52, 65), Stroke::new(1., Color32::from_rgb(47, 85, 104)), p.accent);
     }
-    let ink = p.accent_text_on(p.selected);
-    (p.selected, Stroke::new(1., ink), ink)
+    let fill = p.canvas.lerp_to_gamma(p.accent, 0.3);
+    let ink = p.accent_text_on(fill);
+    (fill, Stroke::new(1., fill.lerp_to_gamma(ink, 0.5)), ink)
 }
 
 /// Actions the workspace ribbon asks `Native` to perform after rendering.
@@ -444,10 +445,11 @@ pub(super) fn default_hitsound_mode_well(ui: &mut egui::Ui, app: &mut Applicatio
     let mut draw_btn = |ui: &mut egui::Ui| {
         let label = "Default";
         let font = theme::semibold(13.0);
+        let (lit, _, lit_ink) = active_face(&p);
         let ink = if busy {
             p.disabled
         } else if on {
-            p.accent_text_on(p.selected)
+            lit_ink
         } else {
             p.text
         };
@@ -455,7 +457,6 @@ pub(super) fn default_hitsound_mode_well(ui: &mut egui::Ui, app: &mut Applicatio
         let total_w = galley.as_ref().map_or(24.0, |g| g.size().x + 48.0);
         let (rect, resp) = ui.allocate_exact_size(vec2(total_w, 28.0), if busy { Sense::hover() } else { Sense::click() });
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, !busy, on, "Default hitsounding"));
-        let (lit, _, lit_ink) = active_face(&p);
         let fill = if on {
             lit
         } else if !busy && resp.hovered() {

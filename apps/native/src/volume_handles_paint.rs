@@ -103,6 +103,7 @@ pub(crate) fn paint_alt_chip(painter: &egui::Painter, box_rect: Rect, alt: bool,
     painter.text(chip_rect.center(), Align2::CENTER_CENTER, "Alt: Compress / Rel", FontId::proportional(9.5), chip_ink);
 }
 
+#[expect(clippy::too_many_arguments, reason = "the pill needs the drag, its place and the look")]
 pub(crate) fn paint_hud_pill(
     ui: &egui::Ui,
     painter: &egui::Painter,
