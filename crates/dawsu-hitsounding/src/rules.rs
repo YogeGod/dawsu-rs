@@ -76,6 +76,8 @@ pub struct SliderAnswer {
     pub slider_velocity_multiplier: f64,
     pub velocity: f64,
     pub path_distance: f64,
+    /// Where the path ends, as [`ObjectAnswer::x`].
+    pub end_x: f32,
     pub span_duration: f64,
     pub tick_distance: f64,
     pub tick_distance_multiplier: f64,
@@ -113,6 +115,8 @@ pub struct ObjectAnswer {
     /// The timing point those samples took their set, index and volume from.
     pub sample_point: Option<SamplePointData>,
     pub samples: Vec<Sample>,
+    /// Where the object starts on the playfield, from 0 on the left to 512.
+    pub x: f32,
     pub slider: Option<SliderAnswer>,
 }
 
@@ -281,6 +285,7 @@ fn object_answer(
                 lookup_time,
                 sample_point: point.cloned(),
                 samples: resolve(&samples, folder),
+                x: o.x().clamp(0.0, 512.0),
                 slider: None,
             })
         }
@@ -299,6 +304,7 @@ fn object_answer(
                 lookup_time,
                 sample_point: point.cloned(),
                 samples: resolve(&samples, folder),
+                x: o.x().clamp(0.0, 512.0),
                 slider: None,
             })
         }
@@ -361,7 +367,9 @@ fn slider_answer(
     }
 
     // The osu! ruleset's slider (Slider.ApplyDefaultsToSelf).
-    let path_distance = slider_path::path_length(&control_points, length, true).distance;
+    let path = slider_path::SliderGeometry::new(&control_points, length, true);
+    let path_distance = path.length.distance;
+    let end_x = position.x + path.points.last().map_or(0.0, |end| end.x);
     let tick_distance_multiplier = if version < 8 { 1.0 / dp.slider_velocity } else { 1.0 };
     let velocity = BASE_SCORING_DISTANCE * slider_multiplier / precision_adjusted_beat_length(timing.beat_length, dp.slider_velocity);
     let scoring_distance = velocity * timing.beat_length;
@@ -422,11 +430,13 @@ fn slider_answer(
         lookup_time,
         sample_point: point.cloned(),
         samples: resolve(&samples, folder),
+        x,
         slider: Some(SliderAnswer {
             beat_length: timing.beat_length,
             slider_velocity_multiplier: dp.slider_velocity,
             velocity,
             path_distance,
+            end_x,
             span_duration,
             tick_distance,
             tick_distance_multiplier,

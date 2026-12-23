@@ -677,7 +677,7 @@ mod tests {
         song_samples[impulse_frame] = 0.4;
         let song = Arc::new(AudioClip { samples: song_samples, channels: 1, sample_rate: rate });
         let hit = Arc::new(AudioClip { samples: vec![0.3, 0.0, 0.0, 0.0], channels: 1, sample_rate: rate });
-        let cue = ScheduledSound { at_ms: 10.0, end_ms: None, clip: hit, gain: 1.0, strip_id: 0, cut_ms: None };
+        let cue = ScheduledSound { at_ms: 10.0, end_ms: None, clip: hit, gain: 1.0, strip_id: 0, shape: Default::default() };
 
         let mut engine = RtBenchHarness::new(rate, 2);
         let load = engine.prepare_load(Some(song), vec![cue], 1.0);

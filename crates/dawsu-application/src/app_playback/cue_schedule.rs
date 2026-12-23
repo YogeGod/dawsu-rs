@@ -1,7 +1,7 @@
 //! The playback cue builder: audio and drum VST MIDI cues for a given set of hits.
 
 use crate::{Application, drum_vst};
-use dawsu_audio::{AudioClip, ScheduledSound};
+use dawsu_audio::{AudioClip, ScheduledSound, Shape};
 use dawsu_editor_composer::HitKey;
 use dawsu_foundation::SampleIdentity;
 use dawsu_hitsounding::{Hitsounds, cue_list_filtered};
@@ -90,7 +90,7 @@ fn build(
                     if ringing.len() == client.rings_at_once()
                         && let Some(oldest) = ringing.pop_front()
                     {
-                        sounds[oldest].cut_ms = Some(cue.time().ms());
+                        sounds[oldest].shape.cut_ms = Some(cue.time().ms());
                     }
                     ringing.push_back(sounds.len());
                 }
@@ -100,7 +100,7 @@ fn build(
                     clip,
                     gain: cue.gain() as f32 * lane_gain,
                     strip_id: strip_id(cue.sample()),
-                    cut_ms: None,
+                    shape: Shape { sides: cue.sides(), cut_ms: None },
                 });
             }
         }
@@ -115,7 +115,7 @@ fn build(
 #[cfg(test)]
 mod tests {
     use crate::*;
-    use dawsu_audio::ScheduledSound;
+    use dawsu_audio::{ScheduledSound, Shape};
     use dawsu_editor_composer::HitKey;
     use dawsu_test_support::Scratch;
 
@@ -254,20 +254,24 @@ mod tests {
         let normals = of(&app, &sounds, normal());
         let times: Vec<f64> = normals.iter().map(|s| s.at_ms).collect();
         assert_eq!(times, [1000.0, 1100.0, 1200.0, 1300.0, 2300.0, 2400.0, 2500.0, 2600.0, 2700.0, 2800.0, 2900.0]);
-        let cuts: Vec<Option<f64>> = normals.iter().map(|s| s.cut_ms).collect();
+        let cuts: Vec<Option<f64>> = normals.iter().map(|s| s.shape.cut_ms).collect();
         assert_eq!(cuts[..4], [Some(2700.0), Some(2800.0), Some(2900.0), None], "the ninth start stops the first");
         assert!(cuts[4..].iter().all(Option::is_none));
         assert!(normals.iter().all(|s| s.gain == 0.4), "50% of a hitnormal's 80%");
+        let sides: Vec<[f32; 2]> = normals.iter().map(|s| s.shape.sides).collect();
+        assert_eq!(sides[..4], [[1.0, 0.6], [1.0, 1.0], [0.6, 1.0], [1.0, 0.6]], "the far side is quieter");
+        assert!(sides[4][0] < 1.0 && sides[4][1] == 1.0, "the slider ends right of the middle: {:?}", sides[4]);
         let finish = of(&app, &sounds, std_lane(Sound::Hit(Hitsound::Finish)));
-        assert_eq!((finish.len(), finish[0].gain, finish[0].cut_ms), (1, 0.5, None), "another file counts for itself");
+        assert_eq!((finish.len(), finish[0].gain, finish[0].shape.cut_ms), (1, 0.5, None), "another file counts for itself");
         let slide = of(&app, &sounds, std_lane(Sound::Slider(dawsu_foundation::SliderSound::Slide)));
-        assert_eq!((slide[0].gain, slide[0].cut_ms), (0.5, None));
+        assert_eq!((slide[0].gain, slide[0].shape), (0.5, Shape::default()));
 
         app.set_listen_as(dawsu_hitsounding::rules::ClientRules::Lazer);
         assert!(app.preferences().listen_as_lazer);
         let sounds = cues(&app);
         assert!(sounds.iter().all(|s| s.gain == 0.5), "every hit as set");
-        let cuts: Vec<Option<f64>> = of(&app, &sounds, normal()).iter().map(|s| s.cut_ms).collect();
+        assert!(sounds.iter().all(|s| s.shape.sides == [1.0, 1.0]), "both sides the same");
+        let cuts: Vec<Option<f64>> = of(&app, &sounds, normal()).iter().map(|s| s.shape.cut_ms).collect();
         assert_eq!(cuts[..6], [2400.0, 2500.0, 2600.0, 2700.0, 2800.0, 2900.0].map(Some), "the sixth start stops the first");
         assert!(cuts[6..].iter().all(Option::is_none));
     }

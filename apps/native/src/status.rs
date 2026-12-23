@@ -22,7 +22,7 @@ fn listen_as_tip(client: ClientRules) -> &'static str {
     match client {
         ClientRules::Stable => {
             "Playback as in osu!stable: hitnormals at 80%, whistles and claps at 85%, nothing below 8%. \
-             The 9th start of a file stops its oldest one. Only what you hear changes, never the map."
+             The further left or right the object, the quieter the far ear, and the 9th start of a file stops its oldest one. Only what you hear changes, never the map."
         }
         ClientRules::Lazer => {
             "Playback as in osu!lazer: every sound at the volume you set, nothing below 5%. \

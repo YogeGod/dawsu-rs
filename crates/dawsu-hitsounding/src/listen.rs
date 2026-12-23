@@ -1,8 +1,11 @@
-//! How loud and for how long each game plays a sound. The numbers are measured, not
+//! How loud, how long and from which side each game plays a sound. The numbers are measured, not
 //! copied: `tools/play-rules` holds the test map and the script, and the wiki the full table.
 
 use crate::rules::{ClientRules, played_volume};
 use dawsu_foundation::{Hitsound, SampleIdentity, Sound};
+
+/// The middle of the playfield, where a sound is as loud on both sides.
+pub const CENTRE_X: f32 = 256.0;
 
 impl ClientRules {
     /// The gain of a sound of `lane` at `volume`. osu!stable plays nothing below 8%, turns hitnormals,
@@ -13,6 +16,13 @@ impl ClientRules {
             Self::Lazer => played_volume(volume),
         };
         f64::from(percent) / 100.0
+    }
+
+    /// The gain of the left and the right side for an object at `x`: osu!stable turns the far side
+    /// down in a straight line, to 0.6 at the edge. osu!lazer has a setting for it, which is off here.
+    pub fn sides(self, x: f32) -> [f32; 2] {
+        let off = if self == Self::Stable { (x.clamp(0.0, 512.0) - CENTRE_X) / CENTRE_X * 0.4 } else { 0.0 };
+        [1.0 - off.max(0.0), 1.0 + off.min(0.0)]
     }
 
     /// How often one file rings at once. One more start stops the oldest.
@@ -67,6 +77,15 @@ mod tests {
             assert!((over_normal(&lane(sound)) - recorded).abs() < 0.025, "{sound:?}");
         }
         assert!((over_normal(&SampleIdentity::File("named.wav".into())) - 1.249).abs() < 0.01);
+    }
+
+    #[test]
+    fn stable_turns_the_far_side_down_and_lazer_does_not() {
+        for (x, expected) in [(0.0, [1.0, 0.6]), (128.0, [1.0, 0.8]), (256.0, [1.0, 1.0]), (384.0, [0.8, 1.0]), (512.0, [0.6, 1.0]), (900.0, [0.6, 1.0])] {
+            let sides = ClientRules::Stable.sides(x);
+            assert!((sides[0] - expected[0]).abs() < 1e-6 && (sides[1] - expected[1]).abs() < 1e-6, "{x}: {sides:?}");
+            assert_eq!(ClientRules::Lazer.sides(x), [1.0, 1.0]);
+        }
     }
 
     #[test]

@@ -384,7 +384,7 @@ impl MixFiles {
                         clip: inputs[lane].1.clone(),
                         gain: *volume as f32 / object_volume as f32,
                         strip_id: 0,
-                        cut_ms: None,
+                        shape: Default::default(),
                     });
                 }
                 // One default sound alone is encoded as it is, never mastered.

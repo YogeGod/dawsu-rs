@@ -60,16 +60,17 @@ Because osu!stable plays them that way, and dawsu! sounds like osu!stable from t
 | Whistle and clap | 85% of its volume | As set |
 | Finish, slider sounds, files named on a circle | As set | As set |
 | Quietest | 8% | 5% |
+| Object at the left or right edge | The far ear gets 60% | Same in both ears |
 | One file many times at once | The last 8 ring, the oldest stops | The last 5 ring, the oldest stops |
 | Green line inside a slider | Ticks take its number and volume, the slide only its number | Nothing changes |
 
-The numbers come from recordings of both games, played with Auto. `tools/play-rules` has the test map, so you can measure it again.
+The numbers come from recordings of both games, played with Auto. Left and right was recorded for circles, and dawsu! plays the start, reverses and end of a slider the same way. Slides and ticks stay in the middle. In osu!lazer it depends on **Hitsound stereo separation**, which dawsu! takes as off. `tools/play-rules` has the test map, so you can measure it again.
 
 Some things still play the same with both:
 
 - A timing line without a sample set plays Soft. osu!lazer plays Normal, and osu!stable plays Soft in one of our test maps and Normal in the other. dawsu! warns about such lines when you open the map.
 - A circle with its own file name plays without its clap, as in osu!stable. osu!lazer plays the clap too.
-- Sounds from a VST3 drum instrument are never turned down.
+- Sounds from a VST3 drum instrument are never turned down and stay in the middle.
 
 ## Stems & Ranking Criteria
 

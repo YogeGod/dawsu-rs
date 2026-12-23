@@ -172,7 +172,7 @@ fn layer_cues(
             clip: load_clip(source, target, identity, resolve_lane_path, clips, silent_normal_index, cancel)?,
             gain: *volume as f32 / 100.0,
             strip_id: 0,
-            cut_ms: None,
+            shape: Default::default(),
         });
     }
     Ok(cues)
@@ -205,7 +205,7 @@ pub fn mix_roles_unmastered(roles: Vec<RoleCues>, cancel: &dyn Fn() -> bool) -> 
         gain: 1.0,
         clip: Arc::new(AudioClip { samples: vec![0.0; MIX_CHANNELS], channels: MIX_CHANNELS, sample_rate: MIX_SAMPLE_RATE }),
         strip_id: 0,
-        cut_ms: None,
+        shape: Default::default(),
     };
     roles.into_iter().map(|(bank, role, cues, _)| Ok((bank, role, mix(if cues.is_empty() { vec![silent()] } else { cues }, cancel)?))).collect()
 }
@@ -266,7 +266,7 @@ pub fn render_role_merge(
                     clip: load_clip(source, Some(target), identity, resolve_lane_path, clips, None, cancel)?,
                     gain: *v as f32 / volume,
                     strip_id: 0,
-                    cut_ms: None,
+                    shape: Default::default(),
                 })
             })
             .collect::<Result<Vec<_>, String>>()
@@ -362,7 +362,7 @@ pub fn render_role_merge_unmastered(
                     clip: load_clip(source, Some(target), identity, resolve_lane_path, clips, None, cancel)?,
                     gain: *v as f32 / volume,
                     strip_id: 0,
-                    cut_ms: None,
+                    shape: Default::default(),
                 })
             })
             .collect::<Result<Vec<_>, String>>()
@@ -586,7 +586,7 @@ mod tests {
             clip: Arc::new(AudioClip { samples: vec![0.1, 0.2], channels: 0, sample_rate: MIX_SAMPLE_RATE }),
             gain: 1.0,
             strip_id: 0,
-            cut_ms: None,
+            shape: Default::default(),
         };
         assert!(mix(vec![zero_ch], &|| false).is_err());
 
@@ -596,7 +596,7 @@ mod tests {
             clip: Arc::new(AudioClip { samples: vec![0.1, 0.2], channels: 2, sample_rate: 0 }),
             gain: 1.0,
             strip_id: 0,
-            cut_ms: None,
+            shape: Default::default(),
         };
         assert!(mix(vec![zero_sr], &|| false).is_err());
     }
@@ -929,7 +929,7 @@ mod tests {
             clip: dawsu_audio::decode(&scratch.path("skin-drum-hitclap.wav")).unwrap(),
             gain: 30.0 / 50.0,
             strip_id: 0,
-            cut_ms: None,
+            shape: Default::default(),
         }];
         assert_eq!(rendered.files[1].1.3, render(skin, &|| false).unwrap(), "the default sound is not mastered");
     }
@@ -958,7 +958,7 @@ mod tests {
     #[test]
     fn render_roles_writes_the_blank_for_an_empty_role_and_keeps_a_default_sound_plain() {
         let clip = Arc::new(AudioClip { samples: vec![0.5; 4800], channels: 2, sample_rate: MIX_SAMPLE_RATE });
-        let cue = || ScheduledSound { at_ms: 0.0, end_ms: None, clip: clip.clone(), gain: 0.4, strip_id: 0, cut_ms: None };
+        let cue = || ScheduledSound { at_ms: 0.0, end_ms: None, clip: clip.clone(), gain: 0.4, strip_id: 0, shape: Default::default() };
         let roles = vec![(SampleSet::Soft, Hitsound::Normal, Vec::new(), false), (SampleSet::Soft, Hitsound::Clap, vec![cue()], true)];
         let waves = render_roles(roles, MixFormat::OggVorbis, &|| false).unwrap();
         assert_eq!(waves[0].2.bytes, dawsu_hitsounding::index_packing::STANDARD_SILENT_WAV.to_vec());

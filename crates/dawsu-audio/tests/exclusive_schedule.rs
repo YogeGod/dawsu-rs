@@ -70,7 +70,7 @@ fn ramp_clip(ms: usize, scale: f32) -> Arc<AudioClip> {
 }
 
 fn cue(at_ms: f64, clip: Arc<AudioClip>) -> ScheduledSound {
-    ScheduledSound { at_ms, end_ms: None, clip, gain: 1.0, strip_id: 0, cut_ms: None }
+    ScheduledSound { at_ms, end_ms: None, clip, gain: 1.0, strip_id: 0, shape: Default::default() }
 }
 
 fn fill_ms(harness: &mut RtBenchHarness, ms: usize) -> Vec<f32> {

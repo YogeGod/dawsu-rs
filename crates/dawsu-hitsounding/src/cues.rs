@@ -1,7 +1,8 @@
 //! The cue list (hitsound domain Responsibility 23): what the audio engine plays for a difficulty,
 //! built from its lanes, hits and moments with unsaved edits included, as loud as `client` plays them.
 
-use crate::model::{Hitsounds, with_sound};
+use crate::listen::CENTRE_X;
+use crate::model::{Hitsounds, Place, with_sound};
 use crate::rules::ClientRules;
 use dawsu_foundation::{Cue, SampleIdentity, SliderSound, Sound};
 
@@ -26,8 +27,9 @@ pub fn cue_list_filtered(
 
     let mut cues = Vec::new();
     for (moment_idx, m) in hitsounds.moments().iter().enumerate() {
+        let sides = client.sides(place_x(hitsounds, m.place()));
         for lane in m.hits().filter(|l| audible(l) && !is_hit_muted(moment_idx, l)) {
-            cues.push(Cue::new(m.time(), plays(lane), gain(lane, m.hit_volume(lane)), None));
+            cues.push(Cue::new(m.time(), plays(lane), gain(lane, m.hit_volume(lane)), None).with_sides(sides));
         }
     }
     for b in hitsounds.bodies() {
@@ -54,6 +56,17 @@ pub fn cue_list_filtered(
     }
     cues.sort_by(|a, b| a.time().ms().total_cmp(&b.time().ms()));
     cues
+}
+
+/// Recorded for circles. A slider's start, reverses and end are taken to do the same; its slide and
+/// ticks stay in the middle.
+fn place_x(hitsounds: &Hitsounds, place: Place) -> f32 {
+    let (object, end) = match place {
+        Place::Circle(object) | Place::SpinnerEnd(object) => (object, 0),
+        Place::SliderNode { object, node } => (object, node % 2),
+        Place::NoObject => return CENTRE_X,
+    };
+    hitsounds.object_xs.get(&object).map_or(CENTRE_X, |xs| xs[end])
 }
 
 #[cfg(test)]

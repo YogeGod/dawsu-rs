@@ -335,7 +335,7 @@ pub(crate) fn scheduled_keysound_cues(app: &Application) -> Vec<ScheduledSound> 
             let dur_bucket = cue_bucket_ms(dur_ms);
             let Some(clip) = cache.get(source.clone(), note.pitch, dur_bucket) else { continue };
             let gain = (f32::from(note.velocity) / 127.0).clamp(0.05, 1.0) * 0.8;
-            cues.push(ScheduledSound { at_ms: start_ms, end_ms: None, clip, gain, strip_id: STRIP_HITSOUNDS, cut_ms: None });
+            cues.push(ScheduledSound { at_ms: start_ms, end_ms: None, clip, gain, strip_id: STRIP_HITSOUNDS, shape: Default::default() });
         }
     }
     cache.finish_build(preloaded_sf);

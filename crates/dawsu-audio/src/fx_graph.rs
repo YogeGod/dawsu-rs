@@ -503,8 +503,8 @@ mod tests {
         mixer.limiter_enabled = false;
         mixer.set_fx_graph(Some(Box::new(graph)));
         mixer.cues = vec![
-            ScheduledSound { at_ms: 0.0, end_ms: None, clip: clip.clone(), gain: 1.0, strip_id: STRIP_DRY, cut_ms: None },
-            ScheduledSound { at_ms: 0.0, end_ms: None, clip: clip.clone(), gain: 1.0, strip_id: STRIP_LANE_BASE, cut_ms: None },
+            ScheduledSound { at_ms: 0.0, end_ms: None, clip: clip.clone(), gain: 1.0, strip_id: STRIP_DRY, shape: Default::default() },
+            ScheduledSound { at_ms: 0.0, end_ms: None, clip: clip.clone(), gain: 1.0, strip_id: STRIP_LANE_BASE, shape: Default::default() },
         ];
         mixer.playing = true;
         let mut out = vec![0.0_f32; 1024 * 2];

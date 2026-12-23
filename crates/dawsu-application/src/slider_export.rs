@@ -101,7 +101,7 @@ pub(super) fn stage(input: &StageInput<'_>, file: &mut OsuFile, cancel: &dyn Fn(
                     gain: *volume as f32 / 100.0,
                     clip: clip.clone(),
                     strip_id: 0,
-                    cut_ms: None,
+                    shape: Default::default(),
                 });
             }
             // One default sound alone is encoded as it is, never mastered.

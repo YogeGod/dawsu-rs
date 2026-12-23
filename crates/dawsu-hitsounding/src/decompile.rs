@@ -74,6 +74,7 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
 
     let mut moments = Vec::new();
     let mut bodies = Vec::new();
+    let object_xs = objects.iter().map(|o| (ObjectId(o.line), [o.x, o.slider.as_ref().map_or(o.x, |s| s.end_x)])).collect();
     let points = ControlPoints::from_file(file);
     let restores = std::cell::LazyCell::new(|| crate::tick_render::body_restores(file, &points));
     // Compile preserves mapper lines after the node lookup, including SV/kiai lines
@@ -205,6 +206,7 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
         hidden_lanes: BTreeSet::new(),
         placements: Vec::new(),
         lane_colors: BTreeMap::new(),
+        object_xs: std::sync::Arc::new(object_xs),
     })
 }
 
