@@ -103,7 +103,10 @@ fn split_snare(preview: &mut RebuildKitPreview) {
     }
 }
 
-fn snares(kit: &Kit) -> Vec<(String, Option<[u8; 2]>, Option<u8>, Option<String>)> {
+/// Name, played strengths, velocity and lane that unfolds.
+type Part = (String, Option<[u8; 2]>, Option<u8>, Option<String>);
+
+fn snares(kit: &Kit) -> Vec<Part> {
     kit.rows().into_iter().filter(|r| r.midi_note == Some(38)).map(|r| (r.name, r.input_velocity, r.strength, r.piece)).collect()
 }
 
