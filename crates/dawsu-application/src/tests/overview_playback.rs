@@ -604,7 +604,7 @@ fn build_cues_appends_open_keysounds_for_any_hits() {
 }
 
 #[test]
-fn build_cues_filters_routed_vst_lane_by_listen_mute_lane_mute_and_gain() {
+fn build_cues_filters_routed_vst_lane_by_listen_mute_and_lane_mute_not_gain() {
     struct Silent;
     impl drum_vst::DrumBlockProcessor for Silent {
         fn process_block(&mut self, _: f64, _: &[dawsu_audio_instruments::ShmEvent], l: &mut [f32], r: &mut [f32]) -> bool {
@@ -630,10 +630,9 @@ fn build_cues_filters_routed_vst_lane_by_listen_mute_lane_mute_and_gain() {
     let muted = [dawsu_editor_composer::HitKey { moment: 0, lane: normal() }];
     assert_eq!(midi(&app, &muted), [(1500.0, 36, full), (1500.0, 38, full)]);
 
-    // A lane gain of 0.5 scales the velocity.
+    // The lane's Mixer fader leaves the velocity alone.
     app.set_lane_gain(clap(), 0.5);
-    let half = drum_vst::gain_to_midi_velocity(0.5);
-    assert_eq!(midi(&app, &[]), [(500.0, 36, full), (1500.0, 36, full), (1500.0, 38, half)]);
+    assert_eq!(midi(&app, &[]), [(500.0, 36, full), (1500.0, 36, full), (1500.0, 38, full)]);
 
     // A muted lane sends nothing.
     app.playback.muted.push(clap());
