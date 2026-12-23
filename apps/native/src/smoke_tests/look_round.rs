@@ -19,11 +19,15 @@ fn open(scratch: &Scratch, keys_mode: bool) -> Harness<'static, Native> {
     harness
 }
 
-fn saves(harness: &mut Harness<'_, Native>, what: &str) {
+fn change_something(harness: &mut Harness<'_, Native>) {
     let native = harness.state_mut();
     native.roll.send(&mut native.app, serde_json::json!({ "kind": "add_track", "name": "Piano" }));
     harness.run_steps(2);
-    assert!(harness.state().app.is_dirty(), "{what}: there is something to save");
+    assert!(harness.state().app.is_dirty(), "there is something to save");
+}
+
+fn saves(harness: &mut Harness<'_, Native>, what: &str) {
+    change_something(harness);
     harness.key_press_modifiers(CTRL, Key::S);
     harness.run_steps(2);
     settle_jobs(harness, what);
@@ -54,6 +58,66 @@ fn ctrl_s_saves_in_keysounds_also_over_a_menu_and_while_typing_notes() {
         harness.key_press(Key::Escape);
         harness.run_steps(2);
     }
+}
+
+/// The Media row and the Sample Editor take the keyboard, but never Ctrl+S.
+#[test]
+fn ctrl_s_saves_after_a_click_in_media_and_with_the_sample_editor_open() {
+    for keys_mode in [true, false] {
+        let scratch = Scratch::new("look-round-ctrl-s-focus");
+        let mut harness = media(&scratch, keys_mode);
+        harness.get_by_label("drum-hitfinish.wav").click();
+        harness.run_steps(3);
+        assert!(harness.ctx.egui_wants_keyboard_input(), "the row has the keyboard");
+        saves(&mut harness, "after a click on a sample");
+
+        harness.state_mut().app.open_sample_editor_for_file(&scratch.path("library/Custom Kit/drum-hitfinish.wav")).unwrap();
+        harness.run_steps(5);
+        harness.get_by_label("Layer B").click();
+        harness.run_steps(3);
+        assert!(harness.state().sample_editor_ui.has_focus_or_hover, "the Sample Editor has the keys");
+        saves(&mut harness, "with the Sample Editor open");
+    }
+}
+
+#[test]
+fn a_held_key_runs_once_and_nothing_runs_during_a_drag() {
+    let scratch = Scratch::new("look-round-held-key");
+    let mut harness = open(&scratch, true);
+    change_something(&mut harness);
+    harness.key_down_modifiers(CTRL, Key::S);
+    harness.run_steps(2);
+    settle_jobs(&mut harness, "the first press saves");
+    assert!(!harness.state().app.is_dirty());
+    change_something(&mut harness);
+    harness.key_down_modifiers(CTRL, Key::S);
+    harness.run_steps(2);
+    settle_jobs(&mut harness, "the held key");
+    assert!(harness.state().app.is_dirty(), "holding Ctrl+S does not save again");
+    harness.key_up_modifiers(CTRL, Key::S);
+    harness.run_steps(2);
+
+    let marks = |h: &Harness<'_, Native>| h.state().app.document().unwrap().bookmarks().len();
+    let before = marks(&harness);
+    for at in [1000.0, 1100.0, 1200.0] {
+        harness.state_mut().app.seek(at);
+        harness.key_down_modifiers(CTRL, Key::B);
+        harness.run_steps(2);
+    }
+    harness.key_up_modifiers(CTRL, Key::B);
+    harness.run_steps(2);
+    assert_eq!(marks(&harness), before + 1, "holding Ctrl+B adds one bookmark");
+
+    harness.state_mut().app.seek(1500.0);
+    for key in [Key::S, Key::B] {
+        // Set again for each key: a frame without the mouse button ends the drag.
+        harness.state_mut().roll.drag =
+            Some(crate::roll::Drag::Erase { indices: Vec::new(), last: (0.0, 0.0), right_button: true, start_pos: egui::Pos2::ZERO });
+        harness.input_mut().events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: CTRL });
+        harness.step();
+    }
+    settle_jobs(&mut harness, "keys during a drag");
+    assert!(harness.state().app.is_dirty() && marks(&harness) == before + 1, "a drag keeps both keys");
 }
 
 #[test]
@@ -114,6 +178,11 @@ fn the_bookmarks_tab_works_in_keysounds() {
     harness.run_steps(3);
     assert!(harness.query_by_label_contains("Switch to Hitsounds or Drums to edit bookmarks").is_none());
     assert!(!harness.get_by_label("Add bookmark").accesskit_node().is_disabled());
+    harness.state_mut().app.add_bookmark_at(1000.0, None).unwrap();
+    harness.run_steps(3);
+    harness.get_by_label("Next").hover();
+    harness.run_steps(60);
+    assert!(harness.query_by_label("Next bookmark (])").is_some(), "the tip names the real key");
 }
 
 /// The docked Media list on a library with a pack whose files fit slots of the map.
@@ -172,6 +241,61 @@ fn media_changes_no_hidden_lane_in_keysounds() {
     assert!(harness.get_by_label("Browse file for active lane…").accesskit_node().is_disabled());
 }
 
+/// The control for the test above: the same Enter does reach the lane in Hitsounds.
+#[test]
+fn enter_in_media_still_assigns_in_hitsounds() {
+    let scratch = Scratch::new("look-round-enter");
+    let mut harness = media(&scratch, false);
+    let row = harness.state().scene.as_ref().unwrap().lanes.iter().position(|l| l.can_replace).unwrap();
+    harness.state_mut().app.set_active_lane(row);
+    harness.run_steps(3);
+    let history = harness.state().app.document().unwrap().composer.history.position();
+    harness.get_by_label("drum-hitfinish.wav").click();
+    harness.run_steps(2);
+    harness.key_press(Key::Enter);
+    harness.run_steps(3);
+    wait_imports(&mut harness);
+    assert_ne!(harness.state().app.document().unwrap().composer.history.position(), history, "Enter put the sample on the lane");
+}
+
+/// Deleting a file, and a bounce from the Sample Editor, would take or change a hidden lane too.
+#[test]
+fn keysounds_deletes_no_sample_and_bounces_into_no_lane() {
+    let scratch = Scratch::new("look-round-delete");
+    let mut harness = open(&scratch, true);
+    write_wav(&scratch.path("mapset/normal-hitclap9.wav"), 44_100, 1, 16, 6_000);
+    harness.state_mut().app.update_preferences(|p| p.show_browser = true);
+    step_until(&mut harness, Duration::from_secs(5), |n| n.browser.cached_row_count() > 0);
+    harness.run_steps(3);
+    harness.get_by_label("normal-hitclap9.wav").click();
+    harness.run_steps(3);
+    harness.get_by_label("More…").click();
+    harness.run_steps(3);
+    assert!(harness.get_by_label("Delete").accesskit_node().is_disabled(), "More… > Delete");
+    harness.key_press(Key::Escape);
+    harness.run_steps(3);
+    harness.get_by_label("normal-hitclap9.wav").click_secondary();
+    harness.run_steps(3);
+    assert!(harness.get_by_label("Delete from mapset…").accesskit_node().is_disabled(), "right-click > Delete");
+    harness.key_press(Key::Escape);
+    harness.run_steps(3);
+
+    // A question that was open before the switch to Keysounds goes away unanswered.
+    harness.state_mut().browser.confirm_delete_mapset = Some(vec!["normal-hitclap9.wav".into()]);
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Yes, delete").is_none() && harness.state().browser.confirm_delete_mapset.is_none());
+
+    harness.state_mut().app.open_sample_editor_for_file(&scratch.path("mapset/normal-hitclap9.wav")).unwrap();
+    harness.run_steps(5);
+    for label in ["Bounce & Replace lane", "Bounce to new lane"] {
+        assert!(harness.get_by_label(label).accesskit_node().is_disabled(), "{label}");
+    }
+    assert!(!harness.get_by_label("Save WAV copy…").accesskit_node().is_disabled());
+    harness.state_mut().keys_mode = false;
+    harness.run_steps(3);
+    assert!(!harness.get_by_label("Bounce to new lane").accesskit_node().is_disabled(), "Hitsounds may add the lane");
+}
+
 /// The fill of the small button painted last at `pos`.
 fn button_fill(harness: &Harness<'_, Native>, pos: egui::Pos2) -> Color32 {
     let fill = harness.output().shapes.iter().rev().find_map(|c| match &c.shape {
@@ -215,6 +339,42 @@ fn a_muted_drum_is_blue_not_error_red_in_drum_map_setup() {
 }
 
 #[test]
+fn a_lit_m_is_blue_and_a_lit_s_is_yellow_in_the_sample_editor() {
+    let _palette = palette_lock();
+    let scratch = Scratch::new("look-round-layers");
+    let mut harness = media(&scratch, false);
+    harness.state_mut().app.open_sample_editor_for_file(&scratch.path("library/Custom Kit/drum-hitfinish.wav")).unwrap();
+    harness.run_steps(5);
+    harness.get_by_label("Layer B").click();
+    harness.run_steps(3);
+    let p = theme::palette();
+    for (label, lit) in [("Mute Layer A", p.accent), ("Solo Layer A", p.warning)] {
+        let at = harness.get_by_label(label).rect().center();
+        assert_ne!(button_fill(&harness, at), lit, "{label} is off");
+        click_at(&mut harness, at, 1);
+        assert_eq!(button_fill(&harness, at), lit, "{label} is on");
+    }
+    assert!(harness.get_by_label("Mute Layer B").accesskit_node().is_disabled(), "no Layer B is loaded");
+}
+
+/// The smallest window the app allows: the sign is on the screen and covers nothing you click.
+#[test]
+fn the_skin_sounds_only_sign_fits_the_smallest_overview() {
+    let scratch = Scratch::new("look-round-skin-small");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut harness = build_harness_with_size(&scratch, egui::vec2(640.0, 480.0));
+    open_copied_map_to_overview(&mut harness, source);
+    harness.state_mut().app.set_skin_sounds_only(true);
+    step_until(&mut harness, Duration::from_secs(5), |n| !n.app.mapset_overview().rows.is_empty());
+    harness.run_steps(3);
+    let sign = harness.get_by_label("Skin sounds only").rect();
+    assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0)).contains_rect(sign), "{sign:?}");
+    assert!(!sign.intersects(harness.get_by_label("Songs").rect()));
+    click_at(&mut harness, sign.center(), 1);
+    assert!(!harness.state().app.skin_sounds_only());
+}
+
+#[test]
 fn skin_sounds_only_shows_a_sign_on_every_screen_and_a_click_turns_it_off() {
     let scratch = Scratch::new("look-round-skin-sign");
     let mut harness = open(&scratch, false);
@@ -225,6 +385,7 @@ fn skin_sounds_only_shows_a_sign_on_every_screen_and_a_click_turns_it_off() {
             harness.state_mut().overview.screen = crate::overview_screen::Screen::Overview;
         }
         harness.state_mut().app.set_skin_sounds_only(true);
+        step_until(&mut harness, Duration::from_secs(5), |n| n.overview.is_editor() || !n.app.mapset_overview().rows.is_empty());
         harness.run_steps(3);
         harness.get_by_label("Skin sounds only").click();
         harness.run_steps(3);

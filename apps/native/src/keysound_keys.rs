@@ -504,7 +504,7 @@ pub fn release_key_ups(ctx: &egui::Context, app: &mut Application, roll: &mut ro
 
 /// Commands of the normal key list (Preferences > Shortcuts) that run in Keysounds too, with the
 /// key the user gave them. None of them changes a hitsound.
-const SHARED: [&str; 13] = [
+const SHARED: [&str; 14] = [
     "save",
     "open",
     "openFolder",
@@ -514,6 +514,7 @@ const SHARED: [&str; 13] = [
     "last",
     "playLocatorRange",
     "addBookmark",
+    "removeBookmark",
     "previousBookmark",
     "nextBookmark",
     "jumpToTime",
@@ -526,10 +527,12 @@ fn shared_command(app: &Application, key: Key, modifiers: egui::Modifiers) -> Op
     SHARED.into_iter().find(|id| app.keymap().keys_of(id).contains(&pressed))
 }
 
-/// Whether this frame has a press of the Save key.
+/// Whether this frame has a press of the Save key (holding it saves once).
 pub fn save_pressed(ctx: &egui::Context, app: &Application) -> bool {
     ctx.input(|i| {
-        i.events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, modifiers, .. } if shared_command(app, *key, *modifiers) == Some("save")))
+        i.events.iter().any(
+            |e| matches!(e, egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } if shared_command(app, *key, *modifiers) == Some("save")),
+        )
     })
 }
 
@@ -626,7 +629,10 @@ pub fn handle(
                     continue;
                 }
                 if let Some(id) = shared_command(app, key, m) {
-                    app.command(id);
+                    // A held key steps on through the bookmarks; everything else runs once.
+                    if !repeat || matches!(id, "previousBookmark" | "nextBookmark") {
+                        app.command(id);
+                    }
                     continue;
                 }
                 let cmd = m.command || m.ctrl;

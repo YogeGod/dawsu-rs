@@ -349,7 +349,7 @@ pub(crate) fn handle_preview_action(app: &mut Application, scene: Option<&SceneS
 /// selection and forces an immediate Mapset list refresh.
 pub(crate) fn confirm_delete_mapset(app: &mut Application, state: &mut Browser, keys: &[String]) {
     state.confirm_delete_mapset = None;
-    if !matches!(state.location, MediaLocation::Mapset) || app.is_busy() || keys.is_empty() {
+    if !matches!(state.location, MediaLocation::Mapset) || app.is_busy() || keys.is_empty() || state.editor_mode.is_keysounds() {
         return;
     }
     let Some(map) = app.document().map(|d| d.path.clone()) else { return };

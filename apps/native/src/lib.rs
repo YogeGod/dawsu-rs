@@ -739,9 +739,12 @@ impl Native {
         }
         // Set again by Browser table this frame when a sample row still holds keyboard focus.
         let browser_keys = std::mem::take(&mut self.browser.row_focused);
-        // Save also works with the mouse over a floating window, which keeps the other keys to itself.
+        // Save also works while a menu, the Sample Editor or a Media row has the mouse or the keys.
+        // Text fields, dialogs and open strokes keep it; with the keys free the normal path below saves.
         let stroke_open = self.app.is_stroke_open() || self.view.vol_handles.is_active() || self.roll.has_active_stroke();
-        if keys_free && over_graph && !stroke_open && keysound_keys::save_pressed(&ctx, &self.app) {
+        let save_free = editor && !self.start.home && !other_modal && !self.palette.is_open() && !transport::typing(&self.transport) && !stroke_open;
+        if (!keys_free || over_graph) && save_free && !ctx.text_edit_focused() && !list_filter::is_active(&ctx) && keysound_keys::save_pressed(&ctx, &self.app)
+        {
             self.app.command("save");
         }
         if self.keys_mode && (!keys_free || over_graph) {
@@ -1295,6 +1298,7 @@ impl Native {
             self.app.close_kit_sound_editor();
         }
         timeline_paint::drum_guides::sync(ui.ctx(), &mut self.app);
+        self.sample_editor_ui.keysounds = self.keys_mode;
         self.sample_editor_ui.drum_name = sample_editor::drum_name(&self.app, self.scene.as_ref());
         sample_editor::show(ui, &mut self.app, &mut self.sample_editor_ui);
         let picker_opened_by_editor = self.show_screen(ui, showing_start, overview_ask, &path, other_modal);

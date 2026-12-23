@@ -35,6 +35,8 @@ pub struct PreviewFooterState<'a> {
     pub slider: bool,
     pub secondary: String,
     pub can_delete_mapset: bool,
+    /// Keysounds hides the lanes a delete would take along.
+    pub keysounds: bool,
     pub auto_fit_pack: bool,
     pub trim_to_attack: bool,
     pub favorite: Option<bool>,
@@ -375,7 +377,11 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
                     action = Some(PreviewAction::ToggleAutoFitPack);
                 }
                 if footer.can_delete_mapset
-                    && ui.button(RichText::new("Delete").color(p.error)).on_hover_text("Delete selected mapset samples after confirmation").clicked()
+                    && ui
+                        .add_enabled(!footer.keysounds, egui::Button::new(RichText::new("Delete").color(p.error)))
+                        .on_hover_text("Delete selected mapset samples after confirmation")
+                        .on_disabled_hover_text(crate::browser::KEYSOUNDS_NO_DELETE)
+                        .clicked()
                 {
                     action = Some(PreviewAction::DeleteMapset);
                 }
@@ -423,6 +429,7 @@ mod tests {
                     slider: false,
                     secondary: "Add 2 lanes".into(),
                     can_delete_mapset: false,
+                    keysounds: false,
                     auto_fit_pack: false,
                     trim_to_attack: false,
                     favorite: None,

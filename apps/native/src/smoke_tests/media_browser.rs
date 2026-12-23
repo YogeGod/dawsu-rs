@@ -448,6 +448,7 @@ fn media_long_target_and_count_fit_and_slider_blocks_only_assignment() {
                         slider: *slider,
                         secondary: "Replace matching slots (128)".into(),
                         can_delete_mapset: false,
+                        keysounds: false,
                         auto_fit_pack: true,
                         trim_to_attack: false,
                         favorite: None,

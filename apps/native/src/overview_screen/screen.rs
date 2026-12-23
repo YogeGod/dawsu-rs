@@ -216,8 +216,8 @@ pub(super) fn show(
         ask = row.filter(|row| openable(row)).map(|row| Ask::Open { path: row.path.clone(), ms: first.ms.unwrap_or(playhead) });
         st.selected = row.map(|row| row.path.clone()).or(st.selected.take());
     }
-    info(ui, st, selected.as_ref(), l.info, playhead, &p);
-    (ask, actions)
+    let sign = info(ui, app, st, selected.as_ref(), l.info, playhead, &p);
+    (sign.or(ask), actions)
 }
 
 /// The song length the rows are drawn against. A new one eases in, so the marks glide to their new
@@ -376,14 +376,15 @@ pub(crate) fn stopped_flag(ui: &egui::Ui, band: Rect, lanes: Rect, x: f32, p: &P
     painter.galley(flag.min + vec2(6.0, 1.5), text, p.accent_ink);
 }
 
-/// The line under the rows: the selected difficulty's numbers, and the keys.
-fn info(ui: &mut egui::Ui, st: &mut State, selected: Option<&DiffSummary>, rect: Rect, playhead: f64, p: &Palette) {
+/// The line under the rows: the selected difficulty's numbers, the Skin sounds only sign, and the keys.
+fn info(ui: &mut egui::Ui, app: &Application, st: &mut State, selected: Option<&DiffSummary>, rect: Rect, playhead: f64, p: &Palette) -> Option<Ask> {
     ui.painter().rect_filled(rect, 0.0, p.chrome);
     let mut ui = part(ui, "info", rect.shrink2(vec2(INSET, 0.0)));
     ui.horizontal_centered(|ui| {
         let nothing = || "Select a difficulty to see its hits and volume".to_string();
         let text = selected.map_or_else(nothing, |row| info_text(row, st.hits.sorted(row), playhead));
         ui.label(egui::RichText::new(text).size(12.0).color(p.secondary));
+        let off = crate::status::skin_sounds_sign(ui, app);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let keys = if st.vol.on { volume_lane::HINT } else { "↑↓ Difficulty · Ctrl+wheel Zoom · Enter Edit · Esc Songs" };
             let width = ui.painter().layout_no_wrap(keys.to_owned(), FontId::proportional(12.0), p.muted).size().x;
@@ -391,7 +392,9 @@ fn info(ui: &mut egui::Ui, st: &mut State, selected: Option<&DiffSummary>, rect:
                 ui.label(egui::RichText::new(keys).size(12.0).color(p.muted));
             }
         });
-    });
+        off.then_some(Ask::SkinSoundsOff)
+    })
+    .inner
 }
 
 impl State {

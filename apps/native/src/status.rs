@@ -192,17 +192,14 @@ fn warning_pill(text: &str) -> egui::Button<'static> {
         .min_size(egui::vec2(0.0, 22.0))
 }
 
-/// The sign that Playback > Skin sounds only is on, in the status bar and on the Overview: without
-/// it a forgotten tick in the menu makes every custom sound seem wrong.
-pub(crate) fn skin_sounds_sign(ui: &mut egui::Ui, app: &mut Application) {
-    if app.skin_sounds_only()
+/// The sign that Playback > Skin sounds only is on, in the bottom bar of the editor and of the Overview: without
+/// it a forgotten tick in the menu makes every custom sound seem wrong. True when a click turns it off.
+pub(crate) fn skin_sounds_sign(ui: &mut egui::Ui, app: &Application) -> bool {
+    app.skin_sounds_only()
         && ui
             .add(warning_pill("Skin sounds only"))
             .on_hover_text("You hear the skin's sounds instead of the map's own. Click to turn this off (also in the Playback menu).")
             .clicked()
-    {
-        app.set_skin_sounds_only(false);
-    }
 }
 
 /// Draws the bar. `zone` is where the pointer is (for the hints). `musical_typing` is the
@@ -248,7 +245,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 {
                     *musical_typing = false;
                 }
-                skin_sounds_sign(ui, app);
+                if skin_sounds_sign(ui, app) {
+                    app.set_skin_sounds_only(false);
+                }
                 if app.tap_recording_armed() {
                     let midi_port = app.midi_recording_port_name().map(str::to_string);
                     let pill_text = tap_record_pill_label(midi_port.as_deref());

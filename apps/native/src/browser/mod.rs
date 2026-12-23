@@ -49,6 +49,8 @@ fn lane_block(app: &Application, state: &Browser) -> Option<&'static str> {
 
 /// Said wherever Keysounds keeps a sample from going to a lane you cannot see.
 pub(crate) const KEYSOUNDS_BLOCK: &str = "Switch to Hitsounds or Drums to assign.";
+/// Deleting a file takes its lane and hits along, which Keysounds hides and cannot undo.
+pub(crate) const KEYSOUNDS_NO_DELETE: &str = "Switch to Hitsounds or Drums to delete samples.";
 
 /// A Browser sample being dragged (Tauri `sampleDragType`): its path in the location's folder, and
 /// the folder root when it comes from Hitsound Library or a Custom Folder.
@@ -507,6 +509,7 @@ pub(crate) fn list(
             visible_picks: state.visible_picks,
             drag_ctx: DragContext { is_external: !matches!(state.location, MediaLocation::Mapset), root: Some(root) },
             is_mapset: matches!(state.location, MediaLocation::Mapset),
+            keysounds: state.editor_mode.is_keysounds(),
             focus_next: &mut view.focus_next,
             scroll_to_row: &mut view.scroll_to_row,
             scroll_offset_y: &mut view.scroll_offset_y,
@@ -612,6 +615,7 @@ pub(crate) fn preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&S
         selected_count,
         selected_is_flac: selected.as_ref().is_some_and(|d| d.flac),
         can_delete_mapset: !busy && has_map && matches!(state.location, MediaLocation::Mapset) && selected_count > 0,
+        keysounds: state.editor_mode.is_keysounds(),
         auto_fit_pack: state.auto_fit_pack,
         trim_to_attack: app.preferences().media_trim_to_attack,
         favorite,
@@ -627,7 +631,7 @@ pub(crate) fn preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&S
 /// Compact inline confirmation bar for deleting selected sample(s) from the open mapset folder.
 /// Shared by both the docked Media tab and the wide Sample Browser window.
 pub(crate) fn show_delete_confirm_bar(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser) {
-    if !matches!(state.location, MediaLocation::Mapset) || app.document().is_none() {
+    if !matches!(state.location, MediaLocation::Mapset) || app.document().is_none() || state.editor_mode.is_keysounds() {
         state.confirm_delete_mapset = None;
         return;
     }
