@@ -347,6 +347,21 @@ struct FileData {
     settings: SessionSettings,
 }
 
+/// Reads the bytes of a session file.
+pub(crate) fn parse(bytes: &[u8]) -> Result<SessionSettings, String> {
+    let data: FileData = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    if data.version != file_version(&data.settings) {
+        return Err(format!("Unsupported session file version {}", data.version));
+    }
+    Ok(data.settings)
+}
+
+/// The bytes of a session file.
+pub(crate) fn encode(settings: &SessionSettings) -> Result<Vec<u8>, String> {
+    let bytes = serde_json::to_vec_pretty(&FileData { version: file_version(settings), settings: settings.clone() }).map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_PROJECT_BYTES { Err("Session exceeds the supported size limit".into()) } else { Ok(bytes) }
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 struct LegacyProject {
@@ -426,11 +441,7 @@ impl Project {
         let expected = read_bounded(&path, MAX_PROJECT_BYTES)?;
         let offset_saved_before = OFFSET_MARKERS.map(|marker| path.with_extension(marker).exists());
         let (settings, has_saved_file) = if let Some(bytes) = &expected {
-            let data: FileData = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-            if data.version != file_version(&data.settings) {
-                return Err(format!("Unsupported session file version {}", data.version));
-            }
-            let mut settings = data.settings;
+            let mut settings = parse(bytes)?;
             migrate_song_offset(&mut settings, offset_saved_before);
             if let Some(root) = legacy_root
                 && (settings.unanchored.is_none()
@@ -477,6 +488,11 @@ impl Project {
         &self.path
     }
 
+    /// Every file a save of this session makes.
+    pub(crate) fn files(&self) -> Vec<PathBuf> {
+        std::iter::once(self.path.clone()).chain(OFFSET_MARKERS.map(|marker| self.path.with_extension(marker))).collect()
+    }
+
     pub(super) fn check_current(&self) -> Result<(), String> {
         if read_bounded(&self.path, MAX_PROJECT_BYTES)? != self.expected {
             return Err("The session file changed on disk. Reopen the latest session before saving.".into());
@@ -496,10 +512,7 @@ impl Project {
         if self.settings == settings {
             return finish();
         }
-        let bytes = serde_json::to_vec_pretty(&FileData { version: file_version(&settings), settings: settings.clone() }).map_err(|e| e.to_string())?;
-        if bytes.len() as u64 > MAX_PROJECT_BYTES {
-            return Err("Session exceeds the supported size limit".into());
-        }
+        let bytes = encode(&settings)?;
         let folder = self.path.parent().expect("project path has a folder");
         fs::create_dir_all(folder).map_err(|e| e.to_string())?;
         if let Some(expected) = &self.expected {

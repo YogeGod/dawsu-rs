@@ -1,0 +1,259 @@
+//! Packs a mapset and its data into a project file. The map and the data folder are only read.
+
+use super::paths::{Cleaner, Direction};
+use super::stores::{self, MapsetStore};
+use super::{DataRoots, Difficulty, EXTENSION, FORMAT, KEPT_VERSIONS, LocalPlaces, MANIFEST, MAP, Manifest, NeededFile, NeededPlugin, Origin, text};
+use crate::pending::PendingSample;
+use crate::project::Project;
+use crate::vst3::Vst3PluginInfo;
+use dawsu_foundation::safe_write::{self, BackupPolicy, WriteOutcome};
+use dawsu_keysounding::KeysoundProject;
+use dawsu_osu_format::{ArchiveWriter, OsuFile, OszLimits, ProjectArchive, mapset_files};
+use dawsu_sound_sets::library::new_id;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// What lazer plays as a video, and the containers mappers also use.
+const VIDEOS: [&str; 10] = ["mp4", "mov", "avi", "flv", "mpg", "mpeg", "wmv", "m4v", "mkv", "webm"];
+
+#[derive(Clone, Copy, Debug)]
+pub struct PackRequest<'a> {
+    /// The open difficulty. Its folder is what gets packed.
+    pub map: &'a Path,
+    pub roots: DataRoots<'a>,
+    /// The open keysound project, when it is kept somewhere else than dawsu!'s own place for it.
+    pub open_keysounds: Option<&'a Path>,
+    /// `None` when this map becomes a project now.
+    pub origin: Option<&'a Origin>,
+    /// The scanned plug-ins, to name the ones the map plays.
+    pub plugins: &'a [Vst3PluginInfo],
+}
+
+/// What was packed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Packed {
+    pub origin: Origin,
+    pub save_id: String,
+    pub needed_plugins: Vec<NeededPlugin>,
+    pub needed_files: Vec<NeededFile>,
+    /// Sounds a session names whose kept copy was gone already, so they are not in the file.
+    pub missing_sounds: Vec<String>,
+}
+
+/// Which file [`save_project`] may replace.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Expected {
+    /// The project that was opened or last saved, by its save ID.
+    Save(String),
+    /// Nothing is there, or the user agreed to replace what is.
+    Anything,
+}
+
+fn has_extension(name: &str, extensions: &[&str]) -> bool {
+    Path::new(name).extension().and_then(|e| e.to_str()).is_some_and(|e| extensions.iter().any(|x| e.eq_ignore_ascii_case(x)))
+}
+
+/// Writes the project to the new file `out` and reads it back fully. A failure leaves no file.
+pub fn pack_project(request: &PackRequest<'_>, out: &Path, cancel: &dyn Fn() -> bool, progress: &mut dyn FnMut(usize, usize)) -> Result<Packed, String> {
+    let writer = ArchiveWriter::create(out, OszLimits::default()).map_err(text)?;
+    let packed = write_entries(request, writer, cancel, progress)?;
+    match read_back(out, cancel) {
+        Ok(()) => Ok(packed),
+        Err(error) => {
+            let _ = std::fs::remove_file(out);
+            Err(error)
+        }
+    }
+}
+
+/// Reads every entry, then checks them as an open does: a project that would be refused later is
+/// never saved.
+fn read_back(out: &Path, cancel: &dyn Fn() -> bool) -> Result<(), String> {
+    let mut archive = ProjectArchive::open(out, OszLimits::default()).map_err(text)?;
+    archive.verify(cancel, &mut |_, _| {}).map_err(text)?;
+    match super::open::check(&mut archive, LocalPlaces::default(), cancel) {
+        Ok(_) => Ok(()),
+        Err(error) if cancel() => Err(error),
+        Err(error) => Err(format!("The project could not be opened again, so nothing was saved: {error}")),
+    }
+}
+
+fn write_entries(
+    request: &PackRequest<'_>,
+    mut writer: ArchiveWriter,
+    cancel: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<Packed, String> {
+    let map = request.map.canonicalize().map_err(|e| format!("Opening {}: {e}", dawsu_foundation::display_path(request.map)))?;
+    let folder = map.parent().ok_or("Missing mapset folder")?;
+    let open_difficulty = file_name(&map)?;
+    let files = mapset_files(folder).map_err(|e| e.to_string())?;
+    let difficulties: Vec<&String> = files.iter().filter(|name| !name.contains('/') && has_extension(name, &["osu"])).collect();
+
+    let songs = songs(folder, &difficulties)?;
+    let (videos, map_files): (Vec<&String>, Vec<&String>) =
+        files.iter().partition(|name| has_extension(name, &VIDEOS) && !songs.contains(&name.to_lowercase()));
+    let mut hashes = BTreeMap::new();
+    for (done, name) in map_files.iter().enumerate() {
+        let sha256 = writer.add_file(&format!("{MAP}{name}"), &folder.join(name), cancel).map_err(text)?;
+        hashes.insert((*name).clone(), sha256);
+        progress(done + 1, map_files.len());
+    }
+
+    let mut cleaner = Cleaner::new(Direction::Pack(LocalPlaces { plugins: request.plugins, files: None }));
+    let (mut listed, mut sounds) = (Vec::new(), BTreeSet::new());
+    for (n, name) in difficulties.into_iter().enumerate() {
+        let path = folder.join(name);
+        let reading = |what: &str, error: String| format!("{what} of {name} could not be read, so nothing was saved: {error}");
+        let mut entry = Difficulty { file: name.clone(), ..Default::default() };
+
+        let project = Project::load(request.roots.projects, request.roots.legacy, &path).map_err(|e| reading("The session", e))?;
+        if project.has_saved_file {
+            let mut settings = project.settings;
+            sounds.extend(settings.pending_samples.iter().flatten().map(|PendingSample { name, sha256 }| (sha256.to_ascii_lowercase(), name.clone())));
+            cleaner.session(&mut settings);
+            let entry_name = format!("data/sessions/{n}.json");
+            writer.add_bytes(&entry_name, &crate::project::encode(&settings)?).map_err(text)?;
+            entry.session = Some(entry_name);
+        }
+
+        let bound = stores::keysounds_path(&request.roots, &path);
+        let opened = request.open_keysounds.filter(|_| *name == open_difficulty);
+        let bytes = stores::read(opened.unwrap_or(&bound)).map_err(|e| reading("The keysound project", e))?;
+        if let (Some(gone), None) = (opened, &bytes) {
+            return Err(reading("The keysound project", format!("{} is not there any more.", dawsu_foundation::display_path(gone))));
+        }
+        if let Some(bytes) = bytes {
+            let json = String::from_utf8(bytes).map_err(|e| reading("The keysound project", e.to_string()))?;
+            let mut keysounds = KeysoundProject::from_json(&json).map_err(|e| reading("The keysound project", e.to_string()))?;
+            cleaner.keysounds(&mut keysounds);
+            let entry_name = format!("data/keysounds/{n}.dawsuks");
+            writer.add_bytes(&entry_name, keysounds.to_json().map_err(|e| e.to_string())?.as_bytes()).map_err(text)?;
+            entry.keysounds = Some(entry_name);
+        }
+
+        if let Some(bytes) = stores::read(&stores::generated_path(&request.roots, &path)).map_err(|e| reading("The Generate record", e))? {
+            let bytes = stores::checked_generated(&bytes).map_err(|e| reading("The Generate record", e))?;
+            let entry_name = format!("data/generated/{n}.json");
+            writer.add_bytes(&entry_name, &bytes).map_err(text)?;
+            entry.generated = Some(entry_name);
+        }
+        listed.push(entry);
+    }
+
+    for store in MapsetStore::ALL {
+        let path = store.path(&request.roots, folder);
+        let reading = |error: String| format!("{} could not be read, so nothing was saved: {error}", path.display());
+        if let Some(bytes) = stores::read(&path).map_err(reading)? {
+            writer.add_bytes(store.entry(), &store.checked(&bytes).map_err(reading)?).map_err(text)?;
+        }
+    }
+
+    let missing_sounds = add_sounds(&mut writer, request.roots.data, &sounds, cancel)?;
+
+    let mut origin = request.origin.cloned().unwrap_or_else(|| Origin { project_id: new_id("project"), imported: hashes, left_out_videos: Vec::new() });
+    for video in videos {
+        if !origin.left_out_videos.contains(video) {
+            origin.left_out_videos.push(video.clone());
+        }
+    }
+    let needed = cleaner.needed;
+    let packed = Packed {
+        origin,
+        save_id: new_id("save"),
+        needed_plugins: needed.plugins.into_iter().collect(),
+        needed_files: needed.files.into_iter().collect(),
+        missing_sounds,
+    };
+    let manifest = Manifest {
+        format: FORMAT,
+        dawsu_version: env!("CARGO_PKG_VERSION").into(),
+        project_id: packed.origin.project_id.clone(),
+        save_id: packed.save_id.clone(),
+        open_difficulty,
+        difficulties: listed,
+        imported: packed.origin.imported.clone(),
+        left_out_videos: packed.origin.left_out_videos.clone(),
+        needed_plugins: packed.needed_plugins.clone(),
+        needed_files: packed.needed_files.clone(),
+    };
+    writer.add_bytes(MANIFEST, &stores::encode(&manifest)?).map_err(text)?;
+    writer.finish().map_err(text)?;
+    Ok(packed)
+}
+
+fn file_name(path: &Path) -> Result<String, String> {
+    Ok(path.file_name().and_then(|n| n.to_str()).ok_or("The difficulty has no usable file name.")?.to_owned())
+}
+
+/// The files the difficulties name as their song, lowercased, with `/`: a video can be one.
+fn songs(folder: &Path, difficulties: &[&String]) -> Result<BTreeSet<String>, String> {
+    let mut songs = BTreeSet::new();
+    for name in difficulties {
+        let bytes = std::fs::read(folder.join(name)).map_err(|e| format!("Reading {name}: {e}"))?;
+        songs.extend(OsuFile::read(bytes).file.general("AudioFilename").map(|song| song.trim().replace('\\', "/").to_lowercase()));
+    }
+    Ok(songs)
+}
+
+/// The kept copies the sessions still play. Returns the names of those that are gone.
+fn add_sounds(writer: &mut ArchiveWriter, data: &Path, sounds: &BTreeSet<(String, String)>, cancel: &dyn Fn() -> bool) -> Result<Vec<String>, String> {
+    let (mut added, mut missing) = (BTreeSet::new(), Vec::new());
+    for (sha256, name) in sounds {
+        let kept = super::kept_name(sha256, name).ok_or_else(|| format!("The kept copy of {name} has no valid checksum."))?;
+        let path = data.join("pending-samples").join(&kept);
+        if added.contains(&kept) {
+            continue;
+        }
+        if !path.is_file() {
+            missing.push(name.clone());
+            continue;
+        }
+        if writer.add_file(&format!("data/pending/{kept}"), &path, cancel).map_err(text)? != *sha256 {
+            return Err(format!("The kept copy of {name} changed, so nothing was saved."));
+        }
+        added.insert(kept);
+    }
+    Ok(missing)
+}
+
+/// Packs beside `target` and puts the finished file in place. The file that was there goes into
+/// `backups`, where the last five versions are kept. When a step fails, or `target` is not the
+/// `expected` file any more, `target` stays as it is.
+pub fn save_project(
+    request: &PackRequest<'_>,
+    target: &Path,
+    expected: &Expected,
+    backups: &Path,
+    cancel: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<(Packed, WriteOutcome), String> {
+    if !has_extension(&file_name(target)?, &[EXTENSION]) {
+        return Err(format!("A dawsu! project file ends in .{EXTENSION}."));
+    }
+    let folder = target.parent().filter(|p| !p.as_os_str().is_empty()).ok_or("Choose a folder for the project file.")?;
+    let folder = folder.canonicalize().map_err(|e| format!("Opening {}: {e}", folder.display()))?;
+    let mapset = request.map.parent().ok_or("Missing mapset folder")?.canonicalize().map_err(|e| e.to_string())?;
+    if folder.starts_with(&mapset) {
+        return Err("Save the project outside the map's own folder.".into());
+    }
+    let temp = temporary(&folder, &file_name(target)?);
+    let packed = pack_project(request, &temp, cancel, progress)?;
+    let is_current = || match expected {
+        Expected::Anything => Ok(true),
+        Expected::Save(id) => match target.try_exists() {
+            // The file was moved or deleted meanwhile: there is nothing to write over.
+            Ok(false) => Ok(true),
+            Ok(true) => super::save_id(target).map(|now| now == *id).or(Ok(false)),
+            Err(e) => Err(io::Error::other(e)),
+        },
+    };
+    let written = safe_write::publish(&temp, target, &is_current, &BackupPolicy::new(backups, KEPT_VERSIONS)).map_err(|e| e.to_string())?;
+    Ok((packed, written))
+}
+
+/// A free name beside the target that an `.osz` export and the next pack leave out.
+fn temporary(folder: &Path, name: &str) -> PathBuf {
+    folder.join(format!(".{name}.partial-{}", new_id("pack")))
+}

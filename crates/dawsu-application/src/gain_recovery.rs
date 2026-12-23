@@ -41,13 +41,25 @@ struct AuthoredMoment {
 impl AuthoredMoment {
     /// Whether the hit plays the `recorded` sounds `now`. One it plays from its own file, not
     /// through a mix, may have new audio under the same name: it is still the hit the mapper drew.
-    /// `files` are the lanes whose sound may be new.
-    fn same_sounds(&self, now: &[Voice], recorded: &[Voice], files: &std::collections::BTreeSet<String>) -> bool {
+    /// So may a default sound, also in a mix, which stays as it was rendered.
+    fn same_sounds(&self, now: &[Voice], recorded: &[Voice], new: &MayBeNew) -> bool {
         let same = |a: &Voice, b: &Voice| (&a.lane, a.volume, &a.digest) == (&b.lane, b.volume, &b.digest);
         let unmixed = |voice: &Voice| [&self.sources, &self.output].iter().all(|voices| voices.iter().any(|v| same(v, voice)));
-        let replaced = |now: &Voice, then: &Voice| files.contains(&then.lane) && unmixed(then) && *now == Voice { digest: now.digest.clone(), ..then.clone() };
-        now.len() == recorded.len() && now.iter().zip(recorded).all(|(now, then)| now == then || replaced(now, then))
+        same_voices(now, recorded, new, |now, then| new.files.contains(&then.lane) && unmixed(then) && now.same_hit(then))
     }
+}
+
+/// Which recorded sounds may have other audio now.
+struct MayBeNew {
+    /// The lanes that play a file of the map that is there.
+    files: std::collections::BTreeSet<String>,
+    /// Another computer, or another default sounds folder, has other default sounds.
+    defaults: bool,
+}
+
+fn same_voices(now: &[Voice], recorded: &[Voice], new: &MayBeNew, replaced: impl Fn(&Voice, &Voice) -> bool) -> bool {
+    let same = |now: &Voice, then: &Voice| now.same_hit(then) && (now.digest == then.digest || new.defaults && now.skin && then.is_default());
+    now.len() == recorded.len() && now.iter().zip(recorded).all(|(now, then)| same(now, then) || replaced(now, then))
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -62,8 +74,23 @@ struct Voice {
     lane: String,
     volume: i32,
     digest: String,
+    /// It played the default sound, not a file of the map. Older builds ignore the field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    skin: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     strike: Option<dawsu_hitsounding::model::DrumStrike>,
+}
+
+impl Voice {
+    /// The same hit, whatever audio it plays.
+    fn same_hit(&self, other: &Voice) -> bool {
+        (&self.lane, self.volume, &self.strike) == (&other.lane, other.volume, &other.strike)
+    }
+
+    /// A record from before `skin` says it only for index 0, which never plays a file of the map.
+    fn is_default(&self) -> bool {
+        self.skin || self.lane.starts_with("Skin|")
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -186,7 +213,8 @@ impl<'a> Assets<'a> {
             self.digests.insert(sample.clone(), digest.clone());
             digest
         };
-        Ok(Voice { lane: lane_key(sample), volume, digest, strike: None })
+        let skin = hits.lane(sample).is_some_and(|lane| lane.source == dawsu_hitsounding::LaneSource::Skin);
+        Ok(Voice { lane: lane_key(sample), volume, digest, skin, strike: None })
     }
 
     fn voices(&mut self, hits: &Hitsounds, moment: &Moment) -> Result<Vec<Voice>, String> {
@@ -496,12 +524,14 @@ pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &P
     let original = document.composer.hitsounds();
     // Only a file that is there can be a new version. After an interrupted save, which leaves a
     // pending record, new audio can belong to hits this record does not have.
-    let files: std::collections::BTreeSet<_> = original
+    let settled = recovery.pending.is_none();
+    let files = original
         .lanes()
         .iter()
-        .filter(|lane| recovery.pending.is_none() && matches!(lane.source, dawsu_hitsounding::LaneSource::File(_)))
+        .filter(|lane| settled && matches!(lane.source, dawsu_hitsounding::LaneSource::File(_)))
         .map(|lane| lane_key(&lane.identity))
         .collect();
+    let new = MayBeNew { files, defaults: settled };
     let by_location: BTreeMap<_, _> =
         original.moments().iter().enumerate().filter_map(|(index, moment)| Some((location(moment.place())?, MomentId(index)))).collect();
     let mut restored = original.clone();
@@ -521,7 +551,7 @@ pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &P
         let id = *by_location.get(&(object.line(), saved.node)).ok_or("Saved hit point is missing")?;
         let moment = original.moment(id);
         let output = output_assets.voices(original, moment)?;
-        if moment.time().ms().to_bits() != saved.time_bits || !saved.same_sounds(&output, &saved.output, &files) {
+        if moment.time().ms().to_bits() != saved.time_bits || !saved.same_sounds(&output, &saved.output, &new) {
             if saved.sources.iter().any(|source| output.iter().any(|played| played.lane == source.lane && played.digest != source.digest)) {
                 return Err("An original sample changed".into());
             }
@@ -556,7 +586,8 @@ pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &P
                     return Err("Invalid source moment for this circle".into());
                 }
                 let loose = restored.add_moment(time, group.default_volume);
-                if restore_voices(&mut restored, loose, group.default_volume, &group.voices, &mut source_assets)? != group.voices {
+                let sources = restore_voices(&mut restored, loose, group.default_volume, &group.voices, &mut source_assets)?;
+                if !same_voices(&sources, &group.voices, &new, |_, _| false) {
                     return Err("An original sample changed".into());
                 }
             }
@@ -569,7 +600,7 @@ pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &P
             }
         }
         let sources = restore_voices(&mut restored, id, saved.default_volume, &saved.sources, &mut source_assets)?;
-        if !saved.same_sounds(&sources, &saved.sources, &files) {
+        if !saved.same_sounds(&sources, &saved.sources, &new) {
             return Err("An original sample changed".into());
         }
     }
