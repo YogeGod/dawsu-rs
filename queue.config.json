@@ -476,7 +476,7 @@
     "cloud": false,
     "follow": false
   },
-  "ownerQuestions": {"mode":"remind", "format": "plain", "reminder": "ladder"},
+  "ownerQuestions": {"mode":"remind", "format": "plain", "reminder": "ladder", "popup": true},
   "learning": {"proposals":true},
   "processGuard": {"autoKill":true},
   "awayLoop": {"offer":true},
