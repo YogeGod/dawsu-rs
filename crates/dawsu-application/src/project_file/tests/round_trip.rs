@@ -164,7 +164,7 @@ fn an_old_editor_session_and_an_open_keysound_file_come_along() {
     let scratch = Scratch::new("project-file-legacy");
     let (here, there) = (Computer::new(&scratch, "here"), Computer::new(&scratch, "there"));
     let map = mapset(&scratch);
-    let key = dawsu_foundation::display_path(&map.canonicalize().unwrap()).to_lowercase();
+    let key = dawsu_foundation::display_path(map.canonicalize().unwrap()).to_lowercase();
     let hash = dawsu_foundation::digest::sha256_hex(key.as_bytes());
     let legacy = scratch.path("old-editor");
     std::fs::create_dir_all(&legacy).unwrap();
@@ -185,6 +185,51 @@ fn an_old_editor_session_and_an_open_keysound_file_come_along() {
     assert_eq!(session.unanchored.unwrap().len(), 1);
     let json = std::fs::read_to_string(stores::keysounds_path(&there.roots(), &opened.map)).unwrap();
     assert!(json.contains("Elsewhere"));
+}
+
+/// Generate names its difficulty after the song, and many artists and titles have a comma.
+#[test]
+fn a_generated_difficulty_with_a_comma_in_its_name_comes_along() {
+    let scratch = Scratch::new("project-file-comma");
+    let (here, there) = (Computer::new(&scratch, "here"), Computer::new(&scratch, "there"));
+    let map = mapset(&scratch);
+    let source = dawsu_osu_format::OsuFile::read(MAP_TEXT.replace("Artist:Artist", "Artist:One, Two").into_bytes()).file;
+    let name = dawsu_hitsounding::generate::file_name_for(&source, "hard.osu", "Hitsounds");
+    assert_eq!(name, "One, Two - Song (Mapper) [Hitsounds].osu");
+    let record = json!({"version": 1, "file_name": name, "sha256": "0", "mixes": ["normal-hitnormal9.wav"]});
+    let bytes = serde_json::to_vec(&record).unwrap();
+    stores::create(&stores::generated_path(&here.roots(), &map.canonicalize().unwrap()), &bytes).unwrap();
+
+    let file = scratch.path("Song.dawsuhs");
+    here.pack(&map, &file).unwrap();
+    let opened = there.open(&file, &scratch.path("there/one")).unwrap();
+    let kept: Value = serde_json::from_slice(&std::fs::read(stores::generated_path(&there.roots(), &opened.map)).unwrap()).unwrap();
+    assert_eq!(kept, record);
+}
+
+#[test]
+fn an_open_keysound_file_that_is_gone_stops_the_pack() {
+    let scratch = Scratch::new("project-file-keysounds-gone");
+    let here = Computer::new(&scratch, "here");
+    let map = mapset(&scratch);
+    let gone = scratch.path("moved-away.dawsuks");
+    let request = PackRequest { map: &map, roots: here.roots(), open_keysounds: Some(&gone), origin: None, plugins: &[] };
+    let error = pack_project(&request, &scratch.path("Song.dawsuhs"), RUN, &mut |_, _| {}).unwrap_err();
+    assert!(error.contains("keysound project of hard.osu") && error.contains("so nothing was saved"), "{error}");
+    assert!(!scratch.path("Song.dawsuhs").exists());
+}
+
+#[test]
+fn a_video_that_was_added_later_is_listed_as_left_out() {
+    let scratch = Scratch::new("project-file-later-video");
+    let here = Computer::new(&scratch, "here");
+    let map = mapset(&scratch);
+    let first = here.pack(&map, &scratch.path("a.dawsuhs")).unwrap();
+    std::fs::write(map.with_file_name("later.avi"), b"later").unwrap();
+    let request = PackRequest { map: &map, roots: here.roots(), open_keysounds: None, origin: Some(&first.origin), plugins: &[] };
+    let again = pack_project(&request, &scratch.path("b.dawsuhs"), RUN, &mut |_, _| {}).unwrap();
+    assert_eq!(again.origin.left_out_videos, ["video.mp4", "later.avi"]);
+    assert_eq!(again.origin.imported, first.origin.imported);
 }
 
 #[test]

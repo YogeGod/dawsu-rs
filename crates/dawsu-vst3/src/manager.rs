@@ -848,7 +848,7 @@ mod tests {
                 host_executable: exe,
                 shm_name: "dawsu_test_unused".into(),
                 parent_pid: std::process::id(),
-                plugin_path: PathBuf::from("Fake.vst3"),
+                plugin_path: root.join("Fake.vst3"),
                 plugin_uid: None,
                 offline: false,
                 sample_rate_hz: 44_100,

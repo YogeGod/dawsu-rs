@@ -58,13 +58,24 @@ fn has_extension(name: &str, extensions: &[&str]) -> bool {
 pub fn pack_project(request: &PackRequest<'_>, out: &Path, cancel: &dyn Fn() -> bool, progress: &mut dyn FnMut(usize, usize)) -> Result<Packed, String> {
     let writer = ArchiveWriter::create(out, OszLimits::default()).map_err(text)?;
     let packed = write_entries(request, writer, cancel, progress)?;
-    let read_back = ProjectArchive::open(out, OszLimits::default()).and_then(|mut archive| archive.verify(cancel, &mut |_, _| {}));
-    match read_back {
+    match read_back(out, cancel) {
         Ok(()) => Ok(packed),
         Err(error) => {
             let _ = std::fs::remove_file(out);
-            Err(text(error))
+            Err(error)
         }
+    }
+}
+
+/// Reads every entry, then checks them as an open does: a project that would be refused later is
+/// never saved.
+fn read_back(out: &Path, cancel: &dyn Fn() -> bool) -> Result<(), String> {
+    let mut archive = ProjectArchive::open(out, OszLimits::default()).map_err(text)?;
+    archive.verify(cancel, &mut |_, _| {}).map_err(text)?;
+    match super::open::check(&mut archive, LocalPlaces::default(), cancel) {
+        Ok(_) => Ok(()),
+        Err(error) if cancel() => Err(error),
+        Err(error) => Err(format!("The project could not be opened again, so nothing was saved: {error}")),
     }
 }
 
@@ -108,8 +119,12 @@ fn write_entries(
         }
 
         let bound = stores::keysounds_path(&request.roots, &path);
-        let source = request.open_keysounds.filter(|_| *name == open_difficulty).unwrap_or(&bound);
-        if let Some(bytes) = stores::read(source).map_err(|e| reading("The keysound project", e))? {
+        let opened = request.open_keysounds.filter(|_| *name == open_difficulty);
+        let bytes = stores::read(opened.unwrap_or(&bound)).map_err(|e| reading("The keysound project", e))?;
+        if let (Some(gone), None) = (opened, &bytes) {
+            return Err(reading("The keysound project", format!("{} is not there any more.", dawsu_foundation::display_path(gone))));
+        }
+        if let Some(bytes) = bytes {
             let json = String::from_utf8(bytes).map_err(|e| reading("The keysound project", e.to_string()))?;
             let mut keysounds = KeysoundProject::from_json(&json).map_err(|e| reading("The keysound project", e.to_string()))?;
             cleaner.keysounds(&mut keysounds);
@@ -137,11 +152,12 @@ fn write_entries(
 
     let missing_sounds = add_sounds(&mut writer, request.roots.data, &sounds, cancel)?;
 
-    let origin = request.origin.cloned().unwrap_or_else(|| Origin {
-        project_id: new_id("project"),
-        imported: hashes,
-        left_out_videos: videos.into_iter().cloned().collect(),
-    });
+    let mut origin = request.origin.cloned().unwrap_or_else(|| Origin { project_id: new_id("project"), imported: hashes, left_out_videos: Vec::new() });
+    for video in videos {
+        if !origin.left_out_videos.contains(video) {
+            origin.left_out_videos.push(video.clone());
+        }
+    }
     let needed = cleaner.needed;
     let packed = Packed {
         origin,

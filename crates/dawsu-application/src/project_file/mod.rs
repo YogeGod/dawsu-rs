@@ -44,7 +44,8 @@ pub struct DataRoots<'a> {
     pub legacy: Option<&'a Path>,
 }
 
-/// What a project remembers about the map it was made from. It stays the same at every save.
+/// What a project remembers about the map it was made from. It stays the same at every save, but
+/// for a video that was added later.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Origin {
     pub project_id: String,

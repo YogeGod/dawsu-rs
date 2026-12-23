@@ -338,6 +338,23 @@ fn publish_keeps_the_five_versions_before_the_new_one() {
 }
 
 #[test]
+fn a_publish_that_fails_keeps_no_extra_copy_that_would_push_out_an_older_version() {
+    let s = Scratch::new("publish-fails-often");
+    let target = s.path("Song.dawsuhs");
+    let policy = BackupPolicy::new(s.path("backups"), 5);
+    for i in 0..6 {
+        safe_write::publish(&finished(&s, format!("v{i}").as_bytes()), &target, &|| Ok(true), &policy).unwrap();
+    }
+    for _ in 0..5 {
+        assert!(safe_write::publish(&s.path("missing"), &target, &|| Ok(true), &policy).is_err());
+    }
+    safe_write::publish(&finished(&s, b"v6"), &target, &|| Ok(true), &policy).unwrap();
+    let mut kept: Vec<Vec<u8>> = all_backups(&s.path("backups")).iter().map(|p| fs::read(p).unwrap()).collect();
+    kept.sort();
+    assert_eq!(kept, [b"v1", b"v2", b"v3", b"v4", b"v5"].map(|v| v.to_vec()));
+}
+
+#[test]
 fn publish_refuses_a_target_that_is_no_longer_the_opened_one() {
     let s = Scratch::new("publish-changed");
     let target = s.path("Song.dawsuhs");

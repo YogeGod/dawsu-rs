@@ -129,6 +129,9 @@ fn contents_that_do_not_fit_the_file_are_refused() {
     refused("one difficulty twice", &|m| m["difficulties"][0]["file"] = json!("hard.osu"));
     refused("one session twice", &|m| m["difficulties"][0]["session"] = json!("data/sessions/1.json"));
     refused("a map file as a session", &|m| m["difficulties"][0]["session"] = json!("map/audio.mp3"));
+    for outside in ["../../evil.osu", "C:/evil.osu", r"\\server\share\evil.osu"] {
+        refused("an imported file outside the map", &|m| m["imported"][outside] = json!("0"));
+    }
     let error = case.refused("an entry nothing names", |e| {
         e.insert("data/other.json".into(), b"{}".to_vec());
     });
@@ -204,6 +207,14 @@ fn a_stop_or_a_failure_half_way_removes_what_was_made() {
     assert!(open_project(&request, RUN, &mut |_, _| {}).is_err());
     assert_eq!(tree(&case.there.data).keys().collect::<Vec<_>>(), ["pending-samples"], "every record is gone again");
     assert!(!folder.exists());
+
+    // A marker an earlier session left under the same name is not this open's to remove.
+    let map = folder.parent().unwrap().canonicalize().unwrap().join("bad").join("map").join("hard.osu");
+    let marker = Project::load(&case.there.projects, None, &map).unwrap().files().pop().unwrap();
+    stores::create(&marker, b"").unwrap();
+    assert!(open_project(&request, RUN, &mut |_, _| {}).is_err());
+    assert!(marker.exists(), "what was there before stays");
+    assert_eq!(tree(&case.there.data).len(), 2, "and everything this open made is gone");
 }
 
 #[test]

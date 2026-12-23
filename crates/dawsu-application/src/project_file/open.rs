@@ -8,7 +8,7 @@ use crate::pending;
 use crate::project::{Project, SessionSettings};
 use dawsu_foundation::safe_write;
 use dawsu_keysounding::KeysoundProject;
-use dawsu_osu_format::{OszLimits, ProjectArchive};
+use dawsu_osu_format::{OszLimits, ProjectArchive, check_map_path};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -44,7 +44,7 @@ struct DifficultyData {
 }
 
 /// Everything in the file, checked, before anything is written.
-struct Checked {
+pub(super) struct Checked {
     manifest: Manifest,
     map_files: Vec<String>,
     difficulties: Vec<DifficultyData>,
@@ -55,8 +55,11 @@ struct Checked {
     missing_files: Vec<NeededFile>,
 }
 
-fn check(archive: &mut ProjectArchive, places: LocalPlaces<'_>, cancel: &dyn Fn() -> bool) -> Result<Checked, String> {
+pub(super) fn check(archive: &mut ProjectArchive, places: LocalPlaces<'_>, cancel: &dyn Fn() -> bool) -> Result<Checked, String> {
     let manifest = read_manifest(archive)?;
+    if let Some(outside) = manifest.imported.keys().find(|name| check_map_path(name).is_err()) {
+        return Err(damaged(outside));
+    }
     let mut left: BTreeSet<String> = archive.names().filter(|name| *name != MANIFEST).map(str::to_owned).collect();
     let map_files: Vec<String> = left.iter().filter_map(|name| name.strip_prefix(MAP)).map(str::to_owned).collect();
     left.retain(|name| !name.starts_with(MAP));
@@ -206,8 +209,8 @@ pub fn open_project(request: &OpenRequest<'_>, cancel: &dyn Fn() -> bool, progre
     })
 }
 
-/// Puts the records in their places for the new folder. Each path is noted before its file is
-/// made. One that is there already belongs to another folder: it is refused and never removed.
+/// Puts the records in their places for the new folder, and notes each one once it is made. One
+/// that is there already belongs to another folder: it is refused and never removed.
 fn write_records(checked: &Checked, roots: DataRoots<'_>, folder: &Path, made: &mut Made) -> Result<(), String> {
     let mut create = |path: PathBuf, bytes: &[u8]| {
         stores::create(&path, bytes)?;
@@ -232,11 +235,11 @@ fn write_records(checked: &Checked, roots: DataRoots<'_>, folder: &Path, made: &
         if project.has_saved_file {
             return Err("A session for this folder is there already.".into());
         }
-        let files = project.files();
-        let saved = project.save(settings.clone());
-        // Also after a failed save: it can have made its marker files.
-        made.records.extend(files);
-        saved?;
+        // An earlier session can have left its marker files, which are not ours to remove. A
+        // failed save makes none.
+        let new: Vec<PathBuf> = project.files().into_iter().filter(|file| !file.exists()).collect();
+        project.save(settings.clone())?;
+        made.records.extend(new);
     }
     Ok(())
 }

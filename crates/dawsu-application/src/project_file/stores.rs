@@ -101,7 +101,8 @@ pub(super) fn generated_path(roots: &DataRoots<'_>, map: &Path) -> PathBuf {
 
 pub(super) fn checked_generated(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let receipt = generate_receipt::parse(bytes)?;
-    receipt.names().try_for_each(pending::bare_name)?;
+    // Generate names its difficulty after the song, so unlike a sample's name it can have a comma.
+    receipt.names().try_for_each(|name| pending::bare_name(&name.replace(',', "_")))?;
     encode(&receipt)
 }
 

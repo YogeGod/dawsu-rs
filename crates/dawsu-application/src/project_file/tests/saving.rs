@@ -118,6 +118,22 @@ fn a_failed_backup_or_an_unreadable_record_keeps_the_old_file() {
     case.unchanged(&old);
 }
 
+/// A record that packs but that Open refuses would only show when the work is needed again.
+#[test]
+fn a_project_that_could_not_be_opened_again_is_not_saved() {
+    let case = Case::new("project-save-unopenable");
+    case.save(&Expected::Anything).unwrap();
+    let old = std::fs::read(&case.target).unwrap();
+    let sha256 = dawsu_foundation::digest::sha256_hex(b"sound");
+    stores::create(&case.here.data.join("pending-samples").join(format!("{sha256}.wav")), b"sound").unwrap();
+    case.here.save_session(&case.map, |s| {
+        s.pending_samples = Some(vec![crate::pending::PendingSample { name: "sub/soft-hitclap5.wav".into(), sha256: sha256.clone() }]);
+    });
+    let error = case.save(&Expected::Anything).unwrap_err();
+    assert!(error.contains("so nothing was saved"), "{error}");
+    case.unchanged(&old);
+}
+
 #[cfg(windows)]
 #[test]
 fn a_target_another_program_holds_keeps_the_old_file() {

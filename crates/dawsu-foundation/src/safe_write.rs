@@ -189,11 +189,11 @@ fn publish_checked(temp: &Path, target: &Path, is_current: &dyn Fn() -> std::io:
     }
     let backup_dir = backup_folder_for(target, backups.folder());
     let name = file_name(target);
-    match File::open(target) {
-        Ok(mut old) => keep_backup_with(&backup_dir, &name, |file| std::io::copy(&mut old, file).map(|_| ()))?,
-        Err(e) if e.kind() == ErrorKind::NotFound => {}
+    let kept = match File::open(target) {
+        Ok(mut old) => Some(keep_backup_with(&backup_dir, &name, |file| std::io::copy(&mut old, file).map(|_| ()))?),
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
         Err(e) => return Err(Error::io("reading the target", target, e)),
-    }
+    };
     let mut waits = REPLACE_WAITS.iter();
     loop {
         // Again just before replacing, and before every retry.
@@ -203,7 +203,13 @@ fn publish_checked(temp: &Path, target: &Path, is_current: &dyn Fn() -> std::io:
         match fs::rename(temp, target) {
             Ok(()) => break,
             Err(e) if wait_if_held(&e, &mut waits) => continue,
-            Err(e) => return Err(Error::io("replacing the target", target, e)),
+            Err(e) => {
+                // The target is still there, so its copy would only push an older version out.
+                if let Some(kept) = kept {
+                    let _ = fs::remove_file(kept);
+                }
+                return Err(Error::io("replacing the target", target, e));
+            }
         }
     }
     Ok(WriteOutcome::Saved { warnings: prune(&backup_dir, &name, backups.keep()) })
@@ -303,10 +309,11 @@ fn existing_backups(dir: &Path, name: &str) -> Vec<(u64, PathBuf)> {
 }
 
 fn keep_backup(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), Error> {
-    keep_backup_with(dir, name, |file| file.write_all(bytes))
+    keep_backup_with(dir, name, |file| file.write_all(bytes)).map(|_| ())
 }
 
-fn keep_backup_with(dir: &Path, name: &str, write: impl FnOnce(&mut File) -> std::io::Result<()>) -> Result<(), Error> {
+/// Keeps a new backup and returns where it is.
+fn keep_backup_with(dir: &Path, name: &str, write: impl FnOnce(&mut File) -> std::io::Result<()>) -> Result<PathBuf, Error> {
     fs::create_dir_all(dir).map_err(|e| Error::io("creating the backup folder", dir, e))?;
     let mut next = existing_backups(dir, name).last().map_or(1, |(n, _)| n + 1);
     loop {
@@ -316,10 +323,13 @@ fn keep_backup_with(dir: &Path, name: &str, write: impl FnOnce(&mut File) -> std
             Ok(mut file) => {
                 let written = write(&mut file).and_then(|()| file.sync_all());
                 drop(file);
-                return written.map_err(|e| {
-                    let _ = fs::remove_file(&path);
-                    Error::io("writing the backup", &path, e)
-                });
+                return match written {
+                    Ok(()) => Ok(path),
+                    Err(e) => {
+                        let _ = fs::remove_file(&path);
+                        Err(Error::io("writing the backup", &path, e))
+                    }
+                };
             }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => next += 1,
             Err(e) => return Err(Error::io("creating the backup", &path, e)),
