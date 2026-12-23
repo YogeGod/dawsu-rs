@@ -134,8 +134,11 @@ pub(crate) struct State {
     sections: sections_ui::Cache,
     /// How far the rows were scrolled last frame.
     scrolled: f32,
-    /// Up/Down moved the selection: the next frame scrolls the selected row into view.
+    /// Up/Down moved the selection: the selected row is scrolled into view until it is unfolded.
     reveal: bool,
+    /// The last click on a row. A second one at the same place opens that row, wherever the rows
+    /// went in between.
+    first_click: Option<FirstClick>,
     /// The song length the last frame was drawn against.
     duration: f64,
     background: Background,
@@ -144,6 +147,14 @@ pub(crate) struct State {
     /// How far the mapset's hitsounds are, for an Overview revision.
     progress: Option<(u64, MapProgress)>,
     slide: Slide,
+}
+
+/// A click that selected a row.
+#[derive(Clone, Debug)]
+struct FirstClick {
+    path: PathBuf,
+    at: egui::Pos2,
+    time: f64,
 }
 
 /// The rows' places last frame, and a glide from an old order to a new one.
@@ -353,8 +364,9 @@ impl Native {
                 self.app.seek_timeline(ms);
                 self.app.notify_outbound_seek(ms);
                 // Close enough to see one hit from the next; closer stays as close as it was.
-                let half = (self.overview.duration * self.overview.view.span() / 2.0).min(DIFFERENCE_MS);
-                let to = view::View::around(ms - half, ms + half, self.overview.duration);
+                let duration = self.overview.duration;
+                let (now, close) = (self.overview.view_target(), view::View::around(ms - DIFFERENCE_MS, ms + DIFFERENCE_MS, duration));
+                let to = if now.zoom >= close.zoom { now.centred(ms, duration) } else { close };
                 self.overview.glide_to(ui, to);
             }
             Some(Ask::Songs) => self.start.home = true,

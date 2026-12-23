@@ -1,7 +1,9 @@
 //! One frame of the Overview: `map_scene::layout` places the parts, this file fills them.
 
 use super::row::{self, Cx, Place, info_text};
-use super::{Ask, ROW_TALLEST, State, UNFOLD_S, bar, differences, integrity, is_still, picture, rows, ruler, sections_ui, strip, view, volume_lane};
+use super::{
+    Ask, FirstClick, ROW_TALLEST, State, UNFOLD_S, bar, differences, integrity, is_still, openable, picture, rows, ruler, sections_ui, strip, view, volume_lane,
+};
 use crate::map_scene::background::Picture;
 use crate::map_scene::layout::{self, Inputs, Layout, RowIn};
 use crate::map_scene::paint::{self, INSET};
@@ -150,12 +152,19 @@ pub(super) fn show(
     ui.painter().rect_filled(Rect::from_min_max(l.rows_view.min, pos2(l.time_left(), l.rows_view.bottom())), 0.0, p.panel);
     let cx = Cx { app, p, names_w: l.names_w, duration, playhead, anchor, stars: &ov.stars, grid: &grid, progress: &progress, stale, still: !moving };
     let mut list = egui::ScrollArea::vertical().id_salt("overview-rows").auto_shrink(false);
-    if std::mem::take(&mut st.reveal)
+    // The main row stays at the top while the others scroll under it, unless it is too high.
+    let is_pinned = |row: &DiffSummary, h: f32| is_main(row) && h < l.rows_view.height() * PINNED_SHARE;
+    if st.reveal
         && let Some(i) = order.iter().position(|&i| st.selected.as_ref() == Some(&ov.rows[i].path))
     {
-        let (top, bottom, height) = (l.rows[i].y, l.rows[i].y + l.rows[i].h, l.rows_view.height());
-        list = list.vertical_scroll_offset(if top < st.scrolled { top } else { st.scrolled.max(bottom - height) });
+        let pinned = if i > 0 && is_pinned(&ov.rows[order[0]], l.rows[0].h) { l.rows[0].h } else { 0.0 };
+        let (top, bottom, height) = (l.rows[i].y - pinned, l.rows[i].y + l.rows[i].h, l.rows_view.height());
+        // A row that does not fit under the main one shows its top.
+        list = list.vertical_scroll_offset(if top < st.scrolled { top } else { st.scrolled.max(bottom - height).min(top) });
     }
+    st.reveal &= order.iter().zip(&unfolds).any(|(&i, r)| r.open != f32::from(u8::from(st.selected.as_ref() == Some(&ov.rows[i].path))));
+    let second = second_click(ui, st);
+    let shown = (st.vol.on, st.differences.open);
     let mut scrolled = 0.0;
     list.show_viewport(&mut part(ui, "rows", l.rows_view), |ui, viewport| {
         scrolled = viewport.min.y;
@@ -164,7 +173,7 @@ pub(super) fn show(
         for i in (0..order.len()).rev() {
             let row = &ov.rows[order[i]];
             let mut rect = l.row(i, viewport.min.y).translate(vec2(0.0, offsets[i]));
-            if is_main(row) && rect.height() < l.rows_view.height() * PINNED_SHARE {
+            if is_pinned(row, rect.height()) {
                 rect = rect.translate(vec2(0.0, (l.rows_view.top() - rect.top()).max(0.0)));
             }
             if rect.intersects(l.rows_view) {
@@ -174,6 +183,17 @@ pub(super) fn show(
         }
     });
     st.scrolled = scrolled;
+    if !ui.input(|i| i.pointer.any_down()) {
+        // A drag whose lane went away never saw the button come up.
+        st.vol.drag = None;
+    }
+    if let Some(FirstClick { path, at, .. }) = second {
+        // Nothing that slid under the pointer takes this click.
+        (st.vol.on, st.differences.open) = shown;
+        let ms = if at.x >= l.time_left() && m.valid() { m.ms_at(at.x) } else { playhead };
+        ask = ov.rows.iter().find(|row| row.path == path).filter(|row| openable(row)).map(|row| Ask::Open { path: row.path.clone(), ms });
+        st.selected = Some(path);
+    }
 
     // Over the rows: the hovered section, the editor's cycle and playhead, and where you stopped.
     let rows_bottom = (l.rows_view.top() + l.rows_h - st.scrolled).min(l.rows_view.bottom());
@@ -192,6 +212,15 @@ pub(super) fn show(
     }
     info(ui, st, selected.as_ref(), l.info, playhead, &p);
     (ask, actions)
+}
+
+/// The first click on a row, in the frame its double-click ends. The first click unfolds the row
+/// and folds another, so the second one can land on a button or on the next row.
+fn second_click(ui: &egui::Ui, st: &mut State) -> Option<FirstClick> {
+    let (delay, reach) = ui.ctx().options(|o| (o.input_options.max_double_click_delay, o.input_options.max_click_dist));
+    let (double, time, at) = ui.input(|i| (i.pointer.button_double_clicked(egui::PointerButton::Primary), i.time, i.pointer.interact_pos()));
+    let first = st.first_click.take_if(|first| double || time - first.time > delay)?;
+    (double && time - first.time <= delay && at.is_some_and(|at| at.distance(first.at) < reach)).then_some(first)
 }
 
 /// A child `Ui` for one part of the screen, cut to it.

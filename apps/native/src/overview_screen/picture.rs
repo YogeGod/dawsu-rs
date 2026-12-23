@@ -83,8 +83,8 @@ pub(super) fn show(
     ask
 }
 
-/// A line beside the buttons on a dark plate, so it reads on any picture; above them when it does
-/// not fit there.
+/// A line beside the buttons on a dark plate, so it reads on any picture. A long one is cut off
+/// there; the whole text shows on hover.
 #[expect(clippy::too_many_arguments, reason = "a text and where it goes")]
 fn notice(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, x: f32, y: f32, text: &str, ink: egui::Color32, p: &Palette) {
     let checking = text == integrity::CHECKING;

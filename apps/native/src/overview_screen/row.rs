@@ -5,7 +5,7 @@
 use super::button::{Button, Style};
 use super::marks::{Look, lane_centres};
 use super::rows::{self, region_colors, status_note};
-use super::{Ask, State, integrity, listen, openable, view, volume_header, volume_lane};
+use super::{Ask, FirstClick, State, integrity, listen, openable, view, volume_header, volume_lane};
 use crate::map_scene::paint::{self, INSET, Names};
 use crate::theme::Palette;
 use dawsu_application::Application;
@@ -96,8 +96,8 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &Cx<'_>, st: &mut State, tex: &mut row
                 pixels_per_point: ui.ctx().pixels_per_point(),
                 radius: egui::lerp(folded..=4.4, place.open),
                 guide: rows::guide_color(p),
-                missing: integrity::faded(p.error, cx.stale),
-                different: integrity::faded(p.warning, cx.stale),
+                missing: integrity::faded(rows::mark_on(p.error, fill, p), cx.stale),
+                different: integrity::faded(rows::mark_on(p.warning, fill, p), cx.stale),
                 dot: p.muted,
                 snap: cx.still,
             };
@@ -143,12 +143,15 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &Cx<'_>, st: &mut State, tex: &mut row
         _ if openable(diff) => response.on_hover_text(OPEN_HINT),
         _ => response.on_hover_text("Could not read this difficulty, so it can't be opened"),
     };
-    if response.clicked() || response.double_clicked() {
+    if response.clicked() {
         st.selected = Some(diff.path.clone());
-    }
-    if response.double_clicked() && openable(diff) {
-        let ms = response.interact_pointer_pos().filter(|at| lane.contains(*at) && m.valid()).map_or(cx.playhead, |at| m.ms_at(at.x));
-        return Some(Ask::Open { path: diff.path.clone(), ms });
+        // The rows move after the first click: `screen::second_click` has the last word.
+        let (at, time) = (response.interact_pointer_pos(), ui.input(|i| i.time));
+        if response.double_clicked() && openable(diff) {
+            let ms = at.filter(|at| lane.contains(*at) && m.valid()).map_or(cx.playhead, |at| m.ms_at(at.x));
+            return Some(Ask::Open { path: diff.path.clone(), ms });
+        }
+        st.first_click = at.map(|at| FirstClick { path: diff.path.clone(), at, time });
     }
     ask
 }

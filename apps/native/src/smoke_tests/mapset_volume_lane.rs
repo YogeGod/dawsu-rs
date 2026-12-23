@@ -782,6 +782,29 @@ fn drawing_volume_previews_on_the_hits_without_touching_a_file() {
     assert!(colors(&harness).contains(&loud), "the files' own volumes again");
 }
 
+/// Down folds the row away while one of its points is dragged: the drag ends with the button.
+#[test]
+fn a_drag_ends_when_its_row_folds_away() {
+    let scratch = Scratch::new("vol-drag-row-folds");
+    let (mut harness, _) = open(&scratch, 4);
+    unfold(&mut harness, "Hitsounds");
+    let at = lane_at(&harness, "Hitsounds", 0.5, 50.0);
+    click_at(&mut harness, at, 1);
+    let to = at + egui::vec2(60.0, -10.0);
+    press(&mut harness, at, egui::PointerButton::Primary, true);
+    harness.input_mut().events.push(egui::Event::PointerMoved(to));
+    harness.step();
+    assert!(harness.state().overview.vol.drag.is_some(), "the point moves with the pointer");
+    harness.key_press(egui::Key::ArrowDown);
+    harness.run_steps(3);
+    press(&mut harness, to, egui::PointerButton::Primary, false);
+    harness.run_steps(2);
+    assert!(harness.state().overview.vol.drag.is_none(), "nothing is dragged any more");
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(2);
+    assert!(harness.state().start.home, "Esc goes to the songs again");
+}
+
 #[test]
 fn group_button_stays_under_the_pointer() {
     for (name, size) in [("vol-group-still-wide", DEFAULT_SIZE), ("vol-group-still-cramped", CRAMPED_SIZE)] {

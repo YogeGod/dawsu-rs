@@ -266,6 +266,9 @@ fn saved_master(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Option<Mast
     let stamp = file_stamp(path);
     let bytes = std::fs::read(path).map_err(|e| format!("Could not read the main difficulty: {e}"))?;
     let file = OsuFile::read(bytes).file;
+    if file.format_version().is_none() {
+        return Err("The main difficulty is not an osu! difficulty".into());
+    }
     let folder_files = path.parent().map(|folder| list_folder(folder).unwrap_or_default()).unwrap_or_default();
     let hits = match decompile(&file, &folder_files, cancelled, &mut |_, _| {}) {
         Decompiled::Done(hits) => hits,

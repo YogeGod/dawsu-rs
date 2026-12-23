@@ -101,6 +101,12 @@ impl View {
         view
     }
 
+    /// The same zoom with `ms` in the middle, or as near to it as the song allows.
+    pub(crate) fn centred(mut self, ms: f64, duration: f64) -> Self {
+        self.scroll_to_ms(ms - self.span() * duration / 2.0, duration);
+        self
+    }
+
     pub(crate) fn window(&self, duration: f64) -> Window {
         Window { start_ms: self.scroll * duration, span_ms: self.span() * duration }
     }
@@ -350,6 +356,18 @@ mod tests {
             assert_eq!(view.zoom, MAX_ZOOM);
             view.zoom_at(0.0001, at);
             assert_eq!((view.zoom, view.scroll), (MIN_ZOOM, 0.0));
+        }
+    }
+
+    #[test]
+    fn centring_keeps_the_zoom() {
+        let mut view = View::around(0.0, 5_000.0, 60_000.0);
+        let zoom = view.zoom;
+        for ms in [30_000.0, 31_000.0, 12_000.0, 59_000.0] {
+            view = view.centred(ms, 60_000.0);
+            assert_eq!(view.zoom, zoom, "going through the differences never zooms out");
+            let (start, end) = view.mapping(0.0, 1000.0, 60_000.0).window();
+            assert!(start <= ms && ms <= end, "{ms} in {start}..{end}");
         }
     }
 

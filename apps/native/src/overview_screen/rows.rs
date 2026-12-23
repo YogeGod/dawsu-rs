@@ -19,17 +19,17 @@ use std::time::Duration;
 /// The faint lane guide lines' opacity over the palette's text color.
 const GUIDE_ALPHA: u8 = 26;
 /// The region fill's opacity over the tier color.
-pub(crate) const REGION_ALPHA: f32 = 0.2;
+pub(crate) const REGION_ALPHA: f32 = 0.22;
 /// Expert+ (fill 0x1a1a1a) vanishes on the dark canvas: its region gets a violet rim instead.
 pub(crate) const EXPERT_PLUS_RIM: Color32 = Color32::from_rgb(0x8b, 0x57, 0xf8);
 /// Expert+ region fill: the violet rim at this opacity over the canvas, so it stays just lighter
 /// than the canvas on every color scheme (#1d182b on Obsidian).
 const EXPERT_PLUS_ALPHA: f32 = 0.12;
 /// The Master region's fill opacity: a deeper, darker gold than the Hard tier's region.
-const MASTER_ALPHA: f32 = 0.15;
+const MASTER_ALPHA: f32 = 0.12;
 /// How far the top bar color under the Master fill is shaded toward black first, so the Master
 /// gold stays darker than the Hard tier's on schemes with a light top bar.
-const MASTER_SHADE: f32 = 0.5;
+const MASTER_SHADE: f32 = 0.8;
 /// The Master region's rim width; tier regions get a 1 px rim.
 pub(crate) const MASTER_RIM_W: f32 = 2.0;
 /// The least contrast every volume mark color keeps on a region fill (WCAG 1.4.11).
@@ -277,6 +277,11 @@ pub(crate) fn region_fill(color: Color32, alpha: f32, under: Color32) -> Color32
         .unwrap_or(under)
 }
 
+/// `color` moved toward the text color just far enough to keep `MARK_CONTRAST` on `fill`.
+pub(crate) fn mark_on(color: Color32, fill: Color32, p: &Palette) -> Color32 {
+    (0..=20u8).map(|step| color.lerp_to_gamma(p.text, f32::from(step) / 20.0)).find(|mark| contrast(*mark, fill) >= MARK_CONTRAST).unwrap_or(p.text)
+}
+
 /// WCAG relative luminance of an opaque color.
 pub(crate) fn luminance(c: Color32) -> f64 {
     let lin = |v: u8| {
@@ -335,8 +340,8 @@ mod tests {
     }
 
     /// Every volume mark color keeps 3:1 on every region fill it can sit on (WCAG 1.4.11), on every
-    /// built-in scheme; on the default scheme the fills stay the 20 % tier blend of the
-    /// owner-approved mockup.
+    /// built-in scheme; on the default scheme the fills stay the calmer tier blend of
+    /// the owner-approved mockup.
     #[test]
     fn volume_marks_keep_3_to_1_on_every_region_fill() {
         for (id, p) in presets() {
@@ -350,8 +355,25 @@ mod tests {
         }
         let p = crate::theme::DARK;
         for tier in TIERS.into_iter().filter(|t| *t != Tier::ExpertPlus) {
-            assert_eq!(region_colors(tier, &p).0, p.canvas.lerp_to_gamma(tier_colors(tier).0, REGION_ALPHA), "{tier:?}: the default look keeps the 20 % fill");
+            assert_eq!(region_colors(tier, &p).0, p.canvas.lerp_to_gamma(tier_colors(tier).0, REGION_ALPHA), "{tier:?}: the default look keeps the plain blend");
         }
+    }
+
+    /// Hollow and ringed marks read on every region fill of every built-in scheme too, and keep
+    /// the scheme's own red and yellow on the default one.
+    #[test]
+    fn missing_and_different_marks_keep_3_to_1_on_every_region_fill() {
+        for (id, p) in presets() {
+            for fill in TIERS.iter().map(|&t| region_colors(t, &p).0).chain([master_region_colors(&p).0]) {
+                for color in [p.error, p.warning] {
+                    let mark = mark_on(color, fill, &p);
+                    assert!(contrast(mark, fill) >= MARK_CONTRAST, "{id}: {mark:?} on {fill:?}");
+                }
+            }
+        }
+        let p = crate::theme::DARK;
+        let fill = region_colors(Tier::Insane, &p).0;
+        assert_eq!((mark_on(p.error, fill, &p), mark_on(p.warning, fill, &p)), (p.error, p.warning));
     }
 
     /// CIE76 color difference of two opaque sRGB colors (CIELAB, D65); about 2.3 is just noticeable.

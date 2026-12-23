@@ -366,6 +366,13 @@ fn a_closed_master_that_cannot_be_read_says_so() {
     for version in ["Hard", "Normal", "Easy"] {
         assert_eq!(integrity(&s.app, version), not_checked("Only osu!standard difficulties are compared"), "{version}");
     }
+    // Not a difficulty at all.
+    std::fs::write(&path, "nothing osu! wrote").unwrap();
+    trigger(&mut s.app);
+    settle(&mut s.app);
+    s.app.set_mapset_master(Some(path));
+    settle(&mut s.app);
+    assert_eq!(integrity(&s.app, "Hard"), not_checked("The main difficulty is not an osu! difficulty"));
     s.app.set_mapset_master(Some(row(&s.app, "Normal").path));
     settle(&mut s.app);
     assert_eq!(report(&s.app, "Hard").missing, 2, "any readable difficulty can be the main one");

@@ -511,6 +511,10 @@ mod tests {
         let ring = of_color(&mesh, GOLD);
         assert_eq!(ring.len(), 2);
         assert!((ring[0].center().x - m.x_of(2000.0)).abs() <= 0.5 && ring[0].width() > 2.0 * 3.0, "around the diamond: {ring:?}");
+        // Zoomed in on 0 to 1.25 s, where neither stands.
+        let (mesh, _) = row_mesh(&marks, INSIDE, &mapping(8.0, 10_000.0), &look(1.0, 3.0), None);
+        assert!(of_color(&mesh, RED).is_empty() && of_color(&mesh, GOLD).is_empty(), "marks outside the view are left out");
+        assert_eq!(diamonds(&mesh).len(), 1, "the hit at 1 s stays");
     }
 
     #[test]

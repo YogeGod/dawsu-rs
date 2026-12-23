@@ -6,6 +6,8 @@ use std::sync::mpsc;
 
 /// The picture is shrunk to this width: enough for the widest window it fills.
 const MAX_WIDTH: u32 = 1920;
+/// And to this height. A graphics card takes no texture over 8192 pixels.
+const MAX_HEIGHT: u32 = 4096;
 /// Larger files are left out (the largest ranked backgrounds are a few MB).
 const MAX_BYTES: u64 = 32 * 1024 * 1024;
 /// How long the picture takes to fade in, in seconds.
@@ -14,8 +16,7 @@ const FADE_S: f32 = 0.25;
 const POLL: std::time::Duration = std::time::Duration::from_millis(40);
 
 struct Decoded {
-    size: [usize; 2],
-    rgba: Vec<u8>,
+    image: egui::ColorImage,
     tint: Option<Color32>,
 }
 
@@ -60,8 +61,7 @@ impl Background {
                 Ok(decoded) => {
                     self.job = None;
                     if let Some(d) = decoded {
-                        let image = egui::ColorImage::from_rgba_unmultiplied(d.size, &d.rgba);
-                        self.texture = Some(ctx.load_texture("mapset-background", image, egui::TextureOptions::LINEAR));
+                        self.texture = Some(ctx.load_texture("mapset-background", d.image, egui::TextureOptions::LINEAR));
                         self.tint = d.tint;
                     }
                 }
@@ -83,14 +83,16 @@ fn decode(osu: &Path) -> Option<Decoded> {
     if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_BYTES {
         return None;
     }
-    let mut picture = image::load_from_memory(&std::fs::read(&path).ok()?).ok()?;
-    if picture.width() > MAX_WIDTH {
-        picture = picture.thumbnail(MAX_WIDTH, u32::MAX);
+    Some(shrunk(image::load_from_memory(&std::fs::read(&path).ok()?).ok()?))
+}
+
+fn shrunk(mut picture: image::DynamicImage) -> Decoded {
+    if picture.width() > MAX_WIDTH || picture.height() > MAX_HEIGHT {
+        picture = picture.thumbnail(MAX_WIDTH, MAX_HEIGHT);
     }
     let rgba = picture.into_rgba8();
     let size = [rgba.width() as usize, rgba.height() as usize];
-    let rgba = rgba.into_raw();
-    Some(Decoded { size, tint: super::hue::of_picture(&rgba), rgba })
+    Decoded { tint: super::hue::of_picture(&rgba), image: egui::ColorImage::from_rgba_unmultiplied(size, &rgba) }
 }
 
 /// The part of a picture of `size` that fills an area of `area`, as texture coordinates: nothing
@@ -119,6 +121,15 @@ mod tests {
             assert!((uv.width() - 1.0).abs() < 1e-4 || (uv.height() - 1.0).abs() < 1e-4, "one side is whole");
         }
         assert_eq!(cover(Vec2::ZERO, vec2(10.0, 10.0)).size(), vec2(1.0, 1.0));
+    }
+
+    #[test]
+    fn a_very_tall_or_wide_picture_fits_a_texture() {
+        for (w, h) in [(300, 9000), (9000, 300), (1920, 1080), (20, 4000)] {
+            let [width, height] = shrunk(image::DynamicImage::new_rgb8(w, h)).image.size;
+            assert!(width <= MAX_WIDTH as usize && height <= MAX_HEIGHT as usize && width > 0 && height > 0, "{w}x{h} became {width}x{height}");
+            assert!(w > MAX_WIDTH || h > MAX_HEIGHT || (width, height) == (w as usize, h as usize), "a picture that fits stays as it is");
+        }
     }
 
     #[test]
