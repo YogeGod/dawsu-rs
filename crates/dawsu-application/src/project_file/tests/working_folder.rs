@@ -112,7 +112,8 @@ fn the_clean_up_keeps_five_and_never_removes_unsaved_work() {
     let held = WorkingFolder::enter(&open).unwrap().unwrap();
     let records = |folder: &Path| stores::records(&here.roots(), &map(folder)).into_iter().filter(|path| path.exists()).collect::<Vec<_>>();
     let removed: Vec<PathBuf> = [&unfinished, &old[0], &old[1]].into_iter().flat_map(|folder| records(folder)).collect();
-    assert!(removed.len() >= 6, "each has a session and a record of the last Export: {removed:?}");
+    assert!(removed.len() >= 3, "each has a session: {removed:?}");
+    assert_eq!(removed.iter().filter(|path| path.is_dir()).count(), 3, "each has records of the last Export: {removed:?}");
     let source = here.session(&scratch.path("packed/hard.osu"));
 
     working::clean_up(&here.roots());
