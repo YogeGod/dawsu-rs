@@ -18,7 +18,7 @@ inspection = ["eframe/inspection"]
 beta-helper = ["dep:dawsu-test-helper"]
 # GUI Test Helper for the owner's test builds: the beta helper plus the reset test profile and the
 # `dawsu! TEST` title. Never in `default`, and no release path may name it
-# (crates/dawsu-application/tests/architecture.rs).
+# (crates/dawsu-test-support/tests/architecture.rs).
 test-helper = ["beta-helper", "dep:dawsu-test-helper", "dawsu-test-helper/test-build-marker", "dawsu-test-helper/recorder"]
 
 [dependencies]

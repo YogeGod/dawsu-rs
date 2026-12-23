@@ -9,7 +9,8 @@
 //! read by `AsyncJobsState::has_disk_write_in_flight`, which `closing.rs` also checks
 //! (PL-FINDING-11).
 //!
-//! The check scans `src/async_jobs.rs` and `src/async_jobs/activity.rs` as text, like `tests/architecture.rs`.
+//! The check scans `async_jobs.rs` and `async_jobs/activity.rs` in `crates/dawsu-application/src` as text, like
+//! `tests/architecture.rs`. It lives here so it runs without compiling `dawsu-application`.
 //! Scope: `AsyncJobsState` only (not `sweep`, `export`, `autosave_job`, `stem_separation`).
 
 use dawsu_test_support::workspace_root;
