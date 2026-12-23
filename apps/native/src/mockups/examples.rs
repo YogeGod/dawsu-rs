@@ -21,7 +21,7 @@ pub(crate) const OVERVIEW: Mockup = Mockup { name: "overview", size: SIZE, setup
 /// markers). P3-03 S6 has shipped, so this is the real UI, not an overlay.
 pub(crate) const OVERVIEW_INTEGRITY: Mockup = Mockup { name: "overview-integrity", size: SIZE, setup: overview_integrity, overlay: None };
 
-/// (c) Drum lanes that unfold: Snare open with a lane for each sound, Hats folded.
+/// (c) Drum lanes that unfold: Hats open with a lane for each sound, Ride folded.
 pub(crate) const DRUM_PIECES: Mockup = Mockup { name: "drum-pieces", size: SIZE, setup: drum_pieces, overlay: None };
 
 /// Every gallery mockup; `DAWSU_MOCKUP` names are checked against this list.
@@ -95,17 +95,18 @@ fn drum_pieces(h: &mut Harness<'static, Native>) {
         let map = native.drums.active_map(&native.app).expect("the kit");
         (0..map.rows.len()).filter(|&i| map.rows[i].name.starts_with(name)).take(3).collect()
     };
-    let pieces = [("Snare", [118, 80, 30]), ("Hats", [80, 30, 118])].map(|(piece, velocities)| {
-        for (row, velocity) in rows_named(native, piece).into_iter().zip(velocities) {
+    // The hats go to the top and the ride under them, so both are in the picture.
+    let pieces = ["Hats", "Ride"].map(|piece| {
+        for (row, velocity) in rows_named(native, piece).into_iter().zip([80, 30, 118]) {
             native.drums.set_row_dynamics(&mut native.app, &path, row, Some(velocity), None).expect("set the velocity");
         }
+        let top = if piece == "Hats" { 0 } else { 3 };
+        let moves = rows_named(native, piece).into_iter().zip(top..).collect();
+        native.drums.apply_action_and_sync(&mut native.app, &path, DrumMapAction::MoveRows { moves }).expect("move the drum up");
         let rows = rows_named(native, piece);
-        let main = rows[0];
         native.drums.apply_action_and_sync(&mut native.app, &path, DrumMapAction::GroupRows { rows }).expect("group the sounds");
-        native.drums.active_map(&native.app).expect("the kit").rows[main].piece.clone().expect("a group has a name")
+        native.drums.active_map(&native.app).expect("the kit").rows[top].piece.clone().expect("a group has a name")
     });
-    let snare = native.drums.active_map(&native.app).expect("the kit").rows.iter().position(|r| r.name == "Snare").expect("the snare's own row");
-    native.drums.apply_action_and_sync(&mut native.app, &path, DrumMapAction::MakeMainRow { row_index: snare }).expect("the plain hit is the main sound");
     let fold = |native: &mut Native, folded: &[String]| {
         let mut layout = native.app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();
         layout.collapsed_families = folded.iter().map(|piece| dawsu_application::drum_view::piece_fold_key(piece)).collect();
@@ -113,7 +114,7 @@ fn drum_pieces(h: &mut Harness<'static, Native>) {
     };
     fold(native, &[]);
     h.run_steps(3);
-    // Draw a pattern on every sound, as the step toggle does. Then fold the hats.
+    // Draw a pattern on every sound, as the step toggle does. Then fold the ride.
     let native = h.state_mut();
     let lanes: Vec<(String, usize)> = native.lanes.rows.iter().map(|r| (r.name.clone(), r.scene_row)).collect();
     for (at, (name, row)) in lanes.iter().enumerate().take(12) {

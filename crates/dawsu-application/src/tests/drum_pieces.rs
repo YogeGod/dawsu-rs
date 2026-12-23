@@ -229,7 +229,6 @@ fn folding_moves_the_active_lane_to_the_main_sound() {
 fn a_recorded_tap_on_a_folded_lane_is_its_main_sound() {
     let scratch = Scratch::new("piece-tap");
     let mut kit = grouped(&scratch);
-    kit.app.reset_fresh_open_for_tests();
     // The hits of each sound with the main sound's velocity, and all of them.
     let counts = |kit: &Kit| {
         let moments = kit.app.document().unwrap().composer.hitsounds().moments();
