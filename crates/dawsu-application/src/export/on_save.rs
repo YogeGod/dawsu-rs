@@ -77,9 +77,13 @@ impl Application {
         }
         let others = self.export_targets();
         let alone = others.is_empty();
-        let targets = choices.options(others).targets;
-        match (targets.is_empty() && !choices.base, alone) {
-            (false, _) => Ok(targets),
+        let options = choices.options(others);
+        match (options.targets.is_empty() && !choices.base, alone) {
+            // The curve scales the volumes on disk, so a second Export lowers them again.
+            (false, _) if self.export_envelopes(&options).scale() => {
+                Err("The Shared Base volume curve would make hits quieter at every Save. Switch it off in Export first.")
+            }
+            (false, _) => Ok(options.targets),
             (true, true) => Err("This mapset has no other difficulty."),
             (true, false) => Err("All other difficulties are switched off in Export."),
         }

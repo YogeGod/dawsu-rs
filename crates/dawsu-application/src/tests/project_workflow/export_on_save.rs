@@ -6,6 +6,7 @@ use crate::BeatmapSaveOutcome;
 use crate::export::ExportWriteMode;
 use dawsu_foundation::SongTime;
 use dawsu_hitsounding::MomentId;
+use dawsu_hitsounding::volume_envelope::{CurveKind, VolumeEnvelope, VolumePoint};
 use std::fs;
 
 const HEAD: &str = "osu file format v14\n[General]\nMode:0\nSampleSet:Soft\n[Metadata]\nVersion:NAME\n[TimingPoints]\n0,500,4,2,0,80,1,0\n[HitObjects]\n";
@@ -531,6 +532,44 @@ fn a_save_that_replaces_a_question_still_knows_the_first_one() {
     settle(&mut app);
     assert_eq!((app.error(), set.claps("Hard")), (None, vec![1000]));
     assert!(app.status().starts_with("Saved [HS] and exported to 2 difficulties."), "{}", app.status());
+}
+
+/// Live Sync's own Save can ask the question again. The answer is still given by hand.
+#[test]
+fn a_question_that_live_sync_asked_again_exports_when_it_is_answered_with_save() {
+    let (set, mut app) = questioned("on-save-question-live-sync");
+    app.save_for_live_sync();
+    wait(&mut app);
+    assert!(app.save_review_pending());
+    app.answer_save_review(true);
+    settle(&mut app);
+    assert_eq!((app.error(), set.claps("Hard")), (None, vec![1000]));
+    assert!(app.status().starts_with("Saved [HS] and exported to 2 difficulties."), "{}", app.status());
+}
+
+/// The curve lowers the volumes a difficulty has on disk, so each Export with it lowers them again.
+#[test]
+fn a_shared_base_volume_curve_keeps_a_save_from_exporting() {
+    let set = set("on-save-volume-curve");
+    let mut app = set.opened();
+    let curve = |volume| VolumeEnvelope::new(vec![VolumePoint { time_ms: 0, volume, curve: CurveKind::Step }]);
+    app.shared_base_set_volume_envelope(None, curve(50)).unwrap();
+    let before = [set.bytes("Easy"), set.bytes("Hard")];
+    let reason = "The Shared Base volume curve would make hits quieter at every Save. Switch it off in Export first.";
+    for index in 0..2 {
+        set.draw(&mut app, index);
+        app.save();
+        settle(&mut app);
+        assert!(app.status().ends_with(&format!("Not exported: {reason}")), "{}", app.status());
+    }
+    assert_eq!([set.bytes("Easy"), set.bytes("Hard")], before);
+
+    app.shared_base_set_volume_envelope(None, VolumeEnvelope::default()).unwrap();
+    assert!(app.export_on_save_targets().is_ok());
+    app.shared_base_set_volume_envelope(Some("test [Hard].osu"), curve(50)).unwrap();
+    assert_eq!(app.export_on_save_targets(), Err(reason), "the curve of one difficulty counts too");
+    app.doc_session.document.as_mut().unwrap().export_choices.as_mut().unwrap().apply_volume_envelope = false;
+    assert!(app.export_on_save_targets().is_ok(), "switched off in Export");
 }
 
 /// The numbers are those of all difficulties together.

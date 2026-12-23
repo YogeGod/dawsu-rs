@@ -116,7 +116,8 @@ impl Application {
             self.bump_view_revision();
             return;
         }
-        review.then_export.dropped = self.drop_export_on_save().or(review.then_export.dropped);
+        // The answer is given by hand, also when Live Sync's own Save asked.
+        review.then_export = crate::save_job::ThenExport { by_hand: true, dropped: self.drop_export_on_save().or(review.then_export.dropped) };
         let (send, receive) = mpsc::channel();
         self.jobs.jobs = Some(receive);
         self.jobs.busy = true;
