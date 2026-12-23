@@ -147,7 +147,7 @@ fn the_edit_button_without_an_instrument_is_only_a_line() {
         egui::Shape::Rect(r) if card.contains_rect(r.rect) && r.rect.size() == egui::Vec2::splat(26.0) => Some(r.fill),
         _ => None,
     });
-    assert!(boxes.filter(|fill| fill.a() > 0).next().is_none(), "no box around the button");
+    assert_eq!(boxes.filter(|fill| fill.a() > 0).count(), 0, "no box around the button");
 }
 
 /// The switch before High-pass and Low-pass is wider than the old checkbox.
