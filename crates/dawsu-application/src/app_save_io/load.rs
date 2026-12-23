@@ -5,12 +5,25 @@ use crate::{
 use dawsu_audio::AudioClip;
 use dawsu_editor::transport::BookmarkList;
 use dawsu_editor_composer::Composer;
-use dawsu_foundation::{SampleIdentity, SongTime};
+use dawsu_foundation::{SampleIdentity, SongTime, digest::sha256_hex};
 use dawsu_hitsounding::Placement;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+
+/// Shows each sample that took the place of another in the lane of that one, as last saved.
+fn bind_lane_slots(composer: &mut Composer, project: Option<&project::Project>) {
+    let Some(slots) = project.and_then(|p| p.settings.lane_slots.as_ref()) else { return };
+    composer.history.update_external(|hits| {
+        for (source, slot) in slots {
+            if let (Some(source), Some(slot)) = (project::lane_identity(source), project::lane_identity(slot)) {
+                hits.bind_lane_slot(source, slot);
+            }
+        }
+    });
+    composer.lanes = composer.hitsounds().lanes().iter().map(|lane| lane.identity.clone()).collect();
+}
 
 pub(crate) fn load(
     path: &Path,
@@ -75,15 +88,6 @@ pub(crate) fn load(
     {
         document.owned_hs_circles = ownership.verified_lines(&document.compile_base);
     }
-    // A recovery copy is matched against the decoded difficulty. It already holds the
-    // loose hits from the project, and its row order and HS mode win over the project's.
-    let recovered_view = match &mut recovery {
-        Some(copy) => {
-            copy.apply(&mut document, project.is_some(), cancel)?;
-            Some((document.composer.lanes.clone(), document.hs_mode))
-        }
-        None => None,
-    };
     // The pending files the last Save left out come back before any hit that plays them.
     if let Some(kept) = project.as_ref().and_then(|p| p.settings.pending_samples.as_ref()) {
         let overwrites = project.as_ref().map(|p| &p.settings.pending_overwrites);
@@ -97,9 +101,14 @@ pub(crate) fn load(
             }
         }
     }
-    if recovery.is_none()
+    let decoded = recovery.is_some().then(|| document.composer.hitsounds().clone());
+    // The state of the last Save, which Undo goes back to. A copy made after a Save in its own
+    // session brings that state along.
+    let opens_last_save = recovery.as_ref().is_none_or(|copy| !copy.has_last_save());
+    if opens_last_save
         && let Some(gain_rec) = project.as_ref().and_then(|p| p.settings.gain_recovery.as_ref())
         && let Err(error) = gain_recovery::restore(&mut document, gain_rec, defaults)
+        && recovery.is_none()
     {
         if gain_rec.has_collisions() || gain_rec.has_authored_for(document.file.original_bytes()) {
             let message = format!("Save paused to protect editable hits. {error}. Restore the original samples and reopen this difficulty.");
@@ -109,11 +118,11 @@ pub(crate) fn load(
         warnings.push(format!("Editable hit gains could not be restored: {error}"));
     }
     // What was last written: what the opened file holds, with its restored gains. Loose hits and
-    // left-out moments only live in the project. A recovery copy brings its own last Save.
-    if recovery.is_none() {
+    // left-out moments only live in the project.
+    if opens_last_save {
         document.written = document.composer.hitsounds().clone();
     }
-    if recovery.is_none()
+    if opens_last_save
         && let Some(saved) = project.as_ref().and_then(|p| {
             p.settings
                 .gain_recovery
@@ -123,28 +132,42 @@ pub(crate) fn load(
                 .or(p.settings.unanchored.as_deref())
         })
     {
-        restore_project_hits(&mut document.composer, saved)?;
-    }
-    if let Some(slots) = project.as_ref().and_then(|p| p.settings.lane_slots.as_ref()) {
-        let composer = &mut document.composer;
-        composer.history.update_external(|hits| {
-            for (source, slot) in slots {
-                if let (Some(source), Some(slot)) = (project::lane_identity(source), project::lane_identity(slot)) {
-                    hits.bind_lane_slot(source, slot);
-                }
-            }
-        });
-        composer.lanes = composer.hitsounds().lanes().iter().map(|lane| lane.identity.clone()).collect();
-    }
-    let mut restored_left_out = false;
-    if recovery.is_none()
-        && let Some(record) = project.as_ref().and_then(|p| p.settings.unwritten.as_ref())
-    {
-        match unwritten::restore(&mut document, record) {
-            Ok(restored) => restored_left_out = restored,
-            Err(warning) => warnings.push(warning),
+        let restored = restore_project_hits(&mut document.composer, saved);
+        // A recovery copy has these hits itself, so it opens without them, too.
+        if recovery.is_none() {
+            restored?;
         }
     }
+    bind_lane_slots(&mut document.composer, project.as_ref());
+    let mut restored_left_out = false;
+    if opens_last_save && let Some(record) = project.as_ref().and_then(|p| p.settings.unwritten.as_ref()) {
+        match unwritten::restore(&mut document, record) {
+            Ok(restored) => restored_left_out = restored,
+            Err(warning) if recovery.is_none() => warnings.push(warning),
+            Err(_) => {}
+        }
+    }
+    // Sound set links come back once every hit they name is in place. When the record is of an
+    // earlier version of the file, a recovery copy has them already: taken from both, a link
+    // would count twice.
+    if opens_last_save
+        && let Some(project) = project.as_mut()
+        && let Some(links) = project.settings.sound_sets.clone()
+        && (recovery.is_none() || links.for_digest(&sha256_hex(document.file.original_bytes())).is_some())
+    {
+        let (kept, warning) = sound_sets::restore_links(&mut document, &links);
+        project.kept_links = kept;
+        warnings.extend(warning.filter(|_| recovery.is_none()));
+    }
+    // A recovery copy is matched against the decoded difficulty. It already holds the
+    // loose hits from the project, and its row order and HS mode win over the project's.
+    let recovered_view = match (&mut recovery, decoded) {
+        (Some(copy), Some(decoded)) => {
+            copy.apply(&mut document, &decoded, project.is_some(), cancel)?;
+            Some((document.composer.lanes.clone(), document.hs_mode))
+        }
+        _ => None,
+    };
     if let Some(saved) = project.as_ref().and_then(|p| p.settings.bookmarks.as_deref()) {
         document.bookmarks = BookmarkList::default();
         for mark in saved {
@@ -235,16 +258,6 @@ pub(crate) fn load(
     if let Some((lanes, hs_mode)) = recovered_view {
         document.composer.lanes = lanes;
         document.hs_mode = hs_mode;
-    }
-    // Sound set links come back last, once every hit they name is in place; a recovery copy
-    // brings its own.
-    if recovery.is_none()
-        && let Some(project) = project.as_mut()
-        && let Some(links) = project.settings.sound_sets.clone()
-    {
-        let (kept, warning) = sound_sets::restore_links(&mut document, &links);
-        project.kept_links = kept;
-        warnings.extend(warning);
     }
     // The moments the last Save left out are listed again before any Save: those put back from
     // the project or a recovery copy, and in HS mode loose hits kept in the project because they
