@@ -8,7 +8,8 @@ use dawsu_hitsounding::{Hitsounds, cue_list_filtered};
 use std::sync::Arc;
 
 /// The audio and drum VST MIDI cues for `hits` under the transport solos, lane mute, solo and
-/// gain, mixer strips and drum VST routing of `app`. `listen_muted` holds the per-hit mutes to
+/// gain, mixer strips and drum VST routing of `app`. Lane gain is left out of MIDI velocity: a
+/// fader sets loudness, not how hard a drum is hit. `listen_muted` holds the per-hit mutes to
 /// leave out and `clip_for` gives the clip a played sample uses; a sample without a clip is not
 /// scheduled. Keysound cues come from the open document (`scheduled_keysound_cues`), whatever
 /// `hits` is, when `transport_cue_visibility` includes keysounds.
@@ -67,12 +68,11 @@ fn build(
             for (moment_idx, m) in hits.moments().iter().enumerate() {
                 for lane in m.hits().filter(|l| audible(l) && !is_listen_muted(moment_idx, l)) {
                     if let Some(note) = routed_vst_note(lane) {
-                        let lane_gain = gain_of(lane);
                         let hit_gain = m.hit_volume(lane).clamp(5, 100) as f32 / 100.0;
                         midi_cues.push(drum_vst::DrumMidiCue {
                             at_ms: m.time().ms(),
                             note,
-                            velocity: m.strike(lane).map_or_else(|| drum_vst::gain_to_midi_velocity(hit_gain * lane_gain), |strike| strike.velocity),
+                            velocity: m.strike(lane).map_or_else(|| drum_vst::gain_to_midi_velocity(hit_gain), |strike| strike.velocity),
                         });
                     }
                 }
@@ -318,7 +318,7 @@ mod tests {
     }
 
     #[test]
-    fn build_cues_scales_midi_velocity_by_hit_volume_and_lane_gain() {
+    fn build_cues_takes_midi_velocity_from_hit_volume_not_the_mixer_fader() {
         let scratch = Scratch::new("cue-schedule-midi-velocity");
         let mut app = fixture(&scratch);
         let mut hits = app.document().unwrap().composer.hitsounds().clone();
@@ -332,15 +332,40 @@ mod tests {
         hits.set_hit_volume(dawsu_hitsounding::MomentId(at), &whistle(), 40);
         assert_eq!(velocity(&app, &hits), drum_vst::gain_to_midi_velocity(0.4));
         app.set_lane_gain(whistle(), 0.5);
-        assert_eq!(velocity(&app, &hits), drum_vst::gain_to_midi_velocity(0.2), "hit volume times lane gain");
+        assert_eq!(velocity(&app, &hits), drum_vst::gain_to_midi_velocity(0.4), "the fader does not change how hard the drum is hit");
         // A hit volume under 5 % plays as 5 %.
         hits.set_hit_volume(dawsu_hitsounding::MomentId(at), &whistle(), 1);
-        assert_eq!(velocity(&app, &hits), drum_vst::gain_to_midi_velocity(0.025));
-        assert!(drum_vst::gain_to_midi_velocity(0.025) > drum_vst::gain_to_midi_velocity(0.005));
+        assert_eq!(velocity(&app, &hits), drum_vst::gain_to_midi_velocity(0.05));
+        assert!(drum_vst::gain_to_midi_velocity(0.05) > drum_vst::gain_to_midi_velocity(0.01));
         assert!(hits.set_strike(dawsu_hitsounding::MomentId(at), &whistle(), dawsu_hitsounding::model::DrumStrike { velocity: 68, row_id: None }));
         assert_eq!(velocity(&app, &hits), 68);
         app.set_lane_gain(whistle(), 1.);
         assert_eq!(velocity(&app, &hits), 68);
+    }
+
+    /// Clicking a drum plays it as hard as playback does: the Mixer fader stays out of the note.
+    #[test]
+    fn auditioning_a_vst_lane_ignores_the_mixer_fader() {
+        struct Recorder(Arc<std::sync::Mutex<Vec<u8>>>);
+        impl drum_vst::DrumBlockProcessor for Recorder {
+            fn process_block(&mut self, _: f64, events: &[dawsu_audio_instruments::ShmEvent], _: &mut [f32], _: &mut [f32]) -> bool {
+                self.0.lock().unwrap().extend(events.iter().filter(|e| e.status == drum_vst::NOTE_ON_CH10).map(|e| e.data2));
+                true
+            }
+        }
+        let scratch = Scratch::new("cue-schedule-audition-fader");
+        let mut app = fixture(&scratch);
+        let played = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (mut handle, mut source) =
+            drum_vst::DrumVstLiveHandle::new("vst".into(), "Kit".into(), "kit.vst3".into(), None, true, Box::new(Recorder(played.clone())));
+        handle.set_routed_notes(HashMap::from([(whistle(), 42)]));
+        app.plugins.drum_vst = Some(handle);
+        for fader in [0.5, 1.0, 2.0] {
+            app.set_lane_gain(whistle(), fader);
+            app.audition_lane(&whistle(), 0.4);
+            dawsu_audio::LiveAudioSource::process_block(&mut source, &mut [0.0; 64], &mut [0.0; 64], 48_000, false);
+        }
+        assert_eq!(*played.lock().unwrap(), [drum_vst::gain_to_midi_velocity(0.4); 3]);
     }
 
     /// IDEA-9 review: the Export preview sounds like the file Export writes. It ignores the

@@ -520,7 +520,7 @@ impl Application {
                     .as_ref()
                     .filter(|(generation, _)| *generation == self.document_generation() && self.editor_view.drum_row_groups.is_some())
                     .and_then(|(_, routes)| routes.defaults.get(lane))
-                    .map_or_else(|| drum_vst::gain_to_midi_velocity(gain * self.lane_gain(lane)), |strike| strike.velocity);
+                    .map_or_else(|| drum_vst::gain_to_midi_velocity(gain), |strike| strike.velocity);
                 vst.preview(note, velocity);
             }
             return;
