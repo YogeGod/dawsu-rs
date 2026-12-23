@@ -6,7 +6,11 @@
 //! are given. Buttons, clicks and keys belong to the screens that show the picture.
 
 pub(crate) mod background;
+pub(crate) mod clock;
 pub(crate) mod first_click;
 pub(crate) mod hue;
 pub(crate) mod layout;
 pub(crate) mod paint;
+pub(crate) mod row;
+pub(crate) mod scene;
+pub(crate) mod time_ruler;

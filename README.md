@@ -89,7 +89,7 @@ Every overwritten <code>.osu</code> is backed up to dawsu!'s app data folder (<c
 </table>
 
 > [!TIP]
-> Want to poke around without risking a real map? Click **Try practice mapset** on the Start screen for a built-in two-diff sandbox.
+> Want to poke around without risking a real map? Click **Practice mapset** on the start screen for a built-in two-diff sandbox.
 
 ---
 
@@ -245,7 +245,7 @@ Switch to **Drums** if you'd rather see *Kick*, *Snare*, and *Crash* than raw sa
 <p align="center">
 <img src="docs/screenshots/readme/start-screen.png" alt="The dawsu! Start screen, with options to open a map, start a new hitsound difficulty, open from osu! or try the practice mapset" width="100%">
 <br>
-<sub>The Start screen and Ready bar walk you through audio output, your Songs folder, shortcuts, and your first map.</sub>
+<sub>The start screen lists your songs with their hitsounds. Setup walks you through audio output, your Songs folder, shortcuts, and your first map.</sub>
 </p>
 
 Grab the latest **Windows** build from the [**Releases page**](https://github.com/YogeGod/dawsu-rs/releases). The macOS and Linux files below are from the older [`v2.1.0-beta.1`](https://github.com/YogeGod/dawsu-rs/releases/tag/v2.1.0-beta.1) release, without third-party VST3 plugins:
@@ -258,8 +258,8 @@ Grab the latest **Windows** build from the [**Releases page**](https://github.co
 | **Linux bundle** *(x64, 2.1 only)* | `*-linux-x64.tar.gz` | Extract and run `dawsu` (desktop entry included) |
 
 1. **Run it.** Beta builds aren't code-signed yet — check `SHA256SUMS.txt` on the Releases page if you want to verify the download first. On Windows SmartScreen, click **More info → Run anyway**; on macOS Gatekeeper, allow it in **System Settings → Privacy & Security** (or clear quarantine with `xattr -cr dawsu!.app`).
-2. **Work through the Ready bar.** Pick your audio output, osu! Songs folder, and shortcut style on the Start screen.
-3. **Open a map.** Click **Try practice mapset** to get a feel for the timeline, or open one of your own maps to edit a diff directly or start a blank `[Hitsounds]` diff.
+2. **Work through Setup.** Pick your audio output, osu! Songs folder, and shortcut style at the bottom of the start screen.
+3. **Open a map.** Click **Practice mapset** to get a feel for the timeline, or open one of your own maps to edit a diff directly or start a blank `[Hitsounds]` diff.
 
 ---
 

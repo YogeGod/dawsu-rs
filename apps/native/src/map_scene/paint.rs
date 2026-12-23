@@ -136,7 +136,8 @@ pub(crate) fn names(painter: &Painter, rect: Rect, n: &Names<'_>, p: &Palette) -
     painter.rect_filled(edge, theme::RADIUS_MARK, edge_color(n.tier, n.main, p));
     // Folded: in the middle. Unfolded: at the top, beside the first lanes.
     let y = egui::lerp(rect.center().y..=rect.top() + OPEN_NAME_Y, open);
-    let two_lines = rect.height() >= TWO_LINES_H;
+    // The second line grows in when a row gets high enough on its way from the list to the Overview.
+    let second = ((rect.height() - TWO_LINES_H) / 6.0 + 1.0).clamp(0.0, 1.0);
     // The lane names push the words and the Listen button to the left.
     let widest = n.lanes.iter().map(|lane| painter.layout_no_wrap(lane.clone(), FontId::proportional(12.0), p.secondary).size().x).fold(0.0f32, f32::max);
     let lanes_w = if n.lanes.is_empty() { 0.0 } else { widest.min(rect.width() * 0.3) + 20.0 };
@@ -150,7 +151,7 @@ pub(crate) fn names(painter: &Painter, rect: Rect, n: &Names<'_>, p: &Palette) -
     });
     free = note.left() - 10.0;
     let name_x = if n.main {
-        diamond(painter, pos2(rect.left() + INSET + 6.0, if two_lines { y - 8.0 } else { y }), 5.5, p.warning, Stroke::NONE);
+        diamond(painter, pos2(rect.left() + INSET + 6.0, y - 8.0 * second), 5.5, p.warning, Stroke::NONE);
         rect.left() + INSET + 20.0
     } else {
         let badge = Rect::from_center_size(pos2(rect.left() + INSET + BADGE.x * 0.5, y), BADGE);
@@ -162,11 +163,12 @@ pub(crate) fn names(painter: &Painter, rect: Rect, n: &Names<'_>, p: &Palette) -
     };
     let width = free - name_x;
     let name = one_line(painter, n.name, theme::semibold(14.0), p.text, width);
-    let name_y = if two_lines { y - 8.0 } else { y };
+    let name_y = y - 8.0 * second;
     painter.galley(pos2(name_x, name_y - name.size().y * 0.5), name, p.text);
-    if two_lines {
-        let detail = one_line(painter, n.detail, FontId::proportional(12.0), p.muted, width);
-        painter.galley(pos2(name_x, y + 9.0 - detail.size().y * 0.5), detail, p.muted);
+    if second > 0.0 && !n.detail.is_empty() {
+        let ink = p.muted.gamma_multiply(second);
+        let detail = one_line(painter, n.detail, FontId::proportional(12.0), ink, width);
+        painter.galley(pos2(name_x, y + 9.0 - detail.size().y * 0.5), detail, ink);
     }
     Places { listen, note, lanes_left: rect.right() - lanes_w }
 }

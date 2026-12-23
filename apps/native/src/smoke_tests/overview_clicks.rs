@@ -76,6 +76,28 @@ fn a_double_click_opens_the_time_it_started_on_while_the_differences_slide_in() 
         let pending = harness.state().overview.pending.clone().expect("a difficulty opens");
         assert!(pending.path.to_string_lossy().contains("[Normal]"), "{share}: {:?}", pending.path);
         assert!((pending.ms - wanted).abs() < 30.0, "{share}: opens at {} instead of {wanted}", pending.ms);
+        assert_eq!(harness.state().overview.differences.chosen, None, "{share}: the line under the pointer is not chosen");
+    }
+}
+
+/// A slow frame can hold a whole double-click.
+#[test]
+fn a_double_click_within_one_frame_opens_the_row() {
+    // On the names and on the lanes.
+    for x in [150.0, 900.0] {
+        let scratch = Scratch::new("ovc-one-frame");
+        let mut harness = open(&scratch, DEFAULT_SIZE, 0);
+        let row = row_rect(&harness, "Normal");
+        let pos = egui::pos2(row.left() + x, row.center().y);
+        harness.input_mut().events.push(egui::Event::PointerMoved(pos));
+        harness.step();
+        for pressed in [true, false, true, false] {
+            let event = egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            harness.input_mut().events.push(event);
+        }
+        harness.step();
+        let pending = harness.state().overview.pending.as_ref().expect("a difficulty opens");
+        assert!(pending.path.to_string_lossy().contains("[Normal]"), "{x}: {:?}", pending.path);
     }
 }
 

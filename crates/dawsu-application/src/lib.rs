@@ -108,6 +108,7 @@ pub mod skin_textures;
 mod slider_body;
 mod slider_end_mute_action;
 mod slider_export;
+pub mod song_listen;
 mod song_object_select;
 pub mod stem_separation;
 mod sweep;

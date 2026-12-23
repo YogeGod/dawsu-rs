@@ -76,7 +76,7 @@ fn lines(items: &[Item], sections: &[Section]) -> Vec<Line> {
 pub(crate) struct State {
     pub(crate) open: bool,
     /// The chosen difference of a difficulty.
-    chosen: Option<(PathBuf, usize)>,
+    pub(crate) chosen: Option<(PathBuf, usize)>,
     cache: Option<Cache>,
 }
 

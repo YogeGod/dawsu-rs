@@ -150,6 +150,21 @@ fn rows_arrive_one_by_one_and_the_window_never_waits() {
     assert!(app.editor_view.view_revision > view && peek_revision(&app, &set) > peeked);
 }
 
+#[test]
+fn a_difficulty_that_cannot_be_read_is_no_change_either() {
+    let scratch = Scratch::new("peek-same-broken");
+    let set = mapset(&scratch, "Set", &[("Hard", 30, 30)]);
+    std::fs::write(set.join("Broken.osu"), b"").unwrap();
+    let mut app = app(&scratch);
+    read_all(&mut app, std::slice::from_ref(&set));
+    assert_eq!(app.mapset_peek(&set).unwrap().rows.len(), 2);
+    let before = (app.editor_view.view_revision, peek_revision(&app, &set));
+    app.recheck_mapset_peeks();
+    app.show_mapset_peeks(std::slice::from_ref(&set));
+    until(&mut app, "the second check", |a| !a.mapset_peeks_in_flight());
+    assert_eq!((app.editor_view.view_revision, peek_revision(&app, &set)), before);
+}
+
 fn peek_revision(app: &Application, folder: &Path) -> u64 {
     app.mapset_peek(folder).unwrap().revision
 }
@@ -317,4 +332,13 @@ fn shared_base_and_keysound_jobs_check_the_mapsets_on_screen_again() {
     app.jobs.async_jobs.keysounds_bounce = Some(rx);
     assert!(tx.send(Err("only the check matters here".into())).is_ok());
     until(&mut app, "the check after keysounds", |a| state(a, &set) == MapState::Done);
+
+    // The Shared Base worker crashed halfway: some difficulties can be written.
+    until(&mut app, "the end of that", |a| !a.mapset_peeks_in_flight());
+    std::thread::sleep(Duration::from_millis(40));
+    write_diff(&set, "Hard", 30, 0);
+    let (tx, rx) = mpsc::channel();
+    app.jobs.async_jobs.shared_base_apply_all = Some(rx);
+    drop(tx);
+    until(&mut app, "the check after a crash", |a| state(a, &set) == MapState::NoHitsounds);
 }

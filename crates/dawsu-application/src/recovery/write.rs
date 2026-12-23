@@ -52,8 +52,8 @@ impl Checkpoint {
                 })
                 .collect::<Result<_, _>>()?,
         };
-        let record =
-            Record { version: VERSION, offer: RecoveryOffer { id, mapset: self.mapset.clone(), difficulty: self.difficulty.clone(), created_ms }, checkpoint };
+        let offer = RecoveryOffer { id, mapset: self.mapset.clone(), difficulty: self.difficulty.clone(), created_ms, source: self.source.clone() };
+        let record = Record { version: VERSION, offer, checkpoint };
         let directory = root.join("recovery");
         fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
         let bytes = serde_json::to_vec(&record).map_err(|error| error.to_string())?;

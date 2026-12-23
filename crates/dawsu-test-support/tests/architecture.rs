@@ -7,7 +7,7 @@
 //! - Standalone test files <= 1,200 LOC; no raw `fs::write(`, `DirEntry::metadata` or hand-written
 //!   `\\?\` strips in production code (legacy ratchets); Drum Detection / Node Graph stay removed.
 
-use dawsu_test_support::rust_source::{cargo_production_dependencies, collect_production_rs_files, non_test_lines, non_test_loc, parent_gated_test_mods};
+use dawsu_test_support::rust_source::{cargo_production_dependencies, collect_production_rs_files, non_test_lines, non_test_loc, production_files};
 use dawsu_test_support::workspace_root;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -20,10 +20,9 @@ const LEGACY_HOTFIX_MARGIN: usize = 25;
 /// Shrink baselines whenever a file is split; never add new files here.
 const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
     ("apps/native/src/inspector.rs", 910),
-    ("apps/native/src/lib.rs", 1553),
+    ("apps/native/src/lib.rs", 1464),
     ("apps/native/src/prefs.rs", 1086),
     ("apps/native/src/roll.rs", 1366),
-    ("apps/native/src/start.rs", 1522),
     ("apps/native/src/timeline.rs", 2289),
     ("crates/dawsu-editor-composer/src/lib.rs", 1075),
     ("crates/dawsu-foundation/src/midi.rs", 827),
@@ -320,25 +319,6 @@ fn rs_files_under(dir: &Path) -> Vec<PathBuf> {
     }
     out.sort();
     out
-}
-
-/// `collect_production_rs_files`, minus test modules gated in a non-`mod.rs` parent
-/// (`hitsound_only.rs` declaring `#[cfg(test)] mod tests;` lives in `hitsound_only/tests.rs`).
-fn production_files(src: &Path) -> Vec<PathBuf> {
-    let files = collect_production_rs_files(src);
-    let mut gated = Vec::new();
-    for path in &files {
-        let is_mod_root = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| matches!(n, "lib.rs" | "main.rs" | "mod.rs"));
-        if is_mod_root {
-            continue;
-        }
-        let child_dir = path.with_extension("");
-        for name in parent_gated_test_mods(&fs::read_to_string(path).unwrap()) {
-            gated.push(child_dir.join(format!("{name}.rs")));
-            gated.push(child_dir.join(name));
-        }
-    }
-    files.into_iter().filter(|p| !gated.iter().any(|g| p.starts_with(g))).collect()
 }
 
 /// Every production `.rs` file of the workspace with its repo-relative path and text.

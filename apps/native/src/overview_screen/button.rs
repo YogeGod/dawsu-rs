@@ -5,7 +5,7 @@ use crate::theme::{self, Palette};
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Response, Sense, pos2, vec2};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Style {
+pub(crate) enum Style {
     /// The one main action.
     Primary,
     /// An action over the picture or in a row.
@@ -14,18 +14,18 @@ pub(super) enum Style {
     On,
 }
 
-pub(super) struct Button<'a> {
-    pub(super) icon: Option<&'a str>,
-    pub(super) text: &'a str,
+pub(crate) struct Button<'a> {
+    pub(crate) icon: Option<&'a str>,
+    pub(crate) text: &'a str,
     /// The screen reader's name, when the text alone does not say enough.
-    pub(super) label: Option<&'a str>,
-    pub(super) style: Style,
-    pub(super) enabled: bool,
-    pub(super) height: f32,
+    pub(crate) label: Option<&'a str>,
+    pub(crate) style: Style,
+    pub(crate) enabled: bool,
+    pub(crate) height: f32,
 }
 
 impl<'a> Button<'a> {
-    pub(super) fn new(text: &'a str) -> Self {
+    pub(crate) fn new(text: &'a str) -> Self {
         Self { icon: None, text, label: None, style: Style::Plain, enabled: true, height: theme::BUTTON_H }
     }
 
@@ -41,13 +41,13 @@ impl<'a> Button<'a> {
         if self.icon.is_some() { 21.0 } else { 0.0 }
     }
 
-    pub(super) fn width(&self, ui: &egui::Ui) -> f32 {
+    pub(crate) fn width(&self, ui: &egui::Ui) -> f32 {
         let text = ui.painter().layout_no_wrap(self.text.to_owned(), self.font(), Color32::WHITE).size().x;
         (text + self.icon_w() + 2.0 * self.pad()).ceil()
     }
 
     /// Draws the button with its top left corner at `at`.
-    pub(super) fn show(&self, ui: &egui::Ui, id: egui::Id, at: Pos2, p: &Palette) -> Response {
+    pub(crate) fn show(&self, ui: &egui::Ui, id: egui::Id, at: Pos2, p: &Palette) -> Response {
         let rect = Rect::from_min_size(at, vec2(self.width(ui), self.height));
         let response = ui.interact(rect, id, if self.enabled { Sense::CLICK } else { Sense::hover() });
         let label = self.label.unwrap_or(self.text);
@@ -81,7 +81,7 @@ impl<'a> Button<'a> {
 }
 
 /// A square button with an icon alone; `label` names it for screen readers.
-pub(super) fn icon(ui: &egui::Ui, rect: Rect, id: egui::Id, name: &str, label: &str, enabled: bool, p: &Palette) -> Response {
+pub(crate) fn icon(ui: &egui::Ui, rect: Rect, id: egui::Id, name: &str, label: &str, enabled: bool, p: &Palette) -> Response {
     let response = ui.interact(rect, id, if enabled { Sense::CLICK } else { Sense::hover() });
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     if enabled && response.hovered() {

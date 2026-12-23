@@ -220,10 +220,18 @@ impl PeekJobs {
             let Some(entry) = self.entries.get_mut(&key).filter(|e| e.job.as_ref().is_some_and(|(job, _)| *job == id)) else { continue };
             match what {
                 What::Row(mut row) => {
+                    let at = entry.peek.rows.iter().position(|old| old.path == row.path);
+                    if let Some(old) = at.map(|at| &entry.peek.rows[at]) {
+                        // A row that can't be read is sent at every check.
+                        row.revision = old.revision;
+                        if *row == *old {
+                            continue;
+                        }
+                    }
                     row.revision = revision;
                     let rows = Arc::make_mut(&mut entry.peek.rows);
-                    match rows.iter_mut().find(|old| old.path == row.path) {
-                        Some(old) => *old = *row,
+                    match at {
+                        Some(at) => rows[at] = *row,
                         None => rows.push(*row),
                     }
                 }

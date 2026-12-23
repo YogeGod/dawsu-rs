@@ -156,7 +156,7 @@ pub(crate) fn lane_centres(inside: Rect, n: usize) -> (f32, impl Fn(usize) -> f3
 
 /// The diamond with its rim: 4 inner corners in `color`, then 4 transparent outer ones. `r` and
 /// the rim in points.
-fn push_diamond(mesh: &mut Mesh, at: Pos2, r: Vec2, rim: f32, color: Color32) {
+pub(crate) fn push_diamond(mesh: &mut Mesh, at: Pos2, r: Vec2, rim: f32, color: Color32) {
     let base = mesh.vertices.len() as u32;
     for (grow, color) in [(-rim, color), (rim, Color32::TRANSPARENT)] {
         let (x, y) = ((r.x + grow).max(0.0), (r.y + grow).max(0.0));

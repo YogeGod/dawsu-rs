@@ -2,7 +2,7 @@
 //! `render_mockup_<name>` test in `mod.rs` (`docs/MOCKUPS.md`).
 
 use super::harness::{data_root_path, open_practice};
-use super::{Mockup, lanterns};
+use super::{Mockup, lanterns, songs};
 use crate::Native;
 use crate::overview_screen::Screen;
 use crate::smoke_tests::{copy_synthetic_multi_diff, open_copied_map_to_overview, step_until};
@@ -12,6 +12,7 @@ use dawsu_hitsounding::volume_group::CurveEdit;
 use eframe::egui;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
+use std::path::PathBuf;
 use std::time::Duration;
 
 const SIZE: egui::Vec2 = egui::vec2(1600.0, 900.0);
@@ -35,11 +36,80 @@ pub(crate) const OVERVIEW_VOLUME: Mockup = Mockup { name: "overview-volume", siz
 /// (f) The same in the smallest window.
 pub(crate) const OVERVIEW_SMALL: Mockup = Mockup { name: "overview-small", size: egui::vec2(1024.0, 640.0), setup: overview_differences, overlay: None };
 
-/// (g) Drum lanes that unfold: Hats open with a lane for each sound, Ride folded.
+/// (g) The song list with the last opened song unfolded.
+pub(crate) const SONGS: Mockup = Mockup { name: "songs", size: SIZE, setup: |h| song_list(h, None), overlay: None };
+
+/// (h) The same with a song without hitsounds unfolded: the empty Hitsounds row.
+pub(crate) const SONGS_STARTERS: Mockup = Mockup { name: "songs-starters", size: SIZE, setup: |h| song_list(h, Some("Song: Glass Orchard")), overlay: None };
+
+/// (i) The song list in the smallest window.
+pub(crate) const SONGS_SMALL: Mockup = Mockup { name: "songs-small", size: egui::vec2(1024.0, 640.0), setup: |h| song_list(h, None), overlay: None };
+
+/// (j) The first start: nothing to list yet.
+pub(crate) const SONGS_EMPTY: Mockup = Mockup { name: "songs-empty", size: SIZE, setup: |h| h.run_steps(5), overlay: None };
+
+/// The song list on the `songs` folder, with a click on `unfold`.
+fn song_list(h: &mut Harness<'static, Native>, unfold: Option<&str>) {
+    let (folder, all) = songs::write(&data_root_path());
+    let is_unfolded = |map: &PathBuf| unfold.is_some_and(|label| map.to_string_lossy().contains(label.trim_start_matches("Song: ")));
+    let recent = all.iter().enumerate().filter(|(i, map)| *i == 0 || if unfold.is_some() { is_unfolded(map) } else { *i < 4 });
+    let recent = recent.map(|(_, map)| map.clone()).collect();
+    h.state_mut().app.update_preferences(|p| {
+        p.songs_folder = folder;
+        p.recent = recent;
+    });
+    let ready = |n: &Native| n.start.is_settled(&n.app);
+    step_until(h, Duration::from_secs(60), ready);
+    if let Some(label) = unfold {
+        h.get_by_label(label).click();
+        h.run_steps(5);
+        step_until(h, Duration::from_secs(60), ready);
+    }
+    h.run_steps(30);
+}
+
+/// The zoom from the list into the Overview, halfway.
+pub(crate) const SONGS_ZOOM: Mockup = Mockup { name: "songs-zoom", size: SIZE, setup: songs_zoom, overlay: None };
+
+/// The zoom from the Overview into the editor, halfway.
+pub(crate) const EDITOR_ZOOM: Mockup = Mockup { name: "editor-zoom", size: SIZE, setup: editor_zoom, overlay: None };
+
+/// Leaves the harness a few frames into the zoom; rendering adds 10 more.
+fn songs_zoom(h: &mut Harness<'static, Native>) {
+    song_list(h, None);
+    h.ctx.all_styles_mut(|style| style.animation_time = 0.1);
+    h.get_by_label(crate::start::OPEN).click();
+    step_until(h, Duration::from_secs(30), |n| n.zoom.as_ref().is_some_and(crate::zoom::Zoom::covers_list));
+    h.run_steps(4);
+}
+
+fn editor_zoom(h: &mut Harness<'static, Native>) {
+    songs_zoom(h);
+    step_until(h, Duration::from_secs(30), |n| n.zoom.is_none() && n.app.document().is_some() && !n.app.is_busy());
+    h.run_steps(20);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+}
+
+/// (k) Drum lanes that unfold: Hats open with a lane for each sound, Ride folded.
 pub(crate) const DRUM_PIECES: Mockup = Mockup { name: "drum-pieces", size: SIZE, setup: drum_pieces, overlay: None };
 
 /// Every gallery mockup; `DAWSU_MOCKUP` names are checked against this list.
-pub(crate) const ALL: &[&Mockup] = &[&OVERVIEW, &OVERVIEW_INTEGRITY, &OVERVIEW_SONG, &OVERVIEW_DIFFERENCES, &OVERVIEW_VOLUME, &OVERVIEW_SMALL, &DRUM_PIECES];
+pub(crate) const ALL: &[&Mockup] = &[
+    &OVERVIEW,
+    &OVERVIEW_INTEGRITY,
+    &OVERVIEW_SONG,
+    &OVERVIEW_DIFFERENCES,
+    &OVERVIEW_VOLUME,
+    &OVERVIEW_SMALL,
+    &SONGS,
+    &SONGS_STARTERS,
+    &SONGS_SMALL,
+    &SONGS_EMPTY,
+    &SONGS_ZOOM,
+    &EDITOR_ZOOM,
+    &DRUM_PIECES,
+];
 
 /// Opens the `lanterns` mapset and waits until every part of the Overview is there.
 fn lanterns_overview(h: &mut Harness<'static, Native>) {

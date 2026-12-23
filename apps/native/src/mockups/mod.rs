@@ -12,6 +12,7 @@
 pub(crate) mod examples;
 pub(crate) mod harness;
 pub(crate) mod lanterns;
+pub(crate) mod songs;
 
 use crate::Native;
 use crate::smoke_tests::warp_snapshot_guard;
@@ -117,6 +118,36 @@ fn render_mockup_overview_volume() {
 #[test]
 fn render_mockup_overview_small() {
     render_to_gallery(&examples::OVERVIEW_SMALL);
+}
+
+#[test]
+fn render_mockup_songs() {
+    render_to_gallery(&examples::SONGS);
+}
+
+#[test]
+fn render_mockup_songs_zoom() {
+    render_to_gallery(&examples::SONGS_ZOOM);
+}
+
+#[test]
+fn render_mockup_editor_zoom() {
+    render_to_gallery(&examples::EDITOR_ZOOM);
+}
+
+#[test]
+fn render_mockup_songs_starters() {
+    render_to_gallery(&examples::SONGS_STARTERS);
+}
+
+#[test]
+fn render_mockup_songs_small() {
+    render_to_gallery(&examples::SONGS_SMALL);
+}
+
+#[test]
+fn render_mockup_songs_empty() {
+    render_to_gallery(&examples::SONGS_EMPTY);
 }
 
 #[test]

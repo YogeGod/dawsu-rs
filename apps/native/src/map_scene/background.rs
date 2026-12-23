@@ -77,6 +77,19 @@ impl Background {
     }
 }
 
+impl Background {
+    /// The picture itself, to keep it when this lets go of it.
+    pub(crate) fn texture(&self) -> Option<TextureHandle> {
+        self.texture.clone()
+    }
+
+    /// The picture as `show` last had it, without asking for another one.
+    pub(crate) fn last(&self) -> Picture {
+        let texture = self.texture.as_ref().map(|t| (t.id(), t.size_vec2()));
+        Picture { texture, tint: self.tint, shown: if texture.is_some() { 1.0 } else { 0.0 } }
+    }
+}
+
 fn decode(osu: &Path) -> Option<Decoded> {
     let path = dawsu_application::view::resolve_mapset_background_path(osu)?;
     let meta = std::fs::metadata(&path).ok()?;

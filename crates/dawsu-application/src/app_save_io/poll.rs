@@ -50,6 +50,7 @@ impl Application {
         self.poll_sweep(false);
         self.check_set_versions_when_read();
         self.poll_media_preview();
+        self.poll_song_listen();
         self.poll_sample_editor();
         self.poll_mixer_write();
         self.poll_stem_separation();

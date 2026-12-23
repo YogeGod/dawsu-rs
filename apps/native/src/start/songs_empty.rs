@@ -1,7 +1,7 @@
 //! The Songs card when it has no cards to show: no match, filters too tight, or a Songs folder
 //! the app cannot read (R-UX-START M5: that one says why and offers another folder).
 
-use super::{GroupMode, STARS_MAX, SortMode, Start};
+use super::filters::Filters;
 use dawsu_application::Application;
 use eframe::egui::{self, RichText};
 
@@ -44,32 +44,52 @@ fn plain_folder_error(error: &str) -> String {
     }
 }
 
-/// No cards: the reason, and Clear filters when filters hide them.
-pub(super) fn show(ui: &mut egui::Ui, start: &mut Start, query: &str, filters: &[String], busy: bool, needs_osu_db: bool) {
+/// No songs: the reason, and Clear filters when filters hide them. `true`: clear them.
+pub(super) fn show(ui: &mut egui::Ui, filters: &Filters, busy: bool, needs_osu_db: bool) -> bool {
     let p = crate::theme::palette();
-    ui.label(RichText::new(empty_text(query, filters, start.hide_offline, needs_osu_db)).color(p.secondary));
-    if !filters.is_empty() && ui.add_enabled(!busy, egui::Button::new("Clear filters")).clicked() {
-        start.mode = None;
-        start.converts = true;
-        start.collection.clear();
-        start.stars = (0.0, STARS_MAX);
-        start.group = GroupMode::None;
-        start.sort = SortMode::Artist;
-    }
+    let names = filters.names();
+    ui.label(RichText::new(empty_text(filters.query.trim(), &names, filters.hide_offline, needs_osu_db)).color(p.secondary));
+    !names.is_empty() && crate::chrome::secondary_button(ui, "Clear filters", !busy).clicked()
 }
 
-/// The Songs folder cannot be read: the error, and a button to choose another folder.
-pub(super) fn folder_error(ui: &mut egui::Ui, app: &mut Application, folder: &std::path::Path, error: &str, busy: bool) {
+/// The button that picks the osu! Songs folder.
+pub(super) const CHOOSE: &str = "Choose Songs folder…";
+
+/// The Songs folder cannot be read: the error, and a button to choose another folder. `true`:
+/// choose one.
+pub(super) fn folder_error(ui: &mut egui::Ui, folder: &std::path::Path, error: &str, busy: bool) -> bool {
     let p = crate::theme::palette();
     let shown = dawsu_foundation::display_path(folder);
     ui.label(RichText::new(folder_error_text(&shown, error)).color(p.error));
-    if ui.add_enabled(!busy, egui::Button::new("Choose Songs folder…")).clicked() {
-        choose_songs_folder(app);
-    }
+    crate::chrome::secondary_button(ui, CHOOSE, !busy).clicked()
+}
+
+/// There is no Songs folder yet. `true`: choose one.
+pub(super) fn no_folder(ui: &mut egui::Ui, busy: bool) -> bool {
+    let p = crate::theme::palette();
+    ui.label(RichText::new("Choose your osu! Songs folder to see every mapset here.").color(p.secondary));
+    crate::chrome::secondary_button(ui, CHOOSE, !busy).clicked()
+}
+
+/// Nothing to list at all: what dawsu! is for, and the first step. `true`: choose the Songs folder.
+pub(super) fn welcome(ui: &mut egui::Ui, busy: bool) -> bool {
+    let p = crate::theme::palette();
+    ui.vertical_centered(|ui| {
+        ui.add_space(48.0);
+        if let Some(icon) = crate::chrome::app_icon(ui.ctx()) {
+            ui.add(egui::Image::new(&icon).fit_to_exact_size(egui::Vec2::splat(56.0)));
+        }
+        ui.add_space(8.0);
+        ui.label(RichText::new("Open a map to start hitsounding").size(23.0).family(crate::theme::semi_family()).color(p.text));
+        ui.label(RichText::new("Choose your osu! Songs folder, or drop a map on this window.").size(13.0).color(p.muted));
+        ui.add_space(8.0);
+        crate::chrome::primary_button(ui, CHOOSE, !busy).clicked()
+    })
+    .inner
 }
 
 /// As Preferences › Folders' Songs folder picker.
-fn choose_songs_folder(app: &mut Application) {
+pub(super) fn choose_songs_folder(app: &mut Application) {
     if app.first_launch() {
         app.set_error(Some("Choose a keyboard preset first.".into()));
     } else if let Some(folder) = rfd::FileDialog::new().set_title("osu! Songs folder").pick_folder() {
