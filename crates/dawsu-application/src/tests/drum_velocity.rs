@@ -377,11 +377,11 @@ fn what_the_map_has_now_comes_before_the_remembered_kit() {
     kit.put(1000.0, "Snare Ghost", Some(DrumStrike { velocity: 22, row_id: Some(kit.row("Snare Ghost").id) }));
     let (rows, hits) = (kit.rows(), kit.hits());
     assert_eq!(kit.row("Snare").lane, splash);
-    for mode in [RebuildMode::Merge, RebuildMode::Append, RebuildMode::Replace] {
+    for (mode, name) in [(RebuildMode::Merge, "Merge"), (RebuildMode::Append, "Append"), (RebuildMode::Replace, "Replace")] {
         let preview = kit.preview();
         kit.drums.rebuild_with_mode(&mut kit.app, &kit.map, &preview, kit.plugin, false, Some(true), mode).unwrap();
         let settings = |rows: Vec<DrumRow>| rows.into_iter().filter(|r| r.name != "Splash").collect::<Vec<_>>();
-        assert_eq!((settings(kit.rows()), kit.hits()), (settings(rows.clone()), hits.clone()), "{mode:?}");
+        assert_eq!((settings(kit.rows()), kit.hits()), (settings(rows.clone()), hits.clone()), "{name}");
     }
     // Merging two parts again is a choice as well.
     let mut preview = kit.preview();
