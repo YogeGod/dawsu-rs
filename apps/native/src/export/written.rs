@@ -1,0 +1,199 @@
+//! Under the difficulties in the Export window: where Export saves, what needs a look, and one
+//! closed fold with every file it writes, reuses or moves out.
+
+use super::Choices;
+use super::default_copies::{self, Asked};
+use dawsu_application::osz_budget::format_mb;
+use dawsu_application::{ExportPreview, ExportWriteMode, output::WritePlan};
+use eframe::egui::{self, RichText, vec2};
+use std::path::{Path, PathBuf};
+
+/// The size of the map after Export, once it is known, and what osu! takes.
+#[derive(Clone, Copy)]
+pub(super) struct Size {
+    pub(super) bytes: Option<u64>,
+    pub(super) limit: u64,
+}
+
+/// The folder a hitsound-only Export writes: the chosen one, else
+/// `<data root>/exports/<mapset folder>-hitsound-only`, as the application's writer picks it.
+pub(super) fn hitsound_only_folder(data_root: &Path, source: &Path, chosen: Option<&Path>) -> PathBuf {
+    if let Some(dir) = chosen {
+        return dir.to_path_buf();
+    }
+    let label = source.parent().and_then(Path::file_name).map_or_else(|| "mapset".into(), |n| n.to_string_lossy().into_owned());
+    data_root.join("exports").join(format!("{label}-hitsound-only"))
+}
+
+fn small(ui: &mut egui::Ui, text: impl Into<String>, ink: egui::Color32) -> egui::Response {
+    ui.add(egui::Label::new(RichText::new(text).size(12.0).color(ink)).wrap_mode(egui::TextWrapMode::Wrap))
+}
+
+/// "Save into" with its two places. `folder` is the hitsound-only folder, as it is shown.
+pub(super) fn save_into(ui: &mut egui::Ui, c: &mut Choices, folder: &str) {
+    let p = crate::theme::palette();
+    ui.horizontal(|ui| {
+        ui.set_min_height(32.0);
+        ui.label(RichText::new("Save into").size(13.0));
+        ui.add_space(8.0);
+        let places = [(ExportWriteMode::Direct, "This mapset", true), (ExportWriteMode::HitsoundOnly, "Hitsound-only folder", true)];
+        crate::chrome::segmented_tabs(ui, &mut c.write_mode, &places);
+        if c.write_mode == ExportWriteMode::Direct {
+            ui.add_space(8.0);
+            ui.add(egui::Label::new(RichText::new("Changed files are backed up first.").size(12.5).color(p.muted)).truncate());
+        }
+    });
+    if c.write_mode == ExportWriteMode::HitsoundOnly {
+        small(ui, "A folder of its own with the song, the samples and the difficulties. Your mapset stays as it is.", p.muted);
+        ui.horizontal(|ui| {
+            if super::rows::small_button(ui, "Choose folder…", false, 0.0).clicked()
+                && let Some(folder) = rfd::FileDialog::new().set_title("Hitsound-only folder").pick_folder()
+            {
+                c.hitsound_only_dir = Some(folder);
+            }
+            ui.add(egui::Label::new(RichText::new(folder).size(12.0).color(p.secondary)).truncate()).on_hover_text(folder);
+        });
+    }
+}
+
+/// What the mapper should know before the write: sample files osu! or the rules would trip over,
+/// and a map that gets too big.
+pub(super) fn warnings(preview: Option<&ExportPreview>, size: Size) -> Vec<String> {
+    let mut lines = preview.map(|preview| preview.plan.sample_warning_lines()).unwrap_or_default();
+    let near = |bytes: u64| size.limit == 0 || bytes as f64 >= size.limit as f64 * 0.85;
+    if let Some(bytes) = size.bytes.filter(|bytes| near(*bytes)) {
+        let (now, most) = (format_mb(bytes), format_mb(size.limit));
+        lines.push(format!("The map will be {now}. osu! takes {most} at most."));
+    }
+    lines
+}
+
+/// The first warning in one yellow line. The fold below has them all.
+pub(super) fn warning_line(ui: &mut egui::Ui, warnings: &[String]) {
+    let Some(first) = warnings.first() else { return };
+    let more = if warnings.len() > 1 { format!(" And {} more below.", warnings.len() - 1) } else { String::new() };
+    small(ui, format!("{first}{more}"), crate::theme::palette().warning);
+}
+
+/// The fold's title, which says when it holds a choice.
+fn title(preview: &ExportPreview) -> String {
+    let left_out = preview.default_copies.iter().filter(|copy| !preview.write_copies.contains(&copy.file_name)).count();
+    match left_out {
+        0 => "What gets written".into(),
+        1 => "What gets written · 1 default sound left out".into(),
+        n => format!("What gets written · {n} default sounds left out"),
+    }
+}
+
+fn names<'a>(ui: &mut egui::Ui, title: &str, names: impl Iterator<Item = &'a str>) {
+    let p = crate::theme::palette();
+    let mut names = names.peekable();
+    if names.peek().is_none() {
+        return;
+    }
+    ui.label(RichText::new(title).size(12.0).family(crate::theme::semi_family()).color(p.secondary));
+    small(ui, names.collect::<Vec<_>>().join(", "), p.text);
+}
+
+/// Everything Export writes, reuses and moves out. Answers with a choice for a default sound copy or
+/// a time to go to.
+pub(super) fn fold(ui: &mut egui::Ui, preview: &ExportPreview, warnings: &[String], size: Size, backups: &str) -> Asked {
+    let p = crate::theme::palette();
+    let mut asked = Asked::default();
+    let heading = RichText::new(title(preview)).size(12.5).color(p.secondary);
+    egui::CollapsingHeader::new(heading).id_salt("export-what-gets-written").show(ui, |ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+        let plan = &preview.plan;
+        for warning in warnings {
+            small(ui, warning, p.warning);
+        }
+        names(ui, "New sample files", plan.created_mix_paths().filter_map(file_name));
+        names(ui, "Files already there that are used again", plan.reused_mix_paths().filter_map(file_name));
+        moved_out(ui, preview);
+        if let Some(text) = changes(plan) {
+            small(ui, text, p.muted);
+        }
+        if preview.options.write_mode == ExportWriteMode::Direct {
+            small(ui, format!("Each changed file is backed up first, in {backups}"), p.muted);
+        }
+        let checked = &plan.verification;
+        if checked.passed && checked.checked_files > 0 {
+            let difficulties = if checked.checked_files == 1 { "difficulty" } else { "difficulties" };
+            let text = format!(
+                "Read back and compared: {} {difficulties}, {} hits, {} sliders.",
+                checked.checked_files,
+                crate::start::grouped(checked.moments_checked),
+                crate::start::grouped(checked.bodies_checked)
+            );
+            small(ui, text, p.muted);
+        }
+        crate::budget_bar::show_bancho_budget_bar(ui, "Size of the map", size.bytes, size.limit, None);
+        asked = default_copies::section(ui, &preview.default_copies, &preview.write_copies);
+    });
+    asked
+}
+
+fn file_name(path: &Path) -> Option<&str> {
+    path.file_name()?.to_str()
+}
+
+/// "120 objects and 4 green lines change."
+fn changes(plan: &WritePlan) -> Option<String> {
+    let (mut objects, mut lines) = (0, 0);
+    for file in &plan.files {
+        let changed = file.file.change_summary();
+        objects += changed.hit_objects_changed;
+        lines += changed.green_lines_added + changed.green_lines_edited + changed.green_lines_removed;
+    }
+    let count = |n: usize, one: &str| format!("{} {one}{}", crate::start::grouped(n), if n == 1 { "" } else { "s" });
+    match (objects, lines) {
+        (0, 0) => None,
+        (_, 0) => Some(format!("{} changed.", count(objects, "object"))),
+        (0, _) => Some(format!("{} changed.", count(lines, "green line"))),
+        _ => Some(format!("{} and {} changed.", count(objects, "object"), count(lines, "green line"))),
+    }
+}
+
+fn moved_out(ui: &mut egui::Ui, preview: &ExportPreview) {
+    let plan = &preview.stale_cleanup;
+    names(ui, "Old dawsu! files moved out", plan.stale_mixes.iter().map(String::as_str));
+    names(ui, "Unused samples moved out", plan.mapper_samples.iter().map(String::as_str));
+    for line in kept_lines(plan.skipped_modified.len(), plan.skipped_retained.len()) {
+        small(ui, line, crate::theme::palette().muted);
+    }
+}
+
+/// The dawsu! files that stay, only when some do.
+fn kept_lines(changed: usize, in_use: usize) -> Vec<String> {
+    let files = |n: usize| if n == 1 { "1 old dawsu! file stays".to_string() } else { format!("{n} old dawsu! files stay") };
+    let reasons = [(changed, "changed outside dawsu!"), (in_use, "still played, or needed for Undo")];
+    reasons.into_iter().filter(|(count, _)| *count > 0).map(|(count, why)| format!("{}: {why}.", files(count))).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_size_is_named_only_when_it_gets_close() {
+        let mb = |mb: u64| mb * 1024 * 1024;
+        let at = |bytes| warnings(None, Size { bytes, limit: mb(100) });
+        assert!(at(None).is_empty() && at(Some(mb(80))).is_empty());
+        let near = at(Some(mb(90)));
+        assert!(near.len() == 1 && near[0].starts_with("The map will be 90") && near[0].contains("osu! takes 100"), "{near:?}");
+        assert_eq!(at(Some(mb(120))).len(), 1);
+    }
+
+    #[test]
+    fn files_that_stay_have_a_reason() {
+        assert!(kept_lines(0, 0).is_empty());
+        assert_eq!(kept_lines(1, 2), ["1 old dawsu! file stays: changed outside dawsu!.", "2 old dawsu! files stay: still played, or needed for Undo."]);
+    }
+
+    #[test]
+    fn the_hitsound_only_folder_is_in_the_data_folder_named_after_the_mapset() {
+        let source = Path::new("Songs").join("1 A - B").join("x.osu");
+        assert_eq!(hitsound_only_folder(Path::new("data"), &source, None), Path::new("data").join("exports").join("1 A - B-hitsound-only"));
+        assert_eq!(hitsound_only_folder(Path::new("data"), &source, Some(Path::new("mine"))), Path::new("mine"));
+    }
+}

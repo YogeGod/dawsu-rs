@@ -432,7 +432,7 @@ pub(super) fn copy_after(
                     Some(target_warnings),
                 ));
             }
-            other if copy_opts.leave_out => plan.skipped.push(SkippedTarget { path, reason: crate::refusals::copy_target(&other) }),
+            other if copy_opts.leave_out => plan.skipped.push(SkippedTarget { path, reason: crate::refusals::skipped_target(&other) }),
             other => return Err(format!("{}: {}", path.display(), crate::refusals::copy_target(&other))),
         }
     }

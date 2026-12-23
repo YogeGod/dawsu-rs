@@ -1,4 +1,4 @@
-//! The Export review's "Default sound copies" section (R-EXPORT-DEFAULT-COPIES): each file that
+//! The "Default sound copies" section of the Export window and the Copy hitsounds review (R-EXPORT-DEFAULT-COPIES): each file that
 //! holds only osu!'s default sounds, with Write the copy or Leave it out. Leave it out is
 //! the default; the rule for what players then hear is in `dawsu_application::default_copies`.
 
@@ -34,25 +34,6 @@ pub(super) fn moments_text(copy: &DefaultCopy) -> String {
         Some((difficulty, ms)) => format!("{count} {noun}, first at {} in {difficulty}", osu_time(*ms)),
         None => format!("{count} {noun}"),
     }
-}
-
-/// The line under a finished write (`wrote`) naming the default copies it wrote, or "none".
-/// It gets its own row above the footer, so the long written-to line cannot cut it off.
-pub(super) fn written_text(wrote: bool, written: Option<&[String]>) -> Option<String> {
-    let names = written.filter(|_| wrote)?;
-    let list = if names.is_empty() { "none".to_string() } else { names.join(", ") };
-    Some(format!("Default sound copies written: {list}"))
-}
-
-/// The summary card line: how many default copies are left out and how many will be written.
-pub(super) fn summary_text(copies: &[DefaultCopy], write: &BTreeSet<String>) -> Option<String> {
-    let written = copies.iter().filter(|copy| write.contains(&copy.file_name)).count();
-    Some(match (written, copies.len() - written) {
-        (0, 0) => return None,
-        (0, left) => format!("{left} left out"),
-        (written, 0) => format!("{written} to write"),
-        (written, left) => format!("{written} to write, {left} left out"),
-    })
 }
 
 /// Write the copy / Leave it out. With a `file`, screen readers hear the file name with each
@@ -186,12 +167,12 @@ mod tests {
     /// <file>", Export, and the file on disk with the row that names it.
     mod kittest_journey {
         use super::super::WRITE;
-        use crate::smoke_tests::{build_harness, click_menu_item, open_copied_map, step_until};
+        use crate::export::smoke::{ONE, export, open_export};
+        use crate::smoke_tests::{build_harness, open_copied_map};
         use dawsu_foundation::safe_write::write_new;
         use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
         use dawsu_test_support::Scratch;
         use egui_kittest::kittest::Queryable;
-        use std::time::Duration;
 
         const HEAD: &str = "osu file format v14\n\n[General]\nAudioFilename: audio.mp3\nMode: 0\n\n[Metadata]\nTitle:Journey\nArtist:dawsu!\nCreator:Tests\nVersion:DIFF\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n";
 
@@ -219,41 +200,24 @@ mod tests {
             harness.state_mut().app.set_insert_volume(100);
             assert_eq!(harness.state_mut().app.paint_hits_on_lane(row, 1000.0, 1000.0), 1);
 
-            click_menu_item(&mut harness, "File", "Export…");
-            step_until(&mut harness, Duration::from_secs(10), |native| {
-                let status = native.app.export_status();
-                !status.running && !status.waiting && status.preview.is_some_and(|preview| !preview.default_copies.is_empty())
-            });
-            harness.run_steps(3);
+            open_export(&mut harness);
             let name = harness.state().app.export_status().preview.unwrap().default_copies[0].file_name.clone();
             assert!(!mapset.join(&name).exists());
 
+            // The closed fold says that a sound is left out; its choices are inside.
+            harness.get_by_label("What gets written · 1 default sound left out").click();
+            harness.run_steps(12);
             let button = format!("{WRITE}: {name}");
-            // The section sits low in the review pane: scroll it in and let the scroll settle.
             harness.get_by_label(&button).scroll_to_me();
             harness.run_steps(10);
             harness.get_by_label(&button).click();
             harness.run_steps(2);
             assert!(harness.state().app.export_status().preview.unwrap().write_copies.contains(&name), "the click chose Write the copy");
 
-            harness.get_by_label("Export 1 difficulty").click();
-            step_until(&mut harness, Duration::from_secs(10), |native| native.app.export_status().written == Some(1));
-            harness.run_steps(3);
+            assert!(harness.query_by_label("What gets written").is_some(), "nothing is left out any more");
+            export(&mut harness, ONE);
             assert!(mapset.join(&name).is_file(), "the chosen copy is written into the mapset");
-            assert!(harness.query_by_label(&format!("Default sound copies written: {name}")).is_some(), "its own row names it");
+            assert_eq!(harness.state().app.status(), "Exported to 1 difficulty.");
         }
-    }
-
-    #[test]
-    fn the_write_summary_names_the_copies_written_or_none() {
-        assert_eq!(written_text(true, Some(&[])).as_deref(), Some("Default sound copies written: none"));
-        assert_eq!(written_text(true, Some(&["a.wav".into(), "b.wav".into()])).as_deref(), Some("Default sound copies written: a.wav, b.wav"));
-        assert_eq!(written_text(false, Some(&[])), None, "only under a finished write");
-        assert_eq!(written_text(true, None), None, "only when the preview offered copies");
-        assert_eq!(osu_time(61_250.0), "01:01:250");
-        let copies = [copy()];
-        assert_eq!(summary_text(&[], &BTreeSet::new()), None);
-        assert_eq!(summary_text(&copies, &BTreeSet::new()).as_deref(), Some("1 left out"));
-        assert_eq!(summary_text(&copies, &BTreeSet::from(["soft-hitclap3.wav".to_string()])).as_deref(), Some("1 to write"));
     }
 }

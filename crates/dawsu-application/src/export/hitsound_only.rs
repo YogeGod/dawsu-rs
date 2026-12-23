@@ -33,7 +33,7 @@ impl Application {
         let (result, retry) = match receive.try_recv() {
             Ok(Ok(files)) => (Ok(files), None),
             Ok(Err((preview, error))) => (Err(error), Some(preview)),
-            Err(mpsc::TryRecvError::Disconnected) => (Err("The Hitsound-only export worker stopped unexpectedly. Preview again.".into()), None),
+            Err(mpsc::TryRecvError::Disconnected) => (Err("The Hitsound-only export stopped unexpectedly. Try again.".into()), None),
             Err(mpsc::TryRecvError::Empty) => return,
         };
         self.save_export.export.hitsound_write = None;

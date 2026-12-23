@@ -610,8 +610,11 @@ fn render_guided_tour_shots() {
     h.run_steps(3);
 
     h.state_mut().export.open = true;
-    super::step_until(&mut h, std::time::Duration::from_secs(5), |n| n.export.open && !n.app.is_busy());
-    h.run_steps(6);
+    super::step_until(&mut h, std::time::Duration::from_secs(30), |n| {
+        let status = n.app.export_status();
+        !status.running && !status.waiting && status.preview.is_some()
+    });
+    crate::export::smoke::open_first_row(&mut h);
     h.render().expect("render export-review").save(readme_dir.join("export-review.png")).expect("save export-review.png");
     h.state_mut().export.open = false;
     h.run_steps(3);

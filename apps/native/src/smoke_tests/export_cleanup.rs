@@ -1,7 +1,8 @@
-//! R-UX-EXPORT-CLEANUP-SMOKE: Export's review lists the stale dawsu! mix it will move out of the
-//! mapset, and after the write the result row names the file it archived.
+//! R-UX-EXPORT-CLEANUP-SMOKE: Export names the old dawsu! file it moves out of the mapset before
+//! it does so.
 
-use super::{build_harness, click_menu_item, copy_synthetic_multi_diff, open_copied_map, step_until};
+use super::{build_harness, copy_synthetic_multi_diff, open_copied_map, step_until};
+use crate::export::smoke::{ONE, export, open_export};
 use dawsu_application::export_manifest;
 use dawsu_test_support::Scratch;
 use egui_kittest::kittest::Queryable;
@@ -12,7 +13,7 @@ const STALE: &str = "dawsu-mix-old.wav";
 const STALE_BYTES: &[u8] = b"RIFFold";
 
 #[test]
-fn export_lists_the_stale_mix_and_names_it_once_archived() {
+fn export_names_the_old_mix_and_moves_it_out() {
     let scratch = Scratch::new("kittest-export-cleanup");
     let (source, target) = copy_synthetic_multi_diff(&scratch);
     let mapset = source.parent().unwrap().to_path_buf();
@@ -26,31 +27,19 @@ fn export_lists_the_stale_mix_and_names_it_once_archived() {
 
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, source);
-    click_menu_item(&mut harness, "File", "Export…");
-    step_until(&mut harness, Duration::from_secs(10), |n| {
-        let st = n.app.export_status();
-        !st.running && !st.waiting && st.preview.is_some()
-    });
-    harness.run_steps(3);
+    open_export(&mut harness);
 
-    // Preview: the review lists the mix under its heading; previewing moves nothing.
+    // The fold names it; the check moves nothing.
     let planned = harness.state().app.export_status().preview.unwrap().stale_cleanup.clone();
     assert_eq!(planned.stale_mixes, vec![STALE.to_string()], "{planned:?}");
-    for label in ["Moved out of the mapset", "Stale dawsu! mixes", STALE] {
-        assert!(harness.query_by_label(label).is_some(), "the review shows {label}");
+    harness.get_by_label("What gets written").click();
+    harness.run_steps(12);
+    for label in ["Old dawsu! files moved out", STALE] {
+        assert!(harness.query_by_label(label).is_some(), "the fold shows {label}");
     }
-    assert!(stale.is_file(), "previewing moves nothing");
+    assert!(stale.is_file(), "the check moves nothing");
 
-    // Export: the write runs, the clean-up archives the mix, and the result row names it.
-    harness.get_by_label("Export 1 difficulty").click();
-    step_until(&mut harness, Duration::from_secs(10), |n| {
-        let st = n.app.export_status();
-        st.written == Some(1) && !st.cleaning_up && st.cleanup.is_some()
-    });
-    harness.run_steps(3);
-    let report = harness.state().app.export_status().cleanup.unwrap().clone();
-    assert_eq!(report.moved_to_removed, vec![STALE.to_string()], "{report:?}");
-    assert!(harness.query_by_label(&format!("Archived: {STALE}")).is_some(), "the result row names the archived mix");
-    assert!(!stale.is_file(), "the mix left the mapset");
+    export(&mut harness, ONE);
+    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && !n.app.export_status().cleaning_up && !stale.is_file());
     assert!(target.is_file());
 }

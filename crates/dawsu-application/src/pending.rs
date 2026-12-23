@@ -645,6 +645,7 @@ impl Ledger {
 
     /// The listed files, read under the ledger's lock. A ledger that isn't there lists nothing;
     /// one that can't be read is an error. A corrupt one is kept aside (see `read`).
+    #[cfg(test)]
     pub(crate) fn entries(&self) -> Result<Vec<PendingSample>, String> {
         self.locked(|| self.read())
     }

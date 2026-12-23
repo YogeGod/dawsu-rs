@@ -10,7 +10,7 @@ Quick jump: [File Safety](#file-safety) · [Editing & Export](#editing--export) 
 
 ### Does dawsu! modify my `.osu` files when I open them?
 
-No. Opening a difficulty only reads it into memory. Nothing is written to your mapset until you press **Save** (<kbd>Ctrl</kbd>+<kbd>S</kbd>), apply changes across difficulties in **Shared Base**, or run **Export** (**File → Export…**) with **Into the mapset** selected. Before overwriting any `.osu` file, dawsu! backs up the original outside your mapset folder and leaves unedited lines byte-identical.
+No. Opening a difficulty only reads it into memory. Nothing is written to your mapset until you press **Save** (<kbd>Ctrl</kbd>+<kbd>S</kbd>), apply changes across difficulties in **Shared Base**, or run **Export** (**File → Export…**) into **This mapset**. Before overwriting any `.osu` file, dawsu! backs up the original outside your mapset folder and leaves unedited lines byte-identical.
 
 ### How can I try dawsu! without risking my maps?
 

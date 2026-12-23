@@ -101,6 +101,11 @@ pub(super) fn read_levels(mut envelopes: Envelopes, mut options: ExportOptions) 
 }
 
 impl Envelopes {
+    /// Whether a Shared Base curve scales the volumes of a difficulty.
+    pub(super) fn scale(&self) -> bool {
+        !self.shared.is_empty() || !self.by_diff.is_empty()
+    }
+
     /// An Export refusal, saying no Level curve was written when a target has one.
     pub(super) fn refused(&self, error: String) -> String {
         if !self.level_targets {

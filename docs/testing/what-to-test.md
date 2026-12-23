@@ -71,7 +71,7 @@ at most about 25 words, and no code names or commands. Steps for developers do n
 
 - Export the same map twice into two different folders, with unsaved edits — both exports have the same sample numbers, and no sample file is written twice.
 - Compare the hit counts in the status bar, the Overview and Export — they use the same words: sounds and moments.
-- Export a map with a hit that does not fit — the Export button still works, and Show times lists that hit with its time and reason.
+- Export a map with a hit that does not fit — the Export button still works, and the open row says why, with a button to its time.
 - Export a mapset that also has an osu!mania difficulty — its row says it is skipped, and the other difficulties are written.
 
 ## Sliders

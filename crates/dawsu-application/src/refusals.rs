@@ -63,6 +63,14 @@ pub(crate) fn copy_target(outcome: &TargetOutcome) -> String {
     }
 }
 
+/// Why Export skips a difficulty, said after its name.
+pub(crate) fn skipped_target(outcome: &TargetOutcome) -> String {
+    match outcome {
+        TargetOutcome::UnsupportedMode { mode } => format!("{} difficulty, not supported", mode_name(*mode).trim_start_matches("an ").trim_start_matches("a ")),
+        other => copy_target(other),
+    }
+}
+
 pub(crate) fn import(outcome: &OszImport) -> String {
     match outcome {
         OszImport::Imported { .. } => unreachable!("an imported .osz is not a refusal"),

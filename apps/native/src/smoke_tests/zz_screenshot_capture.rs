@@ -14,13 +14,12 @@
 //! `warp_snapshot_guard`, an in-process lock. Under nextest the `render_` names put them in the
 //! serialized `gpu` test group (`.config/nextest.toml`).
 
-use super::{click_menu_item, settle_jobs, step_until, warp_snapshot_guard};
+use super::{settle_jobs, warp_snapshot_guard};
 use crate::Native;
 use crate::mockups::harness::{self as shared, DataRoot};
 use eframe::egui;
 use egui_kittest::Harness;
 use std::path::PathBuf;
-use std::time::Duration;
 
 const W: f32 = 1600.0;
 const H: f32 = 900.0;
@@ -86,11 +85,8 @@ fn render_export_review() {
     let mut h = harness(&root);
     open_practice(&mut h);
     to_editor(&mut h);
-    click_menu_item(&mut h, "File", "Export…");
-    step_until(&mut h, Duration::from_secs(20), |n| {
-        let st = n.app.export_status();
-        !st.running && !st.waiting && st.preview.is_some()
-    });
+    crate::export::smoke::open_export(&mut h);
+    crate::export::smoke::open_first_row(&mut h);
     save(&mut h, "export-review.png");
 }
 

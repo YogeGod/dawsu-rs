@@ -83,7 +83,7 @@ impl Check {
         let mut plan = output::export_report(&source, &config, cancel, problems, progress).map_err(|error| envelopes.refused(error))?;
         let known = source.export_index_schema.len();
         if !options.allow_schema_growth && known > 0 && plan.export_index_schema.as_ref().map_or(0, |schema| schema.len()) > known {
-            return Err("Export needed new custom sample indices, but schema growth is locked. Turn on Allow schema growth to allocate new indices.".into());
+            return Err("Export needs a sample number this mapset does not have yet. Turn on Allow new sample numbers in Settings.".into());
         }
         let envelope_errors = volume_curves::apply(&mut plan, &envelopes, &options, cancel)?;
         if options.addition_only_normal != AdditionOnlyNormal::Silent {

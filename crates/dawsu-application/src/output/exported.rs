@@ -42,6 +42,12 @@ impl Exported {
         format!("exported to {}", difficulties(self.written))
     }
 
+    /// "Exported to 2 difficulties. 34 of 36 hits. 2 keep the sound the map had."
+    pub(crate) fn message(&self) -> String {
+        let done = if self.written == 0 { "Nothing new to export.".into() } else { format!("Exported to {}.", difficulties(self.written)) };
+        std::iter::once(done).chain(self.notes()).collect::<Vec<_>>().join(" ")
+    }
+
     /// The sentences after what was written, one for each thing worth knowing.
     pub(crate) fn notes(&self) -> Vec<String> {
         let mut notes = Vec::new();

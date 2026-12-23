@@ -35,29 +35,51 @@ pub struct HitCounts {
     pub others_left_out: usize,
 }
 
+/// The left-out places no hit with a sound is meant for.
+fn others<'a>(moments: &[MomentReport], left_out: &'a [SaveProblem]) -> impl Iterator<Item = &'a SaveProblem> {
+    let meant: HashSet<_> = moments
+        .iter()
+        .filter(|moment| !moment.lanes.is_empty())
+        .filter_map(|moment| match moment.outcome {
+            MomentOutcome::DoesNotFit { target_time, target_place, .. } => Some((target_place, target_time.ms().to_bits())),
+            _ => None,
+        })
+        .collect();
+    left_out.iter().filter(move |problem| !meant.contains(&(problem.place, problem.time.ms().to_bits())))
+}
+
 fn count(moments: &[MomentReport], left_out: &[SaveProblem]) -> HitCounts {
-    let mut counts = HitCounts::default();
-    let mut meant = HashSet::new();
+    let mut counts = HitCounts { others_left_out: others(moments, left_out).count(), ..HitCounts::default() };
     for moment in moments.iter().filter(|moment| !moment.lanes.is_empty()) {
         match moment.outcome {
             MomentOutcome::Matched { .. } | MomentOutcome::OnSliderBody { .. } => counts.written += 1,
             MomentOutcome::DisplacedByLaterMoment { .. } => counts.replaced += 1,
-            MomentOutcome::DoesNotFit { target_time, target_place, .. } => {
-                counts.left_out += 1;
-                meant.insert((target_place, target_time.ms().to_bits()));
-            }
+            MomentOutcome::DoesNotFit { .. } => counts.left_out += 1,
             MomentOutcome::OutsideTolerance { .. } | MomentOutcome::NoTarget => counts.no_object += 1,
         }
     }
-    counts.others_left_out = left_out.iter().filter(|problem| !meant.contains(&(problem.place, problem.time.ms().to_bits()))).count();
     counts
 }
 
 impl WritePlan {
     /// The hits of each difficulty, in the order the plan has them.
     pub fn hit_counts(&self) -> Vec<(PathBuf, HitCounts)> {
-        let left_out = |path: &Path| self.left_out.iter().find(|(of, _)| of == path).map_or(&[][..], |(_, problems)| problems.as_slice());
-        self.moments.iter().map(|(path, moments)| (path.clone(), count(moments, left_out(path)))).collect()
+        self.moments.iter().map(|(path, moments)| (path.clone(), count(moments, self.left_out_of(path)))).collect()
+    }
+
+    /// What happens to every hit in each difficulty, in the order the plan has them.
+    pub fn moments(&self) -> &[(PathBuf, Vec<MomentReport>)] {
+        &self.moments
+    }
+
+    fn left_out_of(&self, path: &Path) -> &[SaveProblem] {
+        self.left_out.iter().find(|(of, _)| of == path).map_or(&[], |(_, problems)| problems.as_slice())
+    }
+
+    /// The objects of one difficulty no hit is meant for that keep their sound, with the reason.
+    pub fn others_left_out(&self, path: &Path) -> impl Iterator<Item = &SaveProblem> {
+        let moments = self.moments.iter().find(|(of, _)| of == path).map_or(&[][..], |(_, moments)| moments.as_slice());
+        others(moments, self.left_out_of(path))
     }
 }
 

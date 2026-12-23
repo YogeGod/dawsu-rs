@@ -3,12 +3,12 @@
 //! - `Ctrl+Shift+C` copy osu! timestamp in Editor and on Mapset Overview.
 //! - `"What plays here"` Inspector summary card (single/multi selection, no duplicate Audition button).
 //! - Difficulty tab `"Mute empty slider ends (N)"` (single Undo step, idempotent, disabled on `[Hitsounds]`).
-//! - Export… affected-tail count + `"Divisors & min length…"` disclosure + projected Bancho `.osz` budget bar.
+//! - Export…: how many slider ends Mute reaches, and the size of the map after Export.
 //! - Dirty `Export .osz…` prompt Bancho budget bar + clean 1-click `.osz` export reporting Bancho limit.
 
 use super::{
-    CTRL, Scratch, build_harness, click_menu_item, click_submenu_item, copy_fixture_map, copy_synthetic_multi_diff, open_copied_map,
-    open_copied_map_to_overview, replace_focused_text, step_until,
+    CTRL, Scratch, build_harness, click_submenu_item, copy_fixture_map, copy_synthetic_multi_diff, open_copied_map, open_copied_map_to_overview,
+    replace_focused_text, step_until,
 };
 use eframe::egui;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -186,38 +186,33 @@ fn difficulty_tab_mute_empty_slider_ends_is_single_undo_idempotent_and_disabled_
 }
 
 #[test]
-fn export_window_shows_affected_tails_disclosure_and_bancho_budget_bar() {
+fn export_settings_count_the_slider_ends_and_the_fold_shows_the_size_of_the_map() {
+    use crate::export::smoke::{ONE, open_export, ready};
     let scratch = Scratch::new("kittest-w2-export-ui");
     let (source, _) = write_slider_mapset(&scratch);
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, source);
     harness.run_steps(2);
+    open_export(&mut harness);
 
-    click_menu_item(&mut harness, "File", "Export…");
-    step_until(&mut harness, Duration::from_secs(10), |n| n.app.export_status().preview.is_some());
-    // Wait for background MapsetBytesProbe to deliver initial bytes.
+    harness.get_by_label("What gets written").click();
+    // The size of the folder comes from a worker.
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while std::time::Instant::now() < deadline {
+    while std::time::Instant::now() < deadline && harness.query_by_label_contains("Bancho safe").is_none() {
         harness.step();
-        if harness.query_by_label_contains("Bancho safe").is_some() {
-            break;
-        }
         std::thread::sleep(Duration::from_millis(15));
     }
-
-    assert!(harness.query_by_label("Affects 1 unaccented tail").is_some(), "Export options card must show live affected unaccented slider-tail count");
-    assert!(harness.query_by_label_contains("Projected .osz (est. uncompressed):").is_some(), "Export review pane must show projected Bancho budget bar");
+    assert!(harness.query_by_label_contains("Size of the map:").is_some(), "the fold shows how big the map gets");
     assert!(harness.query_by_label("Bancho safe").is_some(), "small test mapset must classify as Bancho safe");
 
-    // Toggling Mute empty slider ends shows the compact disclosure instead of inline clutter.
-    assert!(harness.query_by_label("Divisors & min length…").is_none());
-    harness.get_by_label(crate::hs_labels::EXPORT_MUTE_UNMATCHED).click();
+    // The finer mute settings show once Mute is on, with how many slider ends it reaches.
+    harness.get_by_label("Settings").click();
     harness.run_steps(3);
-    let disclosure = harness.get_by_label("Divisors & min length…");
-    assert!(harness.query_by_label("Min length").is_none(), "fine-grained options should start collapsed");
-    disclosure.click();
-    harness.run_steps(3);
-    assert!(harness.query_by_label("Min length").is_some(), "clicking disclosure must reveal Min length control");
+    assert!(harness.query_by_label("Shortest slider").is_none());
+    harness.get_by_role_and_label(egui::accesskit::Role::CheckBox, crate::hs_labels::EXPORT_MUTE_UNMATCHED).click();
+    ready(&mut harness, ONE);
+    assert!(harness.query_by_label("Shortest slider").is_some());
+    assert!(harness.query_by_label("1 slider end without a hit").is_some(), "the count of unaccented slider ends Mute reaches");
 }
 
 #[test]

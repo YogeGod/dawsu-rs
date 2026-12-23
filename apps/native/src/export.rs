@@ -1,138 +1,109 @@
-//! The Export window (MAP.md W4-1, Tauri `ExportWindow`, `ExportReviewPane`, `ExportTargetsList`,
-//! `ExportOptionsForm` and `lib/export.js`): the difficulties to write into, the copy and output
-//! options, debounced live preview with per-target review cards and pre-write read-back
-//! verification, then Export. Every step uses `Application`'s own calls (`request_export_preview`,
-//! `export_status`, `run_export`, `listen_export_target`).
+//! The Export window: the other difficulties with what the check found for each, the settings beside
+//! them, and one button. The check runs by itself after every change. Every step uses the
+//! application's own calls (`request_export_preview`, `export_status`, `run_export`,
+//! `listen_export_target`).
 
-use dawsu_application::{
-    AdditionOnlyNormal, Application, ExportOptions, ExportPreview, ExportWriteMode, MixFormat, SingleSampleFormat, Stale, TickPolicy,
-    desktop_services::ExportCache, output::WritePlan,
-};
-use dawsu_hitsounding::copy::{CopyCollisionPolicy, CopyOptions, FallbackSound, SliderEndMuteOptions};
-use eframe::egui::{self, Color32, CornerRadius, RichText, Sense, Stroke, vec2};
-use std::collections::{HashMap, HashSet};
+use dawsu_application::{Application, ExportPreview, ExportWriteMode, desktop_services::ExportCache};
+use eframe::egui::{self, RichText, Stroke, vec2};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// Generate's name for the base difficulty it creates (`HITSOUNDS_VERSION`).
-pub const BASE_NAME: &str = "Hitsounds";
-/// Automatic preview debounce after open or option/target changes (matches Tauri's 300 ms).
-pub const PREVIEW_DEBOUNCE_MS: u64 = 300;
-const COVERAGE_BIN_COUNT: usize = 36;
-
-mod card_badges;
+mod changes;
+mod choices;
 pub(crate) mod default_copies;
-mod left_out;
-mod options_card;
-use options_card::draw_options_card;
-mod review;
-use review::*;
-mod review_list;
-mod verify_text;
-pub use verify_text::*;
+mod found;
+mod hit_timeline;
+mod rows;
+mod settings_panel;
 #[cfg(test)]
-mod smoke;
-mod write_feedback;
-use write_feedback::{
-    EXPORT_FAILED, ExportBlock, LISTEN_FAILED, PREVIEW_FAILED, WritePlaces, completed_write, export_disabled_reason, hitsound_only_folder, write_place_text,
-    write_success_text,
-};
+pub(crate) mod smoke;
+mod verify_text;
+mod words;
+mod written;
 
-/// The window's choices, as `defaultChoices` in `lib/export.js` sets them.
+use changes::Sections;
+pub use choices::*;
+use found::Results;
+use hit_timeline::{Look, Playing, Sounds};
+use rows::{Ask, Row};
+use words::Block;
+
+/// Generate's name for the new hitsound difficulty (`HITSOUNDS_VERSION`).
+pub const BASE_NAME: &str = "Hitsounds";
+const NEW_DIFFICULTY: &str = "New hitsound difficulty";
+/// The check starts this long after the last change.
+const CHECK_AFTER: Duration = Duration::from_millis(300);
+const WIDTH: f32 = 760.0;
+const MARGIN: f32 = 16.0;
+
+/// Everything a check depends on.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Choices {
-    pub left_out: Vec<String>,
-    pub match_within: f64,
-    pub copy_volumes: bool,
-    pub later_wins: bool,
-    pub base: bool,
-    pub slider_audio: bool,
-    pub mix_format: MixFormat,
-    pub slider_end_mute: SliderEndMuteOptions,
-    /// The hitsound an object no source hit matched takes (`fallbackSound`), off when none.
-    pub fallback_sound: Option<FallbackSound>,
-    pub auto_fix_staged_mixes: bool,
-    pub write_mode: ExportWriteMode,
-    pub hitsound_only_dir: Option<PathBuf>,
-    pub single_format: SingleSampleFormat,
-    pub addition_only_normal: AdditionOnlyNormal,
-    pub tick_policy: TickPolicy,
-    pub allow_schema_growth: bool,
-    pub auto_cleanup_stale: bool,
-    pub take_over_samples: bool,
-    pub apply_volume_envelope: bool,
+struct Key {
+    source: PathBuf,
+    generation: u64,
+    version: u64,
+    hs_mode: bool,
+    targets: Vec<PathBuf>,
+    choices: Choices,
+    silent_hitnormals: bool,
 }
 
-impl Default for Choices {
-    fn default() -> Self {
-        Choices {
-            left_out: Vec::new(),
-            match_within: 5.0,
-            copy_volumes: true,
-            later_wins: false,
-            base: false,
-            slider_audio: false,
-            mix_format: MixFormat::Wav16,
-            slider_end_mute: SliderEndMuteOptions::default(),
-            fallback_sound: None,
-            auto_fix_staged_mixes: false,
-            write_mode: ExportWriteMode::Direct,
-            hitsound_only_dir: None,
-            single_format: SingleSampleFormat::Source,
-            addition_only_normal: AdditionOnlyNormal::Silent,
-            tick_policy: TickPolicy::Ignore,
-            allow_schema_growth: true,
-            auto_cleanup_stale: true,
-            take_over_samples: false,
-            apply_volume_envelope: true,
-        }
+impl Key {
+    fn of(app: &Application, choices: &Choices, targets: &[PathBuf]) -> Option<Self> {
+        let document = app.document()?;
+        Some(Self {
+            source: document.path.clone(),
+            generation: app.document_generation(),
+            version: document.composer.history.version(),
+            hs_mode: document.hs_mode,
+            targets: included_targets(targets, choices),
+            choices: choices.clone(),
+            silent_hitnormals: app.preferences().silent_hitnormals,
+        })
+    }
+
+    /// How many difficulties are switched on.
+    fn count(&self) -> usize {
+        self.targets.len() + usize::from(self.choices.base)
     }
 }
 
-/// `clampFallbackVolume`: a fallback sound plays at 5 to 100 %.
-pub fn clamp_fallback_volume(volume: i32) -> i32 {
-    volume.clamp(5, 100)
+/// The window's state.
+#[derive(Default)]
+pub struct Export {
+    pub open: bool,
+    was_open: bool,
+    choices: Choices,
+    for_map: Option<PathBuf>,
+    /// What the window shows now, and when the check of it starts.
+    wanted: Option<Key>,
+    due: Option<Instant>,
+    /// The last check this window asked for.
+    checked: Option<(u64, Key)>,
+    /// Try again: write as soon as that check is done.
+    write_next: bool,
+    /// The write this window started.
+    writing: Option<u64>,
+    /// Why the check or the write failed, in full.
+    error: Option<String>,
+    listen_error: Option<String>,
+    cache: ExportCache,
+    /// The difficulty that plays now, and whether it has started.
+    listening: Option<(PathBuf, bool)>,
+    settings: bool,
+    /// The difficulty whose details are open.
+    open_row: Option<PathBuf>,
+    look: Look,
+    sections: Sections,
+    results: Results,
+    size: crate::budget_bar::MapsetBytesProbe,
 }
 
-/// `divisorPresets`: the Beat snap choices for slider-end muting, by the divisors they mute on.
-pub const DIVISOR_PRESETS: [(&str, &[u32]); 6] = [
-    ("Any beat", &[]),
-    ("Off-beat (not 1/1)", &[2, 4, 3, 8, 6, 16, 12]),
-    ("1/2 beats", &[2]),
-    ("1/4 beats", &[4]),
-    ("1/3 beats", &[3]),
-    ("1/2 & 1/4", &[2, 4]),
-];
-
-/// `divisorPresetFrom`: the preset a divisor list is, Any beat for any other list.
-pub fn divisor_preset(divisors: &[u32]) -> &'static str {
-    DIVISOR_PRESETS.iter().find(|(_, d)| *d == divisors).map_or(DIVISOR_PRESETS[0].0, |(name, _)| name)
+fn name_of(path: &Path) -> String {
+    path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
 }
 
-/// `matchWithinValid`: Match within is a number from 0 to 1000 ms.
-pub fn match_within_valid(ms: f64) -> bool {
-    ms.is_finite() && (0.0..=1000.0).contains(&ms)
-}
-
-/// `minBeatsValid`: minimum slider length for slider-end muting is 0 to 64 beats.
-pub fn min_beats_valid(beats: f64) -> bool {
-    beats.is_finite() && (0.0..=64.0).contains(&beats)
-}
-
-fn choices_valid(choices: &Choices) -> bool {
-    match_within_valid(choices.match_within) && (!choices.slider_end_mute.enabled || min_beats_valid(choices.slider_end_mute.min_beats))
-}
-
-/// `exportLabel`: footer Export button text.
-pub fn export_label(count: usize) -> String {
-    match count {
-        0 => "Export".into(),
-        1 => "Export 1 difficulty".into(),
-        n => format!("Export {n} difficulties"),
-    }
-}
-
-/// `difficultyName`: `"Artist - Title (Mapper) [Insane].osu"` reads as `"Insane"`, else stem.
+/// `"Artist - Title (Mapper) [Insane].osu"` reads as `"Insane"`, else the name without `.osu`.
 pub fn difficulty_name(path: &Path) -> String {
     let name = name_of(path);
     let stem = if name.len() >= 4 && name.as_bytes().get(name.len() - 4..).is_some_and(|ext| ext.eq_ignore_ascii_case(b".osu")) {
@@ -151,1421 +122,410 @@ pub fn difficulty_name(path: &Path) -> String {
     stem.to_string()
 }
 
-/// `included`: target paths not left out by `choices.left_out`.
-pub fn included_targets(targets: &[PathBuf], choices: &Choices) -> Vec<PathBuf> {
-    targets.iter().filter(|t| !t.file_name().is_some_and(|n| choices.left_out.iter().any(|l| *l == n.to_string_lossy()))).cloned().collect()
+/// How the check of what the window shows stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Check {
+    /// It waits for a moment without changes, or runs.
+    Busy,
+    Done,
+    Failed,
+    /// Nothing is switched on, or a setting is not valid.
+    None,
+    /// Its difficulties are being written.
+    Writing,
 }
 
-/// `copyOptions`: the old Copy dialog's defaults with Match within, Copy volumes, Later wins and the
-/// slider-end mute from the window.
-pub fn copy_options(choices: &Choices) -> CopyOptions {
-    CopyOptions {
-        leniency: choices.match_within,
-        collision_policy: if choices.later_wins { CopyCollisionPolicy::LaterWins } else { CopyCollisionPolicy::Merge },
-        copy_volumes: choices.copy_volumes,
-        slider_end_mute: choices.slider_end_mute.clone(),
-        fallback_sound: choices.fallback_sound.map(|f| FallbackSound { volume: clamp_fallback_volume(f.volume), ..f }),
-        ..CopyOptions::default()
-    }
-}
-
-/// `previewRequest`: what Preview asks the backend to plan.
-pub fn options(choices: &Choices, targets: &[PathBuf]) -> ExportOptions {
-    ExportOptions {
-        targets: included_targets(targets, choices),
-        copy: copy_options(choices),
-        base: choices.base,
-        slider_audio: choices.slider_audio,
-        auto_fix_staged_mixes: choices.auto_fix_staged_mixes,
-        mix_format: choices.mix_format,
-        write_mode: choices.write_mode,
-        hitsound_only_dir: if choices.write_mode == ExportWriteMode::HitsoundOnly { choices.hitsound_only_dir.clone() } else { None },
-        single_format: choices.single_format,
-        addition_only_normal: choices.addition_only_normal,
-        tick_policy: choices.tick_policy,
-        allow_schema_growth: choices.allow_schema_growth,
-        auto_cleanup_stale: choices.auto_cleanup_stale,
-        take_over_samples: choices.take_over_samples,
-        apply_volume_envelope: choices.apply_volume_envelope,
-    }
-}
-
-/// `baseStatus`: what the base `[Hitsounds]` card says once previewed.
-pub fn base_status_text(replaces: bool) -> &'static str {
-    if replaces { "Replaces earlier, backed up" } else { "New difficulty" }
-}
-
-/// Everything a preview depends on (`optionsKey` in `lib/export.js`).
-#[derive(Clone, Debug, PartialEq)]
-struct PreviewKey {
-    source: Option<PathBuf>,
-    targets: Vec<PathBuf>,
-    choices: Choices,
-    silent_hitnormals: bool,
-}
-
-fn preview_is_mine(sent: Option<&(u64, PreviewKey)>, preview: Option<&ExportPreview>, current: &PreviewKey) -> bool {
-    sent.is_some_and(|(id, sent_key)| preview.is_some_and(|p| p.id == *id) && sent_key == current)
-}
-
-/// The window's state: open, its choices for the map they were read for, debounced preview tracking,
-/// listening target, unused-files dry run, and per-file diff drawers.
-#[derive(Default)]
-pub struct Export {
-    pub open: bool,
-    was_open: bool,
-    choices: Choices,
-    for_map: Option<PathBuf>,
-    /// The preview this window asked for, and the key it was asked with.
-    sent: Option<(u64, PreviewKey)>,
-    /// Debounce tracking for automatic preview on open / option / target changes.
-    debounce_key: Option<PreviewKey>,
-    debounce_at: Option<Instant>,
-    /// Write id and mode submitted by this window.
-    last_write: Option<(u64, ExportWriteMode)>,
-    /// The last failed action: its short footer line and its full message.
-    action_error: Option<(&'static str, String)>,
-    cache: ExportCache,
-    listening_target: Option<PathBuf>,
-    listen_saw_playing: bool,
-    show_warnings: bool,
-    /// The unused-files dry run: running (its answer comes on the channel), or its files.
-    dry_run: Option<std::sync::mpsc::Receiver<Result<Vec<dawsu_application::UnusedSampleCandidate>, String>>>,
-    dry_run_files: Option<Result<Vec<dawsu_application::UnusedSampleCandidate>, String>>,
-    /// Which target cards have their Compare `.osu` drawer expanded.
-    open_base_diff: bool,
-    open_diffs: HashSet<PathBuf>,
-    /// The section each file's Compare `.osu` shows (`""` for all).
-    diff_section: HashMap<PathBuf, String>,
-    /// The per-moment review rows, built once per preview.
-    moments: review_list::ReviewList,
-    /// Non-blocking mapset byte probe for the Bancho `.osz` budget bar.
-    budget_probe: crate::budget_bar::MapsetBytesProbe,
-}
-
-fn name_of(path: &Path) -> String {
-    path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
-}
-
-/// Draws a single-line truncated badge/pill with hover tooltip (`chrome.rs` header pattern).
-fn truncated_pill(ui: &mut egui::Ui, text: &str, max_width: f32, fill: Color32, stroke: Stroke, ink: Color32, hover: &str) {
-    let budget = (max_width - 16.0).max(24.0);
-    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), crate::theme::semibold(12.0), ink);
-    job.wrap = egui::text::TextWrapping::truncate_at_width(budget);
-    let galley = ui.fonts_mut(|f| f.layout_job(job));
-    let size = vec2((galley.size().x + 16.0).min(max_width.max(40.0)), 24.0);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
-    ui.painter().rect(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill, stroke, egui::StrokeKind::Inside);
-    ui.painter().galley(egui::pos2(rect.left() + 8.0, rect.center().y - galley.size().y * 0.5), galley, ink);
-    if !hover.is_empty() {
-        resp.on_hover_text(hover);
-    }
-}
-
-fn status_badge(ui: &mut egui::Ui, text: &str, fill: Color32, border: Color32, ink: Color32) {
-    let g = ui.painter().layout_no_wrap(text.to_string(), crate::theme::semibold(11.0), ink);
-    let (rect, _) = ui.allocate_exact_size(vec2(g.size().x + 14.0, 22.0), Sense::hover());
-    ui.painter().rect(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
-    ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
-}
-
-fn compact_toggle_button(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {
-    let p = crate::theme::palette();
-    let ink = if active { p.accent_ink } else { p.text };
-    let fill = if active { p.accent } else { p.control };
-    let g = ui.painter().layout_no_wrap(label.to_string(), crate::theme::semibold(11.0), ink);
-    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 16.0, 24.0), Sense::click());
-    let bg = if active {
-        fill
-    } else if resp.hovered() {
-        p.hover
-    } else {
-        fill
-    };
-    let border = if active || resp.hovered() { p.accent } else { p.border };
-    ui.painter().rect(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), bg, Stroke::new(1.0, border), egui::StrokeKind::Inside);
-    ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), active, label));
-    resp
-}
-
-fn diff_toggle_button(ui: &mut egui::Ui, added: usize, removed: usize, open: bool) -> egui::Response {
-    let p = crate::theme::palette();
-    let mut job = egui::text::LayoutJob::default();
-    let font = crate::theme::semibold(11.0);
-    let base_ink = if open { p.accent_ink } else { p.text };
-    let add_ink = if open { p.accent_ink } else { p.play };
-    let rem_ink = if open { p.accent_ink } else { p.error };
-    job.append("Diff ", 0.0, egui::TextFormat::simple(font.clone(), base_ink));
-    job.append(&format!("+{added}"), 0.0, egui::TextFormat::simple(font.clone(), add_ink));
-    job.append(" / ", 0.0, egui::TextFormat::simple(font.clone(), base_ink));
-    job.append(&format!("-{removed}"), 0.0, egui::TextFormat::simple(font, rem_ink));
-    let galley = ui.fonts_mut(|f| f.layout_job(job));
-    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 16.0, 24.0), Sense::click());
-    let bg = if open {
-        p.accent
-    } else if resp.hovered() {
-        p.hover
-    } else {
-        p.control
-    };
-    let border = if open || resp.hovered() { p.accent } else { p.border };
-    ui.painter().rect(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), bg, Stroke::new(1.0, border), egui::StrokeKind::Inside);
-    ui.painter().galley(egui::pos2(rect.center().x - galley.size().x * 0.5, rect.center().y - galley.size().y * 0.5), galley, base_ink);
-    resp
-}
-
-fn draw_progress_bar(ui: &mut egui::Ui, pct: u32, height: f32) {
-    let p = crate::theme::palette();
-    let w = ui.available_width().max(40.0);
-    let (rect, _) = ui.allocate_exact_size(vec2(w, height), Sense::hover());
-    let radius = crate::theme::radius_round(rect);
-    ui.painter().rect_filled(rect, radius, Color32::from_rgba_unmultiplied(255, 255, 255, 22));
-    let frac = (pct.min(100) as f32) / 100.0;
-    if frac > 0.0 {
-        let fill_rect = egui::Rect::from_min_size(rect.min, vec2((rect.width() * frac).max(height), rect.height()));
-        ui.painter().rect_filled(fill_rect, radius, p.play);
-    }
-}
-
-fn draw_coverage_bins(ui: &mut egui::Ui, bins: &[CoverageBin]) {
-    if bins.is_empty() {
-        return;
-    }
-    let p = crate::theme::palette();
-    let w = ui.available_width().max(40.0);
-    let (rect, _) = ui.allocate_exact_size(vec2(w, 8.0), Sense::hover());
-    let gap = 2.0;
-    let n = bins.len() as f32;
-    let bin_w = ((rect.width() - gap * (n - 1.0)) / n).max(1.5);
-    let ok_fill = Color32::from_rgba_unmultiplied(p.play.r(), p.play.g(), p.play.b(), 184);
-    let warn_fill = Color32::from_rgb(0xe8, 0xa4, 0x27);
-    for (i, bin) in bins.iter().enumerate() {
-        let x = rect.left() + i as f32 * (bin_w + gap);
-        let r = egui::Rect::from_min_size(egui::pos2(x, rect.top()), vec2(bin_w, rect.height()));
-        let fill = match bin {
-            CoverageBin::Ok => ok_fill,
-            CoverageBin::Warn => warn_fill,
-            CoverageBin::Miss => p.error,
+impl Export {
+    /// Reads the choices kept with the map when another one is shown.
+    fn follow_map(&mut self, app: &mut Application) {
+        let path = app.document().map(|document| document.path.clone());
+        if self.for_map == path {
+            return;
+        }
+        self.stop_listening(app);
+        let kept = app.document().and_then(|document| document.export_choices()).cloned();
+        *self = Self {
+            open: self.open,
+            was_open: self.was_open,
+            settings: self.settings,
+            for_map: path,
+            choices: kept.map(Choices::from).unwrap_or_default(),
+            cache: std::mem::take(&mut self.cache),
+            ..Self::default()
         };
-        ui.painter().rect_filled(r, CornerRadius::same(crate::theme::RADIUS_MARK), fill);
     }
-}
 
-fn draw_verify_alert(ui: &mut egui::Ui, text: &str) {
-    let p = crate::theme::palette();
-    egui::Frame::new()
-        .fill(Color32::from_rgba_unmultiplied(255, 69, 58, 30))
-        .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 69, 58, 102)))
-        .corner_radius(crate::theme::RADIUS_PANEL)
-        .inner_margin(egui::Margin::symmetric(10, 6))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.add(egui::Label::new(RichText::new(text).size(11.5).color(p.error)).wrap_mode(egui::TextWrapMode::Wrap));
-        });
-}
-
-fn draw_count_dot(ui: &mut egui::Ui, tone: CountTone, text: &str) {
-    let p = crate::theme::palette();
-    let dot_colour = match tone {
-        CountTone::Matched => p.play,
-        CountTone::Unmatched => p.error,
-        CountTone::Replaced | CountTone::Kept | CountTone::Muted => p.warning,
-        CountTone::Fallback => p.disabled,
-    };
-    let galley = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(11.5), p.secondary);
-    let size = vec2(11.0 + galley.size().x, galley.size().y.max(14.0));
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    ui.painter().circle_filled(egui::pos2(rect.left() + 3.0, rect.center().y), 3.0, dot_colour);
-    ui.painter().galley(egui::pos2(rect.left() + 11.0, rect.center().y - galley.size().y * 0.5), galley, p.secondary);
-}
-
-fn close_cleanup(app: &mut Application, export: &mut Export, targets: &[PathBuf]) {
-    if export.debounce_at.take().is_some() && choices_valid(&export.choices) && app.document().is_some() {
-        let _ = app.request_export_preview(options(&export.choices, targets));
-    }
-    app.cancel_export_preview();
-    if export.listening_target.take().is_some() {
-        app.stop_export_listen();
-        export.listen_saw_playing = false;
-    }
-    export.was_open = false;
-    export.sent = None;
-    export.debounce_key = None;
-    export.show_warnings = false;
-}
-
-/// `shown_lanes`: the lanes the timeline shows, the same count as the status bar.
-pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export, shown_lanes: usize) {
-    if !export.open {
-        if export.was_open {
-            let targets = export.cache.refresh_targets(app).to_vec();
-            close_cleanup(app, export, &targets);
-        }
-        return;
-    }
-    export.was_open = true;
-    let p = &crate::theme::palette();
-    // The choices the difficulty keeps (`export_choices`), read when another map is shown.
-    let path = app.document().map(|d| d.path.clone());
-    if export.for_map != path {
-        export.for_map = path.clone();
-        export.sent = None;
-        export.debounce_key = None;
-        export.debounce_at = None;
-        export.last_write = None;
-        export.action_error = None;
-        export.dry_run = None;
-        export.dry_run_files = None;
-        export.open_base_diff = false;
-        export.open_diffs.clear();
-        export.diff_section.clear();
-        export.budget_probe.clear();
-        if export.listening_target.take().is_some() {
+    fn stop_listening(&mut self, app: &mut Application) {
+        if self.listening.take().is_some() {
             app.stop_export_listen();
-            export.listen_saw_playing = false;
-        }
-        let saved = app.document().and_then(|d| d.export_choices()).cloned();
-        export.choices = saved.map_or_else(Choices::default, |c| Choices {
-            left_out: c.left_out,
-            match_within: c.match_within,
-            copy_volumes: c.copy_volumes,
-            later_wins: c.later_wins,
-            base: c.base,
-            slider_audio: c.slider_audio,
-            mix_format: c.mix_format,
-            slider_end_mute: c.slider_end_mute,
-            fallback_sound: c.fallback_sound,
-            auto_fix_staged_mixes: c.auto_fix_staged_mixes,
-            write_mode: c.write_mode,
-            single_format: c.single_format,
-            addition_only_normal: c.addition_only_normal,
-            tick_policy: c.tick_policy,
-            allow_schema_growth: c.allow_schema_growth,
-            auto_cleanup_stale: c.auto_cleanup_stale,
-            take_over_samples: c.take_over_samples,
-            apply_volume_envelope: c.apply_volume_envelope,
-            ..Choices::default()
-        });
-    }
-    let targets = export.cache.refresh_targets(app).to_vec();
-    // Sync listening target state with playback and left-out toggles.
-    if let Some(target) = export.listening_target.as_ref()
-        && export.choices.left_out.contains(&name_of(target))
-    {
-        app.stop_export_listen();
-        export.listening_target = None;
-        export.listen_saw_playing = false;
-    }
-    if export.listening_target.is_some() {
-        if app.is_playing() {
-            export.listen_saw_playing = true;
-        } else if export.listen_saw_playing {
-            app.stop_export_listen();
-            export.listening_target = None;
-            export.listen_saw_playing = false;
-        }
-    }
-    let version_name = app.document().and_then(|d| d.file.value("Metadata", "Version"));
-    let title = dawsu_application::desktop_services::export_title_from_parts(app.document().map(|d| d.title.as_str()), version_name.as_deref());
-    let mut open = export.open;
-    let mut ask_preview = false;
-    let mut ask_export = None;
-    let mut toggle_listen: Option<PathBuf> = None;
-    let mut stop_listen = false;
-    let mut start_dry_run = false;
-    let mut jump_to: Option<f64> = None;
-    let mut copy_choice = None;
-    if let Some(rx) = &export.dry_run {
-        match rx.try_recv() {
-            Ok(result) => {
-                export.dry_run_files = Some(result);
-                export.dry_run = None;
-            }
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                export.dry_run_files = Some(Err(write_feedback::DRY_RUN_STOPPED.into()));
-                export.dry_run = None;
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
         }
     }
 
-    let silent_hitnormals = app.preferences().silent_hitnormals;
-    let current_key =
-        PreviewKey { source: path.clone(), targets: included_targets(&targets, &export.choices), choices: export.choices.clone(), silent_hitnormals };
-    let mut spec = crate::chrome::ModalSpec::new("export-window", &title, 1080.0);
-    spec.max_height = 680.0;
-
-    struct FooterInfo {
-        can_preview: bool,
-        can_export: bool,
-        count: usize,
-        preview_id: Option<u64>,
-        disabled_reason: String,
-        status_tone: &'static str,
-        status_text: String,
-        place_text: String,
-        copies_text: Option<String>,
-        cleanup_text: Option<(String, bool)>,
-        error_detail: Option<String>,
-        show_refresh_link: bool,
-        refresh_label: &'static str,
-        /// The warnings list has the times of left-out hits.
-        show_times: bool,
-        warnings: Vec<String>,
-    }
-    let mut footer_info: Option<FooterInfo> = None;
-    let mut needs_poll_repaint = false;
-
-    crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
-        m.body(|ui| {
-            let Some(document) = app.document() else {
-                ui.label("Open a difficulty to export it.");
-                return;
-            };
-            let version = document.composer.history.version();
-            let source = document.path.clone();
-            let source_name = difficulty_name(&source);
-            let source_lanes = document.composer.lanes.len();
-            let source_moments = crate::status::moment_count(app);
-            let backups_display = crate::prompts::display_path(&app.backups_folder().to_string_lossy());
-            let is_busy = app.is_busy();
-            let status = app.export_status();
-            let mine = preview_is_mine(export.sent.as_ref(), status.preview, &current_key);
-            let preview = status.preview.filter(|_| mine);
-            let stale = preview.is_some_and(|pr| status.stale || pr.plan.version != version || pr.plan.source != source);
-            let active_preview = preview.filter(|_| !stale);
-            let active_plan = active_preview.map(|pr| &pr.plan);
-            let c = &mut export.choices;
-            let folder = hitsound_only_folder(app.data_root(), &source, c.hitsound_only_dir.as_deref());
-            let places = WritePlaces { folder: crate::prompts::display_path(&folder.to_string_lossy()), backups: backups_display };
-            // Skipped difficulties are not written.
-            let count = included_targets(&targets, c).len() + usize::from(c.base) - active_plan.map_or(0, |plan| plan.skipped.len());
-            export.moments.refresh(active_preview);
-            let hits = &export.moments.hits.clone();
-            let verify_err = verification_error(active_plan, &targets, c);
-            let previewing = status.running || status.waiting || export.debounce_at.is_some();
-            if status.running || status.waiting || status.writing {
-                needs_poll_repaint = true;
-            }
-            let valid = choices_valid(c);
-            let can_export = active_preview.is_some() && count > 0 && !is_busy && !status.writing && valid && verify_err.is_none();
-            let can_preview = !status.running && !status.waiting && count > 0 && valid;
-
-            let summary = ExportSummary { count, ..export_summary(active_plan, &targets, c) };
-            let diff_totals = export_diff_totals(active_plan, &targets, c);
-
-            let own_write_error =
-                export.last_write.and_then(|(wid, _)| (status.write_id == Some(wid) && !status.writing).then_some(status.write_error).flatten());
-            let own_written = completed_write(export.last_write, &status);
-            let problems: Vec<String> = if active_preview.is_some() {
-                status.problems.iter().map(|pr| format!("{} · {} · {}", difficulty_name(&pr.target), crate::transport::clock(pr.time), pr.message)).collect()
-            } else {
-                Vec::new()
-            };
-
-            let left_out = left_out::footer_text(hits, active_plan.and_then(WritePlan::generated_file));
-
-            // A failed action's full message goes on its own wrapped row; the footer line stays short.
-            let error_detail = match (&export.action_error, own_write_error) {
-                (Some((_, full)), _) => Some(full.clone()),
-                (None, Some(full)) => Some(full.to_string()),
-                _ => None,
-            };
-            let (status_tone, status_text, show_refresh_link, refresh_label) = if let Some((short, _)) = &export.action_error {
-                ("error", (*short).to_string(), true, "Preview again")
-            } else if own_write_error.is_some() {
-                ("error", EXPORT_FAILED.to_string(), active_preview.is_none(), "Preview again")
-            } else if status.writing {
-                ("busy", "Writing…".to_string(), false, "Refresh")
-            } else if status.running || status.waiting {
-                let text = match status.progress {
-                    Some((done, total)) => format!("Previewing {done}/{total}…"),
-                    None => "Previewing…".to_string(),
-                };
-                ("busy", text, false, "Refresh")
-            } else if export.debounce_at.is_some() {
-                ("busy", "Updating preview…".to_string(), false, "Refresh")
-            } else if let Some(err) = status.error {
-                ("error", err.to_string(), true, "Preview again")
-            } else if stale {
-                let text = match status.stale_reason {
-                    Some(Stale::MergeSettings) => "Merge settings changed since preview",
-                    Some(Stale::SilentHitnormals) => "Silent hitnormals changed since preview",
-                    _ => "Map changed since preview",
-                };
-                ("stale", text.to_string(), true, "Refresh")
-            } else if let Some(err) = verify_err.as_deref() {
-                ("error", err.to_string(), true, "Preview again")
-            } else if let Some((written, mode)) = own_written {
-                ("ok", write_success_text(written, mode), false, "Refresh")
-            } else if let Some(text) = &left_out {
-                ("warning", text.clone(), false, "Refresh")
-            } else if let Some(first) = problems.first() {
-                ("warning", first.clone(), false, "Refresh")
-            } else {
-                ("", String::new(), false, "Refresh")
-            };
-
-            let disabled_reason =
-                export_disabled_reason(ExportBlock { verify_failed: verify_err.is_some(), count, valid, busy: status.writing || is_busy, stale, previewing })
-                    .into();
-            // Where a finished write went, on its own footer line (the status line stays short).
-            let place_text = match own_written {
-                Some((_, ExportWriteMode::HitsoundOnly)) if status_tone == "ok" => {
-                    let written_to = app.last_hitsound_only_export().map(|d| crate::prompts::display_path(&d.to_string_lossy()));
-                    write_place_text(ExportWriteMode::HitsoundOnly, written_to.as_deref().unwrap_or(&places.folder), &places.backups)
-                }
-                Some((_, mode)) if status_tone == "ok" => write_place_text(mode, &places.folder, &places.backups),
-                _ => String::new(),
-            };
-            let copies_text = default_copies::written_text(!place_text.is_empty(), app.export_default_copies_written());
-            let cleanup_text = own_written.and_then(|_| cleanup_row_text(status.cleaning_up, status.cleanup));
-
-            footer_info = Some(FooterInfo {
-                can_preview,
-                can_export,
-                count,
-                preview_id: active_preview.map(|pr| pr.id),
-                disabled_reason,
-                status_tone,
-                status_text,
-                place_text,
-                copies_text,
-                cleanup_text,
-                error_detail,
-                show_refresh_link,
-                refresh_label,
-                show_times: left_out.is_some(),
-                warnings: problems,
-            });
-
-            // Two-column layout: scrollable left main (options + per-target cards) + right Review pane.
-            let inner_w = ui.available_width();
-            let warnings_h = if export.show_warnings && footer_info.as_ref().is_some_and(|i| !i.warnings.is_empty()) { 134.0 } else { 0.0 };
-            let error_h = if footer_info.as_ref().is_some_and(|i| i.error_detail.is_some()) { 64.0 } else { 0.0 };
-            let copies_h = if footer_info.as_ref().is_some_and(|i| i.copies_text.is_some()) { 24.0 } else { 0.0 }
-                + if footer_info.as_ref().is_some_and(|i| i.cleanup_text.is_some()) { 24.0 } else { 0.0 };
-            let body_h = (ui.available_height() - warnings_h - error_h - copies_h).clamp(200.0, 560.0);
-            let gap = 12.0;
-            let side_w = (inner_w * 0.34).clamp(260.0, 350.0);
-            let main_w = (inner_w - side_w - gap).max(280.0);
-
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-
-                // LEFT COLUMN: source + options + per-target review cards + dry run.
-                ui.allocate_ui_with_layout(vec2(main_w, body_h), egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                    ui.set_max_width(main_w);
-                    egui::ScrollArea::vertical().id_salt("export-main-col").max_height(body_h).auto_shrink(false).show(ui, |ui| {
-                        let col_w = (ui.available_width() - 4.0).max(200.0);
-                        ui.set_max_width(col_w);
-                        ui.spacing_mut().item_spacing.y = 10.0;
-
-                        // 1. Source & Matching/Output Options card (strictly bounded inside col_w).
-                        let mute_candidates = active_plan.map(|_| summary.mute_candidates);
-                        draw_options_card(
-                            ui,
-                            c,
-                            options_card::OptionsCardInputs {
-                                source_name: &source_name,
-                                lanes: source_lanes,
-                                shown_lanes,
-                                moments: source_moments,
-                                mute_candidates,
-                                col_w,
-                                folder: &places.folder,
-                                silent_hitnormals,
-                            },
-                        );
-
-                        // 2. Per-target review cards (Base + every sibling difficulty).
-                        ui.label(RichText::new("Difficulties").size(13.0).family(crate::theme::semi_family()));
-
-                        draw_base_card(ui, c, active_plan, previewing, col_w, &mut export.open_base_diff, &mut export.diff_section);
-
-                        if targets.is_empty() {
-                            ui.label(RichText::new("This mapset has no other difficulties to copy into.").color(p.muted));
-                        }
-                        for target in &targets {
-                            draw_target_card(
-                                ui,
-                                target,
-                                c,
-                                active_plan,
-                                hits,
-                                previewing,
-                                col_w,
-                                export.listening_target.as_deref() == Some(target.as_path()),
-                                &mut toggle_listen,
-                                &mut export.open_diffs,
-                                &mut export.diff_section,
-                            );
-                        }
-
-                        // 3. Unused files dry-run.
-                        draw_dry_run(ui, &export.dry_run, &export.dry_run_files, &mut start_dry_run);
-                    });
-                });
-
-                ui.add_space(gap);
-
-                // RIGHT COLUMN: ExportReviewPane (live summary + read-back verification + write card + mixes/warnings).
-                ui.allocate_ui_with_layout(vec2(side_w, body_h), egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                    ui.set_max_width(side_w);
-                    egui::ScrollArea::vertical().id_salt("export-review-pane").max_height(body_h).auto_shrink(false).show(ui, |ui| {
-                        let pane_w = (ui.available_width() - 4.0).max(200.0);
-                        ui.set_max_width(pane_w);
-                        ui.spacing_mut().item_spacing.y = 10.0;
-                        let bancho_limit = app.bancho_osz_limit_bytes();
-                        let probe_rev = app.document_generation().wrapping_mul(31).wrapping_add(active_preview.map_or(0, |p| p.id));
-                        let mapset_bytes = export.budget_probe.poll(ctx, path.as_deref().and_then(Path::parent), probe_rev);
-                        let projected = mapset_bytes.map(|cur| {
-                            if c.write_mode == ExportWriteMode::Direct
-                                && let Some(pr) = active_preview
-                            {
-                                dawsu_application::osz_budget::projected_export_bytes(cur, pr.plan.staged_new_bytes(), pr.stale_archive_bytes)
-                            } else {
-                                cur
-                            }
-                        });
-                        let inputs = ReviewPaneInputs {
-                            c,
-                            preview: active_preview,
-                            summary: &summary,
-                            diff_totals: diff_totals.as_ref(),
-                            places: &places,
-                            bancho_budget: Some((projected, bancho_limit)),
-                            pane_w,
-                        };
-                        jump_to = draw_review_pane(ui, inputs, &mut export.moments);
-                        if let Some(pr) = active_preview {
-                            cleanup_section(ui, &pr.stale_cleanup);
-                            let asked = default_copies::section(ui, &pr.default_copies, &pr.write_copies);
-                            (copy_choice, jump_to) = (asked.choice, jump_to.or(asked.seek));
-                        }
-                    });
-                });
-            });
-
-            // A failed action's full message, wrapped, above the footer.
-            if let Some(detail) = footer_info.as_ref().and_then(|i| i.error_detail.as_deref()) {
-                ui.add_space(6.0);
-                egui::Frame::new()
-                    .fill(Color32::from_rgba_unmultiplied(255, 69, 58, 20))
-                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 69, 58, 128)))
-                    .corner_radius(crate::theme::RADIUS_PANEL)
-                    .inner_margin(egui::Margin::symmetric(12, 8))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        egui::ScrollArea::vertical().id_salt("export-error-detail").max_height(44.0).show(ui, |ui| {
-                            ui.add(egui::Label::new(RichText::new(detail).size(12.0).color(p.error)).wrap_mode(egui::TextWrapMode::Wrap));
-                        });
-                    });
-            }
-
-            // The default copies the last write wrote, on their own row (the footer line truncates).
-            if let Some(text) = footer_info.as_ref().and_then(|i| i.copies_text.as_deref()) {
-                ui.add_space(6.0);
-                ui.add(egui::Label::new(RichText::new(text).size(12.0).color(p.secondary)).wrap_mode(egui::TextWrapMode::Wrap));
-            }
-            // What the write's clean-up moved out of the mapset, or why it stopped.
-            if let Some((text, stopped)) = footer_info.as_ref().and_then(|i| i.cleanup_text.as_ref()) {
-                ui.add_space(6.0);
-                cleanup_result_row(ui, text, *stopped);
-            }
-
-            // Optional expandable warnings drawer above the footer.
-            if export.show_warnings
-                && let Some(info) = footer_info.as_ref()
-                && !info.warnings.is_empty()
-            {
-                ui.add_space(6.0);
-                egui::Frame::new()
-                    .fill(p.panel)
-                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(239, 193, 106, 95)))
-                    .corner_radius(crate::theme::RADIUS_PANEL)
-                    .inner_margin(egui::Margin::symmetric(12, 8))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        egui::ScrollArea::vertical().id_salt("export-warnings-list").max_height(110.0).show(ui, |ui| {
-                            for msg in &info.warnings {
-                                ui.add(egui::Label::new(RichText::new(format!("• {msg}")).small().color(p.text)).wrap_mode(egui::TextWrapMode::Wrap));
-                            }
-                        });
-                    });
-            }
-        });
-
-        let mut close_now = false;
-        m.footer(|ui| {
-            if export.listening_target.is_some() && crate::chrome::secondary_button(ui, "Stop listening", true).clicked() {
-                stop_listen = true;
-            }
-            if let Some(info) = footer_info.as_ref() {
-                if !info.warnings.is_empty() {
-                    let w_label = match info.warnings.len() {
-                        _ if info.show_times => "Show times".to_string(),
-                        1 => "1 warning".to_string(),
-                        n => format!("{n} warnings"),
-                    };
-                    if compact_toggle_button(ui, &w_label, export.show_warnings).clicked() {
-                        export.show_warnings = !export.show_warnings;
-                    }
-                }
-                if !info.status_text.is_empty() {
-                    let colour = match info.status_tone {
-                        "error" => p.error,
-                        "stale" | "warning" => p.warning,
-                        "ok" => p.play,
-                        "busy" => p.accent_text_on(p.chrome),
-                        _ => p.secondary,
-                    };
-                    let show_link = info.show_refresh_link && info.can_preview;
-                    let right_reserve = if show_link { 400.0 } else { 310.0 };
-                    let budget = (ui.available_width() - right_reserve).max(80.0);
-                    let mut job = egui::text::LayoutJob::simple_singleline(info.status_text.clone(), egui::FontId::proportional(12.0), colour);
-                    job.wrap = egui::text::TextWrapping::truncate_at_width(budget);
-                    let galley = ui.fonts_mut(|f| f.layout_job(job));
-                    ui.label(galley).on_hover_text(&info.status_text);
-                }
-                if !info.place_text.is_empty() {
-                    let budget = (ui.available_width() - 310.0).max(80.0);
-                    let mut job = egui::text::LayoutJob::simple_singleline(info.place_text.clone(), egui::FontId::proportional(12.0), p.secondary);
-                    job.wrap = egui::text::TextWrapping::truncate_at_width(budget);
-                    let galley = ui.fonts_mut(|f| f.layout_job(job));
-                    ui.label(galley).on_hover_text(&info.place_text);
-                }
-                if info.show_refresh_link
-                    && info.can_preview
-                    && ui.link(RichText::new(info.refresh_label).size(12.0).color(p.accent_text_on(p.chrome))).clicked()
-                {
-                    ask_preview = true;
-                }
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                if let Some(info) = footer_info.as_ref() {
-                    let label = export_label(info.count);
-                    if crate::chrome::primary_button(ui, &label, info.can_export).on_disabled_hover_text(&info.disabled_reason).clicked() {
-                        ask_export = info.preview_id;
-                    }
-                    if crate::chrome::secondary_button(ui, "Refresh", info.can_preview).on_hover_text("Re-run live preview now").clicked() {
-                        ask_preview = true;
-                    }
-                }
-                if crate::chrome::secondary_button(ui, "Close", true).clicked() {
-                    close_now = true;
-                }
-            });
-        });
-        if close_now {
-            m.close();
-        }
-    });
-
-    export.open = open;
-    if !export.open {
-        close_cleanup(app, export, &targets);
-        return;
-    }
-
-    // Debounced automatic preview whenever Export opens or options/targets change.
-    let key_after =
-        PreviewKey { source: path.clone(), targets: included_targets(&targets, &export.choices), choices: export.choices.clone(), silent_hitnormals };
-    let has_targets = !key_after.targets.is_empty() || export.choices.base;
-    let can_run_preview = has_targets && choices_valid(&export.choices) && path.is_some();
-    if export.debounce_key.as_ref() != Some(&key_after) {
-        export.sent = None;
-        export.action_error = None;
-        export.debounce_key = Some(key_after.clone());
-        if can_run_preview {
-            export.debounce_at = Some(Instant::now() + Duration::from_millis(PREVIEW_DEBOUNCE_MS));
-            ctx.request_repaint_after(Duration::from_millis(PREVIEW_DEBOUNCE_MS + 15));
+    /// Listen ends with the song, and when its difficulty is switched off.
+    fn follow_listening(&mut self, app: &mut Application) {
+        let Some((target, started)) = &mut self.listening else { return };
+        let new = self.results.new_difficulty.as_deref() == Some(target.as_path());
+        let on = if new { self.choices.base } else { !self.choices.left_out.contains(&name_of(target)) };
+        let playing = app.is_playing();
+        if !on || (*started && !playing) {
+            self.stop_listening(app);
         } else {
-            export.debounce_at = None;
+            *started |= playing;
         }
-    } else if !ask_preview && let Some(deadline) = export.debounce_at {
-        let now = Instant::now();
-        if now >= deadline {
-            export.debounce_at = None;
-            if can_run_preview {
-                ask_preview = true;
+    }
+
+    /// The window closes after a good write, whose message tells the rest. A failed one stays.
+    fn follow_write(&mut self, app: &Application) {
+        let Some(id) = self.writing else { return };
+        let status = app.export_status();
+        if status.write_id == Some(id) && status.writing {
+            return;
+        }
+        self.writing = None;
+        match status.write_error {
+            Some(error) if status.write_id == Some(id) => self.error = Some(error.to_owned()),
+            _ => self.open = false,
+        }
+    }
+
+    /// Starts the check when nothing has changed for a moment, and tells how it stands.
+    fn follow_check(&mut self, ctx: &egui::Context, app: &mut Application, key: &Key, targets: &[PathBuf]) -> Check {
+        if self.writing.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+            return Check::Writing;
+        }
+        if self.wanted.as_ref() != Some(key) {
+            self.wanted = Some(key.clone());
+            (self.error, self.listen_error, self.write_next) = (None, None, false);
+            self.due = Some(Instant::now() + CHECK_AFTER);
+        }
+        if !valid(&self.choices) {
+            return Check::None;
+        }
+        let status = app.export_status();
+        let mine = self.checked.as_ref().is_some_and(|(id, checked)| checked == key && status.requested == Some(*id));
+        let running = status.running || status.waiting;
+        if mine && !running && self.due.is_none() {
+            if status.error.is_some() {
+                return Check::Failed;
+            }
+            match status.preview {
+                Some(_) if !status.stale => return Check::Done,
+                // The merge settings changed, or the write took the plan and failed.
+                Some(_) => self.due = Some(Instant::now()),
+                None if key.count() == 0 => return Check::None,
+                None if self.error.is_some() => return Check::Failed,
+                None => self.due = Some(Instant::now()),
+            }
+        }
+        if let Some(due) = self.due {
+            let now = Instant::now();
+            if now >= due {
+                self.due = None;
+                self.check(app, key, targets);
+            } else {
+                ctx.request_repaint_after(due - now + Duration::from_millis(10));
             }
         } else {
-            ctx.request_repaint_after(deadline.saturating_duration_since(now) + Duration::from_millis(10));
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        if key.count() == 0 { Check::None } else { Check::Busy }
+    }
+
+    /// Asks for the check, which also keeps the choices with the map.
+    fn check(&mut self, app: &mut Application, key: &Key, targets: &[PathBuf]) {
+        match app.request_export_preview(options(&self.choices, targets)) {
+            Ok(id) => self.checked = Some((id, key.clone())),
+            Err(error) => {
+                self.checked = None;
+                self.error = Some(error);
+            }
         }
     }
 
-    if let Some(ms) = jump_to {
-        app.seek(ms.max(0.0));
-    }
-    if let Some((name, write)) = copy_choice {
-        app.choose_default_copy(name.as_deref(), write);
-    }
-    if start_dry_run {
-        match app.plan_sweep_snapshot() {
-            Some(snapshot) => {
-                let (tx, rx) = std::sync::mpsc::channel();
-                let ctx = ctx.clone();
-                std::thread::spawn(move || {
-                    let _ = tx.send(dawsu_application::run_plan_sweep(snapshot));
-                    ctx.request_repaint();
-                });
-                export.dry_run = Some(rx);
-            }
-            None => export.dry_run_files = Some(Err(write_feedback::DRY_RUN_NO_RECORD.into())),
+    fn write(&mut self, app: &mut Application, preview: u64) {
+        self.write_next = false;
+        self.stop_listening(app);
+        match app.run_export(preview) {
+            Ok(id) => (self.writing, self.error) = (Some(id), None),
+            Err(error) => self.error = Some(error),
         }
     }
-    if ask_preview && can_run_preview {
-        export.debounce_at = None;
-        export.debounce_key = Some(key_after.clone());
-        let opts = options(&export.choices, &targets);
-        match app.request_export_preview(opts) {
-            Ok(id) => {
-                export.sent = Some((id, key_after));
-                export.action_error = None;
-                ctx.request_repaint_after(Duration::from_millis(100));
-            }
-            Err(error) => export.action_error = Some((PREVIEW_FAILED, error)),
+
+    fn close(&mut self, app: &mut Application, targets: &[PathBuf]) {
+        // A change made just before closing is kept with the map too.
+        if self.due.take().is_some() && valid(&self.choices) && app.document().is_some() {
+            let _ = app.request_export_preview(options(&self.choices, targets));
         }
+        app.cancel_export_preview();
+        self.stop_listening(app);
+        (self.was_open, self.open) = (false, false);
+        (self.wanted, self.checked, self.writing, self.write_next) = (None, None, None, false);
+        (self.error, self.listen_error) = (None, None);
+        self.look = Look::default();
+        self.sections.clear();
     }
-    if let Some(id) = ask_export
-        && export.sent.is_some()
-    {
-        match app.run_export(id) {
-            Ok(write_id) => {
-                export.last_write = Some((write_id, export.choices.write_mode));
-                export.action_error = None;
-                ctx.request_repaint_after(Duration::from_millis(100));
-            }
-            Err(error) => export.action_error = Some((EXPORT_FAILED, error)),
-        }
-    }
-    if stop_listen {
-        app.stop_export_listen();
-        export.listening_target = None;
-        export.listen_saw_playing = false;
-    } else if let Some(target) = toggle_listen {
-        if export.listening_target.as_ref() == Some(&target) {
-            app.stop_export_listen();
-            export.listening_target = None;
-            export.listen_saw_playing = false;
-        } else {
-            match app.listen_export_target(&target) {
-                Ok(()) => {
-                    export.listening_target = Some(target);
-                    export.listen_saw_playing = false;
-                    // A Listen that starts clears an earlier Listen error (never another action's).
-                    if export.action_error.as_ref().is_some_and(|(short, _)| *short == LISTEN_FAILED) {
-                        export.action_error = None;
-                    }
+
+    fn answer(&mut self, app: &mut Application, path: &Path, new: bool, ask: Ask) {
+        match ask {
+            Ask::Switch(on) if new => self.choices.base = on,
+            Ask::Switch(on) => {
+                let name = name_of(path);
+                self.choices.left_out.retain(|left_out| *left_out != name);
+                if !on {
+                    self.choices.left_out.push(name);
                 }
-                Err(error) => export.action_error = Some((LISTEN_FAILED, error)),
             }
-        }
-    }
-    if needs_poll_repaint {
-        ctx.request_repaint_after(Duration::from_millis(100));
-    }
-}
-
-fn draw_base_card(
-    ui: &mut egui::Ui,
-    c: &mut Choices,
-    plan: Option<&WritePlan>,
-    previewing: bool,
-    col_w: f32,
-    open_diff: &mut bool,
-    diff_section: &mut HashMap<PathBuf, String>,
-) {
-    let p = crate::theme::palette();
-    let planned = plan.and_then(|pl| pl.generated_file().and_then(|bp| pl.files.iter().find(|f| f.path == bp)));
-    let diff = planned.map(|f| f.diff_summary());
-    let verification = planned.and_then(|f| f.verification());
-    let border = if c.base && verification.is_some_and(|v| !v.passed) { Color32::from_rgba_unmultiplied(255, 69, 58, 128) } else { p.border };
-    let fill = if c.base { p.panel } else { p.chrome };
-    egui::Frame::new().fill(fill).stroke(Stroke::new(1.0, border)).corner_radius(crate::theme::RADIUS_PANEL).inner_margin(12).show(ui, |ui| {
-        let inner = (col_w - 24.0).max(160.0);
-        ui.set_width(inner);
-        ui.set_max_width(inner);
-        ui.spacing_mut().item_spacing.y = 6.0;
-
-        ui.horizontal(|ui| {
-            truncated_pill(ui, BASE_NAME, 120.0, p.selected, Stroke::NONE, if c.base { p.text } else { p.muted }, "Base [Hitsounds] difficulty");
-            ui.label(RichText::new("Base difficulty").size(12.0).color(p.muted));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                if crate::chrome::switch(ui, c.base).on_hover_text("Include the base hitsound difficulty").clicked() {
-                    c.base = !c.base;
-                }
-                if c.base {
-                    if let Some(v) = verification {
-                        if v.passed {
-                            status_badge(
-                                ui,
-                                "✓ Verified",
-                                Color32::from_rgba_unmultiplied(52, 199, 89, 36),
-                                Color32::from_rgba_unmultiplied(52, 199, 89, 97),
-                                p.play,
-                            );
-                        } else {
-                            status_badge(
-                                ui,
-                                "✕ Check failed",
-                                Color32::from_rgba_unmultiplied(255, 69, 58, 41),
-                                Color32::from_rgba_unmultiplied(255, 69, 58, 115),
-                                p.error,
-                            );
+            Ask::Open(open) => self.open_row = open.then(|| if new { PathBuf::from(NEW_DIFFICULTY) } else { path.to_path_buf() }),
+            Ask::Seek(ms) => {
+                app.seek(ms.max(0.0));
+                self.look.show(ms);
+            }
+            Ask::Command(command) => app.command(command),
+            Ask::SliderSounds(on) => self.choices.slider_audio = on,
+            Ask::Listen => {
+                let playing = self.listening.as_ref().is_some_and(|(target, _)| target == path);
+                self.stop_listening(app);
+                self.listen_error = None;
+                if !playing {
+                    match app.listen_export_target(path) {
+                        Ok(()) => {
+                            self.listening = Some((path.to_path_buf(), false));
+                            self.look.follow();
                         }
-                    }
-                    if let Some(d) = diff {
-                        match file_diff_kind(d) {
-                            FileDiffKind::Changed { added, removed } => {
-                                if diff_toggle_button(ui, added, removed, *open_diff).clicked() {
-                                    *open_diff = !*open_diff;
-                                }
-                            }
-                            FileDiffKind::ByteIdentical => {
-                                status_badge(ui, "No .osu changes", p.chrome, p.border, p.muted);
-                            }
-                            FileDiffKind::LineEndingsOnly => {
-                                status_badge(ui, "Line endings only", p.chrome, p.border, p.muted);
-                            }
-                        }
+                        Err(error) => self.listen_error = Some(error),
                     }
                 }
-            });
-        });
-
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(12.0, 4.0);
-            let status_str = if !c.base {
-                "Left out"
-            } else if let Some(pl) = planned {
-                base_status_text(pl.expected.is_some())
-            } else if previewing {
-                "Previewing…"
-            } else {
-                ""
-            };
-            if !status_str.is_empty() {
-                ui.label(RichText::new(status_str).size(11.5).color(p.muted));
             }
-            ui.add_enabled(c.base, egui::Checkbox::new(&mut c.slider_audio, crate::hs_labels::EXPORT_SLIDER_AUDIO))
-                .on_hover_text("Base generation: also write slider slide, whistle and tick sounds into the generated base.")
-                .on_disabled_hover_text("Base generation: also write slider slide, whistle and tick sounds into the generated base.");
-        });
-
-        if c.base
-            && let Some(v) = verification.filter(|v| !v.passed)
-        {
-            draw_verify_alert(ui, &failure_text(v));
         }
-
-        if c.base
-            && let Some(pl) = planned
-            && let Some(d) = diff.filter(|d| !d.is_empty())
-            && *open_diff
-        {
-            compare_drawer(ui, &pl.path, d, diff_section);
-        }
-    });
-}
-
-#[expect(clippy::too_many_arguments, reason = "card renders one sibling target with preview, listen and diff drawer state")]
-fn draw_target_card(
-    ui: &mut egui::Ui,
-    target: &Path,
-    c: &mut Choices,
-    plan: Option<&WritePlan>,
-    hits: &left_out::Hits,
-    previewing: bool,
-    col_w: f32,
-    is_listening: bool,
-    toggle_listen: &mut Option<PathBuf>,
-    open_diffs: &mut HashSet<PathBuf>,
-    diff_section: &mut HashMap<PathBuf, String>,
-) {
-    let p = crate::theme::palette();
-    let file_name = name_of(target);
-    let diff_label = difficulty_name(target);
-    let on = !c.left_out.contains(&file_name);
-    let counts = if on { plan.and_then(|pl| pl.targets.iter().find(|t| t.path == target)) } else { None };
-    let planned = if on { plan.and_then(|pl| pl.files.iter().find(|f| f.path == target)) } else { None };
-    let diff = planned.map(|f| f.diff_summary());
-    let verification = planned.and_then(|f| f.verification());
-    let diff_open = open_diffs.contains(target);
-    let border = if on && verification.is_some_and(|v| !v.passed) { Color32::from_rgba_unmultiplied(255, 69, 58, 128) } else { p.border };
-    let fill = if on { p.panel } else { p.chrome };
-
-    egui::Frame::new().fill(fill).stroke(Stroke::new(1.0, border)).corner_radius(crate::theme::RADIUS_PANEL).inner_margin(12).show(ui, |ui| {
-        let inner = (col_w - 24.0).max(160.0);
-        ui.set_width(inner);
-        ui.set_max_width(inner);
-        ui.spacing_mut().item_spacing.y = 6.0;
-
-        // Top row: cleanly truncated difficulty pill (with full filename tooltip) + right-aligned actions & switch.
-        ui.horizontal(|ui| {
-            let right_reserve = if on { 340.0 } else { 44.0 };
-            let pill_max = (inner - right_reserve).clamp(88.0, 260.0);
-            truncated_pill(ui, &diff_label, pill_max, p.selected, Stroke::NONE, if on { p.text } else { p.muted }, &file_name);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                if crate::chrome::switch(ui, on).on_hover_text(format!("Include {diff_label}")).clicked() {
-                    if on {
-                        c.left_out.push(file_name.clone());
-                    } else {
-                        c.left_out.retain(|l| *l != file_name);
-                    }
-                }
-                if on {
-                    if let Some(FileDiffKind::Changed { added, removed }) = diff.map(file_diff_kind)
-                        && diff_toggle_button(ui, added, removed, diff_open).clicked()
-                    {
-                        if diff_open {
-                            open_diffs.remove(target);
-                        } else {
-                            open_diffs.insert(target.to_path_buf());
-                        }
-                    }
-                    let listen_label = if is_listening { "■ Stop" } else { "▶ Listen" };
-                    let listen_tip = if is_listening { "Stop preview" } else { "Preview this target difficulty as Export would write it" };
-                    if compact_toggle_button(ui, listen_label, is_listening).on_hover_text(listen_tip).clicked() {
-                        *toggle_listen = Some(target.to_path_buf());
-                    }
-                }
-            });
-        });
-
-        // Counts & coverage percentage row.
-        if !on {
-            ui.label(RichText::new("Left out · keeps its own hitsounds").size(11.5).color(p.muted));
-        } else if let Some(cnt) = counts {
-            let pct = target_coverage_pct(cnt);
-            card_badges::draw(ui, cnt, left_out::hits_of(hits, target), diff.map(file_diff_kind), verification.map(|v| v.passed));
-            let bins = target_coverage_bins(cnt, COVERAGE_BIN_COUNT);
-            if !bins.is_empty() {
-                draw_coverage_bins(ui, &bins);
-            } else if let Some(pct) = pct {
-                draw_progress_bar(ui, pct, 4.0);
-            }
-        } else if verification.is_some_and(|v| !v.passed) {
-            card_badges::failed(ui);
-        } else if let Some(text) = left_out::skipped_text(plan, target) {
-            ui.add(egui::Label::new(RichText::new(text).size(11.5).color(p.muted)).wrap_mode(egui::TextWrapMode::Wrap));
-        } else if previewing {
-            ui.label(RichText::new("Previewing…").size(11.5).color(p.muted));
-        }
-
-        // Verification failure alert.
-        if on && let Some(v) = verification.filter(|v| !v.passed) {
-            draw_verify_alert(ui, &failure_text(v));
-        }
-
-        // Expandable Compare .osu drawer (opened via Diff +N / -M button).
-        if on
-            && let Some(d) = diff.filter(|d| !d.is_empty())
-            && open_diffs.contains(target)
-        {
-            compare_drawer(ui, target, d, diff_section);
-        }
-    });
-}
-
-fn draw_dry_run(
-    ui: &mut egui::Ui,
-    dry_run: &Option<std::sync::mpsc::Receiver<Result<Vec<dawsu_application::UnusedSampleCandidate>, String>>>,
-    dry_run_files: &Option<Result<Vec<dawsu_application::UnusedSampleCandidate>, String>>,
-    start_dry_run: &mut bool,
-) {
-    let p = crate::theme::palette();
-    let found = dry_run_files.as_ref().and_then(|f| f.as_ref().ok()).map(Vec::len);
-    let head = match found {
-        Some(n) => format!("Unused files dry-run ({n} removable)"),
-        None => "Unused files dry-run".into(),
-    };
-    egui::Frame::new().fill(p.panel).stroke(Stroke::new(1.0, p.border)).corner_radius(crate::theme::RADIUS_PANEL).inner_margin(10).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        let collapsing = egui::CollapsingHeader::new(RichText::new(head).size(12.0).color(p.secondary)).id_salt("export-dry-run").show(ui, |ui| {
-            let busy = dry_run.is_some();
-            if crate::chrome::secondary_button(ui, if busy { "Checking…" } else { "Refresh dry-run" }, !busy).clicked() {
-                *start_dry_run = true;
-            }
-            match dry_run_files {
-                Some(Ok(files)) if files.is_empty() => {
-                    ui.label(RichText::new("No unused dawsu! sample files found.").size(12.0).color(p.muted));
-                }
-                Some(Ok(files)) => {
-                    egui::ScrollArea::vertical().id_salt("export-dry-run-list").max_height(150.0).show(ui, |ui| {
-                        for file in files {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(RichText::new(&file.name).size(12.0));
-                                ui.label(RichText::new(format!("{} KB · {}", (file.size_bytes / 1024).max(1), file.reason)).size(11.0).color(p.muted));
-                            });
-                        }
-                    });
-                }
-                Some(Err(error)) => {
-                    let colour = if error == write_feedback::DRY_RUN_NO_RECORD { p.muted } else { p.error };
-                    ui.add(egui::Label::new(RichText::new(error).color(colour)).wrap_mode(egui::TextWrapMode::Wrap));
-                }
-                None => {}
-            }
-        });
-        if collapsing.header_response.clicked() && dry_run_files.is_none() && dry_run.is_none() {
-            *start_dry_run = true;
-        }
-    });
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use dawsu_application::output::{
-        ExportFileVerificationEntry, ExportVerificationSummary, FileVerificationReport, OsuDiffSummary, TargetCounts, VerificationCheckItem,
+impl Export {
+    /// Where the small timeline drawn in `time` has the hit of `difficulty` at `ms`.
+    pub(crate) fn mark_for_test(&self, difficulty: &Path, ms: f64, time: egui::Rect) -> egui::Pos2 {
+        self.results.of(difficulty).unwrap().timeline.place(&self.look, ms, time)
+    }
+}
+
+/// `shown`: the rows of the timeline, whose names and order the small timelines take over.
+pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export, shown: &crate::timeline::Lanes) {
+    if !export.open && !export.was_open {
+        return;
+    }
+    export.follow_map(app);
+    let targets = export.cache.refresh_targets(app).to_vec();
+    export.was_open = true;
+    export.follow_listening(app);
+    export.follow_write(app);
+    let key = Key::of(app, &export.choices, &targets);
+    let (Some(key), true) = (key, export.open) else {
+        export.close(app, &targets);
+        return;
     };
-    use dawsu_foundation::{Hitsound, SampleSet};
+    let check = export.follow_check(ctx, app, &key, &targets);
+    if check == Check::Done
+        && let Some(preview) = app.export_status().preview
+    {
+        export.results.refresh(preview, || Sounds::of(app, shown));
+    }
+    match (check, app.export_status().preview.map(|preview| preview.id)) {
+        (Check::Done, Some(preview)) if export.write_next => export.write(app, preview),
+        (Check::Failed | Check::None, _) => export.write_next = false,
+        _ => {}
+    }
+    draw(ctx, app, export, &key, &targets, check);
+}
 
-    fn sample_counts(path: &str, matched: usize, unmatched: usize, changed: usize) -> TargetCounts {
-        TargetCounts {
-            path: PathBuf::from(path),
-            matched,
-            unmatched,
-            changed,
-            collisions: 0,
-            kept_from_silent: 0,
-            muted: 0,
-            mute_candidates: 0,
-            fallback_applied: 0,
+/// What the window asks for in one frame.
+#[derive(Default)]
+struct Asked {
+    row: Option<(PathBuf, bool, Ask)>,
+    copies: default_copies::Asked,
+    silent: Option<bool>,
+    export: Option<u64>,
+    again: bool,
+}
+
+fn draw(ctx: &egui::Context, app: &mut Application, export: &mut Export, key: &Key, targets: &[PathBuf], check: Check) {
+    let p = crate::theme::palette();
+    let mut open = true;
+    let mut asked = Asked::default();
+    let mut spec = crate::chrome::ModalSpec::new("export-window", "Export hitsounds", if export.settings { WIDTH + settings_panel::WIDTH } else { WIDTH });
+    spec.body_margin = egui::Margin::ZERO;
+    crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+        m.header(|ui| {
+            let from = difficulty_name(&key.source);
+            let text = format!("from [{from}] · {}", words::hits(crate::status::moment_count(app)));
+            ui.add(egui::Label::new(RichText::new(text).size(13.0).color(p.muted)).truncate());
+        });
+        m.body(|ui| body(ui, app, export, targets, check, &mut asked));
+        let mut close = false;
+        m.footer(|ui| close = footer(ui, app, export, key, check, &mut asked));
+        if close {
+            m.close();
         }
+    });
+    if let Some((path, new, ask)) = asked.row {
+        export.answer(app, &path, new, ask);
     }
-
-    /// `divisorPresetFrom` and `divisorsFromPreset`: a list reads as its preset, any other as Any beat;
-    /// `clampFallbackVolume` keeps a fallback between 5 and 100 %, and copy options carry it.
-    #[test]
-    fn divisor_presets_and_the_fallback_sound_follow_the_js() {
-        assert_eq!(
-            (divisor_preset(&[]), divisor_preset(&[2, 4]), divisor_preset(&[4, 2]), divisor_preset(&[2, 4, 3, 8, 6, 16, 12])),
-            ("Any beat", "1/2 & 1/4", "Any beat", "Off-beat (not 1/1)")
-        );
-        assert_eq!((clamp_fallback_volume(0), clamp_fallback_volume(80), clamp_fallback_volume(120)), (5, 80, 100));
-        let fallback = FallbackSound { set: SampleSet::Soft, sound: Hitsound::Normal, volume: 2 };
-        let copy = copy_options(&Choices { fallback_sound: Some(fallback), ..Choices::default() });
-        assert_eq!(copy.fallback_sound.map(|f| (f.set, f.volume)), Some((SampleSet::Soft, 5)));
-        assert_eq!(copy_options(&Choices::default()).fallback_sound, None);
+    if let Some((name, write)) = asked.copies.choice {
+        app.choose_default_copy(name.as_deref(), write);
     }
-
-    /// The window's defaults are `defaultChoices` (lib/export.js), and Preview asks with the old Copy
-    /// dialog's options plus the window's (`copyOptions`, `previewRequest`).
-    #[test]
-    fn preview_asks_with_the_js_options() {
-        let c = Choices::default();
-        assert_eq!(
-            (c.match_within, c.copy_volumes, c.later_wins, c.base, c.mix_format, c.write_mode, c.single_format, c.addition_only_normal, c.tick_policy),
-            (5.0, true, false, false, MixFormat::Wav16, ExportWriteMode::Direct, SingleSampleFormat::Source, AdditionOnlyNormal::Silent, TickPolicy::Ignore)
-        );
-        assert!(c.allow_schema_growth && c.auto_cleanup_stale && !c.take_over_samples && c.apply_volume_envelope && !c.auto_fix_staged_mixes);
-        let copy = copy_options(&Choices { match_within: 12.0, later_wins: true, copy_volumes: false, ..Choices::default() });
-        assert_eq!(
-            (copy.leniency, copy.collision_policy, copy.copy_volumes, copy.start_index, copy.copy_body_hitsounds),
-            (12.0, CopyCollisionPolicy::LaterWins, false, 100, true)
-        );
-        let targets = [PathBuf::from("a/Song [Easy].osu"), PathBuf::from("a/Song [Hard].osu")];
-        let asked = options(
-            &Choices {
-                left_out: vec!["Song [Easy].osu".into()],
-                write_mode: ExportWriteMode::Direct,
-                hitsound_only_dir: Some(PathBuf::from("x")),
-                ..Choices::default()
-            },
-            &targets,
-        );
-        assert_eq!(asked.targets, [PathBuf::from("a/Song [Hard].osu")]);
-        assert_eq!(asked.hitsound_only_dir, None, "a folder only counts in hitsound-only mode");
-        assert!(match_within_valid(0.0) && match_within_valid(1000.0) && !match_within_valid(-1.0) && !match_within_valid(f64::NAN));
-        assert!(min_beats_valid(0.0) && min_beats_valid(64.0) && !min_beats_valid(-0.1) && !min_beats_valid(65.0) && !min_beats_valid(f64::NAN));
+    if let Some(ms) = asked.copies.seek {
+        app.seek(ms.max(0.0));
     }
-
-    #[test]
-    fn difficulty_name_and_export_label_match_tauri() {
-        assert_eq!(difficulty_name(Path::new("dir/Artist - Title (Mapper) [Insane].osu")), "Insane");
-        assert_eq!(difficulty_name(Path::new("dir/Artist - Title [Easy] [Extra].OSU")), "Extra");
-        assert_eq!(difficulty_name(Path::new("dir/PlainMap.osu")), "PlainMap");
-        assert_eq!(difficulty_name(Path::new("dir/日本語 [難しい].osu")), "難しい");
-        assert_eq!(export_label(0), "Export");
-        assert_eq!(export_label(1), "Export 1 difficulty");
-        assert_eq!(export_label(3), "Export 3 difficulties");
-        assert_eq!(base_status_text(true), "Replaces earlier, backed up");
-        assert_eq!(base_status_text(false), "New difficulty");
+    if let Some(on) = asked.silent {
+        app.set_silent_hitnormals(on);
     }
-
-    #[test]
-    fn export_summary_and_coverage_bins_match_tauri() {
-        let targets = [PathBuf::from("a/Song [Easy].osu"), PathBuf::from("a/Song [Hard].osu")];
-        let rows = [
-            TargetCounts { collisions: 2, kept_from_silent: 1, muted: 3, fallback_applied: 4, ..sample_counts("a/Song [Easy].osu", 8, 2, 7) },
-            sample_counts("a/Song [Hard].osu", 10, 0, 9),
-        ];
-        // No preview yet still reports included count (2 targets + base = 3).
-        let before = export_summary_from_counts(None, &targets, &Choices { base: true, ..Choices::default() });
-        assert_eq!(before, ExportSummary { count: 3, matched: 0, unmatched: 0, changed: 0, mute_candidates: 0, coverage_pct: None });
-
-        // With preview and both included: 18 matched, 2 unmatched -> 90%, 16 changed.
-        let both = export_summary_from_counts(Some(&rows), &targets, &Choices::default());
-        assert_eq!(both, ExportSummary { count: 2, matched: 18, unmatched: 2, changed: 16, mute_candidates: 0, coverage_pct: Some(90) });
-
-        // Leaving Easy out counts only Hard (100% covered).
-        let hard_only = export_summary_from_counts(Some(&rows), &targets, &Choices { left_out: vec!["Song [Easy].osu".into()], ..Choices::default() });
-        assert_eq!(hard_only, ExportSummary { count: 1, matched: 10, unmatched: 0, changed: 9, mute_candidates: 0, coverage_pct: Some(100) });
-
-        // Target count items hide zeros and keep Tauri order.
-        let items = target_count_items(&rows[0]);
-        assert_eq!(items.len(), 6);
-        assert_eq!(items[0], (CountTone::Matched, "8 matched".into()));
-        assert_eq!(items[2], (CountTone::Replaced, "2 replaced".into()));
-        assert_eq!(items[5], (CountTone::Fallback, "4 fallback".into()));
-        assert_eq!(target_count_items(&rows[1]).len(), 2);
-
-        // Coverage bins produce expected length and reflect miss/warn counts.
-        let bins = target_coverage_bins(&rows[0], 36);
-        assert_eq!(bins.len(), 36);
-        assert!(bins.contains(&CoverageBin::Miss));
-        assert!(bins.contains(&CoverageBin::Warn));
-        assert!(bins.contains(&CoverageBin::Ok));
-        assert!(target_coverage_bins(&sample_counts("x", 0, 0, 0), 36).is_empty());
+    if asked.again {
+        (export.error, export.write_next, export.due) = (None, true, Some(Instant::now()));
     }
-
-    #[test]
-    fn export_diff_totals_distinguish_changes_identical_and_line_endings() {
-        let identical = OsuDiffSummary { byte_identical: true, ..Default::default() };
-        let crlf_only = OsuDiffSummary { byte_identical: false, added: 0, removed: 0, ..Default::default() };
-        let changed = OsuDiffSummary { byte_identical: false, added: 5, removed: 2, ..Default::default() };
-
-        assert_eq!(file_diff_kind(&identical), FileDiffKind::ByteIdentical);
-        assert_eq!(file_diff_kind(&crlf_only), FileDiffKind::LineEndingsOnly);
-        assert_eq!(file_diff_kind(&changed), FileDiffKind::Changed { added: 5, removed: 2 });
-
-        let all_id = export_diff_totals_from_diffs([&identical, &identical]);
-        assert!(all_id.byte_identical && !all_id.any_byte_changed && all_id.total_files == 2 && all_id.changed_files == 0);
-
-        let line_endings = export_diff_totals_from_diffs([&identical, &crlf_only]);
-        assert!(!line_endings.byte_identical && line_endings.any_byte_changed && line_endings.added == 0 && line_endings.removed == 0);
-
-        let mixed = export_diff_totals_from_diffs([&identical, &changed]);
-        assert_eq!((mixed.added, mixed.removed, mixed.changed_files, mixed.total_files), (5, 2, 1, 2));
-        assert!(!mixed.byte_identical && !mixed.any_byte_changed);
+    if let Some(preview) = asked.export {
+        export.write(app, preview);
     }
-
-    #[test]
-    fn verification_errors_block_export_and_format_failure_timestamps() {
-        let ok_summary = ExportVerificationSummary {
-            passed: true,
-            checked_files: 1,
-            failed_files: 0,
-            moments_checked: 10,
-            bodies_checked: 2,
-            first_error: None,
-            files: vec![],
-        };
-        assert_eq!(verification_error_from_summary(&ok_summary, &[PathBuf::from("a/Hard.osu")], false), None);
-
-        let fail_summary = ExportVerificationSummary {
-            passed: false,
-            checked_files: 1,
-            failed_files: 1,
-            moments_checked: 10,
-            bodies_checked: 2,
-            first_error: Some("fallback err".into()),
-            files: vec![ExportFileVerificationEntry {
-                path: "a/Hard.osu".into(),
-                file_name: "Hard.osu".into(),
-                is_base: false,
-                passed: false,
-                moments_checked: 10,
-                bodies_checked: 2,
-                byte_identical: false,
-                failure_time_ms: Some(1234.4),
-                failure_message: Some("Hitsounds & volumes: Missing clap".into()),
-                checks: vec![VerificationCheckItem {
-                    id: "hitsounds".into(),
-                    label: "Hitsounds & volumes".into(),
-                    passed: false,
-                    detail: "Missing clap".into(),
-                }],
-            }],
-        };
-        let err = verification_error_from_summary(&fail_summary, &[PathBuf::from("a/Hard.osu")], false).unwrap();
-        assert!(err.contains("Hard.osu") && err.contains("Missing clap"), "{err}");
-
-        let mut empty_msg_summary = fail_summary;
-        empty_msg_summary.files[0].failure_message = Some(String::new());
-        let fallback_err = verification_error_from_summary(&empty_msg_summary, &[PathBuf::from("a/Hard.osu")], false).unwrap();
-        assert_eq!(fallback_err, "Read-back check failed for Hard.osu: Hitsounds & volumes: Missing clap");
-
-        // failure_text prepends timestamp once, without duplicating if already in detail.
-        let report_no_time =
-            FileVerificationReport { passed: false, failure_time_ms: Some(2500.4), failure_message: Some("Missing finish".into()), ..Default::default() };
-        assert_eq!(failure_text(&report_no_time), "2500 ms: Missing finish");
-        let report_with_time = FileVerificationReport {
-            passed: false,
-            failure_time_ms: Some(2500.0),
-            failure_message: Some("Mismatch at 2500 ms: Missing finish".into()),
-            ..Default::default()
-        };
-        assert_eq!(failure_text(&report_with_time), "Mismatch at 2500 ms: Missing finish");
+    if !open {
+        export.close(app, targets);
     }
+}
 
-    #[test]
-    fn options_and_long_target_cards_never_overrun_their_column() {
-        let ctx = egui::Context::default();
-        crate::theme::apply(&ctx);
-        let mut choices = Choices {
-            base: true,
-            slider_end_mute: SliderEndMuteOptions { enabled: true, ..SliderEndMuteOptions::default() },
-            fallback_sound: Some(FallbackSound { set: SampleSet::Soft, sound: Hitsound::Normal, volume: 80 }),
-            ..Choices::default()
-        };
-        let long_target = PathBuf::from(
-            "E:/Maps/Artist - Extremely Long Song Title (Collaborator & Mapper) [Ultra Long Difficulty Version Name That Would Clip Without Truncation].osu",
-        );
-        let mut toggle_listen = None;
-        let mut open_diffs = HashSet::new();
-        let mut diff_section = HashMap::new();
-        let col_w = 520.0;
-        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))), ..Default::default() };
-        let mut used_w = 0.0f32;
-        let mut pill_right = 0.0f32;
-        let mut listen_left = 0.0f32;
-        let mut out = ctx.run_ui(raw, |ui| {
-            let p = crate::theme::palette();
-            let resp = ui.allocate_ui_with_layout(vec2(col_w, 600.0), egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                ui.set_max_width(col_w);
-                draw_options_card(
-                    ui,
-                    &mut choices,
-                    options_card::OptionsCardInputs {
-                        source_name: "Very Long Source Difficulty Name For Testing",
-                        lanes: 12,
-                        shown_lanes: 4,
-                        moments: 420,
-                        mute_candidates: Some(3),
-                        col_w,
-                        folder: "exports/m-hitsound-only",
-                        silent_hitnormals: true,
-                    },
-                );
-                draw_target_card(
-                    ui,
-                    &long_target,
-                    &mut choices,
-                    None,
-                    &Vec::new(),
-                    false,
-                    col_w,
-                    false,
-                    &mut toggle_listen,
-                    &mut open_diffs,
-                    &mut diff_section,
-                );
-                // Verify worst-case populated top row (long pill + Switch + Check failed + No .osu changes + Listen) never overlaps.
-                let inner = col_w - 24.0;
-                ui.allocate_ui_with_layout(vec2(inner, 28.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    let pill_max = (inner - 340.0).clamp(88.0, 260.0);
-                    let pill_resp = ui.scope(|ui| {
-                        truncated_pill(
-                            ui,
-                            "Ultra Long Difficulty Version Name That Would Clip Without Truncation",
-                            pill_max,
-                            p.selected,
-                            Stroke::NONE,
-                            p.text,
-                            "tip",
-                        );
-                    });
-                    pill_right = pill_resp.response.rect.right();
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        let _ = crate::chrome::switch(ui, true);
-                        status_badge(
-                            ui,
-                            "✕ Check failed",
-                            Color32::from_rgba_unmultiplied(255, 69, 58, 41),
-                            Color32::from_rgba_unmultiplied(255, 69, 58, 115),
-                            p.error,
-                        );
-                        status_badge(ui, "No .osu changes", p.chrome, p.border, p.muted);
-                        listen_left = compact_toggle_button(ui, "▶ Listen", false).rect.left();
-                    });
-                });
-                let busy_counts = TargetCounts { collisions: 4, kept_from_silent: 2, muted: 6, fallback_applied: 3, ..sample_counts("a/Hard.osu", 40, 10, 35) };
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(12.0, 4.0);
-                    for (tone, text) in target_count_items(&busy_counts) {
-                        draw_count_dot(ui, tone, &text);
-                    }
+fn body(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[PathBuf], check: Check, asked: &mut Asked) {
+    let p = crate::theme::palette();
+    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+    let status = app.export_status();
+    let error = export.error.as_deref().or(status.error.filter(|_| check == Check::Failed)).or(export.listen_error.as_deref());
+    let width = ui.available_width();
+    let error = error.map(|error| ui.painter().layout(error.to_owned(), egui::FontId::proportional(12.5), p.error, width - 2.0 * MARGIN));
+    let error_h = error.as_ref().map_or(0.0, |error| error.size().y + 16.0);
+    // The same height with and without an open row, so the window does not move under the pointer.
+    let height = ui.available_height().min(if export.settings { 560.0 } else { 480.0 }) - error_h;
+    let settings_w = if export.settings { settings_panel::WIDTH } else { 0.0 };
+    let list_w = ui.available_width() - settings_w;
+    let scroll = |salt: &str| egui::ScrollArea::vertical().id_salt(salt).max_height(height).auto_shrink(false);
+    ui.horizontal_top(|ui| {
+        ui.allocate_ui_with_layout(vec2(list_w, height), egui::Layout::top_down(egui::Align::LEFT), |ui| {
+            scroll("export-list").show(ui, |ui| {
+                egui::Frame::NONE.inner_margin(egui::Margin::same(MARGIN as i8)).show(ui, |ui| {
+                    ui.set_width(list_w - 2.0 * MARGIN);
+                    ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                    list(ui, app, export, targets, check, asked);
                 });
             });
-            used_w = resp.response.rect.width();
         });
-        out.textures_delta.clear();
-        assert!(used_w <= col_w + 4.0, "left column overran its width budget: {used_w} > {col_w}");
-        assert!(pill_right <= listen_left, "populated top-row badges overlapped pill: pill_right={pill_right} > listen_left={listen_left}");
-    }
-
-    #[test]
-    fn preview_key_invalidates_stale_choices_and_targets() {
-        let key_a = PreviewKey {
-            source: Some(PathBuf::from("a/Source.osu")),
-            targets: vec![PathBuf::from("a/Hard.osu")],
-            choices: Choices::default(),
-            silent_hitnormals: true,
-        };
-        let key_b = PreviewKey { choices: Choices { match_within: 10.0, ..Choices::default() }, ..key_a.clone() };
-        let sent = Some((7, key_a.clone()));
-        assert!(!preview_is_mine(sent.as_ref(), None, &key_a), "no preview returned yet");
-        assert_ne!(key_a, key_b, "changing an option changes the preview key");
-        assert!(!preview_is_mine(sent.as_ref(), None, &key_b));
-    }
-
-    /// A target preview that ends by itself (or with Stop) runs `stop_export_listen`, so the
-    /// editor's (or the soloed) cues play again on the next Play (plan P3-04 § 8.1 MJ1).
-    #[test]
-    fn natural_preview_end_calls_stop_export_listen() {
-        let scratch = dawsu_test_support::Scratch::new("export-natural-preview-end");
-        let map = |v: &str| {
-            format!(
-                "osu file format v14\n[General]\nMode:0\n[Metadata]\nVersion:{v}\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n"
-            )
-        };
-        let open = scratch.path("Song (m) [Open].osu");
-        std::fs::write(&open, map("Open")).unwrap();
-        std::fs::write(scratch.path("Song (m) [Hard].osu"), map("Hard")).unwrap();
-        let mut app = Application::headless();
-        app.request_open(open);
-        while app.is_busy() {
-            app.poll();
-            std::thread::sleep(Duration::from_millis(2));
+        if !export.settings {
+            return;
         }
-        let target = app.export_targets().into_iter().find(|p| p.ends_with("Song (m) [Hard].osu")).unwrap();
-        app.listen_export_target(&target).unwrap();
-        assert!(app.overview_export_preview());
-        app.stop();
-        let mut export = Export { open: true, ..Export::default() };
-        export.for_map = app.document().map(|d| d.path.clone());
-        export.listening_target = Some(target);
-        export.listen_saw_playing = true;
-        let ctx = egui::Context::default();
-        crate::theme::apply(&ctx);
-        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| window(ui.ctx(), &mut app, &mut export, 0));
-        out.textures_delta.clear();
-        assert!(export.listening_target.is_none(), "the natural-stop branch ran");
-        assert!(!app.overview_export_preview(), "the preview's end restores the playback target");
+        let rect = egui::Rect::from_min_size(ui.cursor().min, vec2(settings_w, height));
+        ui.painter().rect_filled(rect, 0.0, p.chrome);
+        ui.painter().line_segment([rect.left_top(), rect.left_bottom()], Stroke::new(1.0, p.border));
+        ui.allocate_ui_with_layout(rect.size(), egui::Layout::top_down(egui::Align::LEFT), |ui| {
+            scroll("export-settings").show(ui, |ui| {
+                egui::Frame::NONE.inner_margin(egui::Margin::same(MARGIN as i8)).show(ui, |ui| {
+                    ui.set_width(settings_w - 2.0 * MARGIN);
+                    let plan = status.preview.map(|preview| &preview.plan).filter(|_| check == Check::Done);
+                    let ends = plan.map(|plan| plan.targets.iter().map(|target| target.mute_candidates).sum());
+                    asked.silent = settings_panel::draw(ui, &mut export.choices, ends, app.preferences().silent_hitnormals);
+                });
+            });
+        });
+    });
+    if let Some(error) = error {
+        let (rect, response) = ui.allocate_exact_size(vec2(width, error_h), egui::Sense::hover());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, error.text()));
+        ui.painter().rect_filled(rect, 0.0, p.error.gamma_multiply(0.12));
+        ui.painter().galley(rect.min + vec2(MARGIN, 8.0), error, p.error);
     }
+}
 
-    #[test]
-    fn the_source_counts_say_moments_and_shown_lanes() {
-        assert_eq!(options_card::source_counts(10, 17, 4), "10 moments · 17 lanes (4 shown)");
-        assert_eq!(options_card::source_counts(1, 1, 1), "1 moment · 1 lane (1 shown)");
+fn list(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[PathBuf], check: Check, asked: &mut Asked) {
+    let p = crate::theme::palette();
+    let preview = app.export_status().preview.filter(|_| check == Check::Done);
+    let at = Playing::of(app);
+    ui.label(RichText::new("Copy to").size(12.5).family(crate::theme::semi_family()).color(p.secondary));
+    if targets.is_empty() {
+        ui.label(RichText::new("This mapset has no other difficulty yet.").size(13.0).color(p.secondary));
     }
+    let new = export.results.new_difficulty.clone().unwrap_or_else(|| PathBuf::from(NEW_DIFFICULTY));
+    for (path, is_new) in targets.iter().map(|path| (path, false)).chain([(&new, true)]) {
+        let name = if is_new { NEW_DIFFICULTY.to_owned() } else { difficulty_name(path) };
+        let on = if is_new { export.choices.base } else { !export.choices.left_out.contains(&name_of(path)) };
+        let row = Row {
+            name: &name,
+            path,
+            on,
+            open: export.open_row.as_deref() == Some(if is_new { Path::new(NEW_DIFFICULTY) } else { path }),
+            listening: export.listening.as_ref().is_some_and(|(target, _)| target == path),
+            checking: check == Check::Busy,
+            found: export.results.of(path),
+            changes: preview.and_then(|preview| preview.plan.files.iter().find(|file| file.path == *path)).map(|file| file.diff_summary()),
+            slider_sounds: is_new.then_some(export.choices.slider_audio),
+        };
+        if let Some(ask) = rows::draw(ui, &row, &mut export.look, at, &mut export.sections) {
+            asked.row = Some((path.clone(), is_new, ask));
+        }
+    }
+    ui.add_space(4.0);
+    let folder = written::hitsound_only_folder(app.data_root(), &export.for_map.clone().unwrap_or_default(), export.choices.hitsound_only_dir.as_deref());
+    let folder = crate::prompts::display_path(&folder.to_string_lossy());
+    written::save_into(ui, &mut export.choices, &folder);
+    let size = map_size(ui.ctx(), app, export, preview);
+    let warnings = written::warnings(preview, size);
+    written::warning_line(ui, &warnings);
+    if let Some(preview) = preview {
+        let backups = crate::prompts::display_path(&app.backups_folder().to_string_lossy());
+        asked.copies = written::fold(ui, preview, &warnings, size, &backups);
+    }
+}
+
+fn map_size(ctx: &egui::Context, app: &Application, export: &mut Export, preview: Option<&ExportPreview>) -> written::Size {
+    let revision = app.document_generation().wrapping_mul(31).wrapping_add(preview.map_or(0, |preview| preview.id));
+    let now = export.size.poll(ctx, export.for_map.as_deref().and_then(Path::parent), revision);
+    let after = |now| match preview {
+        Some(preview) if export.choices.write_mode == ExportWriteMode::Direct => {
+            dawsu_application::osz_budget::projected_export_bytes(now, preview.plan.staged_new_bytes(), preview.stale_archive_bytes)
+        }
+        _ => now,
+    };
+    written::Size { bytes: now.map(after), limit: app.bancho_osz_limit_bytes() }
+}
+
+/// Answers whether to close the window.
+fn footer(ui: &mut egui::Ui, app: &Application, export: &mut Export, key: &Key, check: Check, asked: &mut Asked) -> bool {
+    let p = crate::theme::palette();
+    let status = app.export_status();
+    let plan = status.preview.map(|preview| &preview.plan).filter(|_| check == Check::Done);
+    let skipped = plan.map_or(0, |plan| plan.skipped.len());
+    let writing = export.writing.is_some();
+    let blocked = words::blocked(Block {
+        invalid: !valid(&export.choices),
+        none_on: key.count() == 0,
+        writing,
+        busy: !writing && app.is_busy(),
+        checking: check == Check::Busy,
+        failed: plan.is_some_and(|plan| !plan.verification.passed),
+        none_written: key.count() > 0 && skipped == key.count(),
+    });
+    if rows::icon_button(ui, Some("Settings"), "Settings", export.settings, 0.0).clicked() {
+        export.settings = !export.settings;
+    }
+    let failed = export.error.is_some() || check == Check::Failed;
+    let mut close = false;
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        if failed {
+            asked.again = crate::chrome::primary_button(ui, "Try again", !app.is_busy()).clicked();
+        } else {
+            let button = crate::chrome::primary_button(ui, &words::export_label(key.count() - skipped), blocked.is_none());
+            if button.clicked() {
+                asked.export = status.preview.map(|preview| preview.id);
+            }
+        }
+        close = crate::chrome::secondary_button(ui, "Close", true).clicked();
+        if let Some(reason) = blocked.filter(|_| !failed) {
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(RichText::new(reason).size(12.0).color(p.muted)).truncate());
+        }
+    });
+    close
 }

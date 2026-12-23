@@ -73,6 +73,8 @@ fn output_announcement(status: &str) -> Option<(&'static str, String)> {
         "Saved"
     } else if wrote_reviewed(status) {
         "Files written"
+    } else if status.starts_with("Exported to ") {
+        "Exported"
     } else if exported_hitsound_only(status) {
         "Hitsound-only export written"
     } else if exported_osz(status) {
@@ -83,9 +85,11 @@ fn output_announcement(status: &str) -> Option<(&'static str, String)> {
     Some((title, status.to_owned()))
 }
 
-/// Toast tone for a write announcement: `"warning"` when an `.osz` exceeds the Bancho limit, else `"success"`.
+/// Toast tone for a write announcement: `"warning"` when an `.osz` exceeds the Bancho limit or an
+/// Export left something out, else `"success"`.
 pub fn toast_tone(title: &str, body: &str) -> &'static str {
-    if title == "Exported .osz" && body.contains("over limit") { "warning" } else { "success" }
+    let left_out = ["the sound the map had", "not in [Hitsounds]", " skipped,"].iter().any(|part| body.contains(part));
+    if title == "Exported .osz" && body.contains("over limit") || title == "Exported" && left_out { "warning" } else { "success" }
 }
 
 /// `/^Wrote \d+ reviewed files?\b/`.
