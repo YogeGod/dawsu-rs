@@ -59,11 +59,22 @@ fn export_in_a_project_lists_every_difficulty_and_writes_them() {
     harness.state_mut().app.check_to_osu_again();
     checked(&mut harness);
     assert!(says(&harness, "gets only the hitsounds") && says(&harness, "1 hit without an object there"));
-    assert!(says(&harness, "Only in osu!, stays as it is"));
+    assert!(says(&harness, "only in osu!, stays as it is"));
     assert!(says(&harness, "different in osu!") && says(&harness, "drum-hitfinish.wav"));
     assert!(says(&harness, "Insane stays as it is, but these sounds change in it"));
     assert!(!harness.state().app.can_export_to_osu(), "the mapper has to agree first");
     shoot(&mut harness, "to-osu-plan");
+
+    // A difficulty that is off keeps its hitsounds. The list stays while a switch is checked.
+    for on in [false, true] {
+        harness.get_by_role_and_label(Role::CheckBox, "Include Hitsounds").click();
+        for _ in 0..4 {
+            harness.run_steps(1);
+            assert!(harness.query_by_label("Include Hard").is_some());
+        }
+        checked(&mut harness);
+        assert_eq!(says(&harness, "gets only the hitsounds"), on);
+    }
 
     harness.get_by_role_and_label(Role::CheckBox, AGREE).click();
     harness.run_steps(2);

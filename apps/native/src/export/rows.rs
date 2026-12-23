@@ -9,7 +9,7 @@ use dawsu_application::output::OsuDiffSummary;
 use eframe::egui::{self, Align, Color32, CornerRadius, Layout, RichText, Sense, Stroke, UiBuilder, pos2, vec2};
 use std::path::Path;
 
-const HEAD_H: f32 = 42.0;
+pub(crate) const HEAD_H: f32 = 42.0;
 const LISTEN_W: f32 = 78.0;
 /// Listen and the arrow.
 const RIGHT_W: f32 = LISTEN_W + 34.0;
@@ -93,8 +93,7 @@ pub(super) fn draw(ui: &mut egui::Ui, row: &Row<'_>, look: &mut Look, at: Playin
     };
     let mut asked = None;
     ui.push_id(row.path, |ui| {
-        let frame = egui::Frame::new().fill(if can_open { p.chrome } else { p.panel }).stroke(Stroke::new(1.0, edge)).corner_radius(crate::theme::RADIUS_PANEL);
-        frame.show(ui, |ui| {
+        card(can_open, edge).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             asked = head(ui, row, can_open, open);
             if open {
@@ -107,6 +106,12 @@ pub(super) fn draw(ui: &mut egui::Ui, row: &Row<'_>, look: &mut Look, at: Playin
         });
     });
     asked
+}
+
+/// The card of one difficulty, lighter when it is on. Export to osu! has the same.
+pub(crate) fn card(on: bool, edge: Color32) -> egui::Frame {
+    let p = crate::theme::palette();
+    egui::Frame::new().fill(if on { p.chrome } else { p.panel }).stroke(Stroke::new(1.0, edge)).corner_radius(crate::theme::RADIUS_PANEL)
 }
 
 fn head(ui: &mut egui::Ui, row: &Row<'_>, can_open: bool, open: bool) -> Option<Ask> {
@@ -123,31 +128,8 @@ fn head(ui: &mut egui::Ui, row: &Row<'_>, can_open: bool, open: bool) -> Option<
     let (left, right) = inner.split_left_right_at_x(inner.right() - if can_open { RIGHT_W } else { 0.0 });
 
     let mut ui_left = ui.new_child(UiBuilder::new().max_rect(left).layout(Layout::left_to_right(Align::Center)));
-    ui_left.spacing_mut().item_spacing.x = 0.0;
-    let on = row.on && !row.skipped();
-    let switch = ui_left.add_enabled_ui(!row.skipped(), |ui| crate::chrome::switch(ui, on)).inner;
-    switch.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, !row.skipped(), on, format!("Include {}", row.name)));
-    if switch.clicked() {
+    if switch_name_status(&mut ui_left, row.name, &super::name_of(row.path), row.on && !row.skipped(), !row.skipped(), row.status()) {
         asked = Some(Ask::Switch(!row.on));
-    }
-    ui_left.add_space(12.0);
-    let mut status = egui::text::LayoutJob::default();
-    let mut say = |text: &str, tone: Tone| status.append(text, 0.0, egui::TextFormat::simple(egui::FontId::proportional(12.5), tone.ink()));
-    for (i, (tone, text)) in row.status().into_iter().enumerate() {
-        if i > 0 {
-            say(" · ", Tone::Quiet);
-        }
-        say(&text, tone);
-    }
-    status.wrap = egui::text::TextWrapping::truncate_at_width((ui_left.available_width() - 90.0).max(60.0));
-    let status = ui_left.painter().layout_job(status);
-    let mut name = egui::text::LayoutJob::simple_singleline(row.name.into(), crate::theme::semibold(14.0), if on { p.text } else { p.muted });
-    name.wrap = egui::text::TextWrapping::truncate_at_width((ui_left.available_width() - status.size().x - 12.0).max(60.0));
-    let name = ui_left.painter().layout_job(name);
-    ui_left.label(name).on_hover_text(super::name_of(row.path));
-    ui_left.add_space(12.0);
-    if !status.is_empty() {
-        ui_left.label(status);
     }
 
     if can_open {
@@ -163,6 +145,34 @@ fn head(ui: &mut egui::Ui, row: &Row<'_>, can_open: bool, open: bool) -> Option<
     asked
 }
 
+/// What a card starts with. Answers whether the switch was clicked.
+pub(crate) fn switch_name_status(ui: &mut egui::Ui, name: &str, file: &str, on: bool, can_switch: bool, parts: Vec<(Tone, String)>) -> bool {
+    let p = crate::theme::palette();
+    ui.spacing_mut().item_spacing.x = 0.0;
+    let switch = ui.add_enabled_ui(can_switch, |ui| crate::chrome::switch(ui, on)).inner;
+    switch.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, can_switch, on, format!("Include {name}")));
+    ui.add_space(12.0);
+    let mut status = egui::text::LayoutJob::default();
+    let mut say = |text: &str, tone: Tone| status.append(text, 0.0, egui::TextFormat::simple(egui::FontId::proportional(12.5), tone.ink()));
+    for (i, (tone, text)) in parts.into_iter().enumerate() {
+        if i > 0 {
+            say(" · ", Tone::Quiet);
+        }
+        say(&text, tone);
+    }
+    status.wrap = egui::text::TextWrapping::truncate_at_width((ui.available_width() - 90.0).max(60.0));
+    let status = ui.painter().layout_job(status);
+    let mut name = egui::text::LayoutJob::simple_singleline(name.into(), crate::theme::semibold(14.0), if on { p.text } else { p.muted });
+    name.wrap = egui::text::TextWrapping::truncate_at_width((ui.available_width() - status.size().x - 12.0).max(60.0));
+    let name = ui.painter().layout_job(name);
+    ui.label(name).on_hover_text(file);
+    ui.add_space(12.0);
+    if !status.is_empty() {
+        ui.label(status);
+    }
+    switch.clicked()
+}
+
 /// Points down on a closed row and up on an open one.
 fn chevron(painter: &egui::Painter, center: egui::Pos2, up: bool, ink: Color32) {
     if up {
@@ -174,7 +184,7 @@ fn chevron(painter: &egui::Painter, center: egui::Pos2, up: bool, ink: Color32) 
     }
 }
 
-pub(super) fn small_button(ui: &mut egui::Ui, label: &str, active: bool, min_width: f32) -> egui::Response {
+pub(crate) fn small_button(ui: &mut egui::Ui, label: &str, active: bool, min_width: f32) -> egui::Response {
     icon_button(ui, None, label, active, min_width)
 }
 
@@ -278,7 +288,7 @@ fn legend(ui: &mut egui::Ui, found: &Found) {
 }
 
 /// A tinted band with a coloured edge on the left.
-pub(super) fn bar(ui: &mut egui::Ui, ink: Color32, add: impl FnOnce(&mut egui::Ui)) {
+pub(crate) fn bar(ui: &mut egui::Ui, ink: Color32, add: impl FnOnce(&mut egui::Ui)) {
     let frame = egui::Frame::new().fill(ink.gamma_multiply(0.1)).inner_margin(egui::Margin { left: 14, right: 8, top: 6, bottom: 6 });
     let rect = frame
         .show(ui, |ui| {

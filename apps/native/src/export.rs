@@ -14,13 +14,13 @@ pub(crate) mod default_copies;
 mod found;
 mod hit_timeline;
 mod own;
-mod rows;
+pub(crate) mod rows;
 mod settings_panel;
 #[cfg(test)]
 #[path = "smoke_tests/export_window.rs"]
 pub(crate) mod smoke;
 mod verify_text;
-mod words;
+pub(crate) mod words;
 mod written;
 
 use changes::Sections;

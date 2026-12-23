@@ -2,12 +2,17 @@
 //! and File > Save project as…. The check and the write are in `dawsu-application`.
 
 use crate::Native;
+use crate::export::{rows, words::Tone};
 use dawsu_application::project_file::to_osu::{Plan, Row, State};
 use dawsu_application::{Application, ToOsu};
-use eframe::egui::{self, Align, Layout, RichText};
+use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, UiBuilder, vec2};
 use std::path::{Path, PathBuf};
 
-const WIDTH: f32 = 620.0;
+/// As wide as the Export window.
+const WIDTH: f32 = 760.0;
+const LIST_H: f32 = 400.0;
+/// The switch under the list, and the space above it.
+const AGREE_H: f32 = 28.0;
 /// More names than this end in "and 12 more".
 const NAMES: usize = 8;
 pub(crate) const AGREE: &str = "Export these sounds anyway. dawsu! keeps a backup of every sound it replaces.";
@@ -127,47 +132,94 @@ fn body(ui: &mut egui::Ui, app: &Application, window: &ToOsu, asked: &mut Asked)
     let p = crate::theme::palette();
     let idle = !window.is_writing() && !app.is_busy();
     match window.folder() {
-        Some(folder) => {
-            ui.horizontal(|ui| {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    asked.folder = crate::chrome::secondary_button(ui, "Change…", idle).clicked();
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        ui.add(
-                            egui::Label::new(RichText::new(crate::prompts::display_path(&folder.to_string_lossy())).size(12.5).color(p.secondary)).truncate(),
-                        );
-                    });
-                });
-            });
-        }
+        Some(folder) => asked.folder = folder_row(ui, folder, idle),
         None => {
             ui.label("dawsu! does not know where this map is in osu!. Choose its folder in osu!'s Songs folder.");
             ui.label("Is the map not in osu! yet? Then export an .osz and open that in osu!.");
-            asked.folder = crate::chrome::secondary_button(ui, "Choose folder…", idle).clicked();
+            asked.folder = ui.add_enabled_ui(idle, |ui| rows::small_button(ui, "Choose folder…", false, 0.0)).inner.clicked();
         }
     }
-    if let Some(done) = window.done() {
-        ui.label(RichText::new(done).color(p.teal));
+    for (text, ink) in [(window.done(), p.play), (window.error(), p.error)] {
+        if let Some(text) = text {
+            note(ui, ink, text);
+        }
     }
-    if let Some(error) = window.error() {
-        ui.label(RichText::new(error).color(p.error));
-    }
-    if window.is_writing() {
-        spinner(ui, "Exporting…");
-    } else if app.is_dirty() {
+    let busy = if window.is_writing() { Some("Exporting…") } else { window.is_checking().then_some("Checking…") };
+    if app.is_dirty() && !window.is_writing() {
         ui.label("The project has unsaved changes. Save it first, then dawsu! shows what goes into osu!.");
-    } else if window.is_checking() {
-        spinner(ui, "Comparing with osu!…");
-    } else if let Some(plan) = window.plan() {
-        if plan.unknown_map {
-            let text = "This looks like another map: no difficulty here has a file name from the project. If it is the right map, switch them on.";
-            ui.label(RichText::new(text).color(p.warning));
-        }
-        difficulties(ui, plan, idle, asked);
-        sounds(ui, plan, idle, asked);
+    } else if let Some(folder) = window.folder().filter(|_| busy.is_some() || window.plan().is_some()) {
+        list(ui, folder, window.plan(), busy, idle, asked);
     }
     if let Some(videos) = without_videos(app.left_out_videos()) {
-        ui.label(RichText::new(videos).size(12.5).color(p.muted));
+        small(ui, videos, p.muted);
     }
+}
+
+/// Where the map is in osu!. Answers whether the mapper wants another folder.
+fn folder_row(ui: &mut egui::Ui, folder: &Path, idle: bool) -> bool {
+    let p = crate::theme::palette();
+    ui.horizontal(|ui| {
+        ui.set_min_height(26.0);
+        ui.label(RichText::new("Folder in osu!").size(13.0));
+        ui.add_space(8.0);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let clicked = ui.add_enabled_ui(idle, |ui| rows::small_button(ui, "Change…", false, 0.0)).inner.clicked();
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                let folder = crate::prompts::display_path(&folder.to_string_lossy());
+                ui.add(egui::Label::new(RichText::new(&folder).size(12.0).color(p.secondary)).truncate()).on_hover_text(folder);
+            });
+            clicked
+        })
+        .inner
+    })
+    .inner
+}
+
+/// The difficulties and the sounds, always at the same height, so the window does not move under the
+/// pointer. A switch starts a new check: until that is done, the difficulties of the last one stay.
+fn list(ui: &mut egui::Ui, folder: &Path, plan: Option<&Plan>, busy: Option<&str>, idle: bool, asked: &mut Asked) {
+    let p = crate::theme::palette();
+    let last = egui::Id::unique("to-osu-difficulties").with(folder);
+    let mut difficulties: Vec<Row> = match plan {
+        Some(plan) => plan.difficulties.clone(),
+        None => ui.data(|data| data.get_temp(last)).unwrap_or_default(),
+    };
+    let to_agree = plan.is_some_and(|plan| !plan.to_agree().is_empty());
+    let height = ui.available_height().min(LIST_H) - if to_agree { AGREE_H } else { 0.0 };
+    egui::ScrollArea::vertical().id_salt("to-osu-list").max_height(height).auto_shrink(false).show(ui, |ui| {
+        if plan.is_some_and(|plan| plan.unknown_map) {
+            note(ui, p.warning, "This looks like another map: no difficulty here has a file name from the project. If it is the right map, switch them on.");
+        }
+        ui.label(RichText::new("Export to").size(12.5).family(crate::theme::semi_family()).color(p.secondary));
+        if let Some(busy) = busy.filter(|_| difficulties.is_empty()) {
+            small(ui, busy, p.muted);
+        }
+        for row in &mut difficulties {
+            if difficulty(ui, row, busy, idle) {
+                row.chosen = !row.chosen;
+                asked.choose = Some((row.file.clone(), row.chosen));
+            }
+        }
+        if let Some(plan) = plan {
+            sound_lists(ui, plan);
+        }
+    });
+    ui.data_mut(|data| data.insert_temp(last, difficulties));
+    if let Some(plan) = plan.filter(|_| to_agree) {
+        let mut on = !plan.blocked();
+        if crate::chrome::switch_row(ui, &mut on, AGREE, idle).changed() {
+            asked.agree = Some(on);
+        }
+    }
+}
+
+fn small(ui: &mut egui::Ui, text: impl Into<String>, ink: Color32) {
+    ui.add(egui::Label::new(RichText::new(text).size(12.0).color(ink)).wrap());
+}
+
+/// Something to look at, in a tinted band.
+fn note(ui: &mut egui::Ui, ink: Color32, text: &str) {
+    rows::bar(ui, ink, |ui| _ = ui.add(egui::Label::new(RichText::new(text).size(12.5)).wrap()));
 }
 
 /// What an `.osz` of the project lacks, said before the mapper exports one.
@@ -175,56 +227,48 @@ fn without_videos(videos: &[String]) -> Option<String> {
     (!videos.is_empty()).then(|| format!("A project has no video, so an .osz of it does not have {}.", some_of(videos)))
 }
 
-fn spinner(ui: &mut egui::Ui, text: &str) {
-    ui.horizontal(|ui| {
-        ui.spinner();
-        ui.label(text);
-    });
-}
-
-fn difficulties(ui: &mut egui::Ui, plan: &Plan, idle: bool, asked: &mut Asked) {
+/// One card, as in the Export window. Answers whether its switch was clicked.
+fn difficulty(ui: &mut egui::Ui, row: &Row, busy: Option<&str>, idle: bool) -> bool {
     let p = crate::theme::palette();
-    ui.label(RichText::new("Difficulties").font(crate::theme::semibold(13.0)));
-    egui::Frame::new().fill(p.panel).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(crate::theme::RADIUS_PANEL).inner_margin(8).show(ui, |ui| {
-        egui::ScrollArea::vertical().id_salt("to-osu-difficulties").max_height(240.0).auto_shrink([false, true]).show(ui, |ui| {
-            for row in &plan.difficulties {
-                ui.horizontal(|ui| {
-                    let mut on = row.chosen;
-                    let can = idle && row.state != State::OnlyInOsu && row.problem.is_none();
-                    if ui.add_enabled(can, egui::Checkbox::new(&mut on, &row.name)).changed() {
-                        asked.choose = Some((row.file.clone(), on));
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new(what_happens(row)).size(12.0).color(if row.problem.is_some() { p.error } else { p.muted }));
-                    });
+    let can_switch = row.state != State::OnlyInOsu && row.problem.is_none();
+    let status = match busy {
+        Some(busy) if row.chosen => (Tone::Quiet, busy.to_owned()),
+        _ => what_happens(row),
+    };
+    let edge = if row.problem.is_some() { p.error } else { p.border };
+    let mut clicked = false;
+    ui.push_id(&row.file, |ui| {
+        rows::card(row.chosen, edge).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), rows::HEAD_H), Sense::hover());
+            let head = UiBuilder::new().max_rect(rect.shrink2(vec2(12.0, 0.0))).layout(Layout::left_to_right(Align::Center));
+            clicked = rows::switch_name_status(&mut ui.new_child(head), &row.name, &row.file, row.chosen, can_switch && idle, vec![status]);
+            let below = row.problem.clone().map(|problem| (Tone::Error, problem)).or_else(|| Some((Tone::Warning, details(row)?)));
+            if let Some((tone, text)) = below.filter(|_| busy.is_none()) {
+                // Under the name.
+                egui::Frame::NONE.inner_margin(egui::Margin { left: 52, right: 12, top: 0, bottom: 12 }).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    small(ui, text, tone.ink());
                 });
-                if let Some(details) = details(row) {
-                    ui.horizontal(|ui| {
-                        ui.add_space(24.0);
-                        ui.label(RichText::new(details).size(12.0).color(p.warning));
-                    });
-                }
             }
         });
     });
+    clicked
 }
 
 /// What the Export does to one difficulty.
-fn what_happens(row: &Row) -> String {
-    if let Some(problem) = &row.problem {
-        return problem.clone();
-    }
-    match (row.state, row.chosen, row.changes) {
-        (State::OnlyInOsu, ..) => "Only in osu!, stays as it is",
-        (State::Missing, true, _) => "Will be added",
-        (State::Missing, false, _) => "Not in osu!",
-        (_, false, _) => "Stays as it is",
-        (State::Changed, true, false) => "Changed in osu!, has these hitsounds already",
-        (State::Same, true, false) => "osu! has it already",
-        (State::Same, true, true) => "Will be replaced",
-        (State::Changed, true, true) => "Changed in osu!, gets only the hitsounds",
-    }
-    .to_owned()
+fn what_happens(row: &Row) -> (Tone, String) {
+    let (tone, text) = match (row.state, row.chosen, row.changes) {
+        (State::OnlyInOsu, ..) => (Tone::Quiet, "only in osu!, stays as it is"),
+        (State::Missing, true, _) => (Tone::Good, "will be added"),
+        (State::Missing, false, _) => (Tone::Quiet, "not in osu!"),
+        (_, false, _) => (Tone::Quiet, "stays as it is"),
+        (State::Changed, true, false) => (Tone::Quiet, "changed in osu!, has these hitsounds already"),
+        (State::Same, true, false) => (Tone::Quiet, "osu! has it already"),
+        (State::Same, true, true) => (Tone::Good, "will be replaced"),
+        (State::Changed, true, true) => (Tone::Good, "changed in osu!, gets only the hitsounds"),
+    };
+    (tone, text.to_owned())
 }
 
 /// Where osu! will not have the same hitsounds as the project.
@@ -241,37 +285,26 @@ fn details(row: &Row) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-fn sounds(ui: &mut egui::Ui, plan: &Plan, idle: bool, asked: &mut Asked) {
-    // A big mapset can name hundreds. The buttons under them stay in the window.
-    egui::ScrollArea::vertical().id_salt("to-osu-sounds").max_height(180.0).auto_shrink([false, true]).show(ui, |ui| sound_lists(ui, plan));
-    if !plan.to_agree().is_empty() {
-        let mut on = !plan.blocked();
-        if ui.add_enabled(idle, egui::Checkbox::new(&mut on, AGREE)).changed() {
-            asked.agree = Some(on);
-        }
-    }
-}
-
 fn sound_lists(ui: &mut egui::Ui, plan: &Plan) {
     let p = crate::theme::palette();
-    let mut line = |title: &str, names: &[String], shown: String, color| {
-        if !names.is_empty() {
-            ui.label(RichText::new(format!("{title}: {shown}")).size(12.5).color(color));
-        }
-    };
     // The mapper agrees to the first two, so every name is there.
-    line("These sounds are different in osu!, and not from this project", &plan.conflicts, plan.conflicts.join(", "), p.warning);
+    let mut warnings = vec![("These sounds are different in osu!, and not from this project".to_owned(), plan.conflicts.join(", "))];
     for other in &plan.affected {
-        let title = format!("{} stays as it is, but these sounds change in it", other.difficulty);
-        line(&title, &other.sounds, other.sounds.join(", "), p.warning);
+        warnings.push((format!("{} stays as it is, but these sounds change in it", other.difficulty), other.sounds.join(", ")));
     }
-    for (title, names, color) in [
-        ("These sounds play in osu! but are not in the project. Delete them there if you do not want them", &plan.still_play, p.warning),
+    let still_play = "These sounds play in osu! but are not in the project. Delete them there if you do not want them";
+    warnings.push((still_play.to_owned(), some_of(&plan.still_play)));
+    for (title, names) in warnings.iter().filter(|(_, names)| !names.is_empty()) {
+        note(ui, p.warning, &format!("{title}: {names}"));
+    }
+    for (title, names, ink) in [
         ("New sounds", &plan.added, p.secondary),
         ("Replaced sounds", &plan.replaced, p.secondary),
         ("Not in the project any more, still in osu!", &plan.leftovers, p.muted),
     ] {
-        line(title, names, some_of(names), color);
+        if !names.is_empty() {
+            small(ui, format!("{title}: {}", some_of(names)), ink);
+        }
     }
 }
 
@@ -308,14 +341,15 @@ mod tests {
     #[test]
     fn a_row_says_what_happens_and_what_is_lost() {
         let row = |state, chosen, changes| Row { chosen, changes, ..Row::new("hard.osu".into(), "Hard".into(), state) };
-        assert_eq!(what_happens(&row(State::Same, true, false)), "osu! has it already");
-        assert_eq!(what_happens(&row(State::Missing, false, false)), "Not in osu!");
+        let says = |row: &Row| what_happens(row).1;
+        assert_eq!(says(&row(State::Same, true, false)), "osu! has it already");
+        assert_eq!(says(&row(State::Missing, false, false)), "not in osu!");
         assert_eq!(details(&row(State::Same, true, true)), None);
         let changed = Row { no_object: 1, left_out: 2, timed_in_osu: 1, ..row(State::Changed, true, true) };
-        assert_eq!(what_happens(&changed), "Changed in osu!, gets only the hitsounds");
+        assert_eq!(what_happens(&changed), (Tone::Good, "changed in osu!, gets only the hitsounds".into()));
         let all = "1 hit without an object there · 2 hits not fitting there · 1 timed sample that is only in osu! stays";
         assert_eq!(details(&changed).as_deref(), Some(all));
-        assert_eq!(what_happens(&Row { problem: Some("No.".into()), ..row(State::Changed, false, false) }), "No.");
+        assert_eq!(says(&row(State::Changed, false, false)), "stays as it is");
     }
 
     #[test]
