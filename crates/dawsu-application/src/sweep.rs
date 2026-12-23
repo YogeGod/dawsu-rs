@@ -123,14 +123,14 @@ fn project_text(project_root: &Path, path: &Path) -> Option<String> {
 
 /// The raw text of every project of the mapset's difficulties but `except`, lowercased: a file
 /// any of them names stays where it is. A difficulty that osu! renamed counts under its old name.
-pub(crate) fn project_texts(project_root: Option<&Path>, root: &Path, except: Option<&Path>) -> Vec<String> {
+pub(crate) fn project_texts(project_root: Option<&Path>, data: &Path, root: &Path, except: Option<&Path>) -> Vec<String> {
     let Some(project_root) = project_root else { return Vec::new() };
     let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
     entries
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")))
-        .chain(crate::project_file::moved::gone_difficulties(project_root, root))
+        .chain(crate::project_file::moved::gone_difficulties(project_root, data, root))
         .filter(|path| Some(path.as_path()) != except)
         .filter_map(|path| project_text(project_root, &path))
         .collect()
@@ -287,7 +287,7 @@ pub(crate) fn run(mut request: Request) -> Outcome {
                 let keep = Keep {
                     used,
                     other_mode_indexes,
-                    projects: project_texts(project_root, &root, Some(&request.open)),
+                    projects: project_texts(project_root, &request.data_root, &root, Some(&request.open)),
                     own_project: project_root.filter(|_| request.closing).and_then(|project_root| project_text(project_root, &request.open)),
                     copies,
                     stamps,

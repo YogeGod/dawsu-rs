@@ -462,6 +462,12 @@ impl Application {
                     self.project_difficulty_opened();
                     self.cut_off_on_open(loaded.cut_off);
                     self.ask_about_set_versions();
+                    // Its session is the answer: with one, the next open does not ask again.
+                    if moved.starts_new
+                        && let Err(error) = self.save_session()
+                    {
+                        self.shell.warnings.push(error);
+                    }
                     if std::mem::take(&mut self.jobs.sweep_after_open) {
                         self.start_sweep(false);
                     }

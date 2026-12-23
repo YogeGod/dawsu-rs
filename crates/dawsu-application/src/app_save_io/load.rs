@@ -399,12 +399,18 @@ pub(crate) fn load(
 
 /// The pending files a record still lists for this mapset: the project of any of its
 /// difficulties, or a recovery copy not yet restored. Lowercased names. `None` when a recovery
-/// copy can't be read: it could list any name.
+/// copy can't be read: it could list any name. A difficulty that osu! renamed counts under its old name.
 pub(crate) fn recorded_pending(project_root: Option<&Path>, data_root: &Path, mapset: &Path) -> Option<BTreeSet<String>> {
+    let gone = project_root.map(|root| crate::project_file::moved::gone_difficulties(root, data_root, mapset));
+    pending_in(project_root, data_root, mapset, gone.unwrap_or_default())
+}
+
+/// [`recorded_pending`] with only these of the difficulties that are gone.
+pub(super) fn pending_in(project_root: Option<&Path>, data_root: &Path, mapset: &Path, gone: Vec<PathBuf>) -> Option<BTreeSet<String>> {
     let mut names = BTreeSet::new();
     let entries = std::fs::read_dir(mapset).map(|entries| entries.filter_map(Result::ok).map(|e| e.path()).collect::<Vec<_>>()).unwrap_or_default();
     if let Some(root) = project_root {
-        for map in entries.iter().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu"))) {
+        for map in entries.iter().chain(&gone).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu"))) {
             if let Ok(project) = project::Project::load(root, None, map) {
                 names.extend(project.settings.pending_samples.iter().flatten().map(|file| file.name.to_ascii_lowercase()));
             }

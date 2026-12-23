@@ -1,4 +1,4 @@
-use super::recorded_pending;
+use super::load::pending_in;
 use crate::{Application, ExportSettings, OpenSource, RecoveryOffer, keysound_session, project, recovery};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -326,7 +326,9 @@ impl Application {
         let Some(document) = self.doc_session.document.as_mut() else { return };
         let Some(mapset) = document.path.parent().map(Path::to_path_buf) else { return };
         // A recovery copy that can't be read may list any of them: none is forgotten.
-        let Some(keep) = keep.or_else(|| recorded_pending(project_root.as_deref(), &self.shell.data_root, &mapset)) else { return };
+        // The difficulty counts also when its file is gone.
+        let read = || pending_in(project_root.as_deref(), &self.shell.data_root, &mapset, vec![document.path.clone()]);
+        let Some(keep) = keep.or_else(read) else { return };
         document.pending.forget_all_but(&keep);
     }
 

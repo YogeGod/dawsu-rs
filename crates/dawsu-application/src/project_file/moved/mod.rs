@@ -12,9 +12,13 @@ pub(in crate::project_file) use bring::STOP_AFTER;
 
 use crate::export::transaction::settle::{self, Look};
 use crate::open_project::{OpenFailed, Roots};
+use crate::original_snapshot::snapshot_dir;
 use crate::preferences::recent_key as text;
+use crate::project::Project;
 use dawsu_foundation::display_path;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What the open worker needs for the search.
 #[derive(Clone, Debug, Default)]
@@ -27,6 +31,7 @@ pub(crate) struct Search {
     /// The mapper found this old folder at its new place with Locate.
     pub(crate) located: Option<(PathBuf, PathBuf)>,
     pub(crate) may_ask: bool,
+    pub(crate) cancel: Arc<AtomicBool>,
 }
 
 /// Asked before a map opens that could have been another one before.
@@ -72,6 +77,8 @@ pub(crate) struct Moved {
     pub(crate) notices: Vec<Notice>,
     /// What to say about a cut-off write that was sorted out first.
     pub(crate) marker: Option<String>,
+    /// The mapper said that the map is a new one.
+    pub(crate) starts_new: bool,
 }
 
 /// The name of a difficulty as its file has it: the part in brackets.
@@ -88,10 +95,18 @@ pub(crate) fn is_same_path(a: &Path, b: &Path) -> bool {
 }
 
 /// The difficulties of `folder` that are gone while dawsu! still has work for them. Until one opens
-/// under its new name, that work needs its sounds.
-pub(crate) fn gone_difficulties(projects: &Path, folder: &Path) -> Vec<PathBuf> {
+/// under its new name, that work needs its sounds. The session of an older dawsu! does not say which
+/// map it is for, so it is looked for under the names of the original files.
+pub(crate) fn gone_difficulties(projects: &Path, data: &Path, folder: &Path) -> Vec<PathBuf> {
     let mut maps = find::maps_with_work(projects);
-    maps.retain(|map| map.parent().is_some_and(|parent| is_same_path(parent, folder)) && matches!(map.try_exists(), Ok(false)));
+    maps.retain(|map| map.parent().is_some_and(|parent| is_same_path(parent, folder)));
+    for name in find::difficulties(&snapshot_dir(data, folder)) {
+        let map = folder.join(name);
+        if !maps.iter().any(|known| is_same_path(known, &map)) && Project::files(projects, &map)[0].is_file() {
+            maps.push(map);
+        }
+    }
+    maps.retain(|map| matches!(map.try_exists(), Ok(false)));
     maps
 }
 
@@ -118,21 +133,25 @@ impl Search {
             let reason = error.trim_end_matches('.');
             format!("dawsu! found earlier work for this map but could not bring it along: {reason}. Nothing is lost. Try again.")
         };
-        let plan = find::plan(self, &roots, &map, answer).map_err(failed)?;
+        let plan = find::plan(self, &roots, &map, answer);
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err("Open cancelled".into());
+        }
+        let plan = plan.map_err(failed)?;
         if let Some(question) = plan.question {
             return Err(OpenFailed::AskMoved(question));
         }
         if plan.folder.is_none() && plan.pairs.is_empty() {
-            return Ok(Moved::default());
+            return Ok(Moved { starts_new: answer == Some(&Answer::New), ..Moved::default() });
         }
         let marker = match settle::look(roots.data, folder, settle::Clear::OnOpen) {
             Ok(Look::Cleared(text)) => text,
             _ => None,
         };
-        let brought = bring::bring(&roots, &self.backups, &plan, folder).map_err(failed)?;
+        let brought = bring::bring(&roots, self, &plan, &map).map_err(failed)?;
         let recent = self.recent_rows(&plan, folder, &brought.maps);
-        let notices = notices(&plan, &brought, &map);
-        Ok(Moved { maps: brought.maps, recent, notices, marker })
+        let notices = notices(&plan, &brought, &map, find::has_work(&roots, &map));
+        Ok(Moved { maps: brought.maps, recent, notices, marker, starts_new: answer == Some(&Answer::New) })
     }
 
     /// The difficulty that `old`, which was open, is now.
@@ -158,18 +177,17 @@ impl Search {
     }
 }
 
-fn notices(plan: &find::Plan, brought: &bring::Brought, map: &Path) -> Vec<Notice> {
+/// `has_work`: the opened map has work now, not only what Export remembers of it.
+fn notices(plan: &find::Plan, brought: &bring::Brought, map: &Path, has_work: bool) -> Vec<Notice> {
     let mut notices = Vec::new();
     let kept: Vec<String> = plan.kept.iter().chain(&brought.kept).map(|old| format!("[{}]", difficulty_name(old))).collect();
     if plan.folder.is_some() {
         if !brought.maps.is_empty() && kept.is_empty() {
-            notices.push(Notice {
-                title: "Found this map's earlier work".into(),
-                body: "Its folder was moved or renamed. All difficulties have their lanes, hits and keysounds again.".into(),
-                stays: false,
-            });
+            let is_all = !plan.unclear && !brought.mapset_stayed;
+            let all = if is_all { " All difficulties have their lanes, hits and keysounds again." } else { "" };
+            notices.push(Notice { title: "Found this map's earlier work".into(), body: format!("Its folder was moved or renamed.{all}"), stays: false });
         }
-    } else if let Some((old, _)) = brought.maps.iter().find(|(_, new)| is_same_path(new, map)) {
+    } else if let Some((old, _)) = brought.maps.iter().find(|(_, new)| has_work && is_same_path(new, map)) {
         notices.push(Notice {
             title: "Found this difficulty's earlier work".into(),
             body: format!("It was called [{}] before. Your lanes, hits and keysounds are here again.", difficulty_name(old)),
@@ -180,7 +198,7 @@ fn notices(plan: &find::Plan, brought: &bring::Brought, map: &Path) -> Vec<Notic
         let place = if plan.folder.is_some() { "for the old folder" } else { "under its old name" };
         notices.push(Notice {
             title: "Some difficulties already have work here".into(),
-            body: format!("dawsu! did not replace it. The older work for {} is still kept {place}.", kept.join(", ")),
+            body: format!("dawsu! did not replace it. The work for {} is still kept {place}.", kept.join(", ")),
             stays: true,
         });
     }

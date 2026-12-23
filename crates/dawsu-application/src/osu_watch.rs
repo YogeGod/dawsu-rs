@@ -102,6 +102,13 @@ impl OsuWatch {
         self.next_check = Instant::now() + self.check_interval;
     }
 
+    /// As if the open file, which the last poll found gone, had been gone for five seconds.
+    #[cfg(test)]
+    pub(crate) fn was_gone_for_long(&mut self) {
+        let since = self.missing_since.as_mut().expect("the open file is there");
+        *since = Instant::now().checked_sub(Duration::from_secs(5)).unwrap();
+    }
+
     fn is_there(&mut self) {
         self.missing_since = None;
         self.told_missing = false;
