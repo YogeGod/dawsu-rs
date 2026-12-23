@@ -25,6 +25,8 @@ fn stop_here() -> Result<(), String> {
 pub(crate) struct Restored {
     /// The files that are as before the write again, or gone again.
     pub(crate) files: Vec<PathBuf>,
+    /// The difficulties that the write had made, which are gone again, and where a copy is.
+    pub(crate) gone: Vec<(PathBuf, Option<PathBuf>)>,
     pub(crate) was_revert: bool,
 }
 
@@ -75,17 +77,22 @@ pub(crate) fn put_back(data: &Path, card: &CutOff, backups: &Path) -> Result<Res
     stop_here()?;
     found.read_again()?;
     found.clear(data, false)?;
-    Ok(Restored { files, was_revert })
+    let made = found.steps().filter(|(step, now)| *now == Now::Old && step.is_map() && step.before.is_none());
+    let gone = made.map(|(step, _)| (step.path.clone(), created_copy(data, &found, step).filter(|copy| copy.is_file()))).collect();
+    Ok(Restored { files, gone, was_revert })
 }
 
-/// Takes the files as they are now. The older copies stay in dawsu!'s data folder.
-pub(crate) fn keep(data: &Path, card: &CutOff) -> Result<(), String> {
+/// Takes the files as they are now. The older copies stay in dawsu!'s data folder. Returns the sounds
+/// that the write replaced, each with its older copy: saved hits can still need them.
+pub(crate) fn keep(data: &Path, card: &CutOff) -> Result<Vec<(String, PathBuf)>, String> {
     let found = asked(data, card)?;
     // The saved hits need the old sound: without it every Save would stop.
     if found.verdict()? == Verdict::Ask(CutOffKind::OnlySounds) {
         return Err(CHANGED.into());
     }
-    found.clear(data, true)
+    found.clear(data, true)?;
+    let replaced = found.steps().filter(|(step, now)| *now == Now::New && !step.is_map() && found.kind() == Kind::Write);
+    Ok(replaced.filter_map(|(step, _)| Some((step.name(), step.copy.clone()?))).collect())
 }
 
 /// The file as it was before the write. `None` when there was none.
@@ -125,12 +132,16 @@ fn restore(data: &Path, found: &Found, step: &Step, older: Option<&[u8]>, policy
     }
 }
 
+fn created_copy(data: &Path, found: &Found, step: &Step) -> Option<PathBuf> {
+    let folder = found.copies().map_or_else(|| data.join("backups").join(format!("cut-off-{}", &found.sha256[..16])), Path::to_path_buf);
+    Some(folder.join(format!("{}-{}", step.after.as_ref()?.get(..8)?, step.name())))
+}
+
 /// A difficulty that the write made goes, but not without a copy. One from an answer that was cut
 /// off is used again.
 fn keep_created(data: &Path, found: &Found, step: &Step, bytes: &[u8]) -> Result<(), String> {
-    let folder = found.copies().map_or_else(|| data.join("backups").join(format!("cut-off-{}", &found.sha256[..16])), Path::to_path_buf);
-    fs::create_dir_all(&folder).map_err(err)?;
-    let copy = folder.join(format!("{}-{}", &sha256_hex(bytes)[..8], step.name()));
+    let copy = created_copy(data, found, step).ok_or("Missing backup folder")?;
+    fs::create_dir_all(copy.parent().ok_or("Missing backup folder")?).map_err(err)?;
     if optional(&copy)?.as_deref() != Some(bytes) {
         safe_write::write_new(&copy, bytes).map_err(err)?;
     }

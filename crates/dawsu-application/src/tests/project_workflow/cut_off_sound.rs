@@ -60,8 +60,8 @@ fn replaced(name: &str) -> Replaced {
 fn the_only_copy_of_the_old_sound_is_never_cleared_away() {
     let desk = replaced("cut-off-same-map");
     let name = desk.sample.file_name().unwrap().to_str().unwrap();
-    assert_eq!(look(&desk.data, &desk.folder, Clear::OnOpen), "nothing", "the same Save can still finish it");
-    for clear in [Clear::SameMap, Clear::Refused, Clear::All] {
+    assert_eq!(look(&desk.data, &desk.folder, Clear::Restoring), "nothing", "the same Save can still finish it");
+    for clear in [Clear::OnOpen, Clear::SameMap, Clear::Refused, Clear::All] {
         assert_eq!(look(&desk.data, &desk.folder, clear), format!("OnlySounds new [{name:?}] old [] changed []"));
     }
     let locks = desk.data.join("mapset-locks");
@@ -73,12 +73,11 @@ fn the_only_copy_of_the_old_sound_is_never_cleared_away() {
 #[test]
 fn the_old_sound_comes_back_and_the_map_opens_with_its_layers() {
     let desk = replaced("cut-off-put-back-sound");
-    // With the receipt of the Save the map opens without a question. A refused write asks.
+    // Save is paused without the old sound, so the map asks as soon as it opens.
     let mut app = Application::headless_with_projects(desk.data.clone());
     open(&mut app, desk.map.clone());
-    assert!(app.cut_off().is_none());
-    app.begin_preview_revert().unwrap();
-    wait(&mut app);
+    assert!(app.document().unwrap().project_save_block.is_some());
+    assert_eq!(app.cut_off().map(|card| card.kind), Some(crate::CutOffKind::OnlySounds));
     app.put_back_cut_off();
     wait(&mut app);
     assert!(app.shell.error.is_none(), "{:?}", app.shell.error);

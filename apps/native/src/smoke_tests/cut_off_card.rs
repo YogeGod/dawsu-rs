@@ -8,7 +8,7 @@ use dawsu_foundation::digest::sha256_hex;
 use dawsu_test_support::Scratch;
 use eframe::egui::{Key, accesskit::Role};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -102,6 +102,13 @@ fn half_written_files_go_back_after_a_click_and_the_map_saves() {
         assert!(says(&harness, TITLE), "{key:?} does not answer");
     }
     assert_ne!(fs::read(&hard).unwrap(), old);
+    for busy in [true, false] {
+        harness.state_mut().app.set_busy_for_test(busy);
+        harness.run_steps(2);
+        for label in [PUT_BACK, KEEP] {
+            assert_eq!(harness.get_by_role_and_label(Role::Button, label).accesskit_node().is_disabled(), busy, "{label}");
+        }
+    }
     click(&mut harness, PUT_BACK);
     assert!(!says(&harness, TITLE));
     assert_eq!(fs::read(&hard).unwrap(), old);

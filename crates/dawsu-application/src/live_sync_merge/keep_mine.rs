@@ -34,9 +34,9 @@ fn by_place(hits: &Hitsounds) -> HashMap<Place, usize> {
     hits.moments().iter().enumerate().filter(|(_, m)| m.place() != Place::NoObject).map(|(index, m)| (m.place(), index)).collect()
 }
 
-pub(super) fn plan(doc: &Document, known: &Known, incoming: &Hitsounds, reanchor: &Reanchor<'_>, own: &OwnCircles) -> Kept {
+/// `hits` are the drawn ones, see [`OwnCircles::in_the_map`].
+pub(super) fn plan(doc: &Document, hits: &Hitsounds, known: &Known, incoming: &Hitsounds, reanchor: &Reanchor<'_>, own: &OwnCircles) -> Kept {
     let mut kept = Kept::default();
-    let hits = doc.composer.hitsounds();
     let (then, saved) = (known.hits.moments(), by_place(&doc.written));
     let before = match_moments_except(hits.moments(), then, &own.known_moments());
     for (index, partner) in reanchor.moment_partners(hits).into_iter().enumerate() {
@@ -59,7 +59,7 @@ pub(super) fn plan(doc: &Document, known: &Known, incoming: &Hitsounds, reanchor
             continue;
         };
         let theirs = &incoming.moments()[partner];
-        if own.known_of[partner].is_some_and(|known_at| then[known_at].plays_like(theirs)) || moment.plays_like(theirs) {
+        if own.is_as_known(partner, &known.hits, incoming) || moment.plays_like(theirs) {
             continue;
         }
         let (time_ms, kind, snapshot) = (theirs.time().ms(), place_kind(theirs.place()), MomentHitsSnapshot::from_moment(theirs));
@@ -78,7 +78,7 @@ pub(super) fn plan(doc: &Document, known: &Known, incoming: &Hitsounds, reanchor
             kept.plan.external_edits.push(ExternalMomentEdit { moment_id: id, time_ms, place_kind: kind, snapshot });
         }
     }
-    let (changed, without) = own.changed(doc, &known.hits, incoming);
+    let (changed, without) = own.changed(doc, hits, &known.hits, incoming);
     kept.both += changed;
     kept.loose.extend(without);
     kept.loose.sort_by(f64::total_cmp);
@@ -138,6 +138,7 @@ pub(super) fn lost_sliders(doc: &Document, kept: &Kept, lost_ticks: &[f64]) -> V
 /// Moves `written`, what counts as saved, onto osu!'s version. Only what osu! changed there is
 /// taken over, so layers that are saved stay saved. `reanchor` has moved the drawn hits.
 pub(super) fn move_written(written: &mut Hitsounds, reanchor: &mut Reanchor<'_>, known: &Known, incoming: &Hitsounds, own: &OwnCircles) {
+    written.take_off(&own.taken_out);
     let gone = own.gone();
     for index in 0..written.moments().len() {
         let moment = &written.moments()[index];

@@ -30,11 +30,11 @@ Never present a [gd] or [fm] row as fact. Say it is unconfirmed, or ask the owne
 
   | Colour | Meaning |
   |---|---|
-  | Cyan `#79d7dc` | Bookmarks |
-  | Grey `#8e8e96` | Locators |
-  | Yellow `#ffd60a` (`--editor-warning`) | Cycle, solo, chord-conflict ▼ |
+  | Accent, cyan `#5ac8fa` by default (`accent`) | Bookmarks |
+  | Grey `#8e8e96` (`locator`) | Locators |
+  | Yellow `#ffd60a` (`warning`, `cycle`) | Cycle, solo, chord-conflict ▼ |
   | Amber `#f59e0b` | Output-problem squares |
-  | Warm orange | Object lines |
+  | Teal `#4fd8d0`, see-through (`teal`) | Object lines |
   | White | Selection ring, playhead |
 
 - **Velocity colour** (decided in slice 4): `hsl(215 + 145·(v−1)/126, 85%, 62%)`, blue to red, no fade.

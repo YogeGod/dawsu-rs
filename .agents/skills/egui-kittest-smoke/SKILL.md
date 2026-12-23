@@ -60,4 +60,4 @@ Use `dawsu-ui-workbench` for fast zero-audio visual inspection across viewport p
   - POSIX: `EGUI_INSPECTION=1 cargo run -p dawsu-ui-workbench --locked --features inspection`
   - PowerShell: `try { $env:EGUI_INSPECTION="1"; cargo run -p dawsu-ui-workbench --locked --features inspection } finally { Remove-Item Env:EGUI_INSPECTION -ErrorAction SilentlyContinue }; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }`
 
-**Done when:** Every inspected viewport/DPI/fixture renders cleanly with zero layout clipping, and any real window/picker/audio/save changes are also verified against the manual copied-map checklist in `dawsu-native`.
+**Done when:** Every inspected viewport/DPI/fixture renders cleanly with zero layout clipping, and changes to saving or exporting maps are also verified against the manual copied-map checklist in `dawsu-native`.

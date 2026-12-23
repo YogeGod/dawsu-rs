@@ -22,7 +22,7 @@ pub(crate) struct CutOffState {
 pub(crate) enum CutOffJob {
     Looked(Result<Look, String>),
     PutBack(PathBuf, Result<Restored, String>),
-    Kept(PathBuf, Result<(), String>),
+    Kept(PathBuf, Result<Vec<(String, PathBuf)>, String>),
 }
 
 impl Application {
@@ -52,8 +52,12 @@ impl Application {
         self.start_cut_off(move || CutOffJob::Kept(card.folder.clone(), put_back::keep(&data, &card)));
     }
 
+    pub fn can_answer_cut_off(&self) -> bool {
+        !self.is_mapset_busy() && !self.is_stroke_open()
+    }
+
     fn take_cut_off(&mut self) -> Option<CutOff> {
-        if self.is_mapset_busy() || self.is_stroke_open() {
+        if !self.can_answer_cut_off() {
             return None;
         }
         self.drop_refusal();
@@ -128,8 +132,12 @@ impl Application {
                 self.shell.error = self.shell.error.take().or(Some(error));
             }
             CutOffJob::PutBack(folder, Ok(restored)) => self.old_files_are_back(&folder, &restored),
-            CutOffJob::Kept(_, Ok(())) => {
-                self.shell.status = "The files stay as they are. You can save and export again.".into();
+            CutOffJob::Kept(_, Ok(sounds)) => {
+                self.shell.status = "The files stay as they are.".into();
+                match older_sounds(&sounds) {
+                    Some(text) => self.shell.error = Some(text),
+                    None => self.shell.status.push_str(" You can save and export again."),
+                }
                 self.check_exports_again();
             }
             CutOffJob::PutBack(folder, Err(error)) | CutOffJob::Kept(folder, Err(error)) => {
@@ -148,11 +156,35 @@ impl Application {
         if !self.open_folder().is_some_and(|open| same_normalized_path(&open, folder)) {
             return;
         }
-        if !self.has_unsaved_edits() {
+        let open = self.doc_session.document.as_ref().map(|document| document.path.clone());
+        if let Some((path, copy)) = restored.gone.iter().find(|(path, _)| open.as_ref().is_some_and(|open| same_normalized_path(open, path))) {
+            self.open_difficulty_is_gone(path, copy.as_deref());
+        } else if !self.has_unsaved_edits() {
             self.start_reload_from_disk(note, false);
         } else if let Some(document) = &self.doc_session.document {
             self.doc_session.external_osu_changed |= restored.files.iter().any(|file| same_normalized_path(file, &document.path));
         }
+    }
+
+    /// The write that was cut off had made the open difficulty. The window goes back to Start, but
+    /// never with unsaved edits.
+    fn open_difficulty_is_gone(&mut self, path: &Path, copy: Option<&Path>) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let copy = copy.map(dawsu_foundation::display_path);
+        let mut text = format!("The old files are back. {name} was made by the write that was cut off, so it is not in the map folder any more.");
+        if self.has_unsaved_map() {
+            text.push_str(" It stays open here because it has unsaved edits.");
+            if let Some(copy) = copy {
+                text.push_str(&format!(" To save them, first copy {copy} into the map folder as {name}."));
+            }
+        } else {
+            self.close_without_waiting(false);
+            self.doc_session.document_generation += 1;
+            if let Some(copy) = copy {
+                text.push_str(&format!(" A copy is at {copy}."));
+            }
+        }
+        self.shell.error = Some(text);
     }
 
     /// The Export windows check anew instead of showing a refusal that is over.
@@ -160,6 +192,14 @@ impl Application {
         self.save_export.export.drop_error(is_refusal);
         self.check_to_osu_again();
     }
+}
+
+/// After Keep, when the write had replaced sounds: hits that were saved before can miss the old ones.
+fn older_sounds(sounds: &[(String, PathBuf)]) -> Option<String> {
+    let folder = dawsu_foundation::display_path(sounds.first()?.1.parent()?);
+    let named = sounds.iter().map(|(name, copy)| format!("{name} (older copy: {})", copy.file_name().unwrap_or_default().to_string_lossy()));
+    let named = named.collect::<Vec<_>>().join(", ");
+    Some(format!("The files stay as they are. New: {named}. If Save pauses because your saved hits need the old sound, its older copy is in {folder}."))
 }
 
 fn is_refusal(error: &str) -> bool {

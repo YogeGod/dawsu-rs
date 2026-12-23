@@ -62,7 +62,7 @@ pub(crate) fn load(
         }
     }
     // After a stopped cleanup is back under its names, so that no sound counts as gone.
-    let cut_off = settle::look(data_root, &mapset, settle::Clear::OnOpen);
+    let cut_off = settle::look(data_root, &mapset, if recovery.is_some() { settle::Clear::Restoring } else { settle::Clear::OnOpen });
     let mut warnings = dawsu_hitsounding::rules::compatibility_warnings(&document.file);
     // A recovery copy's pending files come back first, so every hit it restores finds its sound.
     if let Some(copy) = &recovery {

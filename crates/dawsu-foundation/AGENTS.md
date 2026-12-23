@@ -1,6 +1,6 @@
 # dawsu-foundation
 
-Layer 1 shared primitives: atomic file writes (`safe_write`), canonical path helpers (`path`), time & `TimeList`, sample/cue vocabulary (`samples`, `cue`), MIDI (`midi`), hashing (`digest`), and FFT (`fft`).
+Layer 1 shared primitives: atomic file writes (`safe_write`), canonical path helpers (`path`), time (`time`, `TimeOrderedList`), sample/cue vocabulary (`samples`, `cue`), MIDI (`midi`), hashing (`digest`), and FFT (`fft`).
 
 - Depend on the Rust standard library only — zero third-party or workspace dependencies (enforced by `crates/dawsu-test-support/tests/architecture.rs`).
 - Route all workspace persisted file writes through `safe_write` and all `\\?\` verbatim-prefix stripping through `path` (`display_path`, `plain_os_path`).
