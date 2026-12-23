@@ -140,25 +140,33 @@ fn a_target_another_program_holds_keeps_the_old_file() {
 fn measure_a_300_mb_project() {
     let case = Case::new("project-measure");
     let folder = case.map.parent().unwrap();
-    // Noise: the worst case for compressing.
+    // Noise, the worst case for compressing, written in small parts so the peak is not the test's own.
     let mut state = 1u64;
-    let mut noise = |len: usize| -> Vec<u8> {
-        std::iter::repeat_with(|| {
-            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-            (state >> 33) as u8
-        })
-        .take(len)
-        .collect()
+    let mut noise = |name: &str, megabytes: usize| {
+        let mut file = std::fs::File::create(folder.join(name)).unwrap();
+        for _ in 0..megabytes * 16 {
+            let part: Vec<u8> = std::iter::repeat_with(|| {
+                state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                (state >> 33) as u8
+            })
+            .take(1 << 16)
+            .collect();
+            std::io::Write::write_all(&mut file, &part).unwrap();
+        }
     };
-    std::fs::write(folder.join("audio.mp3"), noise(100 << 20)).unwrap();
-    for i in 0..20 {
-        std::fs::write(folder.join(format!("soft-hitclap{}.wav", i + 2)), noise(10 << 20)).unwrap();
-    }
+    noise("audio.mp3", 100);
+    (2..22).for_each(|i| noise(&format!("soft-hitclap{i}.wav"), 10));
+    let peak = || {
+        let ask = format!("[int]((Get-Process -Id {}).PeakWorkingSet64 / 1MB)", std::process::id());
+        let output = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &ask]).output();
+        output.map_or_else(|_| "?".into(), |o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+    };
+    println!("peak memory before: {} MB", peak());
     let there = Computer::new(&case.scratch, "there");
     let timed = |what: &str, run: &mut dyn FnMut()| {
         let start = std::time::Instant::now();
         run();
-        println!("{what}: {:.1} s", start.elapsed().as_secs_f64());
+        println!("{what}: {:.1} s, peak memory so far {} MB", start.elapsed().as_secs_f64(), peak());
     };
     timed("first save", &mut || drop(case.save(&Expected::Anything).unwrap()));
     timed("save over it, with a backup", &mut || drop(case.save(&Expected::Anything).unwrap()));
