@@ -1462,7 +1462,7 @@ impl Native {
         perf_probe::probe_end!(windows);
         perf_probe::probe!(drum_windows = "drum_windows");
         drums::windows(&ctx, &mut self.app, &mut self.drums, self.drum_view.as_ref(), self.scene.as_ref(), &mut self.drum_ui);
-        export::window(&ctx, &mut self.app, &mut self.export, self.scene.as_ref().map_or(0, |s| s.lane_order.len()));
+        export::window(&ctx, &mut self.app, &mut self.export, &self.lanes);
         stems::window(&ctx, &mut self.app, &mut self.stem_window);
         if std::mem::take(&mut self.drum_ui.bounce) {
             self.kit_bounce.show();

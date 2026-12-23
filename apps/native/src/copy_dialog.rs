@@ -150,7 +150,7 @@ impl CopyDialog {
             return Err("The start index must be a whole number from 2 to 2147483647.");
         }
         if !(self.leniency.is_finite() && (0.0..=1000.0).contains(&self.leniency)) {
-            return Err("Enter a Match within value from 0 to 1000 ms.");
+            return Err("Match hits within goes from 0 to 1000 ms.");
         }
         let (Some(beat_divisors), Some(muted_divisors)) = (
             divisors(if self.mute { &self.divisors } else { DEFAULT_DIVISORS }),
@@ -264,7 +264,7 @@ impl CopyDialog {
                         crate::chrome::switch_row(ui, on, label, true).on_hover_text(name);
                     }
                     row(ui, crate::hs_labels::MATCH_WITHIN, true, &mut |ui, label_id| {
-                        ui.add(egui::DragValue::new(&mut self.leniency).range(0.0..=1000.0).speed(0.5)).labelled_by(label_id);
+                        ui.add(egui::DragValue::new(&mut self.leniency).range(0.0..=1000.0).speed(0.5).suffix(" ms")).labelled_by(label_id);
                     });
                     row(ui, "Unmatched target hits", true, &mut |ui, label_id| {
                         egui::ComboBox::from_id_salt("copy-mode")
@@ -276,7 +276,9 @@ impl CopyDialog {
                             .response
                             .labelled_by(label_id);
                     });
-                    crate::chrome::switch_row(ui, &mut self.later_wins, crate::hs_labels::LATER_WINS, true);
+                    row(ui, crate::hs_labels::TWO_HITS, true, &mut |ui, label_id| {
+                        crate::hs_labels::two_hits(ui, "copy-two-hits", &mut self.later_wins).labelled_by(label_id);
+                    });
                     crate::chrome::switch_row(ui, &mut self.hitsounds, "Copy hitsounds", true);
                     crate::chrome::switch_row(ui, &mut self.bodies, "Copy slider-body sounds", self.hitsounds);
                     crate::chrome::switch_row(ui, &mut self.sets, "Copy sample sets and indexes", true);
@@ -402,7 +404,7 @@ mod tests {
     #[test]
     fn out_of_range_fields_give_tauri_s_messages() {
         assert_eq!(CopyDialog { targets: vec![(PathBuf::from("x"), false)], ..dialog() }.check().unwrap_err(), "Select at least one target difficulty.");
-        assert_eq!(CopyDialog { leniency: 2000.0, ..dialog() }.check().unwrap_err(), "Enter a Match within value from 0 to 1000 ms.");
+        assert_eq!(CopyDialog { leniency: 2000.0, ..dialog() }.check().unwrap_err(), "Match hits within goes from 0 to 1000 ms.");
         assert_eq!(CopyDialog { mute: true, divisors: "1, 0".into(), ..dialog() }.check().unwrap_err(), "Use positive whole numbers for beat divisors.");
         assert!(CopyDialog { mute: false, divisors: "junk".into(), ..dialog() }.check().is_ok(), "unused while muting is off");
         assert!(CopyDialog { mute: true, muted_index: "x".into(), ..dialog() }.check().is_err());
@@ -416,7 +418,7 @@ mod tests {
         assert_eq!(CopyDialog { start_index: 2_147_483_648, ..dialog() }.check().unwrap_err(), "The start index must be a whole number from 2 to 2147483647.");
 
         for bad in [-0.1, 1000.1, f64::NAN, f64::INFINITY] {
-            assert_eq!(CopyDialog { leniency: bad, ..dialog() }.check().unwrap_err(), "Enter a Match within value from 0 to 1000 ms.");
+            assert_eq!(CopyDialog { leniency: bad, ..dialog() }.check().unwrap_err(), "Match hits within goes from 0 to 1000 ms.");
         }
         assert!(CopyDialog { leniency: 0.0, ..dialog() }.check().is_ok());
         assert!(CopyDialog { leniency: 1000.0, ..dialog() }.check().is_ok());

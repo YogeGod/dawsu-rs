@@ -555,7 +555,7 @@ fn a_shared_base_volume_curve_keeps_a_save_from_exporting() {
     let curve = |volume| VolumeEnvelope::new(vec![VolumePoint { time_ms: 0, volume, curve: CurveKind::Step }]);
     app.shared_base_set_volume_envelope(None, curve(50)).unwrap();
     let before = [set.bytes("Easy"), set.bytes("Hard")];
-    let reason = "The Shared Base volume curve would make hits quieter at every Save. Switch it off in Export first.";
+    let reason = "The Shared Base volume curve would make hits quieter at every Save. Clear the curve in Shared Base first.";
     for index in 0..2 {
         set.draw(&mut app, index);
         app.save();
@@ -563,6 +563,12 @@ fn a_shared_base_volume_curve_keeps_a_save_from_exporting() {
         assert!(app.status().ends_with(&format!("Not exported: {reason}")), "{}", app.status());
     }
     assert_eq!([set.bytes("Easy"), set.bytes("Hard")], before);
+
+    let choices = app.doc_session.document.as_mut().unwrap().export_choices.as_mut().unwrap();
+    (choices.base, choices.left_out) = (true, vec!["test [Easy].osu".into(), "test [Hard].osu".into()]);
+    assert!(app.export_on_save_targets().is_ok(), "the new hitsound difficulty is made anew each time");
+    app.doc_session.document.as_mut().unwrap().export_choices.as_mut().unwrap().left_out.clear();
+    assert_eq!(app.export_on_save_targets(), Err(reason));
 
     app.shared_base_set_volume_envelope(None, VolumeEnvelope::default()).unwrap();
     assert!(app.export_on_save_targets().is_ok());

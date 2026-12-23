@@ -341,7 +341,7 @@ pub(crate) struct KeepRules<'a> {
     pub(crate) copies: &'a [SampleIdentity],
 }
 
-/// Shared retention decision used by both `clean_up()` and read-only `run_plan_sweep()`.
+/// Whether something still needs the file, for `clean_up()`.
 pub(crate) fn is_kept_by_rules(name: &str, lower: &str, rules: &KeepRules<'_>, undo_only: bool, closing: bool) -> bool {
     let KeepRules { used, other_mode_indexes, projects, own_project, copies } = *rules;
     let index = match read_sample_file_name(name) {
@@ -434,93 +434,7 @@ fn clean_up(request: &mut Request, outcome: &mut Outcome, entry: &pending::Pendi
     Step::Drop
 }
 
-/// One removable ledger or legacy-mix file reported by a read-only `run_plan_sweep()` dry-run.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UnusedSampleCandidate {
-    pub name: String,
-    pub size_bytes: u64,
-    pub sha256: String,
-    pub reason: String,
-}
-
-/// Immutable inputs captured on the editor thread so the dry-run SHA-256 scan can run off-thread.
-pub struct SweepDryRunSnapshot {
-    root: PathBuf,
-    open_path: PathBuf,
-    data_root: PathBuf,
-    project_root: Option<PathBuf>,
-    ledger: pending::Ledger,
-    hit_files: BTreeSet<String>,
-    undo_files: BTreeSet<String>,
-    presence: Option<std::sync::Arc<pending::Presence>>,
-}
-
-/// Runs the read-only dry-run SHA-256 scan off the editor thread using `snapshot`.
-pub fn run_plan_sweep(snapshot: SweepDryRunSnapshot) -> Result<Vec<UnusedSampleCandidate>, String> {
-    if snapshot.presence.as_deref().is_some_and(pending::Presence::others_live) {
-        return Ok(Vec::new());
-    }
-    let mut entries = snapshot.ledger.entries().map_err(|e| e.to_string())?;
-    let listed: BTreeSet<String> = entries.iter().map(|e| e.name.to_ascii_lowercase()).collect();
-    entries.extend(old_mixes(&snapshot.root).into_iter().filter(|m| !listed.contains(&m.name.to_ascii_lowercase())));
-    if entries.is_empty() {
-        return Ok(Vec::new());
-    }
-    let (used, other_mode_indexes) = sweep_uses(&snapshot.data_root, &snapshot.root)?;
-    let copies = recovery::copies_play(&snapshot.data_root, &snapshot.root)?;
-    let projects = project_texts(snapshot.project_root.as_deref(), &snapshot.root, Some(&snapshot.open_path));
-    let mut candidates = Vec::new();
-    for entry in entries {
-        let lower = entry.name.to_ascii_lowercase();
-        let Ok(path) = safe_child(&snapshot.root, &entry.name) else {
-            continue;
-        };
-        let Ok(bytes) = std::fs::read(&path) else {
-            continue;
-        };
-        if sha256_hex(&bytes) != entry.sha256 {
-            continue;
-        }
-        let undo_only = snapshot.undo_files.contains(&lower);
-        if snapshot.hit_files.contains(&lower)
-            || is_kept_by_rules(
-                &entry.name,
-                &lower,
-                &KeepRules { used: &used, other_mode_indexes: &other_mode_indexes, projects: &projects, own_project: None, copies: &copies },
-                undo_only,
-                false,
-            )
-        {
-            continue;
-        }
-        let reason = if lower.starts_with(mixes::PREFIX) { "Unused dawsu! mix file".to_string() } else { "Unused dawsu!-generated sample".to_string() };
-        candidates.push(UnusedSampleCandidate { name: entry.name, size_bytes: bytes.len() as u64, sha256: entry.sha256, reason });
-    }
-    candidates.sort_by_key(|a| a.name.to_ascii_lowercase());
-    Ok(candidates)
-}
-
 impl Application {
-    /// Captures a lightweight snapshot so `run_plan_sweep` can scan files off the editor thread.
-    pub fn plan_sweep_snapshot(&self) -> Option<SweepDryRunSnapshot> {
-        let document = self.doc_session.document.as_ref()?;
-        let ledger = document.pending.ledger()?;
-        let root = document.path.parent()?.to_path_buf();
-        let hit_files = pending::hit_files(document.composer.hitsounds());
-        let undo_files: BTreeSet<String> = document.composer.history.states().flat_map(pending::hit_files).filter(|name| !hit_files.contains(name)).collect();
-        Some(SweepDryRunSnapshot {
-            root,
-            open_path: document.path.clone(),
-            data_root: self.shell.data_root.clone(),
-            project_root: self.doc_session.project_root.clone(),
-            ledger,
-            hit_files,
-            undo_files,
-            presence: document.presence.clone(),
-        })
-    }
-
     /// Starts cleaning up the ledger's files nothing in the mapset plays, in a job. With
     /// `closing`, the open difficulty's hits no longer count: only the saved files and the
     /// projects do. Does nothing while another dawsu! session has the mapset open.

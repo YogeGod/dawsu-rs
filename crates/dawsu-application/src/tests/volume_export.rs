@@ -398,6 +398,11 @@ fn export_with_unreadable_curves_file_uses_no_level_curve_and_says_so() {
         let mut rig = Rig::new(name, &["Target"]);
         rig.raw_curves(&bytes);
         let options = rig.options(true);
+        rig.preview(&options).unwrap();
+        let notes = rig.app.export_status().preview.unwrap().plan.volume_notes.clone();
+        assert!(notes.len() == 1 && says(&notes, says_what), "{notes:?}");
+        let exported = crate::output::Exported::of(&rig.app.export_status().preview.unwrap().plan, 0);
+        assert!(says(&exported.notes(), says_what), "and so does the message after Ctrl+S: {exported:?}");
         let details = rig.export(&options);
         assert!(says(&details, says_what), "{details:?}");
         assert!(says(&details, crate::export::volume_curves::NO_LEVELS), "{details:?}");

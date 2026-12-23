@@ -311,14 +311,13 @@ fn corpus_sweep_export_write_on_ranked_multi_diff_maps() {
 
         let export_btn = harness
             .query_all_by_role(egui::accesskit::Role::Button)
-            .find(|n| !n.accesskit_node().is_disabled() && n.accesskit_node().label().is_some_and(|l| l.starts_with("Export ") && l.contains("difficult")));
+            .find(|n| !n.accesskit_node().is_disabled() && n.accesskit_node().label().is_some_and(|l| l.starts_with("Export to ")));
         if let Some(btn) = export_btn {
             btn.click();
-            step_until(&mut harness, Duration::from_secs(10), |n| {
-                let st = n.app.export_status();
-                !st.writing && st.written.is_some()
-            });
+            // The window closes after a good write.
+            step_until(&mut harness, Duration::from_secs(10), |n| !n.export.open || n.app.export_status().write_error.is_some());
             harness.run_steps(2);
+            assert!(!harness.state().export.open, "[{hint}] {:?}", harness.state().app.export_status().write_error);
             assert!(harness.state().app.error().is_none(), "[{hint}] Export raised error banner: {:?}", harness.state().app.error());
             for sib in &staged.staged_siblings {
                 let bytes = fs::read(sib).unwrap_or_else(|e| panic!("[{hint}] read exported target {} failed: {e}", sib.display()));

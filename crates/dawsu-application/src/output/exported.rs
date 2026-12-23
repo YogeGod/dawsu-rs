@@ -15,6 +15,8 @@ pub struct Exported {
     pub not_in_base: usize,
     /// The files with only a default sound that were left out.
     pub default_sounds: usize,
+    /// Volume curves that were not written, and why.
+    pub volume_notes: Vec<String>,
 }
 
 /// "1 difficulty", "2 difficulties".
@@ -34,12 +36,26 @@ impl Exported {
             hits.no_object += counts.no_object;
             hits.others_left_out += counts.others_left_out;
         }
-        Self { written: plan.files.len() - unchanged, unchanged, skipped: plan.skipped.len(), hits, not_in_base, default_sounds }
+        Self {
+            written: plan.files.len() - unchanged,
+            unchanged,
+            skipped: plan.skipped.len(),
+            hits,
+            not_in_base,
+            default_sounds,
+            volume_notes: plan.volume_notes.clone(),
+        }
     }
 
     /// "exported to 2 difficulties".
     pub(crate) fn action(&self) -> String {
         format!("exported to {}", difficulties(self.written))
+    }
+
+    /// "Exported to 2 difficulties. 34 of 36 hits. 2 keep the sound the map had."
+    pub(crate) fn message(&self) -> String {
+        let done = if self.written == 0 { "Nothing new to export.".into() } else { format!("Exported to {}.", difficulties(self.written)) };
+        std::iter::once(done).chain(self.notes()).collect::<Vec<_>>().join(" ")
     }
 
     /// The sentences after what was written, one for each thing worth knowing.
@@ -70,6 +86,7 @@ impl Exported {
             let sounds = if self.default_sounds == 1 { "default sound" } else { "default sounds" };
             notes.push(format!("{} {sounds} left out.", self.default_sounds));
         }
+        notes.extend(self.volume_notes.iter().cloned());
         notes
     }
 }

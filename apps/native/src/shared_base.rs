@@ -24,7 +24,7 @@ pub fn clamp_leniency(value: &str) -> f64 {
     }
 }
 
-/// What the Match within field uses when it is not what was typed: `None` for a number from 0 to
+/// What the Match hits within field uses when it is not what was typed: `None` for a number from 0 to
 /// 50 ms, else a short note with the value Apply uses.
 pub fn leniency_note(value: &str) -> Option<String> {
     let used = clamp_leniency(value);
@@ -340,6 +340,7 @@ impl SharedBase {
                             ui.horizontal(|ui| {
                                 ui.label(crate::hs_labels::MATCH_WITHIN);
                                 ui.add_enabled(status.has_base, egui::TextEdit::singleline(&mut self.leniency).desired_width(48.0));
+                                ui.label("ms");
                                 if let Some(note) = leniency_note(&self.leniency) {
                                     ui.label(RichText::new(note).small().color(crate::theme::palette().warning));
                                 }
@@ -760,7 +761,7 @@ mod tests {
         );
     }
 
-    /// R-UX-SHAREDBASE-SETS L6: Match within says when it does not use what was typed.
+    /// R-UX-SHAREDBASE-SETS L6: Match hits within says when it does not use what was typed.
     #[test]
     fn match_within_says_when_it_uses_another_value() {
         assert_eq!(leniency_note("5"), None);

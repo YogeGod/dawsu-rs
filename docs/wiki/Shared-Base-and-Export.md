@@ -23,7 +23,7 @@ Use the **Shared Base layer** when you want one shared hitsound arrangement acro
   - **matched:** Hits in the Base that land on an object in that difficulty within the match window.
   - **empty:** Objects in that difficulty that do not yet have a hit in the Base.
   - **orphaned:** Hits in the Base where that difficulty has no object (useful for catching extra rhythms from higher difficulties).
-- Adjust **Match within (ms)** (default `5`, up to `50`), optionally tick **Overwrite this difficulty's overrides**, then click **Apply to this difficulty** or **Apply to all difficulties**.
+- Adjust **Match hits within** (default `5 ms`, up to `50`), optionally tick **Overwrite this difficulty's overrides**, then click **Apply to this difficulty** or **Apply to all difficulties**.
 - **Reset overrides** clears manual per-difficulty overrides on the open difficulty; **Clear Shared Base** removes the Shared Base for the mapset.
 
 ### Lane rules
@@ -47,38 +47,70 @@ Switch to the **Volume** tab to shape section loudness across your song without 
 
 ---
 
-## 2. Export Review (`Export…`)
+## 2. Export (`Export…`)
 
-Click **Export…** in the top bar (or **File → Export…**) to preview and run multi-difficulty copying, folder export, sample fixes, cleanup, and pre-write verification.
+Click **Export…** in the top bar (or **File → Export…**) to copy the hitsounds of the open difficulty to the others. The window checks everything again after each change, so there is nothing to refresh. Nothing is written until you press **Export to N difficulties**.
 
 <p align="center">
-<img src="../screenshots/export-review.png" alt="dawsu! Export review" width="100%">
+<img src="../screenshots/export-review.png" alt="dawsu! Export window with one difficulty open" width="100%">
 <br>
-<sub>Per-difficulty match coverage, Listen playback, line-by-line <code>.osu</code> diffs, and pre-write read-back checks.</sub>
+<sub>Every difficulty says how many hits it gets. An open one shows each hit, and why some don't fit.</sub>
 </p>
 
-### Source & Export Options
+### The difficulties
 
-- **Match within (ms):** Time window used to match source hits to target objects.
-- **Copy volumes / Later moment wins:** Choose whether source volumes carry over and whether later moments replace earlier ones inside the match window.
-- **Mix format:** Exports mixed samples as **16-bit WAV**, **32-bit float WAV**, or **OGG Vorbis**.
-- **Auto-fix samples & Mapset Verifier checks:** **Auto-fix samples** trims leading silence (so hits don't eat into tight OD windows) and pads samples shorter than `25 ms`; Export also flags MP3 hitsounds and sample rates above `48 kHz`.
-- **Destination:** Picks where Export writes (**Write to** on the right shows the real target or backup path):
-  - **Into the mapset:** Updates every included difficulty in your mapset folder. Each changed file is backed up first, outside the mapset.
-  - **Hitsound-only folder:** Writes a standalone folder (defaulting to the dawsu! exports folder, or **Choose folder…**) containing the song, samples, and hitsound `.osu` files while leaving your original mapset completely untouched. Existing files with identical bytes are reused; if a same-named file differs, Export names it before writing. If a write fails mid-export, completed files stay in the folder — resolve the error and press **Export** again while the preview is current.
-- **Mute unmatched slider ends (5% green lines):** Automatically places `5%` volume green lines on unmatched slider ends when enabled. Configure **Min length** (in beats), beat snap (**Any beat**, **Off-beat (not 1/1)**, **1/2 beats**, etc.), **Spinner ends**, and **Only unmatched ends**. Slider ends that already match a hitsound are never muted.
-- **Fallback:** Optionally assign `Normal`, `Soft`, or `Drum` (default **Off**) at a chosen `%` volume to target objects that did not match any source hit.
-- **Hits without a hitnormal:** What plays under a hit that has only a whistle, finish or clap. **Silent** puts a blank hitnormal next to your custom sound, so osu! plays that sound alone and dawsu! does not have to mix it. This follows **Silent hitnormals**, the switch in the menu of the arrow next to **Save**. Turn that switch off to pick something else here: `The difficulty's`, `The additions' set`, `Skin normal`, `Skin soft` or `Skin drum`. The mapset remembers your pick.
-- **Advanced output options:** Configure **Single samples** (`Keep as they are` vs `Match the mix format`), **Slider ticks** (`Ignore unmatched ticks` vs `Render them as slider ticks`), **Allow new custom indexes**, **Archive stale dawsu! mixes**, **Archive unused mapper samples (backed up)**, and **Apply volume envelope** (writes the Shared Base volume curve).
+Each difficulty has one row. The switch on the left includes it or leaves it out, **▶ Listen** plays it as Export would write it, and the text after the name tells what happens:
 
-### Target Difficulties, Reviews & Pre-Write Read-Back Check
+| The row says | What it means |
+| :--- | :--- |
+| `✓ all 18 hits` | Every hit is copied. |
+| `✓ 200 hits · 1,300 have no object here` | Every hit with an object near it is copied. Normal for an easier difficulty. |
+| `16 of 18 hits` | 2 hits don't fit, for example because another green line is too close. Those objects keep the sound the map has now. The rest is exported. |
+| `no hits land here, the nearest object is 12 ms away` | The timing is a bit off. Raise **Match hits within** in Settings. |
+| `osu!mania difficulty, not supported` | It is skipped. The others are still exported. |
+| `off, keeps its own hitsounds` | You switched it off. |
+| `dawsu! made a mistake here, nothing is written` | The check found a mistake (see below). Switch this difficulty off to export the others. |
 
-- **Target rows:** Toggle any difficulty on or off (`Base` hitsound difficulty and each copy target), click **▶ Listen** to hear how it will sound before writing a single file, inspect the coverage bar (`N matched`, `N unmatched`, `N% covered`), and click **Diff +N / -M** for a section-by-section line diff of the exact `.osu` changes (diffs with no text edits show **No .osu changes** or **Line endings only**).
-- **Hits that don't fit:** Sometimes osu! has no room for a hit, for example when a green line 1 ms before it cannot be moved. That hit keeps the sound the map has now and the rest is exported. The footer says how many there are, **Show times** lists each one with its time and the reason, and the difficulty's row shows `N don't fit`.
-- **Skipped difficulties:** A difficulty that dawsu! cannot write, such as osu!mania, is skipped with the reason in its row. The others are still exported.
-- **Default-sound copies review:** If any exported file would contain only osu!'s default sounds (including filename samples and rendered slider ticks), Export lists it first and defaults to **Leave it out** unless you pick **Write the copy**.
-- **Unused files dry-run & safe archiving:** Expand **Unused files dry-run** to preview stale dawsu! mixes (and, if ticked, your unused samples) before moving them to dawsu!'s removed-samples folder outside the mapset — never deleted. Export skips anything still referenced by any difficulty, storyboard, other game mode, sibling project, or undo history, and refuses cleanup if another dawsu! window has the map open.
-- **Pre-write read-back check (`✓ Verified` / `✕ Check failed`):** Before any write runs, dawsu! reads the compiled output back and runs four checks — **Valid .osu file**, **Hit objects & red lines**, **Hitsounds & volumes**, and **Sample files**. If any check fails, the sidebar shows **Read-back check failed — Export blocked** and refuses to write broken output to disk.
+**New hitsound difficulty** makes a `[Hitsounds]` difficulty with a circle for every hit. Its open row has a switch to also add slider slide, whistle and tick sounds.
+
+### An open row
+
+Click a row to open it:
+
+- The small timeline has the same sounds, in the same order, as the main timeline. A green diamond is copied, a yellow one doesn't fit, and a small grey one has no object in this difficulty. Hold the pointer over a hit to see why.
+- Zoom and move with the same wheel keys as in the main timeline, or with the bar and the slider below it. Click a hit to move the playhead there.
+- Under it, one line for each reason, with a button for the time of each hit that doesn't fit. "and 9 more" shows the next ones.
+- **Show file changes** lists the lines of the `.osu` file that Export changes.
+
+### Where it goes
+
+- **Save into → This mapset** changes the difficulties in your mapset folder. Each changed file is backed up first, outside the mapset.
+- **Save into → Hitsound-only folder** makes a folder of its own with the song, the samples and the difficulties. Your mapset stays as it is. A file that is already there with other contents is never overwritten: Export names it and stops.
+- **What gets written** lists every new sample file, the files that are used again, the old dawsu! files that move out, and the size of the map. A sample that would hold only osu!'s default sounds is left out unless you pick **Write the copy** here.
+
+When Export is done the window closes and one message tells what it did, for example `Exported to 2 difficulties. 34 of 36 hits. 2 keep the sound the map had.` If a write fails, the window stays open with the reason and **Try again**. If the check fails, **Try again** only checks again.
+
+To export at every save, turn on **Also export to my difficulties** in the menu of the arrow next to **Save**.
+
+### Settings
+
+**Settings** at the bottom left opens a panel beside the list. The mapset remembers your choices.
+
+- **Match hits within:** how far a hit may be from an object to be copied onto it (`5 ms`).
+- **Copy volumes**, and **Two hits on one object:** combine them, or let the later one win.
+- **Sound they get:** what objects without a hit play, either their plain hitnormal or a `Normal`, `Soft` or `Drum` one at a volume you pick.
+- **Mute slider ends (5%):** sets slider ends without a hit to `5%` volume with green lines. Pick the shortest slider, the beat snap, and whether spinner ends count too. Slider ends with a hit are never muted.
+- **Silent hitnormals:** a hit that has only a whistle, finish or clap plays alone, next to a blank hitnormal. This is the same switch as in the menu next to **Save**. While it is off you pick what plays under such a hit.
+- **File type** of the samples dawsu! makes: WAV 16-bit, WAV 32-bit float or OGG. **Convert single sounds too** does the same for sounds that need no mixing.
+- **Trim and fix samples:** takes the silence before a sound away, so it plays on time, and makes samples shorter than `25 ms` long enough for the Ranking Criteria.
+- **Also use slider ticks:** a hit without an object that falls on a slider tick becomes the sound of that tick.
+- **Use the Shared Base volume curve:** writes the curve as green lines. Each export lowers the volumes that are in the map, so export with a curve once. Export at every save waits until the curve is cleared.
+- **Move old dawsu! files out** and **Move unused samples out:** moves files nothing plays any more to dawsu!'s own folder. They are never deleted. A file that any difficulty, storyboard, other game mode or Undo still needs stays.
+- **Allow new sample numbers:** off, Export stops when it needs a sample number the mapset does not have yet.
+
+### The check before writing
+
+Before anything is written, dawsu! reads its own output back and compares it with what you drew: the `.osu` file is valid, objects and red lines did not move, every hitsound and volume is right, and every sample file exists. A difficulty that fails is marked red, and Export waits until you switch it off.
 
 > [!NOTE]
 > **Before you upload:** If you hitsounded in a temporary `[Hitsounds]` difficulty, move its `.osu` out of the mapset folder before submitting (keep a copy if you want to edit hitsounds later) — Mapset Verifier flags leftover hitsound difficulties.

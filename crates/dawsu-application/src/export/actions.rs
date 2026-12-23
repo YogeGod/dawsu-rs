@@ -30,14 +30,14 @@ impl Application {
         &self,
         target_path: &std::path::Path,
     ) -> Result<(Vec<dawsu_audio::ScheduledSound>, Vec<crate::drum_vst::DrumMidiCue>), String> {
-        let targets = self.export_targets();
-        let canonical_target =
-            targets.into_iter().find(|p| p == target_path).ok_or_else(|| "Choose a target difficulty in this mapset to preview.".to_string())?;
-        let osu = if let Some(planned) = self.save_export.export.preview.as_ref().and_then(|p| p.plan.files.iter().find(|f| f.path == canonical_target)) {
-            planned.file.clone()
-        } else {
-            let bytes = std::fs::read(&canonical_target).map_err(|e| e.to_string())?;
-            dawsu_osu_format::OsuFile::read(bytes).file
+        // The new hitsound difficulty is only in the plan.
+        let planned = self.save_export.export.preview.as_ref().and_then(|p| p.plan.files.iter().find(|f| f.path == target_path));
+        let osu = match planned {
+            Some(planned) => planned.file.clone(),
+            None if self.export_targets().iter().any(|path| path == target_path) => {
+                dawsu_osu_format::OsuFile::read(std::fs::read(target_path).map_err(|e| e.to_string())?).file
+            }
+            None => return Err("This difficulty is not in the mapset.".into()),
         };
         let folder_files = self.doc_session.document.as_ref().map(|d| d.files.clone()).unwrap_or_default();
         let hits = match dawsu_hitsounding::decompile(&osu, &folder_files, &|| false, &mut |_, _| {}) {
@@ -208,22 +208,26 @@ impl Application {
         }
         let matches = self.save_export.export.preview.as_ref().is_some_and(|preview| preview.id == preview_id && self.preview_is_current(preview));
         if !matches {
-            return Err("The map or the options changed since this preview. Preview again.".into());
+            return Err("The map or the settings changed since the last check. Try again.".into());
         }
         if let Some(reason) = self.save_export.export.preview.as_ref().and_then(|preview| failed_check(&preview.plan)) {
             return Err(reason);
         }
         let mut preview = self.save_export.export.preview.take().expect("checked above");
         let copies = crate::default_copies::put_back(&mut preview.plan, &preview.held_copies, &preview.write_copies);
+        let exported = output::Exported::of(&preview.plan, preview.default_copies.len() - copies.len());
         self.save_export.export.copies.written = (!preview.default_copies.is_empty()).then_some(copies);
         if preview.options.write_mode == ExportWriteMode::HitsoundOnly {
-            return Ok(self.start_hitsound_only_write(preview));
+            // The folder gets every file, also those that did not change.
+            let notes = output::Exported { unchanged: 0, ..exported }.notes();
+            return Ok(self.start_hitsound_only_write(preview, notes));
         }
 
         // Direct write: defer ownership manifest commit & stale cleanup until the write succeeds.
         let payload = self.manifest_commit(&mut preview.plan, &preview.options, &backups)?;
-        let stamp = self.save_export.export.stamp.take().ok_or("Preview Export again.")?;
+        let stamp = self.save_export.export.stamp.take().ok_or("The check is out of date. Try again.")?;
         self.write_reviewed(preview.plan, backups, Some((payload, stamp)));
+        self.save_export.export.exported = Some(exported);
         Ok(self.save_export.export.begin_write())
     }
 
@@ -310,7 +314,7 @@ impl Application {
                 Err(mpsc::TryRecvError::Empty) => {}
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.save_export.export.running = None;
-                    self.save_export.export.error = Some("The preview stopped unexpectedly. Preview again.".into());
+                    self.save_export.export.error = Some("The check stopped unexpectedly. Try again.".into());
                     changed = true;
                 }
             }
@@ -371,7 +375,7 @@ impl Application {
             return;
         };
         if asked_for != document.path {
-            self.save_export.export.error = Some("Another difficulty was opened. Preview again.".into());
+            self.save_export.export.error = Some("Another difficulty was opened. Try again.".into());
             self.bump_view_revision();
             return;
         }

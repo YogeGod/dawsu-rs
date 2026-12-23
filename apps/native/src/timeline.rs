@@ -1047,6 +1047,15 @@ pub(crate) const RULER_H: f32 = 40.0;
 pub(crate) const OVERVIEW_H: f32 = 45.0;
 /// How much of the view one wheel notch pans (FIX-05: 15-20%).
 const PAN_PER_NOTCH: f32 = 0.175;
+
+/// The px one step of the wheel scrolls, and the px it pans a `width` px wide timeline.
+pub(crate) fn wheel_px(unit: egui::MouseWheelUnit, width: f32) -> (f32, f32) {
+    match unit {
+        egui::MouseWheelUnit::Point => (1.0, 1.0),
+        egui::MouseWheelUnit::Line => (40.0, width * PAN_PER_NOTCH),
+        egui::MouseWheelUnit::Page => (width, width),
+    }
+}
 /// How far left of the song start the view may scroll.
 pub(crate) const MIN_START_MS: f64 = -1000.0;
 
@@ -1170,11 +1179,7 @@ pub fn show(
             let wheel = ui.input(|i| {
                 i.events.iter().fold((0.0f32, 0.0f32, egui::Vec2::ZERO, egui::Modifiers::NONE), |(dx, dy, pan_px, m), e| match e {
                     egui::Event::MouseWheel { unit, delta, modifiers, .. } => {
-                        let (per, pan_per) = match unit {
-                            egui::MouseWheelUnit::Point => (1.0, 1.0),
-                            egui::MouseWheelUnit::Line => (40.0, width * PAN_PER_NOTCH),
-                            egui::MouseWheelUnit::Page => (width, width),
-                        };
+                        let (per, pan_per) = wheel_px(*unit, width);
                         (dx + delta.x * per, dy + delta.y * per, pan_px + *delta * pan_per, *modifiers)
                     }
                     _ => (dx, dy, pan_px, m),

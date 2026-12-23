@@ -18,7 +18,7 @@ Press F2 anytime to see every difficulty in your mapset stacked as star-rating-c
 
 ![Step 2: Safe Saving, Automatic Backups & Export](../tour-extended/step-02-ext-02-safe-save-export.png)
 
-Opening a map never modifies disk files. Save (Ctrl+S) writes only the active .osu file after backing up the previous version out of your Songs folder, and Export… previews exact .osu diffs before copying hitsounds to other difficulties.
+Opening a map never modifies disk files. Save (Ctrl+S) writes only the active .osu file after backing up the previous version out of your Songs folder, and Export… shows how many hits every other difficulty gets before it writes anything.
 
 ## Chapter 2 · Top Bar & Transport
 

@@ -209,7 +209,6 @@ pub use project::{HsStarterMode, LaneLayout};
 pub use recovery::{AUTOSAVE_INTERVAL_CHOICES, DEFAULT_AUTOSAVE_INTERVAL_SECS, RecoveryOffer, autosave_due, normalize_autosave_interval_secs};
 pub use sample_checks::{FixedWav, SampleHealthIssue, SampleHealthReport};
 pub use sound_sets::{LibrarySet, PlacementView, SaveSetError, SetUpdatePrompt, SoundSetLibrary};
-pub use sweep::{SweepDryRunSnapshot, UnusedSampleCandidate, run_plan_sweep};
 pub use waveform::{WaveBin, build_pyramid_levels, pool_wave_bins_r4};
 
 #[cfg(test)]

@@ -122,7 +122,7 @@ pub fn setup_checklist(setup: &Setup<'_>, dismissed: bool) -> (bool, usize, Vec<
 
 /// A count with thousands grouped by commas. shortcut: Tauri groups by the system locale ('.' on
 /// some); add a locale lookup when one is in the dependencies.
-fn grouped(n: usize) -> String {
+pub(crate) fn grouped(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {

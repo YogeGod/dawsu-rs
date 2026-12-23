@@ -25,7 +25,9 @@ fn export_copy_and_shared_base_use_the_shared_labels() {
     click_menu_item(&mut harness, "File", "Export…");
     harness.run_steps(3);
     assert!(harness.state().export.open);
-    assert_labels(&harness, "Export", &[MATCH_WITHIN, LATER_WINS, COPY_VOLUMES, EXPORT_MUTE_UNMATCHED, EXPORT_SLIDER_AUDIO]);
+    harness.get_by_label("Settings").click();
+    harness.run_steps(3);
+    assert_labels(&harness, "Export", &[MATCH_WITHIN, TWO_HITS, COPY_VOLUMES, EXPORT_MUTE_UNMATCHED]);
     harness.key_press(eframe::egui::Key::Escape);
     harness.run_steps(3);
     assert!(!harness.state().export.open);
@@ -35,7 +37,7 @@ fn export_copy_and_shared_base_use_the_shared_labels() {
     assert!(harness.state().copy.open);
     harness.get_by_label("Advanced options").click();
     harness.run_steps(8);
-    assert_labels(&harness, "Copy hitsounds", &[MATCH_WITHIN, LATER_WINS, COPY_VOLUMES, COPY_MUTE_BY_DIVISOR, COPY_TICK_SAMPLES, COPY_SLIDE_SAMPLES]);
+    assert_labels(&harness, "Copy hitsounds", &[MATCH_WITHIN, TWO_HITS, COPY_VOLUMES, COPY_MUTE_BY_DIVISOR, COPY_TICK_SAMPLES, COPY_SLIDE_SAMPLES]);
     harness.key_press(eframe::egui::Key::Escape);
     harness.run_steps(3);
     assert!(!harness.state().copy.open);

@@ -73,6 +73,10 @@ fn output_announcement(status: &str) -> Option<(&'static str, String)> {
         "Saved"
     } else if wrote_reviewed(status) {
         "Files written"
+    } else if status.starts_with("Exported to ") {
+        "Exported"
+    } else if status.starts_with("Nothing new to export.") {
+        "Already up to date"
     } else if exported_hitsound_only(status) {
         "Hitsound-only export written"
     } else if exported_osz(status) {
@@ -83,9 +87,11 @@ fn output_announcement(status: &str) -> Option<(&'static str, String)> {
     Some((title, status.to_owned()))
 }
 
-/// Toast tone for a write announcement: `"warning"` when an `.osz` exceeds the Bancho limit, else `"success"`.
+/// Toast tone for a write announcement: `"warning"` when an `.osz` exceeds the Bancho limit or an
+/// Export left something out, else `"success"`.
 pub fn toast_tone(title: &str, body: &str) -> &'static str {
-    if title == "Exported .osz" && body.contains("over limit") { "warning" } else { "success" }
+    let left_out = ["the sound the map had", "not in [Hitsounds]", " skipped,", "no Level curves"].iter().any(|part| body.contains(part));
+    if title == "Exported .osz" && body.contains("over limit") || title != "Saved" && title != "Exported .osz" && left_out { "warning" } else { "success" }
 }
 
 /// `/^Wrote \d+ reviewed files?\b/`.
@@ -100,11 +106,11 @@ fn wrote_reviewed(status: &str) -> bool {
     }
 }
 
-/// `/^Exported \d+ hitsound-only file\(s\)/`.
+/// `/^Exported \d+ hitsound-only files?/`.
 fn exported_hitsound_only(status: &str) -> bool {
     let Some(rest) = status.strip_prefix("Exported ") else { return false };
     let digits = rest.chars().take_while(char::is_ascii_digit).count();
-    digits > 0 && rest[digits..].starts_with(" hitsound-only file(s)")
+    digits > 0 && rest[digits..].starts_with(" hitsound-only file")
 }
 
 /// `/^Exported .+\.osz\b/i`.
@@ -213,7 +219,8 @@ mod tests {
     fn writes_are_named_by_their_status() {
         assert_eq!(output_announcement("Wrote 3 reviewed files.").map(|t| t.0), Some("Files written"));
         assert_eq!(output_announcement("Wrote 1 reviewed file").map(|t| t.0), Some("Files written"));
-        assert_eq!(output_announcement("Exported 2 hitsound-only file(s) to x").map(|t| t.0), Some("Hitsound-only export written"));
+        assert_eq!(output_announcement("Exported 2 hitsound-only files to x").map(|t| t.0), Some("Hitsound-only export written"));
+        assert_eq!(output_announcement("Exported 1 hitsound-only file to x").map(|t| t.0), Some("Hitsound-only export written"));
         assert_eq!(output_announcement("Exported Artist - Song.osz (1.2 MB)").map(|t| t.0), Some("Exported .osz"));
         assert_eq!(toast_tone("Exported .osz", "Exported Song.osz (12.0 MB / 20.0 MB Bancho limit)"), "success");
         assert_eq!(toast_tone("Exported .osz", "Exported Song.osz (25.0 MB / 20.0 MB Bancho limit — over limit)"), "warning");

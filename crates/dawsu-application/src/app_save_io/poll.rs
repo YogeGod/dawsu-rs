@@ -504,6 +504,7 @@ impl Application {
                 JobResult::Output(result) => match result {
                     Err(e) => {
                         self.save_export.export.pending_manifest = None;
+                        self.save_export.export.exported = None;
                         self.publish_kept_after_failed_write();
                         self.shell.status = "Output did not complete".into();
                         if !self.save_export.export.take_write(&Err(e.clone())) {
@@ -517,7 +518,10 @@ impl Application {
                         self.pending_published(&published, &[]);
                         // The folder watch skips the new mixes: their clips load here for a listen, with no lane and no edit.
                         self.load_published_clips(&published);
-                        self.shell.status = format!("Wrote {count} reviewed files with backups");
+                        match self.save_export.export.exported.take() {
+                            Some(exported) => self.record_output_save(exported.message()),
+                            None => self.shell.status = format!("Wrote {count} reviewed files with backups"),
+                        }
                         if let Some(warning) = tracking_warning {
                             self.shell.warnings.push(warning);
                             self.shell.status = format!("Wrote {count} reviewed files. Generate replacement could not be recorded.");

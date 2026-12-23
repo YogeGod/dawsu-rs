@@ -159,21 +159,21 @@ Open the non-destructive **Sample Editor** from the Mixer channel's **`e`** butt
 </tr>
 </table>
 
-### A review before every export
+### See what every difficulty gets before you export
 
 <p align="center">
-<img src="docs/screenshots/readme/export-review.png" alt="The Export review window, with a coverage bar, a Listen button, the .osu diff count and a passed read-back check" width="100%">
+<img src="docs/screenshots/readme/export-review.png" alt="The Export window: every difficulty with how many hits it gets, one of them open with a small timeline of its hits" width="100%">
 <br>
-<sub>Per-diff match coverage, Listen playback, line-by-line <code>.osu</code> diffs, and pre-write read-back checks.</sub>
+<sub>How many hits each difficulty gets, a small timeline of them, and why some don't fit.</sub>
 </p>
 
 Hitting **Export…** shows you the whole plan before anything touches disk.
 
-- Every target diff gets a match bar, a **Listen** button so you can hear how it actually sounds, and a section-by-section `.osu` diff.
-- Mute unmatched slider ends and spinner ends with `5%` green lines, and review any file that only duplicates osu!'s default sounds before writing it.
-- **Auto-fix samples** trims leading silence (so hits don't chew into tight OD windows) and pads anything under 25 ms, while flagging MP3 hitsounds and sample rates above 48 kHz.
-- Before writing, dawsu! reads its own output back to make sure the `.osu` parses cleanly, objects and red lines stayed put, hitsounds round-trip, and every sample exists. If anything looks wrong, export stops.
-- Write straight into your mapset or into a separate hitsound-only folder (`16-bit WAV`, `32-bit float WAV`, or `Ogg Vorbis`). Unused files are listed first and moved outside your mapset — nothing gets deleted behind your back.
+- Every difficulty has a row that says how many hits it gets, with a **Listen** button so you can hear how it actually sounds. Open a row to see each hit on a small timeline, why some don't fit, and the lines of the `.osu` file that change.
+- Mute slider ends without a hit with `5%` green lines, and choose whether a file that only holds osu!'s default sounds is written.
+- **Trim and fix samples** takes the silence before a sound away (so hits don't chew into tight OD windows) and pads anything under 25 ms, while flagging MP3 hitsounds and sample rates above 48 kHz.
+- Before writing, dawsu! reads its own output back to make sure the `.osu` parses cleanly, objects and red lines stayed put, hitsounds round-trip, and every sample exists. If a difficulty looks wrong, export waits until you switch it off.
+- Write straight into your mapset or into a separate hitsound-only folder (`16-bit WAV`, `32-bit float WAV`, or `Ogg Vorbis`). Old files are listed first and moved outside your mapset — nothing gets deleted behind your back.
 
 ### Keysounds in a piano roll
 
@@ -269,7 +269,7 @@ Grab the latest **Windows** build from the [**Releases page**](https://github.co
 | :--- | :--- |
 | [**Setting Up**](docs/wiki/Setting-Up.md) | Installing, audio output, Songs folder, shortcuts, and connecting with osu! |
 | [**First Project**](docs/wiki/First-Project.md) | The timeline, placing and tapping hits, volumes, skin safety, and saving |
-| [**Shared Base & Export**](docs/wiki/Shared-Base-and-Export.md) | Spreading hitsounds across diffs, lane rules, green-line volumes, and Export review |
+| [**Shared Base & Export**](docs/wiki/Shared-Base-and-Export.md) | Spreading hitsounds across diffs, lane rules, green-line volumes, and Export |
 | [**Drums, Stems & Keysounds**](docs/wiki/Drums-Stems-and-Keysounds.md) | Drum maps, VST3 kits, drum stems, the piano roll, and MIDI |
 | [**FAQ**](docs/wiki/FAQ.md) | File safety, backups, osu!stable and osu!lazer, Ranking Criteria, updates |
 | [**Reporting Bugs**](docs/wiki/Reporting-Bugs.md) | Where crash logs live and what makes a useful bug report |

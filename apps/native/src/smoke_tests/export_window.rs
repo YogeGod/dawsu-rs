@@ -1,0 +1,397 @@
+//! The Export window in the real app, from opening it to the message after it closes.
+
+use crate::Native;
+use crate::smoke_tests::{
+    CRAMPED_SIZE, assert_label_in_viewport, build_harness, build_harness_with_size, click_menu_item, copy_synthetic_multi_diff, open_copied_map, step_until,
+};
+use dawsu_test_support::Scratch;
+use eframe::egui::{self, accesskit::Role};
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use std::fs;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// Export's button for a map with one other difficulty.
+pub(crate) const ONE: &str = "Export to 1 difficulty";
+
+/// Waits for the job after an open or a write. "Export…" in the menu is grey until then.
+fn settle(harness: &mut Harness<'_, Native>) {
+    step_until(harness, Duration::from_secs(10), |native| !native.app.is_busy());
+    harness.run_steps(3);
+}
+
+/// The message over the editor. The status bar has key hints again once nothing runs.
+fn announces(harness: &mut Harness<'_, Native>, text: &str) {
+    assert_eq!((harness.state().app.error(), harness.state().app.status()), (None, text));
+    settle(harness);
+    assert_eq!(harness.query_all_by_label(text).count(), 1, "the message over the editor says {text:?}");
+}
+
+/// Opens the window and waits for its check.
+pub(crate) fn open_export(harness: &mut Harness<'_, Native>) {
+    settle(harness);
+    click_menu_item(harness, "File", "Export…");
+    ready(harness, ONE);
+}
+
+/// Opens the first difficulty's row, for a picture.
+pub(crate) fn open_first_row(harness: &mut Harness<'_, Native>) {
+    let native = harness.state_mut();
+    native.export.open_row = native.app.export_targets().first().cloned();
+    harness.run_steps(5);
+}
+
+/// Steps until the button `label` can be clicked.
+pub(crate) fn ready(harness: &mut Harness<'_, Native>, label: &str) {
+    // A change just made is seen first, or the button is still the one from before it.
+    harness.run_steps(3);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while harness.query_by_role_and_label(Role::Button, label).is_none_or(|button| button.accesskit_node().is_disabled()) {
+        let status = harness.state().app.export_status();
+        assert!(Instant::now() < deadline, "{label:?} never got ready: {:?} {:?}", status.error, status.write_error);
+        harness.step();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    harness.run_steps(3);
+}
+
+/// Clicks Export and waits until the window has closed after a good write.
+pub(crate) fn export(harness: &mut Harness<'_, Native>, label: &str) {
+    harness.get_by_role_and_label(Role::Button, label).click();
+    harness.run_steps(3);
+    step_until(harness, Duration::from_secs(10), |native| !native.export.open || native.export.error.is_some());
+    harness.run_steps(3);
+    assert!(!harness.state().export.open, "{:?}", harness.state().export.error);
+}
+
+fn shown(path: &Path) -> String {
+    crate::prompts::display_path(&path.to_string_lossy())
+}
+
+fn shows(harness: &Harness<'_, Native>, texts: &[&str]) {
+    for text in texts {
+        assert!(harness.query_all_by_label(text).next().is_some(), "the window shows {text:?}");
+    }
+}
+
+#[test]
+fn from_opening_the_window_to_the_message_after_it() {
+    let scratch = Scratch::new("kittest-export-journey");
+    let (source, target) = copy_synthetic_multi_diff(&scratch);
+    let before = fs::read(&target).unwrap();
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+
+    open_export(&mut harness);
+    shows(&harness, &["Export hitsounds", "from [Hitsounds] · 4 hits", "Hard", "✓ all 4 hits", "New hitsound difficulty", "off"]);
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+    assert!(!harness.state().export.open, "Escape closes the window");
+    assert_eq!(fs::read(&target).unwrap(), before, "and writes nothing");
+
+    open_export(&mut harness);
+    harness.get_by_label("Include Hard").click();
+    harness.run_steps(3);
+    shows(&harness, &["off, keeps its own hitsounds", "Switch on a difficulty first"]);
+    assert!(harness.get_by_role_and_label(Role::Button, "Export").accesskit_node().is_disabled());
+    harness.get_by_label("Include Hard").click();
+    ready(&mut harness, ONE);
+    export(&mut harness, ONE);
+
+    announces(&mut harness, "Exported to 1 difficulty.");
+    let written = fs::read_to_string(&target).unwrap();
+    assert_ne!(written.as_bytes(), before);
+    assert!(written.contains("Version:Hard") && written.contains("[HitObjects]"));
+
+    // Once more: there is nothing to write, and a message says that too.
+    open_export(&mut harness);
+    export(&mut harness, ONE);
+    announces(&mut harness, "Nothing new to export. 1 difficulty already up to date.");
+}
+
+/// Makes the next check fail, until the file is gone.
+fn break_the_check(scratch: &Scratch, target: &Path) -> std::path::PathBuf {
+    let record = dawsu_application::export_manifest::manifest_path(&scratch.path("data"), target.parent().unwrap());
+    fs::create_dir_all(record.parent().unwrap()).unwrap();
+    fs::write(&record, b"{ not json").unwrap();
+    record
+}
+
+/// A failed check shows no old result, and Try again only checks: the mapper has not seen what
+/// Export would do yet.
+#[test]
+fn try_again_after_a_failed_check_writes_nothing() {
+    let scratch = Scratch::new("kittest-export-check-failed");
+    let (source, target) = copy_synthetic_multi_diff(&scratch);
+    let before = fs::read(&target).unwrap();
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    open_export(&mut harness);
+    open_first_row(&mut harness);
+
+    let record = break_the_check(&scratch, &target);
+    harness.state_mut().export.choices.copy_volumes ^= true;
+    harness.run_steps(3);
+    assert!(harness.get_by_label("▶ Listen").accesskit_node().is_disabled(), "there is nothing to hear before the check is done");
+    ready(&mut harness, "Try again");
+    assert!(harness.query_by_label("✓ all 4 hits").is_none() && harness.query_by_label("Hits in Hard").is_none(), "no result of the check before it");
+    assert!(harness.query_by_label("Checking…").is_none(), "and nothing says that it still runs");
+
+    fs::remove_file(record).unwrap();
+    harness.get_by_role_and_label(Role::Button, "Try again").click();
+    ready(&mut harness, ONE);
+    harness.run_steps(20);
+    assert!(harness.state().export.open && harness.state().app.export_status().write_id.is_none());
+    shows(&harness, &["✓ all 4 hits"]);
+    assert_eq!(fs::read(&target).unwrap(), before);
+}
+
+/// Clicks `label` and stops in the frame that starts the write.
+fn start_writing(harness: &mut Harness<'_, Native>, label: &str) {
+    harness.get_by_role_and_label(Role::Button, label).click();
+    step_until(harness, Duration::from_secs(10), |native| native.export.writing.is_some());
+}
+
+/// Waits for the write to fail. It mostly ends before the next frame, the one that sees a change
+/// made just now.
+fn fails_to_write(harness: &mut Harness<'_, Native>) {
+    std::thread::sleep(Duration::from_millis(500));
+    step_until(harness, Duration::from_secs(10), |native| native.export.writing.is_none());
+    let error = harness.state().export.error.clone();
+    assert!(error.as_deref().is_some_and(|error| error.contains("export conflicts")), "{error:?}");
+}
+
+/// The check after a change made while Export writes fails too: its reason is the newer one, and
+/// Try again only checks.
+#[test]
+fn a_failed_check_after_a_failed_write_tells_its_own_reason() {
+    let scratch = Scratch::new("kittest-export-both-failed");
+    let (source, target) = copy_synthetic_multi_diff(&scratch);
+    let conflict = scratch.path("data").join("exports").join("mapset-hitsound-only").join(target.file_name().unwrap());
+    fs::create_dir_all(conflict.parent().unwrap()).unwrap();
+    fs::write(&conflict, b"user file").unwrap();
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    open_export(&mut harness);
+    harness.get_by_label("Hitsound-only folder").click();
+    ready(&mut harness, ONE);
+
+    start_writing(&mut harness, ONE);
+    let record = break_the_check(&scratch, &target);
+    harness.state_mut().export.choices.copy_volumes ^= true;
+    fails_to_write(&mut harness);
+    step_until(&mut harness, Duration::from_secs(10), |native| native.app.export_status().error.is_some());
+    harness.run_steps(3);
+    assert_eq!(harness.state().export.error, None);
+    assert!(harness.query_by_label_contains("Invalid Direct ownership record").is_some() && harness.query_by_label("✓ all 4 hits").is_none());
+
+    fs::remove_file(record).unwrap();
+    fs::remove_file(&conflict).unwrap();
+    harness.get_by_role_and_label(Role::Button, "Try again").click();
+    ready(&mut harness, ONE);
+    harness.run_steps(20);
+    assert!(harness.state().export.open && !conflict.exists());
+}
+
+/// Volume curves of a newer dawsu! are not used. The window and the message after it say so.
+#[test]
+fn volume_curves_that_are_not_used_are_named() {
+    let scratch = Scratch::new("kittest-export-volume-curves");
+    let (source, target) = copy_synthetic_multi_diff(&scratch);
+    // Both files have the same code for the mapset in their names.
+    let record = dawsu_application::export_manifest::manifest_path(&scratch.path("data"), target.parent().unwrap());
+    let curves = scratch.path("data").join("projects").join(record.file_name().unwrap().to_string_lossy().replace("manifest-", "volume-curves-"));
+    fs::create_dir_all(curves.parent().unwrap()).unwrap();
+    fs::write(&curves, br#"{"version":2,"curves":{}}"#).unwrap();
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    open_export(&mut harness);
+    harness.state_mut().export.choices.apply_volume_envelope = true;
+    ready(&mut harness, ONE);
+    assert!(curves.is_file());
+    assert!(harness.query_by_label_contains("this Export writes no Level curves").is_some());
+    export(&mut harness, ONE);
+    let status = harness.state().app.status().to_owned();
+    assert!(status.contains("this Export writes no Level curves"), "{status}");
+    assert_eq!(crate::announce::toast_tone("Exported", &status), "warning");
+}
+
+/// A setting changed while Export writes does not hide why the write failed, and is kept with the map.
+#[test]
+fn a_change_during_the_write_loses_nothing() {
+    let scratch = Scratch::new("kittest-export-change-while-writing");
+    let (source, target) = copy_synthetic_multi_diff(&scratch);
+    let conflict = scratch.path("data").join("exports").join("mapset-hitsound-only").join(target.file_name().unwrap());
+    fs::create_dir_all(conflict.parent().unwrap()).unwrap();
+    fs::write(&conflict, b"user file").unwrap();
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    open_export(&mut harness);
+    harness.get_by_label("Hitsound-only folder").click();
+    ready(&mut harness, ONE);
+
+    start_writing(&mut harness, ONE);
+    harness.state_mut().export.choices.copy_volumes ^= true;
+    fails_to_write(&mut harness);
+
+    fs::remove_file(&conflict).unwrap();
+    ready(&mut harness, "Try again");
+    start_writing(&mut harness, "Try again");
+    harness.state_mut().export.choices.copy_volumes ^= true;
+    let chosen = harness.state().export.choices.clone();
+    step_until(&mut harness, Duration::from_secs(10), |native| !native.export.open);
+    harness.run_steps(3);
+    let kept = harness.state().app.document().unwrap().export_choices().cloned().map(super::Choices::from);
+    assert!(kept == Some(chosen), "{kept:?}");
+}
+
+/// The folder the window names is the one it writes. A write that fails keeps the window open with
+/// the reason, and Try again checks and writes once more.
+#[test]
+fn a_failed_export_says_why_and_can_be_tried_again() {
+    let scratch = Scratch::new("kittest-export-try-again");
+    let (source, target) = copy_synthetic_multi_diff(&scratch);
+    let before = fs::read(&target).unwrap();
+    let folder = scratch.path("data").join("exports").join("mapset-hitsound-only");
+    let conflict = folder.join(target.file_name().unwrap());
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(&conflict, b"user file").unwrap();
+
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    open_export(&mut harness);
+    harness.get_by_label("Hitsound-only folder").click();
+    ready(&mut harness, ONE);
+    shows(&harness, &[&shown(&folder)]);
+    harness.get_by_role_and_label(Role::Button, ONE).click();
+    step_until(&mut harness, Duration::from_secs(10), |native| native.export.error.is_some());
+    harness.run_steps(10);
+    let error = harness.state().export.error.clone().unwrap();
+    assert!(error.contains("Hitsound-only export conflicts"), "{error}");
+    assert_eq!(harness.query_all_by_label(&error).count(), 1, "the reason shows once, in full");
+    assert!(harness.state().export.open && harness.query_by_label(ONE).is_none());
+    assert_eq!(fs::read(&conflict).unwrap(), b"user file");
+
+    fs::remove_file(&conflict).unwrap();
+    export(&mut harness, "Try again");
+    assert_eq!(harness.state().app.last_hitsound_only_export(), Some(folder.as_path()));
+    assert!(conflict.is_file());
+    assert_eq!(fs::read(&target).unwrap(), before, "the mapset stays as it is");
+}
+
+#[test]
+fn a_difficulty_without_an_object_near_a_hit_says_how_far_it_is() {
+    let scratch = Scratch::new("kittest-export-nothing-near");
+    let (source, target) = copy_synthetic_multi_diff(&scratch);
+    let mut later = fs::read_to_string(&target).unwrap();
+    for time in [2500, 2000, 1500, 1000] {
+        later = later.replace(&format!(",{time},1,0,"), &format!(",{},1,0,", time + 250));
+    }
+    fs::write(&target, later).unwrap();
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    // It holds nothing back: `open_export` waits for the button.
+    open_export(&mut harness);
+    shows(&harness, &["no hits land here, the nearest object is 250 ms away"]);
+}
+
+/// [Hard] with a green line at 1505 ms, where the skin sounds at 1500 need one of their own.
+pub(crate) fn crowd(target: &Path) {
+    let text = fs::read_to_string(target).unwrap();
+    let crowded = text.replace("0,500,4,1,0,100,1,0\n", "0,500,4,1,2,100,1,0\n1505,-100,4,1,2,100,0,0\n");
+    assert_ne!(crowded, text);
+    fs::write(target, crowded).unwrap();
+}
+
+#[test]
+fn an_export_that_left_a_hit_out_says_so() {
+    let scratch = Scratch::new("kittest-export-left-out");
+    let (source, target) = copy_synthetic_multi_diff(&scratch);
+    crowd(&target);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    open_export(&mut harness);
+    shows(&harness, &["3 of 4 hits"]);
+    harness.get_by_label("Hitsound-only folder").click();
+    ready(&mut harness, ONE);
+    export(&mut harness, ONE);
+    let status = harness.state().app.status().to_owned();
+    assert!(status.starts_with("Exported ") && status.ends_with("(mapset untouched). 3 of 4 hits. 1 keeps the sound the map had."), "{status}");
+    assert_eq!(crate::announce::toast_tone("Hitsound-only export written", &status), "warning");
+
+    open_export(&mut harness);
+    harness.get_by_label("This mapset").click();
+    ready(&mut harness, ONE);
+    export(&mut harness, ONE);
+    let text = "Exported to 1 difficulty. 3 of 4 hits. 1 keeps the sound the map had.";
+    assert_eq!(harness.state().app.status(), text);
+    assert_eq!(crate::announce::toast_tone("Exported", text), "warning");
+}
+
+/// The new hitsound difficulty is no file yet. It can be heard, and its row has its slider option.
+#[test]
+fn the_new_hitsound_difficulty_is_a_row_like_the_others() {
+    let scratch = Scratch::new("kittest-export-new-difficulty");
+    let (source, target) = copy_synthetic_multi_diff(&scratch);
+    // [Hitsounds] is the name of the new one.
+    let own = source.with_file_name("dawsu! - Journey (Tests) [HS].osu");
+    fs::write(&own, fs::read_to_string(&source).unwrap().replace("Version:Hitsounds", "Version:HS")).unwrap();
+    fs::remove_file(&source).unwrap();
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, own);
+    open_export(&mut harness);
+    harness.get_by_label("Include Hard").click();
+    harness.get_by_label("Include New hitsound difficulty").click();
+    ready(&mut harness, ONE);
+    harness.get_by_label("Details of New hitsound difficulty").click();
+    harness.run_steps(3);
+    shows(&harness, &["Hits in New hitsound difficulty", crate::hs_labels::EXPORT_SLIDER_AUDIO]);
+
+    const NEW: &str = "dawsu! - Journey (Tests) [Hitsounds].osu";
+    let new = target.with_file_name(NEW);
+    assert!(!new.exists());
+    harness.get_by_label("▶ Listen").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().export.listen_error, None);
+    assert!(harness.state().export.listening.as_ref().is_some_and(|(path, _)| path.ends_with(NEW)));
+    assert!(harness.query_by_label_contains("replaces the one made earlier").is_none());
+    export(&mut harness, ONE);
+    assert!(new.is_file());
+
+    open_export(&mut harness);
+    assert!(harness.query_by_label_contains("replaces the one made earlier").is_some());
+}
+
+/// The settings open beside the list. On a small screen the buttons and both halves stay in view.
+#[test]
+fn the_settings_open_on_the_side_and_fit_a_small_screen() {
+    let scratch = Scratch::new("kittest-export-settings");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut harness = build_harness_with_size(&scratch, CRAMPED_SIZE);
+    open_copied_map(&mut harness, source);
+    open_export(&mut harness);
+    assert!(harness.query_by_label(crate::hs_labels::MATCH_WITHIN).is_none());
+    harness.get_by_label("Settings").click();
+    harness.run_steps(4);
+    for label in [ONE, "Close", "Settings", "Include Hard", "▶ Listen", "Details of Hard", crate::hs_labels::MATCH_WITHIN, crate::hs_labels::COPY_VOLUMES] {
+        for node in harness.query_all_by_label(label).collect::<Vec<_>>() {
+            crate::smoke_tests::assert_rect_in_viewport(node.rect(), harness.ctx.content_rect(), label);
+        }
+        assert!(harness.query_all_by_label(label).count() > 0, "{label}");
+    }
+    let list = harness.get_by_label("Details of Hard").rect();
+    let panel = harness.get_by_label(crate::hs_labels::MATCH_WITHIN).rect();
+    assert!(list.right() <= panel.left(), "beside the list: {list:?} {panel:?}");
+
+    // A change starts the check again and is kept with the map.
+    harness.get_by_role_and_label(Role::CheckBox, crate::hs_labels::COPY_VOLUMES).click();
+    harness.run_steps(3);
+    assert!(harness.get_by_role_and_label(Role::Button, ONE).accesskit_node().is_disabled());
+    ready(&mut harness, ONE);
+    assert!(!harness.state().app.export_status().preview.unwrap().options.copy.copy_volumes);
+    assert_label_in_viewport(&harness, ONE, "after the check");
+    harness.get_by_label("Settings").click();
+    harness.run_steps(3);
+    assert!(harness.query_by_label(crate::hs_labels::MATCH_WITHIN).is_none());
+}

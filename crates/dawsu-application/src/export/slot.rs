@@ -92,6 +92,8 @@ pub(crate) struct Slot {
     pub(super) write_error: Option<String>,
     /// Default-copy choices carried over between previews, and what the last write wrote.
     pub(crate) copies: crate::default_copies::Choices,
+    /// What the running Direct write does, for its message.
+    pub(crate) exported: Option<crate::output::Exported>,
     /// What the last Direct write's clean-up moved, or why it stopped.
     pub(super) cleanup: Option<export_manifest::StaleCleanupReport>,
     /// The last Direct write's clean-up until a worker takes it (`take_cleanup_work`).

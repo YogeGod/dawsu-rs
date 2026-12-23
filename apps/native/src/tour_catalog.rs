@@ -340,7 +340,7 @@ pub fn extended_steps(draw_key: Option<&str>) -> Vec<TourStep> {
             target: TourTarget::HeaderActions,
             side: CardSide::Below,
             title: "Safe Saving, Automatic Backups & Export",
-            body: "Opening a map never modifies disk files. Save (Ctrl+S) writes only the active .osu file after backing up the previous version out of your Songs folder, and Export… previews exact .osu diffs before copying hitsounds to other difficulties.".into(),
+            body: "Opening a map never modifies disk files. Save (Ctrl+S) writes only the active .osu file after backing up the previous version out of your Songs folder, and Export… shows how many hits every other difficulty gets before it writes anything.".into(),
             slug: "ext-02-safe-save-export",
             stage: TourStage::editor(true, true),
         },
