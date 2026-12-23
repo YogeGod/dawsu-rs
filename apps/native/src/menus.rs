@@ -22,7 +22,7 @@ pub enum Ask {
 }
 
 /// The menu rows (by id) the native app answers itself (a window, a file pick) instead of running a catalogue command.
-pub const WINDOWS: [&str; 37] = [
+pub const WINDOWS: [&str; 39] = [
     "sampleBrowser",
     "separateDrumsAi",
     "attachDrumStem",
@@ -31,6 +31,8 @@ pub const WINDOWS: [&str; 37] = [
     "folders",
     "startScreen",
     "export",
+    "exportToDifficulties",
+    "saveProjectAs",
     "quickStart",
     "extendedTour",
     "audioOutput",
@@ -80,7 +82,7 @@ const WITHOUT_MAP: [&str; 13] = [
 ];
 
 /// Rows whose Tauri `enabled` rule is `"document"` (need a map and no running job; stay on in Keysounds mode and mid-stroke).
-const DOCUMENT_ROWS: [&str; 13] = [
+const DOCUMENT_ROWS: [&str; 14] = [
     "importMidi",
     "importManiaHitsounds",
     "exportOsz",
@@ -89,6 +91,7 @@ const DOCUMENT_ROWS: [&str; 13] = [
     "saveKeysoundProject",
     "reloadInOsu",
     "export",
+    "exportToDifficulties",
     "tapRecord",
     "separateDrumsAi",
     "attachDrumStem",
@@ -97,10 +100,11 @@ const DOCUMENT_ROWS: [&str; 13] = [
 ];
 
 /// Rows that stay enabled in Keysounds mode under the default `"edit"` rule (Tauri `keysoundsSafe` in `commands.js`).
-const KEYSOUNDS_SAFE: [&str; 30] = [
+const KEYSOUNDS_SAFE: [&str; 31] = [
     "sampleBrowser",
     "openFolder",
     "save",
+    "saveProjectAs",
     "startScreen",
     "jumpToTime",
     "copyOsuTimestamp",
@@ -326,7 +330,9 @@ const OVERVIEW_ON: &[&str] = &[
     "importOsz",
     "openFolder",
     "save",
+    "saveProjectAs",
     "export",
+    "exportToDifficulties",
     "exportOsz",
     "startScreen",
     "folders",
@@ -769,7 +775,9 @@ mod tests {
             "importOsz",
             "openFolder",
             "save",
+            "saveProjectAs",
             "export",
+            "exportToDifficulties",
             "exportOsz",
             "startScreen",
             "folders",

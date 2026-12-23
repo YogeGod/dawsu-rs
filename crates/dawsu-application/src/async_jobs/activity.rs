@@ -19,6 +19,7 @@ impl Application {
             || self.editor_view.sample_editor.has_active_work()
             || self.doc_session.project_save.is_some()
             || self.project_check_waits()
+            || self.to_osu().is_some_and(crate::ToOsu::is_checking)
     }
 
     pub fn is_busy(&self) -> bool {

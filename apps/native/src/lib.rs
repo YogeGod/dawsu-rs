@@ -116,6 +116,7 @@ mod timeline_info_line;
 mod timeline_merges;
 mod timeline_paint;
 mod timeline_ux;
+mod to_osu;
 mod toasts;
 mod toolbar_groups;
 mod tools;
@@ -618,6 +619,7 @@ impl Native {
             || self.edit_dialog.is_open()
             || self.sound_sets.modal()
             || self.export.open
+            || self.app.to_osu().is_some()
             || self.drum_vst.open
             || self.shared_base.modal()
             || !self.app.sound_set_prompts().is_empty()
@@ -1129,7 +1131,7 @@ impl Native {
             self.palette.open();
         }
         if header_right.export {
-            self.export.open = true;
+            self.open_export();
         }
         if (header_right.overview || matches!(asked, Some(menus::Ask::Window("mapsetOverview")))) && !self.keys_mode {
             self.overview.screen = overview_screen::Screen::Overview;
@@ -1163,7 +1165,9 @@ impl Native {
                 Some(menus::Ask::Window("folders")) => self.prefs.show_tab("folders"),
                 Some(menus::Ask::Window("viewSettings")) => self.prefs.show_tab("view"),
                 Some(menus::Ask::Window("startScreen")) => self.go_to_songs(&ctx),
-                Some(menus::Ask::Window("export")) => self.export.open = true,
+                Some(menus::Ask::Window("export")) => self.open_export(),
+                Some(menus::Ask::Window("exportToDifficulties")) => self.export.open = true,
+                Some(menus::Ask::Window("saveProjectAs")) => self.pick_and_save_project(),
                 Some(menus::Ask::Window("quickStart")) => self.quick.open(),
                 Some(menus::Ask::Window("extendedTour")) => self.quick.open_extended(),
                 Some(menus::Ask::Window("audioOutput")) => self.prefs.show_tab("audio"),
@@ -1460,6 +1464,7 @@ impl Native {
                 self.tool_picker = None;
             }
         }
+        self.show_to_osu(&ctx);
         self.export_osz.show(&ctx, &mut self.app);
         self.prompt_open = prompts::show(&ctx, &mut self.app, &mut self.prompt_cache);
         if self.keys_mode {

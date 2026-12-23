@@ -6,10 +6,12 @@ mod load;
 mod save;
 #[cfg(test)]
 mod tests;
+mod to_osu;
 
 pub use load::ProjectQuestion;
 pub(crate) use load::{Belongs, Choice, Found, Here, OpenFailed, SaveAs};
 pub(crate) use save::ProjectSave;
+pub use to_osu::ToOsu;
 
 use crate::app_state::Loaded;
 use crate::project::SessionSettings;
@@ -97,6 +99,11 @@ impl Application {
     /// Its file name.
     pub fn project_name(&self) -> Option<String> {
         self.doc_session.project_file.as_ref().map(OpenProject::name)
+    }
+
+    /// The videos of the map in osu!, which no project has.
+    pub fn left_out_videos(&self) -> &[String] {
+        self.doc_session.project_file.as_ref().map_or(&[], |project| &project.state.origin.left_out_videos)
     }
 
     /// The project has work that is not in its file, besides unsaved hits and keysounds.
@@ -205,6 +212,7 @@ impl Application {
     /// mapper dropped it.
     fn leave_project(&mut self) {
         let Some(mut project) = self.doc_session.project_file.take() else { return };
+        self.doc_session.project_to_osu = None;
         if project.let_go {
             self.archive_restored_copy();
             recovery::archive_copies(&self.shell.data_root, &project.folder.path().join("map"));
@@ -390,6 +398,7 @@ impl Application {
     /// After a change, compares the project with its file on a worker, at most once a second.
     pub(crate) fn poll_project(&mut self) {
         self.poll_project_save();
+        self.poll_to_osu();
         let revision = self.editor_view.view_revision;
         let idle = !self.jobs.busy && self.doc_session.project_save.is_none() && !self.is_stroke_open();
         let Some(project) = &mut self.doc_session.project_file else { return };

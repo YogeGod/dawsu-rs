@@ -219,9 +219,7 @@ pub(super) fn plan_copies(
     let mut copy_opts = options.clone();
     copy_opts.addition_only_normal = addition_only_normal;
     let mut seen = HashSet::new();
-    let mut paths = Vec::new();
-    let mut files = Vec::new();
-    let mut baseline_warnings = Vec::new();
+    let mut read = Vec::new();
     for target in targets {
         let path = target.canonicalize().map_err(|e| e.to_string())?;
         if path == source.path {
@@ -233,10 +231,54 @@ pub(super) fn plan_copies(
         if !seen.insert(path.clone()) {
             return Err("A Copy target was selected twice".into());
         }
-        let read = OsuFile::read(std::fs::read(&path).map_err(|e| e.to_string())?);
-        baseline_warnings.push(dawsu_export::verify::warning_counts_from_slice(&read.warnings));
-        files.push(read.file);
-        paths.push(path);
+        let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+        read.push(CopyTarget::read(path, bytes));
+    }
+    plan_read_copies(source, root, read, copy_opts, cancel, progress)
+}
+
+/// A difficulty that Copy writes to, as it was read.
+pub(crate) struct CopyTarget {
+    path: PathBuf,
+    pub(crate) file: OsuFile,
+    warnings: BTreeMap<(String, String), usize>,
+}
+
+impl CopyTarget {
+    pub(crate) fn read(path: PathBuf, bytes: Vec<u8>) -> Self {
+        let read = OsuFile::read(bytes);
+        Self { path, warnings: dawsu_export::verify::warning_counts_from_slice(&read.warnings), file: read.file }
+    }
+}
+
+/// Copy onto one difficulty that can be in another folder. New sounds are planned for the source's
+/// folder, after those in `already_staged`; the caller puts them where the target is.
+pub(crate) fn copy_onto(
+    source: &Source,
+    defaults: &Path,
+    target: CopyTarget,
+    options: &CopyOptions,
+    already_staged: Vec<mixes::StagedMix>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<WritePlan, String> {
+    let root = source.path.parent().ok_or("Missing mapset folder")?.canonicalize().map_err(|e| e.to_string())?;
+    let copies = plan_read_copies(source, root, vec![target], options.clone(), cancel, &mut |_, _| {})?;
+    let single_format = crate::export_manifest::SingleSampleFormat::default();
+    copy_after(source, defaults, copies, already_staged, false, mixes::MixFormat::Wav16, single_format, cancel, &mut Vec::new())
+}
+
+fn plan_read_copies(
+    source: &Source,
+    root: PathBuf,
+    read: Vec<CopyTarget>,
+    copy_opts: CopyOptions,
+    cancel: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<PlannedCopies, String> {
+    let (mut files, mut about) = (Vec::new(), Vec::new());
+    for CopyTarget { path, file, warnings } in read {
+        files.push(file);
+        about.push((path, warnings));
     }
     let mut silence = std::collections::HashMap::new();
     let mut is_silent = |file: &str| {
@@ -263,8 +305,8 @@ pub(super) fn plan_copies(
         CopyOutcome::Targets(outcomes) => outcomes,
         other => return Err(crate::refusals::copy(&other)),
     };
-    let targets = outcomes.into_iter().zip(paths).zip(files).zip(baseline_warnings);
-    let targets = targets.map(|(((outcome, path), original), warnings)| PlannedCopy { path, original, warnings, outcome }).collect();
+    let targets = outcomes.into_iter().zip(about).zip(files);
+    let targets = targets.map(|((outcome, (path, warnings)), original)| PlannedCopy { path, original, warnings, outcome }).collect();
     Ok(PlannedCopies { root, options: copy_opts, targets })
 }
 

@@ -240,6 +240,28 @@ pub(crate) fn find_missing(settings: &mut SessionSettings, keysounds: &mut Keyso
     plugins.into_iter().map(|plugin| plugin.name).chain(files.into_iter().map(|file| file.name)).collect()
 }
 
+/// Before `settings` take the place of `there`: a plug-in or stem that they only name, because it
+/// is not on this computer, stays as `there` has it.
+pub(crate) fn keep_places(settings: &mut SessionSettings, there: &SessionSettings) {
+    let lacks = |mut part: SessionSettings| !find_missing(&mut part, &mut KeysoundProject::new("", ""), LocalPlaces::default()).is_empty();
+    if there.drum_vst.is_some() && lacks(SessionSettings { drum_vst: settings.drum_vst.clone(), ..SessionSettings::default() }) {
+        settings.drum_vst.clone_from(&there.drum_vst);
+    }
+    if there.mixer_fx.is_some() && lacks(SessionSettings { mixer_fx: settings.mixer_fx.clone(), ..SessionSettings::default() }) {
+        settings.mixer_fx.clone_from(&there.mixer_fx);
+    }
+    if settings.drum_stem_path.as_deref().is_some_and(is_missing_file) {
+        settings.drum_stem_path.clone_from(&there.drum_stem_path);
+    }
+}
+
+/// Whether a saved keysound project only names a plug-in or SoundFont, because it is not on this
+/// computer.
+pub(crate) fn keysounds_lack_files(bytes: &[u8]) -> Result<bool, String> {
+    let mut keysounds = KeysoundProject::from_json(std::str::from_utf8(bytes).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    Ok(!find_missing(&mut SessionSettings::default(), &mut keysounds, LocalPlaces::default()).is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

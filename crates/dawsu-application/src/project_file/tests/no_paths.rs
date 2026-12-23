@@ -12,7 +12,7 @@ fn plugin(path: &str, uid: &str, name: &str) -> Vst3PluginInfo {
 const UID: &str = "00112233445566778899AABBCCDDEEFF";
 
 /// A session and keysound project that use every field that holds a path.
-fn use_every_path(computer: &Computer, map: &Path, soundfont: &Path, stem: &Path) {
+pub(super) fn use_every_path(computer: &Computer, map: &Path, soundfont: &Path, stem: &Path) {
     computer.save_session(map, |s| {
         s.drum_vst = Some(serde_json::from_value(json!({"plugin_path": r"C:\Users\Someone\VST3\Kit.vst3", "enabled": true, "state_b64": "S0lU"})).unwrap());
         s.mixer_fx = Some(

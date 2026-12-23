@@ -195,7 +195,7 @@ impl Application {
                         state.origin = packed.origin.clone();
                         state.unsaved = false;
                         warnings.extend(state.write(&folder).err());
-                        warnings.extend(links::remember(&roots.data, &origin.project_id, &packed.places, None).err());
+                        warnings.extend(links::remember(&roots.data, &origin.project_id, &packed.places).err());
                         Ok(Written { content, packed, warnings })
                     }
                 }

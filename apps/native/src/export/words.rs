@@ -10,7 +10,7 @@ pub(super) const MISTAKE: &str = "dawsu! made a mistake here, nothing is written
 
 /// How a status reads: fine, look here, wrong, or by the way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Tone {
+pub(crate) enum Tone {
     Good,
     Warning,
     Error,
@@ -18,7 +18,7 @@ pub(super) enum Tone {
 }
 
 impl Tone {
-    pub(super) fn ink(self) -> eframe::egui::Color32 {
+    pub(crate) fn ink(self) -> eframe::egui::Color32 {
         let p = crate::theme::palette();
         match self {
             Tone::Good => p.play,

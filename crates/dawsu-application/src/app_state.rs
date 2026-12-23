@@ -136,6 +136,7 @@ pub(crate) struct DocSessionState {
     pub(crate) project_file: Option<open_project::OpenProject>,
     pub(crate) project_question: Option<open_project::ProjectQuestion>,
     pub(crate) project_save: Option<open_project::ProjectSave>,
+    pub(crate) project_to_osu: Option<open_project::ToOsu>,
     pub(crate) base_layer: base_layer::SharedBaseRuntime,
     /// Counts loads and Saves of the open difficulty, for the Export preview's identity.
     pub(crate) document_generation: u64,

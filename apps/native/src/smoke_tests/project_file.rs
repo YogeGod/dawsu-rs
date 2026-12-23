@@ -13,10 +13,10 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use std::path::PathBuf;
 use std::time::Duration;
 
-const WAIT: Duration = Duration::from_secs(60);
+pub(super) const WAIT: Duration = Duration::from_secs(60);
 
 /// A window with the synthetic map saved as Journey.dawsuhs.
-fn with_project(scratch: &Scratch) -> (Harness<'static, Native>, PathBuf) {
+pub(super) fn with_project(scratch: &Scratch) -> (Harness<'static, Native>, PathBuf) {
     let (_, hard) = copy_synthetic_multi_diff(scratch);
     let mut harness = build_harness(scratch);
     open_copied_map(&mut harness, hard);
@@ -28,7 +28,7 @@ fn with_project(scratch: &Scratch) -> (Harness<'static, Native>, PathBuf) {
     (harness, target)
 }
 
-fn bookmark(app: &mut Application) {
+pub(super) fn bookmark(app: &mut Application) {
     app.add_bookmark_at(1000.0, Some("Kiai".into())).unwrap();
 }
 
@@ -42,7 +42,7 @@ fn close_window(harness: &mut Harness<'_, Native>) {
 }
 
 /// A picture for the screen check: only with `DAWSU_SHOTS=1` and `DAWSU_SHOTS_DIR`, the folder.
-fn shoot(harness: &mut Harness<'_, Native>, name: &str) {
+pub(super) fn shoot(harness: &mut Harness<'_, Native>, name: &str) {
     if std::env::var("DAWSU_SHOTS").ok().as_deref() == Some("1") {
         let dir = PathBuf::from(std::env::var("DAWSU_SHOTS_DIR").expect("DAWSU_SHOTS_DIR"));
         let _guard = warp_snapshot_guard();

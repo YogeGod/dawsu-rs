@@ -69,12 +69,14 @@ pub const MENUS: [(&str, &[Row]); 6] = [
             Row::Item { id: "openFolder", label: "Open map folder", command: Some("openFolder") },
             Row::Separator,
             Row::Item { id: "save", label: "Save", command: Some("save") },
+            Row::Item { id: "saveProjectAs", label: "Save project as…", command: None },
             Row::Item { id: "saveKeysoundProject", label: "Save keysound project", command: None },
             Row::Item { id: "reloadInOsu", label: "Reload in osu!", command: None },
             Row::Item { id: "export", label: "Export…", command: None },
             Row::Submenu {
                 label: "Export more",
                 rows: &[
+                    Row::Item { id: "exportToDifficulties", label: "Export to other difficulties…", command: None },
                     Row::Item { id: "exportOsz", label: "Export .osz…", command: Some("exportOsz") },
                     Row::Item { id: "exportMidi", label: "Export MIDI…", command: None },
                 ],

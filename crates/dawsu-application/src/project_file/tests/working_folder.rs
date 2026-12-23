@@ -145,8 +145,9 @@ fn the_links_remember_the_map_and_the_files_of_this_computer() {
     std::fs::write(&piano, b"sound").unwrap();
     let file = |name: &str| NeededFile { name: name.into(), size: 5 };
     let places = BTreeMap::from([(file("Piano.sf2"), piano.clone()), (file("Gone.sf2"), scratch.path("Gone.sf2"))]);
-    links::remember(&data, PROJECT, &places, Some(&scratch.path("Songs/1 Thrash"))).unwrap();
-    links::remember(&data, PROJECT, &BTreeMap::new(), None).unwrap();
+    links::remember(&data, PROJECT, &places).unwrap();
+    links::remember_export(&data, PROJECT, links::Exported { folder: scratch.path("Songs/1 Thrash"), ..Default::default() }).unwrap();
+    links::remember(&data, PROJECT, &BTreeMap::new()).unwrap();
     let read = links::read(&data, PROJECT).unwrap();
     assert_eq!(read.map_folder, Some(scratch.path("Songs/1 Thrash")));
     assert_eq!(read.places(), BTreeMap::from([(file("Piano.sf2"), piano)]), "a file that is gone is not offered");

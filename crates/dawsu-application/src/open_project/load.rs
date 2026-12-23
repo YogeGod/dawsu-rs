@@ -4,7 +4,7 @@
 use super::content::Reading;
 use super::{OpenProject, Roots};
 use crate::project_file::working::{self, Earlier, State, WorkingFolder};
-use crate::project_file::{self, Expected, Finished, LocalPlaces, NeededFile, OpenRequest, Opened, Origin, PackRequest, links, records_of_map};
+use crate::project_file::{self, Expected, Finished, LocalPlaces, NeededFile, OpenRequest, Opened, Origin, PackRequest, links, records_of_map, to_osu};
 use crate::recovery;
 use crate::vst3::Vst3PluginInfo;
 use dawsu_foundation::safe_write;
@@ -85,13 +85,20 @@ impl Found {
     /// The map has loaded. The project file is put in place last, so whatever fails before leaves
     /// the file that was there.
     pub(crate) fn loaded(&mut self) -> Result<(), String> {
-        let Some(NewFile { finished, backups }) = &self.new_file else { return Ok(()) };
-        finished.put_in_place(&Expected::Anything, backups)?;
-        // From now on there is a file that can offer the unsaved work that came along.
-        if let Belongs::Project(project) = &mut self.belongs {
-            project.state.unsaved = true;
-            project.packed = None;
-            self.warning = project.folder.write_state(&project.state).err();
+        if let Some(NewFile { finished, backups }) = &self.new_file {
+            finished.put_in_place(&Expected::Anything, backups)?;
+            // From now on there is a file that can offer the unsaved work that came along.
+            if let Belongs::Project(project) = &mut self.belongs {
+                project.state.unsaved = true;
+                project.packed = None;
+            }
+        }
+        // Written down only now: an open that fails leaves no question about work that is not there.
+        if let Belongs::Project(project) = &self.belongs
+            && project.state.unsaved
+            && let Err(error) = project.folder.write_state(&project.state)
+        {
+            self.warning = Some(self.warning.take().map_or(error.clone(), |before| format!("{before}\n{error}")));
         }
         Ok(())
     }
@@ -141,7 +148,6 @@ impl Here {
             let (held, mut state) = WorkingFolder::enter(&folder)?.ok_or(OPEN_ELSEWHERE)?;
             state.file = file.to_path_buf();
             state.unsaved = true;
-            held.write_state(&state)?;
             let map = held.path().join("map").join(&state.open_difficulty);
             let copies = recovery::restorable_copies(&roots.data, map.parent().ok_or("Missing mapset folder")?);
             let newest = copies.readable.iter().max_by_key(|copy| copy.created_ms());
@@ -180,10 +186,7 @@ impl Here {
             return Ok(Belongs::SameProject);
         }
         let (held, mut state) = WorkingFolder::enter(&folder)?.ok_or(OPEN_ELSEWHERE)?;
-        if recovered && !state.unsaved {
-            state.unsaved = true;
-            held.write_state(&state)?;
-        }
+        state.unsaved |= recovered;
         let mut project = OpenProject::new(held, state);
         if !project.state.unsaved {
             project.packed = Some(read_content(roots, map)?);
@@ -225,8 +228,11 @@ impl Here {
                 std::fs::create_dir_all(record.parent().ok_or("A record has no folder.")?).map_err(|e| e.to_string())?;
                 safe_write::write_new(&record, keysounds).map_err(|e| e.to_string())?;
             }
-            let map_folder = request.origin.is_none().then_some(source);
-            links::remember(&roots.data, &id, &places, map_folder)?;
+            links::remember(&roots.data, &id, &places)?;
+            if request.origin.is_none() {
+                let working = opened.map.parent().ok_or("Missing mapset folder")?;
+                links::remember_export(&roots.data, &id, to_osu::made_from(source, working, &opened.origin)?)?;
+            }
             request.checkpoint.map(|copy| copy.moved_to(&opened.map).write(&roots.data)).transpose()
         })();
         match made {

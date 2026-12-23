@@ -25,7 +25,9 @@ pub fn enabled_hover(id: &str, ctx: &HintContext<'_>) -> Option<String> {
             Some(diff) => format!("Writes your edits into {diff} only. Other difficulties stay unchanged."),
             None => "Writes your edits into the open .osu file only. Other difficulties stay unchanged.".into(),
         }),
-        "export" => Some("Copies hitsounds into other difficulties with a preview and automatic backups.".into()),
+        "export" => Some("Copies hitsounds into other difficulties with a preview and automatic backups. In a project, it writes to the map in osu!.".into()),
+        "exportToDifficulties" => Some("Copies the hitsounds of this difficulty into the other ones.".into()),
+        "saveProjectAs" => Some("Puts the whole map and everything dawsu! knows about it in one .dawsuhs file. The map in osu! stays as it is.".into()),
         "exportOsz" => Some("Packages the saved mapset folder into a .osz archive for sharing or upload.".into()),
         "exportMidi" => Some("Exports the open difficulty's hitsounds to a standard .mid file.".into()),
         "copyHitsounds" => Some("Copies hitsounds between difficulties with custom matching options.".into()),
@@ -149,6 +151,8 @@ fn has_enabled_hover(id: &str) -> bool {
         id,
         "save"
             | "export"
+            | "exportToDifficulties"
+            | "saveProjectAs"
             | "exportOsz"
             | "exportMidi"
             | "copyHitsounds"
