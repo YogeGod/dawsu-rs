@@ -2,6 +2,7 @@
 
 use crate::songs_filter::{Collection, CollectionSummary, SongsFilterOptions};
 use crate::songs_index::{OsuDbFingerprint, SongsIndex, SongsSearchResult, build_songs_index_from_cache, collection_db_stamp, read_collection_db};
+use crate::songs_list::SongsList;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 
@@ -68,6 +69,14 @@ impl SongsIndexCache {
 
     pub fn search(&self, songs_dir: &Path, query: &str, limit: usize, refresh: bool, filters: &SongsFilterOptions) -> SongsSearchResult {
         self.search_with(songs_dir, query, limit, refresh, filters, build_songs_index_from_cache)
+    }
+
+    /// Every match of the search as rows that share the index: for a list that draws only what is
+    /// on screen. No file is looked at (see [`SongsList`]). Call it on a worker: a first call
+    /// builds the index.
+    pub fn list(&self, songs_dir: &Path, query: &str, refresh: bool, filters: &SongsFilterOptions) -> SongsList {
+        let index = self.get_or_build_with(songs_dir, refresh, build_songs_index_from_cache);
+        SongsList::new(index, query, filters, &self.collections_for(songs_dir))
     }
 
     fn search_with<F>(&self, songs_dir: &Path, query: &str, limit: usize, refresh: bool, filters: &SongsFilterOptions, builder: F) -> SongsSearchResult

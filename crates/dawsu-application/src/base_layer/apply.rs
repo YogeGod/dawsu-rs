@@ -572,6 +572,7 @@ impl Application {
                     }
                 }
                 if !output.updated_sibling_stamps.is_empty() {
+                    self.recheck_mapset_peeks();
                     self.jobs.async_jobs.shared_base_scan.sibling_cache.invalidate_paths(&output.updated_sibling_stamps);
                     if output.doc_generation == self.doc_session.document_generation {
                         let leniency = self.jobs.async_jobs.shared_base_scan.desired_leniency_ms;

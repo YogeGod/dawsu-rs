@@ -205,7 +205,7 @@ fn add_ms(ms: i64, delta: f64) -> Option<i64> {
     (r >= DATE_MIN as f64 && r <= DATE_MAX as f64).then_some(r.round() as i64)
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
@@ -341,12 +341,21 @@ pub fn splits_difficulties(opts: &SongsFilterOptions) -> bool {
 
 /// A card: one set and the difficulties it shows (all matched ones, or one when split).
 #[derive(Clone)]
-struct Card {
-    set: usize,
-    diffs: Vec<usize>,
+pub(crate) struct Card {
+    pub(crate) set: usize,
+    pub(crate) diffs: Vec<usize>,
 }
 
-fn aggregate_max(set: &IndexedMapset, f: impl Fn(&DiffStats) -> f64) -> Option<f64> {
+/// Every card a search found, in the open group when grouping.
+pub(crate) struct Selection {
+    pub(crate) cards: Vec<Card>,
+    pub(crate) groups: Vec<GroupSummary>,
+    pub(crate) open_group: Option<String>,
+    pub(crate) skipped: Vec<String>,
+    pub(crate) needs_osu_db: bool,
+}
+
+pub(crate) fn aggregate_max(set: &IndexedMapset, f: impl Fn(&DiffStats) -> f64) -> Option<f64> {
     set.diff_stats.iter().map(f).reduce(f64::max)
 }
 
@@ -565,6 +574,19 @@ impl SongsIndex {
 
     /// [`filter`](Self::filter) against a given "now" (unix ms) for `lastplayed` and date groups.
     pub fn filter_at(&self, query: &str, opts: &SongsFilterOptions, collections: &[Collection], limit: usize, now: i64) -> FilterOutcome {
+        let found = self.select(query, opts, collections, now);
+        FilterOutcome {
+            matches: found.cards.iter().take(limit).map(|card| self.card_entry(card)).collect(),
+            matching: found.cards.len(),
+            groups: found.groups,
+            open_group: found.open_group,
+            skipped: found.skipped,
+            needs_osu_db: found.needs_osu_db,
+        }
+    }
+
+    /// The cards behind [`filter_at`](Self::filter_at), without copying their sets.
+    pub(crate) fn select(&self, query: &str, opts: &SongsFilterOptions, collections: &[Collection], now: i64) -> Selection {
         let criteria = parse_query(query, now);
         let ctx = MatchContext { c: &criteria, opts, collection: opts.collection.as_ref().and_then(|name| collections.iter().find(|c| &c.name == name)) };
         let split = splits_difficulties(opts);
@@ -629,14 +651,12 @@ impl SongsIndex {
         } else {
             (!buckets.is_empty()).then_some(0)
         };
-        let open_cards: &[Card] = open.map_or(&[], |i| &buckets[i].1);
-        let matches = open_cards.iter().take(limit).map(|card| self.card_entry(card)).collect();
         let needs_osu_db = self.source_kind != crate::songs_index::SOURCE_OSU_DB && stats_filter_excludes_zero(&criteria, opts);
-        FilterOutcome {
-            matches,
-            matching: open_cards.len(),
+        let (open, cards) = open.map(|i| buckets.swap_remove(i)).unzip();
+        Selection {
+            cards: cards.unwrap_or_default(),
             groups,
-            open_group: if grouped { open.map(|i| buckets[i].0.title.clone()) } else { None },
+            open_group: open.filter(|_| grouped).map(|def: GroupDef| def.title),
             skipped: criteria.skipped,
             needs_osu_db,
         }

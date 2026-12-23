@@ -654,6 +654,7 @@ mod tests {
             status: RowStatus::Ready,
             is_hs: false,
             hits: vec![hit(1000.0, 70, 1)],
+            sounds: Default::default(),
             stamp: None,
             revision,
             source: RowSource::Disk,

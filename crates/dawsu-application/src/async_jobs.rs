@@ -113,6 +113,7 @@ pub(crate) struct AsyncJobsState {
     pub(crate) drum_presets: crate::drum_preset_jobs::DrumPresetJobs,
     pub(crate) vst3_pack_preview: crate::bounce_plan::vst3_pack::PackPreviewJobState,
     pub(crate) mapset_overview: crate::mapset_overview::OverviewJobs,
+    pub(crate) mapset_peek: crate::mapset_peek::PeekJobs,
     pub(crate) keysound_vst3_restore: vst3_remember::KeysoundVst3Restore,
     pub(crate) shared_base_scan: crate::base_layer::SharedBaseScanJobs,
     pub(crate) shared_base_apply_all: Option<mpsc::Receiver<crate::base_layer::SharedBaseApplyAllJobOutput>>,
@@ -144,6 +145,7 @@ impl AsyncJobsState {
             || self.drum_presets.is_active()
             || self.vst3_pack_preview.is_active()
             || self.mapset_overview.is_active()
+            || self.mapset_peek.is_active()
             || self.keysound_vst3_restore.is_active()
             || self.shared_base_scan.is_active()
             || self.shared_base_apply_all.is_some()
@@ -384,6 +386,7 @@ impl Application {
         self.poll_drum_preset_jobs();
         self.poll_vst3_pack_preview_job();
         self.poll_mapset_overview();
+        self.poll_mapset_peeks();
         self.poll_shared_base_apply_all();
         self.poll_shared_base_scan();
         if let Some(Ok((track_id, clip, gain))) = try_take_channel(&mut self.jobs.async_jobs.keysounds_preview_rx)
@@ -480,6 +483,10 @@ impl Application {
         if let Some(msg) = try_take_channel(&mut self.jobs.async_jobs.keysounds_bounce) {
             if self.jobs.async_jobs.keysound_write.take().is_some() {
                 self.jobs.busy = false;
+            }
+            // All but the preview write a difficulty (also when its result comes too late to show).
+            if !matches!(msg, Ok(Ok(KeysoundsBounceWorkerDone::Preview { .. }))) {
+                self.recheck_mapset_peeks();
             }
             self.jobs.async_jobs.keysounds_bounce_result = Some(match msg {
                 Ok(Ok(KeysoundsBounceWorkerDone::Preview { generation, preview, newly_loaded_sf })) => {
