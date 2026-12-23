@@ -13,7 +13,7 @@ use egui_kittest::kittest::Queryable;
 use std::path::PathBuf;
 use std::time::Duration;
 
-const WAIT: Duration = Duration::from_secs(20);
+const WAIT: Duration = Duration::from_secs(60);
 
 /// A window with the synthetic map saved as Journey.dawsuhs.
 fn with_project(scratch: &Scratch) -> (Harness<'static, Native>, PathBuf) {

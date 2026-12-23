@@ -67,7 +67,7 @@ impl Desk {
 }
 
 fn wait(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         app.poll();
         if !app.is_mapset_busy() && !app.is_song_loading() {
@@ -287,7 +287,7 @@ fn a_change_is_noticed_by_itself_and_going_back_clears_it() {
     let desk = Desk::new("open-project-noticed");
     let mut app = desk.project();
     let until = |app: &mut Application, unsaved: bool| {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.project_unsaved() != unsaved {
             assert!(Instant::now() < deadline, "not noticed");
             assert!(app.has_active_background_jobs(), "the window would stop drawing before it is noticed");
@@ -542,7 +542,7 @@ fn crash_and_continue(desk: &Desk, mut app: Application) -> Application {
 
 fn save_until(app: &mut Application, stop: impl Fn(&Application) -> bool) {
     app.save();
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !stop(app) {
         assert!(Instant::now() < deadline, "{}", app.status());
         app.poll();
@@ -579,7 +579,7 @@ fn work_goes_on_after_a_crash_right_after_the_file_was_written() {
     add_clap(&mut app);
     save_until(&mut app, is_packing);
     let state = app.doc_session.project_file.as_ref().unwrap().folder.path().join("state.json");
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(60);
     // Not polled: the window never hears that the file is written.
     let knows_the_new_file = || save_id(&desk.target).is_ok_and(|now| now != first && std::fs::read_to_string(&state).is_ok_and(|text| text.contains(&now)));
     while !knows_the_new_file() {

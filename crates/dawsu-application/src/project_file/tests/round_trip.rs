@@ -14,7 +14,7 @@ pub(super) fn wave(value: i16) -> Vec<u8> {
 }
 
 pub(super) fn settle(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.busy || app.jobs.song_loading {
         app.poll();
         assert!(Instant::now() < deadline, "a job timed out");

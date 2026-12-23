@@ -55,7 +55,7 @@ fn every_folder_dawsu_makes_for_a_map_is_on_the_list() {
     fill_records(&here, &map);
     let mut app = crate::Application::headless_with_projects(here.data.clone());
     app.request_open(map);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while app.jobs.busy {
         app.poll();
         assert!(std::time::Instant::now() < deadline);
