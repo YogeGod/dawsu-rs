@@ -639,8 +639,8 @@ fn lane_cell(
         w.inactive.bg_fill = pill_accent.gamma_multiply(0.16);
         let salt = ("drum-lane", row.index);
         if open_picker {
-            // The id `ComboBox` gives its list.
-            egui::Popup::open_id(ui.ctx(), ui.make_persistent_id(salt).with("popup"));
+            // The id `ComboBox` gives its list: it turns the salt into an `IdSalt` first.
+            egui::Popup::open_id(ui.ctx(), ui.make_persistent_id(egui::IdSalt::new(salt)).with("popup"));
         }
         let resp = egui::ComboBox::from_id_salt(salt)
             .selected_text(RichText::new(display_text).size(11.5).color(if collision_owner.is_some() {
