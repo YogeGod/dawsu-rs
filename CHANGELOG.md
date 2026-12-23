@@ -4,7 +4,7 @@
 
 ## Unreleased
 
-- A lane's **Mixer** fader no longer changes how hard a loaded VST3 drum instrument is hit. Only the hit's own volume sets the velocity. The instrument sends all its drums as one sound, so set the loudness of a single drum inside the instrument.
+- A lane's **Mixer** fader no longer changes how hard a loaded VST3 drum instrument is hit. The hit's own volume, or its recorded strength, sets the velocity. The instrument sends all its drums as one sound, so the fader does nothing on a lane it plays: set the loudness of a single drum inside the instrument.
 - **Make hitsound pack from kit** lets cymbals ring out for up to 10 seconds. The old default cut every sound at 3 seconds. Set **Max length** to keep a sound shorter.
 - The cut-off warning now also catches quiet cymbals.
 - **Make hitsound pack from kit** has a new, bigger window. Select several sounds with Shift+click, Ctrl+click or Ctrl+A and change them together. Volume and velocity changes keep the balance between the sounds.
