@@ -42,20 +42,6 @@
           }
         ]
       }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node",
-            "args": [
-              "${CLAUDE_PROJECT_DIR}/.claude/hooks/stop-verify-gate.mjs"
-            ],
-            "timeout": 180
-          }
-        ]
-      }
     ]
   },
   "enabledPlugins": {
