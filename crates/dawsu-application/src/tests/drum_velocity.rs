@@ -310,6 +310,8 @@ fn played_strengths_land_on_the_lane_of_their_part() {
     let routes = &kit.app.editor_view.drum_inputs.as_ref().unwrap().1;
     let composer = &mut kit.app.doc_session.document.as_mut().unwrap().composer;
     assert_eq!(record_notes_routed(&notes, composer, routes, None, None, &[]).unwrap(), 3);
-    let got: Vec<_> = kit.hits().into_iter().map(|hit| (hit.1, hit.2)).collect();
-    assert_eq!(got, lanes.into_iter().zip([Some(30), Some(80), Some(118)]).collect::<Vec<_>>());
+    let mut got = kit.hits();
+    got.sort_by_key(|hit| hit.0);
+    let [ghost, medium, hard] = lanes;
+    assert_eq!(got, [(1000, ghost, Some(30)), (1500, medium, Some(80)), (2000, hard, Some(118))]);
 }
