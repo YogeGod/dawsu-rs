@@ -23,6 +23,21 @@ pub struct RebuildChanges {
 
 impl DrumView {
     /// Called when the selection changes, never during timeline painting.
+    /// The MIDI notes of the drum map rows that have hits in the open difficulty.
+    pub fn notes_with_hits(&self, app: &Application) -> HashSet<u8> {
+        let Some(doc) = app.document() else { return HashSet::new() };
+        let model = doc.composer.hitsounds();
+        let used: HashSet<_> = model.moments().iter().flat_map(|m| m.hits()).collect();
+        let rows = self.kit_for(doc).map_or(&[][..], |k| k.preset.rows.as_slice());
+        rows.iter()
+            .filter(|row| {
+                let lane = row.lane.as_deref().and_then(|key| crate::drum_view_snapshot::resolve_row_lane_index(model.lanes(), model, key));
+                lane.is_some_and(|i| used.contains(&model.lanes()[i].identity))
+            })
+            .filter_map(|row| row.midi_note)
+            .collect()
+    }
+
     pub fn review_rebuild(&self, app: &Application, preview: &RebuildKitPreview) -> RebuildChanges {
         let mut result = RebuildChanges::default();
         let Some(doc) = app.document() else { return result };

@@ -1,6 +1,7 @@
 use crate::{Application, Document, lane_layout_key, lane_name};
 use dawsu_editor::tempo::SnapMode;
 use dawsu_foundation::{SampleIdentity, SampleSet, SongTime};
+use dawsu_hitsounding::playfield::catch::{CatchKind, CatchObject, catch_field};
 use dawsu_hitsounding::{LaneSource, Place};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -169,7 +170,7 @@ pub fn combo_overlay(document: &Document) -> ComboOverlay {
     ComboOverlay { colours, objects }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MapPreviewObject {
     pub kind: &'static str,
@@ -187,6 +188,8 @@ pub struct MapPreviewObject {
     pub spans: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ticks: Option<Vec<f64>>,
+    /// osu!catch: whether the map plays a hitsound when this lands.
+    pub sounds: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -194,6 +197,8 @@ pub struct MapPreviewObject {
 pub struct MapPreviewData {
     pub path: PathBuf,
     pub key: u64,
+    /// An osu!catch difficulty: `objects` are the fruits, droplets and bananas that fall.
+    pub catch: bool,
     pub radius: f32,
     pub preempt: f64,
     pub fade_in: f64,
@@ -208,7 +213,7 @@ pub enum MapPreviewResult {
     Supported(MapPreviewData),
 }
 
-/// Typed Map Preview payload for the active standard difficulty (`map`). Zero disk I/O.
+/// Typed Map Preview payload for the active osu! or osu!catch difficulty (`map`). Zero disk I/O.
 pub fn map_preview_data(app: &Application, map: &Path) -> Result<MapPreviewResult, String> {
     let document = app.document().ok_or("Open a difficulty first.")?;
     if document.path != map {
@@ -225,9 +230,6 @@ pub fn load_guide_preview_from_disk(guide_path: &Path, key: u64) -> Result<MapPr
 }
 
 fn map_preview_data_for_osu_file(path: &Path, key: u64, preview_file: &dawsu_osu_format::OsuFile) -> MapPreviewResult {
-    let Some(field) = dawsu_hitsounding::playfield::playfield(preview_file) else {
-        return MapPreviewResult::Unsupported { path: path.to_path_buf(), key, unsupported: true };
-    };
     let (combos, map_colours) = combo_info_for_file(preview_file);
     let colours: Vec<String> = if map_colours.is_empty() {
         ["#f17400", "#00f135", "#0052f1", "#f10000", "#e8eb00", "#5c00f1"].map(String::from).to_vec()
@@ -238,14 +240,44 @@ fn map_preview_data_for_osu_file(path: &Path, key: u64, preview_file: &dawsu_osu
         if map_colours.is_empty() { combo % colours.len() } else { with_offsets % colours.len() }
     };
     let file_index: HashMap<_, _> = preview_file.hit_objects_shared().iter().enumerate().map(|(index, object)| (object.line(), index)).collect();
+    let combo_of = |line| file_index.get(&line).and_then(|&index| combos.get(index).copied()).unwrap_or((0, 0, 0));
     let round = |value: f32| (f64::from(value) * 100.0).round() / 100.0;
+    if let Some(field) = catch_field(preview_file) {
+        let falling = |object: &CatchObject| MapPreviewObject {
+            kind: match object.kind {
+                CatchKind::Fruit => "fruit",
+                CatchKind::Droplet => "droplet",
+                CatchKind::TinyDroplet => "tinyDroplet",
+                CatchKind::Banana => "banana",
+            },
+            time: object.time,
+            end: object.time,
+            x: round(object.x),
+            colour: colour_of(combo_of(object.line)),
+            sounds: object.sounds,
+            ..Default::default()
+        };
+        return MapPreviewResult::Supported(MapPreviewData {
+            path: path.to_path_buf(),
+            key,
+            catch: true,
+            radius: field.radius,
+            preempt: field.preempt,
+            fade_in: 0.0,
+            objects: field.objects.iter().map(falling).collect(),
+            colours,
+        });
+    }
+    let Some(field) = dawsu_hitsounding::playfield::playfield(preview_file) else {
+        return MapPreviewResult::Unsupported { path: path.to_path_buf(), key, unsupported: true };
+    };
     let objects = field
         .objects
         .iter()
         .map(|object| {
             let offset = object.stack_offset(field.scale);
             let at = object.position + offset;
-            let combo = file_index.get(&object.line).and_then(|&index| combos.get(index).copied()).unwrap_or((0, 0, 0));
+            let combo = combo_of(object.line);
             let kind = match object.kind {
                 dawsu_hitsounding::rules::Kind::Circle => "circle",
                 dawsu_hitsounding::rules::Kind::Slider => "slider",
@@ -270,12 +302,14 @@ fn map_preview_data_for_osu_file(path: &Path, key: u64, preview_file: &dawsu_osu
                 lengths,
                 spans,
                 ticks,
+                sounds: true,
             }
         })
         .collect();
     MapPreviewResult::Supported(MapPreviewData {
         path: path.to_path_buf(),
         key,
+        catch: false,
         radius: field.radius,
         preempt: field.preempt,
         fade_in: field.fade_in,

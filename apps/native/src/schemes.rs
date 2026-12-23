@@ -594,6 +594,81 @@ pub fn apply_in(ctx: &egui::Context, data_root: &std::path::Path, config: &Color
     write_in(data_root, config)
 }
 
+/// A theme to share: what the Colors tab holds, under a name of its own.
+#[derive(Serialize, Deserialize)]
+struct ThemeFile {
+    /// The format's version, so that a newer theme is refused and not half read.
+    dawsu_theme: u32,
+    #[serde(flatten)]
+    colors: ColorConfig,
+}
+
+const THEME_VERSION: u32 = 1;
+
+/// Writes `config` as a theme file for others.
+fn save_theme(path: &std::path::Path, config: &ColorConfig) -> Result<(), String> {
+    let file = ThemeFile { dawsu_theme: THEME_VERSION, colors: sanitize_config(config.clone()) };
+    let json = serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?;
+    dawsu_foundation::safe_write::write_new(path, &json).map_err(|e| e.to_string())
+}
+
+/// Reads a theme file. Colors that make no sense are left out, as in the saved settings.
+fn load_theme(path: &std::path::Path) -> Result<ColorConfig, String> {
+    if std::fs::metadata(path).map_err(|e| e.to_string())?.len() > 64 * 1024 {
+        return Err("This is not a dawsu! theme.".into());
+    }
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    // Some editors put a byte order mark in front of the text.
+    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| "This is not a dawsu! theme.")?;
+    match value["dawsu_theme"].as_u64() {
+        Some(version) if version > u64::from(THEME_VERSION) => return Err("This theme needs a newer dawsu!.".into()),
+        None | Some(0) => return Err("This is not a dawsu! theme.".into()),
+        Some(_) => {}
+    }
+    let file: ThemeFile = serde_json::from_value(value).map_err(|_| "This is not a dawsu! theme.")?;
+    Ok(sanitize_config(file.colors))
+}
+
+/// The buttons to share the colors as a file, and to get the own ones back after loading one.
+fn theme_buttons(ui: &mut egui::Ui, config: &ColorConfig) -> Option<ColorConfig> {
+    let before = egui::Id::unique("colors-before-theme");
+    let mut next = None;
+    ui.horizontal(|ui| {
+        let dialog = || rfd::FileDialog::new().add_filter("dawsu! theme", &["dawsutheme"]);
+        if ui.button("Save theme…").on_hover_text("Saves these colors as a file that others can load").clicked()
+            && let Some(path) = dialog().set_title("Save theme").set_file_name("My theme.dawsutheme").save_file()
+        {
+            match save_theme(&path, config) {
+                Ok(()) => theme_toast("success", "Theme saved", path.display().to_string()),
+                Err(why) => theme_toast("error", "Theme not saved", why),
+            }
+        }
+        if ui.button("Load theme…").on_hover_text("Uses the colors of a theme file").clicked()
+            && let Some(path) = dialog().set_title("Load theme").pick_file()
+        {
+            match load_theme(&path) {
+                Ok(theme) => {
+                    ui.data_mut(|d| d.insert_temp(before, config.clone()));
+                    next = Some(theme);
+                }
+                Err(why) => theme_toast("error", "Theme not loaded", why),
+            }
+        }
+        if let Some(mine) = ui.data(|d| d.get_temp::<ColorConfig>(before))
+            && ui.button("Back to my colors").on_hover_text("The colors you had before you loaded the theme").clicked()
+        {
+            ui.data_mut(|d| d.remove::<ColorConfig>(before));
+            next = Some(mine);
+        }
+    });
+    next
+}
+
+fn theme_toast(tone: &'static str, title: &str, body: String) {
+    crate::toasts::show(crate::toasts::Input { tone, title: title.into(), body, ..Default::default() });
+}
+
 /// `readColorConfig`: the saved choice in the default data folder, Obsidian when missing/unreadable.
 pub fn read() -> ColorConfig {
     read_in(&dawsu_application::data_folder())
@@ -646,6 +721,9 @@ pub fn tab(ui: &mut egui::Ui, config: &ColorConfig, expanded: &mut Option<&'stat
             .small()
             .color(crate::theme::palette().secondary),
     );
+    if let Some(theme) = theme_buttons(ui, config) {
+        next = Some(theme);
+    }
     for group in ["Custom Colors", "Grid Colors", "Ruler Colors"] {
         ui.add_space(8.0);
         ui.label(RichText::new(group).strong());
@@ -743,6 +821,30 @@ mod tests {
         }
         let swatches: Vec<(String, String, String)> = serde_json::from_value(cases["swatches"].clone()).unwrap();
         assert_eq!(swatches, SCHEMES.map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string())));
+    }
+
+    #[test]
+    fn a_theme_file_brings_the_colors_over_and_other_files_are_refused() {
+        let scratch = dawsu_test_support::Scratch::new("theme-file");
+        let mut mine = ColorConfig { scheme: "slate".into(), rows: BTreeMap::new() };
+        mine.rows.insert("accent".into(), Hsb { h: 300.0, s: 0.5, b: 0.9 });
+        let path = scratch.path("Night.dawsutheme");
+        save_theme(&path, &mine).unwrap();
+        assert_eq!(load_theme(&path).unwrap(), mine);
+
+        let load = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            load_theme(&path)
+        };
+        let odd = load(r#"{"dawsu_theme":1,"scheme":"no such scheme","rows":{"accent":{"h":720.5,"s":3,"b":0.5},"unknown":{"h":1,"s":1}}}"#).unwrap();
+        assert_eq!((odd.scheme.as_str(), odd.rows.len(), odd.rows["accent"].s), ("obsidian", 1, 1.0));
+        assert_eq!(load(r#"{"dawsu_theme":2,"scheme":"slate"}"#), Err("This theme needs a newer dawsu!.".into()));
+        assert_eq!(load("\u{feff}{\"dawsu_theme\":1,\"scheme\":\"slate\"}").unwrap().scheme, "slate", "an editor may add a byte order mark");
+        for other in
+            ["", "{}", r#"{"dawsu_theme":0,"scheme":"slate"}"#, r#"{"scheme":"slate","rows":{}}"#, r#"{"dawsu_theme":1,"rows":7}"#, " ".repeat(70_000).as_str()]
+        {
+            assert_eq!(load(other), Err("This is not a dawsu! theme.".into()));
+        }
     }
 
     fn css(c: Color32) -> String {

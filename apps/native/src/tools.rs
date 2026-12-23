@@ -702,7 +702,7 @@ Version:Hard
         let names: Vec<&str> = pills().iter().map(|(_, name)| *name).collect();
         assert_eq!(names, ["Select", "Grab", "Range", "Draw", "Erase", "Mute", "Ramp"]);
         let draw = app.shortcuts().into_iter().find(|(id, _, _)| *id == ToolKind::Draw.command().id).unwrap();
-        assert_eq!(draw.2.first().map(String::as_str), Some("3"), "the DAW preset's Draw key");
+        assert_eq!(draw.2.first().map(String::as_str), Some("2"), "the DAW preset's Draw key");
     }
 
     #[test]

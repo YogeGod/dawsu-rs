@@ -1,30 +1,21 @@
-//! Sample Editor independent VST3 FX insert rack, non-blocking sidecar spawning,
-//! and sync/async Sample Editor bounce workflows.
+//! Sample Editor VST3 FX insert rack and non-blocking sidecar spawning. A file has effects of its
+//! own here; a lane has those of its Mixer strip (`sample_editor_lane_fx.rs`).
 
 use crate::Application;
-use crate::lane_edit::StagedSample;
-use crate::mixer_fx::{AvailableEffectView, SpawnEffectParams, spawn_effect_session};
-use crate::sample_checks::{encode_pcm16_wav, silent_wav_44};
-use crate::sample_editor::{SILENT_OUTPUT_CONFIRM_ERR, SampleEditTarget, clean_stem, lane_display_label};
+use crate::effect_copies::EffectCopies;
+use crate::mixer_fx::{AvailableEffectView, FxSlotConfig, SpawnEffectParams, spawn_effect_session};
+use crate::sample_editor::SampleEditTarget;
+use crate::sample_editor_bounce::{AsyncBounceOutcome, SampleBounceTarget};
 pub use crate::sample_editor_vst_chain::SampleFxProcessor;
-use crate::sample_editor_vst_chain::{ActiveVstJobSlot, ShmSampleFxProcessor, VstSlotRunReport, process_clip_through_vst3_chain};
-use dawsu_audio::AudioClip;
+use crate::sample_editor_vst_chain::{ActiveVstJobSlot, ShmSampleFxProcessor, VstSlotRunReport};
 use dawsu_audio_instruments::host::HostSession;
 use dawsu_foundation::SampleIdentity;
-use dawsu_sample_editor::{MAX_OUTPUT_SAMPLE_RATE, finalize_post_fx, render_pre_fx, render_sample_with_layer};
-use std::path::{Path, PathBuf};
+use dawsu_sample_editor::MAX_OUTPUT_SAMPLE_RATE;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 pub const MAX_SAMPLE_EDITOR_VST3: usize = 8;
-
-/// Destination for a Sample Editor bounce action.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SampleBounceTarget {
-    ReplaceLane,
-    NewLane,
-    SaveWav(PathBuf),
-}
 
 /// UI snapshot of a single Sample Editor VST3 FX insert slot.
 #[derive(Debug, Clone, PartialEq)]
@@ -64,27 +55,6 @@ pub(crate) struct VstSpawnOutcome {
     pub(crate) result: Result<HostSession, String>,
 }
 
-pub(crate) struct AsyncBounceRequest {
-    pub(crate) session_id: u64,
-    pub(crate) target: SampleBounceTarget,
-    pub(crate) allow_silent: bool,
-    pub(crate) doc_generation: u64,
-    pub(crate) map_path: Option<PathBuf>,
-    pub(crate) expected_lane: Option<SampleIdentity>,
-    pub(crate) stem: String,
-}
-
-pub(crate) enum BouncePrepared {
-    Audio { bytes: Vec<u8>, clip: Arc<AudioClip> },
-    NeedsSilentConfirm,
-}
-
-pub(crate) struct AsyncBounceOutcome {
-    pub(crate) request: AsyncBounceRequest,
-    pub(crate) result: Result<BouncePrepared, String>,
-    pub(crate) slot_reports: Vec<VstSlotRunReport>,
-}
-
 pub(crate) struct SampleEditorVstState {
     pub(crate) next_slot_seq: u64,
     pub(crate) slots: Vec<SampleEditorVstSlot>,
@@ -94,6 +64,15 @@ pub(crate) struct SampleEditorVstState {
     pub(crate) sidecar_available: bool,
     pub(crate) render_cancel: Arc<AtomicBool>,
     pub(crate) bounce_cancel: Arc<AtomicBool>,
+    /// The copies of the lane's Mixer effects that renders use.
+    pub(crate) lane_copies: Option<Arc<Mutex<EffectCopies>>>,
+    /// Why effects of the lane did not run in the last render, by slot.
+    pub(crate) lane_errors: Vec<(String, String)>,
+    /// The Mixer revision and strip that `check_lane_effects` saw last.
+    pub(crate) lane_seen: Option<(u64, String)>,
+    /// The lane's effects at the last render.
+    pub(crate) lane_rendered: Vec<FxSlotConfig>,
+    pub(crate) lane_retry: bool,
 }
 
 impl Default for SampleEditorVstState {
@@ -107,6 +86,11 @@ impl Default for SampleEditorVstState {
             sidecar_available: false,
             render_cancel: Arc::new(AtomicBool::new(false)),
             bounce_cancel: Arc::new(AtomicBool::new(false)),
+            lane_copies: None,
+            lane_errors: Vec::new(),
+            lane_seen: None,
+            lane_rendered: Vec::new(),
+            lane_retry: false,
         }
     }
 }
@@ -148,6 +132,7 @@ impl SampleEditorVstState {
     }
 
     pub(crate) fn apply_slot_reports(&mut self, reports: &[VstSlotRunReport]) {
+        self.lane_errors = reports.iter().filter_map(|r| Some((r.slot_id.clone(), r.error.clone()?))).collect();
         for r in reports {
             if let Some(slot) = self.slots.iter_mut().find(|s| s.slot_id == r.slot_id) {
                 slot.last_error = r.error.clone();
@@ -174,6 +159,9 @@ impl Application {
     }
 
     pub(crate) fn sample_editor_vst3_slot_views(&self) -> Vec<SampleEditorFxSlotView> {
+        if let Some(strip) = self.sample_editor_strip() {
+            return self.lane_effect_views(&strip);
+        }
         self.editor_view
             .sample_editor
             .vst
@@ -204,13 +192,7 @@ impl Application {
     }
 
     pub(crate) fn sample_editor_has_open_vst3_editor(&self) -> bool {
-        self.editor_view.sample_editor.vst.slots.iter().any(|slot| {
-            !slot.bypassed
-                && match &slot.instance_id {
-                    Some(id) => self.plugins.vst3.instance_editor_open(id).unwrap_or(false),
-                    None => slot.mock_editor_open,
-                }
-        })
+        self.sample_editor_vst3_slot_views().iter().any(|slot| !slot.bypassed && slot.editor_open)
     }
 
     pub(crate) fn unload_sample_editor_vst3(&mut self) {
@@ -220,6 +202,9 @@ impl Application {
         self.editor_view.sample_editor.vst.spawn_rx = None;
         self.editor_view.sample_editor.vst.bounce_rx = None;
         self.editor_view.sample_editor.vst.pending_silent_bounce = None;
+        self.editor_view.sample_editor.vst.lane_copies = None;
+        self.editor_view.sample_editor.vst.lane_errors.clear();
+        self.editor_view.sample_editor.vst.lane_seen = None;
         let slots = std::mem::take(&mut self.editor_view.sample_editor.vst.slots);
         for slot in slots {
             if let Some(id) = slot.instance_id {
@@ -228,10 +213,15 @@ impl Application {
         }
     }
 
-    /// Spawns a new independent VST3 effect insert for the Sample Editor on a background thread.
+    /// Loads a new VST3 effect in the background: onto the lane's Mixer strip, or for the open file.
     pub fn sample_editor_add_vst3(&mut self, plugin_path: String, plugin_uid: Option<String>, display_name: Option<String>) -> Result<(), String> {
         if !self.editor_view.sample_editor.open {
             return Err("Open a sample in the Sample Editor first.".into());
+        }
+        if let Some(strip) = self.sample_editor_strip() {
+            self.editor_view.sample_editor.error = None;
+            self.editor_view.sample_editor.bump();
+            return self.spawn_mixer_fx_add_insert(&strip, plugin_path, plugin_uid, display_name);
         }
         if self.editor_view.sample_editor.vst.is_loading() {
             return Err("Wait for the current VST3 plugin to finish loading.".into());
@@ -278,6 +268,10 @@ impl Application {
     }
 
     pub fn sample_editor_remove_vst3(&mut self, slot_id: &str) {
+        if let Some(strip) = self.sample_editor_strip() {
+            let result = self.mixer_fx_remove_insert(&strip, slot_id);
+            return self.lane_effects_changed(result);
+        }
         let Some(pos) = self.editor_view.sample_editor.vst.slots.iter().position(|s| s.slot_id == slot_id) else {
             return;
         };
@@ -291,6 +285,10 @@ impl Application {
     }
 
     pub fn sample_editor_set_vst3_bypass(&mut self, slot_id: &str, bypassed: bool) {
+        if let Some(strip) = self.sample_editor_strip() {
+            let result = self.mixer_fx_set_bypass(&strip, slot_id, bypassed);
+            return self.lane_effects_changed(result);
+        }
         let Some(slot) = self.editor_view.sample_editor.vst.slots.iter_mut().find(|s| s.slot_id == slot_id) else {
             return;
         };
@@ -308,6 +306,10 @@ impl Application {
 
     pub fn sample_editor_set_vst3_wet_dry(&mut self, slot_id: &str, wet_dry: f32) {
         let clamped = if wet_dry.is_finite() { wet_dry.clamp(0.0, 1.0) } else { 1.0 };
+        if let Some(strip) = self.sample_editor_strip() {
+            let result = self.mixer_fx_set_wet_dry(&strip, slot_id, clamped);
+            return self.lane_effects_changed(result);
+        }
         let Some(slot) = self.editor_view.sample_editor.vst.slots.iter_mut().find(|s| s.slot_id == slot_id) else {
             return;
         };
@@ -321,6 +323,10 @@ impl Application {
     }
 
     pub fn sample_editor_move_vst3(&mut self, slot_id: &str, new_index: usize) {
+        if let Some(strip) = self.sample_editor_strip() {
+            let result = self.mixer_fx_move_insert(&strip, slot_id, new_index);
+            return self.lane_effects_changed(result);
+        }
         let Some(old_index) = self.editor_view.sample_editor.vst.slots.iter().position(|s| s.slot_id == slot_id) else {
             return;
         };
@@ -336,6 +342,11 @@ impl Application {
     }
 
     pub fn sample_editor_toggle_vst3_editor(&mut self, slot_id: &str) -> Result<(), String> {
+        if let Some(strip) = self.sample_editor_strip() {
+            let open = self.lane_effect_views(&strip).iter().any(|slot| slot.slot_id == slot_id && slot.editor_open);
+            let result = if open { self.mixer_fx_close_editor(&strip, slot_id) } else { self.mixer_fx_open_editor(&strip, slot_id) };
+            return result.map(|_| ());
+        }
         let Some(idx) = self.editor_view.sample_editor.vst.slots.iter().position(|s| s.slot_id == slot_id) else {
             return Err("VST3 insert slot not found.".into());
         };
@@ -364,125 +375,15 @@ impl Application {
     /// Re-renders the Sample Editor preview through the current VST3 chain (e.g. after tweaking plugin knobs).
     pub fn sample_editor_refresh_vst3(&mut self) {
         if self.editor_view.sample_editor.open {
+            self.editor_view.sample_editor.vst.lane_retry = true;
             self.editor_view.sample_editor.bump();
             self.schedule_sample_editor_render();
         }
     }
 
-    pub fn sample_editor_cancel_silent_bounce(&mut self) {
-        if self.editor_view.sample_editor.vst.pending_silent_bounce.take().is_some() {
-            self.editor_view.sample_editor.bump();
-        }
-    }
-
-    /// UI entry point for all Sample Editor bounce actions (`ReplaceLane`, `NewLane`, `SaveWav`).
-    /// Runs synchronously when zero active VST3 slots are loaded, or asynchronously on a background
-    /// worker when >= 1 active VST3 slot is loaded (keeping the 60 Hz UI thread non-blocking).
-    pub fn sample_editor_start_bounce(&mut self, target: SampleBounceTarget, allow_silent: bool) -> Result<(), String> {
-        if !self.editor_view.sample_editor.open {
-            return Err("Open a sample in the Sample Editor first.".into());
-        }
-        if self.editor_view.sample_editor.vst.is_bouncing() {
-            return Err("A sample bounce is already in progress.".into());
-        }
-        self.editor_view.sample_editor.vst.pending_silent_bounce = None;
-        self.editor_view.sample_editor.error = None;
-
-        if !self.editor_view.sample_editor.vst.has_active_slots() {
-            let res = match &target {
-                SampleBounceTarget::ReplaceLane => self.sample_editor_bounce_replace_lane(allow_silent).map(|_| ()),
-                SampleBounceTarget::NewLane => self.sample_editor_bounce_to_new_lane(allow_silent).map(|_| ()),
-                SampleBounceTarget::SaveWav(path) => self.sample_editor_bounce_save_wav(path, allow_silent),
-            };
-            if let Err(err) = res {
-                if err == SILENT_OUTPUT_CONFIRM_ERR {
-                    self.editor_view.sample_editor.vst.pending_silent_bounce = Some(target);
-                    self.editor_view.sample_editor.bump();
-                    return Ok(());
-                }
-                self.editor_view.sample_editor.error = Some(err.clone());
-                self.editor_view.sample_editor.bump();
-                return Err(err);
-            }
-            return Ok(());
-        }
-
-        // Validate target preconditions before spawning the background VST3 bounce worker.
-        if matches!(target, SampleBounceTarget::ReplaceLane | SampleBounceTarget::NewLane) && (self.is_busy() || self.is_stroke_open()) {
-            return Err("Finish the current operation before bouncing a sample.".into());
-        }
-        let (map_path, expected_lane, doc_generation) = match &target {
-            SampleBounceTarget::ReplaceLane => match self.editor_view.sample_editor.target.as_ref() {
-                Some(SampleEditTarget::Lane { map_path, doc_generation, lane, can_replace, .. }) => {
-                    if !*can_replace {
-                        return Err("Slider body samples cannot be replaced here; use Bounce to new lane or Save WAV copy.".into());
-                    }
-                    let doc = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
-                    if doc.path != *map_path || self.doc_session.document_generation != *doc_generation {
-                        return Err("The open difficulty changed while editing this sample.".into());
-                    }
-                    (Some(map_path.clone()), Some(lane.clone()), *doc_generation)
-                }
-                Some(SampleEditTarget::StandaloneFile { .. } | SampleEditTarget::KitSound { .. }) => {
-                    return Err("Standalone files cannot replace a lane directly; use Bounce to new lane or Save WAV copy.".into());
-                }
-                None => return Err("Open a sample in the Sample Editor first.".into()),
-            },
-            SampleBounceTarget::NewLane => {
-                if self.doc_session.document.is_none() {
-                    return Err("Open a difficulty first.".into());
-                }
-                (None, None, self.doc_session.document_generation)
-            }
-            SampleBounceTarget::SaveWav(_) => (None, None, self.doc_session.document_generation),
-        };
-        let stem = self.editor_view.sample_editor.target.as_ref().map(|t| clean_stem(t.label())).ok_or("Open a sample in the Sample Editor first.")?;
-        let source = self.editor_view.sample_editor.source_clip.clone().ok_or("No sample loaded in Sample Editor.")?;
-        let layer_b = self.editor_view.sample_editor.layer_b_clip.clone();
-        let recipe = self.editor_view.sample_editor.recipe.clone();
-        let slots = self.editor_view.sample_editor.vst.active_job_slots();
-
-        // Cancel any in-flight preview render so the bounce worker owns the slot mutexes cleanly,
-        // while keeping a dedicated bounce cancel flag immune to preview re-renders.
-        self.editor_view.sample_editor.vst.signal_cancel();
-        self.editor_view.sample_editor.vst.signal_bounce_cancel();
-        let cancel = Arc::clone(&self.editor_view.sample_editor.vst.bounce_cancel);
-        let request =
-            AsyncBounceRequest { session_id: self.editor_view.sample_editor.session_id, target, allow_silent, doc_generation, map_path, expected_lane, stem };
-        let (tx, rx) = mpsc::channel();
-        self.editor_view.sample_editor.vst.bounce_rx = Some(rx);
-        self.editor_view.sample_editor.bump();
-
-        let _ = std::thread::Builder::new().name("dawsu-se-vst3-bounce".into()).spawn(move || {
-            let outcome = match render_pre_fx(&source, layer_b.as_deref(), &recipe) {
-                Err(e) => AsyncBounceOutcome { request, result: Err(e.to_string()), slot_reports: Vec::new() },
-                Ok(pre) => match process_clip_through_vst3_chain(pre.clip.clone(), &slots, &cancel) {
-                    None => AsyncBounceOutcome { request, result: Err("Bounce cancelled.".into()), slot_reports: Vec::new() },
-                    Some((fx_clip, slot_reports)) => {
-                        let rendered = finalize_post_fx(pre, Some(fx_clip), &recipe);
-                        let result = if rendered.metrics.is_silent {
-                            if !request.allow_silent {
-                                Ok(BouncePrepared::NeedsSilentConfirm)
-                            } else {
-                                let bytes = silent_wav_44(rendered.clip.sample_rate, rendered.clip.channels);
-                                let clip =
-                                    Arc::new(AudioClip { samples: Vec::new(), channels: rendered.clip.channels, sample_rate: rendered.clip.sample_rate });
-                                Ok(BouncePrepared::Audio { bytes, clip })
-                            }
-                        } else {
-                            encode_pcm16_wav(&rendered.clip.samples, rendered.clip.sample_rate, rendered.clip.channels)
-                                .map(|bytes| BouncePrepared::Audio { bytes, clip: Arc::new(rendered.clip) })
-                        };
-                        AsyncBounceOutcome { request, result, slot_reports }
-                    }
-                },
-            };
-            let _ = tx.send(outcome);
-        });
-        Ok(())
-    }
-
     pub(crate) fn poll_sample_editor_vst3(&mut self) {
+        self.check_lane_effects();
+
         // 1. Poll async VST3 sidecar spawn.
         let spawned = match self.editor_view.sample_editor.vst.spawn_rx.as_ref() {
             Some(rx) => match rx.try_recv() {
@@ -552,44 +453,7 @@ impl Application {
         }
 
         // 2. Poll async VST3 bounce completion.
-        let bounced = match self.editor_view.sample_editor.vst.bounce_rx.as_ref() {
-            Some(rx) => match rx.try_recv() {
-                Ok(out) => Some(Ok(out)),
-                Err(mpsc::TryRecvError::Empty) => None,
-                Err(mpsc::TryRecvError::Disconnected) => Some(Err(())),
-            },
-            None => None,
-        };
-        if let Some(received) = bounced {
-            self.editor_view.sample_editor.vst.bounce_rx = None;
-            match received {
-                Ok(out) if self.editor_view.sample_editor.open && out.request.session_id == self.editor_view.sample_editor.session_id => {
-                    self.editor_view.sample_editor.vst.apply_slot_reports(&out.slot_reports);
-                    match out.result {
-                        Ok(BouncePrepared::NeedsSilentConfirm) => {
-                            self.editor_view.sample_editor.vst.pending_silent_bounce = Some(out.request.target);
-                        }
-                        Ok(BouncePrepared::Audio { bytes, clip }) => {
-                            if let Err(err) = self.commit_async_bounce(out.request, bytes, clip) {
-                                self.editor_view.sample_editor.error = Some(err);
-                            }
-                        }
-                        Err(err) => {
-                            self.editor_view.sample_editor.error = Some(err);
-                        }
-                    }
-                    self.editor_view.sample_editor.bump();
-                }
-                Ok(_) => {}
-                Err(()) => {
-                    self.editor_view.sample_editor.error = Some("Sample bounce stopped unexpectedly.".into());
-                    self.editor_view.sample_editor.bump();
-                }
-            }
-            if self.editor_view.sample_editor.open && self.editor_view.sample_editor.pending_rerender && !self.editor_view.sample_editor.is_rendering() {
-                self.schedule_sample_editor_render();
-            }
-        }
+        self.poll_sample_editor_bounce();
 
         // 3. Lock-free check for plugin `restart_flags` when idle (never blocks the 60 Hz UI thread).
         if self.editor_view.sample_editor.open && !self.editor_view.sample_editor.is_rendering() && !self.editor_view.sample_editor.vst.is_bouncing() {
@@ -606,9 +470,9 @@ impl Application {
             }
             if !needs_rerender
                 && !self.editor_view.sample_editor.ab_original
+                && self.editor_view.sample_editor.looping
+                && self.playback.listen_owner == crate::media_preview::ListenOwner::SampleEditor
                 && self.sample_editor_has_open_vst3_editor()
-                && ((self.editor_view.sample_editor.looping && self.playback.listen_owner == crate::media_preview::ListenOwner::SampleEditor)
-                    || self.is_playing())
             {
                 let due = self.editor_view.sample_editor.last_live_vst_rerender.is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(250));
                 if due {
@@ -620,154 +484,6 @@ impl Application {
                 self.schedule_sample_editor_render();
             }
         }
-    }
-
-    fn commit_async_bounce(&mut self, req: AsyncBounceRequest, bytes: Vec<u8>, clip: Arc<AudioClip>) -> Result<(), String> {
-        match req.target {
-            SampleBounceTarget::ReplaceLane => {
-                if self.is_busy() || self.is_stroke_open() {
-                    return Err("Finish the current operation before bouncing a sample.".into());
-                }
-                let expected_lane = req.expected_lane.ok_or("Missing target lane for bounce.")?;
-                let map_path = req.map_path.ok_or("Missing map path for bounce.")?;
-                let lane_row = {
-                    let doc = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
-                    if doc.path != map_path || self.doc_session.document_generation != req.doc_generation {
-                        return Err("The open difficulty changed while bouncing this sample.".into());
-                    }
-                    doc.composer.lanes.iter().position(|l| l == &expected_lane).ok_or("The target lane was removed or changed.")?
-                };
-                let groups = self.editor_view.drum_row_groups.clone();
-                let replacement = self.replace_lane_with_staged(lane_row, StagedSample { ext: "wav".into(), bytes, clip }, groups.as_ref())?;
-                if let Some(doc) = self.doc_session.document.as_ref()
-                    && let Some(row) = doc.composer.lanes.iter().position(|l| l == &replacement)
-                {
-                    self.editor_view.active_lane = row;
-                }
-                if let Some(SampleEditTarget::Lane { lane, label, .. }) = self.editor_view.sample_editor.target.as_mut() {
-                    *lane = replacement.clone();
-                    *label = lane_display_label(&replacement);
-                }
-                self.shell.status = "Bounced edited sample into lane (Ctrl+Z to undo)".into();
-                self.sync_audio();
-                self.refresh_recovery_edit();
-                self.bump_view_revision();
-                Ok(())
-            }
-            SampleBounceTarget::NewLane => {
-                if self.is_busy() || self.is_stroke_open() {
-                    return Err("Finish the current operation before bouncing a sample.".into());
-                }
-                if self.doc_session.document.is_none() || self.doc_session.document_generation != req.doc_generation {
-                    return Err("The open difficulty changed while bouncing this sample.".into());
-                }
-                let (name, _) = {
-                    let doc = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
-                    crate::layers::create_custom_file_name(doc, &req.stem, "wav", &bytes)?
-                };
-                let identity = SampleIdentity::File(name.clone());
-                self.doc_session.document.as_mut().ok_or("Open a difficulty first.")?.pending.add(&name, &bytes)?;
-                self.register_samples(vec![(name.clone(), clip)], false);
-                if let Some(doc) = self.doc_session.document.as_mut() {
-                    doc.composer.history.update_external(|hits| hits.set_lane_hidden(&identity, true));
-                    doc.composer.show_lane(&identity);
-                }
-                self.restore_active_lane(Some(identity));
-                self.shell.status = format!("Bounced edited sample to new lane {name}");
-                self.sync_audio();
-                self.refresh_recovery_edit();
-                self.bump_view_revision();
-                Ok(())
-            }
-            SampleBounceTarget::SaveWav(dest) => {
-                dawsu_foundation::safe_write::write_new(&dest, &bytes).map_err(|e| format!("Saving {}: {e}", dest.display()))?;
-                let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| dest.display().to_string());
-                self.record_output_save(format!("Saved edited WAV to {name}"));
-                Ok(())
-            }
-        }
-    }
-
-    fn render_and_encode_current(&self, allow_silent: bool) -> Result<(Vec<u8>, Arc<AudioClip>), String> {
-        if self.editor_view.sample_editor.vst.has_active_slots() {
-            return Err("Use sample_editor_start_bounce when VST3 inserts are active.".into());
-        }
-        let source = self.editor_view.sample_editor.source_clip.as_ref().ok_or("No sample loaded in Sample Editor.")?;
-        let rendered = render_sample_with_layer(source, self.editor_view.sample_editor.layer_b_clip.as_deref(), &self.editor_view.sample_editor.recipe)
-            .map_err(|e| e.to_string())?;
-        if rendered.metrics.is_silent {
-            if !allow_silent {
-                return Err(SILENT_OUTPUT_CONFIRM_ERR.into());
-            }
-            let bytes = silent_wav_44(rendered.clip.sample_rate, rendered.clip.channels);
-            let clip = Arc::new(AudioClip { samples: Vec::new(), channels: rendered.clip.channels, sample_rate: rendered.clip.sample_rate });
-            return Ok((bytes, clip));
-        }
-        let bytes = encode_pcm16_wav(&rendered.clip.samples, rendered.clip.sample_rate, rendered.clip.channels)?;
-        Ok((bytes, Arc::new(rendered.clip)))
-    }
-
-    /// Bounces the edited sample into its target lane via Undo-backed pending staging (0-VST3 sync path).
-    pub fn sample_editor_bounce_replace_lane(&mut self, allow_silent: bool) -> Result<SampleIdentity, String> {
-        let (map_path, doc_generation, expected_lane, can_replace) = match self.editor_view.sample_editor.target.as_ref() {
-            Some(SampleEditTarget::Lane { map_path, doc_generation, lane, can_replace, .. }) => (map_path.clone(), *doc_generation, lane.clone(), *can_replace),
-            Some(SampleEditTarget::StandaloneFile { .. } | SampleEditTarget::KitSound { .. }) => {
-                return Err("Standalone files cannot replace a lane directly; use Bounce to new lane or Save WAV copy.".into());
-            }
-            None => return Err("Open a sample in the Sample Editor first.".into()),
-        };
-        if !can_replace {
-            return Err("Slider body samples cannot be replaced here; use Bounce to new lane or Save WAV copy.".into());
-        }
-        let (bytes, clip) = self.render_and_encode_current(allow_silent)?;
-        let req = AsyncBounceRequest {
-            session_id: self.editor_view.sample_editor.session_id,
-            target: SampleBounceTarget::ReplaceLane,
-            allow_silent,
-            doc_generation,
-            map_path: Some(map_path),
-            expected_lane: Some(expected_lane),
-            stem: String::new(),
-        };
-        self.commit_async_bounce(req, bytes, clip)?;
-        self.editor_view.sample_editor.bump();
-        match self.editor_view.sample_editor.target.as_ref() {
-            Some(SampleEditTarget::Lane { lane, .. }) => Ok(lane.clone()),
-            _ => Err("Replacement lane missing after bounce.".into()),
-        }
-    }
-
-    /// Bounces the edited sample into a brand-new custom lane in the active difficulty (0-VST3 sync path).
-    pub fn sample_editor_bounce_to_new_lane(&mut self, allow_silent: bool) -> Result<SampleIdentity, String> {
-        let stem = self.editor_view.sample_editor.target.as_ref().map(|t| clean_stem(t.label())).ok_or("Open a sample in the Sample Editor first.")?;
-        let (bytes, clip) = self.render_and_encode_current(allow_silent)?;
-        let req = AsyncBounceRequest {
-            session_id: self.editor_view.sample_editor.session_id,
-            target: SampleBounceTarget::NewLane,
-            allow_silent,
-            doc_generation: self.doc_session.document_generation,
-            map_path: None,
-            expected_lane: None,
-            stem,
-        };
-        self.commit_async_bounce(req, bytes, clip)?;
-        let doc = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
-        doc.composer.lanes.get(self.editor_view.active_lane).cloned().ok_or_else(|| "Bounced lane missing.".into())
-    }
-
-    /// Writes the edited sample as a 16-bit PCM WAV file via atomic `safe_write` (0-VST3 sync path).
-    pub fn sample_editor_bounce_save_wav(&mut self, dest: &Path, allow_silent: bool) -> Result<(), String> {
-        let (bytes, clip) = self.render_and_encode_current(allow_silent)?;
-        let req = AsyncBounceRequest {
-            session_id: self.editor_view.sample_editor.session_id,
-            target: SampleBounceTarget::SaveWav(dest.to_path_buf()),
-            allow_silent,
-            doc_generation: self.doc_session.document_generation,
-            map_path: None,
-            expected_lane: None,
-            stem: String::new(),
-        };
-        self.commit_async_bounce(req, bytes, clip)
     }
 
     #[cfg(test)]
@@ -798,8 +514,10 @@ impl Application {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sample_checks::encode_pcm16_wav;
+    use crate::sample_editor_vst_chain::process_clip_through_vst3_chain;
+    use dawsu_audio::AudioClip;
     use dawsu_audio_instruments::host::{CTX_FLAG_PLAYING, ShmProcessContext};
-    use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
     use std::collections::VecDeque;
     use std::sync::atomic::AtomicUsize;
     use std::time::{Duration, Instant};
@@ -975,12 +693,10 @@ mod tests {
 
     #[test]
     fn vst3_play_no_infinite_loop_reset_and_async_bounce_with_fx() {
-        let (scratch, mut app, _osu) = open_test_map("se-vst3-flow");
-        let clap = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(1) };
-        let row = app.document().unwrap().composer.lanes.iter().position(|l| l == &clap).unwrap();
-        app.open_sample_editor_for_lane(row).unwrap();
+        let (scratch, mut app, osu) = open_test_map("se-vst3-flow");
+        app.open_sample_editor_for_file(&osu.with_file_name("normal-hitclap.wav")).unwrap();
         settle(&mut app);
-        assert_eq!(app.sample_editor_target_lane(), Some(&clap));
+        assert!(!app.sample_editor_snapshot().unwrap().shared_with_mixer, "a file has effects of its own");
 
         // Attach a mock VST3 that attenuates by 0.25x (-12 dB).
         let mock = DelayAndTailMock::new(0, 0.25);
@@ -1033,10 +749,8 @@ mod tests {
 
     #[test]
     fn recipe_edit_during_async_vst3_bounce_does_not_cancel_or_drop_bounce() {
-        let (scratch, mut app, _osu) = open_test_map("se-vst3-bounce-concurrent-edit");
-        let clap = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(1) };
-        let row = app.document().unwrap().composer.lanes.iter().position(|l| l == &clap).unwrap();
-        app.open_sample_editor_for_lane(row).unwrap();
+        let (scratch, mut app, osu) = open_test_map("se-vst3-bounce-concurrent-edit");
+        app.open_sample_editor_for_file(&osu.with_file_name("normal-hitclap.wav")).unwrap();
         settle(&mut app);
 
         let _slot_id = app.sample_editor_attach_mock_vst3("GainDrop", Box::new(DelayAndTailMock::new(0, 0.25)));

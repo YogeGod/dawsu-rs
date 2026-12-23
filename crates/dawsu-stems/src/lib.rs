@@ -10,7 +10,9 @@ pub mod download;
 pub mod onnx;
 
 pub use audio::{chunk_starts, interleaved_to_stereo_44100, resample_stereo_linear, separate_stereo_chunks, write_stereo_wav_atomic};
-pub use download::{download_file_atomic, ensure_onnxruntime_library, find_onnxruntime_library, onnxruntime_lib_filename, onnxruntime_package_entry};
+pub use download::{
+    download_file_atomic, download_folder_atomic, ensure_onnxruntime_library, find_onnxruntime_library, onnxruntime_lib_filename, onnxruntime_package_entry,
+};
 pub use onnx::run_htdemucs_onnx;
 
 use sha2::{Digest, Sha256};

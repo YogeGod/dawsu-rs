@@ -231,7 +231,7 @@ pub fn restore_links(file: &OsuFile, hits: &Hitsounds, links: &Links) -> Restore
     let Some(record) = links.for_digest(&digest) else {
         let kept = links.current.as_ref().or(links.pending.as_ref()).map(|r| r.placements.clone()).unwrap_or_default();
         let warning = (!kept.is_empty()).then(|| {
-            "The difficulty changed outside dawsu!, so its sound set links were not restored. The hits stay; the project keeps the links.".to_string()
+            "The difficulty changed outside dawsu!, so its saved hit links were not restored. The hits stay; the project keeps the links.".to_string()
         });
         return RestoredLinks { placements: None, kept, warning };
     };
@@ -288,7 +288,7 @@ pub fn restore_links(file: &OsuFile, hits: &Hitsounds, links: &Links) -> Restore
         }
     }
     let warning = (!missing.is_empty())
-        .then(|| format!("Link not restored for the sound set placed at {}: its hits changed. The hits stay; the project keeps the link.", missing.join(", ")));
+        .then(|| format!("Link not restored for the saved hit placed at {}: its hits changed. The hits stay; the project keeps the link.", missing.join(", ")));
     RestoredLinks { placements: Some(restored), kept, warning }
 }
 

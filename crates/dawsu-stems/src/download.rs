@@ -1,4 +1,4 @@
-//! Pinned downloads, SHA-256 verification, and ONNX Runtime package extraction.
+//! Pinned downloads, SHA-256 verification, and unpacking of what they hold.
 
 use crate::{
     ORT_PACKAGE_SHA256, ORT_PACKAGE_SIZE, ORT_PACKAGE_URL, ORT_RELEASE_VERSION, atomic_rename, file_matches_sha256, hex, models_dir, unique_temp_path,
@@ -140,6 +140,69 @@ pub fn download_file_atomic(
     write_result
 }
 
+/// Downloads the pinned zip at `url` and unpacks it as the folder `dest`, which gets that name
+/// only when all of its files are there.
+pub fn download_folder_atomic(
+    url: &str,
+    dest: &Path,
+    expected: (&str, u64),
+    cancel: &AtomicBool,
+    on_progress: impl FnMut(u64, Option<u64>),
+) -> Result<(), String> {
+    // Its own name: a cancelled download of the same folder may still be stopping.
+    let package = unique_temp_path(&dest.with_extension("zip"));
+    let result = download_file_atomic(url, &package, expected, cancel, on_progress).and_then(|()| unpack_folder(&package, dest, cancel));
+    let _ = fs::remove_file(&package);
+    result
+}
+
+fn unpack_folder(package: &Path, dest: &Path, cancel: &AtomicBool) -> Result<(), String> {
+    let file = File::open(package).map_err(|e| format!("Could not open the download: {e}"))?;
+    let mut zip = zip::ZipArchive::new(BufReader::new(file)).map_err(|e| format!("Could not read the download: {e}"))?;
+    let tmp = unique_temp_path(dest);
+    let result = (0..zip.len()).try_for_each(|index| unpack_entry(&mut zip, index, &tmp, cancel)).and_then(|()| {
+        if cancel.load(Ordering::SeqCst) {
+            return Err("Cancelled".into());
+        }
+        replace_folder(&tmp, dest).map_err(|e| format!("Could not save the unpacked folder: {e}"))
+    });
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&tmp);
+    }
+    result
+}
+
+fn unpack_entry(zip: &mut zip::ZipArchive<BufReader<File>>, index: usize, to: &Path, cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::SeqCst) {
+        return Err("Cancelled".into());
+    }
+    let failed = |e: io::Error| format!("Could not unpack the download: {e}");
+    let mut entry = zip.by_index(index).map_err(|e| failed(e.into()))?;
+    let path = to.join(entry.enclosed_name().ok_or("The download has a file outside its folder.")?);
+    if entry.is_dir() {
+        return fs::create_dir_all(path).map_err(failed);
+    }
+    path.parent().map_or(Ok(()), fs::create_dir_all).map_err(failed)?;
+    io::copy(&mut entry, &mut File::create(path).map_err(failed)?).map_err(failed)?;
+    Ok(())
+}
+
+/// Gives the complete folder `new` the name `dest`. A folder of that name, with files missing,
+/// goes away only after that.
+fn replace_folder(new: &Path, dest: &Path) -> io::Result<()> {
+    if !dest.exists() {
+        return atomic_rename(new, dest);
+    }
+    let old = unique_temp_path(dest);
+    atomic_rename(dest, &old)?;
+    if let Err(error) = atomic_rename(new, dest) {
+        let _ = atomic_rename(&old, dest);
+        return Err(error);
+    }
+    let _ = fs::remove_dir_all(&old);
+    Ok(())
+}
+
 fn checksum_refusal(url: &str) -> String {
     format!(
         "The downloaded file is not the one dawsu! expects, so it was not used ({url}). \
@@ -212,6 +275,37 @@ mod tests {
     #[test]
     fn download_client_builds_with_configured_timeouts() {
         assert!(build_http_client().is_ok());
+    }
+
+    #[test]
+    fn a_folder_download_appears_complete_or_not_at_all() {
+        let scratch = Scratch::new("folder-download");
+        let root = scratch.path("soundfonts");
+        fs::create_dir_all(&root).unwrap();
+        let (package, dest) = (root.join("Glass.zip"), root.join("Glass"));
+        let go = AtomicBool::new(false);
+        fs::write(&package, b"not a zip").unwrap();
+        assert!(unpack_folder(&package, &dest, &go).is_err());
+        write_package(&package, &[("Glass.sfz", b"<region>"), ("../outside.txt", b"no")]);
+        assert!(unpack_folder(&package, &dest, &go).is_err());
+        assert!(!dest.exists() && !root.join("outside.txt").exists());
+
+        write_package(&package, &[("Glass.sfz", b"<region>"), ("samples/A#4.flac", b"sound")]);
+        assert_eq!(unpack_folder(&package, &dest, &AtomicBool::new(true)), Err("Cancelled".into()));
+        assert!(!dest.exists(), "cancelled while it unpacks");
+        unpack_folder(&package, &dest, &go).unwrap();
+        assert_eq!(fs::read(dest.join("samples/A#4.flac")).unwrap(), b"sound");
+
+        // An incomplete folder is replaced as a whole, and stays as it was when that fails.
+        fs::remove_file(dest.join("Glass.sfz")).unwrap();
+        let broken = root.join("broken.zip");
+        write_package(&broken, &[("Glass.sfz", b"<region>"), ("../outside.txt", b"no")]);
+        assert!(unpack_folder(&broken, &dest, &go).is_err());
+        assert!(!dest.join("Glass.sfz").exists() && dest.join("samples/A#4.flac").is_file());
+        fs::remove_file(&broken).unwrap();
+        unpack_folder(&package, &dest, &go).unwrap();
+        assert!(dest.join("Glass.sfz").is_file(), "a missing file comes back");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 2, "no temporary files stay");
     }
 
     #[test]

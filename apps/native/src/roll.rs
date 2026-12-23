@@ -222,6 +222,7 @@ impl Roll {
                 ctx.request_repaint_after(std::time::Duration::from_millis(50));
             }
         }
+        ribbon_instrument::poll_free_soundfont(ctx, app, self);
         if self.generating {
             if let Some(outcome) = app.take_keysounds_bounce_result() {
                 self.generating = false;

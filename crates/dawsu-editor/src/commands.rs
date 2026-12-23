@@ -357,13 +357,26 @@ impl KeyMap {
         }
     }
 
-    /// A user's key change: `id` gets exactly `combinations`, taken away from any other command.
+    /// A user's key change: `id` gets exactly `combinations`. Those it did not have yet are taken
+    /// away from any other command; one it shares with a command of another screen stays shared.
     pub fn change(&mut self, id: &str, combinations: &[KeyCombination]) {
+        let had = self.keys_of(id).to_vec();
         for (_, keys) in &mut self.keys {
-            keys.retain(|k| !combinations.contains(k));
+            keys.retain(|k| !combinations.contains(k) || had.contains(k));
         }
         self.keys.retain(|(i, _)| i != id);
         self.keys.push((id.to_owned(), combinations.to_vec()));
+    }
+
+    /// Gives `id` its keys of `base` back. Another command keeps one of them only if it has it
+    /// in `base` too: some commands of different screens share a key.
+    pub fn reset(&mut self, id: &str, base: &KeyMap) {
+        let keys = base.keys_of(id);
+        for (other, theirs) in &mut self.keys {
+            theirs.retain(|key| !keys.contains(key) || base.keys_of(other).contains(key));
+        }
+        self.keys.retain(|(other, _)| other != id);
+        self.keys.push((id.to_owned(), keys.to_vec()));
     }
 
     /// Every command the combination is on, in map order.

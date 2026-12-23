@@ -117,11 +117,10 @@ fn wrapped_cradle_b64() -> String {
     base64_encode(&raw)
 }
 
-#[test]
-fn rebuild_checklist_modal_filters_pieces_preserves_midi_and_upserts_preset_in_place() {
-    let scratch = Scratch::new("kittest-drum-rebuild-modal");
-    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Rebuild Kit (Tests) [Test].osu");
-    let mut harness = build_harness(&scratch);
+/// A copied map in Drums mode with a live Matt Garstka kit and the Drum Map Editor open.
+pub(super) fn open_with_garstka(scratch: &Scratch, file_name: &str) -> egui_kittest::Harness<'static, crate::Native> {
+    let map_path = copy_fixture_map(scratch, "synthetic/custom-samples-and-edges.osu", file_name);
+    let mut harness = build_harness(scratch);
     open_copied_map(&mut harness, map_path);
 
     // Enter Drums mode and attach a live Matt Garstka Drum VST3 with a Cradle snapshot state.
@@ -143,6 +142,13 @@ fn rebuild_checklist_modal_filters_pieces_preserves_midi_and_upserts_preset_in_p
         native.drum_ui.editor = true;
     }
     harness.run_steps(3);
+    harness
+}
+
+#[test]
+fn rebuild_checklist_modal_filters_pieces_preserves_midi_and_upserts_preset_in_place() {
+    let scratch = Scratch::new("kittest-drum-rebuild-modal");
+    let mut harness = open_with_garstka(&scratch, "dawsu! - Rebuild Kit (Tests) [Test].osu");
 
     // Open the Rebuild modal from inside Drum Map Editor -> renders above the editor modal.
     harness.get_by_label("Rebuild from instrument").click();

@@ -225,7 +225,7 @@ fn color_row(ui: &mut egui::Ui, label: &str, color: &mut Color32) -> bool {
 }
 
 fn theme_ron_path() -> PathBuf {
-    dawsu_application::data_folder().join("theme.ron")
+    crate::prefs::data::folder().join("theme.ron")
 }
 
 fn hex_of(c: Color32) -> String {

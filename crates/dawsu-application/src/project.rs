@@ -307,7 +307,8 @@ impl LaneLayout {
         let mut seen = BTreeSet::new();
         self.folder_order.retain(|group| SAMPLE_FOLDERS.contains(&group.as_str()) && seen.insert(group.clone()));
         self.folder_order.extend(SAMPLE_FOLDERS.into_iter().filter(|group| !seen.contains(*group)).map(str::to_string));
-        self.collapsed_folders.retain(|group| SAMPLE_FOLDERS.contains(&group.as_str()));
+        // "other" is the timeline's "Other lanes in this map" group.
+        self.collapsed_folders.retain(|group| SAMPLE_FOLDERS.contains(&group.as_str()) || group == "other");
         self.collapsed_families =
             self.collapsed_families.iter().filter_map(|family| lane_identity(&format!("Skin|{family}")).map(|lane| super::lane_name(&lane))).collect();
     }

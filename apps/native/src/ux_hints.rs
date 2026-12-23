@@ -81,9 +81,9 @@ pub fn disabled_reason(id: &str, ctx: &HintContext<'_>) -> Option<&'static str> 
         }
         "soundSetPlacement" => {
             if ctx.rules.keys_mode {
-                Some("Switch out of Keysounds mode to edit sound set placements.")
+                Some("Switch out of Keysounds mode to edit saved hit placements.")
             } else if !ctx.rules.placement {
-                Some("Place a sound set on the timeline first.")
+                Some("Place a saved hit on the timeline first.")
             } else {
                 None
             }

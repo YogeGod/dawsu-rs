@@ -48,13 +48,14 @@ pub fn make_toast(input: &Input, id: u64) -> Toast {
     }
 }
 
-/// `pushToast`: newest first; coalesces duplicate non-sticky `"Saved"` toasts so a single save
-/// plus its post-save sweep never stacks two `"Saved"` cards; over the cap the oldest timed toast
-/// goes, a sticky one never.
+/// `pushToast`: newest first; the same message again replaces its card, and duplicate non-sticky
+/// `"Saved"` toasts coalesce so a single save plus its post-save sweep never stacks two `"Saved"`
+/// cards; over the cap the oldest timed toast goes, a sticky one never.
 pub fn push_toast(list: &[Toast], item: Toast, cap: usize) -> Vec<Toast> {
     let coalesce_saved = !item.sticky && item.title == "Saved";
-    let mut next = vec![item];
-    next.extend(list.iter().filter(|t| !(coalesce_saved && !t.sticky && t.title == "Saved")).cloned());
+    let same = |t: &Toast| (t.tone, &t.title, &t.body) == (item.tone, &item.title, &item.body);
+    let mut next = vec![item.clone()];
+    next.extend(list.iter().filter(|t| !same(t) && !(coalesce_saved && !t.sticky && t.title == "Saved")).cloned());
     while next.len() > cap {
         let Some(oldest) = next.iter().rposition(|t| !t.sticky) else { break };
         next.remove(oldest);
@@ -200,6 +201,15 @@ mod tests {
     }
 
     /// Tauri's toasts.test.mjs, case for case (the action and markup cases aside).
+    /// Recording of 19 December: a refused shortcut key pressed twice left two equal error cards.
+    #[test]
+    fn the_same_message_twice_is_one_card() {
+        let refused = |id| make_toast(&Input { tone: "error", title: "Shortcut".into(), body: "This key is unavailable.".into(), ..Input::default() }, id);
+        let other = make_toast(&input("error", "Shortcut"), 2);
+        let list = push_toast(&push_toast(&push_toast(&[], refused(1), 3), other, 3), refused(3), 3);
+        assert_eq!(ids(&list), [3, 2], "the newest copy stays, a different text keeps its own card");
+    }
+
     #[test]
     fn toasts_behave_as_tauri_s() {
         let toast = make_toast(&input("", "Saved"), 7);
@@ -220,21 +230,21 @@ mod tests {
 
         let mut list = Vec::new();
         for id in 1..=4 {
-            list = push_toast(&list, make_toast(&input("error", ""), id), 3);
+            list = push_toast(&list, make_toast(&input("error", &id.to_string()), id), 3);
         }
         assert_eq!(ids(&list), [4, 3, 2, 1]);
 
         let mut list = Vec::new();
         for (id, tone) in [(1, ""), (2, "error"), (3, ""), (4, "")] {
-            list = push_toast(&list, make_toast(&input(tone, ""), id), 3);
+            list = push_toast(&list, make_toast(&input(tone, &id.to_string()), id), 3);
         }
         assert_eq!(ids(&list), [4, 3, 2]);
-        list = push_toast(&list, make_toast(&input("", ""), 5), 3);
+        list = push_toast(&list, make_toast(&input("", "5"), 5), 3);
         assert_eq!(ids(&list), [5, 4, 2]);
 
         let mut list = Vec::new();
         for id in 1..=3 {
-            list = push_toast(&list, make_toast(&Input::default(), id), 2);
+            list = push_toast(&list, make_toast(&input("", &id.to_string()), id), 2);
         }
         assert_eq!(ids(&list), [3, 2]);
 

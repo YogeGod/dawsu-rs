@@ -279,6 +279,10 @@ impl DrumMapLibrary {
     /// files never collide with built-in preset GUIDs or previously imported entries.
     pub(crate) fn import_and_save(&mut self, data_root: &Path, mut map: DrumMap) -> Result<DrumMap, String> {
         self.ensure_loaded(data_root);
+        // The same file again: its saved map, not a numbered copy of it.
+        if let Some(saved) = self.find_by_name_ci(&map.name).filter(|saved| saved.rows == map.rows) {
+            return Ok(saved.clone());
+        }
         let used: HashSet<String> = map.rows.iter().map(|r| r.id.clone()).collect();
         map.id = self.next_guid(&used);
         map.name = self.unique_name(&map.name);

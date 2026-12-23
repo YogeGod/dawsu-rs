@@ -40,7 +40,7 @@ On the Start screen, the **Ready** bar tracks four quick setup steps:
    - dawsu! indexes your `osu!.db` / Songs folder locally so you can search thousands of mapsets by artist, title, mapper, difficulty, tags, or `BeatmapSetID` right on the Start screen.
    - In **Folders…** (or **Preferences → Folders**), you can also set a **Hitsound library** folder for your personal sample packs so they appear in the right-hand **Side Panel** (**View → Side Panel** → **Media** → **Hitsound Library**).
 3. **Shortcuts:** Confirm **osu! editor controls** (wheel scrolls time, <kbd>Alt</kbd>+wheel zooms, osu! editor shortcuts) or **DAW-like keys** (wheel scrolls lanes, <kbd>Ctrl</kbd>+wheel zooms in time, <kbd>1</kbd>–<kbd>4</kbd> pick tools).
-   - View or rebind any shortcut in **Preferences → Shortcuts** (or **Help → Shortcuts**).
+   - View or rebind any shortcut in **Preferences → Shortcuts** (or **Help → Shortcuts**). Choose there too what the mouse wheel does over the timeline.
    - Press <kbd>Ctrl</kbd>+<kbd>K</kbd> anywhere in the editor to open the **Command palette** and search every menu command and shortcut.
 4. **First map:** Click **Try practice mapset** on the Start screen for a safe, built-in two-difficulty sandbox, or open any mapset from your **Songs folder**.
 

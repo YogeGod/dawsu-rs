@@ -10,7 +10,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const MAX_FINGERPRINT_FRAMES: usize = 72_000;
 pub const MAX_QUERY_RESULTS: usize = 500;
 pub const FINGERPRINT_DIM: usize = 11;
-const CACHE_VERSION: u32 = 2;
+/// 3: the drum tags follow the new rules in `drum_classify`.
+const CACHE_VERSION: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -331,12 +331,34 @@ impl Application {
         Ok(())
     }
 
-    /// Resets all shortcuts in the active preset back to their default bindings.
+    /// Takes one key off a command.
+    pub fn remove_shortcut(&mut self, id: &str, key: KeyCombination) {
+        let keys: Vec<_> = self.shell.keymap.keys_of(id).iter().copied().filter(|other| *other != key).collect();
+        let mut map = self.shell.keymap.clone();
+        map.change(id, &keys);
+        self.install_shortcuts(map, format!("Removed {key} from {id}."));
+    }
+
+    /// Whether the user changed the keys of a command.
+    pub fn shortcut_is_changed(&self, id: &str) -> bool {
+        self.shell.preferences.key_overrides.get(&self.shell.preferences.key_preset).is_some_and(|changed| changed.contains_key(id))
+    }
+
+    /// Gives a command its preset keys back, also from commands that have them now.
+    pub fn reset_shortcut(&mut self, id: &str) {
+        let base = KeyMap::from_preset(self.shell.catalogue.definitions(), preset(&self.shell.preferences.key_preset));
+        let mut map = self.shell.keymap.clone();
+        map.reset(id, &base);
+        self.install_shortcuts(map, format!("Reset the shortcuts for {id}."));
+    }
+
+    /// Resets all shortcuts and the wheel in the active preset back to its own.
     pub fn reset_shortcuts(&mut self) {
         let definitions = self.shell.catalogue.definitions();
         let name = &self.shell.preferences.key_preset;
         let map = KeyMap::from_preset(definitions, preset(name));
         let status = format!("Reset shortcuts for the {name} preset.");
+        self.shell.preferences.wheel.remove(crate::wheel::preset_name(name == "osu!"));
         self.install_shortcuts(map, status);
     }
 
@@ -437,6 +459,30 @@ impl Application {
 mod tests {
     use super::*;
     use dawsu_test_support::Scratch;
+
+    #[test]
+    fn one_key_comes_off_and_a_reset_takes_only_the_commands_own_keys_back() {
+        let mut app = Application::headless();
+        let before = app.shortcuts().into_iter().map(|(id, _, keys)| (id.to_owned(), keys)).collect::<Vec<_>>();
+        let (undo, redo) = (app.shell.keymap.keys_of("undo").to_vec(), app.shell.keymap.keys_of("redo").to_vec());
+        app.change_shortcut("undo", Some(KeyCombination::plain(Key::F7))).unwrap();
+        app.change_shortcut("undo", Some(redo[0])).unwrap();
+        assert!(app.shortcut_is_changed("undo") && app.shortcut_is_changed("redo") && !app.shortcut_is_changed("play"));
+        app.remove_shortcut("undo", undo[0]);
+        assert_eq!(app.shell.keymap.keys_of("undo")[undo.len() - 1..], [KeyCombination::plain(Key::F7), redo[0]]);
+
+        app.reset_shortcut("redo");
+        assert_eq!(app.shell.keymap.keys_of("redo"), redo);
+        assert!(!app.shell.keymap.keys_of("undo").contains(&redo[0]), "redo has its key back");
+        app.reset_shortcut("undo");
+        assert_eq!(app.shortcuts().into_iter().map(|(id, _, keys)| (id.to_owned(), keys)).collect::<Vec<_>>(), before);
+
+        // Every command back to its own keys is the preset again, also where two screens share a key.
+        for (id, _) in &before {
+            app.reset_shortcut(id);
+        }
+        assert_eq!(app.shortcuts().into_iter().map(|(id, _, keys)| (id.to_owned(), keys)).collect::<Vec<_>>(), before);
+    }
 
     #[test]
     fn shortcut_v1_uses_aliases_keeps_first_conflict_and_roundtrips_active_preset() {

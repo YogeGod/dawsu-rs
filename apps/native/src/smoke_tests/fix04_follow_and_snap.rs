@@ -505,3 +505,23 @@ fn daw_plain_wheel_pans_when_lanes_fit_without_seeking() {
     assert!(harness.state().view.start_ms > before);
     assert_eq!(harness.state().app.visual_position_ms(), playhead);
 }
+
+#[test]
+fn the_users_wheel_choice_replaces_the_presets() {
+    use dawsu_application::wheel::{WheelAction, WheelKeys};
+    let scratch = Scratch::new("wheel-choice");
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, write_tempo_shift_map(&scratch, 5000));
+    harness.state_mut().app.choose_key_preset("DAW");
+    harness.state_mut().app.choose_wheel(WheelKeys::None, Some(WheelAction::Zoom));
+    harness.run_steps(3);
+    let over_lanes = harness.state().view.header_rects[0].1.right_center() + egui::vec2(80., 0.);
+    let zoom = harness.state().view.ms_per_px;
+    super::scroll_at(&mut harness, over_lanes, 80.);
+    assert!(harness.state().view.ms_per_px < zoom, "the plain wheel zooms now");
+
+    harness.state_mut().app.choose_wheel(WheelKeys::None, Some(WheelAction::Nothing));
+    let before = (harness.state().view.ms_per_px, harness.state().view.start_ms);
+    super::scroll_at(&mut harness, over_lanes, 80.);
+    assert_eq!((harness.state().view.ms_per_px, harness.state().view.start_ms), before);
+}

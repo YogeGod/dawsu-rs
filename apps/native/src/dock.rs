@@ -104,7 +104,7 @@ impl Section {
 
 /// Where the order is kept (Tauri keeps it in localStorage under `dawsu.inspectorOrder`).
 fn order_file() -> std::path::PathBuf {
-    dawsu_application::data_folder().join("inspector-order.json")
+    crate::prefs::data::folder().join("inspector-order.json")
 }
 
 /// `readSavedOrder` and `normalizeOrder`: the kept order, or the default when there is none.

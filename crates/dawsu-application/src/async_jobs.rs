@@ -44,7 +44,7 @@ enum DrumVstBounceWorkerDone {
     },
     Rendered {
         revision: Box<DrumRevision>,
-        plan: Vst3DrumExportPlan,
+        plan: Box<Vst3DrumExportPlan>,
         outputs: Vec<BounceOutput>,
         hit_sources: Vec<DrumVstSource>,
         staged_samples: Vec<DrumVstProcessedSample>,
@@ -69,7 +69,7 @@ pub(crate) enum KeysoundsBounceWorkerDone {
 }
 
 struct MixerFxAddWorkerOutput {
-    generation: u64,
+    seq: u64,
     strip_key: String,
     config: FxSlotConfig,
     result: Result<(HostSession<ProcessTransport>, Option<String>), String>,
@@ -81,7 +81,6 @@ type Vst3ScanResult = Result<(Vst3ScanReport, Vst3Blacklist, bool), Vst3Error>;
 
 struct MixerFxRestoreWorkerOutput {
     seq: u64,
-    generation: u64,
     outcomes: Vec<RestoreSlotOutcome>,
 }
 
@@ -103,8 +102,10 @@ pub(crate) struct AsyncJobsState {
     pub(crate) keysounds_bounce: Option<mpsc::Receiver<KeysoundsBounceWorkerOutput>>,
     pub(crate) keysounds_bounce_result: Option<Result<Value, String>>,
     mixer_fx_add: Option<mpsc::Receiver<MixerFxAddWorkerOutput>>,
-    mixer_fx_restore: Option<mpsc::Receiver<MixerFxRestoreWorkerOutput>>,
-    mixer_fx_restore_seq: u64,
+    /// Effects of an opened map, or copied ones, whose plug-ins are loading.
+    mixer_fx_restore: Vec<mpsc::Receiver<MixerFxRestoreWorkerOutput>>,
+    /// Goes up when the effects of the open difficulty go away: a load from before is not wanted.
+    mixer_fx_load_seq: u64,
     mixer_fx_result: Option<Result<MixerFxSnapshot, String>>,
     sound_set_save: Option<mpsc::Receiver<Result<(String, usize), SaveSetError>>>,
     sound_set_save_result: Option<Result<(), SaveSetError>>,
@@ -119,13 +120,25 @@ pub(crate) struct AsyncJobsState {
 }
 
 impl AsyncJobsState {
+    /// Whether an effect that the user added to a strip is loading.
+    pub(crate) fn is_adding_mixer_fx(&self) -> bool {
+        self.mixer_fx_add.is_some()
+    }
+
+    /// The effects go away, so the ones still loading are not wanted any more. A Save keeps them.
+    pub(crate) fn drop_mixer_fx_loads(&mut self) {
+        self.mixer_fx_load_seq = self.mixer_fx_load_seq.wrapping_add(1);
+        self.mixer_fx_restore.clear();
+        (self.mixer_fx_add, self.mixer_fx_result) = (None, None);
+    }
+
     pub(crate) fn is_active(&self) -> bool {
         self.vst3_scan.is_some()
             || self.drum_vst_bounce.is_some()
             || self.keysounds_vst3_load.is_some()
             || self.keysounds_bounce.is_some()
             || self.mixer_fx_add.is_some()
-            || self.mixer_fx_restore.is_some()
+            || !self.mixer_fx_restore.is_empty()
             || self.sound_set_save.is_some()
             || self.keysounds_preview_rx.is_some()
             || self.drum_presets.is_active()
@@ -234,9 +247,9 @@ impl Application {
         Some(Err("Drum VST3 load was cancelled.".into()))
     }
 
-    #[cfg(test)]
+    /// Loads an effect in the background; [`Self::take_mixer_fx_job_result`] tells how it went.
     pub fn spawn_mixer_fx_add_insert(&mut self, strip: &str, plugin_path: String, plugin_uid: Option<String>, name: Option<String>) -> Result<(), String> {
-        if self.jobs.async_jobs.mixer_fx_add.is_some() || self.jobs.async_jobs.mixer_fx_restore.is_some() {
+        if self.jobs.async_jobs.mixer_fx_add.is_some() || !self.jobs.async_jobs.mixer_fx_restore.is_empty() {
             return Err("Wait for the current mixer FX operation to finish.".into());
         }
         if self.plugins.mixer_fx.has_test_host() {
@@ -249,7 +262,7 @@ impl Application {
         let host_exe = self.plugins.vst3.host_executable().map_err(|e| e.to_string())?;
         let shm_name = self.plugins.vst3.next_shm_name();
         let sr = self.live_sample_rate();
-        let generation = self.doc_session.document_generation;
+        let seq = self.jobs.async_jobs.mixer_fx_load_seq;
         let pid = std::process::id();
         let warnings = self.plugins.vst3.warnings().clone();
         let (send, recv) = mpsc::channel();
@@ -269,20 +282,31 @@ impl Application {
                 bypassed: config.bypassed,
                 warnings,
             });
-            let _ = send.send(MixerFxAddWorkerOutput { generation, strip_key, config, result });
+            let _ = send.send(MixerFxAddWorkerOutput { seq, strip_key, config, result });
         });
         Ok(())
     }
 
     pub fn spawn_restore_mixer_fx_from_session(&mut self, saved: Option<MixerFxSession>) {
-        self.jobs.async_jobs.mixer_fx_restore_seq = self.jobs.async_jobs.mixer_fx_restore_seq.wrapping_add(1);
-        self.jobs.async_jobs.mixer_fx_restore = None;
+        self.jobs.async_jobs.drop_mixer_fx_loads();
         if self.plugins.mixer_fx.has_test_host() {
             self.restore_mixer_fx_from_session(saved);
             return;
         }
         let desired_slots = self.begin_mixer_fx_restore_session(saved);
+        self.load_mixer_fx(desired_slots);
+    }
+
+    /// Loads the plug-ins of `desired_slots`, which are in the session, in the background. One that
+    /// cannot load stays in its strip as unavailable.
+    pub(crate) fn load_mixer_fx(&mut self, desired_slots: Vec<FxSlotConfig>) {
         if desired_slots.is_empty() {
+            return;
+        }
+        #[cfg(test)]
+        if self.plugins.mixer_fx.has_test_host() {
+            let sr = self.live_sample_rate();
+            self.plugins.mixer_fx.load_slots_now(&mut self.plugins.vst3, sr, &desired_slots);
             return;
         }
         let host_exe = match self.plugins.vst3.host_executable() {
@@ -295,8 +319,7 @@ impl Application {
             }
         };
         let sr = self.live_sample_rate();
-        let generation = self.doc_session.document_generation;
-        let seq = self.jobs.async_jobs.mixer_fx_restore_seq;
+        let seq = self.jobs.async_jobs.mixer_fx_load_seq;
         let pid = std::process::id();
         let warnings = self.plugins.vst3.warnings().clone();
         let specs: Vec<(FxSlotConfig, String)> = desired_slots
@@ -307,7 +330,7 @@ impl Application {
             })
             .collect();
         let (send, recv) = mpsc::channel();
-        self.jobs.async_jobs.mixer_fx_restore = Some(recv);
+        self.jobs.async_jobs.mixer_fx_restore.push(recv);
         self.bump_view_revision();
 
         std::thread::spawn(move || {
@@ -330,18 +353,17 @@ impl Application {
                 });
                 outcomes.push((slot, res));
             }
-            let _ = send.send(MixerFxRestoreWorkerOutput { seq, generation, outcomes });
+            let _ = send.send(MixerFxRestoreWorkerOutput { seq, outcomes });
         });
     }
 
-    #[cfg(test)]
     pub fn take_mixer_fx_job_result(&mut self) -> Option<Result<MixerFxSnapshot, String>> {
         self.jobs.async_jobs.mixer_fx_result.take()
     }
 
     pub fn spawn_save_sound_set_from_selection(&mut self, map: PathBuf, name: String) -> Result<(), SaveSetError> {
         if self.jobs.async_jobs.sound_set_save.is_some() {
-            return Err(SaveSetError::Refused("Wait for the current sound set save to finish.".into()));
+            return Err(SaveSetError::Refused("Wait for the current saved hit save to finish.".into()));
         }
         let prepared = self.prepare_save_sound_set_from_selection(&map, &name)?;
         let (send, recv) = mpsc::channel();
@@ -402,7 +424,7 @@ impl Application {
                     } else if self.jobs.busy || self.is_stroke_open() {
                         Err("Finish the current operation before committing rendered drums.".into())
                     } else {
-                        self.finish_rendered_drum_vst_samples(plan, outputs, hit_sources, staged_samples)
+                        self.finish_rendered_drum_vst_samples(*plan, outputs, hit_sources, staged_samples)
                             .map(|(plan, outputs)| DrumVstBounceOutcome::Rendered { plan, outputs })
                     }
                 }
@@ -487,10 +509,13 @@ impl Application {
             self.bump_view_revision();
         }
 
-        if let Some(msg) = try_take_channel(&mut self.jobs.async_jobs.mixer_fx_add) {
+        // A Save that runs right now would refuse the new effect, so it waits for its turn.
+        if !self.jobs.busy
+            && let Some(msg) = try_take_channel(&mut self.jobs.async_jobs.mixer_fx_add)
+        {
             self.jobs.async_jobs.mixer_fx_result = Some(match msg {
                 Ok(done) => {
-                    if done.generation != self.doc_session.document_generation || self.doc_session.document.is_none() {
+                    if done.seq != self.jobs.async_jobs.mixer_fx_load_seq || self.doc_session.document.is_none() {
                         if let Ok((mut session, _)) = done.result {
                             let _ = session.quit();
                         }
@@ -504,12 +529,17 @@ impl Application {
             self.bump_view_revision();
         }
 
-        if let Some(msg) = try_take_channel(&mut self.jobs.async_jobs.mixer_fx_restore) {
-            if let Ok(done) = msg {
-                if done.seq != self.jobs.async_jobs.mixer_fx_restore_seq
-                    || done.generation != self.doc_session.document_generation
-                    || self.doc_session.document.is_none()
-                {
+        let mut loaded = Vec::new();
+        self.jobs.async_jobs.mixer_fx_restore.retain(|loading| match loading.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => true,
+            done => {
+                loaded.push(done.ok());
+                false
+            }
+        });
+        for done in loaded {
+            if let Some(done) = done {
+                if done.seq != self.jobs.async_jobs.mixer_fx_load_seq || self.doc_session.document.is_none() {
                     for (_, res) in done.outcomes {
                         if let Ok((mut session, _)) = res {
                             let _ = session.quit();
@@ -529,7 +559,7 @@ impl Application {
                     Ok(())
                 }
                 Ok(Err(err)) => Err(err),
-                Err(()) => Err(SaveSetError::Refused("Sound set save stopped unexpectedly.".into())),
+                Err(()) => Err(SaveSetError::Refused("Saved hit save stopped unexpectedly.".into())),
             });
             self.bump_view_revision();
         }
@@ -588,6 +618,41 @@ Version: Normal
             std::thread::sleep(Duration::from_millis(5));
         }
         panic!("timed out polling async job");
+    }
+
+    /// A Save gives the document a new generation, but the difficulty and its effects stay.
+    #[test]
+    fn an_effect_that_loads_during_a_save_is_kept_and_one_that_loads_during_a_close_is_not() {
+        let scratch = Scratch::new("fx-load-save");
+        let map = scratch.path("map.osu");
+        std::fs::write(&map, MINIMAL_MAP).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(map);
+        poll_until(&mut app, |app| app.document().is_some() && !app.is_busy());
+        let slot: FxSlotConfig = serde_json::from_str(r#"{"slot_id":"fx-1","plugin_path":"C:/Gone.vst3","name":"Gone"}"#).unwrap();
+        for closes in [false, true] {
+            let saved = MixerFxSession { strips: [("master".to_owned(), vec![slot.clone()])].into() };
+            let loading = app.begin_mixer_fx_restore_session(Some(saved));
+            let (send, recv) = mpsc::channel();
+            app.jobs.async_jobs.mixer_fx_restore.push(recv);
+            let (_adding, added) = mpsc::channel();
+            app.jobs.async_jobs.mixer_fx_add = Some(added);
+            let seq = app.jobs.async_jobs.mixer_fx_load_seq;
+            if closes {
+                app.unload_all_mixer_fx();
+            } else {
+                app.doc_session.document_generation += 1;
+            }
+            let loaded = send.send(MixerFxRestoreWorkerOutput { seq, outcomes: vec![(loading[0].clone(), Err("the file is gone".into()))] });
+            app.poll();
+            assert_eq!(loaded.is_err(), closes);
+            assert_eq!(app.jobs.async_jobs.is_adding_mixer_fx(), !closes, "the next difficulty can add effects at once");
+            assert_eq!(app.ensure_no_effect_loads().is_err(), !closes, "a bounce waits for the effect that is being added");
+            assert_eq!(app.start_mixer_write().unwrap_err().starts_with("Wait until the effect is loaded"), !closes, "so does the list of new versions");
+            if !closes {
+                assert_eq!(app.mixer_fx_snapshot().strips["master"][0].unavailable_reason.as_deref(), Some("the file is gone"), "the load counts");
+            }
+        }
     }
 
     #[test]
@@ -893,7 +958,7 @@ Version: Normal
 
         let (_set_send, set_recv) = mpsc::channel();
         app.jobs.async_jobs.sound_set_save = Some(set_recv);
-        assert!(app.has_disk_write_in_flight(), "sound set save writes the set");
+        assert!(app.has_disk_write_in_flight(), "saved hit save writes the set");
         assert!(!app.is_busy());
         app.jobs.async_jobs.sound_set_save = None;
 
@@ -1032,7 +1097,7 @@ Version: Normal
         app.spawn_save_sound_set_from_selection(map_canonical.clone(), "KickSet".into()).unwrap();
         assert!(app.has_active_background_jobs());
         poll_until(&mut app, |a| !a.has_active_background_jobs());
-        app.take_save_sound_set_result().expect("sound set save result").expect("saved");
+        app.take_save_sound_set_result().expect("saved hit save result").expect("saved");
         assert!(app.sound_set_library().unwrap().sets.iter().any(|s| s.name == "KickSet"));
 
         // 4. Non-blocking close_document_nonblocking

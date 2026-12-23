@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// What Reset in the placement window does (`reset_sound_set_placement`).
-const RESET_TIP: &str = "Put the sounds you edited by hand back as the set placed them (Ctrl+Z undoes this)";
+const RESET_TIP: &str = "Put the sounds you edited by hand back as they were placed (Ctrl+Z undoes this)";
 
 #[derive(Default)]
 pub struct SoundSets {
@@ -38,10 +38,10 @@ pub(crate) fn place_sound_set_files(app: &mut Application, map_path: &Path, file
         }
     }
     if placed == 0 {
-        return Err(errors.into_iter().next().unwrap_or_else(|| "No sound sets were placed.".into()));
+        return Err(errors.into_iter().next().unwrap_or_else(|| "No saved hits were placed.".into()));
     }
     if !errors.is_empty() {
-        app.set_status(format!("Placed {placed} of {} sound sets ({} skipped).", files.len(), errors.len()));
+        app.set_status(format!("Placed {placed} of {} saved hits ({} skipped).", files.len(), errors.len()));
     }
     Ok(placed)
 }
@@ -68,8 +68,8 @@ impl SoundSets {
         let Some(id) = scene.and_then(|s| s.placement) else {
             crate::toasts::show(crate::toasts::Input {
                 tone: "info",
-                title: "Sound set placement".into(),
-                body: "Select hits from a placed sound set first.".into(),
+                title: "Saved hit placement".into(),
+                body: "Select a placed saved hit first.".into(),
                 ..Default::default()
             });
             return;
@@ -81,7 +81,7 @@ impl SoundSets {
                 self.placement = Some(view);
             }
             Err(error) => {
-                crate::toasts::show(crate::toasts::Input { tone: "error", title: "Sound set placement".into(), body: error, ..Default::default() });
+                crate::toasts::show(crate::toasts::Input { tone: "error", title: "Saved hit placement".into(), body: error, ..Default::default() });
             }
         }
     }
@@ -102,13 +102,13 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
 
     if state.place_open {
         let mut open = true;
-        let spec = crate::chrome::ModalSpec::new("place-sound-set", "Place sound set", 480.0);
+        let spec = crate::chrome::ModalSpec::new("place-sound-set", "Place saved hit", 480.0);
         crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
             m.body(|ui| {
                 let p = crate::theme::palette();
                 ui.horizontal(|ui| {
                     let filter_w = if state.search.is_empty() { 240.0 } else { 212.0 };
-                    ui.add(egui::TextEdit::singleline(&mut state.search).hint_text("Filter sound sets…").desired_width(filter_w));
+                    ui.add(egui::TextEdit::singleline(&mut state.search).hint_text("Filter saved hits…").desired_width(filter_w));
                     if !state.search.is_empty() && ui.small_button("×").on_hover_text("Clear filter").clicked() {
                         state.search.clear();
                     }
@@ -117,14 +117,14 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                     }
                     if crate::chrome::secondary_button(ui, "From file…", map.is_some()).on_disabled_hover_text("Open a difficulty first").clicked()
                         && let Some(map_path) = map.as_ref()
-                        && let Some(files) = rfd::FileDialog::new().set_title("Place sound set files").add_filter("Sound set", &["dawsuset"]).pick_files()
+                        && let Some(files) = rfd::FileDialog::new().set_title("Open saved hit files").add_filter("Saved hit", &["dawsuset"]).pick_files()
                         && !files.is_empty()
                     {
                         match place_sound_set_files(app, map_path, &files) {
                             Ok(count) if count > 0 => {
                                 crate::toasts::show(crate::toasts::Input {
                                     tone: "success",
-                                    title: if count == 1 { "Sound set placed".into() } else { format!("Placed {count} sound sets") },
+                                    title: if count == 1 { "Saved hit placed".into() } else { format!("Placed {count} saved hits") },
                                     body: "Press Ctrl+Z to undo.".into(),
                                     ..Default::default()
                                 });
@@ -151,7 +151,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                         );
                     } else {
                         if lib.reading {
-                            ui.label(RichText::new("Reading library sets…").color(p.secondary).small());
+                            ui.label(RichText::new("Reading saved hits…").color(p.secondary).small());
                         }
                         let q = state.search.trim().to_lowercase();
                         egui::ScrollArea::vertical().id_salt("place-sound-set-list").max_height(300.0).show(ui, |ui| {
@@ -166,9 +166,9 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                                     let place_disabled_tip = if map.is_none() {
                                         "Open a difficulty first"
                                     } else if set.duplicate {
-                                        "Duplicate sound set ID"
+                                        "Duplicate saved hit ID"
                                     } else {
-                                        "Sound set file is missing"
+                                        "Saved hit file is missing"
                                     };
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         if ui.add_enabled(can_place, egui::Button::new("Place").small()).on_disabled_hover_text(place_disabled_tip).clicked()
@@ -212,7 +212,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                                 });
                             }
                             if shown == 0 {
-                                ui.label(RichText::new("No matching sound sets.").color(p.secondary));
+                                ui.label(RichText::new("No matching saved hits.").color(p.secondary));
                             }
                         });
                     }
@@ -252,11 +252,11 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                 }
                 if placed > 0 {
                     if skipped > 0 {
-                        app.set_status(format!("Placed {placed} of {} sound sets ({skipped} skipped).", ids.len()));
+                        app.set_status(format!("Placed {placed} of {} saved hits ({skipped} skipped).", ids.len()));
                     }
                     crate::toasts::show(crate::toasts::Input {
                         tone: "success",
-                        title: if placed == 1 { "Sound set placed".into() } else { format!("Placed {placed} sound sets") },
+                        title: if placed == 1 { "Saved hit placed".into() } else { format!("Placed {placed} saved hits") },
                         body: "Press Ctrl+Z to undo.".into(),
                         ..Default::default()
                     });
@@ -280,7 +280,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
         let mut enter = false;
         let mut do_save = false;
         let can_save = map.is_some() && !state.save_name.trim().is_empty();
-        let spec = crate::chrome::ModalSpec::new("save-sound-set", "Save selection as sound set", 400.0);
+        let spec = crate::chrome::ModalSpec::new("save-sound-set", "Save hit for reuse", 400.0);
         crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
             m.body(|ui| {
                 let p = crate::theme::palette();
@@ -297,7 +297,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
             m.footer(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if crate::chrome::primary_button(ui, "Save", can_save)
-                        .on_disabled_hover_text(if map.is_none() { "Open a difficulty first" } else { "Enter a name for the sound set" })
+                        .on_disabled_hover_text(if map.is_none() { "Open a difficulty first" } else { "Enter a name for the saved hit" })
                         .clicked()
                     {
                         do_save = true;
@@ -317,7 +317,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
             let name = state.save_name.trim().to_string();
             match app.save_sound_set_from_selection(map_path, &name) {
                 Ok(()) => {
-                    crate::toasts::show(crate::toasts::Input { tone: "success", title: format!("Saved sound set \"{name}\""), ..Default::default() });
+                    crate::toasts::show(crate::toasts::Input { tone: "success", title: format!("Saved hit \"{name}\""), ..Default::default() });
                     state.save_name.clear();
                     state.save_open = false;
                 }
@@ -333,7 +333,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
         let mut open = true;
         let mut close_now = false;
         let view_snap = state.placement.clone();
-        let spec = crate::chrome::ModalSpec::new("sound-set-placement", "Sound set placement", 420.0);
+        let spec = crate::chrome::ModalSpec::new("sound-set-placement", "Saved hit placement", 420.0);
         crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
             m.body(|ui| {
                 let p = crate::theme::palette();
@@ -378,7 +378,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                     if view.newer && crate::chrome::primary_button(ui, "Update from library", true).clicked() {
                         match app.update_sound_set(&view.set_id) {
                             Ok(()) => {
-                                crate::toasts::show(crate::toasts::Input { tone: "success", title: "Sound set updated".into(), ..Default::default() });
+                                crate::toasts::show(crate::toasts::Input { tone: "success", title: "Saved hit updated".into(), ..Default::default() });
                                 state.error = None;
                                 state.placement_gain_draft = None;
                                 state.placement = app.sound_set_placement(id).ok();
@@ -403,7 +403,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                     if crate::chrome::danger_button(ui, "Unlink", false, true).clicked() {
                         match app.unlink_sound_set_placement(id) {
                             Ok(()) => {
-                                crate::toasts::show(crate::toasts::Input { tone: "info", title: "Sound set unlinked".into(), ..Default::default() });
+                                crate::toasts::show(crate::toasts::Input { tone: "info", title: "Saved hit unlinked".into(), ..Default::default() });
                                 close_now = true;
                             }
                             Err(error) => state.error = Some(error),
@@ -429,7 +429,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
     // Pending sound-set library update prompts from the backend.
     if let Some(prompt) = app.sound_set_prompts().first().cloned() {
         let mut open = true;
-        let spec = crate::chrome::ModalSpec::new("sound-set-prompt", "Sound set updated in library", 460.0);
+        let spec = crate::chrome::ModalSpec::new("sound-set-prompt", "Saved hit updated in library", 460.0);
         crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
             m.body(|ui| {
                 ui.label(format!("\"{}\" changed in your hitsound library ({} placements in this map).", prompt.name, prompt.placements));
@@ -442,12 +442,12 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                     if crate::chrome::primary_button(ui, "Update placements", true).clicked()
                         && let Err(error) = app.answer_sound_set_prompt(&prompt.set_id, true)
                     {
-                        crate::toasts::show(crate::toasts::Input { tone: "error", title: "Sound set update failed".into(), body: error, ..Default::default() });
+                        crate::toasts::show(crate::toasts::Input { tone: "error", title: "Saved hit update failed".into(), body: error, ..Default::default() });
                     }
                     if crate::chrome::secondary_button(ui, "Keep current", true).clicked()
                         && let Err(error) = app.answer_sound_set_prompt(&prompt.set_id, false)
                     {
-                        crate::toasts::show(crate::toasts::Input { tone: "error", title: "Sound set prompt failed".into(), body: error, ..Default::default() });
+                        crate::toasts::show(crate::toasts::Input { tone: "error", title: "Saved hit prompt failed".into(), body: error, ..Default::default() });
                     }
                 });
             });
@@ -544,7 +544,7 @@ mod tests {
         harness.run_steps(3);
         click(&mut harness, "Reset");
         assert!(harness.query_by_label("An earlier step failed.").is_none(), "Reset worked, so the old error is gone");
-        assert_eq!(super::RESET_TIP, "Put the sounds you edited by hand back as the set placed them (Ctrl+Z undoes this)");
+        assert_eq!(super::RESET_TIP, "Put the sounds you edited by hand back as they were placed (Ctrl+Z undoes this)");
     }
 
     #[test]

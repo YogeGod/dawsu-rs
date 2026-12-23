@@ -24,6 +24,31 @@
 - The new [Hitsounds] difficulty that Export can make keeps the mapset's own sound files. Before, Export stopped on many mapsets with custom samples.
 - A recovery copy opens again after a Save that found a mixed sound or a blank hitnormal already in place.
 - **Edit > Remove unused sounds…** lists the lanes without hits and the audio files that no difficulty or storyboard plays, and removes the ones you tick. dawsu! copies the files to its own folder first.
+- **Lane options** has three buttons: **All lanes**, **Kit only** and **Used only**. Click **Other lanes in this map** to fold that group. It shows how many lanes it holds.
+- **Rebuild from instrument** has a search box and two filters: the core kit, or the drums your map uses. Play each sound with ▶ before you tick it.
+- In **Drum Map Setup**, click a row to hear the drum. Double-click its sound to edit it in the Sample Editor. Three switches moved into **Options**.
+- Pick your own color for the kick, snare and hat guides over the waveform. dawsu! remembers the colors, the width and the contrast.
+- The Sample Editor shows the name of the drum you edit, and says what **Bounce & Replace lane** and **Bounce to new lane** change.
+- **Media** shows which lane plays each file of the mapset. **Unused** lists the files that this difficulty does not play. A folder can now hold 100,000 files instead of 8,000.
+- **Bounce VST3 Kit…** lets you choose how many files each drum gets. **Render and commit** does both in one click, and stops when a sound is cut off or the files are too big.
+- Every effect in the Mixer has its own button above the fader. Click it to open the effect, right-click it to turn it on or off, and drag it to another strip to copy it.
+- **Write into sounds…** in the Mixer makes new versions of your sounds with the fader volume and the effects in them, because osu! plays the sounds without the Mixer. Listen to each sound before and after. <kbd>Ctrl</kbd>+<kbd>Z</kbd> brings the old sounds back.
+- The Sample Editor and the Mixer now show the same effects for a lane. An effect you add in one shows in the other, and stays when you close the Sample Editor. **Bounce & Replace lane** writes the effects that are on into the sound; they then leave the list. The fader keeps its place.
+- What you set in an effect's own window is now saved with the map, also when you close that window with its X or quit dawsu!.
+- Drum sounds get the right drum more often when dawsu! sorts them by how they sound, above all toms, hi-hats and cymbals. dawsu! listens to your sounds once again for this.
+- **Import MIDI…** with a drum kit on puts the notes on the kit's drums. Before, kick, snare, hat and crash could land on the plain osu! lanes. Pick a drum for each note the kit does not know, or leave it out.
+- **Sound sets** are now called **Saved hits** in menus and messages. Your saved files stay the same.
+- The DAW-like keys follow the toolbar: <kbd>1</kbd> Select, <kbd>2</kbd> Draw, <kbd>3</kbd> Erase. Keys you changed yourself stay.
+- Choose what the mouse wheel does over the timeline, alone and with Ctrl, Alt, Shift or Ctrl+Shift: **Preferences > Shortcuts** (#311).
+- **Shortcuts** shows every key of a command. Add more keys, remove one, or reset one command. **Find by key** lists what a key does, and dawsu! asks before it takes a key from another command.
+- Share your colors: **Preferences > Colors** saves and loads theme files. **Back to my colors** brings yours back (#312).
+- **Map Preview** works for osu!catch: fruits, droplets and bananas fall in time and light up when their hitsound plays. There is no catcher and no skin.
+- **Free SoundFonts** in the Keysounds instrument menu: an upright piano, glass bells, a Spanish guitar and synth drums. One click downloads an instrument and loads it. All are public domain, so you may use the sounds in any map, also ranked ones.
+- **Help > Free plug-ins…** lists free drums, synths and effects with links to their makers' pages. dawsu! downloads and installs none of them.
+- An SFZ instrument with several takes of one note plays the first take. Before, it played all of them at once.
+- The import buttons in **Media** say what they do: **Add 5 lanes** or **Replace matching slots (5)**.
+- Importing the same drum map again uses the saved one instead of adding a numbered copy.
+- The same error twice shows as one message.
 
 ## 2.4.0-beta.1 (2026-12-21)
 

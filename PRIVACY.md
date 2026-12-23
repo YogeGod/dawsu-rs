@@ -9,12 +9,13 @@
 
 ## What dawsu! sends over the internet
 
-dawsu! goes online in only two cases:
+dawsu! goes online in only three cases:
 
 | Feature | When | Hosts | What is sent | Opt-out / control |
 | :--- | :--- | :--- | :--- | :--- |
 | **Updates** | At start-up (optional) or when you click **Check for updates** | `api.github.com`, `github.com` | Standard HTTPS request with `User-Agent: dawsu-updater/<version>` | Toggle **Check for updates automatically** off in **Preferences → Updates** |
 | **+ Stem model download** | Only the first time you run **+ Stem** (or after removing the model) | `huggingface.co`, `api.nuget.org` | Standard HTTPS request with `User-Agent: dawsu-stem-separation/1.0` | Never runs unless you start **+ Stem** |
+| **Free SoundFonts** | Only when you click a download under **Free SoundFonts** | `github.com` | Standard HTTPS request with `User-Agent: dawsu-stem-separation/1.0` | Never runs unless you click it |
 
 ### 1. Update check and update download (GitHub)
 
@@ -28,6 +29,12 @@ dawsu! goes online in only two cases:
 - **To whom:** `huggingface.co` (the stem separation model) and `api.nuget.org` (the ONNX Runtime library that runs the model). Hugging Face may redirect the download to its own file servers.
 - **What is sent:** A normal HTTPS request with the `User-Agent` `dawsu-stem-separation/1.0`. No audio is uploaded. Stem separation runs on your own CPU, and the stems stay on your computer. **+ Stem** is a listening aid only: it never places hits.
 
+### 3. Free SoundFonts (GitHub)
+
+- **When:** Only when you click an instrument that says **download** under **Free SoundFonts** in the Keysounds instrument menu. dawsu! checks its SHA-256 and keeps it in the data folder, so each one is downloaded once.
+- **To whom:** `github.com`, where the FreePats project publishes its instruments. GitHub may redirect the download to its own file servers.
+- **What is sent:** A normal HTTPS request with the same `User-Agent` as the **+ Stem** download. Nothing about your maps is sent.
+
 ### What those services can see
 
 Like any website you visit, GitHub, Hugging Face, and NuGet see your IP address, the time of the request, and the normal request data (the file requested and the `User-Agent` above). Their own privacy policies apply to that data. dawsu! does not send them anything else.
@@ -35,6 +42,7 @@ Like any website you visit, GitHub, Hugging Face, and NuGet see your IP address,
 ### Other things to know
 
 - **Help links:** **Wiki**, **FAQ**, and **Report a bug…** in the **Help** menu, and the **Privacy note** link in **Preferences → Updates**, open a GitHub page in your own web browser. dawsu! itself sends nothing there.
+- **Free plug-ins:** The **Free plug-ins…** list opens the makers' own pages in your web browser. dawsu! downloads and installs none of them.
 - **VST3 plug-ins:** Third-party VST3 instruments you load run their own code. Some plug-ins go online on their own (for example for licence checks). That is between you and the plug-in maker; dawsu! does not control it.
 - **AI:** dawsu! has no generative AI and no cloud AI. The only machine-learning component is the optional **+ Stem** separation model, which runs locally on your CPU.
 
@@ -49,7 +57,7 @@ dawsu! keeps its data in one folder on your computer:
 | **Windows** | `%LOCALAPPDATA%\dawsu-rs` *(usually `C:\Users\<you>\AppData\Local\dawsu-rs`)* |
 | **macOS & Linux** | `$XDG_DATA_HOME/dawsu` when set, otherwise `~/.local/share/dawsu` |
 
-This folder holds your settings (`preferences.json`), backups made before each save, Shared Base data, projects and sessions, recovery copies of unsaved work, your saved drum maps (**Drum Map Setup → Drum maps**) and sample presets, cached stems and the **+ Stem** model, downloaded updates, and crash logs. **Preferences → Updates → Open crash logs folder** (or **Help → Open crash log folder**) opens it directly.
+This folder holds your settings (`preferences.json`), backups made before each save, Shared Base data, projects and sessions, recovery copies of unsaved work, your saved drum maps (**Drum Map Setup → Drum maps**) and sample presets, cached stems and the **+ Stem** model, downloaded free SoundFonts, downloaded updates, and crash logs. **Preferences → Updates → Open crash logs folder** (or **Help → Open crash log folder**) opens it directly.
 
 One exception: **Try practice mapset** unpacks the built-in practice mapset into a `dawsu-practice` folder in your system temp folder (`%TEMP%` on Windows, usually `$TMPDIR` or `/tmp` on macOS and Linux), so practice edits never mix with your real data. Saves of the practice mapset keep their backups in that folder too, not in the data folder.
 

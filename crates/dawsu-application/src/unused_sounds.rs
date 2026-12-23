@@ -8,8 +8,9 @@ use crate::sweep::{KeepRules, is_kept_by_rules, map_stamps, project_texts, sweep
 use crate::{Application, layers, pending, recovery};
 use dawsu_foundation::SampleIdentity;
 use std::collections::BTreeSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
 const OTHER_SESSION: &str = "Another dawsu! window has this mapset open. Close it first.";
@@ -164,13 +165,43 @@ pub fn find_unused_sounds(request: UnusedSoundsRequest) -> Result<UnusedSounds, 
     Ok(found)
 }
 
+/// The files the open difficulty's text plays: as it is on disk, with the slider ticks picked since.
+/// Working them out reads the whole difficulty, and Media asks after each edit, so they are kept
+/// until that text or the list of files in its folder changes.
+#[derive(Default)]
+pub(crate) struct PlayedOnDisk(Mutex<Option<(u64, BTreeSet<String>)>>);
+
+impl PlayedOnDisk {
+    fn names(&self, document: &crate::Document) -> BTreeSet<String> {
+        let mut hasher = DefaultHasher::new();
+        (document.file.to_bytes(), &document.files).hash(&mut hasher);
+        let of = hasher.finish();
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, names)) = kept.as_ref().filter(|(kept_of, _)| *kept_of == of) {
+            return names.clone();
+        }
+        let names = pending::played_names(&document.file, &document.files);
+        *kept = Some((of, names.clone()));
+        names
+    }
+}
+
 impl Application {
+    /// The mapset files the open difficulty plays, lowercased: those of the hits and sliders shown
+    /// now, and those of its text, which also plays blank hitnormals, mixes and picked slider ticks.
+    pub fn played_files(&self) -> BTreeSet<String> {
+        let Some(document) = self.doc_session.document.as_ref() else { return BTreeSet::new() };
+        let on_disk = self.doc_session.played_on_disk.names(document);
+        let names = pending::hit_files(document.composer.hitsounds()).into_iter().chain(on_disk);
+        names.map(|name| name.replace('\\', "/").to_ascii_lowercase()).collect()
+    }
+
     /// The request for [`find_unused_sounds`], with the lanes that have no hits already in it.
     pub fn unused_sounds_request(&self) -> Result<UnusedSoundsRequest, String> {
         let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
         let hits = document.composer.hitsounds();
         let files = |hits| pending::hit_files(hits).into_iter().map(|name| name.replace('\\', "/"));
-        let hit_files: BTreeSet<String> = files(hits).collect();
+        let hit_files = self.played_files();
         let undo_files = document.composer.history.states().flat_map(files).filter(|name| !hit_files.contains(name)).collect();
         let empty = hits.moments().iter().all(|moment| moment.hits().next().is_none());
         // Default hitsound mode always shows its 12 lanes, so there they cannot be removed.
@@ -307,6 +338,48 @@ mod tests {
         // soft-hitwhistle2 shares index 2 with a played clap, but nothing plays it.
         assert_eq!(names(&find(&app)), ["old kick.wav", "sb/bang.wav", "soft-hitclap4.wav", "soft-hitwhistle2.wav"]);
         assert_eq!(dawsu_osu_format::list_folder(&scratch.path("mapset")).unwrap(), before);
+    }
+
+    /// Save puts a blank hitnormal beside a clap that is alone. No lane has it, but osu! plays it.
+    #[test]
+    fn a_blank_hitnormal_counts_as_played_after_a_save_and_after_reopening() {
+        let (_scratch, mut app) = mapset("unused-blank");
+        let map = app.document().unwrap().path.clone();
+        app.doc_session.document.as_mut().unwrap().composer.apply("Clap only", |hits| {
+            hits.set_moment_state(dawsu_hitsounding::MomentId(0), 70, [(clap(4), 70)]);
+        });
+        app.save();
+        settle(&mut app);
+        if app.save_review_pending() {
+            app.answer_save_review(true);
+            settle(&mut app);
+        }
+        assert!(app.error().is_none() && !app.is_dirty(), "{:?}", app.error());
+        for when in ["saved", "reopened"] {
+            let played = app.played_files();
+            assert!(played.contains("soft-hitnormal4.wav") && played.contains("soft-hitclap4.wav"), "{when}: {played:?}");
+            assert!(!played.contains("soft-hitwhistle2.wav"), "{when}: {played:?}");
+            app.open_now(crate::OpenSource::Map(map.clone()));
+            settle(&mut app);
+        }
+    }
+
+    /// A picked slider tick is in no hit and no lane, and before Save not in the file on disk.
+    #[test]
+    fn an_unsaved_slider_tick_keeps_its_file() {
+        let scratch = Scratch::new("unused-tick");
+        let dir = scratch.path("mapset");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("hard.osu"), format!("{HEAD}Hard{TAIL}100,100,1000,2,0,L|380:100,1,280\n")).unwrap();
+        fs::write(dir.join("soft-slidertick2.wav"), crate::sample_checks::encode_pcm16_wav(&[0.3; 2_400], 44_100, 1).unwrap()).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.open_now(crate::OpenSource::Map(dir.join("hard.osu")));
+        settle(&mut app);
+        let file = "soft-slidertick2.wav".to_owned();
+        assert!(!app.played_files().contains(&file) && names(&find(&app)).contains(&file));
+        let tick = app.document().unwrap().composer.hitsounds().bodies()[0].ticks()[0].ms();
+        app.set_slider_tick_override(0, tick, Some((SampleSet::Soft, 2))).unwrap();
+        assert!(app.played_files().contains(&file) && !names(&find(&app)).contains(&file));
     }
 
     #[test]

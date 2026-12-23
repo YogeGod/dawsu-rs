@@ -53,6 +53,7 @@ impl Application {
         self.check_set_versions_when_read();
         self.poll_media_preview();
         self.poll_sample_editor();
+        self.poll_mixer_write();
         self.poll_stem_separation();
         self.poll_async_jobs();
         self.poll_preview_skin_audio();

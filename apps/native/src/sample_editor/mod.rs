@@ -34,6 +34,16 @@ pub struct SampleEditorUiState {
     pub space_armed: bool,
     was_open: bool,
     pub(crate) docked: bool,
+    /// The drum map's name for the edited lane, shown before its file name.
+    pub(crate) drum_name: Option<String>,
+}
+
+/// The drum map's name for the lane the Sample Editor edits.
+pub fn drum_name(app: &Application, scene: Option<&dawsu_application::view::SceneSnapshot>) -> Option<String> {
+    let target = app.sample_editor_target_lane()?;
+    let lane = app.document()?.composer.lanes.iter().position(|lane| lane == target)?;
+    let row = scene?.drum_rows.iter().flatten().find(|row| row.drum_row_index.is_some() && (row.row == Some(lane) || row.rows.contains(&lane)))?;
+    row.name.clone()
 }
 
 /// Intercepts `Space` (only once Play has been pressed in Sample Editor), `Ctrl+Z`,
@@ -272,7 +282,11 @@ fn show_toolbar(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSna
             state.docked = true;
         }
         let current = app.document().and_then(|d| d.composer.lanes.get(app.active_lane())).is_some_and(|lane| Some(lane) == app.sample_editor_target_lane());
-        ui.label(RichText::new(&snap.target_label).strong().color(if current { p.accent } else { p.text }));
+        let title = match &state.drum_name {
+            Some(name) => format!("{name} · {}", snap.target_label),
+            None => snap.target_label.clone(),
+        };
+        ui.label(RichText::new(title).strong().color(if current { p.accent } else { p.text }));
         ui.separator();
 
         let play_label = if snap.is_playing { "Stop" } else { "Play" };
@@ -305,7 +319,9 @@ fn show_toolbar(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSna
         if ui.add_enabled(snap.can_redo, egui::Button::new("Redo")).on_hover_text("Redo sample edit (Ctrl+Shift+Z)").clicked() {
             app.sample_editor_redo();
         }
-        if ui.add_enabled(snap.is_dirty, egui::Button::new("Reset")).on_hover_text("Reset all sample edits").clicked() {
+        // The Mixer's effects of a lane stay, so on their own they are nothing to reset.
+        let edited = !snap.recipe.is_default() || snap.layer_b_label.is_some() || !snap.shared_with_mixer && snap.is_dirty;
+        if ui.add_enabled(edited, egui::Button::new("Reset")).on_hover_text("Reset all sample edits").clicked() {
             app.sample_editor_reset();
         }
     });
@@ -465,6 +481,7 @@ fn show_bounce_bar(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditor
     ui.horizontal(|ui| {
         let replace_btn = ui
             .add_enabled(snap.can_replace_lane && !busy, egui::Button::new("Bounce & Replace lane").min_size(vec2(150.0, 28.0)))
+            .on_hover_text("Every hit on this lane plays the new sound. Ctrl+Z in the timeline brings the old one back.")
             .on_disabled_hover_text("Unavailable for slider-body or standalone samples; use Bounce to new lane or Save WAV copy.");
         if replace_btn.clicked()
             && let Err(err) = app.sample_editor_start_bounce(SampleBounceTarget::ReplaceLane, false)
@@ -474,6 +491,7 @@ fn show_bounce_bar(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditor
 
         let new_lane_btn = ui
             .add_enabled(snap.can_bounce_new_lane && !busy, egui::Button::new("Bounce to new lane").min_size(vec2(140.0, 28.0)))
+            .on_hover_text("Adds the new sound as its own lane without hits. The lanes you have keep their sounds.")
             .on_disabled_hover_text("Open a difficulty to add a bounced lane.");
         if new_lane_btn.clicked()
             && let Err(err) = app.sample_editor_start_bounce(SampleBounceTarget::NewLane, false)
@@ -481,7 +499,9 @@ fn show_bounce_bar(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditor
             app.set_error(Some(err));
         }
 
-        let save_btn = ui.add_enabled(!busy, egui::Button::new("Save WAV copy…").min_size(vec2(120.0, 28.0)));
+        let save_btn = ui
+            .add_enabled(!busy, egui::Button::new("Save WAV copy…").min_size(vec2(120.0, 28.0)))
+            .on_hover_text("Saves the new sound as a file you choose. The map stays as it is.");
         if save_btn.clicked()
             && let Some(dest) = pick_save_wav_path(&snap.target_label)
             && let Err(err) = app.sample_editor_start_bounce(SampleBounceTarget::SaveWav(dest), false)
@@ -494,6 +514,18 @@ fn show_bounce_bar(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditor
             ui.label(RichText::new("Bouncing with VST3 FX…").size(11.0).color(crate::theme::palette().muted));
         }
     });
+    ui.label(RichText::new(bounce_result(snap)).size(11.0).color(crate::theme::palette().muted));
+}
+
+/// What the bounce buttons do to the map, in one line.
+fn bounce_result(snap: &SampleEditorSnapshot) -> String {
+    let layers = if snap.layer_b_label.is_some() { "Layer A and Layer B become one sound. " } else { "" };
+    let effect = if snap.can_replace_lane {
+        format!("Replace changes {}. New lane keeps it and adds a lane.", snap.target_label)
+    } else {
+        "The sound you opened stays as it is.".into()
+    };
+    format!("{layers}{effect}")
 }
 
 fn pick_save_wav_path(target_label: &str) -> Option<PathBuf> {

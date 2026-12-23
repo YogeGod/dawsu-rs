@@ -207,7 +207,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut state = Closing::default();
         request_close(&ctx, &mut app, &mut state);
-        assert!(!state.allowed, "the window must not close while a sound set save writes files");
+        assert!(!state.allowed, "the window must not close while a saved hit save writes files");
         assert_eq!(app.error(), Some("Wait for the current job to finish."));
 
         poll_until(&mut app, |a| !a.has_active_background_jobs());

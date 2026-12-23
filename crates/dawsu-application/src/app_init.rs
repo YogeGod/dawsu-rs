@@ -122,6 +122,7 @@ impl Application {
                 sample_watch: sample_watch::Watch::default(),
                 osu_watch: osu_watch::OsuWatch::default(),
                 silent_switch_decides: Default::default(),
+                played_on_disk: Default::default(),
             },
             playback: PlaybackState {
                 audio,
@@ -233,6 +234,8 @@ impl Application {
             plugins: PluginsState {
                 vst3,
                 mixer_fx: mixer_fx::MixerFxManager::default(),
+                mixer_write: None,
+                mixer_versions: Default::default(),
                 drum_vst: None,
                 drum_vst_loading: false,
                 drum_vst_job: None,
@@ -243,6 +246,7 @@ impl Application {
                 #[cfg(test)]
                 drum_vst_restore_hold: None,
                 stem_separation: stem_separation::StemSeparationManager::default(),
+                free_soundfont: None,
                 live_sync,
             },
             jobs: JobsState {

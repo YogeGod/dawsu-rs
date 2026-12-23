@@ -241,15 +241,15 @@ fn media_browser_ctrl_shift_multi_select_imports_and_drags_multiple_samples() {
         n.app.media_preview_snapshot().is_some_and(|s| Some(s.key.as_str()) == n.browser.selected_key() && !s.loading)
     });
     harness.run_steps(2);
-    // Click "Import selected (2)" -> adds both lanes in one undo step.
+    // Click "Add 2 lanes" -> adds both lanes in one undo step.
     let lanes_before = harness.state().lanes.rows.len();
-    harness.get_by_label("Import selected (2)").click();
+    harness.get_by_label("Add 2 lanes").click();
     harness.run_steps(3);
     wait_imports(&mut harness);
     assert_eq!(
         harness.state().lanes.rows.len(),
         lanes_before + 2,
-        "Import selected (2) must add both samples as lanes. error={:?}, status={}",
+        "Add 2 lanes must add both samples as lanes. error={:?}, status={}",
         harness.state().app.error(),
         harness.state().app.status()
     );

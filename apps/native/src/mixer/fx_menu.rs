@@ -3,7 +3,7 @@
 //! effects; the FX undo and redo. It stays open while you work in it; a click outside, Escape or
 //! the FX button again closes it.
 
-use super::{Mixer, latency_label, wet_dry_percent};
+use super::{Mixer, StripAsk, latency_label, wet_dry_percent};
 use dawsu_application::{Application, MixerFxSnapshot};
 use eframe::egui::{self, RichText};
 
@@ -27,6 +27,27 @@ pub fn show(button: &egui::Response, app: &mut Application, mixer: &mut Mixer, k
         ui.set_min_width(300.0);
         body(ui, app, mixer, key, label);
     });
+}
+
+/// Runs what an insert button above the fader of strip `key` asked for.
+pub(super) fn insert_ask(app: &mut Application, mixer: &mut Mixer, key: &str, ask: StripAsk) {
+    let result = match ask {
+        StripAsk::OpenInsert { slot_id } => app.mixer_fx_open_editor(key, &slot_id),
+        StripAsk::BypassInsert { slot_id, bypassed } => app.mixer_fx_set_bypass(key, &slot_id, bypassed),
+        StripAsk::CopyInsert(drag) => {
+            let from = mixer.fx.as_ref().and_then(|fx| fx.strips.iter().find(|(_, slots)| slots.iter().any(|s| s.slot_id == drag.slot_id)));
+            let Some(from) = from.map(|(strip, _)| strip.clone()) else { return };
+            app.mixer_fx_copy_insert(&from, &drag.slot_id, key)
+        }
+        _ => return,
+    };
+    match result {
+        Ok(snapshot) => {
+            mixer.fx = Some(snapshot);
+            mixer.fx_error = None;
+        }
+        Err(error) => app.set_error(Some(error)),
+    }
 }
 
 fn body(ui: &mut egui::Ui, app: &mut Application, mixer: &mut Mixer, key: &str, label: &str) {
@@ -61,6 +82,7 @@ fn body(ui: &mut egui::Ui, app: &mut Application, mixer: &mut Mixer, key: &str, 
     if fx.available_effects.is_empty() {
         ui.add_enabled(false, egui::Button::new("Add effect"));
         ui.label(RichText::new("Scan VST3 folders in Preferences to list effects.").small().weak());
+        crate::menus::free_plugins::button(ui);
     } else {
         ui.add_enabled_ui(slots.len() < MAX_INSERTS, |ui| {
             egui::containers::menu::SubMenuButton::new("Add effect").config(crate::list_filter::stay_open_menu_config()).ui(ui, |ui| {

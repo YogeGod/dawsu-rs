@@ -68,6 +68,9 @@ pub struct Preferences {
     pub key_preset: String,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub key_overrides: std::collections::BTreeMap<String, std::collections::BTreeMap<String, Vec<String>>>,
+    /// The user's choices for the mouse wheel by key preset: "Ctrl+Wheel" to "zoom" (`wheel.rs`).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub wheel: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
     pub protect_hitnormals: bool,
     pub clean_redundant_greenlines: bool,
     /// A hit drawn without a hitnormal gets a silent one in Save, Export and Copy hitsounds
@@ -119,6 +122,9 @@ pub struct Preferences {
     /// Render top workspace ribbon pills in compact icon-only mode (Wave 2 `W2-Q4`, default `false`).
     #[serde(default)]
     pub compact_toolbar: bool,
+    /// The drum guides' look, when it differs from the standard one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drum_guides: Option<crate::DrumGuidePreferences>,
     /// User-added custom sample folders shown in the Media tab Location selector (max 16).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom_media_folders: Vec<PathBuf>,
@@ -324,6 +330,7 @@ impl Default for Preferences {
             theme: 0,
             key_preset: "DAW".into(),
             key_overrides: Default::default(),
+            wheel: Default::default(),
             protect_hitnormals: false,
             clean_redundant_greenlines: false,
             silent_hitnormals: true,
@@ -342,6 +349,7 @@ impl Default for Preferences {
             reduced_motion: false,
             right_zone_tab: default_right_zone_tab(),
             compact_toolbar: false,
+            drum_guides: None,
             custom_media_folders: Vec::new(),
             media_auto_play: true,
             media_trim_to_attack: true,

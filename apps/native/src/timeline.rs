@@ -4,6 +4,7 @@
 
 use crate::lanes::{HeaderRow, header_rows, lane_caption, lane_sound};
 pub use crate::lanes::{LaneIcon, draw_lane_icon};
+use dawsu_application::wheel::{WheelAction, WheelKeys};
 use dawsu_application::{Application, drum_view::DrumRowSnapshot, view::SceneSnapshot};
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Stroke};
 
@@ -245,6 +246,8 @@ pub struct Lanes {
     pub hidden_skin: usize,
     /// Custom sample-set folder header colours (`normal`, `soft`, `drum` -> `#rrggbb`).
     pub folder_colours: std::collections::BTreeMap<String, String>,
+    /// The lanes under the "Other lanes in this map" divider.
+    pub others: crate::lanes::OtherLanes,
     /// Each moment's time, volume and the scene rows of its hits, for the overview's lane dots.
     pub overview: Vec<(f64, i32, Vec<usize>)>,
 }
@@ -327,6 +330,7 @@ pub fn lanes_with(scene: &SceneSnapshot, options: &crate::popovers::LaneOptions)
     rows.retain(|row| {
         let lane = &scene.lanes[row.scene_row];
         options.used.as_ref().is_none_or(|keys| keys.contains(&lane.key))
+            && !(options.kit_only && scene.other_lane_rows.contains(&row.scene_row))
             && crate::popovers::lane_matches(&[row.name.as_str(), lane.name.as_str(), lane.sample.as_deref().unwrap_or("")], &options.filter)
     });
     finish(scene, rows)
@@ -337,8 +341,12 @@ pub fn lanes_with(scene: &SceneSnapshot, options: &crate::popovers::LaneOptions)
 fn finish(scene: &SceneSnapshot, rows: Vec<Row>) -> Lanes {
     let (rows, others): (Vec<Row>, Vec<Row>) = rows.into_iter().partition(|r| !scene.other_lane_rows.contains(&r.scene_row));
     let mut lanes = finish_listed(scene, rows);
-    crate::lanes::append_other_lanes(&mut lanes.header, &mut lanes.rows, others);
+    lanes.others = crate::lanes::append_other_lanes(&mut lanes.header, &mut lanes.rows, others, others_folded(scene));
     lanes
+}
+
+fn others_folded(scene: &SceneSnapshot) -> bool {
+    scene.lane_layout.as_ref().is_some_and(|l| l.folder_collapsed(crate::lanes::OTHER_LANES_FOLDER))
 }
 
 fn finish_listed(scene: &SceneSnapshot, mut rows: Vec<Row>) -> Lanes {
@@ -350,7 +358,7 @@ fn finish_listed(scene: &SceneSnapshot, mut rows: Vec<Row>) -> Lanes {
         ["normal", "soft", "drum"].into_iter().filter_map(|g| layout.and_then(|l| l.folder_colour(g)).map(|c| (g.to_owned(), c.to_owned()))).collect();
     if layout.is_some_and(|l| l.plain_list()) {
         let header = (0..rows.len()).map(HeaderRow::Lane).collect();
-        return Lanes { rows, header, hidden_skin, folder_colours, overview: overview_moments(scene) };
+        return Lanes { rows, header, hidden_skin, folder_colours, others: Default::default(), overview: overview_moments(scene) };
     }
     let default_order = ["normal", "soft", "drum"].map(String::from);
     let order: Vec<&str> = layout.map_or(&default_order[..], |l| l.folder_order()).iter().map(String::as_str).collect();
@@ -358,7 +366,7 @@ fn finish_listed(scene: &SceneSnapshot, mut rows: Vec<Row>) -> Lanes {
     let mut header = header_rows(&groups, &order);
     // A folded folder keeps its row and hides its lanes (Tauri `collapsedFolders`).
     header.retain(|h| !matches!(h, HeaderRow::Lane(i) if rows[*i].group.is_some_and(|g| layout.is_some_and(|l| l.folder_collapsed(g)))));
-    Lanes { rows, header, hidden_skin, folder_colours, overview: overview_moments(scene) }
+    Lanes { rows, header, hidden_skin, folder_colours, others: Default::default(), overview: overview_moments(scene) }
 }
 
 /// The Drums view's rows, as the backend's drum view decided them (`SceneSnapshot::drum_rows`):
@@ -374,7 +382,11 @@ pub fn drum_lanes_of(scene: &SceneSnapshot, drums: &[DrumRowSnapshot]) -> Lanes 
 pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options: &crate::popovers::LaneOptions) -> Lanes {
     let all = lane_rows(scene, false);
     let (mut rows, mut header) = (Vec::new(), Vec::new());
+    let mut others = crate::lanes::OtherLanes { count: 0, folded: others_folded(scene) };
     for drum in drums {
+        if options.kit_only && drum.drum_row_index.is_none() {
+            continue;
+        }
         let members: Vec<usize> = if drum.rows.is_empty() { drum.row.into_iter().collect() } else { drum.rows.clone() };
         let lanes: Vec<_> = members.iter().filter_map(|&m| scene.lanes.get(m)).collect();
         let used = options.used.as_ref().is_none_or(|keys| lanes.iter().any(|l| keys.contains(&l.key)));
@@ -427,13 +439,17 @@ pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options
             ..lane.clone()
         };
         // Lanes the drum map does not bind follow the drums, under the "Other lanes" divider.
-        if drum.drum_row_index.is_none() && !header.contains(&HeaderRow::Divider) {
+        let other = drum.drum_row_index.is_none();
+        if other && others.count == 0 {
             header.push(HeaderRow::Divider);
         }
-        header.push(HeaderRow::Lane(rows.len()));
+        others.count += usize::from(other);
+        if !(other && others.folded) {
+            header.push(HeaderRow::Lane(rows.len()));
+        }
         rows.push(row);
     }
-    Lanes { rows, header, hidden_skin: 0, folder_colours: Default::default(), overview: overview_moments(scene) }
+    Lanes { rows, header, hidden_skin: 0, folder_colours: Default::default(), others, overview: overview_moments(scene) }
 }
 
 /// `familyMains`: each family's main lane among `lanes` (family, index): its lane 1, else its first
@@ -1146,9 +1162,9 @@ pub fn show(
         } else if keys.as_ref().is_some_and(|k| k.roll.wants_wheel()) || view.vol_handles.is_active() || view.volume_line.is_dragging() {
             // A velocity ramp or volume smart-handle drag is active: leave the wheel alone (M5).
         } else {
-            // The preset's wheel gestures (Tauri `wheelIntent`): DAW zooms with Ctrl, steps the
-            // snap with Alt and pans with Shift; osu! seeks with the plain wheel, zooms with Alt and
-            // steps the snap with Ctrl.
+            // The preset's wheel gestures, or the user's own (`status::wheel_action`): DAW zooms
+            // with Ctrl, steps the snap with Alt and pans with Shift; osu! seeks with the plain
+            // wheel, zooms with Alt and steps the snap with Ctrl.
             // Panning takes its own step: a wheel notch (a line) pans 17.5% of the view, as DAWs page
             // by a share of the view; trackpad points pan 1:1.
             let wheel = ui.input(|i| {
@@ -1172,13 +1188,19 @@ pub fn show(
                 let osu = app.preferences().key_preset == "osu!" || app.live_sync_osu_scroll_active();
                 // A trackpad swipe is never purely horizontal: its dominant axis decides.
                 let horizontal = dx.abs() > dy.abs();
-                let [rows, snap, zoom_time, pan, seek] = crate::status::wheel_intent(osu, ctrl, mods.shift, mods.alt, horizontal, true);
+                let held = WheelKeys::held(ctrl, mods.shift, mods.alt);
+                let action = match crate::status::wheel_action(app, osu, held) {
+                    _ if horizontal && held != WheelKeys::CtrlShift => WheelAction::Pan,
+                    // Lanes that all fit have nothing to scroll.
+                    WheelAction::ScrollLanes if keys.is_none() && max_scroll == 0.0 => WheelAction::Pan,
+                    action => action,
+                };
                 // egui's wheel is positive turning up, the browser's deltaY negative.
                 let up = dy > 0.0;
-                if rows {
+                if action == WheelAction::LaneHeight {
                     // Lane height, a step of 1.15 per notch (Tauri `flushWheel` rows).
                     actions.push(Action::RowHeight(crate::popovers::step_lane_height(app.row_height(), if up { 1.15 } else { 1.0 / 1.15 })));
-                } else if snap {
+                } else if action == WheelAction::Snap {
                     // Like osu!lazer: step through the snap's group, up finer, stopping at either end.
                     // Snap mode Objects has no divisor to step: the wheel leaves it as it is.
                     if let Some(document) = app.document().filter(|d| !crate::grid::objects_mode(d)) {
@@ -1189,21 +1211,20 @@ pub fn show(
                             actions.push(Action::Snap(next));
                         }
                     }
-                } else if zoom_time {
+                } else if action == WheelAction::Zoom {
                     let x = ui.input(|i| i.pointer.hover_pos()).map_or(0.0, |p| p.x - time_left);
                     crate::follow_ui::zoom_timeline(view, x, width, playhead_ms, (-f64::from(dy) * 0.0075).exp(), zoom_cap);
-                } else if pan || (!osu && keys.is_none() && mods.is_none() && max_scroll == 0.0) {
+                } else if action == WheelAction::Pan {
                     view.start_ms -= f64::from(if horizontal { pan_px.x } else { pan_px.y }) * view.ms_per_px;
                     actions.push(Action::TimelineInteract);
-                } else if seek {
-                    actions.push(Action::Command(match (up, mods.shift) {
+                } else if matches!(action, WheelAction::Seek | WheelAction::SeekFar) {
+                    actions.push(Action::Command(match (up, action == WheelAction::SeekFar) {
                         (true, false) => "seekBack",
                         (true, true) => "seekBackFar",
                         (false, false) => "seekForward",
                         (false, true) => "seekForwardFar",
                     }));
-                } else if keys.is_none() && !horizontal {
-                    // No gesture of the preset's: the wheel scrolls the lanes (the DAW preset's plain wheel).
+                } else if action == WheelAction::ScrollLanes && keys.is_none() {
                     view.row_scroll -= dy;
                 }
             }
@@ -1759,7 +1780,8 @@ pub fn show(
                 continue;
             }
             HeaderRow::Divider => {
-                painter.text(Pos2::new(rect.left() + 12.0, mid), Align2::LEFT_CENTER, crate::lanes::OTHER_LANES_LABEL, FontId::proportional(13.0), p.muted);
+                let at = Rect::from_min_max(Pos2::new(rect.left(), top), Pos2::new(time_left, top + ROW_H));
+                crate::lanes::paint_other_lanes(ui, &painter, at, lanes_data.others, &mut actions);
                 continue;
             }
             HeaderRow::Drum { name, index } => {

@@ -88,6 +88,100 @@ impl MixerFxManager {
         Ok(MixerFxMutation { changed: true, rebuild_graph: true, resync_cues: true, unload_after_graph: Vec::new() })
     }
 
+    /// Adds copies of the inserts `slot_ids` of strip `from`, with their current settings, at the
+    /// end of strip `to`, as one undo step. Returns the copies: their plug-ins still have to load,
+    /// as those of a saved session do. A plug-in that is missing stays in the list as unavailable.
+    pub fn add_copies(&mut self, vst3: &mut Vst3Manager, from: &str, slot_ids: &[String], to: &str) -> Result<(MixerFxMutation, Vec<FxSlotConfig>), String> {
+        let from = normalize_strip_key(from).ok_or_else(|| format!("Unknown mixer strip '{from}'."))?;
+        let to = normalize_strip_key(to).ok_or_else(|| format!("Unknown mixer strip '{to}'."))?;
+        if self.session.strips.get(&to).map_or(0, Vec::len) + slot_ids.len() > MAX_INSERTS_PER_STRIP {
+            return Err(format!("A mixer strip supports at most {MAX_INSERTS_PER_STRIP} insert effects."));
+        }
+        let mut copies = Vec::with_capacity(slot_ids.len());
+        for slot_id in slot_ids {
+            let source = find_slot_mut(&mut self.session, &from, slot_id)?.clone();
+            let source = self.with_current_settings(vst3, source);
+            // Also in the session: Undo sets every plug-in to what is in there.
+            find_slot_mut(&mut self.session, &from, slot_id)?.clone_from(&source);
+            copies.push(FxSlotConfig { slot_id: self.next_slot_id(), pinned: false, ..source });
+        }
+        let before = self.session.clone();
+        self.push_undo(before);
+        self.session.strips.entry(to).or_default().extend(copies.iter().cloned());
+        self.rebuild_lane_strip_ids();
+        self.revision = self.revision.wrapping_add(1);
+        Ok((MixerFxMutation { changed: true, rebuild_graph: true, resync_cues: true, unload_after_graph: Vec::new() }, copies))
+    }
+
+    /// `slot` with what its plug-in is set to right now in its active bank.
+    fn with_current_settings(&mut self, vst3: &mut Vst3Manager, mut slot: FxSlotConfig) -> FxSlotConfig {
+        if let Some(state) = self.capture_live_state(&slot.slot_id, vst3) {
+            match slot.active_bank {
+                AbBank::A => slot.state_a_b64 = Some(state),
+                AbBank::B => slot.state_b_b64 = Some(state),
+            }
+        }
+        slot
+    }
+
+    /// Stores what the plug-in is set to in the session, if its window is open: only there the
+    /// settings change without the session knowing.
+    fn keep_window_settings(&mut self, vst3: &mut Vst3Manager, strip_key: &str, slot_id: &str) {
+        let Ok(slot) = find_slot_mut(&mut self.session, strip_key, slot_id) else { return };
+        let slot = slot.clone();
+        if !self.slot_view(vst3, &slot).editor_open {
+            return;
+        }
+        let current = self.with_current_settings(vst3, slot);
+        if let Ok(slot) = find_slot_mut(&mut self.session, strip_key, slot_id) {
+            *slot = current;
+        }
+    }
+
+    /// Stores what every plug-in with an open window is set to in the session. True when that
+    /// changed it. A window closed with its own X is only hidden, so it still counts as open.
+    pub fn keep_open_window_settings(&mut self, vst3: &mut Vst3Manager) -> bool {
+        let slots = |(strip, slots): (&String, &Vec<FxSlotConfig>)| slots.iter().map(|slot| (strip.clone(), slot.slot_id.clone())).collect::<Vec<_>>();
+        let slots: Vec<(String, String)> = self.session.strips.iter().flat_map(slots).collect();
+        let before = self.session.clone();
+        for (strip, slot_id) in slots {
+            self.keep_window_settings(vst3, &strip, &slot_id);
+        }
+        let changed = self.session != before;
+        if changed {
+            self.revision = self.revision.wrapping_add(1);
+        }
+        changed
+    }
+
+    /// Empties `strip`, also in the undo and redo steps: its name belongs to another sound now.
+    pub fn forget_strip(&mut self, strip: &str) -> MixerFxMutation {
+        for step in self.undo_stack.iter_mut().chain(&mut self.redo_stack) {
+            step.strips.remove(strip);
+        }
+        let Some(slots) = self.session.strips.remove(strip) else { return MixerFxMutation::default() };
+        self.rebuild_lane_strip_ids();
+        self.revision = self.revision.wrapping_add(1);
+        let unload_after_graph = slots.into_iter().map(|slot| slot.slot_id).collect();
+        MixerFxMutation { changed: true, rebuild_graph: true, resync_cues: true, unload_after_graph }
+    }
+
+    /// The effects of `strip` that are not bypassed, in order, with their current settings. Only an
+    /// open plug-in window can have newer ones than the session: closing it keeps them there.
+    pub fn effects_that_are_on(&mut self, vst3: &mut Vst3Manager, strip: &str) -> Vec<FxSlotConfig> {
+        let slots = self.session.strips.get(strip).cloned().unwrap_or_default();
+        let on = slots.into_iter().filter(|slot| !slot.bypassed);
+        on.map(|slot| if self.slot_view(vst3, &slot).editor_open { self.with_current_settings(vst3, slot) } else { slot }).collect()
+    }
+
+    /// Loads the plug-ins of `slots` at once, as tests with a pretend host do.
+    #[cfg(any(test, feature = "mock-host"))]
+    pub fn load_slots_now(&mut self, vst3: &mut Vst3Manager, sample_rate_hz: u32, slots: &[FxSlotConfig]) {
+        for slot in slots {
+            self.spawn_slot_live(slot, vst3, sample_rate_hz);
+        }
+    }
+
     pub fn finish_spawned_add_insert(
         &mut self,
         vst3: &mut Vst3Manager,
@@ -163,14 +257,21 @@ impl MixerFxManager {
     pub fn finish_spawned_restore_slots(&mut self, outcomes: Vec<SpawnedSlotOutcome>, vst3: &mut Vst3Manager) -> bool {
         let mut any_attached = false;
         for (slot, result) in outcomes {
-            let still_present = self.session.strips.values().any(|slots| slots.iter().any(|s| s.slot_id == slot.slot_id));
-            if !still_present {
+            // Undo and Redo load what they bring back themselves.
+            let loaded = self.live.get(&slot.slot_id).is_some_and(|live| !matches!(live.backend, LiveBackend::Unavailable { .. }));
+            let current = self.session.strips.values().flatten().find(|s| !loaded && s.slot_id == slot.slot_id).cloned();
+            let Some(current) = current else {
                 if let Ok((mut session, _)) = result {
                     let _ = session.quit();
                 }
                 continue;
+            };
+            let _ = self.attach_spawned_slot(&current, vst3, result);
+            // What the user changed while it was loading counts.
+            let other_bank = current.active_bank != slot.active_bank;
+            if other_bank || current.bypassed != slot.bypassed {
+                self.sync_live_slot_params(&current, vst3, other_bank);
             }
-            let _ = self.attach_spawned_slot(&slot, vst3, result);
             any_attached = true;
         }
         any_attached
@@ -319,10 +420,18 @@ impl MixerFxManager {
         let strip_key = normalize_strip_key(strip).ok_or_else(|| format!("Unknown mixer strip '{strip}'."))?;
         let _ = find_slot_mut(&mut self.session, &strip_key, slot_id)?;
 
-        // Single-Window Swap + Pin: close every other unpinned slot's native editor.
-        let unpinned_others: Vec<String> =
-            self.session.strips.values().flatten().filter(|slot| slot.slot_id != slot_id && !slot.pinned).map(|slot| slot.slot_id.clone()).collect();
-        for other_id in unpinned_others {
+        // Single-Window Swap + Pin: close every other unpinned slot's native editor, and keep what
+        // was set in it.
+        let unpinned_others: Vec<(String, String)> = self
+            .session
+            .strips
+            .iter()
+            .flat_map(|(strip, slots)| slots.iter().map(move |slot| (strip, slot)))
+            .filter(|(_, slot)| slot.slot_id != slot_id && !slot.pinned)
+            .map(|(strip, slot)| (strip.clone(), slot.slot_id.clone()))
+            .collect();
+        for (strip, other_id) in unpinned_others {
+            self.keep_window_settings(vst3, &strip, &other_id);
             let _ = self.close_slot_editor(&other_id, vst3);
         }
 
@@ -334,15 +443,7 @@ impl MixerFxManager {
     pub fn close_editor(&mut self, vst3: &mut Vst3Manager, strip: &str, slot_id: &str) -> Result<(), String> {
         let strip_key = normalize_strip_key(strip).ok_or_else(|| format!("Unknown mixer strip '{strip}'."))?;
         let _ = find_slot_mut(&mut self.session, &strip_key, slot_id)?;
-        let captured = self.capture_live_state(slot_id, vst3);
-        if let Some(state) = captured
-            && let Ok(slot) = find_slot_mut(&mut self.session, &strip_key, slot_id)
-        {
-            match slot.active_bank {
-                AbBank::A => slot.state_a_b64 = Some(state),
-                AbBank::B => slot.state_b_b64 = Some(state),
-            }
-        }
+        self.keep_window_settings(vst3, &strip_key, slot_id);
         self.close_slot_editor(slot_id, vst3)?;
         self.revision = self.revision.wrapping_add(1);
         Ok(())
@@ -394,5 +495,33 @@ impl MixerFxManager {
     #[cfg(any(test, feature = "mock-host"))]
     pub fn insert_strip_slots_for_test(&mut self, strip_key: String, slots: Vec<FxSlotConfig>) {
         self.session.strips.insert(strip_key, slots);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn what_the_user_changes_while_an_effect_loads_counts() {
+        let (mut fx, mut vst3) = (MixerFxManager::default(), Vst3Manager::new());
+        let slot = |id: &str| -> FxSlotConfig {
+            serde_json::from_str(&format!(r#"{{"slot_id":"{id}","plugin_path":"C:/Gone.vst3","name":"Gone","state_a_b64":"YQ=="}}"#)).unwrap()
+        };
+        let strip = "master".to_owned();
+        let saved = MixerFxSession { strips: [(strip.clone(), vec![slot("fx-1"), slot("fx-2")])].into() };
+        let loading = fx.begin_restore_session(Some(saved), &mut vst3);
+        assert_eq!(loading.len(), 2);
+        fx.set_bypass(&mut vst3, &strip, "fx-1", true).unwrap();
+        fx.set_wet_dry(&mut vst3, &strip, "fx-1", 0.25).unwrap();
+        fx.remove_insert(&strip, "fx-2").unwrap();
+
+        let outcomes = loading.into_iter().map(|slot| (slot, Err("the file is gone".to_owned()))).collect();
+        assert!(fx.finish_spawned_restore_slots(outcomes, &mut vst3));
+        let runtime = &fx.live["fx-1"].runtime;
+        assert!(runtime.bypassed.load(Ordering::Relaxed), "it was turned off while it loaded");
+        assert_eq!(f32::from_bits(runtime.wet_dry_bits.load(Ordering::Relaxed)), 0.25);
+        assert!(!fx.live.contains_key("fx-2"), "it was removed while it loaded");
     }
 }

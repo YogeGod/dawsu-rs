@@ -353,14 +353,15 @@ mod tests {
 
     fn daw() -> Vec<(char, ToolKind)> {
         let s = |id, k: &str| (id, "", vec![k.to_string()]);
-        build_tool_key_map(&[s("toolSelect", "1"), s("toolGrab", "2"), s("toolDraw", "3"), s("toolErase", "4"), s("toolMute", "5"), s("toolRamp", "6")])
+        let erase = ("toolErase", "", vec!["3".to_string(), "4".to_string()]);
+        build_tool_key_map(&[s("toolSelect", "1"), s("toolDraw", "2"), erase, s("toolMute", "5"), s("toolRamp", "6")])
     }
 
     /// Tauri's tools-quasimode.test.mjs, case for case.
     #[test]
     fn the_key_map_follows_the_shortcuts() {
         use ToolKind::*;
-        assert_eq!(daw(), [('1', Select), ('2', Grab), ('3', Draw), ('4', Erase), ('5', Mute), ('6', Ramp)]);
+        assert_eq!(daw(), [('1', Select), ('2', Draw), ('3', Erase), ('4', Erase), ('5', Mute), ('6', Ramp)]);
         let s = |id, k: &str| (id, "", vec![k.to_string()]);
         let custom = build_tool_key_map(&[s("toolSelect", "Q"), s("toolDraw", "W"), s("toolErase", "E"), s("toolRange", "R"), s("toolRamp", "Ctrl+R")]);
         assert_eq!(custom, [('q', Select), ('w', Draw), ('e', Erase), ('r', Range)]);
@@ -403,10 +404,10 @@ mod tests {
     fn a_tap_keeps_the_tool_and_a_hold_gives_it_back() {
         let (mut h, mut q, map) = (fake(ToolKind::Select), Quasimode::default(), daw());
         let mut now = 0.0;
-        assert!(q.key_down(&mut h, &map, '3', false, false, false, false, now));
+        assert!(q.key_down(&mut h, &map, '2', false, false, false, false, now));
         assert_eq!(h.tool, ToolKind::Draw);
         now += 50.0;
-        assert!(q.key_up(&mut h, '3', now));
+        assert!(q.key_up(&mut h, '2', now));
         assert_eq!(h.tool, ToolKind::Draw);
 
         assert!(q.key_down(&mut h, &map, '1', false, false, false, false, now));
@@ -420,8 +421,8 @@ mod tests {
         assert!(!guarded.key_down(&mut h, &map, '1', false, false, false, false, now));
         assert_eq!(h.tool, ToolKind::Draw);
         h.dragging = false;
-        assert!(guarded.key_down(&mut h, &map, '2', false, false, false, false, now));
-        assert_eq!(h.tool, ToolKind::Grab);
+        assert!(guarded.key_down(&mut h, &map, '3', false, false, false, false, now));
+        assert_eq!(h.tool, ToolKind::Erase);
         guarded.stroke_start(&mut h);
         assert!(guarded.cancel(&mut h, true));
         assert_eq!(h.tool, ToolKind::Draw);

@@ -40,7 +40,7 @@ fn drum_map_setup_two_pane_lifecycle_and_no_legacy_arrows() {
         "Listen",
         "Sample",
         "osu! lane",
-        "Show MIDI columns",
+        "Options",
         "+ Add Sound",
         "Done",
     ] {
@@ -225,6 +225,8 @@ fn drum_map_midi_columns_toggle() {
     assert!(rows > 0, "the table has rows");
     let narrow = harness.state().drum_ui.setup_ui.row_rects[0].width();
 
+    harness.get_by_label("Options").click();
+    harness.run_steps(3);
     harness.get_by_label("Show MIDI columns").click();
     harness.run_steps(3);
     for label in ["In note", "Out note", "Channel"] {
@@ -564,7 +566,7 @@ impl dawsu_application::drum_vst::DrumBlockProcessor for SilentDrumProcessor {
 
 /// Opens a copy of the synthetic map with a silent "GGD P5" Drum VST3 live and its kit built,
 /// with Drum Map Setup open.
-pub(super) fn harness_with_a_drum_vst_kit<'a>(scratch: &Scratch, file_name: &str) -> egui_kittest::Harness<'a, crate::Native> {
+pub(crate) fn harness_with_a_drum_vst_kit<'a>(scratch: &Scratch, file_name: &str) -> egui_kittest::Harness<'a, crate::Native> {
     let map_path = copy_fixture_map(scratch, "synthetic/custom-samples-and-edges.osu", file_name);
     let mut harness = build_harness(scratch);
     open_copied_map(&mut harness, map_path);

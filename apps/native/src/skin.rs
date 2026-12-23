@@ -9,7 +9,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, TextureHandle};
 use std::sync::mpsc;
 
 fn pick_file() -> std::path::PathBuf {
-    dawsu_application::data_folder().join("preview-skin.txt")
+    crate::prefs::data::folder().join("preview-skin.txt")
 }
 
 /// `readPreviewSkin`: the kept pick, Argon when there is none.

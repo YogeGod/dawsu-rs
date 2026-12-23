@@ -463,7 +463,7 @@ fn pack_filter_shows_whole_pack_import_and_optional_auto_fit_replaces_slots_in_o
     harness.run_steps(3);
 
     assert!(!harness.state().browser.auto_fit_pack, "auto_fit_pack must be off by default");
-    assert!(harness.query_by_label("Import pack (3)").is_none(), "pack import strip stays hidden before picking a pack");
+    assert!(harness.query_by_label("Add 3 lanes").is_none(), "pack import strip stays hidden before picking a pack");
     assert!(harness.query_by_label("Auto-fit to current map").is_none());
 
     // Filter to Custom Kit in the docked tab: the whole-pack strip appears with the optional checkbox.
@@ -471,11 +471,11 @@ fn pack_filter_shows_whole_pack_import_and_optional_auto_fit_replaces_slots_in_o
     harness.run_steps(2);
     harness.get_by_label("Custom Kit (3)").click();
     harness.run_steps(3);
-    assert!(harness.query_by_label("Import pack (3)").is_some(), "pack import button shows for filtered pack");
+    assert!(harness.query_by_label("Add 3 lanes").is_some(), "pack import button shows for filtered pack");
     assert!(harness.query_by_label("Auto-fit to current map").is_some(), "auto-fit checkbox shows beside it");
     assert!(!harness.state().browser.auto_fit_pack, "auto_fit_pack stays off until opted in");
 
-    // Opt in to Auto-fit to current map and click Import pack (3).
+    // Opt in to Auto-fit to current map and click Add 3 lanes.
     harness.get_by_label("Auto-fit to current map").click();
     harness.run_steps(2);
     assert!(harness.state().browser.auto_fit_pack);
@@ -485,7 +485,7 @@ fn pack_filter_shows_whole_pack_import_and_optional_auto_fit_replaces_slots_in_o
     let hits_before = total_hits(harness.state());
     let hist_before = harness.state().app.document().unwrap().composer.history.position();
 
-    harness.get_by_label("Auto-fit pack (3)").click();
+    harness.get_by_label("Replace matching slots (3)").click();
     harness.run_steps(3);
     wait_imports(&mut harness);
     assert!(harness.state().app.error().is_none(), "{:?}", harness.state().app.error());
@@ -709,7 +709,7 @@ fn media_primary_follows_ctrl_deselect_and_filter_without_importing_hidden_picks
     h.run_steps(3);
     h.get_by_label(second).click_modifiers(CTRL);
     h.run_steps(3);
-    assert!(h.get_by_label("Import selected (2)").accesskit_node().is_disabled());
+    assert!(h.get_by_label("Add 2 lanes").accesskit_node().is_disabled());
     assert!(h.state().0.media_preview_snapshot().is_some_and(|s| s.key.ends_with(second)));
     // Move past the double-click interval before removing the primary.
     h.run_steps(36);

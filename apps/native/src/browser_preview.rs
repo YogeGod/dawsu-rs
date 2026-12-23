@@ -421,7 +421,7 @@ mod tests {
                     target: Some("Kick".into()),
                     blocked: None,
                     slider: false,
-                    secondary: "Import selected (2)".into(),
+                    secondary: "Add 2 lanes".into(),
                     can_delete_mapset: false,
                     auto_fit_pack: false,
                     trim_to_attack: false,
@@ -431,7 +431,7 @@ mod tests {
                 };
                 show(ui, Some(&snapshot), footer);
             });
-            ["Assign to Kick", "Import selected (2)"].map(|label| harness.get_by_label(label).rect().y_range())
+            ["Assign to Kick", "Add 2 lanes"].map(|label| harness.get_by_label(label).rect().y_range())
         };
         assert_eq!(button_rows(true), button_rows(false));
     }

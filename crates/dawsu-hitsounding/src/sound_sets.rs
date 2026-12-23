@@ -82,7 +82,7 @@ pub enum SetRefusal {
 impl fmt::Display for SetRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            SetRefusal::TooLarge => f.write_str("the sound set file is over 96 MB"),
+            SetRefusal::TooLarge => f.write_str("the saved hit file is over 96 MB"),
             SetRefusal::NotThisFormat(why) | SetRefusal::Invalid(why) => f.write_str(why),
             SetRefusal::UnsupportedExtension(name) => write!(f, "{name} is not a .wav, .mp3 or .ogg file"),
         }
@@ -127,9 +127,9 @@ impl SoundSet {
     /// `normal-hitnormal` for a name that is no sample name); at most 64 MiB of audio in all.
     pub fn validate(&self) -> Result<(), SetRefusal> {
         let id = |id: &str, what: &str| check_id(id, what).map_err(|e| invalid(e.to_string()));
-        id(&self.id, "the sound set")?;
+        id(&self.id, "the saved hit")?;
         if self.name.trim().is_empty() || utf16_len(&self.name) > 128 || self.members.is_empty() || self.members.len() > 128 {
-            return Err(invalid("a sound set needs a name and 1-128 sounds"));
+            return Err(invalid("a saved hit needs a name and 1-128 sounds"));
         }
         let mut ids = HashSet::new();
         let mut total = 0usize;
@@ -165,7 +165,7 @@ impl SoundSet {
             total += m.audio.len();
         }
         if total > MAX_SET_AUDIO {
-            return Err(invalid("a sound set holds at most 64 MB of audio"));
+            return Err(invalid("a saved hit holds at most 64 MB of audio"));
         }
         Ok(())
     }
@@ -216,8 +216,8 @@ pub fn read_dawsuset(text: &str) -> Result<SoundSet, SetRefusal> {
     }
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let json: SetJson = serde_json::from_str(text)
-        .map_err(|e| SetRefusal::NotThisFormat(format!("this is not a sound set file (line {}, column {})", e.line(), e.column())))?;
-    let missing = |what: &str| invalid(format!("the sound set has no {what}"));
+        .map_err(|e| SetRefusal::NotThisFormat(format!("this is not a saved hit file (line {}, column {})", e.line(), e.column())))?;
+    let missing = |what: &str| invalid(format!("the saved hit has no {what}"));
     let members = json
         .members
         .ok_or_else(|| missing("sounds"))?
@@ -289,7 +289,7 @@ pub fn write_dawsuset(set: &SoundSet) -> Result<String, SetRefusal> {
         library_id: set.library_id.clone(),
         rest: set.kept.0.clone(),
     };
-    let text = serde_json::to_string_pretty(&json).expect("a sound set always serialises");
+    let text = serde_json::to_string_pretty(&json).expect("a saved hit always serialises");
     if text.len() > MAX_FILE_BYTES {
         return Err(SetRefusal::TooLarge);
     }
@@ -322,7 +322,7 @@ pub fn capture(new_id: &mut dyn FnMut() -> String, name: &str, hits: Vec<Capture
                     format!("{}-{}", crate::rules::set_word(set), crate::rules::sound_word(sound))
                 }
                 Some(SampleIdentity::Standard { sound: Sound::Slider(_), .. }) => {
-                    return Err(invalid("use hitnormal, whistle, finish or clap sounds in a sound set"));
+                    return Err(invalid("use hitnormal, whistle, finish or clap sounds in a saved hit"));
                 }
                 _ => "normal-hitnormal".to_string(),
             };

@@ -52,6 +52,8 @@ pub struct RowData<'a> {
     /// Optional per-entry display name overrides (e.g. Drum lane name in Mapset Folder while in Drums mode).
     pub active_sample: Option<&'a str>,
     pub display_names: &'a HashMap<String, String>,
+    /// Mapset location: which lane each file is on; a file without a line here has none and no hits.
+    pub lane_names: Option<&'a HashMap<String, String>>,
 }
 
 pub enum TableEvent {
@@ -547,10 +549,15 @@ fn sample_table_row(
     let pack = facets.and_then(|f| data.facets.packs.get(f.pack));
     let slot = facets.and_then(|f| f.slot).map(|s| s.label());
     let drum_label = data.display_names.get(&entry.rel_path).map(String::as_str);
+    let lane = data.lane_names.map(|names| names.get(&entry.rel_path).map_or("Unused here", String::as_str).to_owned());
     let name_color = if selected { p.text } else { p.secondary };
     if l.wide {
         text_at(ui, drum_label.unwrap_or(&entry.file_name).to_owned(), crate::theme::medium(12.), name_color, x, rect.center().y - 7., l.name_w, false);
-        let sub = if drum_label.is_some() { entry.file_name.clone() } else { pack.map_or_else(String::new, |p| p.name.clone()) };
+        let sub = match (&lane, drum_label) {
+            (_, Some(_)) => entry.file_name.clone(),
+            (Some(lane), _) => lane.clone(),
+            _ => pack.map_or_else(String::new, |p| p.name.clone()),
+        };
         text_at(ui, sub, FontId::proportional(10.5), p.muted, x, rect.center().y + 7., l.name_w, false);
     } else {
         let font = if primary { crate::theme::semibold(12.) } else { FontId::proportional(12.) };
@@ -558,7 +565,12 @@ fn sample_table_row(
         let titled = drum_label.filter(|_| entry.title.is_some()).map(|name| format!("{name} - {}", entry.file_name));
         let label = titled.as_deref().or(drum_label).or(short.as_deref()).unwrap_or(&entry.file_name);
         let name = crate::browser_preview::fit(ui, label, &font, l.name_w);
-        text_at(ui, name, font, name_color, x, rect.center().y, l.name_w, false);
+        let lane = lane.as_ref().filter(|_| drum_label.is_none() && row_h >= ROW_HEIGHT);
+        text_at(ui, name, font, name_color, x, rect.center().y - if lane.is_some() { 6. } else { 0. }, l.name_w, false);
+        if let Some(lane) = lane {
+            let small = FontId::proportional(10.);
+            text_at(ui, crate::browser_preview::fit(ui, lane, &small, l.name_w), small, p.muted, x, rect.center().y + 7., l.name_w, false);
+        }
     }
     x += l.name_w + 4.0;
 
@@ -603,6 +615,9 @@ fn sample_table_row(
         Some(label) => format!("{label} ({})\n{}", entry.rel_path, role.label()),
         None => format!("{}\n{}", entry.rel_path, role.label()),
     };
+    if let Some(lane) = &lane {
+        tip.push_str(&format!("\n{lane}"));
+    }
     if let Some(late) = &late {
         tip.push_str(&format!("\nStarts {late} late: the hit sounds after the beat. \"Start at hit\" cuts the silence when it goes into the map."));
     }
