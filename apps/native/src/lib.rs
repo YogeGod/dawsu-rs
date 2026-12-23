@@ -1020,6 +1020,7 @@ impl Native {
         let mut header_right = header::Right::default();
         let mut open_palette_from_bar = false;
         let mut go_home = false;
+        let mut start_ask = None;
         let narrow = editor && ui.available_width() < ribbon::STACK_WIDTH;
         let asked = egui::Panel::top("menu")
             .exact_size(52.0)
@@ -1040,6 +1041,10 @@ impl Native {
                         perf_probe::probe!(segment = "menu_buttons");
                         let asked = top_bar::menus_row(ui, &mut self.app, menu_checks, (!showing_start).then(|| bar_rect.center().x));
                         perf_probe::probe_end!(segment);
+                        if showing_start {
+                            let free = ui.available_rect_before_wrap();
+                            start_ask = start::top_actions::show(ui, free, self.app.is_busy() || other_modal, &theme::palette());
+                        }
                         if !showing_start {
                             let mut flex_w = 0.;
                             if !narrow {
@@ -1092,6 +1097,12 @@ impl Native {
                 asked
             })
             .inner;
+        if let Some(ask) = start_ask {
+            start::run(&mut self.app, &mut self.start, ask);
+            if self.app.is_busy() || self.app.has_pending_open() {
+                self.overview.arm_origin();
+            }
+        }
         if go_home && !other_modal {
             self.lane_menu.open = None;
             self.tool_picker = None;
@@ -1268,8 +1279,8 @@ impl Native {
             }
         }
         let showing_start = self.app.document().is_none() || self.start.home;
-        if !showing_start && self.start.has_thumbs() {
-            self.start.clear_thumbs();
+        if !showing_start {
+            self.start.leave(&mut self.app);
         }
         // The one summary-job request per frame: it runs only while the Overview shows (plan § 8.2 M3).
         let overview_visible = !showing_start && !self.overview.is_editor() && !self.keys_mode;

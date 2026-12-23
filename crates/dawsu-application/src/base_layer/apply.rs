@@ -605,6 +605,8 @@ impl Application {
             }
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.jobs.async_jobs.shared_base_apply_all = None;
+                // It may have written some of the difficulties.
+                self.recheck_mapset_peeks();
                 self.shell.status = "Shared Base apply worker stopped unexpectedly.".into();
                 self.jobs.async_jobs.shared_base_apply_all_result = Some(Err("Shared Base apply worker stopped unexpectedly.".into()));
                 self.bump_view_revision();

@@ -139,6 +139,13 @@ impl State {
         self.mesh_bytes = self.meshes.values().map(|cached| cached.mesh.bytes_used()).sum();
     }
 
+    /// Keeps the rows whose path passes, for the song list (it shows many mapsets at once).
+    pub(crate) fn keep(&mut self, keep: impl Fn(&std::path::Path) -> bool) {
+        self.marks.retain(|path, _| keep(path));
+        self.meshes.retain(|path, _| keep(path));
+        self.mesh_bytes = self.meshes.values().map(|cached| cached.mesh.bytes_used()).sum();
+    }
+
     /// The row's marks, built again only when the row or its comparison changes.
     pub(crate) fn marks(&mut self, row: &DiffSummary, compared: Compared<'_>) -> &RowMarks {
         let key = marks_key(row, compared);

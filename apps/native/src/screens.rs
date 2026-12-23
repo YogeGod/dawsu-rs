@@ -21,10 +21,16 @@ impl Native {
             self.zones = workspace_zones::ZoneRects::default();
             self.view.mixer = false;
             let opening = self.app.is_busy() || self.app.has_pending_open();
+            self.start.takes_keys = !other_modal && !self.palette.is_open();
             egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::palette().canvas)).show(ui, |ui| {
-                self.revert.start_button(ui, &mut self.app);
-                if let Some(start::Ask::Preferences(tab)) = start::show(ui, &mut self.app, &mut self.start) {
-                    self.prefs.show_tab(tab);
+                match start::show(ui, &mut self.app, &mut self.start) {
+                    Some(start::Ask::Preferences(tab)) => self.prefs.show_tab(tab),
+                    Some(start::Ask::UndoRevert) => self.revert.ask_undo(&mut self.app),
+                    Some(start::Ask::OpenMapset) if self.app.preferences().open_mapset_in_overview && !self.keys_mode => {
+                        self.overview.screen = overview_screen::Screen::Overview;
+                    }
+                    Some(start::Ask::OpenMapset) => {}
+                    None => {}
                 }
             });
             if !opening && (self.app.is_busy() || self.app.has_pending_open()) {

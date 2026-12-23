@@ -10,3 +10,5 @@ pub(crate) mod first_click;
 pub(crate) mod hue;
 pub(crate) mod layout;
 pub(crate) mod paint;
+pub(crate) mod row;
+pub(crate) mod time_ruler;

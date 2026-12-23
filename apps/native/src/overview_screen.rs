@@ -8,7 +8,7 @@
 //! playhead, cycle and follow are the editor's own (R-OVX-SHARED-RULER).
 
 mod bar;
-mod button;
+pub(crate) mod button;
 pub(crate) mod differences;
 pub(crate) mod integrity;
 mod keys;
@@ -180,7 +180,7 @@ impl Slide {
 }
 
 /// Whether motion is off: the preference, or a style without animation.
-fn is_still(ui: &egui::Ui, app: &Application) -> bool {
+pub(crate) fn is_still(ui: &egui::Ui, app: &Application) -> bool {
     app.preferences().reduced_motion || ui.style().animation_time == 0.0
 }
 

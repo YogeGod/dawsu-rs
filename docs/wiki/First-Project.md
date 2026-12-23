@@ -9,9 +9,9 @@ This walkthrough takes you through a complete hitsounding session in **dawsu!**,
 ## 1. Open the Practice Mapset or Your Own Map
 
 1. Launch **dawsu!**.
-2. To experiment with zero risk, click **Try practice mapset** on the Start screen. This opens a temporary two-difficulty sandbox (`dawsu! Studio - dawsu! Demo Track [Hard]` and `[Normal]`) with a backing song and three samples (`drum-hitnormal.wav`, `drum-hitclap.wav`, `soft-hitwhistle.wav`) — it never touches your real maps, recent list, or backups.
+2. To experiment with zero risk, click **Practice mapset** at the top of the start screen. This opens a temporary two-difficulty sandbox (`dawsu! Studio - dawsu! Demo Track [Hard]` and `[Normal]`) with a backing song and three samples (`drum-hitnormal.wav`, `drum-hitclap.wav`, `soft-hitwhistle.wav`) — it never touches your real maps, recent list, or backups.
 3. To work on your own mapset instead:
-   - Click any mapset in **Songs folder** on the Start screen, drag and drop a `.osu`, `.osz`, or mapset folder anywhere onto the window, or use **Open map…** / **Import .osz…** / **Open from osu!**.
+   - Click a song on the start screen to see its difficulties and how far it is hitsounded, then click **Open mapset**. You can also drop a `.osu`, `.osz`, or mapset folder anywhere onto the window, or use **Open file…** / **Open from osu!** at the top.
    - Choose one of the four ways to open it:
 
 | Option | Starting state |

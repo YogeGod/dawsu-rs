@@ -2,6 +2,7 @@
 //! Also the P3-02 S2 rows (moved from `smoke_tests/mapset_overview.rs`, P3-02b SCR-1a2): one
 //! row per difficulty (the Song row went in R-OVX-REGIONS), live lane marks, star order.
 
+use super::osu_db::{DbMap, osu_db};
 use super::*;
 use crate::overview_screen::Screen;
 use dawsu_application::mapset_overview::integrity::RowIntegrity;
@@ -750,58 +751,6 @@ fn choice_survives_a_restart() {
     assert!(harness.query_by_label("Overview: Hitsounds").is_none());
 }
 
-/// `(folder, .osu file name, stars)` in a minimal osu!.db (format 20211103, osu! mode stars only),
-/// as in dawsu-application's mapset overview tests.
-fn osu_db(maps: &[(&str, &str, f64)]) -> Vec<u8> {
-    fn string(out: &mut Vec<u8>, s: &str) {
-        out.push(0x0b);
-        out.push(u8::try_from(s.len()).expect("short test string"));
-        out.extend_from_slice(s.as_bytes());
-    }
-    let mut out = Vec::new();
-    out.extend_from_slice(&20211103i32.to_le_bytes());
-    out.extend_from_slice(&1i32.to_le_bytes()); // folder count
-    out.push(1); // account unlocked
-    out.extend_from_slice(&0i64.to_le_bytes()); // unlock date
-    string(&mut out, "player");
-    out.extend_from_slice(&i32::try_from(maps.len()).unwrap().to_le_bytes());
-    for (i, (folder, file, stars)) in maps.iter().enumerate() {
-        for s in ["Artist", "Artist", "Song", "Song", "m", "diff", "audio.mp3", "md5", file] {
-            string(&mut out, s);
-        }
-        out.push(0); // ranked status
-        out.extend_from_slice(&[0u8; 6]); // circle, slider, spinner counts
-        out.extend_from_slice(&0i64.to_le_bytes()); // last modified
-        out.extend_from_slice(&[0u8; 16]); // AR, CS, HP, OD (f32)
-        out.extend_from_slice(&1.4f64.to_le_bytes()); // slider velocity
-        out.extend_from_slice(&1i32.to_le_bytes()); // osu! mode: one (mods, stars) pair
-        out.push(0x08);
-        out.extend_from_slice(&0i32.to_le_bytes());
-        out.push(0x0d);
-        out.extend_from_slice(&stars.to_le_bytes());
-        out.extend_from_slice(&[0u8; 12]); // taiko, catch, mania: no stars
-        out.extend_from_slice(&[0u8; 12]); // drain, total, preview
-        out.extend_from_slice(&1i32.to_le_bytes()); // one timing point, zeroed
-        out.extend_from_slice(&[0u8; 17]);
-        out.extend_from_slice(&(100 + i32::try_from(i).unwrap()).to_le_bytes()); // beatmap id
-        out.extend_from_slice(&1i32.to_le_bytes()); // set id
-        out.extend_from_slice(&0i32.to_le_bytes()); // thread id
-        out.extend_from_slice(&[9u8; 4]); // grades
-        out.extend_from_slice(&[0u8; 6]); // local offset, stack leniency
-        out.push(0); // mode
-        string(&mut out, "source");
-        string(&mut out, "tags");
-        out.extend_from_slice(&0i16.to_le_bytes()); // online offset
-        out.push(0x00); // title font
-        out.push(1); // unplayed
-        out.extend_from_slice(&0i64.to_le_bytes()); // last played
-        out.push(0); // osz2
-        string(&mut out, folder);
-        out.extend_from_slice(&[0u8; 18]);
-    }
-    out
-}
-
 #[test]
 fn orders_rows_by_osu_db_stars_after_the_start_screen() {
     // Plan minor fix 11: a scratch Songs/ folder holding the mapset, with a copied osu!.db beside it.
@@ -813,7 +762,11 @@ fn orders_rows_by_osu_db_stars_after_the_start_screen() {
     fs::rename(&mapset, &set).unwrap();
     let file = |v: &str| format!("dawsu! - Journey (Tests) [{v}].osu");
     let (easy, hard, normal) = (file("Easy"), file("Hard"), file("Normal"));
-    fs::write(scratch.path("osu!.db"), osu_db(&[("Set", &easy, 4.8), ("Set", &normal, 2.3), ("Set", &hard, 3.4)])).unwrap();
+    fs::write(
+        scratch.path("osu!.db"),
+        osu_db(&[(&easy, 4.8), (&normal, 2.3), (&hard, 3.4)].map(|(file, stars)| DbMap { folder: "Set", file, stars, ..DbMap::default() })),
+    )
+    .unwrap();
 
     let mut harness = build_harness(&scratch);
     harness.state_mut().app.update_preferences(|p| p.songs_folder = songs.clone());

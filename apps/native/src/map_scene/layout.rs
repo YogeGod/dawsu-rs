@@ -91,6 +91,8 @@ pub(crate) struct Inputs<'a> {
     pub(crate) strip: f32,
     /// The width the differences take at the right.
     pub(crate) side_w: f32,
+    /// In the list: the height of the empty Hitsounds row of a mapset without hitsounds.
+    pub(crate) slot_h: f32,
 }
 
 /// One row, measured from the top of all rows.
@@ -113,6 +115,8 @@ pub(crate) struct Layout {
     /// The ruler with the song sections under it.
     pub(crate) ruler: Rect,
     pub(crate) song: Rect,
+    /// The empty Hitsounds row, in the list only.
+    pub(crate) slot: Rect,
     /// Where the rows show; they scroll inside it.
     pub(crate) rows_view: Rect,
     /// The differences, beside the ruler and the rows.
@@ -184,11 +188,12 @@ pub(crate) fn layout(q: f32, input: &Inputs<'_>) -> Layout {
     let strip = band(picture.bottom() - strip_h, area.right(), strip_h);
     let ruler = band(picture.bottom(), right, lerp(RULER_H[0], RULER_H[1] + input.sections_h, t));
     let song = band(ruler.bottom(), right, lerp(SONG_H[0], SONG_H[1], t));
+    let slot = band(song.bottom(), right, lerp(input.slot_h, 0.0, t));
     let info = Rect::from_min_max(pos2(area.left(), area.bottom() - INFO_H * t), area.max);
     // The fitted height counts with the Overview's own sizes, so rows keep growing evenly.
     let around = BAR_H + picture_h + RULER_H[1] + input.sections_h + SONG_H[1] + INFO_H;
     let heights = overview_heights(input.rows, input.overview.height() - around - BOTTOM, input.row_height);
-    let rows_view = Rect::from_min_max(pos2(area.left(), song.bottom()), pos2(right, info.top().max(song.bottom())));
+    let rows_view = Rect::from_min_max(pos2(area.left(), slot.bottom()), pos2(right, info.top().max(slot.bottom())));
     let side = Rect::from_min_max(pos2(right, picture.bottom()), pos2(area.right(), info.top().max(picture.bottom())));
     let mut y = 0.0;
     let rows: Vec<RowOut> = input
@@ -201,7 +206,7 @@ pub(crate) fn layout(q: f32, input: &Inputs<'_>) -> Layout {
             out
         })
         .collect();
-    Layout { area, names_w, bar, picture, strip, ruler, song, rows_view, side, info, rows, rows_h: y + BOTTOM * t }
+    Layout { area, names_w, bar, picture, strip, ruler, song, slot, rows_view, side, info, rows, rows_h: y + BOTTOM * t }
 }
 
 #[cfg(test)]
@@ -211,7 +216,7 @@ mod tests {
 
     fn at(width: f32, height: f32, rows: &[RowIn], q: f32) -> Layout {
         let overview = Rect::from_min_size(pos2(0.0, 52.0), vec2(width, height - 52.0));
-        let list = Rect::from_min_size(pos2(0.0, 220.0), vec2(width, 158.0 + 66.0 + LIST_ROW_H * rows.len() as f32));
+        let list = Rect::from_min_size(pos2(0.0, 220.0), vec2(width, 158.0 + 66.0 + 84.0 + LIST_ROW_H * rows.len() as f32));
         let input = Inputs {
             list,
             overview,
@@ -222,6 +227,7 @@ mod tests {
             sections_h: 16.0,
             strip: 1.0,
             side_w: 300.0,
+            slot_h: 84.0,
         };
         layout(q, &input)
     }
@@ -236,7 +242,7 @@ mod tests {
             for n in [1, 2, 6, 20, 250] {
                 for step in 0..=10 {
                     let l = at(width, height, &rows(n), step as f32 / 10.0);
-                    let mut bands = vec![l.bar, l.picture, l.ruler, l.song];
+                    let mut bands = vec![l.bar, l.picture, l.ruler, l.song, l.slot];
                     bands.extend((0..n).map(|i| l.row(i, 0.0)));
                     for pair in bands.windows(2) {
                         assert!(pair[0].bottom() <= pair[1].top() + 0.01, "{width}x{height}, {n} rows, step {step}: {pair:?}");
@@ -300,6 +306,7 @@ mod tests {
             sections_h: 0.0,
             strip: 0.0,
             side_w: 0.0,
+            slot_h: 0.0,
         };
         assert_eq!(layout(1.0, &input).rows[0].h, 120.0);
     }

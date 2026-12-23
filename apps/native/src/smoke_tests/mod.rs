@@ -40,6 +40,7 @@ mod media_browser;
 mod mixer_volume_fx_menu;
 mod multi_select_and_drag;
 mod one_radius;
+pub(crate) mod osu_db;
 mod overview_clicks;
 mod overview_integrity;
 mod overview_listen_sections;
@@ -62,7 +63,7 @@ mod slider_samples_lanes;
 mod snap_objects_mode;
 mod song_object_wer;
 mod start_prefs;
-mod start_songs_height;
+pub(crate) mod start_songs_height;
 #[cfg(feature = "beta-helper")]
 mod test_helper;
 #[cfg(feature = "test-helper")]

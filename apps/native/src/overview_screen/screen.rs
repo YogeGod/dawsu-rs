@@ -99,6 +99,7 @@ pub(super) fn show(
             sections_h: ruler::sections_h(app, &mut st.sections),
             strip: strip_out,
             side_w: side * differences::WIDTH,
+            slot_h: 0.0,
         },
     );
     let tops: Vec<(&std::path::Path, f32)> = order.iter().zip(&l.rows).map(|(&i, row)| (ov.rows[i].path.as_path(), row.y)).collect();
@@ -164,7 +165,7 @@ pub(super) fn show(
     }
     st.reveal &= order.iter().zip(&unfolds).any(|(&i, r)| r.open != f32::from(u8::from(st.selected.as_ref() == Some(&ov.rows[i].path))));
     let second = FirstClick::second(ui, &mut st.first_click);
-    let shown = (st.vol.on, st.differences.open, st.selected.clone());
+    let shown = (st.vol.on, st.differences.open, st.differences.chosen.clone(), st.selected.clone());
     let mut scrolled = 0.0;
     list.show_viewport(&mut part(ui, "rows", l.rows_view), |ui, viewport| {
         scrolled = viewport.min.y;
@@ -205,7 +206,7 @@ pub(super) fn show(
     }
     if let Some(first) = second {
         // Nothing that slid under the pointer takes this click, and it opens the time first clicked.
-        (st.vol.on, st.differences.open, st.selected) = shown;
+        (st.vol.on, st.differences.open, st.differences.chosen, st.selected) = shown;
         let row = ov.rows.iter().find(|row| row.path == first.path);
         ask = row.filter(|row| openable(row)).map(|row| Ask::Open { path: row.path.clone(), ms: first.ms.unwrap_or(playhead) });
         st.selected = row.map(|row| row.path.clone()).or(st.selected.take());
@@ -345,7 +346,7 @@ pub(crate) const SONG: &str = "Song";
 /// The flag at the last hitsound of an unfinished mapset.
 pub(crate) const STOPPED: &str = "You stopped here";
 
-fn stopped_flag(ui: &egui::Ui, band: Rect, lanes: Rect, x: f32, p: &Palette) {
+pub(crate) fn stopped_flag(ui: &egui::Ui, band: Rect, lanes: Rect, x: f32, p: &Palette) {
     if x < band.left() || x > band.right() {
         return;
     }

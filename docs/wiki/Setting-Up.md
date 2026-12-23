@@ -25,12 +25,12 @@ Download the latest Beta build for **Windows (x64)**, **macOS (ARM64 & Intel)**,
 
 When dawsu! opens for the first time, it asks you to pick a control style (**osu! editor controls** or **DAW-like keys**) — you can switch anytime in **Preferences**.
 
-On the Start screen, the **Ready** bar tracks four quick setup steps:
+On the start screen, **Setup** at the bottom left lists four quick steps:
 
 <p align="center">
 <img src="../screenshots/start-screen.png" alt="dawsu! Start screen" width="100%">
 <br>
-<sub>Start screen with map-open options and the Ready bar underneath.</sub>
+<sub>The start screen: your songs, the ways to open a map at the top and Setup at the bottom.</sub>
 </p>
 
 1. **Audio:** Click **Audio** (or **Playback → Audio output…**, or the speaker button in the bottom-right status bar) to pick your output backend (**WASAPI**, **DirectSound**, or **MME**), audio device, and buffer size (up to `500` ms; minimum `2` ms on WASAPI and `10` ms on DirectSound and MME).
@@ -42,7 +42,7 @@ On the Start screen, the **Ready** bar tracks four quick setup steps:
 3. **Shortcuts:** Confirm **osu! editor controls** (wheel scrolls time, <kbd>Alt</kbd>+wheel zooms, osu! editor shortcuts) or **DAW-like keys** (wheel scrolls lanes, <kbd>Ctrl</kbd>+wheel zooms in time, <kbd>1</kbd>–<kbd>4</kbd> pick tools).
    - View or rebind any shortcut in **Preferences → Shortcuts** (or **Help → Shortcuts**). Choose there too what the mouse wheel does over the timeline.
    - Press <kbd>Ctrl</kbd>+<kbd>K</kbd> anywhere in the editor to open the **Command palette** and search every menu command and shortcut.
-4. **First map:** Click **Try practice mapset** on the Start screen for a safe, built-in two-difficulty sandbox, or open any mapset from your **Songs folder**.
+4. **First map:** Click **Practice mapset** at the top of the start screen for a safe, built-in two-difficulty sandbox, or open any mapset from the list.
 
 ---
 
