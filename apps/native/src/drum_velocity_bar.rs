@@ -56,7 +56,7 @@ pub fn show(ui: &mut egui::Ui, zones: &mut VelocityZones, colors: &[Color32], pl
     let (all, _) = ui.allocate_exact_size(Vec2::new(ui.available_width().max(120.0), HEIGHT), Sense::hover());
     let bar = Rect::from_min_size(all.min, Vec2::new(all.width(), PARTS));
     let painter = ui.painter_at(all.expand(1.0));
-    let base = ui.id().with("velocity-bar");
+    let base = ui.scope_id().with("velocity-bar");
     painter.rect_filled(all, CornerRadius::same(3), p.panel);
     let x = |velocity: u8| x_of(bar.left(), bar.width(), velocity);
     let middle = |velocity: u8| x(velocity) + bar.width() / 254.0;
