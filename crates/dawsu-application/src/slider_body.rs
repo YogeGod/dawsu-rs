@@ -269,7 +269,7 @@ impl Application {
 
     fn audition_slider_lane(&mut self, target: &SampleIdentity, volume: i32) -> Result<(), String> {
         let source = self.ensure_slider_lane_clip(target, false)?;
-        let gain = (volume as f32 / 100.0).clamp(0.05, 1.0);
+        let gain = dawsu_hitsounding::listen::gain(target, volume) as f32;
         if let (Some(audio), Some(doc)) = (&self.playback.audio, &self.doc_session.document)
             && let Some(clip) = self.listen_clip(doc.composer.hitsounds(), &self.playback.samples, &source)
         {

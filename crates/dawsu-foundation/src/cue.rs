@@ -12,16 +12,27 @@ pub struct Cue {
     gain: f64,
     loop_end: Option<SongTime>,
     strip_id: u32,
+    sides: [f32; 2],
 }
 
 impl Cue {
     pub fn new(time: SongTime, sample: SampleIdentity, gain: f64, loop_end: Option<SongTime>) -> Cue {
-        Cue { time, sample, gain, loop_end, strip_id: 0 }
+        Cue { time, sample, gain, loop_end, strip_id: 0, sides: [1.0, 1.0] }
     }
 
     pub fn with_strip_id(mut self, strip_id: u32) -> Self {
         self.strip_id = strip_id;
         self
+    }
+
+    /// The gain of the left and the right side, on top of [`Cue::gain`].
+    pub fn with_sides(mut self, sides: [f32; 2]) -> Self {
+        self.sides = sides;
+        self
+    }
+
+    pub fn sides(&self) -> [f32; 2] {
+        self.sides
     }
 
     pub fn time(&self) -> SongTime {

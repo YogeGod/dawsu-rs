@@ -242,6 +242,8 @@ pub struct SliderBody {
     pub(crate) whistle_set: Option<SampleSet>,
     pub(crate) decompiled_whistle: (Option<SampleSet>, SampleIdentity),
     pub(crate) whistle: bool,
+    /// The green lines inside the slider that give the slide another number, as osu!stable plays it.
+    pub(crate) slide_numbers: Vec<(SongTime, CustomIndex)>,
     pub(crate) ticks: Vec<SongTime>,
     pub(crate) tick_samples: Vec<(SampleIdentity, TickOwner)>,
     pub(crate) tick: SampleIdentity,
@@ -315,6 +317,8 @@ pub struct Hitsounds {
     pub(crate) placements: Vec<crate::sound_sets::SoundSetPlacement>,
     /// Custom track/lane colors (`visibility_key -> #rrggbb`), kept here so undo carries them.
     pub(crate) lane_colors: BTreeMap<SampleIdentity, String>,
+    /// Where each object starts and ends on the playfield, from 0 on the left to 512. No edit moves one.
+    pub(crate) object_xs: std::sync::Arc<BTreeMap<ObjectId, [f32; 2]>>,
 }
 
 impl Hitsounds {
@@ -801,6 +805,7 @@ mod cow_tests {
             hidden_lanes: BTreeSet::new(),
             placements: Vec::new(),
             lane_colors: BTreeMap::new(),
+            object_xs: Default::default(),
         };
         for i in 0..count {
             let id = hs.add_moment(SongTime::from_ms(i as f64 * 100.0), 80);

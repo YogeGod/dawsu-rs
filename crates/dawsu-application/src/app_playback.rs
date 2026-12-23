@@ -531,6 +531,7 @@ impl Application {
             return;
         }
         if let (Some(a), Some(clip)) = (&self.playback.audio, self.listen_clip_for_lane(lane)) {
+            let gain = dawsu_hitsounding::listen::gain(lane, (gain * 100.0).round() as i32) as f32;
             a.audition(clip.clone(), gain * self.lane_gain(lane));
         }
     }

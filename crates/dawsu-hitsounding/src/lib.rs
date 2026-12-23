@@ -24,6 +24,7 @@ pub mod hs;
 pub mod index_packing;
 pub mod integrity;
 pub mod lazer;
+pub mod listen;
 pub mod mania_import;
 pub mod model;
 pub mod playfield;

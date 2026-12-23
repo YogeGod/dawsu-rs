@@ -1,8 +1,10 @@
 //! Decompile (hitsound domain Responsibilities 7 and 8): the rules' one answer grouped into lanes,
 //! hits and moments. Blocking, with a cancel check and a progress report (ADR 0035).
 
+use crate::lazer::control_points::ControlPoints;
+use crate::lazer::samples::LegacySample;
 use crate::model::{Hitsounds, Lane, LaneSource, Moment, ObjectId, Place, SliderBody, TickOwner};
-use crate::rules::{self, Answer, Kind, PartKind, Plays, Sample};
+use crate::rules::{self, Answer, Kind, ObjectAnswer, PartKind, Plays, Sample};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, SongTime, Sound};
 use dawsu_osu_format::OsuFile;
 use std::collections::{BTreeMap, BTreeSet};
@@ -73,7 +75,8 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
 
     let mut moments = Vec::new();
     let mut bodies = Vec::new();
-    let points = crate::lazer::control_points::ControlPoints::from_file(file);
+    let object_xs = objects.iter().map(|o| (ObjectId(o.line), [o.x, o.slider.as_ref().map_or(o.x, |s| s.end_x)])).collect();
+    let points = ControlPoints::from_file(file);
     let restores = std::cell::LazyCell::new(|| crate::tick_render::body_restores(file, &points));
     // Compile preserves mapper lines after the node lookup, including SV/kiai lines
     // whose samples were redundant until the edit. ControlPoints drops those duplicates.
@@ -155,6 +158,12 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
                         SampleIdentity::File(_) => None,
                     };
                     let volume = slide.lazer.volume;
+                    let slide_numbers = slide_numbers(&points, o, &slide.lazer);
+                    for (_, sample) in &slide_numbers {
+                        // Its lane sounds without a hit of its own. The folder is searched once for each.
+                        lanes.entry(lane_of(sample)).or_insert_with(|| source(&rules::resolve_one(sample, folder_files).plays));
+                    }
+                    let slide_numbers = slide_numbers.into_iter().filter_map(|(at, sample)| Some((at, index_of(&lane_of(&sample))?))).collect();
                     let whistle_lane = identity(&s.whistle_sample);
                     let whistle_set = match &whistle_lane {
                         SampleIdentity::Standard { set, .. } if !s.whistle_sample.lazer.editor_auto_bank => Some(*set),
@@ -171,6 +180,7 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
                         whistle_lane,
                         whistle_set,
                         whistle,
+                        slide_numbers,
                         ticks,
                         tick_samples,
                         tick,
@@ -193,7 +203,39 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
         hidden_lanes: BTreeSet::new(),
         placements: Vec::new(),
         lane_colors: BTreeMap::new(),
+        object_xs: std::sync::Arc::new(object_xs),
     })
+}
+
+/// A slide that plays for less than this cannot be told from the one around it.
+const SHORTEST_SLIDE_MS: f64 = 10.0;
+
+/// The slide with each new number that a line inside the slider gives it, and when.
+fn slide_numbers(points: &ControlPoints, o: &ObjectAnswer, slide: &LegacySample) -> Vec<(SongTime, LegacySample)> {
+    let end = o.end_time.unwrap_or(o.start_time);
+    let number = LegacySample::custom_sample_bank;
+    let mut changes: Vec<(f64, LegacySample)> = Vec::new();
+    for point in points.sample[points.sample.partition_point(|p| p.time <= o.lookup_time)..].iter().take_while(|p| p.time < end) {
+        if point.custom_sample_bank != changes.last().map_or(number(slide), |(_, last)| number(last)) {
+            changes.push((point.time, slide.at_tick(point)));
+        }
+    }
+    let mut kept: Vec<(SongTime, LegacySample)> = Vec::new();
+    for (i, (at, sample)) in changes.iter().enumerate() {
+        // The line that dawsu! writes for one tick is over before the slide is heard.
+        let holds = changes.get(i + 1).map_or(end, |(next, _)| *next) - at;
+        if holds >= SHORTEST_SLIDE_MS && number(sample) != kept.last().map_or(number(slide), |(_, last)| number(last)) {
+            kept.push((SongTime::from_ms(*at), sample.clone()));
+        }
+    }
+    kept
+}
+
+fn index_of(lane: &SampleIdentity) -> Option<CustomIndex> {
+    match lane {
+        SampleIdentity::Standard { index, .. } => Some(*index),
+        SampleIdentity::File(_) => None,
+    }
 }
 
 fn push_moment(lanes: &mut BTreeMap<SampleIdentity, LaneSource>, moments: &mut Vec<Moment>, time: f64, place: Place, samples: &[Sample]) {

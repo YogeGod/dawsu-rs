@@ -1,10 +1,11 @@
 //! The playback cue builder: audio and drum VST MIDI cues for a given set of hits.
 
 use crate::{Application, drum_vst};
-use dawsu_audio::{AudioClip, ScheduledSound};
+use dawsu_audio::{AudioClip, ScheduledSound, Shape};
 use dawsu_editor_composer::HitKey;
 use dawsu_foundation::SampleIdentity;
 use dawsu_hitsounding::{Hitsounds, cue_list_filtered};
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 /// The audio and drum VST MIDI cues for `hits` under the transport solos, lane mute, solo and
@@ -46,7 +47,7 @@ fn build(
     let (muted, solo): (&[SampleIdentity], &[SampleIdentity]) = if mix { (&app.playback.muted, &app.playback.solo) } else { (&[], &[]) };
     let gain_of = |lane: &SampleIdentity| if mix { app.lane_gain(lane) } else { 1.0 };
     let strip_id = |lane: &SampleIdentity| if mix { app.plugins.mixer_fx.strip_id_for_sample(lane) } else { dawsu_audio::STRIP_DRY };
-    let mut sounds = Vec::new();
+    let mut sounds: Vec<ScheduledSound> = Vec::new();
     let mut midi_cues = Vec::new();
     if include_hitsounds {
         // Per-hit mute is keyed by moment and lane. Apply it before cue_list_filtered resolves
@@ -79,15 +80,27 @@ fn build(
             }
             midi_cues.sort_by(|a, b| a.at_ms.total_cmp(&b.at_ms));
         }
+        // By clip: with skin sounds only, many files of the map play one sound.
+        let mut ringing: HashMap<*const AudioClip, VecDeque<usize>> = HashMap::new();
         for cue in cue_list_filtered(hits, muted, solo, |moment, lane| is_listen_muted(moment, lane) || routed_vst_note(lane).is_some()) {
             let lane_gain = gain_of(cue.sample());
             if let Some(clip) = clip_for(cue.sample()) {
+                if cue.loop_end().is_none() {
+                    let ringing = ringing.entry(Arc::as_ptr(&clip)).or_default();
+                    if ringing.len() == dawsu_hitsounding::listen::RINGS_AT_ONCE
+                        && let Some(oldest) = ringing.pop_front()
+                    {
+                        sounds[oldest].shape.cut_ms = Some(cue.time().ms());
+                    }
+                    ringing.push_back(sounds.len());
+                }
                 sounds.push(ScheduledSound {
                     at_ms: cue.time().ms(),
                     end_ms: cue.loop_end().map(|t| t.ms()),
                     clip,
                     gain: cue.gain() as f32 * lane_gain,
                     strip_id: strip_id(cue.sample()),
+                    shape: Shape { sides: cue.sides(), cut_ms: None },
                 });
             }
         }
@@ -102,7 +115,7 @@ fn build(
 #[cfg(test)]
 mod tests {
     use crate::*;
-    use dawsu_audio::ScheduledSound;
+    use dawsu_audio::{ScheduledSound, Shape};
     use dawsu_editor_composer::HitKey;
     use dawsu_test_support::Scratch;
 
@@ -188,17 +201,17 @@ mod tests {
         let app = fixture(&scratch);
         let (sounds, midi) = app.scheduled_audio_and_midi(app.document().unwrap());
         // Captured from `scheduled_audio_and_midi` before the cue builder was extracted. The
-        // listen-muted hitnormal at 1000 ms is left out, the clap keeps its 0.5 lane gain and its
+        // listen-muted hitnormal at 1000 ms is left out, the clap (85%) keeps its 0.5 lane gain and its
         // FX strip, and the VST-routed whistle at 3000 ms is a MIDI cue, not audio.
         let hit = |sound: &str| format!("Standard {{ set: Normal, sound: {sound}, index: CustomIndex(0) }}");
         let expected = vec![
-            format!("1500|None|1|0|{}", hit("Hit(Normal)")),
-            format!("1500|None|0.5|16|{}", hit("Hit(Clap)")),
-            format!("2000|None|1|0|{}", hit("Hit(Normal)")),
+            format!("1500|None|0.8|0|{}", hit("Hit(Normal)")),
+            format!("1500|None|0.425|16|{}", hit("Hit(Clap)")),
+            format!("2000|None|0.8|0|{}", hit("Hit(Normal)")),
             format!("2000|Some(3000.0)|1|0|{}", hit("Slider(Slide)")),
             format!("2500|None|1|0|{}", hit("Slider(Tick)")),
-            format!("3000|None|1|0|{}", hit("Hit(Normal)")),
-            format!("3000|None|1|0|{}", hit("Hit(Normal)")),
+            format!("3000|None|0.8|0|{}", hit("Hit(Normal)")),
+            format!("3000|None|0.8|0|{}", hit("Hit(Normal)")),
         ];
         let expected_midi = vec![drum_vst::DrumMidiCue { at_ms: 3000.0, note: 42, velocity: 127 }];
         assert_eq!(describe(&app, &sounds), expected);
@@ -218,6 +231,36 @@ mod tests {
     fn cues_from_open(app: &Application, listen_muted: &[HitKey]) -> (Vec<ScheduledSound>, Vec<drum_vst::DrumMidiCue>) {
         let hits = app.document().unwrap().composer.hitsounds();
         super::build_cues(app, hits, listen_muted, |id| app.playback.samples.get(id).cloned())
+    }
+
+    /// Eleven hits of one file, with a finish and a slide between them.
+    const RINGING: &[u8] = b"osu file format v14\n[General]\nMode:0\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n[TimingPoints]\n0,500,4,1,0,50,1,0\n[HitObjects]\n0,192,1000,1,0,0:0:0:0:\n256,192,1100,1,4,0:0:0:0:\n512,192,1200,1,0,0:0:0:0:\n0,192,1300,2,0,L|280:192,1,280\n256,192,2400,1,0,0:0:0:0:\n256,192,2500,1,0,0:0:0:0:\n256,192,2600,1,0,0:0:0:0:\n256,192,2700,1,0,0:0:0:0:\n256,192,2800,1,0,0:0:0:0:\n256,192,2900,1,0,0:0:0:0:\n";
+
+    #[test]
+    fn hits_play_as_loud_as_in_osu_and_eight_of_one_file_ring() {
+        let scratch = Scratch::new("cue-schedule-stable");
+        let mut app = Application::headless();
+        open(&mut app, &scratch, "Map.osu", RINGING);
+        fill_samples(&mut app);
+        let of = |app: &Application, sounds: &[ScheduledSound], lane: SampleIdentity| -> Vec<ScheduledSound> {
+            sounds.iter().filter(|s| Arc::ptr_eq(&s.clip, &app.playback.samples[&lane])).cloned().collect()
+        };
+
+        let sounds = app.scheduled_sounds(app.document().unwrap());
+        let normals = of(&app, &sounds, normal());
+        let times: Vec<f64> = normals.iter().map(|s| s.at_ms).collect();
+        assert_eq!(times, [1000.0, 1100.0, 1200.0, 1300.0, 2300.0, 2400.0, 2500.0, 2600.0, 2700.0, 2800.0, 2900.0]);
+        let cuts: Vec<Option<f64>> = normals.iter().map(|s| s.shape.cut_ms).collect();
+        assert_eq!(cuts[..4], [Some(2700.0), Some(2800.0), Some(2900.0), None], "the ninth start stops the first");
+        assert!(cuts[4..].iter().all(Option::is_none));
+        assert!(normals.iter().all(|s| s.gain == 0.4), "50% of a hitnormal's 80%");
+        let sides: Vec<[f32; 2]> = normals.iter().map(|s| s.shape.sides).collect();
+        assert_eq!(sides[..4], [[1.0, 0.6], [1.0, 1.0], [0.6, 1.0], [1.0, 0.6]], "the far side is quieter");
+        assert!(sides[4][0] < 1.0 && sides[4][1] == 1.0, "the slider ends right of the middle: {:?}", sides[4]);
+        let finish = of(&app, &sounds, std_lane(Sound::Hit(Hitsound::Finish)));
+        assert_eq!((finish.len(), finish[0].gain, finish[0].shape.cut_ms), (1, 0.5, None), "another file counts for itself");
+        let slide = of(&app, &sounds, std_lane(Sound::Slider(dawsu_foundation::SliderSound::Slide)));
+        assert_eq!((slide[0].gain, slide[0].shape), (0.5, Shape::default()));
     }
 
     #[test]
@@ -395,14 +438,14 @@ mod tests {
         assert_eq!(
             describe(&app, &sounds),
             [
-                format!("1000|None|1|0|{}", hit("Hit(Normal)")),
-                format!("1500|None|1|0|{}", hit("Hit(Normal)")),
-                format!("1500|None|1|0|{}", hit("Hit(Clap)")),
-                format!("2000|None|1|0|{}", hit("Hit(Normal)")),
+                format!("1000|None|0.8|0|{}", hit("Hit(Normal)")),
+                format!("1500|None|0.8|0|{}", hit("Hit(Normal)")),
+                format!("1500|None|0.85|0|{}", hit("Hit(Clap)")),
+                format!("2000|None|0.8|0|{}", hit("Hit(Normal)")),
                 format!("2000|Some(3000.0)|1|0|{}", hit("Slider(Slide)")),
                 format!("2500|None|1|0|{}", hit("Slider(Tick)")),
-                format!("3000|None|1|0|{}", hit("Hit(Normal)")),
-                format!("3000|None|1|0|{}", hit("Hit(Normal)")),
+                format!("3000|None|0.8|0|{}", hit("Hit(Normal)")),
+                format!("3000|None|0.8|0|{}", hit("Hit(Normal)")),
             ],
             "every hit at file volume, dry, no mute, solo, listen mute or keysound"
         );

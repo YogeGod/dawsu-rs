@@ -12,6 +12,22 @@ pub struct ScheduledSound {
     pub clip: Arc<AudioClip>,
     pub gain: f32,
     pub strip_id: u32,
+    pub shape: Shape,
+}
+
+/// What a game does to a sound on top of its gain.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shape {
+    /// The gain of the left and the right side.
+    pub sides: [f32; 2],
+    /// When a later start of the same file stops this one. A sound with an end of its own ignores it.
+    pub cut_ms: Option<f64>,
+}
+
+impl Default for Shape {
+    fn default() -> Self {
+        Self { sides: [1.0, 1.0], cut_ms: None }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -422,10 +438,7 @@ impl Mixer {
                         let cues = &self.cues;
                         self.active_cues.retain(|active| {
                             let cue = &cues[active.index];
-                            match cue.end_ms {
-                                Some(end) => position < end,
-                                None => active.source_frame < (cue.clip.samples.len() / cue.clip.channels.max(1)) as f64,
-                            }
+                            still_plays(cue, active, position)
                         });
                     }
                     let render_song = self.playing && self.song_gain > 0.0;
@@ -463,7 +476,8 @@ impl Mixer {
                                     continue;
                                 }
                                 let source = active.source_frame;
-                                graph.add_strip_frame(cue.strip_id, frame_idx, cue.clip.sample(source, 0) * cue.gain, cue.clip.sample(source, 1) * cue.gain);
+                                let [left, right] = cue.shape.sides.map(|side| cue.gain * side);
+                                graph.add_strip_frame(cue.strip_id, frame_idx, cue.clip.sample(source, 0) * left, cue.clip.sample(source, 1) * right);
                             }
                         }
                         for voice in self.voices.iter().chain(&self.listen) {
@@ -570,10 +584,7 @@ impl Mixer {
                     let cues = &self.cues;
                     self.active_cues.retain(|active| {
                         let cue = &cues[active.index];
-                        match cue.end_ms {
-                            Some(end) => position < end,
-                            None => active.source_frame < (cue.clip.samples.len() / cue.clip.channels.max(1)) as f64,
-                        }
+                        still_plays(cue, active, position)
                     });
                 }
                 let render_song = self.playing && self.song_gain > 0.0;
@@ -621,7 +632,9 @@ impl Mixer {
                             if cue.end_ms.is_some_and(|end| self.position_ms >= end) {
                                 continue;
                             }
-                            hs_mix += cue.clip.sample(active.source_frame, channel) * cue.gain * self.hitsound_gain;
+                            let [left, right] = cue.shape.sides;
+                            let side = if out_channels == 1 { (left + right) * 0.5 } else { cue.shape.sides[channel] };
+                            hs_mix += cue.clip.sample(active.source_frame, channel) * cue.gain * side * self.hitsound_gain;
                         }
                     }
                     for voice in self.voices.iter().chain(&self.listen) {
@@ -727,7 +740,15 @@ impl Schedule {
 }
 
 fn cue_end(cue: &ScheduledSound, speed: f64) -> f64 {
-    cue.end_ms.unwrap_or(cue.at_ms + cue.clip.duration_ms() * speed)
+    let whole = cue.at_ms + cue.clip.duration_ms() * speed;
+    cue.end_ms.unwrap_or(cue.shape.cut_ms.map_or(whole, |cut| cut.min(whole)))
+}
+
+fn still_plays(cue: &ScheduledSound, active: &ActiveCue, position: f64) -> bool {
+    match cue.end_ms {
+        Some(end) => position < end,
+        None => active.source_frame < (cue.clip.samples.len() / cue.clip.channels.max(1)) as f64 && cue.shape.cut_ms.is_none_or(|cut| position < cut),
+    }
 }
 
 #[cfg(test)]
@@ -751,7 +772,14 @@ mod tests {
     fn prepared_overlap_index_matches_scan_across_blocks_and_long_tails() {
         let clip = Arc::new(AudioClip { samples: vec![0.1; 4], channels: 1, sample_rate: 1000 });
         let cues: Vec<_> = (0..500)
-            .map(|i| ScheduledSound { at_ms: i as f64, end_ms: (i % 69 == 0).then_some(i as f64 + 92.0), clip: clip.clone(), gain: 1.0, strip_id: 0 })
+            .map(|i| ScheduledSound {
+                at_ms: i as f64,
+                end_ms: (i % 69 == 0).then_some(i as f64 + 92.0),
+                clip: clip.clone(),
+                gain: 1.0,
+                strip_id: 0,
+                shape: Default::default(),
+            })
             .collect();
         let index = CueIndex::build(&cues, 0.75);
         for time in (0..550).map(|i| i as f64 + 0.5) {
@@ -769,7 +797,9 @@ mod tests {
     fn dense_late_loop() {
         let clip = Arc::new(AudioClip { samples: vec![0.1; 48], channels: 1, sample_rate: 48_000 });
         let mut mixer = Mixer::new(48_000);
-        mixer.cues = (0..100_000).map(|i| ScheduledSound { at_ms: i as f64, end_ms: None, clip: clip.clone(), gain: 1.0, strip_id: 0 }).collect();
+        mixer.cues = (0..100_000)
+            .map(|i| ScheduledSound { at_ms: i as f64, end_ms: None, clip: clip.clone(), gain: 1.0, strip_id: 0, shape: Default::default() })
+            .collect();
         let cues = std::mem::take(&mut mixer.cues);
         let mut replacement = Schedule::prepare(None, cues.clone(), 1.0);
         Schedule::prepare(None, cues, 1.0).swap_into(&mut mixer);
@@ -838,6 +868,7 @@ mod tests {
             clip: Arc::new(AudioClip { samples: [0.50_f32, 0.25].repeat(2), channels: 2, sample_rate: 1000 }),
             gain: 1.0,
             strip_id: 0,
+            shape: Default::default(),
         }];
         let mut out = vec![0.0; 600];
         mixer.render(&mut out, 2);
@@ -875,6 +906,7 @@ mod tests {
             clip: Arc::new(AudioClip { samples: [0.95_f32, -0.95].repeat(64), channels: 2, sample_rate: 48_000 }),
             gain: 1.0,
             strip_id: 0,
+            shape: Default::default(),
         }];
         let mut out = vec![0.0_f32; 256];
         mixer.render(&mut out, 2);
@@ -1220,7 +1252,8 @@ mod tests {
         mixer.song_gain = 0.0;
         mixer.set_live_source(Some(Box::new(SpeedCapture { last_speed_bits: Arc::clone(&drum_speed) })));
         mixer.set_keysounds_live_source(Some(Box::new(SpeedCapture { last_speed_bits: Arc::clone(&ks_speed) })));
-        Schedule::prepare(None, vec![ScheduledSound { at_ms: 0.0, end_ms: None, clip: cue_clip, gain: 1.0, strip_id: 0 }], 1.5).swap_into(&mut mixer);
+        Schedule::prepare(None, vec![ScheduledSound { at_ms: 0.0, end_ms: None, clip: cue_clip, gain: 1.0, strip_id: 0, shape: Default::default() }], 1.5)
+            .swap_into(&mut mixer);
 
         // Render 10 frames at nominal 1.5x (position advances 15.0 ms -> cue source frame = 15.0 / 1.5 = 10.0).
         let mut first = vec![0.0_f32; 10 * 2];

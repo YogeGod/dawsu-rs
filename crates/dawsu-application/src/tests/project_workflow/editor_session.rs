@@ -175,30 +175,31 @@ fn transport_plays_numbered_map_additions_alongside_default_hitnormal() {
         mixer.playing = true;
         let mut frame = [0.0];
         mixer.render(&mut frame, 1);
-        (mixer.cues.len(), frame[0])
+        (mixer.cues.len(), (frame[0] * 10_000.0).round() / 10_000.0)
     };
-    assert_eq!(mix(&app), (4, 0.625));
+    // At 50%, a hitnormal plays at 40%, a whistle and a clap at 42% and a finish at 50%.
+    assert_eq!(mix(&app), (4, 0.5525));
     let clap = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: dawsu_foundation::CustomIndex::new(2) };
     let clip = app.clip_for_lane(&clap).unwrap();
     assert_eq!(clip.samples[0], 0.5);
     app.doc_session.document.as_mut().unwrap().composer.listen_muted.push(HitKey { moment: 0, lane: clap.clone() });
-    assert_eq!(mix(&app), (3, 0.375));
+    assert_eq!(mix(&app), (3, 0.3425));
 
     app.doc_session.document.as_mut().unwrap().composer.listen_muted.clear();
     app.playback.song = Some(Arc::new(AudioClip { samples: vec![0.25; 48_002], channels: 1, sample_rate: 48_000 }));
     app.shell.preferences.song_gain = 1.0;
-    assert_eq!(mix(&app), (4, 0.875));
+    assert_eq!(mix(&app), (4, 0.8025));
     app.set_song_solo(true);
     assert_eq!(mix(&app), (0, 0.25));
     app.solo(clap.clone());
-    assert_eq!(mix(&app), (1, 0.5));
+    assert_eq!(mix(&app), (1, 0.46));
     app.shell.preferences.song_muted = true;
-    assert_eq!(mix(&app), (1, 0.25), "explicit song mute takes priority");
+    assert_eq!(mix(&app), (1, 0.21), "explicit song mute takes priority");
     app.shell.preferences.song_muted = false;
     app.set_song_solo(false);
-    assert_eq!(mix(&app), (1, 0.25), "lane solo suppresses the unsoloed song");
+    assert_eq!(mix(&app), (1, 0.21), "lane solo suppresses the unsoloed song");
     app.solo(clap);
-    assert_eq!(mix(&app), (4, 0.875));
+    assert_eq!(mix(&app), (4, 0.8025));
     assert!(!app.is_dirty());
     assert_eq!(std::fs::read(map).unwrap(), fixture.as_bytes());
 }
