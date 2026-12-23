@@ -1,5 +1,6 @@
 //! Owned sub-structs for [`crate::Application`] plus internal background-job payloads.
 
+use crate::app_save_io::cut_off::{CutOffJob, CutOffState};
 use crate::export::transaction::settle;
 use crate::{
     Document, KeyMap, OutputProblem, PlatformRequest, Preferences, SelectionVolumeScope, WaveBin, WaveLevels, async_jobs, base_layer, bounce_plan, controller,
@@ -123,6 +124,7 @@ pub(crate) enum JobResult {
         target: PathBuf,
         result: Result<(dawsu_osu_format::OszExport, Option<u64>), String>,
     },
+    CutOff(Box<CutOffJob>),
 }
 
 #[derive(Clone)]
@@ -151,6 +153,7 @@ pub(crate) struct DocSessionState {
     pub(crate) project_question: Option<open_project::ProjectQuestion>,
     pub(crate) project_save: Option<open_project::ProjectSave>,
     pub(crate) project_to_osu: Option<open_project::ToOsu>,
+    pub(crate) cut_off: CutOffState,
     pub(crate) base_layer: base_layer::SharedBaseRuntime,
     /// Counts loads and Saves of the open difficulty, for the Export preview's identity.
     pub(crate) document_generation: u64,

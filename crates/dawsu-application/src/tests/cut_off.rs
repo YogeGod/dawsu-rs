@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::export::transaction::{
-    self, Journal,
+    self, Journal, put_back,
     settle::{self, Clear, CutOffKind, Look},
 };
 use crate::original_snapshot::{self, recovery_set::STOP_AFTER};
@@ -435,4 +435,173 @@ fn a_marker_that_cannot_be_read_asks() {
         fs::write(&marker, bytes).unwrap();
         assert_eq!(desk.look(Clear::All), "Unreadable new [] old [] changed []");
     }
+}
+
+// The answers to the card.
+
+/// The card about `folder`.
+pub(crate) fn card(data: &Path, folder: &Path) -> CutOff {
+    match settle::look(data, folder, Clear::All).unwrap() {
+        Look::Ask(card) => *card,
+        _ => panic!("it asks"),
+    }
+}
+
+fn answer(app: &mut Application, put_back: bool) {
+    if put_back {
+        app.put_back_cut_off()
+    } else {
+        app.keep_cut_off()
+    }
+    wait(app);
+}
+
+#[test]
+fn an_export_that_stopped_is_put_back_and_exported_again() {
+    let desk = Desk::new("put-back-export");
+    let export = desk.export();
+    let (before, exported) = (export.before().clone(), Frozen::of(&desk.folder));
+    export.after(1);
+    let mut app = desk.app();
+    assert_eq!(app.cut_off().map(|card| (card.kind, card.name.as_str())), Some((CutOffKind::Half, "map")));
+    assert_ne!(Frozen::of(&desk.folder), before, "nothing changes without a click");
+    answer(&mut app, true);
+    assert!(app.shell.error.is_none() && app.cut_off().is_none(), "{:?}", app.shell.error);
+    assert_eq!(app.shell.status, "The old files are back. Save or export again to finish.");
+    assert_eq!(Frozen::of(&desk.folder), before);
+    assert_eq!((markers(&desk.data).len(), copies(&desk.data)), (0, 0));
+    drop(app);
+    desk.export();
+    assert_eq!(Frozen::of(&desk.folder), exported);
+}
+
+#[test]
+fn a_put_back_that_stops_can_be_pressed_again() {
+    let desk = Desk::new("put-back-again");
+    let made = desk.file("made.osu");
+    let files: [(PathBuf, &[u8]); 5] = [
+        (desk.file("own.wav"), b"new sound"),
+        (desk.file("a.osu"), b"new a"),
+        (made.clone(), b"made by the write"),
+        (desk.file("b.osu"), b"new b"),
+        (desk.file("c.osu"), b"new c"),
+    ];
+    desk.arm(&files);
+    let (map, data) = (Frozen::of(&desk.folder), Frozen::of(&desk.data));
+    // Two difficulties, the one the write made, and the sound go back. Then comes the marker.
+    for stop in 0..=4 {
+        map.bring_back();
+        data.bring_back();
+        for (path, bytes) in &files[..4] {
+            fs::write(path, bytes).unwrap();
+        }
+        let asked = card(&desk.data, &desk.folder);
+        put_back::STOP_AFTER.set(Some(stop));
+        let stopped = put_back::put_back(&desk.data, &asked, &desk.scratch.path("backups"));
+        put_back::STOP_AFTER.set(None);
+        assert_eq!(stopped.err().as_deref(), Some("Stopped"), "after {stop} files");
+        put_back::put_back(&desk.data, &asked, &desk.scratch.path("backups")).unwrap_or_else(|error| panic!("after {stop} files: {error}"));
+        assert_eq!(Frozen::of(&desk.folder), map, "after {stop} files");
+        assert!(markers(&desk.data).is_empty());
+        let kept = Frozen::of(&desk.data.join("mapset-locks"));
+        assert!(kept.files.values().any(|bytes| bytes == b"made by the write"), "the difficulty that went has a copy");
+    }
+}
+
+#[test]
+fn a_revert_that_stopped_is_put_back_with_its_records() {
+    let desk = Desk::new("put-back-revert");
+    fs::write(desk.file("a.osu"), fs::read_to_string(desk.file("a.osu")).unwrap().replace("100,100", "200,200")).unwrap();
+    // Revert removes a difficulty that dawsu! made, and Undo revert makes it again.
+    fs::write(desk.file("made.osu"), HEAD.replace("DIFF", "made")).unwrap();
+    original_snapshot::record_map(&desk.data, &desk.file("made.osu"), true).unwrap();
+    let aside = ["made.osu".to_owned()];
+    let records = || {
+        let mut records = Frozen::of(&desk.data.join("original-snapshots")).files;
+        records.extend(Frozen::of(&desk.data.join("created-samples")).files);
+        records
+    };
+    let (data, map, before) = (Frozen::of(&desk.data), Frozen::of(&desk.folder), records());
+    for files in 1..=5 {
+        data.bring_back();
+        map.bring_back();
+        STOP_AFTER.set(Some(files));
+        let stopped = original_snapshot::revert_setting_aside(&desk.data, &desk.folder, &aside);
+        STOP_AFTER.set(None);
+        assert_eq!(stopped, Err("Stopped".into()));
+        let restored = put_back::put_back(&desk.data, &card(&desk.data, &desk.folder), &desk.scratch.path("backups")).unwrap();
+        assert!(restored.was_revert && !restored.files.is_empty());
+        assert_eq!((Frozen::of(&desk.folder), records()), (map.clone(), before.clone()), "after {files} files");
+    }
+    original_snapshot::revert_setting_aside(&desk.data, &desk.folder, &aside).unwrap();
+    assert!(!desk.file("made.osu").exists());
+    original_snapshot::undo_revert(&desk.data, &desk.folder).unwrap();
+    assert_eq!(Frozen::of(&desk.folder), map);
+}
+
+#[test]
+fn nothing_is_put_back_over_a_change_or_from_a_damaged_copy() {
+    let desk = Desk::new("put-back-refused");
+    let export = desk.export();
+    for damaged in [false, true] {
+        export.after(1);
+        let mut app = desk.app();
+        let copies = app.cut_off().unwrap().copies.clone().unwrap();
+        if damaged {
+            let old = &export.before().files[&desk.file("b.osu")];
+            let copy = Frozen::of(&copies).files.into_iter().find(|(_, bytes)| bytes == old).unwrap().0;
+            fs::write(copy, b"damaged").unwrap();
+        } else {
+            fs::write(desk.file("b.osu"), b"osu! saved this").unwrap();
+        }
+        let map = Frozen::of(&desk.folder);
+        answer(&mut app, true);
+        let error = app.shell.error.clone().unwrap();
+        assert!(error.contains("b.osu") && error.contains("Nothing was put back."), "{error}");
+        assert_eq!(Frozen::of(&desk.folder), map);
+        app.poll();
+        wait(&mut app);
+        assert!(app.cut_off().is_none(), "the message comes first");
+        app.clear_error();
+        assert_eq!(app.cut_off().unwrap().kind, if damaged { CutOffKind::Half } else { CutOffKind::Changed });
+        answer(&mut app, false);
+        assert!(app.shell.error.is_none() && markers(&desk.data).is_empty(), "{:?}", app.shell.error);
+        assert_eq!(Frozen::of(&desk.folder), map, "Keep changes no file");
+        assert!(copies.is_dir(), "and the older copies stay");
+        whistle(&mut app);
+        save_through_summary(&mut app, desk.scratch.path("backups"));
+    }
+}
+
+#[test]
+fn a_refused_save_brings_the_card_back_after_cancel() {
+    let desk = Desk::new("cut-off-refused");
+    desk.arm(&[(desk.file("own.wav"), b"new sound"), (desk.file("b.osu"), b"new b")]);
+    fs::write(desk.file("own.wav"), b"new sound").unwrap();
+    let mut app = desk.app();
+    assert_eq!(app.cut_off().unwrap().kind, CutOffKind::OnlySounds);
+    app.dismiss_cut_off();
+    assert!(app.cut_off().is_none());
+    whistle(&mut app);
+    app.save_with_backups(desk.scratch.path("backups"));
+    wait(&mut app);
+    assert!(app.is_dirty() && app.cut_off().is_some(), "{:?}", app.shell.error);
+    answer(&mut app, true);
+    assert!(app.is_dirty() && app.shell.error.is_none(), "the edit is still there: {:?}", app.shell.error);
+    assert!(!app.external_osu_changed(), "the open difficulty did not change on disk");
+    save_through_summary(&mut app, desk.scratch.path("backups"));
+}
+
+#[test]
+fn putting_the_open_difficulty_back_keeps_unsaved_hits_and_says_it_changed() {
+    let desk = Desk::new("put-back-unsaved");
+    let old = fs::read(desk.file("a.osu")).unwrap();
+    let new = String::from_utf8(old.clone()).unwrap().replace("100,100", "200,200");
+    desk.arm(&[(desk.file("a.osu"), new.as_bytes()), (desk.file("b.osu"), b"new b")]);
+    fs::write(desk.file("a.osu"), &new).unwrap();
+    let mut app = desk.app();
+    whistle(&mut app);
+    answer(&mut app, true);
+    assert_eq!(fs::read(desk.file("a.osu")).unwrap(), old);
+    assert!(app.is_dirty() && app.external_osu_changed());
 }

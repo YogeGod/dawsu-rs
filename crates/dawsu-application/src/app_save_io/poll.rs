@@ -63,6 +63,7 @@ impl Application {
         // Before main's job: its arms can return early.
         self.poll_export();
         self.poll_export_on_save();
+        self.poll_cut_off();
         let song_result = match self.jobs.song_job.as_ref().map(|r| r.try_recv()) {
             Some(Ok(result)) => {
                 self.jobs.song_job = None;
@@ -521,7 +522,8 @@ impl Application {
                         if !self.save_export.export.take_write(&Err(e.clone())) {
                             self.shell.error = Some(e.clone());
                         }
-                        self.wrote_after_save(Some(e));
+                        self.wrote_after_save(Some(e.clone()));
+                        self.look_after_refusal(&e, self.open_folder());
                     }
                     Ok((count, tracking_warning, published, index_schema, cleanup)) => {
                         self.save_export.export.cleanup_work = cleanup;
@@ -556,6 +558,7 @@ impl Application {
                         self.wrote_after_save(None);
                     }
                 },
+                JobResult::CutOff(job) => self.finish_cut_off(*job),
                 JobResult::ExportOsz { target, result } => {
                     self.finish_export_osz(target, result);
                 }

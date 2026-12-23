@@ -2,6 +2,7 @@
 //! locks until publication, bookkeeping and any guarded rollback are finished.
 use super::*;
 mod marker;
+pub(crate) mod put_back;
 mod retry;
 pub(crate) mod settle;
 use crate::{mixes::StagedMix, project::Project};

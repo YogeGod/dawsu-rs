@@ -319,7 +319,10 @@ impl Application {
                                 stale_archive_bytes,
                             });
                         }
-                        Err(error) => self.save_export.export.error = Some(error),
+                        Err(error) => {
+                            self.look_after_refusal(&error, self.open_folder());
+                            self.save_export.export.error = Some(error);
+                        }
                     }
                     changed = true;
                 }

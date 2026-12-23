@@ -239,7 +239,11 @@ impl Application {
         window.check = None;
         match result {
             Ok(plan) => window.plan = Some(plan),
-            Err(error) => window.error = Some(error),
+            Err(error) => {
+                window.error = Some(error.clone());
+                let folder = window.folder.clone();
+                self.look_after_refusal(&error, folder);
+            }
         }
         self.bump_view_revision();
     }
@@ -255,6 +259,7 @@ impl Application {
         // Checked again: the window then shows what is left to do, and the next Export asks again.
         window.checked = None;
         window.choices.agreed.clear();
+        let (refused, folder) = (result.clone().err(), window.folder.clone());
         self.shell.status = match result {
             Ok(()) => {
                 window.done = Some(std::mem::take(&mut window.writes));
@@ -267,6 +272,9 @@ impl Application {
         };
         self.jobs.busy = false;
         self.jobs.job_progress = None;
+        if let Some(error) = refused {
+            self.look_after_refusal(&error, folder);
+        }
         self.bump_view_revision();
     }
 

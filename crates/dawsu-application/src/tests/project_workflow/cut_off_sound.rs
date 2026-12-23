@@ -69,3 +69,41 @@ fn the_only_copy_of_the_old_sound_is_never_cleared_away() {
     let mut kept = copies.flat_map(|dir| std::fs::read_dir(dir).unwrap()).map(|copy| std::fs::read(copy.unwrap().path()).unwrap());
     assert!(kept.any(|bytes| bytes == desk.old_sound));
 }
+
+#[test]
+fn the_old_sound_comes_back_and_the_map_opens_with_its_layers() {
+    let desk = replaced("cut-off-put-back-sound");
+    // With the receipt of the Save the map opens without a question. A refused write asks.
+    let mut app = Application::headless_with_projects(desk.data.clone());
+    open(&mut app, desk.map.clone());
+    assert!(app.cut_off().is_none());
+    app.begin_preview_revert().unwrap();
+    wait(&mut app);
+    app.put_back_cut_off();
+    wait(&mut app);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+    assert_eq!(std::fs::read(&desk.sample).unwrap(), desk.old_sound);
+    assert_eq!(voices(&app), desk.old_hits);
+    assert_eq!(app.document().unwrap().project_save_block, None);
+    assert!(!app.is_dirty());
+}
+
+#[test]
+fn a_restored_recovery_copy_can_be_saved_after_the_old_sound_is_back() {
+    let desk = replaced("cut-off-recovery-sound");
+    let mut app = Application::headless_with_projects(desk.data.clone());
+    let offer = app.recovery_offers().unwrap().pop().unwrap();
+    app.restore_recovery(&offer.id).unwrap();
+    wait(&mut app);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+    let hits = voices(&app);
+    app.look_after_refusal("Interrupted mapset change", Some(desk.folder.clone()));
+    wait(&mut app);
+    assert!(app.cut_off().is_some());
+    app.put_back_cut_off();
+    wait(&mut app);
+    assert_eq!(std::fs::read(&desk.sample).unwrap(), desk.old_sound);
+    assert_eq!(voices(&app), hits, "the restored work stays open");
+    save_through_summary(&mut app, desk.scratch.path("backups"));
+    assert_eq!(std::fs::read(&desk.sample).unwrap(), desk.new_sound);
+}

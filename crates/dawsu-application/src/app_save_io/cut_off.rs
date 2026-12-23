@@ -1,15 +1,167 @@
-//! A write to a map folder that was cut off: what became of it, and the question about it.
+//! The question about a write to a map folder that was cut off. What is certain is sorted out by the
+//! look itself ([`settle::look`]). It runs when a map opens, before a write, and after a write that was
+//! refused, always on a worker. Files change only after a click.
 
-use crate::Application;
-use crate::export::transaction::settle::Look;
+use crate::export::transaction::{
+    put_back::{self, Restored},
+    settle::{self, Clear, CutOff, Look},
+};
+use crate::original_snapshot::INTERRUPTED;
+use crate::practice::same_normalized_path;
+use crate::{Application, JobResult};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+
+#[derive(Default)]
+pub(crate) struct CutOffState {
+    card: Option<CutOff>,
+    /// The folder to look at once nothing else runs.
+    look_at: Option<PathBuf>,
+}
+
+pub(crate) enum CutOffJob {
+    Looked(Result<Look, String>),
+    PutBack(PathBuf, Result<Restored, String>),
+    Kept(PathBuf, Result<(), String>),
+}
 
 impl Application {
+    /// The question, while it waits for an answer. It takes the place of the refusal that led to it.
+    /// Any other message comes first.
+    pub fn cut_off(&self) -> Option<&CutOff> {
+        self.doc_session.cut_off.card.as_ref().filter(|_| self.shell.error.as_deref().is_none_or(is_refusal))
+    }
+
+    /// Answers later: the block stays, and the next write that is refused asks again.
+    pub fn dismiss_cut_off(&mut self) {
+        self.doc_session.cut_off.card = None;
+        self.drop_refusal();
+        self.bump_view_revision();
+    }
+
+    pub fn put_back_cut_off(&mut self) {
+        let Some(card) = self.take_cut_off() else { return };
+        let (data, backups) = (self.shell.data_root.clone(), self.backups_folder());
+        self.shell.status = "Putting the old files back…".into();
+        self.start_cut_off(move || CutOffJob::PutBack(card.folder.clone(), put_back::put_back(&data, &card, &backups)));
+    }
+
+    pub fn keep_cut_off(&mut self) {
+        let Some(card) = self.take_cut_off() else { return };
+        let data = self.shell.data_root.clone();
+        self.start_cut_off(move || CutOffJob::Kept(card.folder.clone(), put_back::keep(&data, &card)));
+    }
+
+    fn take_cut_off(&mut self) -> Option<CutOff> {
+        if self.is_mapset_busy() || self.is_stroke_open() {
+            return None;
+        }
+        self.drop_refusal();
+        self.doc_session.cut_off.card.take()
+    }
+
+    fn drop_refusal(&mut self) {
+        if self.shell.error.as_deref().is_some_and(is_refusal) {
+            self.shell.error = None;
+        }
+    }
+
+    fn start_cut_off(&mut self, work: impl FnOnce() -> CutOffJob + Send + 'static) {
+        let (send, receive) = mpsc::channel();
+        self.jobs.jobs = Some(receive);
+        self.jobs.busy = true;
+        self.bump_view_revision();
+        std::thread::spawn(move || {
+            let _ = send.send(JobResult::CutOff(Box::new(work())));
+        });
+    }
+
     /// The map is open. What the look at its folder found is said last.
     pub(super) fn cut_off_on_open(&mut self, look: Result<Look, String>) {
+        self.doc_session.cut_off = CutOffState::default();
         match look {
+            Ok(Look::Nothing | Look::Cleared(None)) => {}
             Ok(Look::Cleared(Some(text))) => self.shell.status = text,
-            Ok(_) => {}
+            Ok(Look::Ask(card)) => self.doc_session.cut_off.card = Some(*card),
             Err(error) => self.shell.warnings.push(error),
         }
     }
+
+    /// The folder of the open difficulty.
+    pub(crate) fn open_folder(&self) -> Option<PathBuf> {
+        self.doc_session.document.as_ref()?.path.parent().map(Path::to_path_buf)
+    }
+
+    /// A write to `folder` stopped with `error`. When a cut-off write is why, or this one left its
+    /// files half written, the look says what can be done.
+    pub(crate) fn look_after_refusal(&mut self, error: &str, folder: Option<PathBuf>) {
+        if error.contains(INTERRUPTED) || error.contains("Recovery required: ") {
+            self.doc_session.cut_off.look_at = folder;
+            self.poll_cut_off();
+        }
+    }
+
+    pub(crate) fn poll_cut_off(&mut self) {
+        if self.doc_session.cut_off.look_at.is_none() || self.is_mapset_busy() {
+            return;
+        }
+        let Some(folder) = self.doc_session.cut_off.look_at.take() else { return };
+        let data = self.shell.data_root.clone();
+        self.start_cut_off(move || CutOffJob::Looked(settle::look(&data, &folder, Clear::Refused)));
+    }
+
+    pub(super) fn finish_cut_off(&mut self, job: CutOffJob) {
+        match job {
+            CutOffJob::Looked(Ok(Look::Ask(card))) => self.doc_session.cut_off.card = Some(*card),
+            CutOffJob::Looked(Ok(Look::Nothing)) => self.doc_session.cut_off.card = None,
+            CutOffJob::Looked(Ok(Look::Cleared(text))) => {
+                self.doc_session.cut_off.card = None;
+                self.drop_refusal();
+                if let Some(text) = text {
+                    self.shell.status = text;
+                }
+                self.check_exports_again();
+            }
+            CutOffJob::Looked(Err(error)) => {
+                // It says more than the refusal: which file could not be read.
+                self.drop_refusal();
+                self.shell.error = self.shell.error.take().or(Some(error));
+            }
+            CutOffJob::PutBack(folder, Ok(restored)) => self.old_files_are_back(&folder, &restored),
+            CutOffJob::Kept(_, Ok(())) => {
+                self.shell.status = "The files stay as they are. You can save and export again.".into();
+                self.check_exports_again();
+            }
+            CutOffJob::PutBack(folder, Err(error)) | CutOffJob::Kept(folder, Err(error)) => {
+                self.shell.error = Some(error);
+                // The card comes back with the files as they are now.
+                self.doc_session.cut_off.look_at = Some(folder);
+            }
+        }
+        self.bump_view_revision();
+    }
+
+    fn old_files_are_back(&mut self, folder: &Path, restored: &Restored) {
+        let note = if restored.was_revert { "The old files are back." } else { "The old files are back. Save or export again to finish." };
+        self.shell.status = note.into();
+        self.check_exports_again();
+        if !self.open_folder().is_some_and(|open| same_normalized_path(&open, folder)) {
+            return;
+        }
+        if !self.has_unsaved_edits() {
+            self.start_reload_from_disk(note, false);
+        } else if let Some(document) = &self.doc_session.document {
+            self.doc_session.external_osu_changed |= restored.files.iter().any(|file| same_normalized_path(file, &document.path));
+        }
+    }
+
+    /// The Export windows check anew instead of showing a refusal that is over.
+    fn check_exports_again(&mut self) {
+        self.save_export.export.drop_error(is_refusal);
+        self.check_to_osu_again();
+    }
+}
+
+fn is_refusal(error: &str) -> bool {
+    error.starts_with(INTERRUPTED)
 }

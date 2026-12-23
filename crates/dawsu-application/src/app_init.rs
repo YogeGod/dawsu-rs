@@ -113,6 +113,7 @@ impl Application {
                 project_file: None,
                 project_question: None,
                 project_to_osu: None,
+                cut_off: Default::default(),
                 project_save: None,
                 base_layer: Default::default(),
                 document_generation: 0,

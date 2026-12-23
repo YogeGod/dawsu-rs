@@ -508,6 +508,15 @@ pub(crate) fn restore_with_options(data_root: &Path, mapset_folder: &Path, inclu
     restore_from_dir(data_root, mapset_folder, &dir, &meta, include_deleted, None, &[], true)
 }
 
+/// Revert as the window does it, which also takes these difficulties of dawsu!'s out.
+#[cfg(test)]
+pub(crate) fn revert_setting_aside(data_root: &Path, mapset_folder: &Path, remove: &[String]) -> Result<usize, String> {
+    let _guard = lock(data_root, mapset_folder)?;
+    let dir = snapshot_dir(data_root, mapset_folder);
+    let meta = verified_meta(&dir, &osu_entries(&dir)?)?;
+    restore_from_dir(data_root, mapset_folder, &dir, &meta, &[], None, remove, true)
+}
+
 /// Convenience wrapper for `restore_with_options` that keeps deleted difficulties deleted.
 #[cfg(test)]
 pub(crate) fn restore(data_root: &Path, mapset_folder: &Path) -> Result<usize, String> {

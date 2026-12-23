@@ -211,6 +211,7 @@ impl Application {
                 self.shell.error = Some(self.save_ended(then_export, &e));
                 self.shell.status = "Save did not complete; edits kept".into();
                 self.on_live_sync_save_finished(&path, false, version);
+                self.look_after_refusal(&e, self.open_folder());
                 false
             }
         }

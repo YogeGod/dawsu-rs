@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 mod journal;
-pub(crate) use journal::{Journal, settle};
+pub(crate) use journal::{Journal, put_back, settle};
 use settle::{Clear, Look};
 
 // Pending owns fresh writes. Retire old Direct claims only after publication

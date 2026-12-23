@@ -117,6 +117,7 @@ impl Application {
     pub(crate) fn finish_restore(&mut self, path: PathBuf, result: Result<Completion, String>) {
         match result {
             Err(e) => {
+                self.look_after_refusal(&e, path.parent().map(Path::to_path_buf));
                 self.shell.error = Some(e);
                 self.shell.status = "Mapset operation failed".into();
             }
