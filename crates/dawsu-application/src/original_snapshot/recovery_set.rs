@@ -1,5 +1,5 @@
 use super::*;
-use crate::{export_manifest, pending};
+use crate::{export::last_export, export_manifest, pending};
 use std::fs;
 
 pub(super) fn directory(path: &Path) -> Result<(), String> {
@@ -56,6 +56,10 @@ pub(super) struct Inventory {
     // a known absent file so Undo can remove tracking first written after Revert.
     #[serde(default)]
     created: Option<Created>,
+    /// The records of the last Export per difficulty, by file name. Revert takes them out of use: the
+    /// original hits are no changes of the mapper.
+    #[serde(default)]
+    last_exports: BTreeMap<String, String>,
     pub(super) active: Option<String>,
 }
 #[derive(Serialize, Deserialize)]
@@ -218,6 +222,10 @@ impl Restore<'_> {
                 }
             }
             let mut inventory = Inventory { active, ..Default::default() };
+            let mut last_exports: BTreeMap<PathBuf, (Option<Vec<u8>>, Option<Vec<u8>>)> = BTreeMap::new();
+            for path in last_export::all(data, folder)? {
+                last_exports.insert(path.clone(), (optional(&path)?, None));
+            }
             for (name, bytes) in current {
                 inventory.maps.insert(name.clone(), copy(&backup.join(name), bytes)?);
             }
@@ -230,6 +238,12 @@ impl Restore<'_> {
                     }
                     let bytes = verified(&child(folder, &name)?, &hash)?;
                     inventory.samples.insert(name.clone(), copy(&child(&backup.join("samples"), &name)?, &bytes)?);
+                }
+                fs::create_dir(backup.join("last-exports")).map_err(err)?;
+                for (path, (bytes, _)) in &last_exports {
+                    if let (Some(name), Some(bytes)) = (path.file_name().and_then(|name| name.to_str()), bytes) {
+                        inventory.last_exports.insert(name.into(), copy(&backup.join("last-exports").join(name), bytes)?);
+                    }
                 }
                 for (i, b) in records.iter().enumerate() {
                     if let Some(bytes) = b {
@@ -293,12 +307,21 @@ impl Restore<'_> {
                         }
                         changes.push((dest, old, Some(bytes)));
                     }
+                    let exports = last_export::folder(data, folder);
+                    if !saved.last_exports.is_empty() {
+                        fs::create_dir_all(&exports).map_err(err)?;
+                    }
+                    for (name, hash) in saved.last_exports {
+                        let bytes = verified(&child(&source.join("last-exports"), &name)?, &hash)?;
+                        last_exports.entry(child(&exports, &name)?).or_default().1 = Some(bytes);
+                    }
                     for (i, h) in saved.records.iter().enumerate() {
                         let new = h.as_ref().map(|hash| verified(&source.join(format!("ledger-{i}")), hash)).transpose()?;
                         changes.push((paths[i].clone(), records[i].clone(), new));
                     }
                 }
             }
+            changes.extend(last_exports.into_iter().map(|(path, (old, new))| (path, old, new)));
             let count = plan.len();
             for (name, b, old) in plan {
                 state.maps.insert(name.clone(), Some(sha256_hex(&b)));

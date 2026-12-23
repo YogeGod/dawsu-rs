@@ -1,6 +1,7 @@
 //! What the last finished check found for every difficulty. Made once per check, never per frame.
 
 use super::hit_timeline::{HitTimeline, Sounds};
+use super::own::Own;
 use super::words;
 use dawsu_application::ExportPreview;
 use dawsu_application::output::HitCounts;
@@ -27,6 +28,8 @@ pub(super) struct Found {
     /// What the read-back check found wrong.
     pub(super) failed: Option<String>,
     pub(super) kept: Vec<Kept>,
+    /// The mapper's own hitsounds in it.
+    pub(super) own: Own,
     /// What the extra options did.
     pub(super) extras: Option<String>,
     pub(super) timeline: HitTimeline,
@@ -79,6 +82,7 @@ impl Results {
             let others = others(plan.others_left_out(path).map(|problem| (problem.time.ms(), problem.kind.clone())));
             kept.extend(others.into_iter().map(|(reason, times)| Kept { text: words::others_keep(times.len(), &reason), times }));
             let failed = plan.files.iter().find(|file| file.path == *path).and_then(|file| file.verification()).filter(|check| !check.passed);
+            let own = plan.own.iter().find(|own| own.path == *path);
             let counts = plan.targets.iter().find(|target| target.path == *path);
             rows.insert(
                 path.clone(),
@@ -88,7 +92,8 @@ impl Results {
                     failed: failed.map(super::verify_text::failure_text),
                     kept,
                     extras: counts.and_then(|target| words::extras(target.muted, target.fallback_applied, target.kept_from_silent)),
-                    timeline: HitTimeline::of(moments, &sounds, words::why),
+                    own: own.map(|own| Own::of(own, &sounds)).unwrap_or_default(),
+                    timeline: HitTimeline::of(moments, own.map_or(&[], |own| &own.kept), &sounds, words::why),
                     ..Found::default()
                 },
             );

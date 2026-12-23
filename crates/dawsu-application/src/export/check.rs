@@ -3,7 +3,7 @@
 //! that also exports (`on_save`).
 
 use super::slot::{PreviewResult, Previewed};
-use super::{ExportOptions, ExportWriteMode, transaction, volume_curves};
+use super::{ExportOptions, ExportWriteMode, last_export, transaction, volume_curves};
 use crate::{Application, OutputProblem, export_manifest, output};
 use dawsu_hitsounding::index_packing::AdditionOnlyNormal;
 use dawsu_hitsounding::tick_render::TickPolicy;
@@ -73,14 +73,27 @@ impl Check {
     }
 
     fn run(self, cancel: &dyn Fn() -> bool, problems: &mut Vec<OutputProblem>, progress: &mut dyn FnMut(usize, usize)) -> Result<Previewed, String> {
-        let Check { source, options, defaults, clean_redundant_greenlines, settings, projects, envelopes, data, cleanup_keeps } = self;
-        let (envelopes, options) = volume_curves::read_levels(envelopes, options);
+        let Check { source, mut options, defaults, clean_redundant_greenlines, settings, projects, envelopes, data, cleanup_keeps } = self;
         let root = source.path.parent().ok_or("Missing mapset folder")?;
         let _guard = crate::original_snapshot::lock(&data, root)?;
         let stamp = transaction::fingerprint(&data, root)?;
         let manifest = transaction::strict(&data, root)?;
+        let own = last_export::read(&data, &mut options, &source.folder_files, cancel)?;
+        if options.targets.is_empty() && !options.base && !own.skipped.is_empty() {
+            // The mapper has to choose first in every difficulty, so nothing is left to plan.
+            let mut plan = output::WritePlan::volume_only(&source, Vec::new(), Vec::new());
+            (plan.skipped, plan.recorded) = (own.skipped, true);
+            let _ = plan.verify_and_finalize(&source, &Default::default(), false);
+            return Ok((plan, Vec::new(), Vec::new(), Default::default(), 0, stamp));
+        }
+        let (envelopes, mut options) = volume_curves::read_levels(envelopes, options);
+        options.copy.own_changes = envelopes.leave_volumes(&options, own.changes);
         let config = output::ExportConfig { defaults: &defaults, settings: settings.as_ref(), projects: projects.as_deref(), options: &options };
         let mut plan = output::export_report(&source, &config, cancel, problems, progress).map_err(|error| envelopes.refused(error))?;
+        for (path, hits) in own.unknown {
+            plan.own.iter_mut().filter(|own| own.path == path).for_each(|own| own.unknown = hits);
+        }
+        plan.skipped.extend(own.skipped);
         let known = source.export_index_schema.len();
         if !options.allow_schema_growth && known > 0 && plan.export_index_schema.as_ref().map_or(0, |schema| schema.len()) > known {
             return Err("Export needs a sample number this mapset does not have yet. Turn on Allow new sample numbers in Settings.".into());
@@ -102,6 +115,7 @@ impl Check {
             plan.clean_redundant_greenlines();
         }
         let _ = plan.verify_and_finalize(&source, &envelope_errors, hitsound_only);
+        plan.recorded = plan.records()?.iter().all(|(difficulty, record)| last_export::is_current(&data, difficulty, record));
         let cleanup = cleanup_keeps
             .map(|(keeps, keep)| export_manifest::preview_cleanup(&data, &plan, &held, &manifest, keeps, options.take_over_samples, &keep))
             .unwrap_or_default();

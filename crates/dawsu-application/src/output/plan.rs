@@ -242,6 +242,8 @@ pub(crate) fn generate_report_for_version(
         targets: Vec::new(),
         moments: vec![(target.clone(), moments)],
         left_out: vec![(target.clone(), left_out)],
+        own: Vec::new(),
+        recorded: false,
         skipped: Vec::new(),
         starter: None,
         hs_mode_targets: vec![target],
@@ -273,6 +275,8 @@ pub fn new_diff(source: &Source, name: &str) -> Result<WritePlan, String> {
                 targets: Vec::new(),
                 moments: Vec::new(),
                 left_out: Vec::new(),
+                own: Vec::new(),
+                recorded: false,
                 skipped: Vec::new(),
                 generation: None,
                 generated: None,
@@ -390,6 +394,8 @@ pub(crate) fn export_report(
         targets: plan.targets,
         moments,
         left_out,
+        own: plan.own,
+        recorded: false,
         skipped: plan.skipped,
         starter: None,
         hs_mode_targets: base.hs_mode_targets,
@@ -407,7 +413,7 @@ pub(crate) fn export_report(
 }
 
 /// The name a mapper knows a difficulty by: its `Version`, else its file name.
-pub(super) fn difficulty_label(file: &OsuFile, path: &Path) -> String {
+pub(crate) fn difficulty_label(file: &OsuFile, path: &Path) -> String {
     file.value("Metadata", "Version")
         .filter(|version| !version.trim().is_empty())
         .unwrap_or_else(|| path.file_stem().map_or_else(|| path.display().to_string(), |stem| stem.to_string_lossy().into_owned()))

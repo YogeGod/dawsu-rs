@@ -57,7 +57,9 @@ pub(super) fn status(found: &Found) -> Vec<(Tone, String)> {
         return vec![(Tone::Quiet, why.clone())];
     }
     let HitCounts { written, left_out, replaced, no_object, .. } = found.hits;
+    let own = own_status(found);
     let fit = match (written, left_out) {
+        (0, 0) if found.hits.kept > 0 => return own.into_iter().collect(),
         (0, 0) if no_object + replaced == 0 => return vec![(Tone::Quiet, "no hits to copy".into())],
         (0, 0) => {
             let near = found.nearest_ms.map(|ms| format!("no hits land here, the nearest object is {ms:.0} ms away"));
@@ -74,8 +76,39 @@ pub(super) fn status(found: &Found) -> Vec<(Tone, String)> {
     if replaced > 0 {
         parts.push((Tone::Quiet, counted(replaced, "gave way to a later hit", "gave way to later hits")));
     }
+    parts.extend(own);
     parts
 }
+
+/// "12 changes of yours kept", or that the first Export replaces the hitsounds of this difficulty.
+fn own_status(found: &Found) -> Option<(Tone, String)> {
+    match (found.own.count(), found.own.unknown) {
+        (0, 0) => None,
+        (0, _) => Some((Tone::Warning, "replaces the hitsounds it has".into())),
+        (kept, _) => Some((Tone::Good, counted(kept, "change of yours kept", "changes of yours kept"))),
+    }
+}
+
+/// "12 changes of yours stay"
+pub(super) fn own_stay(count: usize) -> String {
+    counted(count, "change of yours stays", "changes of yours stay")
+}
+
+/// "3 changes of yours give way to the export."
+pub(super) fn own_dropped(count: usize) -> String {
+    format!("{}.", counted(count, "change of yours gives way to the export", "changes of yours give way to the export"))
+}
+
+/// Before the first Export into a difficulty with hitsounds.
+pub(super) fn unknown(count: usize) -> String {
+    let has = counted(count, "object here has hitsounds of its own", "objects here have hitsounds of their own");
+    format!("{has}. This first Export replaces them.")
+}
+
+/// Why an object with a change takes none of the new sounds.
+pub(super) const OWN_WHOLE: &str = "The new sound does not go together with yours on one object, so only yours plays.";
+/// A mark for a change of the mapper.
+pub(super) const OWN: &str = "You changed this object, so your sounds stay.";
 
 /// Why an object cannot hold a hit, after "2 hits don't fit: ".
 pub(super) fn reason(kind: &ProblemKind) -> String {
@@ -99,6 +132,7 @@ pub(super) fn why(outcome: &MomentOutcome) -> String {
         MomentOutcome::OutsideTolerance { distance_ms, .. } => format!("No object here. The nearest is {distance_ms:.0} ms away."),
         MomentOutcome::NoTarget => "This difficulty has no objects.".into(),
         MomentOutcome::DisplacedByLaterMoment { .. } => "A later hit on the same object goes before it.".into(),
+        MomentOutcome::KeptChange { .. } => OWN.into(),
         MomentOutcome::Matched { .. } | MomentOutcome::OnSliderBody { .. } => "Copied".into(),
     }
 }

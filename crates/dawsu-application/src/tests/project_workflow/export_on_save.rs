@@ -244,8 +244,11 @@ fn a_second_ctrl_s_starts_the_export_again() {
 #[test]
 fn a_difficulty_that_is_up_to_date_is_not_written_and_gets_no_backup() {
     let set = set("on-save-same");
+    // [HS] has one object more than the others.
+    fs::write(set.path("HS"), format!("{}{CIRCLES}256,192,4000,1,0,0:0:0:0:\n", HEAD.replace("NAME", "HS"))).unwrap();
     let mut app = set.opened();
     set.draw(&mut app, 0);
+    set.draw(&mut app, 3);
     app.save();
     settle(&mut app);
     let (files, backups, messages) = ([set.bytes("Easy"), set.bytes("Hard")], [set.backups("Easy"), set.backups("Hard")], app.beatmap_save_revision());
@@ -256,12 +259,13 @@ fn a_difficulty_that_is_up_to_date_is_not_written_and_gets_no_backup() {
     assert!(app.status().starts_with("[HS] has nothing new to save. 2 difficulties already up to date."), "{}", app.status());
     assert_eq!(app.beatmap_save_revision(), messages, "nothing was written, so no message pops up");
 
-    // One of them changed since: only that one is written.
-    fs::write(set.path("Easy"), format!("{}{CIRCLES}", HEAD.replace("NAME", "Easy"))).unwrap();
+    // One of them has a new object since: only that one is written.
+    let easy = String::from_utf8(set.bytes("Easy")).unwrap();
+    fs::write(set.path("Easy"), easy + "256,192,4000,1,0,0:0:0:0:\n").unwrap();
     app.save();
     settle(&mut app);
     assert!(app.status().starts_with("[HS] had nothing new to save. It was exported to 1 difficulty. 1 difficulty already up to date."), "{}", app.status());
-    assert_eq!((app.beatmap_save_revision(), set.backups("Hard"), set.claps("Easy")), (messages + 1, 1, vec![1000]));
+    assert_eq!((app.beatmap_save_revision(), set.backups("Hard"), set.claps("Easy")), (messages + 1, 1, vec![1000, 4000]));
 }
 
 /// The Save stands when a difficulty cannot be written, and the message names the file.
@@ -607,4 +611,66 @@ fn a_save_can_export_to_the_new_hitsound_difficulty_alone() {
     assert_eq!(app.error(), None);
     assert!(app.status().starts_with("Saved [HS] and exported to 1 difficulty."), "{}", app.status());
     assert_eq!((set.claps("Hitsounds"), set.claps("Hard")), (vec![1000], vec![]));
+}
+
+/// The mapper removes a clap in another difficulty, in osu!. It stays away at every Ctrl+S, and the
+/// other hits go on following.
+#[test]
+fn a_clap_removed_in_another_difficulty_stays_away_at_every_save() {
+    let set = set("on-save-own-change");
+    let mut app = set.opened();
+    set.draw(&mut app, 0);
+    set.draw(&mut app, 1);
+    app.save();
+    settle(&mut app);
+    assert_eq!(set.claps("Easy"), [1000, 2000]);
+    let text = String::from_utf8(set.bytes("Easy")).unwrap();
+    let hit = text.lines().find(|line| line.starts_with("256,192,1000,")).unwrap();
+    fs::write(set.path("Easy"), text.replace(hit, "256,192,1000,1,0,0:0:0:0:")).unwrap();
+    for (index, claps) in [(2, vec![2000, 3000]), (2, vec![2000, 3000])] {
+        set.draw(&mut app, index);
+        app.save();
+        settle(&mut app);
+        assert_eq!((app.error(), set.claps("Easy"), set.claps("Hard")), (None, claps, vec![1000, 2000, 3000]));
+        assert!(app.status().contains("1 change of yours kept."), "{}", app.status());
+    }
+}
+
+/// A Save cannot ask, so it never replaces hitsounds dawsu! does not know.
+#[test]
+fn a_difficulty_with_hitsounds_of_its_own_waits_for_the_first_export() {
+    let set = set("on-save-unknown");
+    let own = format!("{}{}", HEAD.replace("NAME", "Easy"), CIRCLES.replace("2000,1,0", "2000,1,4"));
+    fs::write(set.path("Easy"), &own).unwrap();
+    let mut app = set.opened();
+    set.draw(&mut app, 0);
+    app.save();
+    settle(&mut app);
+    assert_eq!((app.error(), set.bytes("Easy"), set.claps("Hard")), (None, own.clone().into_bytes(), vec![1000]));
+    assert!(app.status().contains("exported to 1 difficulty."), "{}", app.status());
+    assert!(app.status().contains("Easy has hitsounds of its own. Open Export once to choose what stays."), "{}", app.status());
+
+    // Alone, there is nothing to export, and the message still says why.
+    app.doc_session.document.as_mut().unwrap().export_choices.as_mut().unwrap().left_out = vec!["test [Hard].osu".into()];
+    set.draw(&mut app, 1);
+    app.save();
+    settle(&mut app);
+    assert_eq!((app.error(), set.bytes("Easy")), (None, own.into_bytes()));
+    assert!(app.status().starts_with("Saved [HS]. Easy has hitsounds of its own."), "{}", app.status());
+}
+
+/// The file already is as planned, but the next Save has to know that.
+#[test]
+fn an_export_that_changes_no_file_is_remembered_too() {
+    let set = set("on-save-record-only");
+    let mut app = set.opened();
+    app.save();
+    settle(&mut app);
+    let before = set.bytes("Easy");
+    fs::write(set.path("Easy"), String::from_utf8(before).unwrap().replace("2000,1,0", "2000,1,4")).unwrap();
+    let changed = set.bytes("Easy");
+    app.save();
+    settle(&mut app);
+    assert_eq!((app.error(), set.bytes("Easy")), (None, changed));
+    assert!(app.status().contains("1 change of yours kept."), "{}", app.status());
 }

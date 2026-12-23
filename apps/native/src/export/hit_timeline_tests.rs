@@ -55,7 +55,7 @@ fn lines_follow_the_main_timeline() {
         moment(500.0, &[], copied()),
         moment(4000.0, &[Hitsound::Clap], MomentOutcome::NoTarget),
     ];
-    let timeline = HitTimeline::of(&moments, &sounds, super::super::words::why);
+    let timeline = HitTimeline::of(&moments, &[], &sounds, super::super::words::why);
     let lines: Vec<_> =
         timeline.lines.iter().map(|line| (line.name.as_str(), line.marks.iter().map(|mark| (mark.ms, mark.fate)).collect::<Vec<_>>())).collect();
     let finish = dawsu_application::lane_name(&lane(Hitsound::Finish));
@@ -70,7 +70,7 @@ fn lines_follow_the_main_timeline() {
     assert_eq!((timeline.first_ms, timeline.last_ms), (1000.0, 4000.0));
     assert_eq!(timeline.lines[1].marks[1].why, None);
     assert_eq!(timeline.lines[0].marks[1].why.as_deref(), Some("This difficulty has no objects."));
-    assert!(timeline.has(Fate::DoesNotFit) && HitTimeline::of(&[], &sounds, |_| String::new()).is_empty());
+    assert!(timeline.has(Fate::DoesNotFit) && HitTimeline::of(&[], &[], &sounds, |_| String::new()).is_empty());
 }
 
 #[test]

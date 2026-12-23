@@ -39,9 +39,15 @@ pub fn target_verdict(moments: &[MomentReport], refused: bool, copied: bool, ver
     if !copied {
         return TargetVerdict::NotCopied;
     }
-    let landed = moments
-        .iter()
-        .any(|m| matches!(m.outcome, MomentOutcome::Matched { .. } | MomentOutcome::DisplacedByLaterMoment { .. } | MomentOutcome::OnSliderBody { .. }));
+    let landed = moments.iter().any(|m| {
+        matches!(
+            m.outcome,
+            MomentOutcome::Matched { .. }
+                | MomentOutcome::KeptChange { .. }
+                | MomentOutcome::DisplacedByLaterMoment { .. }
+                | MomentOutcome::OnSliderBody { .. }
+        )
+    });
     if moments.is_empty() || landed {
         return TargetVerdict::Ok;
     }
@@ -97,7 +103,7 @@ pub fn group_moments(moments: &[MomentReport]) -> MomentGroups {
             MomentOutcome::OutsideTolerance { .. } | MomentOutcome::NoTarget => &mut groups.unmatched,
             MomentOutcome::DisplacedByLaterMoment { .. } => &mut groups.overridden,
             MomentOutcome::OnSliderBody { .. } => &mut groups.on_slider_body,
-            MomentOutcome::Matched { .. } => &mut groups.matched,
+            MomentOutcome::Matched { .. } | MomentOutcome::KeptChange { .. } => &mut groups.matched,
         };
         group.push(moment.clone());
     }

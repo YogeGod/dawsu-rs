@@ -2,10 +2,12 @@
 //! Layer 6 `dawsu-application`.
 
 use crate::MixFormat;
+use dawsu_hitsounding::copy::own_changes::Key;
 use dawsu_hitsounding::copy::{CopyCollisionPolicy, CopyOptions, FallbackSound, SliderEndMuteOptions};
 use dawsu_hitsounding::index_packing::AdditionOnlyNormal;
 use dawsu_hitsounding::tick_render::TickPolicy;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 fn default_true() -> bool {
@@ -33,6 +35,21 @@ pub enum SingleSampleFormat {
     Source,
     /// Re-encode single samples using the chosen `MixFormat` (16-bit WAV, 32-bit float, or Ogg).
     MatchMixFormat,
+}
+
+/// What happens to the mapper's own hitsounds in the targets, for one Export. Never saved: what the
+/// Export wrote says it the next time. Without a choice, changes since the last Export stay, and the
+/// first Export into a difficulty replaces its hitsounds.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OwnChoices {
+    /// Difficulties that keep all their hitsounds in the first Export.
+    pub keep_all: BTreeSet<PathBuf>,
+    /// Difficulties that give up every change.
+    pub drop_all: BTreeSet<PathBuf>,
+    /// Single changes that are given up.
+    pub drop: BTreeMap<PathBuf, BTreeSet<Key>>,
+    /// Leaves out a difficulty with hitsounds that no Export is known for. A Save cannot ask.
+    pub skip_unknown: bool,
 }
 
 /// What the Export window asks to write: "Into the mapset" (Direct Copy/Generate) or an isolated
@@ -68,6 +85,8 @@ pub struct ExportOptions {
     pub take_over_samples: bool,
     /// Apply the mapset's or difficulty's green-line-only master volume envelope during export.
     pub apply_volume_envelope: bool,
+    /// What happens to the mapper's own hitsounds in the targets.
+    pub own: OwnChoices,
 }
 
 impl Default for ExportOptions {
@@ -88,6 +107,7 @@ impl Default for ExportOptions {
             auto_cleanup_stale: true,
             take_over_samples: false,
             apply_volume_envelope: true,
+            own: OwnChoices::default(),
         }
     }
 }
@@ -176,6 +196,7 @@ impl ExportChoices {
             auto_cleanup_stale: self.auto_cleanup_stale,
             take_over_samples: self.take_over_samples,
             apply_volume_envelope: self.apply_volume_envelope,
+            own: OwnChoices::default(),
         }
     }
 }

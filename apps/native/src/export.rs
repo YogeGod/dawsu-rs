@@ -13,6 +13,7 @@ mod choices;
 pub(crate) mod default_copies;
 mod found;
 mod hit_timeline;
+mod own;
 mod rows;
 mod settings_panel;
 #[cfg(test)]
@@ -185,7 +186,11 @@ impl Export {
         self.writing = None;
         match status.write_error {
             Some(error) if status.write_id == Some(id) => self.error = Some(error.to_owned()),
-            _ => self.open = false,
+            _ => {
+                self.open = false;
+                // What was written says it the next time.
+                self.choices.own = Default::default();
+            }
         }
     }
 
@@ -300,6 +305,7 @@ impl Export {
             }
             Ask::Command(command) => app.command(command),
             Ask::SliderSounds(on) => self.choices.slider_audio = on,
+            Ask::Own(ask) => own::choose(&mut self.choices.own, path, ask),
             Ask::Listen => {
                 let playing = self.listening.as_ref().is_some_and(|(target, _)| target == path);
                 self.stop_listening(app);
@@ -485,6 +491,7 @@ fn list(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[Pa
             changes: planned.map(|file| file.diff_summary()),
             replaces: is_new && export.choices.write_mode == ExportWriteMode::Direct && planned.is_some_and(|file| file.expected.is_some()),
             slider_sounds: is_new.then_some(export.choices.slider_audio),
+            chosen: own::Chosen::of(&export.choices.own, path),
         };
         if let Some(ask) = rows::draw(ui, &row, &mut export.look, at, &mut export.sections) {
             asked.row = Some((path.clone(), is_new, ask));

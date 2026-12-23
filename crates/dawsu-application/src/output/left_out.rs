@@ -16,7 +16,10 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SkippedTarget {
     pub path: PathBuf,
+    pub name: String,
     pub reason: String,
+    /// It has hitsounds and no Export into it is known, so the mapper has to choose first.
+    pub unknown: bool,
 }
 
 /// One difficulty's hits, counted one way everywhere: source moments that have a sound, so a kick
@@ -27,6 +30,8 @@ pub struct HitCounts {
     pub written: usize,
     /// Hits that do not fit: the difficulty keeps the sound it has there.
     pub left_out: usize,
+    /// Hits on an object that keeps a change of the mapper.
+    pub kept: usize,
     /// Hits that gave way to a later one on the same object, under Later one wins.
     pub replaced: usize,
     /// Hits without an object near enough.
@@ -53,6 +58,7 @@ fn count(moments: &[MomentReport], left_out: &[SaveProblem]) -> HitCounts {
     for moment in moments.iter().filter(|moment| !moment.lanes.is_empty()) {
         match moment.outcome {
             MomentOutcome::Matched { .. } | MomentOutcome::OnSliderBody { .. } => counts.written += 1,
+            MomentOutcome::KeptChange { .. } => counts.kept += 1,
             MomentOutcome::DisplacedByLaterMoment { .. } => counts.replaced += 1,
             MomentOutcome::DoesNotFit { .. } => counts.left_out += 1,
             MomentOutcome::OutsideTolerance { .. } | MomentOutcome::NoTarget => counts.no_object += 1,

@@ -395,3 +395,71 @@ fn the_settings_open_on_the_side_and_fit_a_small_screen() {
     harness.run_steps(3);
     assert!(harness.query_by_label(crate::hs_labels::MATCH_WITHIN).is_none());
 }
+
+/// Takes the hitsounds of the object at `ms` away, as a mapper does in osu!.
+fn silence(target: &Path, ms: u32) {
+    let text = fs::read_to_string(target).unwrap();
+    let hit = text.lines().find(|line| line.split(',').nth(2) == Some(&ms.to_string())).unwrap();
+    let mut fields: Vec<&str> = hit.split(',').collect();
+    assert_ne!(fields[4], "0", "{hit}");
+    fields[4] = "0";
+    fs::write(target, text.replace(hit, &fields.join(","))).unwrap();
+}
+
+/// A sound taken away in the other difficulty stays away, and the open row can give it back.
+#[test]
+fn a_change_of_the_mapper_stays_until_the_export_may_have_it() {
+    let scratch = Scratch::new("kittest-export-own-change");
+    let (source, target) = copy_synthetic_multi_diff(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    open_export(&mut harness);
+    export(&mut harness, ONE);
+    let exported = fs::read_to_string(&target).unwrap();
+    silence(&target, 1000);
+    silence(&target, 2500);
+    let changed = fs::read_to_string(&target).unwrap();
+
+    open_export(&mut harness);
+    open_first_row(&mut harness);
+    shows(&harness, &["✓ 2 hits · 2 changes of yours kept", "2 changes of yours stay.", "yours, stays"]);
+    export(&mut harness, ONE);
+    assert_eq!(harness.state().app.status(), "Nothing new to export. 1 difficulty already up to date. 2 changes of yours kept.");
+    assert_eq!(fs::read_to_string(&target).unwrap(), changed);
+
+    open_export(&mut harness);
+    open_first_row(&mut harness);
+    harness.get_by_role_and_label(Role::Button, "Use the export at 00:01.000").click();
+    ready(&mut harness, ONE);
+    shows(&harness, &["1 change of yours stays.", "1 change of yours gives way to the export."]);
+    harness.get_by_role_and_label(Role::Button, "Use the export instead").click();
+    ready(&mut harness, ONE);
+    shows(&harness, &["✓ all 4 hits", "The export replaces your changes here."]);
+    harness.get_by_role_and_label(Role::Button, "Keep mine").click();
+    ready(&mut harness, ONE);
+    shows(&harness, &["1 change of yours stays."]);
+    harness.get_by_role_and_label(Role::Button, "Use the export instead").click();
+    ready(&mut harness, ONE);
+    export(&mut harness, ONE);
+    assert_eq!(fs::read_to_string(&target).unwrap(), exported);
+    assert!(harness.state().export.choices.own == Default::default(), "the choice was for that Export");
+}
+
+#[test]
+fn the_first_export_to_a_difficulty_with_hitsounds_asks_whose_stay() {
+    let scratch = Scratch::new("kittest-export-first");
+    let (source, target) = copy_synthetic_multi_diff(&scratch);
+    let text = fs::read_to_string(&target).unwrap();
+    fs::write(&target, text.replacen(",1000,1,0,", ",1000,1,4,", 1)).unwrap();
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    open_export(&mut harness);
+    open_first_row(&mut harness);
+    shows(&harness, &["✓ all 4 hits · replaces the hitsounds it has", "1 object here has hitsounds of its own. This first Export replaces them."]);
+    harness.get_by_role_and_label(Role::Button, "Keep mine").click();
+    ready(&mut harness, ONE);
+    shows(&harness, &["✓ 3 hits · 1 change of yours kept"]);
+    export(&mut harness, ONE);
+    let written = fs::read_to_string(&target).unwrap();
+    assert!(written.contains(",1000,1,4,"), "{written}");
+}
