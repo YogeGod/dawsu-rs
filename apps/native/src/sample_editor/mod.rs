@@ -9,6 +9,7 @@ mod knob;
 mod layer_ui;
 mod waveform;
 
+use crate::controls::toggle;
 use dawsu_application::Application;
 use dawsu_application::sample_editor::{SampleBounceTarget, SampleEditRecipe, SampleEditorSnapshot};
 use eframe::egui::{self, Color32, CornerRadius, FontId, RichText, Stroke, vec2};
@@ -243,16 +244,15 @@ pub(crate) fn show_kit_sound(ui: &mut egui::Ui, app: &mut Application, state: &m
         if crate::chrome::primary_button(ui, play, true).on_hover_text("Space").clicked() {
             app.sample_editor_toggle_play();
         }
-        let mut looping = snap.looping;
-        if ui.toggle_value(&mut looping, "Loop").clicked() {
-            app.sample_editor_set_looping(looping);
+        if ui.add(toggle(snap.looping, "Loop")).clicked() {
+            app.sample_editor_set_looping(!snap.looping);
         }
         let original = snap.ab_original;
-        let compare = ui.add_enabled(snap.is_dirty || original, egui::Button::selectable(original, "Original"));
+        let compare = crate::controls::add_enabled(ui, snap.is_dirty || original, toggle(original, "Original"));
         if compare.on_hover_text("Hear the sound without your edits").clicked() {
             app.sample_editor_set_ab_original(!original);
         }
-        reset = ui.add_enabled(can_reset, egui::Button::new("Reset")).on_hover_text("Remove the edits of every selected sound").clicked();
+        reset = crate::controls::add_enabled(ui, can_reset, egui::Button::new("Reset")).on_hover_text("Remove the edits of every selected sound").clicked();
         if snap.rendering {
             ui.spinner();
         }
@@ -302,59 +302,53 @@ fn show_toolbar(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSna
             state.space_armed = true;
             app.sample_editor_toggle_play();
         }
-        let mut looping = snap.looping;
-        if ui.toggle_value(&mut looping, "Loop").on_hover_text("Loop sample audition").clicked() {
-            app.sample_editor_set_looping(looping);
+        if ui.add(toggle(snap.looping, "Loop")).on_hover_text("Loop sample audition").clicked() {
+            app.sample_editor_set_looping(!snap.looping);
         }
 
         // A/B shows only when the recipe, Layer B, or VST3 inserts are active.
         if snap.is_dirty {
             ui.separator();
             let ab_label = if snap.ab_original { "A/B: Original" } else { "A/B: Edited" };
-            let mut orig = snap.ab_original;
-            if ui.toggle_value(&mut orig, ab_label).on_hover_text("Compare original vs edited sound").clicked() {
-                app.sample_editor_set_ab_original(orig);
+            if ui.add(toggle(snap.ab_original, ab_label)).on_hover_text("Compare original vs edited sound").clicked() {
+                app.sample_editor_set_ab_original(!snap.ab_original);
             }
         } else if snap.ab_original {
             app.sample_editor_set_ab_original(false);
         }
 
         ui.separator();
-        if ui.add_enabled(snap.can_undo, egui::Button::new("Undo")).on_hover_text("Undo sample edit (Ctrl+Z)").clicked() {
+        if crate::controls::add_enabled(ui, snap.can_undo, egui::Button::new("Undo")).on_hover_text("Undo sample edit (Ctrl+Z)").clicked() {
             app.sample_editor_undo();
         }
-        if ui.add_enabled(snap.can_redo, egui::Button::new("Redo")).on_hover_text("Redo sample edit (Ctrl+Shift+Z)").clicked() {
+        if crate::controls::add_enabled(ui, snap.can_redo, egui::Button::new("Redo")).on_hover_text("Redo sample edit (Ctrl+Shift+Z)").clicked() {
             app.sample_editor_redo();
         }
         // The Mixer's effects of a lane stay, so on their own they are nothing to reset.
         let edited = !snap.recipe.is_default() || snap.layer_b_label.is_some() || !snap.shared_with_mixer && snap.is_dirty;
-        if ui.add_enabled(edited, egui::Button::new("Reset")).on_hover_text("Reset all sample edits").clicked() {
+        if crate::controls::add_enabled(ui, edited, egui::Button::new("Reset")).on_hover_text("Reset all sample edits").clicked() {
             app.sample_editor_reset();
         }
     });
 }
 
 fn show_waveform_header(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapshot) {
+    use crate::zoom_sliders::Ask;
     let p = crate::theme::palette();
     ui.horizontal(|ui| {
         ui.label(RichText::new("Waveform").strong().size(11.0).color(p.muted));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let span = (snap.view_end_frac - snap.view_start_frac).max(0.05);
-            if ui.small_button("+").on_hover_text("Zoom in waveform").clicked() {
-                let next = (span * 0.65).max(0.05);
-                let center = 0.5 * (snap.view_start_frac + snap.view_end_frac);
-                let s = (center - next * 0.5).clamp(0.0, 1.0 - next);
-                app.sample_editor_set_zoom(s, s + next);
-            }
-            if ui.small_button("100%").on_hover_text("Reset waveform zoom").clicked() {
-                app.sample_editor_set_zoom(0.0, 1.0);
-            }
-            if ui.small_button("-").on_hover_text("Zoom out waveform").clicked() {
-                let next = (span * 1.5).min(1.0);
-                let center = 0.5 * (snap.view_start_frac + snap.view_end_frac);
-                let s = (center - next * 0.5).clamp(0.0, 1.0 - next);
-                app.sample_editor_set_zoom(s, s + next);
-            }
+            let names = ["Zoom out waveform", "Zoom in waveform", "Fit: show the whole sound"];
+            let next = match crate::zoom_sliders::buttons(ui, egui::Sense::click(), names, span < 1.0, span > 0.05) {
+                Some(Ask::Out) => (span * 1.5).min(1.0),
+                Some(Ask::In) => (span * 0.65).max(0.05),
+                Some(Ask::Fit) => 1.0,
+                None => return,
+            };
+            let center = 0.5 * (snap.view_start_frac + snap.view_end_frac);
+            let start = (center - next * 0.5).clamp(0.0, 1.0 - next);
+            app.sample_editor_set_zoom(start, start + next);
         });
     });
 }
@@ -487,28 +481,33 @@ fn show_bounce_bar(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditor
     let why = |reason| if keysounds { "Switch to Hitsounds or Drums to change lanes. Save WAV copy… works here." } else { reason };
     let busy = app.is_busy() || app.is_stroke_open() || snap.bouncing;
     ui.horizontal(|ui| {
-        let replace_btn = ui
-            .add_enabled(snap.can_replace_lane && !busy && !keysounds, egui::Button::new("Bounce & Replace lane").min_size(vec2(150.0, 28.0)))
-            .on_hover_text("Every hit on this lane plays the new sound. Ctrl+Z in the timeline brings the old one back.")
-            .on_disabled_hover_text(why("Unavailable for slider-body or standalone samples; use Bounce to new lane or Save WAV copy."));
+        let replace_btn = crate::controls::add_enabled(
+            ui,
+            snap.can_replace_lane && !busy && !keysounds,
+            egui::Button::new("Bounce & Replace lane").min_size(vec2(150.0, 28.0)),
+        )
+        .on_hover_text("Every hit on this lane plays the new sound. Ctrl+Z in the timeline brings the old one back.")
+        .on_disabled_hover_text(why("Unavailable for slider-body or standalone samples; use Bounce to new lane or Save WAV copy."));
         if replace_btn.clicked()
             && let Err(err) = app.sample_editor_start_bounce(SampleBounceTarget::ReplaceLane, false)
         {
             app.set_error(Some(err));
         }
 
-        let new_lane_btn = ui
-            .add_enabled(snap.can_bounce_new_lane && !busy && !keysounds, egui::Button::new("Bounce to new lane").min_size(vec2(140.0, 28.0)))
-            .on_hover_text("Adds the new sound as its own lane without hits. The lanes you have keep their sounds.")
-            .on_disabled_hover_text(why("Open a difficulty to add a bounced lane."));
+        let new_lane_btn = crate::controls::add_enabled(
+            ui,
+            snap.can_bounce_new_lane && !busy && !keysounds,
+            egui::Button::new("Bounce to new lane").min_size(vec2(140.0, 28.0)),
+        )
+        .on_hover_text("Adds the new sound as its own lane without hits. The lanes you have keep their sounds.")
+        .on_disabled_hover_text(why("Open a difficulty to add a bounced lane."));
         if new_lane_btn.clicked()
             && let Err(err) = app.sample_editor_start_bounce(SampleBounceTarget::NewLane, false)
         {
             app.set_error(Some(err));
         }
 
-        let save_btn = ui
-            .add_enabled(!busy, egui::Button::new("Save WAV copy…").min_size(vec2(120.0, 28.0)))
+        let save_btn = crate::controls::add_enabled(ui, !busy, egui::Button::new("Save WAV copy…").min_size(vec2(120.0, 28.0)))
             .on_hover_text("Saves the new sound as a file you choose. The map stays as it is.");
         if save_btn.clicked()
             && let Some(dest) = pick_save_wav_path(&snap.target_label)

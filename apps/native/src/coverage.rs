@@ -180,112 +180,118 @@ pub fn show(ui: &mut egui::Ui, app: &mut dawsu_application::Application, scene: 
     let count = summary.issues.len();
     let badge = RichText::new(badge_text(count)).color(if count == 0 { p.play } else { p.warning });
     let tip = format!("{} covered, {} empty, {} orphaned", summary.matched, summary.empty, summary.orphaned);
-    let state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), ui.make_persistent_id("coverage-review"), false);
-    state
-        .show_header(ui, |ui| {
+    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), ui.make_persistent_id("coverage-review"), false);
+    let header = ui
+        .horizontal(|ui| {
+            let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.x, 0.0);
+            state.show_toggle_button(ui, crate::controls::fold_arrow);
+            ui.spacing_mut().item_spacing.x = gap;
             ui.label("Coverage");
             // The badge sits on the header line, as Tauri's does.
             ui.label(badge).on_hover_text(tip);
         })
-        .body(|ui| {
-            let show_merges = app.preferences().show_set_merges;
-            if !show_merges && *chosen == Filter::SetsMerged {
-                *chosen = Filter::All;
-            }
-            let merges = if show_merges { app.set_merges() } else { Vec::new() };
-            let fallback = if scene.coverage.fallback_covered > 0 { format!(" (+{} fallback)", scene.coverage.fallback_covered) } else { String::new() };
-            ui.horizontal_wrapped(|ui| {
-                ui.label(format!("Covered{fallback} {}", summary.matched));
-                ui.label(RichText::new(format!("Empty {}", summary.empty)).color(p.warning));
-                ui.label(format!("Orphaned {}", summary.orphaned));
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(chosen, Filter::All, format!("All issues ({count})"));
-                ui.selectable_value(chosen, Filter::Empty, format!("Empty ({})", summary.empty));
-                ui.selectable_value(chosen, Filter::Orphaned, format!("Orphaned ({})", summary.orphaned));
-                if show_merges {
-                    ui.selectable_value(chosen, Filter::SetsMerged, format!("Sets merged ({})", merges.len()));
-                }
-            });
-            let playhead = app.position_ms();
-            if *chosen == Filter::SetsMerged {
-                ui.horizontal(|ui| {
-                    let any = !merges.is_empty();
-                    if ui.add_enabled(any, egui::Button::new("Prev")).on_hover_text("Previous sample-set merge (Shift+N)").clicked()
-                        && let Some(time_ms) = step_merge_time(&merges, playhead, false)
-                    {
-                        app.seek(time_ms);
-                    }
-                    if ui.add_enabled(any, egui::Button::new("Next")).on_hover_text("Next sample-set merge (N)").clicked()
-                        && let Some(time_ms) = step_merge_time(&merges, playhead, true)
-                    {
-                        app.seek(time_ms);
-                    }
-                });
-                let rows = &merges[..merges.len().min(MAX_VISIBLE_ROWS)];
-                if rows.is_empty() {
-                    ui.label(RichText::new("No sample-set merges.").weak());
-                }
-                egui::ScrollArea::vertical().id_salt("coverage-merge-rows").max_height(220.0).show(ui, |ui| {
-                    for merge in rows {
-                        let text = RichText::new(format!("{}    {}", crate::timeline_merges::format_merge_row(merge), crate::transport::clock(merge.time_ms)));
-                        let is_current = (merge.time_ms - playhead).abs() <= STEP_EPSILON_MS;
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("●").color(crate::timeline_merges::MERGE_AMBER));
-                            if ui.selectable_label(is_current, text).clicked() {
-                                app.seek(merge.time_ms);
-                            }
-                        });
-                    }
-                });
-                if merges.len() > rows.len() {
-                    ui.label(RichText::new(format!("Showing first {} of {}. Use N / Shift+N to step all.", rows.len(), merges.len())).weak());
-                }
-                return;
-            }
-            let filtered = filter(&summary.issues, *chosen);
+        .response;
+    state.show_body_indented(&header, ui, |ui| {
+        let show_merges = app.preferences().show_set_merges;
+        if !show_merges && *chosen == Filter::SetsMerged {
+            *chosen = Filter::All;
+        }
+        let merges = if show_merges { app.set_merges() } else { Vec::new() };
+        let fallback = if scene.coverage.fallback_covered > 0 { format!(" (+{} fallback)", scene.coverage.fallback_covered) } else { String::new() };
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!("Covered{fallback} {}", summary.matched));
+            ui.label(RichText::new(format!("Empty {}", summary.empty)).color(p.warning));
+            ui.label(format!("Orphaned {}", summary.orphaned));
+        });
+        let labels = [
+            format!("All issues ({count})"),
+            format!("Empty ({})", summary.empty),
+            format!("Orphaned ({})", summary.orphaned),
+            format!("Sets merged ({})", merges.len()),
+        ];
+        let filters = [Filter::All, Filter::Empty, Filter::Orphaned, Filter::SetsMerged];
+        let choices: Vec<_> = filters.into_iter().zip(&labels).map(|(filter, label)| (filter, label.as_str(), "")).collect();
+        let choices = if show_merges { &choices[..] } else { &choices[..3] };
+        crate::controls::pick_value(ui, crate::controls::Pick::SMALL.wrapped(), chosen, choices);
+        let playhead = app.position_ms();
+        if *chosen == Filter::SetsMerged {
             ui.horizontal(|ui| {
-                let any = !filtered.is_empty();
-                if ui.add_enabled(any, egui::Button::new("Prev")).on_hover_text("Previous coverage issue (Shift+N)").clicked()
-                    && let Some(issue) = step(&filtered, playhead, false)
+                let any = !merges.is_empty();
+                if crate::controls::add_enabled(ui, any, egui::Button::new("Prev")).on_hover_text("Previous sample-set merge (Shift+N)").clicked()
+                    && let Some(time_ms) = step_merge_time(&merges, playhead, false)
                 {
-                    app.seek(issue.time);
+                    app.seek(time_ms);
                 }
-                if ui.add_enabled(any, egui::Button::new("Next")).on_hover_text("Next coverage issue (N)").clicked()
-                    && let Some(issue) = step(&filtered, playhead, true)
+                if crate::controls::add_enabled(ui, any, egui::Button::new("Next")).on_hover_text("Next sample-set merge (N)").clicked()
+                    && let Some(time_ms) = step_merge_time(&merges, playhead, true)
                 {
-                    app.seek(issue.time);
+                    app.seek(time_ms);
                 }
             });
-            let rows = &filtered[..filtered.len().min(MAX_VISIBLE_ROWS)];
-            let current = active(rows, playhead);
+            let rows = &merges[..merges.len().min(MAX_VISIBLE_ROWS)];
             if rows.is_empty() {
-                ui.label(
-                    RichText::new(match *chosen {
-                        Filter::Empty => "No empty objects.",
-                        Filter::Orphaned => "No orphaned hits.",
-                        Filter::All => "All objects covered and no orphaned hits.",
-                        Filter::SetsMerged => "No sample-set merges.",
-                    })
-                    .weak(),
-                );
+                ui.label(RichText::new("No sample-set merges.").weak());
             }
-            egui::ScrollArea::vertical().id_salt("coverage-rows").max_height(220.0).show(ui, |ui| {
-                for issue in rows {
-                    let dot = if issue.empty { p.warning } else { p.accent_text() };
-                    let text = RichText::new(format!("{}    {}", issue.label(), issue.clock()));
+            egui::ScrollArea::vertical().id_salt("coverage-merge-rows").max_height(220.0).show(ui, |ui| {
+                for merge in rows {
+                    let text = RichText::new(format!("{}    {}", crate::timeline_merges::format_merge_row(merge), crate::transport::clock(merge.time_ms)));
+                    let is_current = (merge.time_ms - playhead).abs() <= STEP_EPSILON_MS;
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("●").color(dot));
-                        if ui.selectable_label(current == Some(*issue), text).clicked() {
-                            app.seek(issue.time);
+                        ui.label(RichText::new("●").color(crate::timeline_merges::MERGE_AMBER));
+                        if ui.selectable_label(is_current, text).clicked() {
+                            app.seek(merge.time_ms);
                         }
                     });
                 }
             });
-            if filtered.len() > rows.len() {
-                ui.label(RichText::new(format!("Showing first {} of {}. Use N / Shift+N to step all.", rows.len(), filtered.len())).weak());
+            if merges.len() > rows.len() {
+                ui.label(RichText::new(format!("Showing first {} of {}. Use N / Shift+N to step all.", rows.len(), merges.len())).weak());
+            }
+            return;
+        }
+        let filtered = filter(&summary.issues, *chosen);
+        ui.horizontal(|ui| {
+            let any = !filtered.is_empty();
+            if crate::controls::add_enabled(ui, any, egui::Button::new("Prev")).on_hover_text("Previous coverage issue (Shift+N)").clicked()
+                && let Some(issue) = step(&filtered, playhead, false)
+            {
+                app.seek(issue.time);
+            }
+            if crate::controls::add_enabled(ui, any, egui::Button::new("Next")).on_hover_text("Next coverage issue (N)").clicked()
+                && let Some(issue) = step(&filtered, playhead, true)
+            {
+                app.seek(issue.time);
             }
         });
+        let rows = &filtered[..filtered.len().min(MAX_VISIBLE_ROWS)];
+        let current = active(rows, playhead);
+        if rows.is_empty() {
+            ui.label(
+                RichText::new(match *chosen {
+                    Filter::Empty => "No empty objects.",
+                    Filter::Orphaned => "No orphaned hits.",
+                    Filter::All => "All objects covered and no orphaned hits.",
+                    Filter::SetsMerged => "No sample-set merges.",
+                })
+                .weak(),
+            );
+        }
+        egui::ScrollArea::vertical().id_salt("coverage-rows").max_height(220.0).show(ui, |ui| {
+            for issue in rows {
+                let dot = if issue.empty { p.warning } else { p.accent_text() };
+                let text = RichText::new(format!("{}    {}", issue.label(), issue.clock()));
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("●").color(dot));
+                    if ui.selectable_label(current == Some(*issue), text).clicked() {
+                        app.seek(issue.time);
+                    }
+                });
+            }
+        });
+        if filtered.len() > rows.len() {
+            ui.label(RichText::new(format!("Showing first {} of {}. Use N / Shift+N to step all.", rows.len(), filtered.len())).weak());
+        }
+    });
 }
 
 #[cfg(test)]

@@ -181,8 +181,8 @@ pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, 
                     },
                     |path| installed.iter().find(|i| &i.1 == path).map_or_else(|| dawsu_foundation::display_path(path), |i| i.0.clone()),
                 );
-                ui.add_enabled_ui(!scanning, |ui| {
-                    egui::ComboBox::from_id_salt("drum-vst-pick").selected_text(shown).width(260.0).show_ui(ui, |ui| {
+                crate::controls::enabled_ui(ui, !scanning, |ui| {
+                    crate::controls::combo("drum-vst-pick").selected_text(shown).width(260.0).show_ui(ui, |ui| {
                         let query = if installed.is_empty() {
                             String::new()
                         } else {

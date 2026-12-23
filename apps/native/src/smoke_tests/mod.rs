@@ -42,6 +42,7 @@ mod mapset_volume_lane;
 mod media_browser;
 mod mixer_volume_fx_menu;
 mod multi_select_and_drag;
+mod one_look;
 mod one_radius;
 pub(crate) mod osu_db;
 mod overview_clicks;
@@ -157,6 +158,7 @@ pub(crate) fn settle_jobs(harness: &mut Harness<'_, Native>, what: &str) {
         } else {
             idle += 1;
             if idle >= 2 {
+                assert_eq!(id_clashes(harness), [""; 0], "{what}: two widgets share an id");
                 return;
             }
         }
@@ -230,6 +232,12 @@ fn fix03_hitsound_mode_draws_on_initial_open_and_survives_zero_size_and_mode_swi
     zero.state_mut().overview.screen = crate::overview_screen::Screen::Editor;
     zero.step();
     assert!(zero.state().view.zero_rect_retried, "zero-size timeline viewport must latch retry guard to prevent CPU spin");
+}
+
+/// The red "First use of widget ID" notes egui paints when two widgets share an id.
+pub(crate) fn id_clashes(harness: &Harness<'_, Native>) -> Vec<String> {
+    let texts = harness.output().shapes.iter().filter_map(|clipped| if let egui::Shape::Text(t) = &clipped.shape { Some(t.galley.text()) } else { None });
+    texts.filter(|text| text.contains(" use of ") && text.contains(" ID ")).map(str::to_owned).collect()
 }
 
 /// Builds a headless `egui_kittest` harness at an explicit viewport size in an isolated scratch

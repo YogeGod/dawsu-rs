@@ -39,7 +39,7 @@ pub(crate) fn audition_cell(ui: &mut egui::Ui, app: &mut Application, drums: &mu
         let mut save = None;
         a_resp.context_menu(|ui| {
             ui.label(format!("{} · MIDI {note}", row.name));
-            if ui.add(egui::Slider::new(&mut velocity, 1..=127).text("Preview velocity")).changed() {
+            if crate::controls::slider(ui, &mut velocity, 1..=127, |s| s.text("Preview velocity")).changed() {
                 ui.ctx().data_mut(|d| d.insert_temp(id, velocity));
             }
             if ui.button(format!("Preview at {velocity}")).clicked() {
@@ -54,7 +54,7 @@ pub(crate) fn audition_cell(ui: &mut egui::Ui, app: &mut Application, drums: &mu
             });
             ui.ctx().data_mut(|d| d.insert_temp(bounds, range));
             ui.small("MIDI input keeps the strength you play. Hit volume stays separate.");
-            if ui.add_enabled(range[0] <= range[1], egui::Button::new("Use for this row")).clicked() {
+            if crate::controls::add_enabled(ui, range[0] <= range[1], egui::Button::new("Use for this row")).clicked() {
                 save = Some((Some(velocity), (range != [1, 127]).then_some(range)));
                 ui.close();
             }

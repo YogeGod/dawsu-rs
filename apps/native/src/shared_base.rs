@@ -315,7 +315,7 @@ impl SharedBase {
                                         format!("{} matched · {} empty · {} orphaned", tab.matched, tab.empty, tab.orphaned)
                                     };
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        if !tab.is_active && ui.add_enabled(!busy, egui::Button::new("Open").small()).clicked() {
+                                        if !tab.is_active && crate::controls::add_enabled(ui, !busy, egui::Button::new("Open").small()).clicked() {
                                             app.request_open(std::path::PathBuf::from(&tab.path));
                                         }
                                         ui.label(RichText::new(counts).small().weak());
@@ -339,7 +339,7 @@ impl SharedBase {
                             }
                             ui.horizontal(|ui| {
                                 ui.label(crate::hs_labels::MATCH_WITHIN);
-                                ui.add_enabled(status.has_base, egui::TextEdit::singleline(&mut self.leniency).desired_width(48.0));
+                                crate::controls::add_enabled(ui, status.has_base, egui::TextEdit::singleline(&mut self.leniency).desired_width(48.0));
                                 ui.label("ms");
                                 if let Some(note) = leniency_note(&self.leniency) {
                                     ui.label(RichText::new(note).small().color(crate::theme::palette().warning));
@@ -387,7 +387,7 @@ impl SharedBase {
                             for (index, rule) in rules.iter().enumerate() {
                                 ui.horizontal(|ui| {
                                     ui.label(RichText::new(rule_text(rule)).small());
-                                    if ui.add_enabled(!busy, egui::Button::new("Remove").small()).clicked() {
+                                    if crate::controls::add_enabled(ui, !busy, egui::Button::new("Remove").small()).clicked() {
                                         remove = Some(index);
                                     }
                                 });
@@ -398,7 +398,7 @@ impl SharedBase {
                             }
                             ui.separator();
                             let ops = ["Mute lane", "Replace lane", "Add hit", "Remove hit", "Slider body"];
-                            egui::ComboBox::from_label("Rule").selected_text(ops[self.rule_op.min(4)]).show_ui(ui, |ui| {
+                            crate::controls::combo_label("Rule").selected_text(ops[self.rule_op.min(4)]).show_ui(ui, |ui| {
                                 for (i, op) in ops.iter().enumerate() {
                                     ui.selectable_value(&mut self.rule_op, i, *op);
                                 }
@@ -411,10 +411,10 @@ impl SharedBase {
                             }
                             if self.rule_op <= 1 {
                                 ui.horizontal(|ui| {
-                                    ui.checkbox(&mut self.rule_range, "Only from");
-                                    ui.add_enabled(self.rule_range, egui::TextEdit::singleline(&mut self.rule_start).desired_width(60.0));
+                                    crate::chrome::switch_row(ui, &mut self.rule_range, "Only from", true);
+                                    crate::controls::add_enabled(ui, self.rule_range, egui::TextEdit::singleline(&mut self.rule_start).desired_width(60.0));
                                     ui.label("to");
-                                    ui.add_enabled(self.rule_range, egui::TextEdit::singleline(&mut self.rule_end).desired_width(60.0));
+                                    crate::controls::add_enabled(ui, self.rule_range, egui::TextEdit::singleline(&mut self.rule_end).desired_width(60.0));
                                     ui.label("ms");
                                 });
                             } else if self.rule_op == 4 {
@@ -424,12 +424,12 @@ impl SharedBase {
                                     if self.rule_sample_set.trim().is_empty() {
                                         self.rule_sample_set = "normal".into();
                                     }
-                                    egui::ComboBox::from_label("Sample set").selected_text(&self.rule_sample_set).show_ui(ui, |ui| {
+                                    crate::controls::combo_label("Sample set").selected_text(&self.rule_sample_set).show_ui(ui, |ui| {
                                         for set in ["normal", "soft", "drum"] {
                                             ui.selectable_value(&mut self.rule_sample_set, set.to_string(), set);
                                         }
                                     });
-                                    ui.checkbox(&mut self.rule_whistle, "Whistle");
+                                    crate::chrome::switch_row(ui, &mut self.rule_whistle, "Whistle", true);
                                 });
                             } else {
                                 ui.horizontal(|ui| {
@@ -689,7 +689,7 @@ impl SharedBase {
 }
 
 fn lane_pick(ui: &mut egui::Ui, label: &str, value: &mut String, lanes: &[String]) {
-    egui::ComboBox::from_label(label).selected_text(if value.is_empty() { "Choose a lane" } else { value.as_str() }).show_ui(ui, |ui| {
+    crate::controls::combo_label(label).selected_text(if value.is_empty() { "Choose a lane" } else { value.as_str() }).show_ui(ui, |ui| {
         for lane in lanes {
             ui.selectable_value(value, lane.clone(), lane);
         }

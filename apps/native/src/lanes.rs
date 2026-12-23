@@ -259,8 +259,8 @@ pub fn paint_other_lanes(
     let label = format!("{OTHER_LANES_LABEL} ({})", others.count);
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
     let ink = if resp.hovered() { p.text } else { p.muted };
-    let arrow = if others.folded { "▸" } else { "▾" };
-    painter.text(Pos2::new(rect.left() + 12.0, rect.center().y), Align2::LEFT_CENTER, format!("{arrow} {label}"), FontId::proportional(13.0), ink);
+    crate::chrome::chevron(painter, Pos2::new(rect.left() + 16.0, rect.center().y), !others.folded, ink);
+    painter.text(Pos2::new(rect.left() + 26.0, rect.center().y), Align2::LEFT_CENTER, &label, FontId::proportional(13.0), ink);
     if resp.on_hover_text(if others.folded { "Show these lanes" } else { "Hide these lanes" }).clicked() {
         actions.push(crate::timeline::Action::ToggleFolder(OTHER_LANES_FOLDER.to_owned()));
     }

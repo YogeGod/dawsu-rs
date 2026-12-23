@@ -19,7 +19,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let can_refresh = !snap.vst3_slots.is_empty() && !snap.rendering && !snap.bouncing;
-                if ui.add_enabled(can_refresh, egui::Button::new("↻").small()).on_hover_text("Re-render sample through current VST3 plugin settings").clicked()
+                if crate::controls::add_enabled(ui, can_refresh, egui::Button::new("↻").small())
+                    .on_hover_text("Re-render sample through current VST3 plugin settings")
+                    .clicked()
                 {
                     app.sample_editor_refresh_vst3();
                 }
@@ -84,14 +86,14 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
                         ui.horizontal(|ui| {
                             let on = !slot.bypassed;
                             if ui
-                                .add(egui::Button::selectable(on, if on { "●" } else { "○" }).small())
+                                .add(crate::controls::toggle(on, if on { "●" } else { "○" }).small())
                                 .on_hover_text(if on { "Bypass plugin" } else { "Enable plugin" })
                                 .clicked()
                             {
                                 app.sample_editor_set_vst3_bypass(&id, !slot.bypassed);
                             }
                             if ui
-                                .add(egui::Button::selectable(slot.editor_open, "e").small())
+                                .add(crate::controls::toggle(slot.editor_open, "e").small())
                                 .on_hover_text(if slot.editor_open { "Close plugin window" } else { "Open plugin window" })
                                 .clicked()
                                 && let Err(err) = app.sample_editor_toggle_vst3_editor(&id)
@@ -119,13 +121,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
                                     .on_hover_text(format!("Latency: {} samples", slot.latency_samples));
                             }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.add(egui::Button::new(RichText::new("✕").color(p.error)).small()).on_hover_text("Remove plugin").clicked() {
+                                if ui.add(egui::Button::new(RichText::new("×").color(p.error)).small()).on_hover_text("Remove plugin").clicked() {
                                     app.sample_editor_remove_vst3(&id);
                                 }
-                                if ui.add_enabled(idx + 1 < count, egui::Button::new("↓").small()).on_hover_text("Move down").clicked() {
+                                if crate::controls::add_enabled(ui, idx + 1 < count, egui::Button::new("↓").small()).on_hover_text("Move down").clicked() {
                                     app.sample_editor_move_vst3(&id, idx + 1);
                                 }
-                                if ui.add_enabled(idx > 0, egui::Button::new("↑").small()).on_hover_text("Move up").clicked() {
+                                if crate::controls::add_enabled(ui, idx > 0, egui::Button::new("↑").small()).on_hover_text("Move up").clicked() {
                                     app.sample_editor_move_vst3(&id, idx - 1);
                                 }
                             });
@@ -150,10 +152,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
         // "+ Add VST3 FX" picker
         let can_add = snap.vst3_sidecar_available && !snap.vst3_loading && snap.vst3_slots.len() < MAX_SAMPLE_EDITOR_VST3;
         if snap.available_effects.is_empty() {
-            ui.add_enabled(false, egui::Button::new("+ Add VST3 FX").min_size(vec2(INSERTS_WIDTH, 24.0)))
+            crate::controls::add_enabled(ui, false, egui::Button::new("+ Add VST3 FX").min_size(vec2(INSERTS_WIDTH, 24.0)))
                 .on_disabled_hover_text("Scan VST3 folders in Preferences to list effects.");
         } else {
-            ui.add_enabled_ui(can_add, |ui| {
+            crate::controls::enabled_ui(ui, can_add, |ui| {
                 let btn = ui.add(egui::Button::new("+ Add VST3 FX").min_size(vec2(INSERTS_WIDTH, 24.0)));
                 egui::Popup::menu(&btn).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                     crate::theme::menu(ui);

@@ -1,7 +1,7 @@
 //! The lines Export would change in a difficulty's file.
 
 use dawsu_application::output::{OsuDiffKind, OsuDiffSummary};
-use eframe::egui::{self, RichText, Stroke, vec2};
+use eframe::egui::{self, RichText, Stroke};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -33,17 +33,13 @@ pub(super) fn compare_drawer(ui: &mut egui::Ui, path: &Path, diff: &OsuDiffSumma
         active.clear();
     }
     if diff.sections.len() > 1 {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
-            if ui.selectable_label(active.is_empty(), "All").clicked() {
-                active.clear();
-            }
-            for s in &diff.sections {
-                if ui.selectable_label(*active == s.section, format!("{} +{}/-{}", s.section, s.added, s.removed)).clicked() {
-                    *active = s.section.clone();
-                }
-            }
-        });
+        use crate::controls::{Choice, Pick};
+        let names: Vec<String> = diff.sections.iter().map(|s| format!("{} +{}/-{}", s.section, s.added, s.removed)).collect();
+        let mut choices = vec![Choice::new("", "All", active.is_empty())];
+        choices.extend(diff.sections.iter().zip(&names).map(|(s, name)| Choice::new(s.section.as_str(), name, *active == s.section)));
+        if let Some(section) = Pick::SMALL.wrapped().show(ui, &choices) {
+            *active = section.to_owned();
+        }
     }
     egui::Frame::new().fill(p.canvas).stroke(Stroke::new(1.0, p.border)).corner_radius(crate::theme::RADIUS_PANEL).inner_margin(8).show(ui, |ui| {
         ui.set_width(ui.available_width());

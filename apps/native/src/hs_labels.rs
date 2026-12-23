@@ -24,7 +24,7 @@ pub const EXPORT_SLIDER_AUDIO: &str = "Also add slider slide, whistle and tick s
 
 /// The choice for [`TWO_HITS`].
 pub fn two_hits(ui: &mut egui::Ui, salt: &str, later_wins: &mut bool) -> egui::Response {
-    egui::ComboBox::from_id_salt(salt)
+    crate::controls::combo(salt)
         .selected_text(if *later_wins { LATER_WINS } else { COMBINE })
         .show_ui(ui, |ui| {
             ui.selectable_value(later_wins, false, COMBINE);

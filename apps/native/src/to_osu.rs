@@ -136,7 +136,7 @@ fn body(ui: &mut egui::Ui, app: &Application, window: &ToOsu, asked: &mut Asked)
         None => {
             ui.label("dawsu! does not know where this map is in osu!. Choose its folder in osu!'s Songs folder.");
             ui.label("Is the map not in osu! yet? Then export an .osz and open that in osu!.");
-            asked.folder = ui.add_enabled_ui(idle, |ui| rows::small_button(ui, "Choose folder…", false, 0.0)).inner.clicked();
+            asked.folder = crate::controls::enabled_ui(ui, idle, |ui| rows::small_button(ui, "Choose folder…", false, 0.0)).inner.clicked();
         }
     }
     for (text, ink) in [(window.done(), p.play), (window.error(), p.error)] {
@@ -163,7 +163,7 @@ fn folder_row(ui: &mut egui::Ui, folder: &Path, idle: bool) -> bool {
         ui.label(RichText::new("Folder in osu!").size(13.0));
         ui.add_space(8.0);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let clicked = ui.add_enabled_ui(idle, |ui| rows::small_button(ui, "Change…", false, 0.0)).inner.clicked();
+            let clicked = crate::controls::enabled_ui(ui, idle, |ui| rows::small_button(ui, "Change…", false, 0.0)).inner.clicked();
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 let folder = crate::prompts::display_path(&folder.to_string_lossy());
                 ui.add(egui::Label::new(RichText::new(&folder).size(12.0).color(p.secondary)).truncate()).on_hover_text(folder);

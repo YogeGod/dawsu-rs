@@ -43,7 +43,7 @@ pub(super) fn show(
             let anchor_name = anchor.map(name).unwrap_or_default();
             ask = listen::header(ui, app, &app.mapset_overview().rows, anchor, &anchor_name).or(ask.take());
             divider(ui, &p);
-            zoom(ui, st, &p);
+            zoom(ui, st);
             divider(ui, &p);
             if ui.available_width() > LEGEND_W + 330.0 {
                 legend(ui, &p);
@@ -85,38 +85,20 @@ fn divider(ui: &mut egui::Ui, p: &Palette) {
     ui.painter().vline(rect.center().x, rect.y_range(), Stroke::new(1.0, p.border));
 }
 
-/// − 1.0× +, right to left. The number shows the whole song again.
-fn zoom(ui: &mut egui::Ui, st: &mut State, p: &Palette) {
+/// Zoom out, zoom in and Fit, which shows the whole song again.
+fn zoom(ui: &mut egui::Ui, st: &mut State) {
+    use crate::zoom_sliders::Ask;
     let zoom = st.view_target().zoom;
-    let mut to = None;
-    let step = |ui: &mut egui::Ui, icon: &str, label: &str, on: bool| {
-        let (rect, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
-        super::button::icon(ui, rect, egui::Id::unique(("overview-zoom", label)), icon, label, on, p).on_hover_text(label).clicked()
+    let names = ["Zoom out", "Zoom in", "Fit: show the whole song • Ctrl+wheel zooms at the pointer"];
+    let to = match crate::zoom_sliders::buttons(ui, Sense::CLICK, names, zoom > view::MIN_ZOOM, zoom < view::MAX_ZOOM) {
+        Some(Ask::Out) => zoom / BUTTON_STEP,
+        Some(Ask::In) => zoom * BUTTON_STEP,
+        Some(Ask::Fit) => view::MIN_ZOOM,
+        None => return,
     };
-    ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        if step(ui, "ZoomIn", "Zoom in", zoom < view::MAX_ZOOM) {
-            to = Some(zoom * BUTTON_STEP);
-        }
-        let (rect, response) = ui.allocate_exact_size(vec2(42.0, 28.0), Sense::CLICK);
-        let text = format!("{zoom:.1}×");
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &text));
-        if response.hovered() {
-            crate::chrome::squircle_filled(ui.painter(), rect, theme::CONTROL, p.hover);
-        }
-        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, &text, egui::FontId::monospace(12.0), p.text);
-        if response.on_hover_text("Show the whole song • Ctrl+wheel zooms at the pointer").clicked() {
-            to = Some(view::MIN_ZOOM);
-        }
-        if step(ui, "ZoomOut", "Zoom out", zoom > view::MIN_ZOOM) {
-            to = Some(zoom / BUTTON_STEP);
-        }
-    });
-    if let Some(zoom) = to {
-        let mut target = st.view_target();
-        target.set_zoom(zoom);
-        st.glide_to(ui, target);
-    }
+    let mut target = st.view_target();
+    target.set_zoom(to);
+    st.glide_to(ui, target);
 }
 
 /// One press of a zoom button.

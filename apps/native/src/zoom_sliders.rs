@@ -54,20 +54,58 @@ pub enum TimeAsk {
     Fit,
 }
 
-fn button(ui: &mut Ui, r: Rect, label: &str, icon: Option<&str>, text: &str) -> bool {
+/// `sense` is `None` for a button that is off.
+fn button(ui: &mut Ui, r: Rect, name: &str, icon: Option<&str>, sense: Option<Sense>) -> bool {
     let p = &crate::theme::palette();
-    let resp = ui.interact(r, ui.scope_id().with(("zoom-strip", label)), Sense::click());
-    crate::chrome::squircle_filled(ui.painter(), r, crate::theme::CONTROL, if resp.hovered() { p.hover } else { p.control });
-    match icon.and_then(|name| crate::chrome::icon(ui.ctx(), name)) {
-        Some(t) => {
-            ui.painter().image(t.id(), Rect::from_center_size(r.center(), vec2(14.0, 14.0)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), p.text);
-        }
+    let enabled = sense.is_some();
+    let resp = ui.interact(r, ui.scope_id().with(("zoom-strip", name)), sense.unwrap_or(Sense::hover()));
+    if enabled {
+        crate::chrome::squircle_filled(ui.painter(), r, crate::theme::CONTROL, if resp.hovered() { p.hover } else { p.control });
+    } else {
+        crate::chrome::off_edge(ui, r);
+    }
+    let ink = if enabled { p.text } else { crate::theme::off_ink(ui) };
+    match icon {
+        Some(icon) => crate::chrome::draw(ui, icon, r.center(), 14.0, ink),
         None => {
-            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, text, crate::theme::medium(12.0), p.text);
+            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "Fit", crate::theme::medium(12.0), ink);
         }
     }
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    resp.on_hover_text(label).clicked()
+    crate::controls::focus_ring(ui, r, &resp);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
+    resp.on_hover_text(name).clicked()
+}
+
+/// What the buttons of [`buttons`] ask for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Ask {
+    Out,
+    In,
+    Fit,
+}
+
+/// Zoom out, zoom in and Fit, as in the timeline's strip but without its slider. `names` are their
+/// names and tips; `out` and `closer` say whether there is something left to zoom. `sense` is
+/// `Sense::CLICK` on a screen whose own keys a focused button would take.
+pub fn buttons(ui: &mut Ui, sense: Sense, names: [&str; 3], out: bool, closer: bool) -> Option<Ask> {
+    let mut ask = None;
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let mut all = [(Ask::Out, Some("ZoomOut"), 22.0, out), (Ask::In, Some("ZoomIn"), 22.0, closer), (Ask::Fit, None, 38.0, out)]
+            .into_iter()
+            .zip(names)
+            .collect::<Vec<_>>();
+        if ui.layout().prefer_right_to_left() {
+            all.reverse();
+        }
+        for ((what, icon, width, enabled), name) in all {
+            let (rect, _) = ui.allocate_exact_size(vec2(width, 22.0), Sense::hover());
+            if button(ui, rect, name, icon, enabled.then_some(sense)) {
+                ask = Some(what);
+            }
+        }
+    });
+    ask
 }
 
 /// The time-zoom strip in `rect` (the overview row's right end).
@@ -77,14 +115,14 @@ pub fn time_strip(ui: &mut Ui, rect: Rect, ms_per_px: f64, cap: f64) -> Option<T
     let y = rect.center().y;
     let size = vec2(22.0, 22.0);
     let mut ask = None;
-    if button(ui, Rect::from_center_size(Pos2::new(rect.left() + 17.0, y), size), "Zoom out", Some("ZoomOut"), "−") {
+    if button(ui, Rect::from_center_size(Pos2::new(rect.left() + 17.0, y), size), "Zoom out", Some("ZoomOut"), Some(Sense::click())) {
         ask = Some(TimeAsk::Factor(STEP_OUT));
     }
     let track_area = Rect::from_min_max(Pos2::new(rect.left() + 32.0, y - 10.0), Pos2::new(rect.right() - 78.0, y + 10.0));
-    if button(ui, Rect::from_center_size(Pos2::new(track_area.right() + 15.0, y), size), "Zoom in", Some("ZoomIn"), "+") {
+    if button(ui, Rect::from_center_size(Pos2::new(track_area.right() + 15.0, y), size), "Zoom in", Some("ZoomIn"), Some(Sense::click())) {
         ask = Some(TimeAsk::Factor(STEP_IN));
     }
-    if button(ui, Rect::from_center_size(Pos2::new(rect.right() - 25.0, y), vec2(38.0, 22.0)), "Fit", None, "Fit") {
+    if button(ui, Rect::from_center_size(Pos2::new(rect.right() - 25.0, y), vec2(38.0, 22.0)), "Fit", None, Some(Sense::click())) {
         ask = Some(TimeAsk::Fit);
     }
     let resp = ui.interact(track_area, ui.scope_id().with("time-zoom-slider"), Sense::click_and_drag());
@@ -92,10 +130,8 @@ pub fn time_strip(ui: &mut Ui, rect: Rect, ms_per_px: f64, cap: f64) -> Option<T
     let track = Rect::from_min_max(Pos2::new(track_area.left() + pad, y - 2.0), Pos2::new(track_area.right() - pad, y + 2.0));
     let frac = time_fraction(ms_per_px, cap);
     let knob_x = track.left() + frac * track.width();
-    let active = resp.hovered() || resp.dragged();
-    ui.painter().rect_filled(track, crate::theme::RADIUS_MARK, p.chrome);
-    ui.painter().rect_filled(Rect::from_min_max(track.min, Pos2::new(knob_x, track.bottom())), crate::theme::RADIUS_MARK, p.accent);
-    ui.painter().circle_filled(Pos2::new(knob_x, y), if active { 6.5 } else { 5.5 }, if active { p.focus } else { p.accent });
+    let knob = crate::controls::Knob::mouse(resp.hovered() || resp.dragged());
+    crate::controls::paint_slider(ui.painter(), track, knob_x, p.accent_mark(), knob);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, "Time zoom"));
     let resp = resp.on_hover_text("Time zoom");
     if let Some(pos) = resp.interact_pointer_pos().filter(|_| resp.clicked() || resp.dragged()) {

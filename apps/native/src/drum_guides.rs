@@ -73,13 +73,13 @@ impl Guides {
             ui.label("Estimated drum hits");
             for (index, (label, _, _)) in crate::wave::drum_legend().into_iter().enumerate() {
                 let mut visible = self.visible(index);
-                if ui.checkbox(&mut visible, label).changed() {
+                if crate::chrome::switch_row(ui, &mut visible, label, true).changed() {
                     self.bands ^= 1 << index;
                 }
             }
             for (index, (label, _, _)) in crate::wave::drum_legend().into_iter().enumerate() {
-                let menu = egui::Button::new((egui::RichText::new("■").color(self.color(index)), format!("{label} color")));
-                egui::containers::menu::SubMenuButton::from_button(menu).ui(ui, |ui| {
+                let name = (egui::RichText::new("■").color(self.color(index)), format!("{label} color"));
+                crate::controls::submenu_button(ui, name).ui(ui, |ui| {
                     let current = self.colors[index].map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}"));
                     if let Some(choice) = crate::color_popover::inline_swatch_grid(ui, ("drum-guide-color", index), current.as_deref(), None) {
                         self.colors[index] = choice.map(|hex| {
@@ -90,10 +90,10 @@ impl Guides {
                     }
                 });
             }
-            ui.checkbox(&mut self.extend, "Extend guides through lanes");
-            ui.add(egui::Slider::new(&mut self.width, 1.0..=4.0).text("Width"));
-            ui.add(egui::Slider::new(&mut self.contrast, 0.1..=1.0).text("Grid contrast"));
-            ui.add(egui::Slider::new(&mut self.sensitivity, 0.0..=1.0).text("Sensitivity"));
+            crate::chrome::switch_row(ui, &mut self.extend, "Extend guides through lanes", true);
+            crate::controls::slider(ui, &mut self.width, 1.0..=4.0, |s| s.text("Width"));
+            crate::controls::slider(ui, &mut self.contrast, 0.1..=1.0, |s| s.text("Grid contrast"));
+            crate::controls::slider(ui, &mut self.sensitivity, 0.0..=1.0, |s| s.text("Sensitivity"));
             if ui.button("Reset drum guides").clicked() {
                 self = Self::default();
                 ui.close();

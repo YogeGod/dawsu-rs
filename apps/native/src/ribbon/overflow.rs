@@ -21,10 +21,10 @@ pub(super) fn overflow_menu(ui: &mut egui::Ui, ctx: &mut RibbonCtx<'_>, more: Ov
             ui.horizontal(|ui| color_popover::toolbar_event_color_well(ui, ctx.app, ctx.scene, ctx.roll, *ctx.keys_mode, ctx.color_popover, false));
         }
         if more.audition || more.object_lines {
-            ui.add_enabled_ui(open, |ui| ui.horizontal(|ui| tools::audition_well(ui, ctx.app, more.audition, more.object_lines, false, false)));
+            crate::controls::enabled_ui(ui, open, |ui| ui.horizontal(|ui| tools::audition_well(ui, ctx.app, more.audition, more.object_lines, false, false)));
         }
         if more.playhead {
-            ui.add_enabled_ui(open, |ui| ui.horizontal(|ui| crate::transport::playhead_group_compact(ui, ctx.app, ctx.follow, false)));
+            crate::controls::enabled_ui(ui, open, |ui| ui.horizontal(|ui| crate::transport::playhead_group_compact(ui, ctx.app, ctx.follow, false)));
         }
         if more.keysound_toggles {
             ui.horizontal(|ui| keysounds_toggles_well(ui, ctx.app, ctx.roll, false));

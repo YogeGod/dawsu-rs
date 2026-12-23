@@ -338,7 +338,7 @@ fn tag_menu(ui: &mut egui::Ui, table_id: egui::Id, entry: &MediaSampleEntry, dat
         let edit = ui.add(egui::TextEdit::singleline(&mut draft).hint_text("Punchy").desired_width(140.0).id(table_id.with("tag-field"))).labelled_by(title.id);
         let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let has_name = !draft.trim().is_empty();
-        if (ui.add_enabled(has_name, egui::Button::new("Add")).clicked() || enter) && has_name {
+        if (crate::controls::add_enabled(ui, has_name, egui::Button::new("Add")).clicked() || enter) && has_name {
             out = Some(RowMenuAction::SetTag(draft.trim().to_string(), true));
         }
     });
@@ -361,7 +361,11 @@ fn tag_menu(ui: &mut egui::Ui, table_id: egui::Id, entry: &MediaSampleEntry, dat
     if is_mapset {
         ui.separator();
         let p = crate::theme::palette();
-        let delete = ui.add_enabled(!keysounds, egui::Button::new(RichText::new("Delete from mapset…").color(crate::schemes::text_on(p.error, p.control))));
+        let delete = crate::controls::add_enabled(
+            ui,
+            !keysounds,
+            egui::Button::new(RichText::new("Delete from mapset…").color(crate::schemes::text_on(p.error, p.control))),
+        );
         if delete.on_disabled_hover_text(crate::browser::KEYSOUNDS_NO_DELETE).clicked() {
             out = Some(RowMenuAction::DeleteMapset);
         }
@@ -422,22 +426,22 @@ fn set_drag_payload(
 fn header_cell(ui: &mut egui::Ui, title: &str, width: f32, align: egui::Align, col: Option<SortColumn>, query: &mut MediaQuery) {
     let p = crate::theme::palette();
     let active = col.is_some_and(|c| query.sort_column == c);
-    let arrow = match (active, query.sort_direction) {
-        (true, SortDirection::Asc) => " ▲",
-        (true, SortDirection::Desc) => " ▼",
-        _ => "",
-    };
-    let text = format!("{title}{arrow}");
+    // The arrow stands after the title.
+    let arrow_w = if active { 13.0 } else { 0.0 };
     let color = if active { p.accent_text_on(p.hover) } else { p.muted };
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(width.max(20.0), 20.0), if col.is_some() { Sense::click() } else { Sense::hover() });
     if resp.hovered() && col.is_some() {
         ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.hover);
     }
-    let galley = ui.painter().layout_no_wrap(text, FontId::proportional(11.0), color);
+    let galley = ui.painter().layout_no_wrap(title.to_owned(), FontId::proportional(11.0), color);
     let x = match align {
-        egui::Align::RIGHT => (rect.right() - galley.size().x - 2.0).max(rect.left()),
+        egui::Align::RIGHT => (rect.right() - galley.size().x - arrow_w - 2.0).max(rect.left()),
         _ => rect.left() + 4.0,
     };
+    if active {
+        let way = if query.sort_direction == SortDirection::Asc { crate::controls::Way::Up } else { crate::controls::Way::Down };
+        crate::controls::paint_arrow(ui.painter(), egui::pos2(x + galley.size().x + 8.0, rect.center().y), way, color);
+    }
     ui.painter().galley(egui::pos2(x, rect.center().y - galley.size().y * 0.5), galley, color);
     let Some(col) = col else { return };
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));

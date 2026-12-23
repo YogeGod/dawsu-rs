@@ -402,13 +402,13 @@ fn confirm_remove(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView
 pub(crate) fn sidebar_btn(ui: &mut egui::Ui, label: &str, width: f32, enabled: bool, danger: bool) -> egui::Response {
     let p = crate::theme::palette();
     let wash = p.panel.lerp_to_gamma(p.error, 0.11);
-    let ink = if danger && enabled { crate::schemes::text_on(p.error, wash) } else { p.text };
-    let fill = if danger && enabled { wash } else { p.control };
-    let stroke = if danger && enabled { Stroke::new(1.0, p.error.gamma_multiply(0.47)) } else { Stroke::new(1.0, p.border) };
-    ui.add_enabled(
-        enabled,
-        egui::Button::new(RichText::new(label).size(11.5).color(ink)).fill(fill).stroke(stroke).corner_radius(RADIUS_SMALL).min_size(egui::vec2(width, 25.0)),
-    )
+    let danger = danger && enabled;
+    let ink = if danger { crate::schemes::text_on(p.error, wash) } else { p.text };
+    let mut button = egui::Button::new(RichText::new(label).size(11.5).color(ink)).min_size(egui::vec2(width, 25.0));
+    if danger {
+        button = button.fill(wash).stroke(Stroke::new(1.0, p.error.gamma_multiply(0.47)));
+    }
+    crate::controls::add_enabled(ui, enabled, button)
 }
 
 /// The `.vst3` file to read: the native file dialog, or the test's path. Inside a bundle folder
@@ -463,7 +463,7 @@ fn output_selector(ui: &mut egui::Ui, app: &mut Application, state: &mut DrumUi)
         crate::drums::LANE_SAMPLES.to_string()
     };
     ui.label(RichText::new("Output").size(11.5).color(p.muted));
-    egui::ComboBox::from_id_salt("drum-setup-output").selected_text(active_label).width(164.0).truncate().show_ui(ui, |ui| {
+    crate::controls::combo("drum-setup-output").selected_text(active_label).width(164.0).truncate().show_ui(ui, |ui| {
         if !state.scanning {
             poll_scan(app, state);
         }
@@ -499,12 +499,12 @@ fn output_selector(ui: &mut egui::Ui, app: &mut Application, state: &mut DrumUi)
             }
         }
         ui.separator();
-        if ui.add_enabled(!state.scanning, egui::Button::new(if state.scanning { "Scanning…" } else { "Scan VST3…" })).clicked() {
+        if crate::controls::add_enabled(ui, !state.scanning, egui::Button::new(if state.scanning { "Scanning…" } else { "Scan VST3…" })).clicked() {
             app.spawn_vst3_scan(false);
             state.scanning = true;
         }
         // Reads only the chosen plug-in; the library scan above is not needed first.
-        if ui.add_enabled(reading.is_none(), egui::Button::new("Load VST3 file…")).clicked()
+        if crate::controls::add_enabled(ui, reading.is_none(), egui::Button::new("Load VST3 file…")).clicked()
             && let Some(path) = pick_vst3_file()
             && let Err(error) = app.spawn_vst3_pick(&path, Vst3PickFor::DrumKit)
         {

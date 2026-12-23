@@ -75,7 +75,7 @@ fn body(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, state: &
                 ui.label(RichText::new(entry.label).size(12.0));
                 let current = table.sound(entry.id);
                 let shown = current.map_or_else(|| AUTOMATIC_LABEL.to_string(), DrumFamily::osu_sound_name);
-                egui::ComboBox::from_id_salt(("drum-sound-default", entry.id)).selected_text(&shown).width(150.0).show_ui(ui, |ui| {
+                crate::controls::combo(("drum-sound-default", entry.id)).selected_text(&shown).width(150.0).show_ui(ui, |ui| {
                     if entry.slot.is_none() && ui.selectable_label(current.is_none(), AUTOMATIC_LABEL).clicked() {
                         picked = Some((entry.id, DrumFamily::AUTOMATIC.to_string()));
                     }
@@ -113,7 +113,7 @@ fn body(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, state: &
     ui.add_space(8.0);
     ui.separator();
     ui.add_space(4.0);
-    ui.checkbox(&mut state.replace, "Replace current assignments")
+    crate::chrome::switch_text(ui, &mut state.replace, RichText::new("Replace current assignments").size(12.0), true)
         .on_hover_text("Off: only rows without an osu! hitsound get their default. On: every row gets its default, overwriting the hitsounds you chose.");
     let apply = sidebar_btn(ui, "Apply to all drum maps", 178.0, !state.confirm_replace, false).on_hover_text(
         "This difficulty's drum map (its notes move with their rows, one Undo step), the other difficulties' drum maps \

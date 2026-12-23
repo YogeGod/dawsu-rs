@@ -110,7 +110,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
             draw_gr_meter(ui, gr_db);
             ui.add_space(4.0);
 
-            ui.add_enabled_ui(comp_was_on, |ui| {
+            crate::controls::enabled_ui(ui, comp_was_on, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     let thr = RotaryKnob::new(&mut recipe.comp_threshold_db, -48.0..=0.0, "Thresh")
                         .suffix(" dB")
@@ -181,7 +181,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
 
             ui.add_space(4.0);
             let normalize = ui.label(RichText::new("Normalize").size(10.5).color(p.muted)).id;
-            egui::ComboBox::from_id_salt("se-strip-norm-mode")
+            crate::controls::combo("se-strip-norm-mode")
                 .width((ui.available_width() - 4.0).max(80.0))
                 .selected_text(recipe.normalize_mode.label())
                 .show_ui(ui, |ui| {
@@ -198,7 +198,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
                 .labelled_by(normalize);
 
             ui.add_space(4.0);
-            if ui.checkbox(&mut recipe.safety_limiter, "Safety limiter (-0.3 dBTP)").changed() {
+            if crate::chrome::switch_text(ui, &mut recipe.safety_limiter, RichText::new("Safety limiter (-0.3 dBTP)").size(12.0), true).changed() {
                 immediate_commit = true;
             }
         });
@@ -231,7 +231,11 @@ fn module_frame(ui: &mut egui::Ui, header_color: Color32, title: &str, toggle: O
                     ui.horizontal(|ui| {
                         if let Some(flag) = toggle {
                             let on = *flag;
-                            ui.checkbox(flag, "").widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, format!("Use {title}")));
+                            let switch = crate::chrome::switch(ui, on);
+                            switch.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, format!("Use {title}")));
+                            if switch.clicked() {
+                                *flag = !on;
+                            }
                         }
                         ui.label(RichText::new(title).strong().size(11.0).color(Color32::WHITE));
                     });

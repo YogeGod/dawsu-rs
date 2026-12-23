@@ -80,12 +80,12 @@ fn body(ui: &mut egui::Ui, app: &mut Application, mixer: &mut Mixer, key: &str, 
     egui::ScrollArea::vertical().id_salt(("fx-slots", key)).max_height(slots_h).show(ui, |ui| slot_rows(ui, app, key, &slots, &mut result));
     ui.separator();
     if fx.available_effects.is_empty() {
-        ui.add_enabled(false, egui::Button::new("Add effect"));
+        crate::controls::add_enabled(ui, false, egui::Button::new("Add effect"));
         ui.label(RichText::new("Scan VST3 folders in Preferences to list effects.").small().weak());
         crate::menus::free_plugins::button(ui);
     } else {
-        ui.add_enabled_ui(slots.len() < MAX_INSERTS, |ui| {
-            egui::containers::menu::SubMenuButton::new("Add effect").config(crate::list_filter::stay_open_menu_config()).ui(ui, |ui| {
+        crate::controls::enabled_ui(ui, slots.len() < MAX_INSERTS, |ui| {
+            crate::controls::submenu_button(ui, "Add effect").config(crate::list_filter::stay_open_menu_config()).ui(ui, |ui| {
                 let query = crate::list_filter::bar(ui, ("fx-effects-filter", key), "Type to filter effects…");
                 let effect_label = |e: &dawsu_application::AvailableEffectView| {
                     if e.vendor.is_empty() { e.name.clone() } else { format!("{} — {}", e.name, e.vendor) }
@@ -134,15 +134,14 @@ fn slot_rows(
     slots: &[dawsu_application::FxSlotView],
     result: &mut Option<Result<MixerFxSnapshot, String>>,
 ) {
+    use crate::controls::toggle;
     let p = &crate::theme::palette();
+    // These are buttons, not rows of the menu: they keep the box a menu takes away.
+    ui.visuals_mut().widgets.inactive = ui.ctx().global_style().visuals.widgets.inactive;
     for (index, slot) in slots.iter().enumerate() {
         let id = slot.slot_id.clone();
         ui.horizontal(|ui| {
-            if ui
-                .add(egui::Button::selectable(!slot.bypassed, if slot.bypassed { "Off" } else { "On" }).small())
-                .on_hover_text(format!("Soft bypass {}", slot.name))
-                .clicked()
-            {
+            if ui.add(toggle(!slot.bypassed, if slot.bypassed { "Off" } else { "On" }).small()).on_hover_text(format!("Soft bypass {}", slot.name)).clicked() {
                 *result = Some(app.mixer_fx_set_bypass(key, &id, !slot.bypassed));
             }
             ui.label(&slot.name).on_hover_text(&slot.plugin_path);
@@ -151,13 +150,13 @@ fn slot_rows(
             } else if slot.latency_samples > 0 {
                 ui.label(RichText::new(format!("{} smp", slot.latency_samples)).small());
             }
-            if ui.add_enabled(index > 0, egui::Button::new("↑").small()).on_hover_text("Move up").clicked() {
+            if crate::controls::add_enabled(ui, index > 0, egui::Button::new("↑").small()).on_hover_text("Move up").clicked() {
                 *result = Some(app.mixer_fx_move_insert(key, &id, index - 1));
             }
-            if ui.add_enabled(index + 1 < slots.len(), egui::Button::new("↓").small()).on_hover_text("Move down").clicked() {
+            if crate::controls::add_enabled(ui, index + 1 < slots.len(), egui::Button::new("↓").small()).on_hover_text("Move down").clicked() {
                 *result = Some(app.mixer_fx_move_insert(key, &id, index + 1));
             }
-            if ui.add(egui::Button::new(RichText::new("✕").color(p.error)).small()).on_hover_text(format!("Remove {}", slot.name)).clicked() {
+            if ui.add(egui::Button::new(RichText::new("×").color(p.error)).small()).on_hover_text(format!("Remove {}", slot.name)).clicked() {
                 *result = Some(app.mixer_fx_remove_insert(key, &id));
             }
         });
@@ -170,14 +169,14 @@ fn slot_rows(
                 *result = Some(app.mixer_fx_copy_ab(key, &id));
             }
             let mut mix = wet_dry_percent(f64::from(slot.wet_dry));
-            let slider = ui.add(egui::Slider::new(&mut mix, 0..=100).text("Mix").suffix("%"));
+            let slider = crate::controls::slider(ui, &mut mix, 0..=100, |s| s.text("Mix").suffix("%"));
             if slider.drag_stopped() || (slider.changed() && !slider.dragged()) {
                 *result = Some(app.mixer_fx_set_wet_dry(key, &id, mix as f32 / 100.0));
             }
-            if ui.add_enabled(slot.available, egui::Button::selectable(slot.editor_open, "UI").small()).clicked() {
+            if crate::controls::add_enabled(ui, slot.available, toggle(slot.editor_open, "UI").small()).clicked() {
                 *result = Some(if slot.editor_open { app.mixer_fx_close_editor(key, &id) } else { app.mixer_fx_open_editor(key, &id) });
             }
-            if ui.add(egui::Button::selectable(slot.pinned, "Pin").small()).clicked() {
+            if ui.add(toggle(slot.pinned, "Pin").small()).clicked() {
                 *result = Some(app.mixer_fx_set_pinned(key, &id, !slot.pinned));
             }
         });
@@ -246,11 +245,28 @@ mod tests {
         let scratch = dawsu_test_support::Scratch::new("fx-menu-full");
         let harness = menu_harness(MAX_INSERTS, &scratch);
         let screen = harness.ctx.content_rect().expand(1.0);
-        for label in ["Song FX", "On", "Off", "↑", "↓", "✕", "A", "A→B", "UI", "Pin", "Add effect", "Undo FX", "Redo FX"] {
+        for label in ["Song FX", "On", "Off", "↑", "↓", "×", "A", "A→B", "UI", "Pin", "Add effect", "Undo FX", "Redo FX"] {
             let rect = harness.query_all_by_label(label).next().unwrap_or_else(|| panic!("{label} must be in the FX menu")).rect();
             assert!(screen.contains_rect(rect), "{label} ({rect:?}) must be on the screen");
         }
         assert!(harness.query_all_by_label("Effect 0").next().is_some(), "the first insert is listed");
+    }
+
+    /// Off, UI and Pin look like buttons while they are off, also in this menu.
+    #[test]
+    fn the_buttons_that_are_off_keep_their_border() {
+        let scratch = dawsu_test_support::Scratch::new("fx-menu-off");
+        let harness = menu_harness(2, &scratch);
+        for name in ["Off", "UI", "Pin"] {
+            let at = harness.query_all_by_label(name).next().unwrap().rect();
+            let border = harness.output().shapes.iter().any(|clipped| match &clipped.shape {
+                egui::Shape::Rect(r) => {
+                    at.expand(1.5).contains_rect(r.rect) && r.rect.expand(1.5).contains_rect(at) && r.stroke.width > 0.0 && r.stroke.color.a() > 0
+                }
+                _ => false,
+            });
+            assert!(border, "{name} has a border");
+        }
     }
 
     /// Add effect lists every scanned effect in a list that scrolls on the screen.

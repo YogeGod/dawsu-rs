@@ -137,7 +137,7 @@ fn head(ui: &mut egui::Ui, row: &Row<'_>, can_open: bool, open: bool) -> Option<
         chevron(ui_right.painter(), pos2(right.right() - 7.0, right.center().y), open, if click.hovered() { p.text } else { p.secondary });
         ui_right.add_space(26.0);
         let (text, tip) = if row.listening { ("■ Stop", "Stop") } else { ("▶ Listen", "Hear this difficulty as Export would write it") };
-        let listen = ui_right.add_enabled_ui(row.listening || row.can_listen, |ui| small_button(ui, text, row.listening, LISTEN_W)).inner;
+        let listen = crate::controls::enabled_ui(&mut ui_right, row.listening || row.can_listen, |ui| small_button(ui, text, row.listening, LISTEN_W)).inner;
         if listen.on_hover_text(tip).clicked() {
             asked = Some(Ask::Listen);
         }
@@ -149,7 +149,7 @@ fn head(ui: &mut egui::Ui, row: &Row<'_>, can_open: bool, open: bool) -> Option<
 pub(crate) fn switch_name_status(ui: &mut egui::Ui, name: &str, file: &str, on: bool, can_switch: bool, parts: Vec<(Tone, String)>) -> bool {
     let p = crate::theme::palette();
     ui.spacing_mut().item_spacing.x = 0.0;
-    let switch = ui.add_enabled_ui(can_switch, |ui| crate::chrome::switch(ui, on)).inner;
+    let switch = crate::controls::enabled_ui(ui, can_switch, |ui| crate::chrome::switch(ui, on)).inner;
     switch.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, can_switch, on, format!("Include {name}")));
     ui.add_space(12.0);
     let mut status = egui::text::LayoutJob::default();

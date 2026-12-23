@@ -169,6 +169,7 @@ pub fn well<R>(ui: &mut egui::Ui, height: f32, add: impl FnOnce(&mut egui::Ui) -
 pub fn switch(ui: &mut egui::Ui, on: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(28.0, 16.0), Sense::click());
     paint_switch(ui.painter(), rect, on, true);
+    crate::controls::focus_ring(ui, rect.expand(2.), &response);
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), on, ""));
     response
 }
@@ -269,10 +270,7 @@ pub fn pill_compact(ui: &mut egui::Ui, p: Pill<'_>, icon_only: bool) -> egui::Re
 
 /// Draw direction indicators without relying on symbol coverage in the UI font.
 pub fn chevron(painter: &egui::Painter, c: egui::Pos2, down: bool, ink: Color32) {
-    let (a, b) = if down { (vec2(4., 0.), vec2(0., 2.)) } else { (vec2(0., 4.), vec2(2., 0.)) };
-    for end in [c - a - b, c + a - b] {
-        painter.line_segment([end, c + b], egui::Stroke::new(1.4, ink));
-    }
+    crate::controls::paint_arrow(painter, c, if down { crate::controls::Way::Down } else { crate::controls::Way::Right }, ink);
 }
 /// A square icon button of `size` px (the header's panel toggles, the playhead buttons).
 #[expect(clippy::too_many_arguments, reason = "each look the header, transport and playhead buttons differ by")]
@@ -344,10 +342,37 @@ impl<'a> ModalSpec<'a> {
     }
 }
 
-/// Paints a crisp 28×28 ghost close (`×`) button for modal headers.
+/// The width and height of the X that closes something.
+pub const CLOSE: f32 = 28.;
+
+/// The 28×28 X of a window header.
 pub fn close_button(ui: &mut egui::Ui) -> egui::Response {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(CLOSE), Sense::hover());
+    close_at(ui, rect, Sense::click(), "Close", "Close")
+}
+
+/// The same X in the top right corner of a popup or message, level with its first line. `margin` is
+/// the space the frame keeps around its contents, so the X takes no height of its own. A title on
+/// the same line ends [`corner_room`] before the edge.
+pub fn corner_close(ui: &mut egui::Ui, margin: f32, name: &str, tip: &str) -> egui::Response {
+    let corner = ui.max_rect().right_top() + vec2(margin - corner_gap(margin), corner_gap(margin) - margin);
+    close_at(ui, egui::Rect::from_min_size(corner - vec2(CLOSE, 0.), Vec2::splat(CLOSE)), Sense::click(), name, tip)
+}
+
+/// The space a title leaves free for [`corner_close`].
+pub fn corner_room(margin: f32) -> f32 {
+    CLOSE + corner_gap(margin) - margin
+}
+
+/// From the edges of the frame to the X: its middle is that of a first line of 18 px.
+fn corner_gap(margin: f32) -> f32 {
+    (margin + 9. - CLOSE * 0.5).max(4.)
+}
+
+/// The X in `rect`. `sense` is `Sense::CLICK` on a screen whose own keys a focused button would take.
+pub fn close_at(ui: &mut egui::Ui, rect: egui::Rect, sense: Sense, name: &str, tip: &str) -> egui::Response {
     let p = crate::theme::palette();
-    let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+    let resp = ui.interact(rect, ui.unique_id().with(("close", name)), sense);
     if resp.hovered() {
         squircle_filled(ui.painter(), rect, crate::theme::CONTROL, p.hover);
     }
@@ -357,8 +382,9 @@ pub fn close_button(ui: &mut egui::Ui) -> egui::Response {
     let s = egui::Stroke::new(1.6, ink);
     ui.painter().line_segment([egui::pos2(c.x - d, c.y - d), egui::pos2(c.x + d, c.y + d)], s);
     ui.painter().line_segment([egui::pos2(c.x + d, c.y - d), egui::pos2(c.x - d, c.y + d)], s);
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close"));
-    resp.on_hover_text("Close")
+    crate::controls::focus_ring(ui, rect, &resp);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+    resp.on_hover_text(tip)
 }
 
 /// Sequential builder passed into `modal_frame`'s single closure so header, body, and footer can
@@ -503,25 +529,30 @@ pub fn modal_frame(ctx: &egui::Context, spec: ModalSpec<'_>, open: &mut bool, bu
     modal.response.rect
 }
 
+/// What stays of a button you cannot click: only its thin line (owner, 2026-12-23). egui's own
+/// buttons get the same from `controls::add_enabled` and `enabled_ui`.
+pub fn off_edge(ui: &egui::Ui, rect: egui::Rect) {
+    let p = crate::theme::palette();
+    // egui fades a switched-off `ui` by half.
+    let ink = if ui.is_enabled() { p.border } else { p.selected };
+    squircle_stroke(ui.painter(), rect, crate::theme::CONTROL, egui::Stroke::new(1.0, ink));
+}
+
 /// Primary accent button (`#5ac8fa`, hover `#8ee0ff`, `#08080a` 12 px semibold, 30 px tall).
 pub fn primary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
     let enabled = enabled && ui.is_enabled();
     let p = crate::theme::palette();
     let ink = if enabled { p.accent_ink } else { crate::theme::off_ink(ui) };
     let g = ui.painter().layout_no_wrap(label.to_string(), crate::theme::semibold(12.0), ink);
-    let (rect, resp) = ui
-        .add_enabled_ui(enabled, |ui| {
-            ui.allocate_exact_size(vec2((g.size().x + 24.0).max(64.0), crate::theme::BUTTON_H), if enabled { Sense::click() } else { Sense::hover() })
-        })
-        .inner;
-    let fill = if !enabled {
-        p.control
-    } else if resp.hovered() {
-        p.focus
+    let (rect, resp) = crate::controls::enabled_ui(ui, enabled, |ui| {
+        ui.allocate_exact_size(vec2((g.size().x + 24.0).max(64.0), crate::theme::BUTTON_H), if enabled { Sense::click() } else { Sense::hover() })
+    })
+    .inner;
+    if enabled {
+        squircle_filled(ui.painter(), rect, crate::theme::CONTROL, if resp.hovered() { p.focus } else { p.accent });
     } else {
-        p.accent
-    };
-    squircle_filled(ui.painter(), rect, crate::theme::CONTROL, fill);
+        off_edge(ui, rect);
+    }
     ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     resp
@@ -551,20 +582,16 @@ pub fn secondary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::
     let p = crate::theme::palette();
     let ink = if enabled { p.text } else { crate::theme::off_ink(ui) };
     let g = ui.painter().layout_no_wrap(label.to_string(), crate::theme::medium(12.0), ink);
-    let (rect, resp) = ui
-        .add_enabled_ui(enabled, |ui| {
-            ui.allocate_exact_size(vec2((g.size().x + 24.0).max(56.0), crate::theme::BUTTON_H), if enabled { Sense::click() } else { Sense::hover() })
-        })
-        .inner;
-    let fill = if !enabled {
-        p.panel
-    } else if resp.hovered() {
-        p.hover
+    let (rect, resp) = crate::controls::enabled_ui(ui, enabled, |ui| {
+        ui.allocate_exact_size(vec2((g.size().x + 24.0).max(56.0), crate::theme::BUTTON_H), if enabled { Sense::click() } else { Sense::hover() })
+    })
+    .inner;
+    if enabled {
+        let (fill, line) = if resp.hovered() { (p.hover, p.muted) } else { (p.control, p.border) };
+        squircle(ui.painter(), rect, crate::theme::CONTROL, fill, egui::Stroke::new(1.0, line));
     } else {
-        p.control
-    };
-    let stroke = egui::Stroke::new(1.0, if enabled && resp.hovered() { p.muted } else { p.border });
-    squircle(ui.painter(), rect, crate::theme::CONTROL, fill, stroke);
+        off_edge(ui, rect);
+    }
     ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     resp
@@ -586,20 +613,23 @@ pub fn danger_button(ui: &mut egui::Ui, label: &str, solid: bool, enabled: bool)
     let p = crate::theme::palette();
     let (solid_ink, solid_hover) = solid_danger_colors(p.error);
     let (ink, fill, stroke) = if !enabled {
-        (crate::theme::off_ink(ui), p.control, egui::Stroke::new(1.0, p.border))
+        (crate::theme::off_ink(ui), Color32::TRANSPARENT, egui::Stroke::NONE)
     } else if solid {
         (solid_ink, p.error, egui::Stroke::NONE)
     } else {
         (crate::schemes::text_on(p.error, p.panel), Color32::TRANSPARENT, egui::Stroke::new(1., p.error))
     };
     let g = ui.painter().layout_no_wrap(label.to_string(), crate::theme::semibold(12.0), ink);
-    let (rect, resp) = ui
-        .add_enabled_ui(enabled, |ui| {
-            ui.allocate_exact_size(vec2((g.size().x + 24.0).max(64.0), crate::theme::BUTTON_H), if enabled { Sense::click() } else { Sense::hover() })
-        })
-        .inner;
+    let (rect, resp) = crate::controls::enabled_ui(ui, enabled, |ui| {
+        ui.allocate_exact_size(vec2((g.size().x + 24.0).max(64.0), crate::theme::BUTTON_H), if enabled { Sense::click() } else { Sense::hover() })
+    })
+    .inner;
     let bg = if enabled && resp.hovered() { if solid { solid_hover } else { p.error.gamma_multiply(0.14) } } else { fill };
-    squircle(ui.painter(), rect, crate::theme::CONTROL, bg, stroke);
+    if enabled {
+        squircle(ui.painter(), rect, crate::theme::CONTROL, bg, stroke);
+    } else {
+        off_edge(ui, rect);
+    }
     ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     resp
@@ -638,74 +668,45 @@ pub fn nav_item(ui: &mut egui::Ui, width: f32, active: bool, label: &str) -> egu
     resp
 }
 
-/// Segmented tabs inside a `30 px` `#0e0e10` well with `1 px #2b2b30` border (`radius: 7`).
+/// Tabs, or a row where you pick one, in one frame.
 pub fn segmented_tabs<T: Copy + PartialEq>(ui: &mut egui::Ui, current: &mut T, items: &[(T, &str, bool)]) -> bool {
-    let p = crate::theme::palette();
-    let mut changed = false;
-    egui::Frame::new()
-        .fill(p.canvas)
-        .stroke(egui::Stroke::new(1.0, p.border))
-        .corner_radius(crate::theme::RADIUS_PANEL)
-        .inner_margin(egui::Margin::same(3))
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            ui.horizontal(|ui| {
-                for &(value, label, enabled) in items {
-                    let active = *current == value;
-                    let ink = if !enabled {
-                        p.disabled
-                    } else if active {
-                        p.accent_text_on(p.selected)
-                    } else {
-                        p.secondary
-                    };
-                    let font = if active { crate::theme::semibold(12.0) } else { crate::theme::medium(12.0) };
-                    let g = ui.painter().layout_no_wrap(label.to_string(), font, ink);
-                    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 24.0, 24.0), if enabled { Sense::click() } else { Sense::hover() });
-                    let fill = if active {
-                        p.selected
-                    } else if enabled && resp.hovered() {
-                        p.hover
-                    } else {
-                        Color32::TRANSPARENT
-                    };
-                    if fill != Color32::TRANSPARENT {
-                        squircle_filled(ui.painter(), rect, crate::theme::CONTROL, fill);
-                    }
-                    ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
-                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, active, label));
-                    if enabled && resp.clicked() && !active {
-                        *current = value;
-                        changed = true;
-                    }
-                }
-            });
-        });
-    changed
+    use crate::controls::{Choice, Pick};
+    let choices: Vec<_> = items.iter().map(|&(value, label, enabled)| Choice::new(value, label, *current == value).enabled(enabled)).collect();
+    match Pick::ROW.show(ui, &choices) {
+        Some(next) if next != *current => {
+            *current = next;
+            true
+        }
+        _ => false,
+    }
 }
 
-/// Toggle switch + label row (for Preferences and Shared Base settings).
+/// Toggle switch + label row: every setting that is on or off.
 pub fn switch_row(ui: &mut egui::Ui, on: &mut bool, label: &str, enabled: bool) -> egui::Response {
-    let p = crate::theme::palette();
+    switch_text(ui, on, egui::RichText::new(label).size(12.5).color(crate::theme::palette().text), enabled)
+}
+
+/// [`switch_row`] with a label of your own size.
+pub fn switch_text(ui: &mut egui::Ui, on: &mut bool, label: egui::RichText, enabled: bool) -> egui::Response {
     let mut clicked = false;
-    let mut resp = ui
-        .add_enabled_ui(enabled, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                let sw = switch(ui, *on);
-                if sw.clicked() {
-                    clicked = true;
-                }
-                let r = ui.add(egui::Label::new(egui::RichText::new(label).size(12.5).color(p.text)).sense(Sense::click()));
-                sw.labelled_by(r.id);
-                if r.clicked() {
-                    clicked = true;
-                }
-                r
-            })
-            .inner
+    let mut resp = crate::controls::enabled_ui(ui, enabled, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let sw = switch(ui, *on);
+            if sw.clicked() {
+                clicked = true;
+            }
+            let r = ui.add(egui::Label::new(label).sense(Sense::click()));
+            let sw = sw.labelled_by(r.id);
+            if r.clicked() {
+                clicked = true;
+            }
+            // The tip shows over the switch too.
+            r.union(sw)
         })
-        .inner;
+        .inner
+    })
+    .inner;
     if enabled && clicked {
         *on = !*on;
         // Callers test `.changed()`; the returned label response never reports it on its own.
@@ -870,7 +871,7 @@ mod tests {
             assert!(secondary_button(ui, "Secondary", true).enabled());
             assert!(!danger_button(ui, "Danger", true, false).enabled());
             assert!(danger_button(ui, "Danger", true, true).enabled());
-            ui.add_enabled_ui(false, |ui| {
+            crate::controls::enabled_ui(ui, false, |ui| {
                 assert!(!primary_button(ui, "Primary", true).enabled());
                 assert!(!secondary_button(ui, "Secondary", true).enabled());
                 assert!(!danger_button(ui, "Danger", false, true).enabled());

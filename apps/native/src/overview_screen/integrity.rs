@@ -146,19 +146,18 @@ pub(crate) fn main_picker(ui: &mut egui::Ui, app: &Application, rows: &[DiffSumm
         MasterPick::Ambiguous(_) | MasterPick::None => PICK.to_string(),
     };
     let mut ask = None;
-    let combo =
-        egui::ComboBox::from_id_salt("overview-master").width(150.0).truncate().selected_text(egui::RichText::new(&shown).size(12.0)).show_ui(ui, |ui| {
-            let user = matches!(pick, MasterPick::User(_));
-            if ui.selectable_label(!user, AUTOMATIC).on_hover_text("The one hitsound difficulty with hits").clicked() && user {
-                ask = Some(Ask::Master(None));
+    let combo = crate::controls::combo("overview-master").width(150.0).truncate().selected_text(egui::RichText::new(&shown).size(12.0)).show_ui(ui, |ui| {
+        let user = matches!(pick, MasterPick::User(_));
+        if ui.selectable_label(!user, AUTOMATIC).on_hover_text("The one hitsound difficulty with hits").clicked() && user {
+            ask = Some(Ask::Master(None));
+        }
+        for row in rows {
+            let chosen = matches!(&pick, MasterPick::User(path) if *path == row.path);
+            if ui.selectable_label(chosen, &row.version).clicked() && !chosen {
+                ask = Some(Ask::Master(Some(row.path.clone())));
             }
-            for row in rows {
-                let chosen = matches!(&pick, MasterPick::User(path) if *path == row.path);
-                if ui.selectable_label(chosen, &row.version).clicked() && !chosen {
-                    ask = Some(Ask::Master(Some(row.path.clone())));
-                }
-            }
-        });
+        }
+    });
     // A focused picker would take Up/Down/Enter from the screen's own keys (§ 8.1 C1).
     if combo.response.has_focus() {
         combo.response.surrender_focus();

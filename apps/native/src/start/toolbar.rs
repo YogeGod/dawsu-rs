@@ -75,10 +75,10 @@ pub(super) fn show(ui: &mut egui::Ui, rect: Rect, filters: &mut Filters, held: &
     let sort_w = 132.0;
     let sort = Rect::from_min_size(pos2(right - sort_w, y), vec2(sort_w, CONTROL_H));
     let mut sort_ui = ui.new_child(egui::UiBuilder::new().id_salt("song-list-sort").max_rect(sort).layout(egui::Layout::left_to_right(egui::Align::Center)));
-    sort_ui.add_enabled_ui(!cx.busy, |ui| {
+    crate::controls::enabled_ui(&mut sort_ui, !cx.busy, |ui| {
         ui.spacing_mut().interact_size.y = CONTROL_H;
         let shown = SORTS.iter().find(|s| s.0 == filters.sort).map_or("", |s| s.1);
-        let combo = egui::ComboBox::from_id_salt("start-sort").width(sort_w - 8.0).selected_text(shown).show_ui(ui, |ui| {
+        let combo = crate::controls::combo("start-sort").width(sort_w - 8.0).selected_text(shown).show_ui(ui, |ui| {
             for (value, label) in SORTS {
                 ui.selectable_value(&mut filters.sort, value, label);
             }
@@ -110,7 +110,8 @@ fn search(ui: &mut egui::Ui, rect: Rect, filters: &mut Filters, cx: &Cx<'_>, p: 
     let area = Rect::from_min_max(pos2(rect.left() + 34.0, rect.top()), pos2(rect.right() - if has_text { 30.0 } else { 8.0 }, rect.bottom()));
     let mut inner =
         ui.new_child(egui::UiBuilder::new().id_salt("song-list-search-box").max_rect(area).layout(egui::Layout::left_to_right(egui::Align::Center)));
-    inner.add_enabled(
+    crate::controls::add_enabled(
+        &mut inner,
         !cx.busy,
         egui::TextEdit::singleline(&mut filters.query)
             .id(search_id())
@@ -133,7 +134,7 @@ fn star_menu(ui: &mut egui::Ui, filters: &mut Filters, held: &mut Option<(f64, f
     let mut slider = |name: &str, value: &mut f64, to: f64| {
         ui.label(RichText::new(name).size(12.0).color(p.muted));
         ui.spacing_mut().slider_width = 220.0;
-        ui.add(egui::Slider::new(value, 0.0..=to).step_by(0.1).show_value(false))
+        crate::controls::slider(ui, value, 0.0..=to, |s| s.step_by(0.1).show_value(false))
     };
     let low = slider("From", &mut min, 10.0);
     let high = slider("To", &mut max, STARS_MAX);
@@ -154,23 +155,16 @@ fn star_menu(ui: &mut egui::Ui, filters: &mut Filters, held: &mut Option<(f64, f
 
 /// Mode, group, collection and offline maps. `true`: read the Songs folder again.
 fn menu(ui: &mut egui::Ui, filters: &mut Filters, cx: &Cx<'_>, p: &Palette) -> bool {
+    use crate::controls::{Pick, pick_value};
     ui.set_width(340.0);
     ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
     let title = |ui: &mut egui::Ui, text: &str| ui.label(RichText::new(text).size(12.0).color(p.muted));
     title(ui, "Mode");
-    ui.horizontal_wrapped(|ui| {
-        for (value, label) in MODES {
-            ui.selectable_value(&mut filters.mode, value, label);
-        }
-    });
-    let converts = ui.add_enabled(filters.mode.is_some(), egui::Checkbox::new(&mut filters.converts, "Show converted maps"));
+    pick_value(ui, Pick::SMALL.wrapped(), &mut filters.mode, &MODES.map(|(value, label)| (value, label, "")));
+    let converts = crate::chrome::switch_row(ui, &mut filters.converts, "Show converted maps", filters.mode.is_some());
     converts.on_hover_text("Also list osu! maps converted to this mode").on_disabled_hover_text("Pick a mode first");
     title(ui, "Group by");
-    ui.horizontal_wrapped(|ui| {
-        for (value, label) in GROUPS {
-            ui.selectable_value(&mut filters.group, value, label);
-        }
-    });
+    pick_value(ui, Pick::SMALL.wrapped(), &mut filters.group, &GROUPS.map(|(value, label)| (value, label, "")));
     if !cx.collections.is_empty() || !filters.collection.is_empty() {
         title(ui, "Collection");
         egui::ScrollArea::vertical().id_salt("start-collection").max_height(150.0).show(ui, |ui| {
@@ -184,7 +178,7 @@ fn menu(ui: &mut egui::Ui, filters: &mut Filters, cx: &Cx<'_>, p: &Palette) -> b
         });
     }
     ui.separator();
-    ui.checkbox(&mut filters.hide_offline, "Hide offline maps")
+    crate::chrome::switch_row(ui, &mut filters.hide_offline, "Hide offline maps", true)
         .on_hover_text("Hide mapsets that were never submitted to osu!: test maps and maps that only exist on this computer");
     let mut refresh = false;
     ui.horizontal(|ui| {

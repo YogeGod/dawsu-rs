@@ -107,7 +107,7 @@ pub(crate) enum Style {
 pub(crate) fn button(ui: &mut egui::Ui, label: &str, size: egui::Vec2, style: Style, reason: Option<&str>, tip: &str) -> egui::Response {
     let p = crate::theme::palette();
     let (fill, ink, border) = match style {
-        _ if reason.is_some() => (p.control, crate::schemes::text_on(p.muted, p.control), p.major),
+        _ if reason.is_some() => (egui::Color32::TRANSPARENT, crate::theme::off_ink(ui), p.border),
         Style::Assign => (p.accent, p.accent_ink, p.accent),
         Style::Group | Style::Toggle(true) => {
             let (fill, edge, ink) = crate::ribbon::active_face(&p);
@@ -370,14 +370,17 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
             }
             let more = button(ui, "More…", size, Style::Other, None, "More sample actions");
             egui::Popup::menu(&more).show(|ui| {
-                if ui
-                    .add_enabled(footer.file.is_some() || footer.similar_active, egui::Button::selectable(footer.similar_active, "Find similar sound"))
-                    .clicked()
+                if crate::controls::add_enabled(
+                    ui,
+                    footer.file.is_some() || footer.similar_active,
+                    egui::Button::selectable(footer.similar_active, "Find similar sound"),
+                )
+                .clicked()
                 {
                     action = Some(PreviewAction::ToggleSimilar);
                 }
                 if let Some(fav) = footer.favorite
-                    && ui.add_enabled(footer.file.is_some(), egui::Button::selectable(fav, "Favorite")).clicked()
+                    && crate::controls::add_enabled(ui, footer.file.is_some(), egui::Button::selectable(fav, "Favorite")).clicked()
                 {
                     action = Some(PreviewAction::ToggleFavorite);
                 }
@@ -385,11 +388,14 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
                     action = Some(PreviewAction::ToggleAutoFitPack);
                 }
                 if footer.can_delete_mapset
-                    && ui
-                        .add_enabled(!footer.keysounds, egui::Button::new(RichText::new("Delete").color(crate::schemes::text_on(p.error, p.control))))
-                        .on_hover_text("Delete selected mapset samples after confirmation")
-                        .on_disabled_hover_text(crate::browser::KEYSOUNDS_NO_DELETE)
-                        .clicked()
+                    && crate::controls::add_enabled(
+                        ui,
+                        !footer.keysounds,
+                        egui::Button::new(RichText::new("Delete").color(crate::schemes::text_on(p.error, p.control))),
+                    )
+                    .on_hover_text("Delete selected mapset samples after confirmation")
+                    .on_disabled_hover_text(crate::browser::KEYSOUNDS_NO_DELETE)
+                    .clicked()
                 {
                     action = Some(PreviewAction::DeleteMapset);
                 }

@@ -206,7 +206,7 @@ impl LaneMenu {
                     if matches!(item, Item::ReplaceSample | Item::AddLayer | Item::AddLane | Item::OneLane) {
                         ui.separator();
                     }
-                    if ui.add_enabled(on, egui::Button::new(item.label()).frame(false)).clicked() {
+                    if crate::controls::add_enabled(ui, on, egui::Button::new(item.label()).frame(false)).clicked() {
                         picked = Some((item, row));
                     }
                 }

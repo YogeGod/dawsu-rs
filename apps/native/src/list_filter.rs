@@ -50,6 +50,43 @@ fn save_state(ctx: &egui::Context, state_id: egui::Id, state: FilterState) {
     ctx.data_mut(|d| d.insert_temp(state_id, state));
 }
 
+/// A search box: the magnifier, your text, and a × that clears it. `width` is that of the whole box.
+/// The answer is the text field; it says `changed` for the × too.
+pub fn field(ui: &mut egui::Ui, id: Option<egui::Id>, query: &mut String, hint: &str, width: f32) -> egui::Response {
+    let p = crate::theme::palette();
+    let ring = |focused: bool| Stroke::new(1.0, if focused { p.accent_mark() } else { p.border });
+    let line = ui.painter().add(egui::Shape::Noop);
+    let shown = egui::Frame::new().inner_margin(egui::Margin::symmetric(7, 5)).show(ui, |ui| {
+        ui.set_width(width - 14.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 5.0;
+            let (at, _) = ui.allocate_exact_size(vec2(13.0, 13.0), egui::Sense::hover());
+            crate::chrome::draw(ui, "Search", at.center(), 13.0, if query.is_empty() { p.muted } else { p.accent_text_on(p.canvas) });
+            let clear = if query.is_empty() { 0.0 } else { 17.0 };
+            let mut edit = egui::TextEdit::singleline(query)
+                .desired_width((ui.available_width() - clear).max(40.0))
+                .frame(egui::Frame::NONE)
+                .align(egui::Align2::LEFT_CENTER)
+                .hint_text(RichText::new(hint).size(12.0).color(p.muted));
+            if let Some(id) = id {
+                edit = edit.id(id);
+            }
+            let mut edit = ui.add(edit);
+            ui.ctx().accesskit_node_builder(edit.id, |node| node.set_label(hint));
+            if !query.is_empty() && ui.add(egui::Button::new(RichText::new("×").size(12.0).color(p.secondary)).frame(false)).on_hover_text("Clear").clicked() {
+                query.clear();
+                edit.mark_changed();
+            }
+            edit
+        })
+        .inner
+    });
+    let rect = shown.response.rect;
+    let look = egui::epaint::RectShape::new(rect, crate::theme::CONTROL, p.canvas, ring(shown.inner.has_focus()), egui::StrokeKind::Inside);
+    ui.painter().set(line, look);
+    shown.inner
+}
+
 /// Interactive search bar for `CloseOnClickOutside` popups (`MenuButton` / `Popup::menu`).
 /// Returns the normalized query string.
 pub fn bar(ui: &mut egui::Ui, id_salt: impl std::hash::Hash + std::fmt::Debug, placeholder: &str) -> String {
@@ -58,54 +95,13 @@ pub fn bar(ui: &mut egui::Ui, id_salt: impl std::hash::Hash + std::fmt::Debug, p
     let state_id = ui.make_persistent_id(("list-filter-state", &id_salt));
     let edit_id = ui.make_persistent_id(("list-filter-edit", &id_salt));
     let mut state = load_state(&ctx, state_id);
-    let p = crate::theme::palette();
 
-    let mut clear_clicked = false;
-    let frame = egui::Frame::new()
-        .fill(p.chrome)
-        .stroke(Stroke::new(1.0, p.border))
-        .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
-        .inner_margin(egui::Margin::symmetric(6, 3));
-    let mut edit_resp = None;
-    frame.show(ui, |ui| {
-        ui.set_min_width(188.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 5.0;
-            if let Some(tex) = crate::chrome::icon(ui.ctx(), "Search") {
-                let (r, _) = ui.allocate_exact_size(vec2(12.0, 12.0), egui::Sense::hover());
-                ui.painter().image(
-                    tex.id(),
-                    r,
-                    egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                    if state.query.is_empty() { p.muted } else { p.accent_text_on(p.chrome) },
-                );
-            }
-            let avail = (ui.available_width() - if state.query.is_empty() { 0.0 } else { 20.0 }).max(110.0);
-            let te = egui::TextEdit::singleline(&mut state.query)
-                .id(edit_id)
-                .desired_width(avail)
-                .frame(egui::Frame::NONE)
-                .hint_text(RichText::new(placeholder).size(11.5).color(p.muted));
-            let resp = ui.add(te);
-            edit_resp = Some(resp);
-            if !state.query.is_empty()
-                && ui.add(egui::Button::new(RichText::new("×").size(12.0).color(p.secondary)).frame(false)).on_hover_text("Clear filter (Esc)").clicked()
-            {
-                clear_clicked = true;
-            }
-        });
-    });
-
-    if clear_clicked {
-        state.query.clear();
-    }
-    let has_focus = edit_resp.as_ref().is_some_and(|r| r.has_focus());
+    let resp = field(ui, Some(edit_id), &mut state.query, placeholder, 202.0);
+    let has_focus = resp.has_focus();
     if has_focus {
         if !state.query.is_empty() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             state.query.clear();
-            if let Some(resp) = &edit_resp {
-                resp.surrender_focus();
-            }
+            resp.surrender_focus();
         }
     } else if !ctx.text_edit_focused() {
         capture_unfocused_keys(&ctx, &mut state.query);

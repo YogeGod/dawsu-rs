@@ -194,22 +194,26 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
                     });
                 });
                 ui.add_space(2.0);
-                if ui.checkbox(&mut recipe.eq_enabled, "EQ On").changed() {
+                // In a small window the slope button gets the room of the unit.
+                let hertz = if ui.available_width() < 150.0 { "" } else { " Hz" };
+                if crate::chrome::switch_row(ui, &mut recipe.eq_enabled, "EQ On", true).changed() {
                     immediate_commit = true;
                 }
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 3.0;
-                    if ui.checkbox(&mut recipe.pre_hp_enabled, "HP").changed() {
+                    ui.set_min_height(28.0);
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.spacing_mut().button_padding.x = 4.0;
+                    if crate::chrome::switch_row(ui, &mut recipe.pre_hp_enabled, "HP", true).changed() {
                         immediate_commit = true;
                     }
-                    let hp = ui.add_enabled(
+                    let hp = crate::controls::add_enabled(
+                        ui,
                         recipe.pre_hp_enabled,
-                        egui::DragValue::new(&mut recipe.pre_hp_freq_hz).range(20.0..=2_000.0).speed(5.0).suffix(" Hz").fixed_decimals(0),
+                        egui::DragValue::new(&mut recipe.pre_hp_freq_hz).range(20.0..=2_000.0).speed(5.0).suffix(hertz).fixed_decimals(0),
                     );
                     track_drag(&hp, &mut live_change, &mut drag_started, &mut drag_stopped);
                     let hp_short = if recipe.pre_hp_slope == FilterSlope::Slope12 { "12" } else { "24" };
-                    if ui
-                        .add_enabled(recipe.pre_hp_enabled, egui::Button::new(hp_short).small())
+                    if crate::controls::add_enabled(ui, recipe.pre_hp_enabled, egui::Button::new(hp_short).small())
                         .on_hover_text(format!("High-pass slope: {} dB/oct", hp_short))
                         .clicked()
                     {
@@ -218,18 +222,20 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
                     }
                 });
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 3.0;
-                    if ui.checkbox(&mut recipe.pre_lp_enabled, "LP").changed() {
+                    ui.set_min_height(28.0);
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.spacing_mut().button_padding.x = 4.0;
+                    if crate::chrome::switch_row(ui, &mut recipe.pre_lp_enabled, "LP", true).changed() {
                         immediate_commit = true;
                     }
-                    let lp = ui.add_enabled(
+                    let lp = crate::controls::add_enabled(
+                        ui,
                         recipe.pre_lp_enabled,
-                        egui::DragValue::new(&mut recipe.pre_lp_freq_hz).range(500.0..=20_000.0).speed(40.0).suffix(" Hz").fixed_decimals(0),
+                        egui::DragValue::new(&mut recipe.pre_lp_freq_hz).range(500.0..=20_000.0).speed(40.0).suffix(hertz).fixed_decimals(0),
                     );
                     track_drag(&lp, &mut live_change, &mut drag_started, &mut drag_stopped);
                     let lp_short = if recipe.pre_lp_slope == FilterSlope::Slope12 { "12" } else { "24" };
-                    if ui
-                        .add_enabled(recipe.pre_lp_enabled, egui::Button::new(lp_short).small())
+                    if crate::controls::add_enabled(ui, recipe.pre_lp_enabled, egui::Button::new(lp_short).small())
                         .on_hover_text(format!("Low-pass slope: {} dB/oct", lp_short))
                         .clicked()
                     {
@@ -251,12 +257,16 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
                 .show(&mut cols[i + 1], |ui| {
                     ui.set_min_height(EQ_CARD_MIN_H);
                     ui.horizontal(|ui| {
-                        if ui.checkbox(&mut band.enabled, "").changed() {
+                        ui.set_min_height(24.0);
+                        let on = crate::chrome::switch(ui, band.enabled);
+                        on.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, band.enabled, format!("Use {}", BAND_NAMES[i])));
+                        if on.clicked() {
+                            band.enabled = !band.enabled;
                             immediate_commit = true;
                         }
                         ui.label(RichText::new(BAND_NAMES[i]).strong().size(10.5).color(BAND_COLORS[i]));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            egui::ComboBox::from_id_salt(("se-eq-kind", i)).width(46.0).selected_text(band.kind.short_label()).show_ui(ui, |ui| {
+                            crate::controls::combo(("se-eq-kind", i)).width(46.0).selected_text(band.kind.short_label()).show_ui(ui, |ui| {
                                 for kind in EqBandKind::ALL {
                                     if ui.selectable_value(&mut band.kind, kind, kind.label()).changed() {
                                         immediate_commit = true;
@@ -268,7 +278,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
 
                     ui.horizontal(|ui| {
                         ui.add_sized([26.0, 16.0], egui::Label::new(RichText::new("Gain").size(10.0).color(p.muted)));
-                        let g = ui.add_enabled(
+                        let g = crate::controls::add_enabled(
+                            ui,
                             enabled && band.kind.uses_gain(),
                             egui::DragValue::new(&mut band.gain_db).range(-24.0..=24.0).speed(0.2).suffix(" dB").fixed_decimals(1),
                         );
@@ -277,13 +288,16 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
                     ui.horizontal(|ui| {
                         ui.add_sized([26.0, 16.0], egui::Label::new(RichText::new("Freq").size(10.0).color(p.muted)));
                         let speed = (band.freq_hz * 0.015).max(1.0);
-                        let f = ui
-                            .add_enabled(enabled, egui::DragValue::new(&mut band.freq_hz).range(20.0..=20_000.0).speed(speed).suffix(" Hz").fixed_decimals(0));
+                        let f = crate::controls::add_enabled(
+                            ui,
+                            enabled,
+                            egui::DragValue::new(&mut band.freq_hz).range(20.0..=20_000.0).speed(speed).suffix(" Hz").fixed_decimals(0),
+                        );
                         track_drag(&f, &mut live_change, &mut drag_started, &mut drag_stopped);
                     });
                     ui.horizontal(|ui| {
                         ui.add_sized([26.0, 16.0], egui::Label::new(RichText::new("Q").size(10.0).color(p.muted)));
-                        let q = ui.add_enabled(enabled, egui::DragValue::new(&mut band.q).range(0.1..=16.0).speed(0.04).fixed_decimals(2));
+                        let q = crate::controls::add_enabled(ui, enabled, egui::DragValue::new(&mut band.q).range(0.1..=16.0).speed(0.04).fixed_decimals(2));
                         track_drag(&q, &mut live_change, &mut drag_started, &mut drag_stopped);
                     });
                 });

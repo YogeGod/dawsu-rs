@@ -87,14 +87,13 @@ fn double_count(rows: &[DrumSetupRow]) -> usize {
 /// Undo, Redo and "Fix double sounds" under the table.
 pub(crate) fn edit_buttons(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, view: &DrumViewSnapshot, setup: &mut SetupState) {
     let (can_undo, can_redo) = drums.window_steps();
-    let undo = ui.add_enabled(can_undo, egui::Button::new("Undo")).on_hover_text("Take back the last change to the drum rows (Ctrl+Z)");
-    let redo = ui.add_enabled(can_redo, egui::Button::new("Redo")).on_hover_text("Make it again (Ctrl+Y or Ctrl+Shift+Z)");
+    let undo = crate::controls::add_enabled(ui, can_undo, egui::Button::new("Undo")).on_hover_text("Take back the last change to the drum rows (Ctrl+Z)");
+    let redo = crate::controls::add_enabled(ui, can_redo, egui::Button::new("Redo")).on_hover_text("Make it again (Ctrl+Y or Ctrl+Shift+Z)");
     if undo.clicked() || redo.clicked() {
         step(app, drums, setup, redo.clicked());
     }
     let doubles = double_count(&view.rows);
-    let fix = ui
-        .add_enabled(doubles > 0, egui::Button::new("Fix double sounds"))
+    let fix = crate::controls::add_enabled(ui, doubles > 0, egui::Button::new("Fix double sounds"))
         .on_hover_text("Rows that share an osu! hitsound with a row above them go to the next free index of that sound")
         .on_disabled_hover_text("No two rows share an osu! hitsound");
     if fix.clicked()

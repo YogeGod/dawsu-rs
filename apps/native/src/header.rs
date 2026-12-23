@@ -119,8 +119,12 @@ fn action_ink(ui: &egui::Ui, dirty: bool) -> egui::Color32 {
 fn file_action(ui: &mut egui::Ui, label: &str, icon: Option<&str>, width: f32, icon_only: bool) -> egui::Response {
     let p = crate::theme::palette();
     let (rect, response) = ui.allocate_exact_size(vec2(width, 30.), Sense::click());
-    let stroke = egui::Stroke::new(1., p.selected);
-    chrome::squircle(ui.painter(), rect, crate::theme::CONTROL, if response.hovered() { p.hover } else { p.control }, stroke);
+    if ui.is_enabled() {
+        let stroke = egui::Stroke::new(1., p.selected);
+        chrome::squircle(ui.painter(), rect, crate::theme::CONTROL, if response.hovered() { p.hover } else { p.control }, stroke);
+    } else {
+        chrome::off_edge(ui, rect);
+    }
     action_label(ui, rect, label, icon, icon_only, action_ink(ui, false));
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     response
@@ -152,7 +156,11 @@ fn save_action(ui: &mut egui::Ui, label: &str, icon: Option<&str>, width: f32, d
     let save = ui.interact(save_rect, ui.scope_id().with("save"), Sense::click());
     let arrow = ui.interact(arrow_rect, ui.scope_id().with("save-options"), Sense::click());
     let line = egui::Stroke::new(1., if dirty { p.accent_mark() } else { p.selected });
-    chrome::squircle(ui.painter(), rect, crate::theme::CONTROL, p.control, line);
+    if ui.is_enabled() {
+        chrome::squircle(ui.painter(), rect, crate::theme::CONTROL, p.control, line);
+    } else {
+        chrome::off_edge(ui, rect);
+    }
     for (part, hovered) in [(save_rect, save.hovered()), (arrow_rect, arrow.hovered())] {
         if hovered {
             chrome::squircle(&ui.painter().with_clip_rect(part), rect, crate::theme::CONTROL, p.hover, line);
@@ -254,7 +262,7 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: b
     let mut asked = Right::default();
     let open = app.document().is_some();
     let dirty = open && app.is_dirty();
-    ui.add_enabled_ui(open, |ui| {
+    crate::controls::enabled_ui(ui, open, |ui| {
         let save_label = if dirty { "Save •" } else { "Save" };
         let (save, arrow) = save_action(ui, save_label, (!icons).then_some("Save"), if icons { 54. } else { 97. }, dirty);
         crate::tour_targets::record_union(ui.ctx(), crate::tour_targets::TourTarget::HeaderActions, save.rect.union(arrow.rect));
@@ -284,7 +292,7 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: b
     if !editor {
         return asked;
     }
-    let response = ui.add_enabled_ui(open, |ui| file_action(ui, "Export…", Some("Export"), if icons { 30. } else { 105. }, icons)).inner;
+    let response = crate::controls::enabled_ui(ui, open, |ui| file_action(ui, "Export…", Some("Export"), if icons { 30. } else { 105. }, icons)).inner;
     crate::tour_targets::record_union(ui.ctx(), crate::tour_targets::TourTarget::HeaderActions, response.rect);
     let response = response
         .on_hover_text("Copies hitsounds into other difficulties with a preview and automatic backups.")
@@ -323,7 +331,7 @@ fn more_menu(ui: &mut egui::Ui, app: &mut Application, asked: &mut Right, overvi
             asked.overview = true;
         }
         let stay = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-        egui::containers::menu::SubMenuButton::new("Live Sync").config(stay).ui(ui, |ui| crate::live_sync_ui::popover_contents(ui, app));
+        crate::controls::submenu_button(ui, "Live Sync").config(stay).ui(ui, |ui| crate::live_sync_ui::popover_contents(ui, app));
         if trim >= 1 {
             let text = dawsu_application::presentation::musical_position_text(app, app.visual_position_ms()).unwrap_or_default();
             ui.label(egui::RichText::new(text).weak()).on_hover_text("Bar.beat, BPM and TIME at the playhead");
@@ -336,7 +344,7 @@ fn more_menu(ui: &mut egui::Ui, app: &mut Application, asked: &mut Right, overvi
                     }
                 }
                 None => {
-                    ui.add_enabled(false, egui::Button::new("No selection"));
+                    crate::controls::add_enabled(ui, false, egui::Button::new("No selection"));
                 }
             }
         }

@@ -57,7 +57,7 @@ impl<'a> Button<'a> {
         });
         let over = self.enabled && response.hovered();
         let fill = match self.style {
-            _ if !self.enabled => p.control.gamma_multiply(0.7),
+            _ if !self.enabled => Color32::TRANSPARENT,
             Style::Primary if over => p.focus,
             Style::Primary => p.accent,
             Style::On => p.chrome.lerp_to_gamma(p.accent, if over { 0.34 } else { 0.26 }),
@@ -70,7 +70,11 @@ impl<'a> Button<'a> {
             Style::On => crate::schemes::text_on(p.accent, fill),
             Style::Plain => p.text,
         };
-        crate::chrome::squircle_filled(ui.painter(), rect, theme::CONTROL, fill);
+        if self.enabled {
+            crate::chrome::squircle_filled(ui.painter(), rect, theme::CONTROL, fill);
+        } else {
+            crate::chrome::off_edge(ui, rect);
+        }
         if let Some(icon) = self.icon {
             crate::chrome::draw(ui, icon, pos2(rect.left() + self.pad() + 7.0, rect.center().y), 15.0, ink);
         }

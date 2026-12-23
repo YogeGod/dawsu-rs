@@ -115,7 +115,7 @@ pub fn show_compact(
     } else {
         11.
     };
-    ui.add_enabled_ui(app.document().is_some(), |ui| {
+    crate::controls::enabled_ui(ui, app.document().is_some(), |ui| {
         if keys {
             let kt_r = ui
                 .scope(|ui| {
@@ -293,7 +293,8 @@ pub fn show_compact(
                         crate::snap::SLIDER_WIDTH
                     };
                     // Snap mode Objects snaps only to hit objects: the divisor slider shows, grayed out.
-                    let picked = ui.add_enabled_ui(!objects, |ui| crate::snap::slider(ui, beats, scene.divisor, scene.snap, group, slider_w)).inner;
+                    let picked =
+                        crate::controls::enabled_ui(ui, !objects, |ui| crate::snap::slider(ui, beats, scene.divisor, scene.snap, group, slider_w)).inner;
                     ui.add_space(if compact {
                         if keys { 1.0 } else { 2.0 }
                     } else if compact_snap {
@@ -372,7 +373,7 @@ pub fn show_compact(
                         } else {
                             6.0
                         });
-                        ui.add_enabled_ui(!objects, |ui| crate::snap::chip(ui, beats, scene.divisor));
+                        crate::controls::enabled_ui(ui, !objects, |ui| crate::snap::chip(ui, beats, scene.divisor));
                     }
                     ui.add_space(if compact {
                         if keys { 0.0 } else { 1.0 }
@@ -520,7 +521,7 @@ pub(crate) fn audition_well(ui: &mut egui::Ui, app: &mut Application, audition: 
             // Snap mode Objects: Object lines are always on, so the button shows on, grayed out.
             let forced = id == "objectLines" && crate::grid::object_lines_forced(app);
             let item_compact = if id == "objectLines" { compact_obj } else { compact };
-            let mut pill = ui.add_enabled_ui(!forced, |ui| tool_button(ui, icon, label, on, item_compact, true)).inner.on_hover_text(tip);
+            let mut pill = crate::controls::enabled_ui(ui, !forced, |ui| tool_button(ui, icon, label, on, item_compact, true)).inner.on_hover_text(tip);
             if forced {
                 pill = pill.on_disabled_hover_text(crate::grid::OBJECT_LINES_FORCED_TIP);
             }

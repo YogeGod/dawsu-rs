@@ -129,7 +129,7 @@ pub fn export_samples_picker(ui: &mut egui::Ui, app: &mut Application, drums: &m
     let mut load_now: Option<String> = None;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        egui::ComboBox::from_id_salt("drum-setup-export-samples").selected_text(selected_text).width(164.0).truncate().show_ui(ui, |ui| {
+        crate::controls::combo("drum-setup-export-samples").selected_text(selected_text).width(164.0).truncate().show_ui(ui, |ui| {
             ui.selectable_value(&mut state.export_samples, None, "No samples");
             let packs: Vec<&SamplePresetItem> = fitting.iter().filter(|i| dawsu_application::hitsound_pack_presets::is_pack_preset_id(&i.id)).collect();
             let saved: Vec<&SamplePresetItem> = fitting.iter().filter(|i| !dawsu_application::hitsound_pack_presets::is_pack_preset_id(&i.id)).collect();

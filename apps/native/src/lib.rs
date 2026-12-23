@@ -17,6 +17,7 @@ mod chrome;
 mod closing;
 mod color_popover;
 mod colour;
+mod controls;
 mod copy_dialog;
 mod coverage;
 mod crash;
@@ -1204,7 +1205,7 @@ impl Native {
                 Some(menus::Ask::Window("sharedBase")) => self.shared_base.show_window(),
                 Some(menus::Ask::Window("addLane")) => self.add_lane.open(&mut self.app),
                 Some(menus::Ask::Window("usedOnly")) => {
-                    self.lane_options.used = if self.lane_options.used.is_some() { None } else { self.scene.as_ref().map(popovers::used_keys) };
+                    self.lane_options.toggle_used(self.scene.as_ref());
                     self.token = None;
                 }
                 Some(menus::Ask::Window("collapseLayers")) => popovers::collapse_layers(&mut self.app, &self.lanes),

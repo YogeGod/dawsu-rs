@@ -178,7 +178,7 @@ pub(crate) fn header(ui: &mut egui::Ui, app: &Application, rows: &[DiffSummary],
     let solo = app.overview_solo();
     let all = format!("{ALL}: {anchor_name}");
     let current = solo.and_then(|s| rows.iter().find(|r| r.path == s)).map_or_else(|| all.clone(), |r| r.version.clone());
-    let combo = egui::ComboBox::from_id_salt("overview-listening").width(130.0).truncate().selected_text(current).show_ui(ui, |ui| {
+    let combo = crate::controls::combo("overview-listening").width(130.0).truncate().selected_text(current).show_ui(ui, |ui| {
         let mut pick = None;
         if ui.selectable_label(solo.is_none(), all.as_str()).on_hover_text("The open difficulty, with your unsaved edits (A)").clicked() {
             pick = Some(Ask::Solo(None));
@@ -186,7 +186,7 @@ pub(crate) fn header(ui: &mut egui::Ui, app: &Application, rows: &[DiffSummary],
         for row in rows {
             let is_open = anchor == Some(row.path.as_path());
             let ready = row.status == RowStatus::Ready;
-            let item = ui.add_enabled(ready, egui::Button::selectable(solo == Some(row.path.as_path()), row.version.as_str()));
+            let item = crate::controls::add_enabled(ui, ready, egui::Button::selectable(solo == Some(row.path.as_path()), row.version.as_str()));
             let hover = if is_open { "The open difficulty, with your unsaved edits" } else { "Plays the saved file (S on the selected row)" };
             let item = if ready { item.on_hover_text(hover) } else { item.on_disabled_hover_text(unplayable(row)) };
             if item.clicked() {

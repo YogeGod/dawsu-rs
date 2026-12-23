@@ -48,7 +48,7 @@ pub(crate) fn compact(
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Switch difficulty"));
                 egui::Popup::menu(&resp.on_hover_text(name)).show(|ui| {
                     crate::theme::menu(ui);
-                    ui.add_enabled_ui(!app.is_busy(), |ui| {
+                    crate::controls::enabled_ui(ui, !app.is_busy(), |ui| {
                         egui::ScrollArea::vertical().max_height(240.).show(ui, |ui| {
                             for path in &scene.difficulties {
                                 let active = *path == scene.path;
@@ -74,7 +74,7 @@ pub(crate) fn compact(
                         }
                     });
                 });
-                if ui.add_enabled_ui(!app.is_busy(), new_hs_button).inner {
+                if crate::controls::enabled_ui(ui, !app.is_busy(), new_hs_button).inner {
                     ask = Some(Ask::NewHs);
                 }
                 if ui.ctx().content_rect().width() >= crate::ribbon::STACK_WIDTH {
@@ -242,7 +242,7 @@ pub fn show(ui: &mut egui::Ui, scene: &SceneSnapshot, busy: bool, base_on: bool,
     let mut ask = None;
     let frame_resp = egui::Frame::new().fill(p.strip_bg()).inner_margin(egui::Margin { left: 10, right: 10, top: 2, bottom: 3 }).show(ui, |ui| {
         ui.set_height(HEIGHT - 5.);
-        ui.add_enabled_ui(!busy, |ui| {
+        crate::controls::enabled_ui(ui, !busy, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 if tab(ui, "Base", false, true, "Open Shared Base Studio") {

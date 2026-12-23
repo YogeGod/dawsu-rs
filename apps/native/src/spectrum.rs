@@ -161,16 +161,9 @@ impl Spectrum {
                 None => readout,
             };
             ui.label(RichText::new(text).small());
-            for value in [0.0, 3.0, 4.5] {
-                let label = if value == 0.0 { "Flat".to_string() } else { format!("+{value}") };
-                if ui
-                    .add(egui::Button::selectable(self.tilt == value, RichText::new(label).small()))
-                    .on_hover_text("Spectral tilt, dB per octave around 1 kHz")
-                    .clicked()
-                {
-                    self.tilt = value;
-                }
-            }
+            let tip = "Spectral tilt, dB per octave around 1 kHz";
+            let tilts = [(0.0, "Flat", tip), (3.0, "+3", tip), (4.5, "+4.5", tip)];
+            crate::controls::pick_value(ui, crate::controls::Pick::SMALL.height(16.), &mut self.tilt, &tilts);
         });
         let height = ui.available_height().clamp(60.0, 190.0).floor();
         let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());

@@ -175,9 +175,9 @@ pub fn slider(ui: &mut egui::Ui, beats: u32, divisor: u32, on: bool, group: Grou
     let fade = |c: egui::Color32| if on && ui.is_enabled() { c } else { c.gamma_multiply(0.5) };
     let x = |k: usize| rect.left() + pad + track_w * k as f32 / (STOPS.len() - 1) as f32;
     let y = rect.center().y;
-    // Show divisor colours during interaction and the quiet gold track at rest.
+    // Under the mouse the line has the color of the snap, at rest that of every other slider.
     let detail = response.hovered() || response.has_focus() || response.dragged();
-    let snap = fade(if detail { colour(snap_colour(beats, divisor)) } else { egui::Color32::from_rgb(244, 196, 87) });
+    let snap = fade(if detail { colour(snap_colour(beats, divisor)) } else { crate::theme::palette().accent_mark() });
     painter.hline(x(0)..=x(STOPS.len() - 1), y, egui::Stroke::new(4., fade(crate::theme::palette().selected)));
     painter.hline(x(0)..=x(index), y, egui::Stroke::new(4., snap));
     if detail {

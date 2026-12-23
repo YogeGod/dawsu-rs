@@ -38,17 +38,20 @@ pub(super) fn show(ui: &mut egui::Ui, app: &mut Application, state: &mut Checks)
         return;
     };
     let [p, w, m] = report.counts;
-    egui::CollapsingHeader::new("Ranking Criteria").id_salt(("ranking", app.document_generation())).default_open(p > 0).show(ui, |ui| {
-        for f in report.findings.iter().take(LIMIT) {
-            let name = match f.level {
-                Level::Problem => "Problem",
-                Level::Warning => "Warning",
-                Level::Minor => "Minor",
-            };
-            row(ui, app, name, f.dawsu_only, &f.message, f.time);
-        }
-        remaining(ui, report.findings.len());
-    });
+    egui::CollapsingHeader::new("Ranking Criteria").id_salt(("ranking", app.document_generation())).icon(crate::controls::fold_arrow).default_open(p > 0).show(
+        ui,
+        |ui| {
+            for f in report.findings.iter().take(LIMIT) {
+                let name = match f.level {
+                    Level::Problem => "Problem",
+                    Level::Warning => "Warning",
+                    Level::Minor => "Minor",
+                };
+                row(ui, app, name, f.dawsu_only, &f.message, f.time);
+            }
+            remaining(ui, report.findings.len());
+        },
+    );
     if report.findings.is_empty() {
         ui.weak("No issues found by live checks");
     } else {
@@ -57,7 +60,7 @@ pub(super) fn show(ui: &mut egui::Ui, app: &mut Application, state: &mut Checks)
     if app.has_dirty_beatmap() {
         ui.weak("Save first. Mapset Verifier reads the files on disk.");
     }
-    if ui.add_enabled(!report.practice && !state.running(), egui::Button::new("Verify with Mapset Verifier").wrap()).clicked() {
+    if crate::controls::add_enabled(ui, !report.practice && !state.running(), egui::Button::new("Verify with Mapset Verifier").wrap()).clicked() {
         state.verify(app);
         ui.ctx().request_repaint();
     }

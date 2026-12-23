@@ -258,7 +258,7 @@ fn body_contents(ui: &mut egui::Ui, app: &mut Application, dialog: &mut PackDial
         ui.add(egui::TextEdit::singleline(&mut dialog.name).desired_width(220.0)).labelled_by(name_lbl);
         ui.add_space(8.0);
         let norm_lbl = ui.label("Normalize").id;
-        egui::ComboBox::from_id_salt("vst3-pack-normalize")
+        crate::controls::combo("vst3-pack-normalize")
             .selected_text(dialog.export_settings.normalize_mode.label())
             .width(136.0)
             .show_ui(ui, |ui| {
@@ -283,11 +283,11 @@ fn body_contents(ui: &mut egui::Ui, app: &mut Application, dialog: &mut PackDial
             );
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.add_enabled(!dialog.redo.is_empty(), egui::Button::new("Redo")).on_hover_text("Ctrl+Shift+Z").clicked() {
+            if crate::controls::add_enabled(ui, !dialog.redo.is_empty(), egui::Button::new("Redo")).on_hover_text("Ctrl+Shift+Z").clicked() {
                 dialog.step_history(false);
             }
             let changed = dialog.rows != dialog.last.rows || dialog.edits != dialog.last.edits;
-            if ui.add_enabled(changed || !dialog.undo.is_empty(), egui::Button::new("Undo")).on_hover_text("Ctrl+Z").clicked() {
+            if crate::controls::add_enabled(ui, changed || !dialog.undo.is_empty(), egui::Button::new("Undo")).on_hover_text("Ctrl+Z").clicked() {
                 dialog.step_history(true);
             }
         });
@@ -367,7 +367,9 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &DrumView, slot: 
                 });
             });
             m.footer(|ui| {
-                cancel = crate::chrome::secondary_button(ui, "Cancel export", can_cancel).clicked();
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    cancel = crate::chrome::secondary_button(ui, "Cancel export", can_cancel).clicked();
+                });
             });
         });
         if can_cancel && (cancel || !open) {

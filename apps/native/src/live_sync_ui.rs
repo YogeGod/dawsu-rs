@@ -3,6 +3,7 @@
 //! Strictly non-blocking (`<16 ms` UI thread), reads coarse state via `Application::live_sync_view()`
 //! and live drift via `Application::live_sync_drift_ms()`, and uses `crate::theme::RADIUS_*` only.
 
+use crate::controls::{Pick, pick_value};
 use dawsu_application::{Application, LiveSyncStatus, LiveSyncView, SyncAudioRouting, SyncDirection, TelemetrySource};
 use eframe::egui::{self, Color32, CornerRadius, RichText, Sense, Stroke, vec2};
 
@@ -108,7 +109,7 @@ pub fn popover_contents(ui: &mut egui::Ui, app: &mut Application) {
         ui.label(RichText::new("osu!stable Live Sync").font(crate::theme::semibold(13.5)).color(p.text));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let mut enabled = view.enabled;
-            if ui.add_enabled(!view.paused, egui::Checkbox::new(&mut enabled, "Enable Live Sync")).on_disabled_hover_text(PAUSED).changed() {
+            if crate::chrome::switch_row(ui, &mut enabled, "Enable Live Sync", !view.paused).on_disabled_hover_text(PAUSED).changed() {
                 app.set_live_sync_enabled(enabled);
             }
         });
@@ -130,34 +131,28 @@ pub fn popover_contents(ui: &mut egui::Ui, app: &mut Application) {
 
     // Direction selector.
     ui.label(RichText::new("Sync direction").small().strong().color(p.secondary));
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        for (dir, label, tip) in [
-            (SyncDirection::FollowOsu, "Follow osu!", "osu!stable drives dawsu! playback and merges .osu saves."),
-            (SyncDirection::Bidirectional, "Bidirectional", "Follow osu!stable and send dawsu! seeks back via osu://edit/."),
-            (SyncDirection::EditsOnly, "Edits only", "Keep transport independent; only merge on-disk .osu saves."),
-        ] {
-            let selected = view.direction == dir;
-            let btn = ui.add(egui::Button::selectable(selected, label)).on_hover_text(tip);
-            if btn.clicked() && !selected {
-                app.set_live_sync_direction(dir);
-            }
-        }
-    });
+    let mut direction = view.direction;
+    let choices = [
+        (SyncDirection::FollowOsu, "Follow osu!", "osu!stable drives dawsu! playback and merges .osu saves."),
+        (SyncDirection::Bidirectional, "Bidirectional", "Follow osu!stable and send dawsu! seeks back via osu://edit/."),
+        (SyncDirection::EditsOnly, "Edits only", "Keep transport independent; only merge on-disk .osu saves."),
+    ];
+    if pick_value(ui, Pick::ROW, &mut direction, &choices) {
+        app.set_live_sync_direction(direction);
+    }
 
     ui.add_space(2.0);
 
     // Audio routing selector (all 3 explicit modes).
     ui.label(RichText::new("Audio routing").small().strong().color(p.secondary));
-    for (routing, label, tip) in [
+    let mut routing = view.audio_routing;
+    let choices = [
         (SyncAudioRouting::SongInOsu, "Song in osu!stable", "Mute dawsu!'s song bus non-destructively while synced; hear hitsounds and instruments in dawsu!."),
         (SyncAudioRouting::AllInDawsu, "All audio in dawsu!", "Play both song and hitsounds in dawsu! (mute osu!stable in-game or in Windows Volume Mixer)."),
         (SyncAudioRouting::VisualOnly, "Visual follow only", "Follow osu!stable's playhead visually while keeping dawsu! audio silent."),
-    ] {
-        let selected = view.audio_routing == routing;
-        if ui.add(egui::Button::selectable(selected, label)).on_hover_text(tip).clicked() && !selected {
-            app.set_live_sync_audio_routing(routing);
-        }
+    ];
+    if pick_value(ui, Pick::ROW.column(), &mut routing, &choices) {
+        app.set_live_sync_audio_routing(routing);
     }
     if view.audio_routing == SyncAudioRouting::SongInOsu {
         ui.label(RichText::new("Tip: Set osu! Effect volume to 0% to hear only dawsu! hitsounds.").small().color(p.muted));
@@ -175,8 +170,7 @@ pub fn popover_contents(ui: &mut egui::Ui, app: &mut Application) {
         });
     });
     let mut offset = view.offset_ms;
-    let slider = egui::Slider::new(&mut offset, -150.0..=150.0).suffix(" ms").step_by(1.0);
-    let slider_resp = ui.add(slider);
+    let slider_resp = crate::controls::slider(ui, &mut offset, -150.0..=150.0, |s| s.suffix(" ms").step_by(1.0));
     slider_resp.widget_info(|| egui::WidgetInfo::slider(true, f64::from(offset), "Sync offset"));
     if slider_resp.changed() {
         app.set_live_sync_offset_ms(offset);
@@ -186,8 +180,7 @@ pub fn popover_contents(ui: &mut egui::Ui, app: &mut Application) {
 
     // Bidirectional control & automation toggles.
     let mut control_play = view.control_osu_play;
-    if ui
-        .checkbox(&mut control_play, "Control osu! Play/Pause (focuses osu!)")
+    if crate::chrome::switch_row(ui, &mut control_play, "Control osu! Play/Pause (focuses osu!)", true)
         .on_hover_text("Focuses the matching osu!stable editor window, sends Space, and restores focus to dawsu!.")
         .changed()
     {
@@ -195,8 +188,7 @@ pub fn popover_contents(ui: &mut egui::Ui, app: &mut Application) {
     }
 
     let mut auto_push = view.auto_push_edits;
-    if ui
-        .checkbox(&mut auto_push, "Auto-save edits while paused")
+    if crate::chrome::switch_row(ui, &mut auto_push, "Auto-save edits while paused", true)
         .on_hover_text("Saves edits to disk once both editors are paused. Enable reload on return to request Ctrl+L automatically.")
         .changed()
     {
@@ -205,8 +197,7 @@ pub fn popover_contents(ui: &mut egui::Ui, app: &mut Application) {
 
     if cfg!(windows) && view.direction == SyncDirection::Bidirectional && auto_push && app.document().is_some() {
         let mut request = app.live_reload_on_return();
-        if ui
-            .checkbox(&mut request, "Request reload on return to stable")
+        if crate::chrome::switch_row(ui, &mut request, "Request reload on return to stable", true)
             .on_hover_text(
                 "This difficulty only. After saving, switch to stable within 60 seconds while paused. Sends Ctrl+L once. Check unsaved work before confirming.",
             )
@@ -217,15 +208,14 @@ pub fn popover_contents(ui: &mut egui::Ui, app: &mut Application) {
         if request {
             let mut confirm = app.live_confirm_reload();
             ui.label("Auto-confirm can discard unsaved osu! edits.");
-            if ui.checkbox(&mut confirm, "Auto-confirm for this difficulty").changed() {
+            if crate::chrome::switch_row(ui, &mut confirm, "Auto-confirm for this difficulty", true).changed() {
                 app.set_live_confirm_reload(confirm);
             }
         }
     }
 
     let mut auto_switch = view.auto_switch_diff;
-    if ui
-        .checkbox(&mut auto_switch, "Auto-switch difficulty when clean")
+    if crate::chrome::switch_row(ui, &mut auto_switch, "Auto-switch difficulty when clean", true)
         .on_hover_text("Automatically open osu!stable's active difficulty when dawsu! has no unsaved edits.")
         .changed()
     {

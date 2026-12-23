@@ -151,26 +151,23 @@ impl Stack {
                         _ => p.accent,
                     };
                     // Toasts: the shared popover surface on the chrome fill, so they read as status.
-                    crate::theme::popover().fill(p.chrome).inner_margin(egui::Margin::symmetric(14, 12)).show(ui, |ui| {
-                        ui.set_width(width - 28.0);
+                    crate::theme::popover().fill(p.chrome).inner_margin(egui::Margin { left: 14, right: 12, top: 12, bottom: 12 }).show(ui, |ui| {
+                        ui.set_width(width - 26.0);
                         ui.horizontal_top(|ui| {
                             let (rect, _) = ui.allocate_exact_size(egui::vec2(3.0, 18.0), egui::Sense::hover());
                             ui.painter().rect_filled(rect, crate::theme::RADIUS_MARK, bar);
                             ui.add_space(8.0);
                             ui.vertical(|ui| {
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new(&t.title).strong());
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        if ui.add(egui::Button::new("×").frame(false)).on_hover_text("Dismiss").clicked() {
-                                            dismiss = Some(t.id);
-                                        }
-                                    });
-                                });
+                                ui.set_max_width(ui.available_width() - crate::chrome::corner_room(12.0));
+                                ui.label(RichText::new(&t.title).strong());
                                 if !t.body.is_empty() {
                                     ui.label(RichText::new(&t.body).small().color(p.secondary));
                                 }
                             });
                         });
+                        if crate::chrome::corner_close(ui, 12.0, "Dismiss", "Dismiss").clicked() {
+                            dismiss = Some(t.id);
+                        }
                     });
                     ui.add_space(10.0);
                 }

@@ -33,26 +33,23 @@ struct Command {
 }
 
 pub(super) fn shortcuts(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
+    use crate::controls::{Choice, Pick, toggle};
     let osu = app.preferences().key_preset == "osu!";
     ui.horizontal(|ui| {
-        for (chosen, label, preset) in [(osu, "osu!", "osu!"), (!osu, "DAW-like", "DAW")] {
-            if ui.add(egui::Button::selectable(chosen, label)).clicked() {
-                state.shortcut_edit.taken = None;
-                pick_preset(app, preset);
-            }
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let presets = [Choice::new("osu!", "osu!", osu), Choice::new("DAW", "DAW-like", !osu)];
+        if let Some(preset) = Pick::ROW.show(ui, &presets) {
+            state.shortcut_edit.taken = None;
+            pick_preset(app, preset);
         }
-        let search = ui.add(egui::TextEdit::singleline(&mut state.query).hint_text("Search commands or keys").desired_width(220.0));
-        ui.ctx().accesskit_node_builder(search.id, |b| b.set_label("Search commands or keys"));
-        if !state.query.is_empty() && ui.small_button("×").on_hover_text("Clear search").clicked() {
-            state.query.clear();
-        }
+        crate::list_filter::field(ui, None, &mut state.query, "Search commands or keys", 240.0);
         let finding = state.capturing.as_deref() == Some(FIND);
         let label = match state.shortcut_edit.found {
             _ if finding => "Press a key… · Esc cancels".to_owned(),
             Some(key) => format!("{key} ×"),
             None => "Find by key".to_owned(),
         };
-        let find = ui.add(egui::Button::selectable(finding || state.shortcut_edit.found.is_some(), label));
+        let find = ui.add(toggle(finding || state.shortcut_edit.found.is_some(), label));
         if find.on_hover_text("Press a key to see what it does").clicked() {
             let listed = state.shortcut_edit.found.take().is_some();
             state.capturing = (!finding && !listed).then(|| FIND.into());
@@ -88,11 +85,11 @@ pub(super) fn shortcuts(ui: &mut egui::Ui, app: &mut Application, state: &mut Pr
             ui.label(&command.label);
             keys(ui, app, state, command, &commands);
             ui.horizontal(|ui| {
-                let clear = ui.add_enabled(!command.keys.is_empty(), egui::Button::new("Clear").small());
+                let clear = crate::controls::add_enabled(ui, !command.keys.is_empty(), egui::Button::new("Clear").small());
                 if clear.on_hover_text("Remove every key of this command").on_disabled_hover_text("No keys").clicked() {
                     assign(app, &command.id, None);
                 }
-                let reset = ui.add_enabled(app.shortcut_is_changed(&command.id), egui::Button::new("Reset").small());
+                let reset = crate::controls::add_enabled(ui, app.shortcut_is_changed(&command.id), egui::Button::new("Reset").small());
                 if reset.on_hover_text("Back to the preset's keys").on_disabled_hover_text("These are the preset's keys").clicked() {
                     app.reset_shortcut(&command.id);
                 }
@@ -111,7 +108,7 @@ fn wheel(ui: &mut egui::Ui, app: &mut Application, osu: bool) {
             let now = crate::status::wheel_action(app, osu, keys);
             let own = crate::status::preset_wheel(osu, keys);
             let mut next = now;
-            let choices = egui::ComboBox::from_id_salt(("pref-wheel", keys.name())).width(220.0).selected_text(now.name()).show_ui(ui, |ui| {
+            let choices = crate::controls::combo(("pref-wheel", keys.name())).width(220.0).selected_text(now.name()).show_ui(ui, |ui| {
                 for action in WheelAction::ALL {
                     let name = if action == own { format!("{} (preset)", action.name()) } else { action.name().to_owned() };
                     ui.selectable_value(&mut next, action, name);
@@ -157,7 +154,7 @@ fn keys(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs, command: &C
         }
         let capturing = state.capturing.as_deref() == Some(command.id.as_str());
         let label = if capturing { "Press keys… · Esc cancels" } else { "+ Add key" };
-        if ui.add(egui::Button::selectable(capturing, label).small()).clicked() {
+        if ui.add(crate::controls::toggle(capturing, label).small()).clicked() {
             state.shortcut_edit.taken = None;
             state.capturing = (!capturing).then(|| command.id.clone());
         }

@@ -240,7 +240,7 @@ impl Inspector {
                 ui.horizontal(|ui| {
                     let selected_text =
                         modal.value.priorities.get(modal.priority_index).map_or_else(String::new, |slot| format!("{}. {slot}", modal.priority_index + 1));
-                    egui::ComboBox::from_id_salt("merge-slot-priority").width(220.0).selected_text(selected_text).show_ui(ui, |ui| {
+                    crate::controls::combo("merge-slot-priority").width(220.0).selected_text(selected_text).show_ui(ui, |ui| {
                         for (i, slot) in modal.value.priorities.iter().enumerate() {
                             ui.selectable_value(&mut modal.priority_index, i, format!("{}. {slot}", i + 1));
                         }
@@ -464,10 +464,7 @@ pub fn field_row(ui: &mut egui::Ui, label: &str, height: f32, control: impl FnOn
 
 /// A 26 px Inspector button (Tauri's control-coloured buttons).
 pub fn button(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
-    ui.add_enabled(
-        enabled,
-        egui::Button::new(RichText::new(text).size(12.0)).fill(crate::theme::palette().control).corner_radius(RADIUS_SMALL).min_size(egui::vec2(0.0, 26.0)),
-    )
+    crate::controls::add_enabled(ui, enabled, egui::Button::new(RichText::new(text).size(12.0)).corner_radius(RADIUS_SMALL).min_size(egui::vec2(0.0, 26.0)))
 }
 
 /// One Left Inspector section (`Selection` or `Sample & Routing`).
@@ -540,12 +537,16 @@ fn section(
                         field_row(ui, "osu! slot", 32.0, |ui| {
                             let btn = ui
                                 .add(
-                                    egui::Button::new(RichText::new(format!("{slot_label} ▾")).size(11.0).color(p.text))
-                                        .fill(p.control)
-                                        .stroke(egui::Stroke::new(1.0, p.border))
-                                        .corner_radius(egui::CornerRadius::same(RADIUS_SMALL)),
+                                    egui::Button::new((
+                                        RichText::new(&slot_label).size(11.0).color(p.text),
+                                        crate::controls::arrow(crate::controls::Way::Down, p.text),
+                                    ))
+                                    .fill(p.control)
+                                    .stroke(egui::Stroke::new(1.0, p.border))
+                                    .corner_radius(egui::CornerRadius::same(RADIUS_SMALL)),
                                 )
                                 .on_hover_text("Change this drum lane's osu! hitsound slot directly");
+                            crate::controls::named_list(ui, &btn, &slot_label);
                             egui::Popup::menu(&btn).show(|ui| {
                                 let mut used_slots = std::collections::HashMap::new();
                                 for other in drum_rows {
@@ -768,7 +769,7 @@ pub fn show_history_body(ui: &mut egui::Ui, app: &mut Application, scene: Option
     egui::ScrollArea::vertical().id_salt("right-zone-history").auto_shrink([false, false]).show(ui, |ui| {
         for row in rows {
             let text = if row.undone { RichText::new(&row.label).weak().italics() } else { RichText::new(&row.label) };
-            let response = ui.add_enabled(!keys, egui::Button::selectable(row.current, text)).on_hover_text(&row.label);
+            let response = crate::controls::add_enabled(ui, !keys, egui::Button::selectable(row.current, text)).on_hover_text(&row.label);
             if row.current && state.history_seen != Some(scene.history_position) {
                 response.scroll_to_me(None);
                 state.history_seen = Some(scene.history_position);

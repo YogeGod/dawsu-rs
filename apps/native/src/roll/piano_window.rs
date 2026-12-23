@@ -155,7 +155,10 @@ pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
                 vel_resp.on_hover_text("Note velocity (C / V)");
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if mini_btn(ui, "×", "Close piano", 22.0).on_hover_text("Close Musical Typing piano (Alt+K or Esc)").clicked() {
+                    // The X is higher than the row: it takes the space above and below it.
+                    let (at, _) = ui.allocate_exact_size(vec2(crate::chrome::CLOSE, 22.0), Sense::hover());
+                    let x = egui::Rect::from_center_size(at.center(), egui::Vec2::splat(crate::chrome::CLOSE));
+                    if crate::chrome::close_at(ui, x, Sense::click(), "Close piano", "Close Musical Typing piano (Alt+K or Esc)").clicked() {
                         close_now = true;
                     }
                 });
@@ -345,7 +348,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let can_fold = !roll.is_chromatic_scale();
                         let active = roll.fold && can_fold;
-                        ui.add_enabled_ui(can_fold, |ui| {
+                        crate::controls::enabled_ui(ui, can_fold, |ui| {
                             let (rect, fold_resp) = ui.allocate_exact_size(vec2(42.0, 20.0), Sense::click());
                             let fill = if active {
                                 palette.accent

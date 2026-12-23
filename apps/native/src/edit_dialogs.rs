@@ -123,7 +123,7 @@ impl EditDialog {
                     }
                     "range" => {
                         row(ui, "Operation", &mut |ui, label_id| {
-                            egui::ComboBox::from_id_salt("range-operation").selected_text(OPERATIONS[self.operation].0).show_ui(ui, |ui| {
+                            crate::controls::combo("range-operation").selected_text(OPERATIONS[self.operation].0).show_ui(ui, |ui| {
                                 for (i, (label, _)) in OPERATIONS.iter().enumerate() {
                                     ui.selectable_value(&mut self.operation, i, *label);
                                 }
@@ -131,14 +131,14 @@ impl EditDialog {
                         });
                         let delete = self.operation == 2;
                         row(ui, "Offset (ms)", &mut |ui, label_id| {
-                            ui.add_enabled(!delete, egui::DragValue::new(&mut self.offset).speed(1.0).suffix(" ms"))
+                            crate::controls::add_enabled(ui, !delete, egui::DragValue::new(&mut self.offset).speed(1.0).suffix(" ms"))
                                 .labelled_by(label_id)
                                 .on_disabled_hover_text("Offset is unused when deleting a range");
                         });
                     }
                     _ => {
                         row(ui, "Applies to", &mut |ui, label_id| {
-                            egui::ComboBox::from_id_salt("scale-scope").selected_text(SCOPES[self.scope].0).show_ui(ui, |ui| {
+                            crate::controls::combo("scale-scope").selected_text(SCOPES[self.scope].0).show_ui(ui, |ui| {
                                 for (i, (label, _)) in SCOPES.iter().enumerate() {
                                     ui.selectable_value(&mut self.scope, i, *label);
                                 }
