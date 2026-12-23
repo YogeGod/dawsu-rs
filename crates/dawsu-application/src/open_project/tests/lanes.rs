@@ -150,6 +150,7 @@ fn a_sound_changed_after_the_last_save_replaces_the_link_of_that_save() {
         let before = (on_screen(&app), played(&app), clap_plays(&app));
         assert_eq!(in_the_clap_lane(&app), [1000.0, 1500.0]);
         assert!(history(&mut app).undo() && history(&mut app).undo());
+        // After a crash, the empty file of the undone sound can show as a lane of its own.
         let with_hits = |app: &Application| on_screen(app).into_iter().filter(|(_, times)| !times.is_empty()).collect::<Vec<_>>();
         let undone = (with_hits(&app), played(&app), clap_plays(&app));
         assert_eq!((in_the_clap_lane(&app), &undone.2), (vec![1000.0], &sound_of_the_save));
@@ -177,6 +178,11 @@ fn a_recovery_copy_of_an_earlier_version_uses_the_links_of_the_last_save() {
         }
     });
     assert_eq!(on_screen(&app), before);
+    // The next copy has the Save of the old one in it, which still does not say it.
+    let mut app = crash_and_restore(&desk, app, |_| {});
+    assert_eq!(on_screen(&app), before);
+    assert!(history(&mut app).undo());
+    assert_eq!(in_the_clap_lane(&app), [1000.0]);
 }
 
 #[test]

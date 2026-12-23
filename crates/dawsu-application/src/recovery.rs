@@ -194,8 +194,8 @@ struct WorkingHits {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     bodies: Vec<capture::SavedBody>,
     lanes: Vec<Sample>,
-    /// The lane each sample shows in, when it is not its own. Copies from earlier builds have
-    /// none, and then the links of the last Save count.
+    /// The lane each sample shows in, when it is not its own. Copies from earlier builds do not
+    /// say, and then the links of the last Save count.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lane_slots: Option<Vec<(Sample, Sample)>>,
     moments: Vec<WorkingMoment>,
@@ -485,9 +485,11 @@ impl WorkingHits {
                 base.remove_hit(MomentId(0), lane);
             }
         }
-        if let Some(slots) = &self.lane_slots {
-            base.restore_lane_slots(slots.iter().map(|(source, slot)| (source.0.clone(), slot.0.clone())));
-        }
+        let slots: Vec<_> = match &self.lane_slots {
+            Some(slots) => slots.iter().map(|(source, slot)| (source.0.clone(), slot.0.clone())).collect(),
+            None => document.composer.hitsounds().lane_slots().map(|(source, slot)| (source.clone(), slot.clone())).collect(),
+        };
+        base.restore_lane_slots(slots);
         base.restore_placements(
             self.placements
                 .iter()
@@ -531,11 +533,6 @@ impl RecoveryCopy {
     /// The session of the copy saved the difficulty before it stopped.
     pub(super) fn has_last_save(&self) -> bool {
         self.checkpoint.last_save.is_some()
-    }
-
-    /// It says which lane each sample shows in. A copy from an earlier build does not.
-    pub(super) fn has_lane_slots(&self) -> bool {
-        self.checkpoint.working.hits.lane_slots.is_some()
     }
 
     pub(super) fn files(&self) -> &[String] {

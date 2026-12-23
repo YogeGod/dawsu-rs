@@ -92,6 +92,35 @@ fn collision_same_lane_restart_edit_and_switch() {
 }
 
 #[test]
+fn collision_survives_a_crash_after_reopening() {
+    let tmp = Scratch::new("source-repeat-crash");
+    let root = tmp.dir();
+    let mut app = fixture(root);
+    save_through_summary(&mut app, root.join("backups"));
+    let map = fs::read(root.join("map/a.osu")).unwrap();
+    app = fresh(root);
+    app.doc_session.document.as_mut().unwrap().composer.apply("Only second", |hits| {
+        let i = hits.moments().iter().position(|m| m.time().ms() == 10000.25).unwrap();
+        hits.set_hit_volume(dawsu_hitsounding::MomentId(i), &SampleIdentity::File("a.wav".into()), 27);
+    });
+    app.poll();
+    let offer = app.write_recovery_copy().unwrap().unwrap();
+    drop(app);
+    let mut app = Application::headless_with_projects(root.join("data"));
+    app.restore_recovery(&offer.id).unwrap();
+    wait(&mut app);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+    check(&app, 27);
+    app.command("undo");
+    check(&app, 40);
+    app.command("redo");
+    save_through_summary(&mut app, root.join("backups"));
+    check(&app, 27);
+    assert_ne!(fs::read(root.join("map/a.osu")).unwrap(), map);
+    check(&fresh(root), 27);
+}
+
+#[test]
 fn collision_invalid_recovery_protects_files() {
     let tmp = Scratch::new("source-invalid");
     let root = tmp.dir();

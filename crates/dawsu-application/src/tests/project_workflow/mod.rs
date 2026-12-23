@@ -90,12 +90,17 @@ fn tail_hits(app: &Application) -> Vec<(SampleIdentity, i32)> {
     tail.hits().map(|lane| (lane.clone(), tail.hit_volume(lane))).collect()
 }
 
-/// Saves with the tail left out, edits on, and restores a recovery copy taken then.
-fn restore_after_partial_save(scratch: &Scratch) -> (Application, Vec<(SampleIdentity, i32)>) {
-    let (mut app, _map) = open_left_out_fixture(scratch, true);
+/// Saves with the tail left out, edits on, and restores a recovery copy taken then. With
+/// `reopened`, the map is opened again between the Save and the edit.
+fn restore_after_partial_save(scratch: &Scratch, reopened: bool) -> (Application, Vec<(SampleIdentity, i32)>) {
+    let (mut app, map) = open_left_out_fixture(scratch, true);
     app.shell.data_root = scratch.path("data");
     let drawn = tail_hits(&app);
     save_through_summary(&mut app, scratch.path("backups"));
+    if reopened {
+        app = reopen(&app, &map);
+        app.shell.data_root = scratch.path("data");
+    }
     app.doc_session.document.as_mut().unwrap().composer.apply("Later edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 33));
     app.poll();
     let offer = app.write_recovery_copy().unwrap().unwrap();

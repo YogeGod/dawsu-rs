@@ -139,28 +139,32 @@ pub(crate) fn load(
         }
     }
     bind_lane_slots(&mut document.composer, project.as_ref());
+    let mut restored_left_out = false;
+    if opens_last_save && let Some(record) = project.as_ref().and_then(|p| p.settings.unwritten.as_ref()) {
+        match unwritten::restore(&mut document, record) {
+            Ok(restored) => restored_left_out = restored,
+            Err(warning) if recovery.is_none() => warnings.push(warning),
+            Err(_) => {}
+        }
+    }
+    // Sound set links come back once every hit they name is in place.
+    if opens_last_save
+        && let Some(project) = project.as_mut()
+        && let Some(links) = project.settings.sound_sets.clone()
+    {
+        let (kept, warning) = sound_sets::restore_links(&mut document, &links);
+        project.kept_links = kept;
+        warnings.extend(warning.filter(|_| recovery.is_none()));
+    }
     // A recovery copy is matched against the decoded difficulty. It already holds the
     // loose hits from the project, and its row order and HS mode win over the project's.
     let recovered_view = match (&mut recovery, decoded) {
         (Some(copy), Some(decoded)) => {
             copy.apply(&mut document, &decoded, project.is_some(), cancel)?;
-            let view = (document.composer.lanes.clone(), document.hs_mode);
-            if !copy.has_lane_slots() {
-                bind_lane_slots(&mut document.composer, project.as_ref());
-            }
-            Some(view)
+            Some((document.composer.lanes.clone(), document.hs_mode))
         }
         _ => None,
     };
-    let mut restored_left_out = false;
-    if recovery.is_none()
-        && let Some(record) = project.as_ref().and_then(|p| p.settings.unwritten.as_ref())
-    {
-        match unwritten::restore(&mut document, record) {
-            Ok(restored) => restored_left_out = restored,
-            Err(warning) => warnings.push(warning),
-        }
-    }
     if let Some(saved) = project.as_ref().and_then(|p| p.settings.bookmarks.as_deref()) {
         document.bookmarks = BookmarkList::default();
         for mark in saved {
@@ -251,16 +255,6 @@ pub(crate) fn load(
     if let Some((lanes, hs_mode)) = recovered_view {
         document.composer.lanes = lanes;
         document.hs_mode = hs_mode;
-    }
-    // Sound set links come back last, once every hit they name is in place; a recovery copy
-    // brings its own.
-    if recovery.is_none()
-        && let Some(project) = project.as_mut()
-        && let Some(links) = project.settings.sound_sets.clone()
-    {
-        let (kept, warning) = sound_sets::restore_links(&mut document, &links);
-        project.kept_links = kept;
-        warnings.extend(warning);
     }
     // The moments the last Save left out are listed again before any Save: those put back from
     // the project or a recovery copy, and in HS mode loose hits kept in the project because they

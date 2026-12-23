@@ -131,21 +131,23 @@ fn a_recovery_copy_taken_after_a_partial_save_restores() {
 
 #[test]
 fn undo_then_save_after_restoring_a_recovery_copy_keeps_the_left_out_hits() {
-    let scratch = Scratch::new("recovery-undo-left-out");
-    let (mut restored, drawn) = restore_after_partial_save(&scratch);
-    restored.command("undo");
-    assert_eq!(tail_hits(&restored), drawn, "Undo returns to the hits as drawn at the last Save");
-    assert!(!restored.is_dirty());
-    save_through_summary(&mut restored, scratch.path("backups"));
-    assert_eq!(record_json(&restored)["current"]["moments"].as_array().map(Vec::len), Some(1), "the left-out tail is still kept");
-    let map = restored.document().unwrap().path.clone();
-    assert_eq!(tail_hits(&reopen(&restored, &map)), drawn);
+    for reopened in [false, true] {
+        let scratch = Scratch::new("recovery-undo-left-out");
+        let (mut restored, drawn) = restore_after_partial_save(&scratch, reopened);
+        restored.command("undo");
+        assert_eq!(tail_hits(&restored), drawn, "Undo returns to the hits as drawn at the last Save");
+        assert!(!restored.is_dirty());
+        save_through_summary(&mut restored, scratch.path("backups"));
+        assert_eq!(record_json(&restored)["current"]["moments"].as_array().map(Vec::len), Some(1), "the left-out tail is still kept");
+        let map = restored.document().unwrap().path.clone();
+        assert_eq!(tail_hits(&reopen(&restored, &map)), drawn);
+    }
 }
 
 #[test]
 fn a_restored_recovery_copy_lists_left_out_moments_straight_away() {
     let scratch = Scratch::new("recovery-lists-left-out");
-    let (restored, _) = restore_after_partial_save(&scratch);
+    let (restored, _) = restore_after_partial_save(&scratch, false);
     assert_eq!(restored.output_problems().iter().map(|p| p.time).collect::<Vec<_>>(), [2500.0]);
 }
 
