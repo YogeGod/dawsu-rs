@@ -127,6 +127,7 @@ pub use app_save_io::problem_description;
 use app_save_io::recorded_pending;
 #[cfg(test)]
 use app_save_io::{load, project_hits, restore_project_hits};
+pub use app_state::OpenNote;
 use app_state::{DrumVstSource, JobProgress, JobResult, Loaded, OpenSource, ReloadPreserve};
 pub use base_layer::{
     BaseHit, BaseMoment, BaseRule, DiffProjectionTab, RelinkMapsetResult, SharedBaseApplyAllResult, SharedBaseApplyResult, SharedBaseLayer, SharedBaseStatus,

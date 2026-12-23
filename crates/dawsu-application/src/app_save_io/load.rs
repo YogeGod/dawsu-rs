@@ -1,6 +1,7 @@
+use super::follow::follow;
 use crate::{
-    Document, Loaded, OutputProblem, gain_recovery, lane_name, mixes, pending, project, recovery, roll_back, safe_child, sample_checks, sample_path,
-    sound_sets, sweep, unwritten,
+    Document, Loaded, OutputProblem, lane_name, mixes, pending, project, recovery, roll_back, safe_child, sample_checks, sample_path, sound_sets, sweep,
+    unwritten,
 };
 use dawsu_audio::AudioClip;
 use dawsu_editor::transport::BookmarkList;
@@ -83,11 +84,6 @@ pub(crate) fn load(
             None
         }
     });
-    if document.owned_hs_circles.is_empty()
-        && let Some(ownership) = project.as_ref().and_then(|p| p.settings.hs_circle_ownership.as_ref())
-    {
-        document.owned_hs_circles = ownership.verified_lines(&document.compile_base);
-    }
     // The pending files the last Save left out come back before any hit that plays them.
     if let Some(kept) = project.as_ref().and_then(|p| p.settings.pending_samples.as_ref()) {
         let overwrites = project.as_ref().map(|p| &p.settings.pending_overwrites);
@@ -101,22 +97,16 @@ pub(crate) fn load(
             }
         }
     }
-    let decoded = recovery.is_some().then(|| document.composer.hitsounds().clone());
     // The state of the last Save, which Undo goes back to. A copy made after a Save in its own
     // session brings that state along.
     let opens_last_save = recovery.as_ref().is_none_or(|copy| !copy.has_last_save());
-    if opens_last_save
-        && let Some(gain_rec) = project.as_ref().and_then(|p| p.settings.gain_recovery.as_ref())
-        && let Err(error) = gain_recovery::restore(&mut document, gain_rec, defaults)
-        && recovery.is_none()
-    {
-        if gain_rec.has_collisions() || gain_rec.has_authored_for(document.file.original_bytes()) {
-            let message = format!("Save paused to protect editable hits. {error}. Restore the original samples and reopen this difficulty.");
-            warnings.push(message.clone());
-            document.project_save_block = Some(message);
-        }
-        warnings.push(format!("Editable hit gains could not be restored: {error}"));
+    // The records of the last Save go onto a map that osu! saved since while its hits are as read.
+    let followed = follow(&mut document, project.as_mut(), opens_last_save);
+    let decoded = recovery.is_some().then(|| document.composer.hitsounds().clone());
+    if opens_last_save {
+        followed.restore_layers(&mut document, project.as_ref(), defaults, recovery.is_some(), &mut warnings);
     }
+    let said = warnings.len();
     // What was last written: what the opened file holds, with its restored gains. Loose hits and
     // left-out moments only live in the project.
     if opens_last_save {
@@ -142,7 +132,10 @@ pub(crate) fn load(
     let mut restored_left_out = false;
     if opens_last_save && let Some(record) = project.as_ref().and_then(|p| p.settings.unwritten.as_ref()) {
         match unwritten::restore(&mut document, record) {
-            Ok(restored) => restored_left_out = restored,
+            Ok(restored) => {
+                restored_left_out = restored;
+                warnings.extend(followed.left_out.clone().filter(|_| recovery.is_none()));
+            }
             Err(warning) if recovery.is_none() => warnings.push(warning),
             Err(_) => {}
         }
@@ -155,10 +148,14 @@ pub(crate) fn load(
         && let Some(links) = project.settings.sound_sets.clone()
         && (recovery.is_none() || links.for_digest(&sha256_hex(document.file.original_bytes())).is_some())
     {
-        let (kept, warning) = sound_sets::restore_links(&mut document, &links);
+        let (kept, warning) = sound_sets::restore_links(&mut document, &links, followed.step);
         project.kept_links = kept;
         warnings.extend(warning.filter(|_| recovery.is_none()));
     }
+    let note = followed.note(&document, project.as_ref(), warnings.len() == said).filter(|_| recovery.is_none());
+    warnings.extend(
+        note.as_ref().map(|note| if note.title.ends_with('!') { format!("{} {}", note.title, note.body) } else { format!("{}. {}", note.title, note.body) }),
+    );
     // A recovery copy is matched against the decoded difficulty. It already holds the
     // loose hits from the project, and its row order and HS mode win over the project's.
     let recovered_view = match (&mut recovery, decoded) {
@@ -381,6 +378,7 @@ pub(crate) fn load(
         stem_path,
         samples,
         warnings,
+        note,
         recovery,
         outgoing_keep: None,
         extra_imported: Vec::new(),

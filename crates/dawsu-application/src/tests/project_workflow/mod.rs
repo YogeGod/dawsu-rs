@@ -10,6 +10,7 @@ mod editor_session;
 mod export_on_save;
 mod generate_and_lanes;
 mod ordinary_lane_restart;
+mod osu_saved;
 mod pending_files;
 mod publish;
 mod satellites_clean;

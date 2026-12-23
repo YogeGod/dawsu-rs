@@ -308,11 +308,68 @@ fn left_out_moments_are_kept_in_the_project_through_session_writes_and_come_back
     assert_eq!(std::fs::read(&other).unwrap(), LEFT_OUT_MAP);
 }
 
+/// The session file as an older dawsu! writes it: a left-out part does not say what the file plays.
+fn forget_what_the_file_plays(session: &Path) {
+    let mut file: serde_json::Value = serde_json::from_slice(&std::fs::read(session).unwrap()).unwrap();
+    let record = file.pointer_mut("/settings/unwritten/current").unwrap();
+    for (list, fields) in [("moments", &["plays"][..]), ("bodies", &["plays", "time_bits"])] {
+        for part in record[list].as_array_mut().unwrap() {
+            fields.iter().for_each(|field| assert!(part.as_object_mut().unwrap().remove(*field).is_some(), "{list} without {field}"));
+        }
+    }
+    std::fs::write(session, serde_json::to_vec(&file).unwrap()).unwrap();
+}
+
+#[test]
+fn left_out_hits_come_back_after_a_save_in_osu_that_left_their_spot_alone() {
+    let scratch = Scratch::new("record-followed");
+    let (mut app, map) = open_left_out_fixture(&scratch, true);
+    let drawn = tail_hits(&app);
+    save_through_summary(&mut app, scratch.path("backups"));
+    let record = record_json(&app);
+    let session = app.doc_session.project.as_ref().unwrap().path().to_owned();
+    let mut edited = std::fs::read(&map).unwrap();
+    edited.extend(b"300,200,4000,1,0,0:0:0:0:\r\n");
+    std::fs::write(&map, &edited).unwrap();
+    let before = std::fs::read(&session).unwrap();
+    let mut reopened = reopen(&app, &map);
+    assert_eq!(tail_hits(&reopened), drawn);
+    assert_eq!(reopened.output_problems().iter().map(|p| p.time).collect::<Vec<_>>(), [2500.0], "listed before any Save");
+    assert!(reopened.shell.warnings.is_empty(), "{:?}", reopened.shell.warnings);
+    assert_eq!(record_json(&reopened), record, "opening stores nothing");
+    assert_eq!((std::fs::read(&map).unwrap(), std::fs::read(&session).unwrap()), (edited.clone(), before));
+    save_through_summary(&mut reopened, scratch.path("backups"));
+    assert_eq!(std::fs::read(&map).unwrap(), edited);
+    assert_eq!(record_json(&reopened)["current"]["map_digest"], dawsu_foundation::digest::sha256_hex(&edited));
+    assert_eq!(tail_hits(&reopen(&app, &map)), drawn);
+}
+
+#[test]
+fn a_finish_added_in_osu_where_a_hit_was_left_out_stays_and_the_time_is_named() {
+    let scratch = Scratch::new("record-spot-changed");
+    let (mut app, map) = open_left_out_fixture(&scratch, true);
+    save_through_summary(&mut app, scratch.path("backups"));
+    let record = record_json(&app);
+    let text = String::from_utf8(std::fs::read(&map).unwrap()).unwrap();
+    let slider = "100,100,2000,2,0,L|200:100,1,140\r\n";
+    assert!(text.contains(slider), "{text}");
+    std::fs::write(&map, text.replace(slider, "100,100,2000,2,0,L|200:100,1,140,0|4,0:0|0:0,0:0:0:0:\r\n")).unwrap();
+    let mut reopened = reopen(&app, &map);
+    let tail = tail_hits(&reopened);
+    assert!(tail.iter().any(|(lane, _)| *lane == skin(SampleSet::Normal, Hitsound::Finish)), "osu!'s finish stays: {tail:?}");
+    assert!(!tail.iter().any(|(lane, _)| *lane == skin(SampleSet::Drum, Hitsound::Clap)));
+    assert!(reopened.shell.warnings.iter().any(|w| w.contains("changed outside dawsu!") && w.contains("00:02.500")), "{:?}", reopened.shell.warnings);
+    assert_eq!(record_json(&reopened), record, "the record is kept until the next Save");
+    save_through_summary(&mut reopened, scratch.path("backups"));
+    assert!(reopen(&app, &map).shell.warnings.is_empty(), "the next Save settles it");
+}
+
 #[test]
 fn a_digest_mismatch_puts_nothing_back_keeps_the_record_and_names_the_times() {
     let scratch = Scratch::new("record-mismatch");
     let (mut app, map) = open_left_out_fixture(&scratch, true);
     save_through_summary(&mut app, scratch.path("backups"));
+    forget_what_the_file_plays(app.doc_session.project.as_ref().unwrap().path());
     let record = record_json(&app);
     let mut edited = std::fs::read(&map).unwrap();
     edited.extend(b"// edited in another program\r\n");
@@ -470,7 +527,13 @@ fn a_body_volume_left_out_in_hs_mode_comes_back_with_its_head() {
     let mut edited = std::fs::read(&map).unwrap();
     edited.extend(b"// edited in another program\r\n");
     std::fs::write(&map, &edited).unwrap();
+    let followed = reopen(&app, &map);
+    assert_eq!(followed.document().unwrap().composer.hitsounds().bodies()[0].volume(), 40, "the slider body volume is back");
+    assert!(followed.shell.warnings.is_empty(), "{:?}", followed.shell.warnings);
+    // A session of an older dawsu! does not say what the file plays there.
+    forget_what_the_file_plays(app.doc_session.project.as_ref().unwrap().path());
     let changed = reopen(&app, &map);
+    assert_ne!(changed.document().unwrap().composer.hitsounds().bodies()[0].volume(), 40);
     assert!(changed.shell.warnings.iter().any(|w| w.contains("00:02.000") && w.contains("slider body volume")), "{:?}", changed.shell.warnings);
 }
 

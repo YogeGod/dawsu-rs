@@ -12,7 +12,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod ownership;
 mod source_backup;
+
+pub(crate) use ownership::{HsCircleOwnership, circles_by_time};
 
 const VERSION: u32 = 1;
 const SOURCE_MOMENTS_VERSION: u32 = 2;
@@ -224,40 +227,6 @@ impl Default for SessionSettings {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct HsCircleOwnership {
-    map_digest: String,
-    object_ordinals: Vec<usize>,
-}
-
-impl HsCircleOwnership {
-    pub(super) fn capture(file: &dawsu_osu_format::OsuFile, bytes: &[u8], owned: &BTreeSet<dawsu_osu_format::LineId>) -> Option<Self> {
-        let object_ordinals = file
-            .hit_objects()
-            .iter()
-            .enumerate()
-            .filter_map(|(ordinal, object)| (owned.contains(&object.line()) && owned_circle(object)).then_some(ordinal))
-            .collect::<Vec<_>>();
-        (!object_ordinals.is_empty()).then(|| Self { map_digest: sha256_hex(bytes), object_ordinals })
-    }
-
-    pub(super) fn verified_lines(&self, file: &dawsu_osu_format::OsuFile) -> BTreeSet<dawsu_osu_format::LineId> {
-        if !self.map_digest.eq_ignore_ascii_case(&sha256_hex(file.original_bytes())) {
-            return BTreeSet::new();
-        }
-        let objects = file.hit_objects();
-        self.object_ordinals
-            .iter()
-            .map(|ordinal| objects.get(*ordinal).filter(|object| owned_circle(object)).map(|object| object.line()))
-            .collect::<Option<_>>()
-            .unwrap_or_default()
-    }
-}
-
-fn owned_circle(object: &dawsu_osu_format::HitObject) -> bool {
-    matches!(object.kind(), dawsu_osu_format::ObjectKind::Circle) && object.x() == 256.0 && object.y() == 192.0
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LaneLayout {
@@ -425,7 +394,7 @@ impl LegacyHsMode {
         if object_ordinals.is_empty() {
             return None;
         }
-        Some(HsCircleOwnership { map_digest: self.file_hash.clone()?, object_ordinals })
+        Some(HsCircleOwnership { map_digest: self.file_hash.clone()?, object_ordinals, times: None })
     }
 }
 
@@ -785,7 +754,7 @@ mod tests {
         assert!(ownership.verified_lines(&changed).is_empty());
 
         for ordinal in [2, 3] {
-            let invalid = HsCircleOwnership { map_digest: sha256_hex(bytes), object_ordinals: vec![1, ordinal] };
+            let invalid = HsCircleOwnership { map_digest: sha256_hex(bytes), object_ordinals: vec![1, ordinal], times: None };
             assert!(invalid.verified_lines(&file).is_empty());
         }
     }

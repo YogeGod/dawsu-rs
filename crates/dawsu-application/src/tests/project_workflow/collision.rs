@@ -141,7 +141,12 @@ fn collision_invalid_recovery_protects_files() {
             "changed" => wav(&sample, 5000),
             "ambiguous" => moments.push(moments[0].clone()),
             "time" => moments[0]["source_moments"][1]["time_bits"] = serde_json::json!(10001f64.to_bits()),
-            _ => fs::write(&map, [chart.as_slice(), b"\n"].concat()).unwrap(),
+            // osu! moved the shared circle, so nothing says which hits are its own.
+            _ => {
+                let text = String::from_utf8(chart.clone()).unwrap();
+                assert!(text.contains("256,192,10000,"), "{text}");
+                fs::write(&map, text.replace("256,192,10000,", "256,192,10040,")).unwrap();
+            }
         }
         let bytes = serde_json::to_vec(&data).unwrap();
         fs::write(&project, &bytes).unwrap();
@@ -157,6 +162,31 @@ fn collision_invalid_recovery_protects_files() {
         fs::write(&project, &original).unwrap();
         fs::write(&sample, &sound).unwrap();
         fs::write(&map, &chart).unwrap();
+        check(&fresh(root), 40);
+    }
+}
+
+#[test]
+fn collision_opens_and_saves_after_a_change_elsewhere_in_osu() {
+    for with_times in [true, false] {
+        let tmp = Scratch::new("source-elsewhere");
+        let root = tmp.dir();
+        let mut app = fixture(root);
+        save_through_summary(&mut app, root.join("backups"));
+        let project = app.doc_session.project.as_ref().unwrap().path().to_owned();
+        drop(app);
+        if !with_times {
+            forget_circle_times(&project);
+        }
+        let map = root.join("map/a.osu");
+        let chart = fs::read(&map).unwrap();
+        fs::write(&map, [chart.as_slice(), b"\n"].concat()).unwrap();
+        let changed = fs::read(&map).unwrap();
+        let mut app = fresh(root);
+        check(&app, 40);
+        assert_eq!(fs::read(&map).unwrap(), changed);
+        save_through_summary(&mut app, root.join("backups"));
+        check(&app, 40);
         check(&fresh(root), 40);
     }
 }

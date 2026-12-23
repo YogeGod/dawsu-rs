@@ -3,10 +3,11 @@
 //! promoted after it, and names each part by its object's ordinal in the written file.
 
 use super::Document;
+use super::gain_recovery::follow::{Key, Plays, Point, hit_points, matched};
 use super::project::{lane_identity, lane_key};
 use super::roll_back::{Held, LeftOut, MomentState, Part};
 use dawsu_foundation::{SampleIdentity, SampleSet, digest::sha256_hex};
-use dawsu_hitsounding::{BodyState, Decompiled, MomentId, Place, decompile};
+use dawsu_hitsounding::{BodyState, Decompiled, Hitsounds, MomentId, Place, SliderBody, decompile};
 use dawsu_osu_format::{LineId, OsuFile};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -16,6 +17,9 @@ pub(crate) struct Unwritten {
     current: Option<Record>,
     pending: Option<Record>,
     before: Option<String>,
+    /// The record of the opened map when osu! saved it since, made out of `current`. Never stored.
+    #[serde(skip)]
+    followed: Option<Record>,
 }
 
 /// The left-out parts of one written file, by that file's digest.
@@ -34,6 +38,10 @@ struct MomentRecord {
     time_bits: u64,
     default_volume: i32,
     hits: Vec<HitRecord>,
+    /// What the written file plays there, to tell later whether osu! changed the hit. Older builds
+    /// ignore the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plays: Option<Vec<HitRecord>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -50,10 +58,19 @@ struct BodyRecord {
     set: Option<String>,
     whistle_set: Option<String>,
     whistle_lane: String,
+    /// When the slider starts, and what the written file plays along it. Older builds ignore both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    time_bits: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plays: Option<Vec<HitRecord>>,
 }
 
 impl Unwritten {
     fn for_digest(&self, digest: &str) -> Option<&Record> {
+        self.stored(digest).or_else(|| self.followed.as_ref().filter(|record| record.map_digest == digest))
+    }
+
+    fn stored(&self, digest: &str) -> Option<&Record> {
         self.pending
             .as_ref()
             .filter(|record| record.map_digest == digest && self.before.as_deref() != Some(digest))
@@ -73,6 +90,7 @@ impl Unwritten {
         }
         self.before = Some(digest);
         self.pending = Some(after);
+        self.followed = None;
     }
 
     /// After the write: the staged record is the current one when it names the written bytes.
@@ -89,17 +107,111 @@ impl Unwritten {
         self.current = Some(record);
         self.pending = None;
         self.before = None;
+        self.followed = None;
     }
 
-    /// The times of the moments this record holds, and how many slider bodies, for a warning.
-    fn times(&self) -> (Vec<f64>, usize) {
-        let records: Vec<_> = self.current.iter().chain(self.pending.iter()).collect();
-        let mut times: Vec<f64> = records.iter().flat_map(|record| record.moments.iter().map(|m| f64::from_bits(m.time_bits))).collect();
-        times.sort_by(f64::total_cmp);
-        times.dedup();
-        let bodies = records.iter().map(|record| record.bodies.len()).max().unwrap_or(0);
-        (times, bodies)
+    /// True when the stored left-out parts belong to other contents than `digest`.
+    pub(crate) fn is_elsewhere(&self, digest: &str) -> bool {
+        self.stored(digest).is_none() && !self.is_empty()
     }
+
+    /// Where the left-out hits were, to tell how far the map moved.
+    pub(crate) fn points(&self) -> Vec<Point> {
+        self.current.iter().flat_map(|record| &record.moments).filter_map(MomentRecord::point).collect()
+    }
+
+    /// Makes the record of the opened map, which osu! saved since and moved by `step` ms, out of
+    /// the stored one: each part whose spot still plays what this program wrote there. Names the
+    /// others, when there are both. `document` holds the hits as the map plays them.
+    pub(crate) fn follow(&mut self, document: &Document, step: i64) -> Option<String> {
+        let digest = sha256_hex(document.file.original_bytes());
+        self.followed = None;
+        if self.before.is_some() || !self.is_elsewhere(&digest) {
+            return None;
+        }
+        let current = self.current.as_ref()?;
+        let hits = document.composer.hitsounds();
+        let ordinals: HashMap<LineId, usize> = document.file.hit_objects().iter().enumerate().map(|(i, o)| (o.line(), i)).collect();
+        let (mut record, mut missed) = (Record { map_digest: digest, ..Record::default() }, Record::default());
+
+        let (now, places) = hit_points(hits);
+        let (known, unknown): (Vec<_>, Vec<_>) = current.moments.iter().partition(|saved| saved.plays.is_some());
+        missed.moments.extend(unknown.into_iter().cloned());
+        let points: Vec<_> = known.iter().filter_map(|saved| saved.point()).collect();
+        for (saved, found) in known.into_iter().zip(matched(&points, &now, step)) {
+            match found.and_then(|found| ordinals.get(&places[found])) {
+                Some(&object) => record.moments.push(MomentRecord { object, time_bits: moved(saved.time_bits, step), ..saved.clone() }),
+                None => missed.moments.push(MomentRecord { time_bits: moved(saved.time_bits, step), ..saved.clone() }),
+            }
+        }
+
+        let sliders: Vec<_> = hits.bodies().iter().map(|body| Point { time: body.start().ms(), key: Key::SliderBody(plays_of(&body_plays(body))) }).collect();
+        let (known, unknown): (Vec<_>, Vec<_>) = current.bodies.iter().partition(|saved| saved.point().is_some());
+        missed.bodies.extend(unknown.into_iter().cloned());
+        let points: Vec<_> = known.iter().filter_map(|saved| saved.point()).collect();
+        for (saved, found) in known.into_iter().zip(matched(&points, &sliders, step)) {
+            match found.and_then(|found| ordinals.get(&hits.bodies()[found].object().line())) {
+                Some(&object) => record.bodies.push(BodyRecord { object, time_bits: saved.time_bits.map(|bits| moved(bits, step)), ..saved.clone() }),
+                None => missed.bodies.push(saved.clone()),
+            }
+        }
+        if record.is_empty() {
+            return None;
+        }
+        self.followed = Some(record);
+        (!missed.is_empty()).then(|| not_put_back(&[&missed]))
+    }
+}
+
+/// The times of the moments these records hold, and how many slider bodies, for a warning.
+fn times(records: &[&Record]) -> (Vec<f64>, usize) {
+    let mut times: Vec<f64> = records.iter().flat_map(|record| record.moments.iter().map(|m| f64::from_bits(m.time_bits))).collect();
+    times.sort_by(f64::total_cmp);
+    times.dedup();
+    let bodies = records.iter().map(|record| record.bodies.len()).max().unwrap_or(0);
+    (times, bodies)
+}
+
+fn not_put_back(records: &[&Record]) -> String {
+    let (times, bodies) = times(records);
+    let mut named: Vec<_> = times.into_iter().map(clock).collect();
+    match bodies {
+        0 => {}
+        1 => named.push("slider body volume".into()),
+        n => named.push(format!("{n} slider body volumes")),
+    }
+    format!(
+        "The difficulty changed outside dawsu!, so the moments the last Save left out were not put back ({}). The project keeps them until the next Save.",
+        named.join(", ")
+    )
+}
+
+fn moved(time_bits: u64, step: i64) -> u64 {
+    (f64::from_bits(time_bits) + step as f64).to_bits()
+}
+
+fn plays_of(hits: &[HitRecord]) -> Plays {
+    hits.iter().map(|hit| (hit.lane.clone(), hit.volume)).collect()
+}
+
+impl MomentRecord {
+    fn point(&self) -> Option<Point> {
+        Some(Point { time: f64::from_bits(self.time_bits), key: Key::Hit(self.node, plays_of(self.plays.as_ref()?)) })
+    }
+}
+
+impl BodyRecord {
+    fn point(&self) -> Option<Point> {
+        Some(Point { time: f64::from_bits(self.time_bits?), key: Key::SliderBody(plays_of(self.plays.as_ref()?)) })
+    }
+}
+
+/// What a slider plays between its ends: its slide, its whistle, and its ticks at each volume.
+fn body_plays(body: &SliderBody) -> Vec<HitRecord> {
+    let whistle = body.whistle().then(|| body.whistle_lane());
+    let ticks: BTreeSet<_> = body.tick_events().map(|(_, lane, volume)| (lane.clone(), volume)).collect();
+    let plays: Vec<_> = std::iter::once(body.slide().clone()).chain(whistle).map(|lane| (lane, body.volume())).chain(ticks).collect();
+    hit_records(&plays)
 }
 
 impl Record {
@@ -149,14 +261,19 @@ pub(crate) struct Built {
 }
 
 /// Builds the record of `left_out` for `out`, the file this Save writes. `circles` names the
-/// circle each HS group became, if any.
+/// circle each HS group became, if any. `files` are the mapset's files with the mixes this Save adds.
 pub(crate) fn build(left_out: &[LeftOut], out: &OsuFile, files: &[String], circles: &BTreeMap<i64, LineId>) -> Result<Built, String> {
     let bytes = out.to_bytes();
     let ordinals: HashMap<LineId, usize> = out.hit_objects().iter().enumerate().map(|(i, o)| (o.line(), i)).collect();
     let ordinal = |line: LineId| ordinals.get(&line).copied().ok_or("A left-out part has no object in the written file.");
     let mut record = Record { map_digest: sha256_hex(&bytes), moments: Vec::new(), bodies: Vec::new() };
     let mut loose = Vec::new();
-    let mut circle_times: Option<HashMap<LineId, u64>> = None;
+    if left_out.is_empty() {
+        return Ok(Built { record, loose });
+    }
+    let written = read_back(out, files)?;
+    let at: HashMap<_, _> = written.moments().iter().filter_map(|moment| Some((location(moment.place())?, moment))).collect();
+    let plays = |line: LineId, node: Option<usize>| at.get(&(line, node)).map(|moment| hit_records(&MomentState::of(moment).hits));
     for entry in left_out {
         match (entry.part, &entry.held) {
             (Part::Moment(place), Held::Moment(state)) => {
@@ -167,9 +284,11 @@ pub(crate) fn build(left_out: &[LeftOut], out: &OsuFile, files: &[String], circl
                     time_bits: state.time_bits,
                     default_volume: state.volume,
                     hits: hit_records(&state.hits),
+                    plays: plays(line, node),
                 });
             }
             (Part::Body(object), Held::Body(state)) => {
+                let body = written.bodies().iter().find(|body| body.object().line() == object.line());
                 record.bodies.push(BodyRecord {
                     object: ordinal(object.line())?,
                     volume: state.volume,
@@ -177,6 +296,8 @@ pub(crate) fn build(left_out: &[LeftOut], out: &OsuFile, files: &[String], circl
                     set: set_name(state.set),
                     whistle_set: set_name(state.whistle_set),
                     whistle_lane: lane_key(&state.whistle_lane),
+                    time_bits: body.map(|body| body.start().ms().to_bits()),
+                    plays: body.map(body_plays),
                 });
             }
             (Part::Group(time), Held::Group(states)) => match circles.get(&time) {
@@ -191,13 +312,15 @@ pub(crate) fn build(left_out: &[LeftOut], out: &OsuFile, files: &[String], circl
                         }
                         hits.push((lane.clone(), *volume));
                     }
-                    let times = match &mut circle_times {
-                        Some(times) => times,
-                        None => circle_times.insert(circle_moment_times(out, files)?),
-                    };
-                    let time_bits = *times.get(&line).ok_or("A left-out HS circle is missing.")?;
-                    let default_volume = states.first().map_or(100, |state| state.volume);
-                    record.moments.push(MomentRecord { object: ordinal(line)?, node: None, time_bits, default_volume, hits: hit_records(&hits) });
+                    let time_bits = at.get(&(line, None)).ok_or("A left-out HS circle is missing.")?.time().ms().to_bits();
+                    record.moments.push(MomentRecord {
+                        object: ordinal(line)?,
+                        node: None,
+                        time_bits,
+                        default_volume: states.first().map_or(100, |state| state.volume),
+                        hits: hit_records(&hits),
+                        plays: plays(line, None),
+                    });
                 }
                 None => loose.extend(states.iter().cloned()),
             },
@@ -207,19 +330,12 @@ pub(crate) fn build(left_out: &[LeftOut], out: &OsuFile, files: &[String], circl
     Ok(Built { record, loose })
 }
 
-/// Each circle's moment time in `out`, as reopening it decodes it.
-fn circle_moment_times(out: &OsuFile, files: &[String]) -> Result<HashMap<LineId, u64>, String> {
-    let Decompiled::Done(decoded) = decompile(out, files, &|| false, &mut |_, _| {}) else {
-        return Err("Could not read back the written difficulty.".into());
-    };
-    Ok(decoded
-        .moments()
-        .iter()
-        .filter_map(|m| match m.place() {
-            Place::Circle(id) => Some((id.line(), m.time().ms().to_bits())),
-            _ => None,
-        })
-        .collect())
+/// The hits of `out` as reopening it reads them.
+fn read_back(out: &OsuFile, files: &[String]) -> Result<Hitsounds, String> {
+    match decompile(out, files, &|| false, &mut |_, _| {}) {
+        Decompiled::Done(decoded) => Ok(decoded),
+        _ => Err("Could not read back the written difficulty.".into()),
+    }
 }
 
 fn clock(ms: f64) -> String {
@@ -236,22 +352,13 @@ pub(crate) fn restore(document: &mut Document, unwritten: &Unwritten) -> Result<
         if unwritten.is_empty() {
             return Ok(false);
         }
-        let (times, bodies) = unwritten.times();
-        let mut named: Vec<_> = times.into_iter().map(clock).collect();
-        match bodies {
-            0 => {}
-            1 => named.push("slider body volume".into()),
-            n => named.push(format!("{n} slider body volumes")),
-        }
-        return Err(format!(
-            "The difficulty changed outside dawsu!, so the moments the last Save left out were not put back ({}). The project keeps them until the next Save.",
-            named.join(", ")
-        ));
+        return Err(not_put_back(&unwritten.current.iter().chain(&unwritten.pending).collect::<Vec<_>>()));
     };
     if record.is_empty() {
         return Ok(false);
     }
-    let checked = check(document, record)
+    // The hits of a followed record were found by what the map plays, not by the exact time.
+    let checked = check(document, record, unwritten.stored(&digest).is_some())
         .map_err(|error| format!("The moments the last Save left out could not be put back: {error}. The project keeps them until the next Save."))?;
     let (moments, bodies) = checked;
     let composer = &mut document.composer;
@@ -274,7 +381,7 @@ pub(crate) fn restore(document: &mut Document, unwritten: &Unwritten) -> Result<
 type Checked = (Vec<(MomentId, i32, Vec<(SampleIdentity, i32)>)>, Vec<(usize, BodyState)>);
 
 /// Each record entry matched to the opened difficulty, or why one does not match.
-fn check(document: &Document, record: &Record) -> Result<Checked, String> {
+fn check(document: &Document, record: &Record, same_times: bool) -> Result<Checked, String> {
     let objects = document.file.hit_objects();
     let hits = document.composer.hitsounds();
     let volume = |v: i32| if (0..=100).contains(&v) { Ok(v) } else { Err(format!("volume {v} is out of range")) };
@@ -282,7 +389,7 @@ fn check(document: &Document, record: &Record) -> Result<Checked, String> {
     for saved in &record.moments {
         let object = objects.get(saved.object).ok_or("an object is missing")?;
         let id = hits.moments().iter().position(|m| location(m.place()) == Some((object.line(), saved.node))).ok_or("a moment is missing")?;
-        if hits.moment(MomentId(id)).time().ms().to_bits() != saved.time_bits {
+        if same_times && hits.moment(MomentId(id)).time().ms().to_bits() != saved.time_bits {
             return Err("a moment moved".into());
         }
         let lanes = saved
@@ -324,6 +431,7 @@ mod tests {
                 time_bits: 2500f64.to_bits(),
                 default_volume: 80,
                 hits: vec![HitRecord { lane: "Skin|soft-hitclap".into(), volume: 80 }, HitRecord { lane: "Skin|drum-hitclap".into(), volume: 60 }],
+                plays: None,
             }],
             bodies: Vec::new(),
         }
@@ -345,7 +453,7 @@ mod tests {
         assert!(unwritten.for_digest(&sha256_hex(new)).is_some_and(|r| r.moments[0].object == 1), "the same bytes keep the old record until promoted");
         unwritten.promote(new);
         assert!(unwritten.is_empty());
-        assert_eq!(unwritten.times(), (Vec::<f64>::new(), 0));
+        assert_eq!(times(&unwritten.current.iter().collect::<Vec<_>>()), (Vec::<f64>::new(), 0));
     }
 
     #[test]

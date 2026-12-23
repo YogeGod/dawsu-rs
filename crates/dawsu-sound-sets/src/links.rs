@@ -226,9 +226,13 @@ pub struct RestoredLinks {
 }
 
 /// Matches the project's saved link record against `file` and `hits` without mutating editor state.
-pub fn restore_links(file: &OsuFile, hits: &Hitsounds, links: &Links) -> RestoredLinks {
+/// When osu! saved the file since the last Save here, and moved it all by `step` ms, a link comes
+/// back only where exactly one hit can be the one it was on.
+pub fn restore_links(file: &OsuFile, hits: &Hitsounds, links: &Links, step: i64) -> RestoredLinks {
     let digest = sha256_hex(file.original_bytes());
-    let Some(record) = links.for_digest(&digest) else {
+    let same_file = links.for_digest(&digest);
+    // After a Save that was cut off before osu! saved, nothing says which side osu! had.
+    let Some(record) = same_file.or(links.current.as_ref().filter(|record| links.before.is_none() && !record.is_empty())) else {
         let kept = links.current.as_ref().or(links.pending.as_ref()).map(|r| r.placements.clone()).unwrap_or_default();
         let warning = (!kept.is_empty()).then(|| {
             "The difficulty changed outside dawsu!, so its saved hit links were not restored. The hits stay; the project keeps the links.".to_string()
@@ -252,6 +256,7 @@ pub fn restore_links(file: &OsuFile, hits: &Hitsounds, links: &Links) -> Restore
         };
         let found = applied.and_then(|applied| {
             let moment = match saved.object {
+                _ if same_file.is_none() => only_match(hits, saved, &applied, step),
                 Some(ordinal) => {
                     let line = objects.get(ordinal)?.line();
                     // A kept record's ordinal may name another object now, so the time must match too.
@@ -292,6 +297,22 @@ pub fn restore_links(file: &OsuFile, hits: &Hitsounds, links: &Links) -> Restore
     RestoredLinks { placements: Some(restored), kept, warning }
 }
 
+/// The one moment of a file that osu! saved since that `saved` can be on. A link on an object moves
+/// with the map by `step` ms; loose hits are not in the map, so they and their links stay.
+fn only_match(hits: &Hitsounds, saved: &PlacementRecord, applied: &[Applied], step: i64) -> Option<usize> {
+    let time = f64::from_bits(saved.time_bits) + if saved.object.is_some() { step as f64 } else { 0.0 };
+    let adds = applied.iter().any(|a| a.added);
+    let mut found = hits.moments().iter().enumerate().filter(|(_, m)| {
+        let same_place = match location(m.place()) {
+            Some((_, node)) => saved.object.is_some() && node == saved.node,
+            None => saved.object.is_none(),
+        };
+        same_place && (m.time().ms() - time).abs() <= 1.0 && applied.iter().any(|a| (a.added || !adds) && m.has_hit(&a.lane))
+    });
+    let (index, _) = found.next()?;
+    found.next().is_none().then_some(index)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,16 +343,41 @@ mod tests {
 
         let mut links = Links::default();
         links.set_current(record);
-        let restored = restore_links(&file, &hits, &links);
+        let restored = restore_links(&file, &hits, &links, 0);
         assert_eq!(restored.placements.as_ref().map(Vec::len), Some(1));
         assert!(restored.kept.is_empty());
         assert!(restored.warning.is_none());
 
-        // External edit changes file bytes: placements is None, links stay kept, warning emitted.
-        let mut modified_bytes = raw.to_vec();
-        modified_bytes.extend_from_slice(b"// external\n");
-        let modified = OsuFile::read(modified_bytes).file;
-        let mismatch = restore_links(&modified, &hits, &links);
+        // osu! saved the map and left the hit alone: the link is back.
+        let read = |text: String| {
+            let file = OsuFile::read(text.into_bytes()).file;
+            let dawsu_hitsounding::Decompiled::Done(hits) = dawsu_hitsounding::decompile(&file, &folder, &|| false, &mut |_, _| {}) else {
+                panic!("decompile");
+            };
+            (file, hits)
+        };
+        let text = std::str::from_utf8(raw).unwrap();
+        let object = "256,192,1000,1,8,3:0:2:60:\n";
+        let on = |restored: &RestoredLinks| restored.placements.as_ref().map(|p| p.iter().map(|p| p.moment.0).collect::<Vec<_>>());
+        let (changed, now) = read(text.replace(object, &format!("100,100,500,1,0,0:0:0:0:\n{object}")));
+        let followed = restore_links(&changed, &now, &links, 0);
+        assert_eq!((on(&followed), followed.kept.len(), followed.warning), (Some(vec![1]), 0, None));
+        let (moved, now) = read(text.replace(",1000,", ",1006,"));
+        assert_eq!(on(&restore_links(&moved, &now, &links, 6)), Some(vec![0]));
+
+        // Where it is not certain, the link stays kept and is named: another time, another sound,
+        // two hits that could be it, no object any more.
+        for changed in [text.replace(",1000,", ",1006,"), text.replace(",8,3:0:2:60:", ",0,3:0:0:60:"), format!("{text}{object}"), text.replace(object, "")] {
+            let (changed, now) = read(changed);
+            let missed = restore_links(&changed, &now, &links, 0);
+            assert_eq!((on(&missed), missed.kept.len()), (Some(vec![]), 1));
+            assert!(missed.warning.as_deref().is_some_and(|w| w.contains("Link not restored") && w.contains("00:01.000")), "{:?}", missed.warning);
+        }
+
+        // A Save was cut off before osu! saved: nothing is guessed.
+        let mut cut_off = links.clone();
+        cut_off.stage(raw, LinkRecord { map_digest: "new".into(), placements: Vec::new() });
+        let mismatch = restore_links(&changed, &now, &cut_off, 0);
         assert!(mismatch.placements.is_none());
         assert_eq!(mismatch.kept.len(), 1);
         assert!(mismatch.warning.as_deref().is_some_and(|w| w.contains("changed outside dawsu!")));

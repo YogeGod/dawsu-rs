@@ -178,7 +178,8 @@ impl PreparedSave {
                 }
             }
             if let Some(revision) = self.recovery_revision {
-                if revision.split() || settings.gain_recovery.as_ref().is_some_and(|r| r.has_collisions()) {
+                // The version with every hit is kept for good when this Save drops some that osu! changed.
+                if revision.split() || settings.gain_recovery.as_ref().is_some_and(|r| r.has_collisions() || r.leaves_hits_behind()) {
                     project.keep_source_pair(&self.expected, &Default::default(), None)?;
                 }
                 // On interruption the new map may already select the staged

@@ -1,12 +1,12 @@
 use super::*;
 use std::collections::BTreeMap;
 
-const KICK: &str = "Standard|drum-hitnormal25.wav";
-const SNARE: &str = "Standard|soft-hitclap20.wav";
-const RIDE: &str = "Standard|normal-hitfinish8.wav";
+pub(super) const KICK: &str = "Standard|drum-hitnormal25.wav";
+pub(super) const SNARE: &str = "Standard|soft-hitclap20.wav";
+pub(super) const RIDE: &str = "Standard|normal-hitfinish8.wav";
 const EMPTY: &str = "osu file format v14\n[General]\nMode:0\nSampleSet:Soft\n[Metadata]\nVersion:HS\n[TimingPoints]\n0,500,4,2,0,100,1,0\n[HitObjects]\n";
 
-fn fixture(scratch: &Scratch, clicks: &str, erased: bool) -> (Application, PathBuf) {
+pub(super) fn fixture(scratch: &Scratch, clicks: &str, erased: bool) -> (Application, PathBuf) {
     let dir = scratch.path("map");
     std::fs::create_dir(&dir).unwrap();
     let path = dir.join("test [HS].osu");
@@ -43,7 +43,7 @@ fn fixture(scratch: &Scratch, clicks: &str, erased: bool) -> (Application, PathB
     (app, path)
 }
 
-fn voices(app: &Application) -> Vec<(i64, String, i32)> {
+pub(super) fn voices(app: &Application) -> Vec<(i64, String, i32)> {
     let mut rows = Vec::new();
     for m in app.document().unwrap().composer.hitsounds().moments() {
         for lane in m.hits() {
@@ -124,7 +124,7 @@ fn single_additions_and_real_normals_reopen_on_their_authored_lanes() {
     std::fs::write(&path, bytes).unwrap();
     let mut changed = Application::headless_with_projects(scratch.path("data"));
     open(&mut changed, path);
-    assert_eq!(voices(&changed), disk);
+    assert_eq!(voices(&changed), expected, "only a comment changed, so every hit is on its own lane again");
 }
 
 #[test]

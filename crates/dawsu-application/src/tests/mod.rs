@@ -96,6 +96,37 @@ fn save_through_summary(app: &mut Application, backups: PathBuf) {
     assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 }
 
+/// `text` as osu! saves it after every object and timing line moved by `ms`.
+pub(crate) fn moved_in_osu(text: &str, ms: i64) -> String {
+    let mut section = "";
+    let mut out = String::new();
+    for line in text.lines() {
+        if line.starts_with('[') {
+            section = line.trim();
+        }
+        let at = match section {
+            "[TimingPoints]" => 0,
+            "[HitObjects]" => 2,
+            _ => usize::MAX,
+        };
+        let mut fields: Vec<_> = line.split(',').map(str::to_owned).collect();
+        if let Some(time) = fields.get(at).and_then(|field| field.parse::<i64>().ok()) {
+            fields[at] = (time + ms).to_string();
+        }
+        out.push_str(&fields.join(","));
+        out.push_str("\r\n");
+    }
+    out
+}
+
+/// The session file as an older dawsu! writes it: it does not say when the circles it made play.
+pub(crate) fn forget_circle_times(session: &Path) {
+    let mut file: serde_json::Value = serde_json::from_slice(&std::fs::read(session).unwrap()).unwrap();
+    let ownership = file.pointer_mut("/settings/hs_circle_ownership").unwrap().as_object_mut().unwrap();
+    assert!(ownership.remove("times").is_some(), "the session has no times");
+    std::fs::write(session, serde_json::to_vec(&file).unwrap()).unwrap();
+}
+
 fn tail_id(hits: &Hitsounds) -> dawsu_hitsounding::MomentId {
     dawsu_hitsounding::MomentId(hits.moments().iter().position(|m| matches!(m.place(), dawsu_hitsounding::Place::SliderNode { node: 1, .. })).unwrap())
 }

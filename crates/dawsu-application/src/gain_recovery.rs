@@ -11,6 +11,8 @@ use dawsu_osu_format::{LineId, OsuFile};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, path::Path};
 
+pub(crate) mod follow;
+
 pub(crate) const DOWNGRADE_WARNING: &str = "This project keeps separate hits within one millisecond. Older builds cannot read it. Use a copy if you downgrade.";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -98,6 +100,13 @@ pub(super) struct Recovery {
     current: Option<Revision>,
     pending: Option<Revision>,
     before: Option<String>,
+    /// The record of the opened map when osu! saved it since, made out of `current`. It is never
+    /// stored: `current` stays until the next Save.
+    #[serde(skip)]
+    followed: Option<Revision>,
+    /// Hits of `current` could not follow.
+    #[serde(skip)]
+    left_behind: bool,
 }
 
 impl Revision {
@@ -120,15 +129,25 @@ impl Recovery {
     }
 
     fn for_digest(&self, digest: &str) -> Option<&Revision> {
+        self.stored(digest).or_else(|| self.followed.as_ref().filter(|revision| revision.map_digest == digest))
+    }
+
+    fn stored(&self, digest: &str) -> Option<&Revision> {
         self.pending
             .as_ref()
             .filter(|revision| revision.map_digest == digest && self.before.as_deref() != Some(digest))
             .or_else(|| self.current.as_ref().filter(|revision| revision.map_digest == digest))
     }
 
-    /// True when `revision` is already the record for `bytes`, so writing it again changes nothing.
+    /// True when `revision` is already stored for `bytes`, so writing it again changes nothing.
     pub(super) fn is_current(&self, bytes: &[u8], revision: &Revision) -> bool {
-        self.for_digest(&sha256_hex(bytes)) == Some(revision)
+        self.stored(&sha256_hex(bytes)) == Some(revision)
+    }
+
+    /// True when Save must store a record for `bytes`, even an empty one: it takes the place of
+    /// hits stored for this map or for an earlier version of it.
+    pub(super) fn is_replaced_by_a_save_of(&self, bytes: &[u8]) -> bool {
+        self.has_authored_for(bytes) || self.is_elsewhere(&sha256_hex(bytes))
     }
 
     pub(super) fn has_authored_for(&self, bytes: &[u8]) -> bool {
@@ -164,6 +183,7 @@ impl Recovery {
         }
         self.before = Some(digest);
         self.pending = Some(after);
+        (self.followed, self.left_behind) = (None, false);
     }
 
     pub(super) fn promote(&mut self, written: &[u8]) {
