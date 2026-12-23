@@ -108,14 +108,16 @@ fn agreeing_to_replace_a_sound_counts_for_one_export() {
     let mut app = desk.project();
     add_clap(&mut app);
     save(&mut app);
-    let sound = desk.map.with_file_name("soft-hitclap2.wav");
+    // Save gives the clap a number of its own.
+    let sound = desk.map.with_file_name("soft-hitclap3.wav");
     app.open_to_osu();
     for theirs in [3000, 4000] {
         std::fs::write(&sound, wave(theirs)).unwrap();
         app.check_to_osu_again();
         app.poll();
         check(&mut app);
-        assert!(app.to_osu().unwrap().plan().unwrap().blocked(), "the mapper is asked every time");
+        let plan = app.to_osu().unwrap().plan().unwrap();
+        assert!(plan.blocked(), "the mapper is asked every time, also for {theirs}: {plan:?}");
         app.export_to_osu();
         assert_eq!(std::fs::read(&sound).unwrap(), wave(theirs));
         app.agree_in_osu(true);
