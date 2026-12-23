@@ -239,6 +239,12 @@ impl<D: Clone> EditHistory<D> {
         self.version += 1;
     }
 
+    /// The file is no longer what the last save wrote: no step counts as saved.
+    pub fn mark_unsaved(&mut self) {
+        self.clean = None;
+        self.version += 1;
+    }
+
     /// True only when a step that affects the saved file lies between the last save and now
     /// (Responsibility 2, invariant 5). An open transaction that changed the file counts too.
     pub fn is_dirty(&self) -> bool {

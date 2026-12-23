@@ -6,7 +6,7 @@ use super::Known;
 use super::own_circles::OwnCircles;
 use crate::Document;
 use dawsu_hitsounding::reanchor::{Reanchor, match_moments_except};
-use dawsu_hitsounding::{BodyState, Hitsounds, Moment, MomentId, Place, place_kind};
+use dawsu_hitsounding::{BodyState, Hitsounds, Moment, MomentId, Place, hs::hs_group_time, place_kind};
 use dawsu_live_sync::{ExternalMomentEdit, MomentHitsSnapshot, SyncConflict, ThreeWayMergeResult};
 use std::collections::{HashMap, HashSet};
 
@@ -138,6 +138,13 @@ pub(super) fn lost_sliders(doc: &Document, kept: &Kept, lost_ticks: &[f64]) -> V
 /// Moves `written`, what counts as saved, onto osu!'s version. Only what osu! changed there is
 /// taken over, so layers that are saved stay saved. `reanchor` has moved the drawn hits.
 pub(super) fn move_written(written: &mut Hitsounds, reanchor: &mut Reanchor<'_>, known: &Known, incoming: &Hitsounds, own: &OwnCircles) {
+    let gone = own.gone();
+    for index in 0..written.moments().len() {
+        let moment = &written.moments()[index];
+        if moment.place() == Place::NoObject && gone.contains(&hs_group_time(&known.file, moment.time())) {
+            written.clear_moment_hits(MomentId(index));
+        }
+    }
     let on_objects: Vec<_> = written.moments().iter().map(|m| m.place() != Place::NoObject).collect();
     let known_bodies = reanchor.body_partners(&known.hits);
     reanchor.apply(written);

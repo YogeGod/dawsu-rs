@@ -107,7 +107,7 @@ impl Application {
         let keysounds_changed =
             review.keysound.as_ref().is_some_and(|(_, revision)| self.keysound.keysound_history.revision != *revision || !self.has_dirty_keysounds());
         let refused = [
-            (self.edit_disputed(), "Resolve the osu! hitsound conflicts before saving."),
+            (self.edit_disputed(), "Some hits are different in osu! and dawsu!. Pick Take osu! or Keep dawsu! first."),
             (changed, "The difficulty changed. Review Save again."),
             (keysounds_changed, "The Keysound project changed. Review Save again."),
         ];
@@ -172,7 +172,7 @@ impl Application {
             return false;
         }
         if self.edit_disputed() {
-            self.shell.error = Some("Resolve the osu! hitsound conflicts before saving.".into());
+            self.shell.error = Some("Some hits are different in osu! and dawsu!. Pick Take osu! or Keep dawsu! first.".into());
             self.bump_view_revision();
             return false;
         }
