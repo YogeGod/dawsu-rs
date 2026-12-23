@@ -41,12 +41,12 @@ fn buttons(kind: CutOffKind) -> [&'static str; 2] {
 
 pub(super) fn show(ctx: &egui::Context, app: &mut Application) -> bool {
     let Some(card) = app.cut_off() else { return false };
-    let (text, [left, main]) = (text(card), buttons(card.kind));
+    let (text, [left, main], ready) = (text(card), buttons(card.kind), app.can_answer_cut_off());
     let (mut open, mut picked) = (true, None);
     let mut spec = ModalSpec::new("prompt:cut-off", "Some files are only half written", 520.0);
     spec.close_on_backdrop = false;
-    spec.close_on_escape = left == CANCEL;
-    spec.show_close = left == CANCEL;
+    spec.close_on_escape = left == CANCEL && ready;
+    spec.show_close = left == CANCEL && ready;
     modal_frame(ctx, spec, &mut open, |m| {
         m.body(|ui| {
             ui.add(egui::Label::new(&text).wrap());
@@ -54,7 +54,7 @@ pub(super) fn show(ctx: &egui::Context, app: &mut Application) -> bool {
         m.footer(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                for (label, button) in [(main, primary_button(ui, main, true)), (left, secondary_button(ui, left, true))] {
+                for (label, button) in [(main, primary_button(ui, main, ready)), (left, secondary_button(ui, left, ready))] {
                     let button = if label == KEEP { button.on_hover_text(KEEP_TIP) } else { button };
                     if button.clicked() {
                         picked = Some(label);

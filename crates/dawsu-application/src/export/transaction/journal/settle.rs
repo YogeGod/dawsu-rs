@@ -10,8 +10,10 @@ use crate::pending::{Pending, ownership::try_exclusive};
 /// Which markers a look may clear.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Clear {
-    /// A map opens. A marker with a receipt beside it is left alone: the same Save finishes it.
+    /// A map opens. A marker with a receipt beside it is not cleared: the same Save finishes it.
     OnOpen,
+    /// As `OnOpen`, with a recovery copy. That can be this very Save, so nothing is asked either.
+    Restoring,
     /// A Save that leaves the difficulty's bytes as they are, which can be that same Save.
     SameMap,
     /// After a refusal: as `SameMap`, but a receipt that did not fit holds nothing back.
@@ -67,8 +69,6 @@ pub(super) struct Found {
     pub(super) folder: PathBuf,
     pub(super) sha256: String,
     states: Vec<Now>,
-    /// The marker of another mapset it names is gone: the write never began, or it had ended.
-    ended: bool,
     bytes: Vec<u8>,
     marker: Marker,
     keys: BTreeSet<String>,
@@ -103,18 +103,17 @@ impl Found {
         let Ok(lock) = try_exclusive(&lock_path(data, &own)) else { return Ok(None) };
         let Some(bytes) = optional(&marker_path(data, &own)).map_err(held)? else { return Ok(None) };
         let marker = Marker::read(&bytes);
-        let (mut keys, mut locks, mut ended) = (BTreeSet::from([own]), vec![lock], false);
+        let (mut keys, mut locks) = (BTreeSet::from([own]), vec![lock]);
         for key in marker.mapsets() {
             if keys.contains(&key) {
                 continue;
             }
             let Ok(lock) = try_exclusive(&lock_path(data, &key)) else { return Ok(None) };
             locks.push(lock);
-            ended |= optional(&marker_path(data, &key)).map_err(held)?.as_ref() != Some(&bytes);
             keys.insert(key);
         }
         let states = marker.steps.iter().map(Step::now).collect::<Result<_, _>>().map_err(held)?;
-        Ok(Some(Self { sha256: sha256_hex(&bytes), folder, states, ended, bytes, marker, keys, _locks: locks }))
+        Ok(Some(Self { sha256: sha256_hex(&bytes), folder, states, bytes, marker, keys, _locks: locks }))
     }
 
     pub(super) fn kind(&self) -> Kind {
@@ -140,7 +139,6 @@ impl Found {
             Kind::Unreadable => return Ok(Verdict::Ask(CutOffKind::Unreadable)),
             Kind::Lists => return Ok(Verdict::Finished),
             _ if any(Now::Changed) => return Ok(Verdict::Ask(CutOffKind::Changed)),
-            _ if self.ended => return Ok(if any(Now::New) { Verdict::Finished } else { Verdict::Unstarted }),
             _ if !any(Now::New) => return Ok(Verdict::Unstarted),
             Kind::Revert => return Ok(if any(Now::Old) { Verdict::Ask(CutOffKind::Half) } else { Verdict::Finished }),
             Kind::Write => {}
@@ -154,7 +152,7 @@ impl Found {
         let has_maps = self.marker.unchanged_map || self.marker.steps.iter().any(Step::is_map);
         let waits = if self.marker.same_map() { any(Now::Old) || self.marker.session_waits()? } else { has_maps };
         if !is_new(&|step| step.before.is_some()) {
-            return Ok(if waits { Verdict::Unstarted } else { complete });
+            return Ok(if waits || any(Now::Old) { Verdict::Unstarted } else { complete });
         }
         Ok(if waits { Verdict::Ask(CutOffKind::OnlySounds) } else { complete })
     }
@@ -236,48 +234,37 @@ impl Found {
     }
 
     /// dawsu!'s lists name each sound with what it holds. One that is gone, or that somebody else
-    /// changed, is not dawsu!'s any more. A new difficulty is written down for Revert.
+    /// changed, is not dawsu!'s any more, and neither is a file that the lists did not name as it was
+    /// before the write: that is the mapper's own. A new difficulty is written down for Revert.
     fn fix_lists(&self, data: &Path, folder: &Path) -> Result<(), String> {
-        let (mut holds, mut created) = (BTreeMap::new(), BTreeSet::new());
-        for (step, now) in self.steps().filter(|(step, _)| !step.is_map() && is_in(folder, step)) {
-            let name = step.name().to_ascii_lowercase();
-            if now == Now::New && step.before.is_none() {
-                created.insert(name.clone());
+        let sounds: BTreeMap<_, _> =
+            self.steps().filter(|(step, _)| !step.is_map() && is_in(folder, step)).map(|(step, now)| (step.name().to_ascii_lowercase(), (step, now))).collect();
+        // The list as it was: a write names its sounds there before it writes them.
+        let list = pending::ledger_path(data, folder);
+        let list = self.marker.records.iter().find(|record| record.path == list).and_then(|record| record.copy.as_deref());
+        let earlier = list.map(optional).transpose()?.flatten().and_then(|bytes| pending::Ledger::decode(&bytes).ok()).unwrap_or_default();
+        let was_listed = |name: &str, hash: &str| earlier.iter().any(|entry| entry.name.eq_ignore_ascii_case(name) && entry.sha256 == hash);
+        // What a list has to say about this sound. `None` takes it off.
+        let holds = |name: &str, listed: &str| -> Option<String> {
+            if matches!(folder.join(name).try_exists(), Ok(false)) {
+                return None;
             }
-            let hash = match now {
-                Now::Old => step.before.as_ref(),
-                Now::New => step.after.as_ref(),
+            let Some((step, now)) = sounds.get(&name.to_ascii_lowercase()) else { return Some(listed.to_owned()) };
+            let (before, after) = (step.before.as_deref(), step.after.as_deref());
+            match now {
+                Now::Old => before.filter(|before| listed == *before || Some(listed) == after && was_listed(name, before)),
+                Now::New => after.filter(|after| listed == *after || Some(listed) == before),
                 Now::Changed => None,
-            };
-            holds.insert(name, hash);
-        }
-        let known = |name: &str| holds.get(&name.to_ascii_lowercase()).copied();
-        let stays = |name: &str| known(name) != Some(None) && !matches!(folder.join(name).try_exists(), Ok(false));
+            }
+            .map(str::to_owned)
+        };
         let ledger = Pending::for_mapset(data, folder).ledger().ok_or("The list of dawsu!'s own sounds has no place.")?;
         // A damaged list is an error, and not a new empty one.
         ledger.strict_entries()?;
-        ledger.update(|entries| {
-            entries.retain(|entry| stays(&entry.name));
-            for entry in entries.iter_mut() {
-                if let Some(Some(hash)) = known(&entry.name) {
-                    entry.sha256.clone_from(hash);
-                }
-            }
-        })?;
+        ledger.update(|entries| entries.retain_mut(|entry| holds(&entry.name, &entry.sha256).map(|hash| entry.sha256 = hash).is_some()))?;
         let mut manifest = strict(data, folder)?;
         let before = manifest.owned_samples.clone();
-        manifest.owned_samples.retain(|name, listed| {
-            if let Some(Some(hash)) = known(name)
-                && listed != hash
-            {
-                // An old claim on a name that the write made anew, as in `retire_direct`.
-                if created.contains(&name.to_ascii_lowercase()) {
-                    return false;
-                }
-                listed.clone_from(hash);
-            }
-            stays(name)
-        });
+        manifest.owned_samples.retain(|name, listed| holds(name, listed).map(|hash| *listed = hash).is_some());
         if manifest.owned_samples != before {
             export_manifest::save_manifest(data, folder, &manifest)?;
         }
@@ -305,12 +292,15 @@ impl Found {
 pub(crate) fn look(data: &Path, folder: &Path, clear: Clear) -> Result<Look, String> {
     let Some(found) = Found::open(data, folder)? else { return Ok(Look::Nothing) };
     let receipt = marker_path(data, &key(data, &found.folder)).with_extension("retry").try_exists().map_err(err)?;
-    if clear == Clear::OnOpen && receipt {
+    if clear == Clear::Restoring && receipt {
         return Ok(Look::Nothing);
     }
     let verdict = found.verdict()?;
     if let Verdict::Ask(kind) = verdict {
         return Ok(Look::Ask(Box::new(found.question(kind))));
+    }
+    if clear == Clear::OnOpen && receipt {
+        return Ok(Look::Nothing);
     }
     let same_save = verdict == Verdict::Unstarted && found.marker.same_map();
     if same_save && (clear == Clear::SameMap || clear == Clear::Refused && !receipt) {
