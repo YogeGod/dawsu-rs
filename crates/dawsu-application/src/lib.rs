@@ -94,6 +94,7 @@ pub mod preview_diff;
 mod preview_skin_audio;
 mod project;
 pub mod project_file;
+pub use project_file::moved::{MovedQuestion, Notice};
 pub mod rc_audit;
 pub mod sample_editor;
 mod sample_editor_bounce;
@@ -124,8 +125,8 @@ pub mod vst3;
 pub mod wheel;
 pub use app_drum_vst::DrumVstBounceOutcome;
 use app_init::open_preferred_audio;
-pub use app_save_io::problem_description;
 use app_save_io::recorded_pending;
+pub use app_save_io::{MovedAnswer, problem_description};
 #[cfg(test)]
 use app_save_io::{load, project_hits, restore_project_hits};
 pub use app_state::OpenNote;

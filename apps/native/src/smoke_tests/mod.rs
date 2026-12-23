@@ -43,6 +43,7 @@ mod look_round_screens;
 mod mapset_volume_lane;
 mod media_browser;
 mod mixer_volume_fx_menu;
+mod moved_card;
 mod multi_select_and_drag;
 mod one_look;
 mod one_radius;
