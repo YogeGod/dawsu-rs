@@ -29,20 +29,30 @@ fn small(ui: &mut egui::Ui, text: impl Into<String>, ink: egui::Color32) -> egui
     ui.add(egui::Label::new(RichText::new(text).size(12.0).color(ink)).wrap_mode(egui::TextWrapMode::Wrap))
 }
 
-/// "Save into" with its two places. `folder` is the hitsound-only folder, as it is shown.
-pub(super) fn save_into(ui: &mut egui::Ui, c: &mut Choices, folder: &str) {
+/// "Save as" with its three outputs. `folder` is the hitsound-only folder, as it is shown, and
+/// `unsaved` the open difficulty when it has changes that are not in its file.
+pub(super) fn save_as(ui: &mut egui::Ui, c: &mut Choices, folder: &str, unsaved: Option<&str>) {
     let p = crate::theme::palette();
     ui.horizontal(|ui| {
         ui.set_min_height(32.0);
-        ui.label(RichText::new("Save into").size(13.0));
+        ui.label(RichText::new("Save as").size(13.0));
         ui.add_space(8.0);
-        let places = [(ExportWriteMode::Direct, "This mapset", true), (ExportWriteMode::HitsoundOnly, "Hitsound-only folder", true)];
-        crate::chrome::segmented_tabs(ui, &mut c.write_mode, &places);
-        if c.write_mode == ExportWriteMode::Direct {
-            ui.add_space(8.0);
-            ui.add(egui::Label::new(RichText::new("Changed files are backed up first.").size(12.5).color(p.muted)).truncate());
-        }
+        let outputs = [
+            (ExportWriteMode::Direct, ".osu files", true),
+            (ExportWriteMode::Osz, ".osz file", true),
+            (ExportWriteMode::HitsoundOnly, "Hitsound-only folder", true),
+        ];
+        crate::chrome::segmented_tabs(ui, &mut c.write_mode, &outputs);
     });
+    if c.write_mode == ExportWriteMode::Direct {
+        small(ui, "Writes into the difficulties of this mapset. Changed files are backed up first.", p.muted);
+    }
+    if c.write_mode == ExportWriteMode::Osz {
+        small(ui, "The whole mapset with the new hitsounds in one file. Your mapset stays as it is.", p.muted);
+        if let Some(name) = unsaved {
+            small(ui, format!("[{name}] has unsaved changes. The .osz gets its last saved version, so save first."), p.warning);
+        }
+    }
     if c.write_mode == ExportWriteMode::HitsoundOnly {
         small(ui, "A folder of its own with the song, the samples and the difficulties. Your mapset stays as it is.", p.muted);
         ui.horizontal(|ui| {
@@ -156,8 +166,12 @@ fn changes(plan: &WritePlan) -> Option<String> {
 
 fn moved_out(ui: &mut egui::Ui, preview: &ExportPreview) {
     let plan = &preview.stale_cleanup;
-    names(ui, "Old dawsu! files moved out", plan.stale_mixes.iter().map(String::as_str));
-    names(ui, "Unused samples moved out", plan.mapper_samples.iter().map(String::as_str));
+    let (old, unused) = match preview.options.write_mode {
+        ExportWriteMode::Osz => ("Old dawsu! files not in the .osz", "Unused samples not in the .osz"),
+        _ => ("Old dawsu! files moved out", "Unused samples moved out"),
+    };
+    names(ui, old, plan.stale_mixes.iter().map(String::as_str));
+    names(ui, unused, plan.mapper_samples.iter().map(String::as_str));
     for line in kept_lines(plan.skipped_modified.len(), plan.skipped_retained.len()) {
         small(ui, line, crate::theme::palette().muted);
     }

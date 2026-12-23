@@ -47,18 +47,21 @@ impl Application {
         });
     }
 
+    /// "Exported Song.osz (1.2 MB / 20.0 MB Bancho limit)", with `size` once it is known.
+    pub(crate) fn exported_osz_status(&self, name: &str, size: Option<u64>) -> String {
+        let limit = self.bancho_osz_limit_bytes();
+        match size {
+            Some(bytes) if bytes > limit => format!("Exported {name} ({} / {} Bancho limit — over limit)", format_byte_size(bytes), format_byte_size(limit)),
+            Some(bytes) => format!("Exported {name} ({} / {} Bancho limit)", format_byte_size(bytes), format_byte_size(limit)),
+            None => format!("Exported {name}"),
+        }
+    }
+
     pub(crate) fn finish_export_osz(&mut self, target: PathBuf, result: Result<(OszExport, Option<u64>), String>) {
         match result {
             Ok((OszExport::Exported, size)) => {
                 let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "export.osz".into());
-                let limit = self.bancho_osz_limit_bytes();
-                self.shell.status = match size {
-                    Some(bytes) if bytes > limit => {
-                        format!("Exported {name} ({} / {} Bancho limit — over limit)", format_byte_size(bytes), format_byte_size(limit))
-                    }
-                    Some(bytes) => format!("Exported {name} ({} / {} Bancho limit)", format_byte_size(bytes), format_byte_size(limit)),
-                    None => format!("Exported {name}"),
-                };
+                self.shell.status = self.exported_osz_status(&name, size);
             }
             Ok((outcome @ OszExport::TargetInsideFolder, _)) => {
                 self.shell.error = Some(refusals::export_osz(&outcome));
