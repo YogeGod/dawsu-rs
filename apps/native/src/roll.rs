@@ -477,7 +477,7 @@ impl Roll {
                     let path = || payload["path"].as_str().unwrap_or_default().to_string();
                     let told = match payload["kind"].as_str() {
                         Some("load_soundfont") => Some(("SoundFont loaded", path())),
-                        Some("load_dawsuks") => Some(("Opened Keysound project", path())),
+                        Some("load_dawsuks") => Some(("Keysound tracks opened", app.status().to_string())),
                         Some("sync_to_objects") => {
                             self.summary.as_ref().and_then(|s| s.sync_result.as_ref()).map(|r| ("Synced to beatmap objects", sync_text(r)))
                         }

@@ -8,6 +8,7 @@
 - **Keep my edits** works. When you save the map in osu! while you have unsaved hits in dawsu!, it puts them on the new version, and **Ctrl+S** works after it. Before, every Save was refused. dawsu! says how many of your hits have no object any more, and asks before the sound of a slider that moved is dropped.
 - With Live Sync, a hitsound difficulty no longer gets a second circle at a time where you drew a hit.
 - What you record with a MIDI keyboard lands only in the view you play in: in Keysounds in the track, in Hitsounds and Drums on the lanes. Before, a melody for a keysound track also left hits on lanes that were not on the screen.
+- **Open keysound project…** copies the tracks of a `.dawsuks` file into the difficulty. They stay with it after Save, a switch or a restart, also in a project. **Ctrl+S** no longer writes into the file you opened, and one Ctrl+Z brings back the tracks that were there.
 - Time signatures, bookmarks and the song offset stay when dawsu! reloads a map that you saved in osu!. Before, changes since the last Save went back.
 - **Save your project as one file.** **File > Save project as…** makes a `.dawsuhs` file with the whole mapset, the song, your samples, lanes, effects, kit, Shared Base, volume curves and keysounds. Open it on any computer and go on where you were. Plug-ins, SoundFonts and videos are not in it: dawsu! names the ones that are missing and keeps their settings.
 - While a project is open, **Ctrl+S** saves into the file and the map in osu! stays as it is. dawsu! keeps the last five versions.

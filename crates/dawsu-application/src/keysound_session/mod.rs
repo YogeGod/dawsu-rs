@@ -11,6 +11,9 @@ mod persistence;
 #[cfg(test)]
 mod recording_tests;
 mod render;
+mod replace;
+#[cfg(test)]
+mod replace_tests;
 mod staged;
 
 use crate::Application;
@@ -201,14 +204,8 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 app.bump_view_revision();
             }
         }
-        "undo" => {
-            if app.keysound.keysound_history.undo(&mut app.keysound.keysounds.document) {
-                crate::keysound_ops::on_document_changed(app, true);
-                app.bump_view_revision();
-            }
-        }
-        "redo" => {
-            if app.keysound.keysound_history.redo(&mut app.keysound.keysounds.document) {
+        "undo" | "redo" => {
+            if replace::step(app, kind == "undo") {
                 crate::keysound_ops::on_document_changed(app, true);
                 app.bump_view_revision();
             }
@@ -221,8 +218,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
         }
         "load_dawsuks" => {
             let path = payload.get("path").and_then(|v| v.as_str()).map(PathBuf::from).ok_or("Missing .dawsuks path")?;
-            let loaded_path = load_dawsuks_from(app, path)?;
-            app.shell.status = format!("Opened Keysound project ({}).", dawsu_foundation::display_path(&loaded_path));
+            app.shell.status = load_dawsuks_from(app, path)?;
             app.keysound.keysound_history.revision = app.keysound.keysound_history.revision.saturating_add(1);
             crate::keysound_ops::on_document_changed(app, true);
             app.bump_view_revision();

@@ -133,6 +133,12 @@ impl AsyncJobsState {
         (self.mixer_fx_add, self.mixer_fx_result) = (None, None);
     }
 
+    /// The keysound tracks go away: a plug-in that still loads for one of them, or that nobody took
+    /// yet, must not land on the next tracks.
+    pub(crate) fn drop_keysounds_vst3_load(&mut self) {
+        (self.keysounds_vst3_load, self.keysounds_vst3_load_result) = (None, None);
+    }
+
     pub(crate) fn is_active(&self) -> bool {
         self.vst3_scan.is_some()
             || self.drum_vst_bounce.is_some()
