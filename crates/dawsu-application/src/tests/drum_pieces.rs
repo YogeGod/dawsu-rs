@@ -450,3 +450,27 @@ fn two_sounds_with_the_same_file_stay_two_sounds() {
     kit.click(ToolKind::Draw, 1000.0, kit.scene[0]);
     assert_eq!(kit.at(1000.0), [(0, Some(80))]);
 }
+
+#[test]
+fn a_deleted_sound_stays_deleted_through_song_undo_and_the_window_brings_it_back_in_its_lane() {
+    let scratch = Scratch::new("piece-delete");
+    let mut kit = grouped(&scratch);
+    let pieces = |kit: &Kit| kit.drums.active_map(&kit.app).unwrap().rows.iter().filter(|r| r.piece.is_some()).count();
+    kit.drums.track_window_edits(&kit.app);
+    let before = kit.order();
+    kit.act(DrumMapAction::RemoveRows { row_indexes: vec![kit.rows[1]] });
+    kit.drums.track_window_edits(&kit.app);
+    assert_eq!((kit.order().len(), pieces(&kit)), (before.len() - 1, 2));
+    kit.drums.step_window_edits(&mut kit.app, &kit.map, false).unwrap();
+    assert_eq!((kit.order(), pieces(&kit)), (before.clone(), 3));
+
+    kit.act(DrumMapAction::RemoveRows { row_indexes: kit.rows[1..].to_vec() });
+    kit.drums.track_window_edits(&kit.app);
+    assert_eq!(pieces(&kit), 0, "one sound is no group");
+    assert_eq!(kit.drums.window_steps(), (true, false));
+
+    kit.undo();
+    assert_eq!((kit.order().len(), pieces(&kit)), (before.len() - 2, 0), "Undo of the grouping brings no drum back");
+    kit.drums.track_window_edits(&kit.app);
+    assert_eq!(kit.drums.window_steps(), (false, false), "the window's Undo starts over after a song Undo");
+}

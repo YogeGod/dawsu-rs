@@ -410,6 +410,10 @@ pub(crate) fn remove_rows(preset: &mut DrumMap, row_indexes: &[usize]) -> Result
     }
     let mut index = 0..;
     preset.rows.retain(|_| index.next().is_some_and(|i| !row_indexes.contains(&i)));
+    // A drum left alone in its unfolding lane is a lane of its own again.
+    let alone = |i: &usize| preset.rows[*i].piece.as_ref().is_some_and(|piece| preset.piece_rows(piece).len() == 1);
+    let alone: Vec<usize> = (0..preset.rows.len()).filter(alone).collect();
+    alone.into_iter().for_each(|i| preset.rows[i].piece = None);
     Ok(())
 }
 

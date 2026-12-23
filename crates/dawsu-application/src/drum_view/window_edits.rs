@@ -197,15 +197,17 @@ impl DrumView {
     }
 
     fn hide_unused_picked_lanes(&mut self, app: &mut Application) {
-        let Some(document) = app.doc_session.document.as_mut() else { return };
+        let Some(document) = app.document() else { return };
         let Some(kit) = self.per_diff.get(&document.path) else { return };
         let lanes = document.composer.hitsounds().lanes();
         let played: HashSet<&SampleIdentity> =
             kit.preset.rows.iter().filter_map(|row| lane_for_key(row.lane.as_deref()?, lanes)).map(|i| &lanes[i].identity).collect();
         let (keep, hide): (Vec<_>, Vec<_>) = std::mem::take(&mut self.picked_lanes.lanes).into_iter().partition(|lane| played.contains(lane));
         if !hide.is_empty() {
+            let active = app.active_lane_slot();
+            let Some(document) = app.doc_session.document.as_mut() else { return };
             document.composer.history.update_external(|hits| hide.iter().for_each(|lane| hits.set_lane_hidden(lane, true)));
-            app.bump_view_revision();
+            app.restore_active_lane(active);
         }
         self.picked_lanes = PickedLanes { at: song_version(app), lanes: keep };
     }
