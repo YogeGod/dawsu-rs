@@ -3,8 +3,11 @@ use super::{Assets, StagedMix, name_is_reserved};
 use crate::STANDARD_SILENT_WAV;
 use crate::sample_checks::is_blank_wav;
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
-use dawsu_hitsounding::{Hitsounds, LaneSource, rules};
+use dawsu_hitsounding::{Hitsounds, rules};
 use std::collections::BTreeSet;
+
+/// The set, name and bytes of a blank hitnormal.
+pub(super) type Blank = (SampleSet, String, Vec<u8>);
 
 pub(super) struct Blanks {
     reserved: BTreeSet<String>,
@@ -46,55 +49,40 @@ impl Blanks {
         Ok(Self { reserved, pending, existing })
     }
 
-    pub(super) fn choose<'s>(
-        &self,
-        assets: &Assets,
-        staged: impl Iterator<Item = &'s StagedMix> + Clone,
-        index: u32,
-        object: SampleSet,
-    ) -> Option<(SampleSet, String, Vec<u8>)> {
-        let mut free = None;
-        for set in [object, SampleSet::Soft, SampleSet::Normal, SampleSet::Drum] {
-            let name = rules::sample_file_name(set, Sound::Hit(Hitsound::Normal), CustomIndex::new(index))?;
-            let stem = name.strip_suffix(".wav")?;
-            if self.pending.contains(stem) || name_is_reserved(&name, &self.pending) || self.existing.contains(stem) {
-                continue;
-            }
-            if let Some(m) = staged.clone().find(|m| m.path.file_stem().is_some_and(|s| s.to_str().is_some_and(|s| s.eq_ignore_ascii_case(stem)))) {
-                if is_blank_wav(&m.wav) {
-                    // The name as it is on disk, also when it has capitals.
-                    return Some((set, m.path.file_name()?.to_str()?.to_owned(), m.wav.clone()));
-                }
-                continue;
-            }
-            if self.existing.contains(&name) {
-                let actual = assets.folder_files.iter().find(|n| n.eq_ignore_ascii_case(&name))?;
-                // osu! may find another file for it first, such as one in the Gameplay folder.
-                if rules::standard_plays(&assets.folder_index, set, Hitsound::Normal, index as i32).is_some_and(|played| played == *actual)
-                    && let Ok(path) = crate::safe_child(assets.root, actual)
-                    && std::fs::metadata(&path).is_ok_and(|m| m.len() == 44)
-                    && let Ok(bytes) = std::fs::read(path)
-                    && is_blank_wav(&bytes)
-                {
-                    return Some((set, actual.clone(), bytes));
-                }
-            } else if free.is_none()
-                && !self.reserved.contains("*")
-                && !self.reserved.contains(stem)
-                && !name_is_reserved(&name, &self.reserved)
-                && !name_is_reserved(&name, &self.existing)
-                && rules::standard_plays_skin(&assets.folder_index, set, Hitsound::Normal, index as i32)
-            {
-                free = Some((set, name, STANDARD_SILENT_WAV.to_vec()));
-            }
-        }
-        free
+    /// The object keeps its own set, so that it gets its hitnormal back when Silent hitnormals goes
+    /// off. Another set stands in for it only when that name is in use, always the same one.
+    pub(super) fn choose<'s>(&self, assets: &Assets, staged: impl Iterator<Item = &'s StagedMix> + Clone, index: u32, object: SampleSet) -> Option<Blank> {
+        [object, SampleSet::Soft, SampleSet::Normal, SampleSet::Drum].into_iter().find_map(|set| self.of_set(assets, staged.clone(), index, set))
     }
-}
 
-pub(super) fn custom(assets: &Assets, lane: &SampleIdentity) -> bool {
-    matches!(lane, SampleIdentity::Standard {index,..} if index.get()>0)
-        && matches!(assets.source.lane(lane).map(|l|&l.source),Some(LaneSource::File(name)) if rules::read_sample_file_name(name).as_ref()==Some(lane))
+    /// The blank there already, or a new one when nothing plays that name.
+    fn of_set<'s>(&self, assets: &Assets, mut staged: impl Iterator<Item = &'s StagedMix>, index: u32, set: SampleSet) -> Option<Blank> {
+        let name = rules::sample_file_name(set, Sound::Hit(Hitsound::Normal), CustomIndex::new(index))?;
+        let stem = name.strip_suffix(".wav")?;
+        if self.pending.contains(stem) || name_is_reserved(&name, &self.pending) || self.existing.contains(stem) {
+            return None;
+        }
+        if let Some(m) = staged.find(|m| m.path.file_stem().is_some_and(|s| s.to_str().is_some_and(|s| s.eq_ignore_ascii_case(stem)))) {
+            // The name as it is on disk, also when it has capitals.
+            return is_blank_wav(&m.wav).then(|| Some((set, m.path.file_name()?.to_str()?.to_owned(), m.wav.clone()))).flatten();
+        }
+        if self.existing.contains(&name) {
+            let actual = assets.folder_files.iter().find(|n| n.eq_ignore_ascii_case(&name))?;
+            // osu! may find another file for it first, such as one in the Gameplay folder.
+            if rules::standard_plays(&assets.folder_index, set, Hitsound::Normal, index as i32).is_none_or(|played| played != *actual) {
+                return None;
+            }
+            let path = crate::safe_child(assets.root, actual).ok()?;
+            std::fs::metadata(&path).ok().filter(|m| m.len() == 44)?;
+            return std::fs::read(path).ok().filter(|bytes| is_blank_wav(bytes)).map(|bytes| (set, actual.clone(), bytes));
+        }
+        let free = !self.reserved.contains("*")
+            && !self.reserved.contains(stem)
+            && !name_is_reserved(&name, &self.reserved)
+            && !name_is_reserved(&name, &self.existing)
+            && rules::standard_plays_skin(&assets.folder_index, set, Hitsound::Normal, index as i32);
+        free.then(|| (set, name, STANDARD_SILENT_WAV.to_vec()))
+    }
 }
 
 fn reserved_names(root: &std::path::Path, listing: &[String]) -> Result<BTreeSet<String>, String> {

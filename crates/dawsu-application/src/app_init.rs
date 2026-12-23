@@ -121,6 +121,7 @@ impl Application {
                 external_osu_changed: false,
                 sample_watch: sample_watch::Watch::default(),
                 osu_watch: osu_watch::OsuWatch::default(),
+                silent_switch_decides: Default::default(),
                 played_on_disk: Default::default(),
             },
             playback: PlaybackState {
@@ -196,6 +197,7 @@ impl Application {
                 output_review: None,
                 output_copies: Default::default(),
                 export: export::Slot::default(),
+                on_save: None,
                 saves: Default::default(),
                 pending_save_review: None,
                 output_problems: Vec::new(),

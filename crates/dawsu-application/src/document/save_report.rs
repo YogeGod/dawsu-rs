@@ -9,6 +9,10 @@ pub struct SaveReport {
     pub cleaned_greenlines: usize,
     /// Green lines this Save added beyond the ones the difficulty had (each change and its restore line).
     pub added_greenlines: usize,
+    /// How the Silent hitnormals switch was for this Save.
+    pub(crate) silent_hitnormals: bool,
+    /// The hits written with a silent hitnormal.
+    pub silent_hits: usize,
     pub(crate) written: Hitsounds,
     pub(crate) drawn: Hitsounds,
     pub(crate) mixed: Option<Hitsounds>,

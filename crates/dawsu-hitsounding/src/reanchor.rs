@@ -6,7 +6,7 @@
 //! on-disk object identities and baselines while preserving unsaved local hits and keeping all
 //! [`MomentId`] indices (referenced by sound-set placements) valid.
 
-use crate::model::{Hitsounds, MomentId, ObjectId, Place, with_set};
+use crate::model::{Hitsounds, Moment, MomentId, ObjectId, Place, with_set};
 use dawsu_foundation::SampleIdentity;
 use std::collections::BTreeMap;
 
@@ -202,6 +202,12 @@ impl Hitsounds {
         if self.moments[id.0].place != Place::NoObject {
             self.moments[id.0].remember_baseline();
         }
+    }
+
+    /// Counts `id` as changed where it differs from `saved`, the same moment as the difficulty has
+    /// it. A moment put back to what the mapper drew ([`Self::restore_moment_hits`]) does not.
+    pub fn compare_with(&mut self, id: MomentId, saved: &Moment) {
+        self.moments[id.0].baseline = saved.baseline.clone();
     }
 
     /// Clears all hits, per-hit volumes/colors, and baseline on `id` (used when an unmodified

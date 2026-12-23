@@ -2,7 +2,7 @@
 //! Layer 6 `dawsu-application`.
 
 use crate::MixFormat;
-use dawsu_hitsounding::copy::{CopyOptions, FallbackSound, SliderEndMuteOptions};
+use dawsu_hitsounding::copy::{CopyCollisionPolicy, CopyOptions, FallbackSound, SliderEndMuteOptions};
 use dawsu_hitsounding::index_packing::AdditionOnlyNormal;
 use dawsu_hitsounding::tick_render::TickPolicy;
 use serde::{Deserialize, Serialize};
@@ -144,6 +144,40 @@ pub struct ExportChoices {
     /// Apply the green-line-only master volume curve on export.
     #[serde(default = "default_true")]
     pub apply_volume_envelope: bool,
+    /// A Save by hand also runs this Export (the menu beside Save). Off for older maps.
+    #[serde(default)]
+    pub on_save: bool,
+}
+
+impl ExportChoices {
+    /// The Export these choices ask for, into `others`: the map's other difficulties.
+    pub fn options(&self, others: Vec<PathBuf>) -> ExportOptions {
+        let left_out = |path: &PathBuf| path.file_name().is_some_and(|name| self.left_out.iter().any(|left| *left == name.to_string_lossy()));
+        ExportOptions {
+            targets: others.into_iter().filter(|path| !left_out(path)).collect(),
+            copy: CopyOptions {
+                leniency: self.match_within,
+                collision_policy: if self.later_wins { CopyCollisionPolicy::LaterWins } else { CopyCollisionPolicy::Merge },
+                copy_volumes: self.copy_volumes,
+                slider_end_mute: self.slider_end_mute.clone(),
+                fallback_sound: self.fallback_sound,
+                ..CopyOptions::default()
+            },
+            base: self.base,
+            slider_audio: self.slider_audio,
+            auto_fix_staged_mixes: self.auto_fix_staged_mixes,
+            mix_format: self.mix_format,
+            write_mode: self.write_mode,
+            hitsound_only_dir: None,
+            single_format: self.single_format,
+            addition_only_normal: self.addition_only_normal,
+            tick_policy: self.tick_policy,
+            allow_schema_growth: self.allow_schema_growth,
+            auto_cleanup_stale: self.auto_cleanup_stale,
+            take_over_samples: self.take_over_samples,
+            apply_volume_envelope: self.apply_volume_envelope,
+        }
+    }
 }
 
 impl Default for ExportChoices {
@@ -167,6 +201,7 @@ impl Default for ExportChoices {
             auto_cleanup_stale: true,
             take_over_samples: false,
             apply_volume_envelope: true,
+            on_save: false,
         }
     }
 }
@@ -184,4 +219,6 @@ pub enum Stale {
     Map,
     /// The merge settings the base difficulty was previewed with changed.
     MergeSettings,
+    /// Silent hitnormals was switched on or off.
+    SilentHitnormals,
 }

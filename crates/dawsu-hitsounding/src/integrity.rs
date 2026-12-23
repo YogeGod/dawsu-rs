@@ -196,7 +196,7 @@ fn compare(expected: &Hitsounds, moments: &[MomentReport], problems: &[SaveProbl
     let covered_times: HashSet<u64> = moments
         .iter()
         .filter_map(|r| match r.outcome {
-            MomentOutcome::Matched { target_time, .. } | MomentOutcome::DisplacedByLaterMoment { target_time } => Some(target_time.ms().to_bits()),
+            MomentOutcome::Matched { target_time, .. } | MomentOutcome::DisplacedByLaterMoment { target_time, .. } => Some(target_time.ms().to_bits()),
             _ => None,
         })
         .collect();

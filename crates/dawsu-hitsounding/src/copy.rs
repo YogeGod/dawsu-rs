@@ -8,20 +8,22 @@
 //! A pile-up of source moments that needs a new sample is a save problem with its mix as data.
 //! Application chooses sample indexes and identifies silent mapset files.
 
-use crate::compile::{Compiled, Placement, SaveProblem, compile, mix_problem};
+use crate::compile::{SaveProblem, mix_problem};
 use crate::decompile::{Decompiled, decompile};
 use crate::index_packing::AdditionOnlyNormal;
 use crate::lazer::control_points::{CONTROL_POINT_LENIENCY, ControlPoints, offset_for};
-use crate::model::{Hitsounds, LaneSource, Moment, MomentId, ObjectId, Place};
+use crate::model::{Hitsounds, Moment, MomentId, ObjectId, Place};
 use crate::rules::{self, MINIMUM_PLAYED_VOLUME, played_volume};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, SongTime, Sound};
-use dawsu_osu_format::{FolderIndex, OsuFile, find_case_insensitive};
+use dawsu_osu_format::{FolderIndex, OsuFile};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 mod keep_volumes;
+mod left_out;
 mod matching;
 #[path = "copy_slider.rs"]
 mod slider;
+mod storyboard;
 use matching::{Matches, match_moments};
 pub use matching::{MomentOutcome, MomentReport};
 
@@ -210,6 +212,9 @@ pub struct CopyOptions {
     pub silent_normal_index: Option<u32>,
     /// Targets (indexes into the targets, in order) that keep their own volumes ([`keep_volumes`]).
     pub keep_volumes: Vec<usize>,
+    /// Export: a hit that does not fit is left out and the rest is copied ([`left_out`]). Off, it
+    /// stays a problem in the plan and the caller decides.
+    pub leave_out: bool,
 }
 
 impl Default for CopyOptions {
@@ -241,6 +246,7 @@ impl Default for CopyOptions {
             addition_only_normal: AdditionOnlyNormal::Silent,
             silent_normal_index: None,
             keep_volumes: Vec::new(),
+            leave_out: false,
         }
     }
 }
@@ -270,7 +276,12 @@ pub struct TargetPlan {
     /// The target with its new hitsounds: write it over the target's own file (`save_over`).
     pub file: OsuFile,
     /// Compile's save problems, and pile-ups that need a sample mix; each such moment keeps its sound.
+    /// With `CopyOptions::leave_out` only the ones a mix can write.
     pub problems: Vec<SaveProblem>,
+    /// With `CopyOptions::leave_out`: each object whose new sound does not fit, once, by time.
+    pub left_out: Vec<SaveProblem>,
+    /// The problems of `problems` that no compile gives back: pile-ups of source moments.
+    pile_ups: Vec<SaveProblem>,
     /// Source moments with no target moment within the leniency, by their time in the source.
     pub dropped: Vec<SongTime>,
     /// Earlier source moments replaced by a later match, in target order.
@@ -688,12 +699,12 @@ fn plan_target(
         true,
     )
     .len();
-    let (muted, muted_indices) = if options.slider_end_mute.enabled || options.mute_slider_ends {
+    let (mut muted, muted_indices) = if options.slider_end_mute.enabled || options.mute_slider_ends {
         mute_ends(&mut to, target, &target_cp, target_offset, &matched_indices, options, &mut changed, &mut changed_moments)
     } else {
         (0, HashSet::new())
     };
-    let mut fallback_applied = 0;
+    let mut fallback_applied = HashSet::new();
     if options.copy_hitsounds
         && let Some(fb) = options.fallback_sound
     {
@@ -707,7 +718,7 @@ fn plan_target(
             if matched.contains_key(&i) || muted_indices.contains(&i) || matches!(m.place(), Place::NoObject) {
                 continue;
             }
-            fallback_applied += 1;
+            fallback_applied.insert(i);
             if set_moment(&mut to, MomentId(i), &fb_lanes, fb_volume) && changed_moments.insert(i) {
                 changed += 1;
             }
@@ -717,21 +728,22 @@ fn plan_target(
         copy_bodies(source, &mut to, &before, &matched, &from, options);
     }
 
-    let (mut file, compile_problems) = match compile(target, &to, Placement::GreenLines, cancel, &mut |_, _| {}) {
-        Compiled::Done { file, problems } => (file, problems),
-        Compiled::Cancelled => return None,
-    };
-    problems.extend(compile_problems);
-    if options.copy_storyboarded_samples {
-        copy_storyboard_samples(source_file, &mut file, &to, &target_times, folder_files, options);
+    let storyboard = left_out::Storyboard { source_file, target_times: &target_times, folder_files, options };
+    let left_out::Written { file, problems, left_out, pile_ups } = left_out::compile_target(target, &mut to, problems, &storyboard, Vec::new(), cancel)?;
+    for (i, _) in before.iter().enumerate().filter(|(_, m)| left_out.iter().any(|problem| problem.place == m.place())) {
+        changed -= usize::from(changed_moments.contains(&i));
+        muted -= usize::from(muted_indices.contains(&i));
+        fallback_applied.remove(&i);
     }
-    problems.sort_by(|a, b| a.time.ms().total_cmp(&b.time.ms()));
+    matching::mark_left_out(&mut moments, &left_out);
     let (dropped, slider_placements, rescued) = slider::plan(dropped, &from, to.bodies(), target_offset - source_offset, options, cancel)?;
     matching::mark_rescued(&mut moments, rescued);
     let dropped = dropped.into_iter().map(|s| from[s].time()).collect();
     Some(TargetOutcome::Planned(Box::new(TargetPlan {
         file,
         problems,
+        left_out,
+        pile_ups,
         dropped,
         collisions,
         slider_placements,
@@ -741,7 +753,7 @@ fn plan_target(
         mute_candidates,
         kept_from_silent,
         merged,
-        fallback_applied,
+        fallback_applied: fallback_applied.len(),
         expected_hitsounds: to,
         moments,
     })))
@@ -922,71 +934,9 @@ fn copy_bodies(source: &Hitsounds, to: &mut Hitsounds, before: &[Moment], matche
     }
 }
 
-/// A sample file as osu! finds it: the folder's file with that name, or with that name and
-/// another extension, lower-cased with `/` (old `Canonical`).
-fn canonical(folder_files: &[String], path: &str) -> String {
-    let stem = |p: &str| {
-        let p = p.replace('\\', "/");
-        match p.rfind('.') {
-            Some(dot) if !p[dot..].contains('/') => p[..dot].to_lowercase(),
-            _ => p.to_lowercase(),
-        }
-    };
-    let found = find_case_insensitive(folder_files, path).map(str::to_string).or_else(|| folder_files.iter().find(|f| stem(f) == stem(path)).cloned());
-    found.unwrap_or_else(|| path.to_string()).replace('\\', "/").to_lowercase()
-}
-
-/// Storyboard samples (old app, Mapping Tools): Overwrite everything removes the target's first;
-/// a source sample is skipped when a target moment within the leniency already plays its file (or,
-/// stricter, whenever there is one), and never doubled.
-fn copy_storyboard_samples(source_file: &OsuFile, file: &mut OsuFile, to: &Hitsounds, target_times: &[f64], folder_files: &[String], o: &CopyOptions) {
-    let clear = o.mode == CopyMode::OverwriteEverything;
-    let key = |time: f64, layer: &str, path: &str, volume: f32| (time.to_bits(), layer.to_string(), path.to_lowercase(), volume.to_bits());
-    let mut existing: HashSet<(u64, String, String, u32)> = HashSet::new();
-    for s in file.storyboard_samples() {
-        if clear {
-            let _ = file.remove_storyboard_sample(s.line);
-        } else {
-            existing.insert(key(s.time, &s.layer, &s.path, s.volume));
-        }
-    }
-    for s in source_file.storyboard_samples() {
-        let near: Vec<usize> = (0..target_times.len()).filter(|&i| (target_times[i] - s.time).abs() <= o.leniency).collect();
-        if o.ignore_whenever_hitsound && !near.is_empty() {
-            continue;
-        }
-        if o.ignore_hitsound_satisfied_samples {
-            let wanted = canonical(folder_files, &s.path);
-            let playing = near.iter().any(|&i| {
-                to.moments()[i].hits().any(|h| matches!(to.lane(h).map(|l| &l.source), Some(LaneSource::File(name)) if canonical(folder_files, name) == wanted))
-            });
-            if playing {
-                continue;
-            }
-        }
-        if !existing.insert(key(s.time, &s.layer, &s.path, s.volume)) {
-            continue;
-        }
-        // The path field as the source writes it (old app `HitsoundCopier`), quotes and all.
-        file.insert_storyboard_sample(&format!("Sample,{},{},{},{}", number(s.time), s.layer, s.raw_path, number(f64::from(s.volume))));
-    }
-}
-
-/// A number with at most three decimals and no trailing zeros (.NET `0.###`).
-fn number(v: f64) -> String {
-    let text = format!("{:.3}", v);
-    let text = text.trim_end_matches('0').trim_end_matches('.');
-    if text == "-0" { "0".into() } else { text.to_string() }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn numbers_print_like_dotnet_s_three_decimals() {
-        assert_eq!((number(1500.0), number(12.25), number(0.0004), number(80.0)), ("1500".into(), "12.25".into(), "0".into(), "80".into()));
-    }
 
     fn test_map(objects: &str) -> OsuFile {
         let text = format!(

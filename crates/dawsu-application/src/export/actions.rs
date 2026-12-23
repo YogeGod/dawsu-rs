@@ -1,14 +1,11 @@
 //! `Application` Export preview, listening, run, polling, and background worker actions.
 
 use super::slot::{ExportPreview, ExportStatus, PendingManifestCommit, Running};
-use super::{ExportChoices, ExportOptions, ExportWriteMode, PreviewOrigin, Stale, transaction, volume_curves};
+use super::{ExportChoices, ExportOptions, ExportWriteMode, PreviewOrigin, Stale};
 use crate::{Application, export_manifest, output};
-use dawsu_hitsounding::index_packing::AdditionOnlyNormal;
-use dawsu_hitsounding::tick_render::TickPolicy;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
 
 impl Application {
     /// Previews one Export target difficulty's planned hitsounds over the song without writing files.
@@ -87,7 +84,11 @@ impl Application {
             .filter(|path| !options.targets.contains(path))
             .filter_map(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
             .collect();
+        let silent = self.shell.preferences.silent_hitnormals;
         if let Some(document) = self.doc_session.document.as_mut() {
+            // The switch beside Save goes before the map's own choice, and never replaces it.
+            let own_choice = document.export_choices.as_ref().filter(|_| silent).map(|choices| choices.addition_only_normal);
+            let on_save = document.export_choices.as_ref().is_some_and(|choices| choices.on_save);
             document.export_choices = Some(ExportChoices {
                 left_out,
                 match_within: options.copy.leniency,
@@ -101,14 +102,16 @@ impl Application {
                 auto_fix_staged_mixes: options.auto_fix_staged_mixes,
                 write_mode: options.write_mode,
                 single_format: options.single_format,
-                addition_only_normal: options.addition_only_normal,
+                addition_only_normal: own_choice.unwrap_or(options.addition_only_normal),
                 tick_policy: options.tick_policy,
                 allow_schema_growth: options.allow_schema_growth,
                 auto_cleanup_stale: options.auto_cleanup_stale,
                 take_over_samples: options.take_over_samples,
                 apply_volume_envelope: options.apply_volume_envelope,
+                on_save,
             });
         }
+        let options = ExportOptions { addition_only_normal: self.addition_only_normal(options.addition_only_normal), ..options };
         self.save_export.export.stop();
         self.save_export.export.preview = None;
         self.save_export.export.problems.clear();
@@ -149,6 +152,7 @@ impl Application {
             None => Some(Stale::Map),
             // Merge settings change only what the base difficulty writes; Copy does not use them yet.
             Some(d) if preview.plan.generated.is_some() && d.export_settings != preview.settings => Some(Stale::MergeSettings),
+            Some(_) if self.addition_only_normal(preview.options.addition_only_normal) != preview.options.addition_only_normal => Some(Stale::SilentHitnormals),
             Some(_) => None,
         }
     }
@@ -162,7 +166,7 @@ impl Application {
             stale_reason: slot.preview.as_ref().and_then(|preview| self.staleness(preview)),
             waiting: slot.waiting.is_some(),
             running: slot.running.is_some(),
-            progress: slot.running.as_ref().and_then(|running| running.progress.lock().ok().and_then(|current| *current)),
+            progress: slot.running.as_ref().and_then(|running| running.worker.progress.lock().ok().and_then(|current| *current)),
             problems: &slot.problems,
             error: slot.error.as_deref(),
             writing: slot.writing,
@@ -196,7 +200,7 @@ impl Application {
 
     /// Answers with the write's id, which the window matches against `write_id`.
     pub(crate) fn run_export_in(&mut self, preview_id: u64, backups: PathBuf) -> Result<u64, String> {
-        if self.is_busy() {
+        if self.is_busy() || self.exports_after_save() {
             return Err("Wait for the current job to finish.".into());
         }
         if self.is_stroke_open() {
@@ -206,27 +210,8 @@ impl Application {
         if !matches {
             return Err("The map or the options changed since this preview. Preview again.".into());
         }
-        if !self.save_export.export.preview.as_ref().is_some_and(|p| p.plan.verification.passed) {
-            let reason = self
-                .save_export
-                .export
-                .preview
-                .as_ref()
-                .and_then(|p| {
-                    p.plan.verification.first_error.clone().or_else(|| {
-                        p.plan.verification.files.iter().find(|f| !f.passed).and_then(|f| {
-                            f.checks.iter().find(|c| !c.passed).map(|c| {
-                                if c.detail.is_empty() {
-                                    format!("{} ({})", f.file_name, c.label)
-                                } else {
-                                    format!("{} ({}: {})", f.file_name, c.label, c.detail)
-                                }
-                            })
-                        })
-                    })
-                })
-                .unwrap_or_else(|| "Read-back verification failed.".into());
-            return Err(format!("Read-back check failed before writing: {reason}"));
+        if let Some(reason) = self.save_export.export.preview.as_ref().and_then(|preview| failed_check(&preview.plan)) {
+            return Err(reason);
         }
         let mut preview = self.save_export.export.preview.take().expect("checked above");
         let copies = crate::default_copies::put_back(&mut preview.plan, &preview.held_copies, &preview.write_copies);
@@ -236,23 +221,25 @@ impl Application {
         }
 
         // Direct write: defer ownership manifest commit & stale cleanup until the write succeeds.
-        let mapset_root = preview.plan.source.parent().ok_or("Missing mapset folder")?.to_owned();
+        let payload = self.manifest_commit(&mut preview.plan, &preview.options, &backups)?;
         let stamp = self.save_export.export.stamp.take().ok_or("Preview Export again.")?;
-        let retained_names = self.document_keeps();
-        let tick_writes = std::mem::take(&mut preview.plan.tick_writes);
-        let payload = PendingManifestCommit {
-            mapset_root,
-            backups: backups.clone(),
-            staged_manifest_entries: Vec::new(),
-            tick_writes,
-            active_sample_names: BTreeSet::new(),
-            retained_names,
-            auto_cleanup_stale: preview.options.auto_cleanup_stale,
-            take_over_samples: preview.options.take_over_samples,
-            keep: self.keep_context(),
-        };
         self.write_reviewed(preview.plan, backups, Some((payload, stamp)));
         Ok(self.save_export.export.begin_write())
+    }
+
+    /// What the Direct write of `plan` records once it succeeded, and what it cleans up then.
+    pub(super) fn manifest_commit(&self, plan: &mut output::WritePlan, options: &ExportOptions, backups: &Path) -> Result<PendingManifestCommit, String> {
+        Ok(PendingManifestCommit {
+            mapset_root: plan.source.parent().ok_or("Missing mapset folder")?.to_owned(),
+            backups: backups.to_owned(),
+            staged_manifest_entries: Vec::new(),
+            tick_writes: std::mem::take(&mut plan.tick_writes),
+            active_sample_names: BTreeSet::new(),
+            retained_names: self.document_keeps(),
+            auto_cleanup_stale: options.auto_cleanup_stale,
+            take_over_samples: options.take_over_samples,
+            keep: self.keep_context(),
+        })
     }
 
     /// Collects a finished preview and starts waiting options once main is free.
@@ -289,7 +276,7 @@ impl Application {
             self.jobs.busy = false;
         }
         if let Some(running) = &self.save_export.export.running {
-            match running.receive.try_recv() {
+            match running.worker.receive.try_recv() {
                 Ok((result, problems)) => {
                     let (id, generation, hs_mode, clean_redundant_greenlines) =
                         (running.id, running.generation, running.hs_mode, running.clean_redundant_greenlines);
@@ -373,6 +360,7 @@ impl Application {
             || self.jobs.busy
             || self.is_stroke_open()
             || self.save_export.export.cleaning_up()
+            || self.exports_after_save()
         {
             return;
         }
@@ -388,197 +376,30 @@ impl Application {
             return;
         }
         let source = output::Source::from_document(document);
-        let defaults = self.shell.preferences.default_samples.clone();
-        let clean_redundant_greenlines = self.shell.preferences.clean_redundant_greenlines;
-        // As Generate in main: the map's merge settings, and the receipts in the project folder.
+        let (generation, hs_mode) = (self.doc_session.document_generation, document.hs_mode);
         let settings = document.export_settings.clone();
-        let projects = self.doc_session.project_root.clone();
-        let thread_settings = settings.clone();
-        let envelopes = self.export_envelopes(&options);
-        let prev_schema_len = document.export_index_schema.len();
-        let data = self.shell.data_root.clone();
-        // The Direct write's clean-up, listed in the review: the open difficulty's names now,
-        // the folder check in the worker.
-        let cleanup_keeps = (options.auto_cleanup_stale && options.write_mode == ExportWriteMode::Direct)
-            .then(|| (self.document_keeps(), self.shell.data_root.clone(), self.keep_context()));
-        let thread_options = options.clone();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let progress = Arc::new(Mutex::new(None));
-        let (send, receive) = mpsc::channel();
-        let generation = self.doc_session.document_generation;
-        let hs_mode = document.hs_mode;
-        let (thread_cancel, thread_progress) = (cancel.clone(), progress.clone());
-        let handle = std::thread::spawn(move || {
-            let (cancel, progress) = (thread_cancel, thread_progress);
-            let (envelopes, thread_options) = volume_curves::read_levels(envelopes, thread_options);
-            let mut problems = Vec::new();
-            let result = (|| {
-                let root = source.path.parent().ok_or("Missing mapset folder")?;
-                let _guard = crate::original_snapshot::lock(&data, root)?;
-                let stamp = transaction::fingerprint(&data, root)?;
-                let manifest = transaction::strict(&data, root)?;
-                let manifest_history = manifest.slider_history.clone();
-                output::export_report(
-                    &source,
-                    &output::ExportConfig { defaults: &defaults, settings: thread_settings.as_ref(), projects: projects.as_deref(), options: &thread_options },
-                    &|| cancel.load(Ordering::Relaxed),
-                    &mut problems,
-                    &mut |done, total| {
-                        if let Ok(mut current) = progress.lock() {
-                            *current = Some((done, total));
-                        }
-                    },
-                )
-                .map_err(|e| envelopes.refused(e))
-                .and_then(|mut plan| {
-                    if !thread_options.allow_schema_growth && prev_schema_len > 0 && plan.export_index_schema.as_ref().map_or(0, |s| s.len()) > prev_schema_len
-                    {
-                        return Err(
-                            "Export needed new custom sample indices, but schema growth is locked. Turn on Allow schema growth to allocate new indices.".into(),
-                        );
-                    }
-                    let pre_envelope_errors = volume_curves::apply(&mut plan, &envelopes, &thread_options, &|| cancel.load(Ordering::Relaxed))?;
-                    if thread_options.addition_only_normal != AdditionOnlyNormal::Silent {
-                        plan.details.push(format!("Addition-only hitnormal policy: {:?}.", thread_options.addition_only_normal));
-                    }
-                    if thread_options.tick_policy == TickPolicy::Render
-                        && let Some(root) = source.path.parent()
-                    {
-                        render_slider_ticks(&mut plan, &source, root, &defaults, &thread_options, &manifest_history, &|| cancel.load(Ordering::Relaxed))?;
-                    }
-                    if thread_options.write_mode == ExportWriteMode::HitsoundOnly {
-                        plan.details.push("Hitsound-only folder export: real mapset files will not be modified.".into());
-                    }
-                    // Leave it out is the default: the read-back check runs on the plan without them.
-                    let (copies, held) = crate::default_copies::hold_back(&mut plan, &source.path, &mut problems);
-                    if clean_redundant_greenlines {
-                        plan.clean_redundant_greenlines();
-                    }
-                    let is_hitsound_only = thread_options.write_mode == ExportWriteMode::HitsoundOnly;
-                    let _ = plan.verify_and_finalize(&source, &pre_envelope_errors, is_hitsound_only);
-                    let cleanup = cleanup_keeps
-                        .map(|(keeps, data_root, keep)| {
-                            let take_over = thread_options.take_over_samples;
-                            export_manifest::preview_cleanup(&data_root, &plan, &held, &manifest, keeps, take_over, &keep)
-                        })
-                        .unwrap_or_default();
-                    let stale_archive_bytes = source.path.parent().map_or(0, |root| {
-                        crate::osz_budget::sum_named_files_bytes(root, cleanup.stale_mixes.iter().chain(&cleanup.mapper_samples).map(String::as_str))
-                    });
-                    Ok((plan, copies, held, cleanup, stale_archive_bytes, stamp))
-                })
-            })();
-            let _ = send.send((result, problems));
-        });
-        self.save_export.export.running =
-            Some(Running { id, options, generation, hs_mode, settings, clean_redundant_greenlines, handle, cancel, receive, progress });
+        let clean_redundant_greenlines = self.shell.preferences.clean_redundant_greenlines;
+        let worker = self.export_check(source, &options).start();
+        self.save_export.export.running = Some(Running { id, options, generation, hs_mode, settings, clean_redundant_greenlines, worker });
         self.bump_view_revision();
     }
 }
 
-fn render_slider_ticks(
-    plan: &mut output::WritePlan,
-    source: &output::Source,
-    root: &Path,
-    defaults: &Path,
-    options: &ExportOptions,
-    manifest_history: &dawsu_hitsounding::tick_render::SliderEditHistory,
-    cancel: &dyn Fn() -> bool,
-) -> Result<(), String> {
-    let mut occupied = crate::mixes::occupied_indexes(root, &source.pending)?;
-    for mix in &plan.mixes {
-        if let Some(fname) = mix.path.file_name().and_then(|n| n.to_str())
-            && let Some(dawsu_foundation::SampleIdentity::Standard { index, .. }) = dawsu_hitsounding::rules::read_sample_file_name(fname)
-        {
-            occupied.insert(index.get());
-        }
+/// Why the plan must not be written, or `None` when its read-back check passed.
+pub(super) fn failed_check(plan: &output::WritePlan) -> Option<String> {
+    let checked = &plan.verification;
+    if checked.passed {
+        return None;
     }
-    let mut next_tick_idx = dawsu_hitsounding::tick_render::DEFAULT_BODY_SAMPLE_FIRST_INDEX.max(options.copy.start_index);
-    let mut tick_idx_by_digest: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
-    let mut total_ticks = 0usize;
-    let mut source_moments: Vec<&dawsu_hitsounding::Moment> = source.hits.moments().iter().collect();
-    source_moments.sort_by(|a, b| a.time().ms().total_cmp(&b.time().ms()));
-
-    for planned_file in &mut plan.files {
-        let diff_name = planned_file.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let (restored, removed) = manifest_history.restore_ticks(&diff_name, &planned_file.file);
-        planned_file.replace_file(restored);
-
-        let target_hits = match dawsu_hitsounding::decompile(&planned_file.file, &source.folder_files, cancel, &mut |_, _| {}) {
-            dawsu_hitsounding::Decompiled::Done(h) => h,
-            _ => continue,
-        };
-        let node_times: Vec<f64> = target_hits.moments().iter().map(|m| m.time().ms()).collect();
-        let mut writes: Vec<dawsu_hitsounding::tick_render::TickWrite> = Vec::new();
-        for body in target_hits.bodies() {
-            for tick in body.ticks() {
-                let tick_ms = tick.ms();
-                if node_times.iter().any(|&nt| (nt - tick_ms).abs() <= options.copy.leniency) {
-                    continue;
-                }
-                let mut layers: Vec<(dawsu_foundation::SampleIdentity, i32)> = Vec::new();
-                let mut max_vol = 0i32;
-                for sm in &source_moments {
-                    if (sm.time().ms() - tick_ms).abs() <= options.copy.leniency {
-                        for lane in sm.hits() {
-                            let v = sm.hit_volume(lane).clamp(5, 100);
-                            max_vol = max_vol.max(v);
-                            layers.push((lane.clone(), v));
-                        }
-                    }
-                }
-                if layers.is_empty() {
-                    continue;
-                }
-                let norm_layers: Vec<(dawsu_foundation::SampleIdentity, i32)> = layers
-                    .iter()
-                    .map(|(l, v)| {
-                        let rel = ((*v as f64 / max_vol.max(5) as f64) * 100.0).round().clamp(5.0, 100.0) as i32;
-                        (l.clone(), rel)
-                    })
-                    .collect();
-                let (ext, bytes) = crate::mixes::render_tick_sample(
-                    &source.hits,
-                    &norm_layers,
-                    root,
-                    &source.pending,
-                    defaults,
-                    options.mix_format,
-                    options.auto_fix_staged_mixes,
-                    options.single_format,
-                    cancel,
-                )?;
-                let digest = dawsu_foundation::digest::sha256_hex(&bytes);
-                let custom_index = if let Some(&existing_idx) = tick_idx_by_digest.get(&digest) {
-                    existing_idx
-                } else {
-                    while next_tick_idx <= i32::MAX as u32 && occupied.contains(&next_tick_idx) {
-                        next_tick_idx += 1;
-                    }
-                    if next_tick_idx > i32::MAX as u32 {
-                        return Err("No free custom sample index available for slider tick audio.".into());
-                    }
-                    let idx = next_tick_idx;
-                    occupied.insert(idx);
-                    next_tick_idx += 1;
-                    tick_idx_by_digest.insert(digest, idx);
-                    plan.mixes.push(crate::mixes::StagedMix::indexed_bytes(root, &format!("normal-slidertick{idx}.{ext}"), idx, bytes));
-                    crate::default_copies::mark_tick(&mut plan.mixes, &norm_layers, &source.hits);
-                    idx
-                };
-                writes.push(dawsu_hitsounding::tick_render::TickWrite {
-                    time_ms: tick_ms,
-                    sample_set: dawsu_foundation::SampleSet::Normal,
-                    custom_index,
-                    volume: max_vol.clamp(5, 100),
-                });
-            }
-        }
-        if removed > 0 || !writes.is_empty() {
-            total_ticks += crate::tick_sounds::render(planned_file, manifest_history, &diff_name, &target_hits, &writes);
-            plan.tick_writes.insert(diff_name, writes);
-        }
-    }
-    plan.details.push(format!("Rendered {total_ticks} slider tick green line(s) (with +5 ms revert)."));
-    Ok(())
+    let in_file = || {
+        let file = checked.files.iter().find(|file| !file.passed)?;
+        let check = file.checks.iter().find(|check| !check.passed)?;
+        Some(if check.detail.is_empty() {
+            format!("{} ({})", file.file_name, check.label)
+        } else {
+            format!("{} ({}: {})", file.file_name, check.label, check.detail)
+        })
+    };
+    let reason = checked.first_error.clone().or_else(in_file).unwrap_or_else(|| "Read-back verification failed.".into());
+    Some(format!("Read-back check failed before writing: {reason}"))
 }

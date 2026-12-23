@@ -179,10 +179,10 @@ impl Application {
         &self.jobs.async_jobs.drum_presets.presets
     }
 
-    /// A job that writes files runs (a bounce, a sound set save, a sample preset job). Closing
-    /// the window waits for it; `is_busy` stays narrow so the editing buttons keep working.
+    /// A job that writes files runs (a bounce, a sound set save, a sample preset job, the Export
+    /// after a Save). Closing the window waits for it; `is_busy` stays narrow so the editing buttons keep working.
     pub fn has_disk_write_in_flight(&self) -> bool {
-        self.jobs.async_jobs.has_disk_write_in_flight()
+        self.jobs.async_jobs.has_disk_write_in_flight() || self.exports_after_save()
     }
 
     pub fn sample_preset_job_running(&self) -> bool {

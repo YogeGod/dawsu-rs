@@ -368,6 +368,27 @@ fn export_target_refused_by_copy_gets_no_curve_and_review_says_so() {
     assert!(!error.contains(crate::export::volume_curves::NO_LEVEL_WRITTEN), "{error}");
 }
 
+/// A skipped difficulty before it moves neither the curve nor the volumes Copy keeps to another one.
+#[test]
+fn a_skipped_difficulty_does_not_shift_the_level_curve() {
+    let export = |name: &str, with_mania: bool| {
+        let mut rig = Rig::new(name, &["Keys", "Target"]);
+        let mania = std::fs::read(fixture("../synthetic/mania-4k-holds-keysounds.osu")).unwrap();
+        std::fs::write(&rig.targets[0], &mania).unwrap();
+        rig.curves(&[(1, impetus_curve())]);
+        let mut options = rig.options(true);
+        if !with_mania {
+            options.targets.remove(0);
+        }
+        let details = rig.export(&options);
+        assert!(says(&details, "Target.osu: Level curve written"), "{details:?}");
+        let [keys, target] = <[Vec<u8>; 2]>::try_from(rig.bytes()).unwrap();
+        assert!(keys == mania, "the mania difficulty is untouched");
+        target
+    };
+    assert!(export("volume-export-skipped", true) == export("volume-export-not-chosen", false), "the same file with and without the skipped difficulty");
+}
+
 #[test]
 fn export_with_unreadable_curves_file_uses_no_level_curve_and_says_so() {
     for (name, bytes, says_what) in [

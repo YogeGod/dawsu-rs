@@ -274,7 +274,7 @@ impl Application {
             self.plugins.live_sync.auto_push_due = None;
             return;
         }
-        if self.jobs.busy || self.is_stroke_open() || self.transport_busy_for_reload() || self.plugins.live_sync.parse_job.is_some() {
+        if self.is_mapset_busy() || self.is_stroke_open() || self.transport_busy_for_reload() || self.plugins.live_sync.parse_job.is_some() {
             return;
         }
         let hits_due = dirty
@@ -291,7 +291,7 @@ impl Application {
         }
         self.plugins.live_sync.auto_push_due = None;
         self.plugins.live_sync.beat_divisor_push_due = None;
-        self.save();
+        self.save_for_live_sync();
     }
 
     /// Called when `JobResult::Save` finishes (from either auto-push or manual `Ctrl+S`):

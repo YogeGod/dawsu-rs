@@ -73,6 +73,10 @@ pub struct Preferences {
     pub wheel: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
     pub protect_hitnormals: bool,
     pub clean_redundant_greenlines: bool,
+    /// A hit drawn without a hitnormal gets a silent one in Save, Export and Copy hitsounds
+    /// (default true). Off, the skin's hitnormal plays under it.
+    #[serde(default = "default_true")]
+    pub silent_hitnormals: bool,
     /// Keep original song pitch when slowed down or sped up (default true).
     #[serde(default = "default_true")]
     pub keep_pitch: bool,
@@ -329,6 +333,7 @@ impl Default for Preferences {
             wheel: Default::default(),
             protect_hitnormals: false,
             clean_redundant_greenlines: false,
+            silent_hitnormals: true,
             keep_pitch: true,
             auto_check_updates: true,
             reload_osu_after_save: false,

@@ -117,6 +117,7 @@ pub(crate) struct PrepareSaveInput<'a> {
     pub(crate) project: Option<&'a project::Project>,
     pub(crate) review: bool,
     pub(crate) clean_redundant_greenlines: bool,
+    pub(crate) silent_hitnormals: bool,
     pub(crate) beat_divisor_override: Option<u32>,
 }
 
@@ -148,9 +149,12 @@ pub(crate) fn prepare_save(
         project,
         review,
         clean_redundant_greenlines,
+        silent_hitnormals,
         beat_divisor_override,
     } = input;
     let root = path.parent().ok_or("Missing mapset folder")?;
+    let followed = crate::silent_switch::follow(hits, &file, root, pending, silent_hitnormals, cancel)?;
+    let hits = followed.as_ref().unwrap_or(hits);
     let inputs = if review {
         let defaults_list = crate::pending::sample_folder(defaults);
         let samples: BTreeSet<_> = hits.moments().iter().flat_map(|moment| moment.hits()).collect();
@@ -213,7 +217,9 @@ pub(crate) fn prepare_save(
                 Decompiled::UnsupportedMode { .. } => return Err("Cannot mix this difficulty".into()),
             };
             target.set_body_volumes_beside_mixes(effective, &mixable);
-            if let Err(error) = mix_files.prepare_by_role(effective, &mut target, &mixable, root, defaults, &expected, pending, cancel) {
+            if let Err(error) =
+                mix_files.prepare_by_role(effective, &mut target, &pass.out, &mixable, root, defaults, &expected, pending, silent_hitnormals, cancel)
+            {
                 diagnostics.extend(mixable.iter().map(|problem| OutputProblem::new(problem, path, path).with_message(&error)));
                 return Err(error);
             }
@@ -358,6 +364,8 @@ pub(crate) fn prepare_save(
         out,
         cleaned_greenlines,
         added_greenlines,
+        silent_hitnormals,
+        silent_hits: if silent_hitnormals { crate::silent_switch::count(&written, hs) } else { 0 },
         mix_files,
         source_audio,
         hidden_outputs: Vec::new(),

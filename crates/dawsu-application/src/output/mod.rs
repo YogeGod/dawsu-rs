@@ -1,6 +1,8 @@
 //! Reviewable map output. Planning reads snapshots; applying checks every target again.
 
 mod execute;
+mod exported;
+mod left_out;
 mod plan;
 mod volume_plan;
 
@@ -15,9 +17,14 @@ pub(crate) use dawsu_export::verify::VerifyExpectation;
 pub use dawsu_export::verify::{ExportFileVerificationEntry, ExportVerificationSummary, FileVerificationReport, PlannedFile, VerificationCheckItem};
 pub use execute::copy;
 pub(crate) use execute::copy_report;
+pub use exported::Exported;
+pub(crate) use exported::difficulties;
+pub use left_out::{HitCounts, SkippedTarget};
 #[cfg(test)]
 pub(crate) use plan::generate_report;
-pub(crate) use plan::{ExportConfig, export_report, generate_report_with_options};
+#[cfg(test)]
+pub(crate) use plan::generate_report_with_options;
+pub(crate) use plan::{ExportConfig, export_report, generate_report_with_options_and_format};
 pub use plan::{generate, new_diff};
 
 pub struct Source {
@@ -92,8 +99,13 @@ pub struct WritePlan {
     pub details: Vec<String>,
     /// Copy's counts per target, in target order. Empty for Generate.
     pub targets: Vec<TargetCounts>,
-    /// Copy's per-moment outcomes per target path, in target order. Empty for Generate.
+    /// The outcome of every source moment per difficulty: Export's new hitsound difficulty first,
+    /// then the Copy targets in target order.
     pub(crate) moments: Vec<(PathBuf, Vec<dawsu_hitsounding::copy::MomentReport>)>,
+    /// Per difficulty: the objects that keep their sound, because the new one does not fit.
+    pub(crate) left_out: Vec<(PathBuf, Vec<dawsu_hitsounding::SaveProblem>)>,
+    /// The chosen difficulties Export does not write.
+    pub skipped: Vec<SkippedTarget>,
     pub(crate) starter: Option<(PathBuf, Box<crate::project::SessionSettings>)>,
     /// The target difficulties whose per-difficulty project should start with HS mode on.
     pub(crate) hs_mode_targets: Vec<PathBuf>,
@@ -307,6 +319,8 @@ mod tests {
             details: Vec::new(),
             targets: Vec::new(),
             moments: Vec::new(),
+            left_out: Vec::new(),
+            skipped: Vec::new(),
             starter: None,
             hs_mode_targets: Vec::new(),
             sample_warnings: Vec::new(),

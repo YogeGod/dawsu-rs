@@ -2,9 +2,7 @@
 //! which moments match.
 
 use dawsu_foundation::SongTime;
-use dawsu_hitsounding::copy::{
-    CopyCollisionPolicy, CopyMode, CopyOptions, CopyOutcome, MomentOutcome, MomentReport, TargetOutcome, TargetPlan, copy_hitsounds,
-};
+use dawsu_hitsounding::copy::{CopyCollisionPolicy, CopyMode, CopyOptions, CopyOutcome, MomentOutcome, TargetOutcome, TargetPlan, copy_hitsounds};
 use dawsu_hitsounding::{Decompiled, Hitsounds, decompile};
 use dawsu_osu_format::OsuFile;
 
@@ -24,8 +22,9 @@ fn plan(source: &OsuFile, target: &OsuFile, options: &CopyOptions) -> TargetPlan
     }
 }
 
-fn report(source_ms: f64, outcome: MomentOutcome) -> MomentReport {
-    MomentReport { source_time: SongTime::from_ms(source_ms), outcome }
+/// Each source moment's time and outcome.
+fn outcomes(plan: &TargetPlan) -> Vec<(f64, MomentOutcome)> {
+    plan.moments.iter().map(|m| (m.source_time.ms(), m.outcome.clone())).collect()
 }
 
 fn t(ms: f64) -> SongTime {
@@ -37,7 +36,8 @@ const CLAP: &str = "256,192,1000,1,8,0:0:0:0:";
 #[test]
 fn an_exact_match_is_matched_at_distance_zero() {
     let result = plan(&map(CLAP), &map("100,100,1000,1,0,0:0:0:0:"), &CopyOptions::default());
-    assert_eq!(result.moments, [report(1000.0, MomentOutcome::Matched { target_time: t(1000.0), distance_ms: 0.0 })]);
+    let target_place = result.expected_hitsounds.moments()[0].place();
+    assert_eq!(outcomes(&result), [(1000.0, MomentOutcome::Matched { target_time: t(1000.0), target_place, distance_ms: 0.0 })]);
     assert_eq!(result.matched, 1);
 }
 
@@ -45,14 +45,14 @@ fn an_exact_match_is_matched_at_distance_zero() {
 fn six_ms_off_at_tolerance_five_is_outside_tolerance_by_six() {
     let options = CopyOptions { leniency: 5.0, ..CopyOptions::default() };
     let result = plan(&map(CLAP), &map("100,100,1006,1,0,0:0:0:0:"), &options);
-    assert_eq!(result.moments, [report(1000.0, MomentOutcome::OutsideTolerance { nearest_target: t(1006.0), distance_ms: 6.0 })]);
+    assert_eq!(outcomes(&result), [(1000.0, MomentOutcome::OutsideTolerance { nearest_target: t(1006.0), distance_ms: 6.0 })]);
     assert_eq!((result.matched, result.dropped.len()), (0, 1));
 }
 
 #[test]
 fn an_empty_target_gives_no_target() {
     let result = plan(&map(CLAP), &map(""), &CopyOptions::default());
-    assert_eq!(result.moments, [report(1000.0, MomentOutcome::NoTarget)]);
+    assert_eq!(outcomes(&result), [(1000.0, MomentOutcome::NoTarget)]);
     assert_eq!(result.dropped.len(), 1);
 }
 
@@ -61,11 +61,12 @@ fn under_later_wins_the_earlier_moment_is_displaced() {
     let source = map("256,192,998,1,8,0:0:0:0:\r\n256,192,1002,1,2,0:0:0:0:");
     let options = CopyOptions { collision_policy: CopyCollisionPolicy::LaterWins, ..CopyOptions::default() };
     let result = plan(&source, &map("100,100,1000,1,0,0:0:0:0:"), &options);
+    let target_place = result.expected_hitsounds.moments()[0].place();
     assert_eq!(
-        result.moments,
+        outcomes(&result),
         [
-            report(998.0, MomentOutcome::DisplacedByLaterMoment { target_time: t(1000.0) }),
-            report(1002.0, MomentOutcome::Matched { target_time: t(1000.0), distance_ms: 2.0 }),
+            (998.0, MomentOutcome::DisplacedByLaterMoment { target_time: t(1000.0), target_place }),
+            (1002.0, MomentOutcome::Matched { target_time: t(1000.0), target_place, distance_ms: 2.0 }),
         ]
     );
     assert_eq!((result.matched, result.collisions.len()), (2, 1), "the existing counts are unchanged");
@@ -79,10 +80,8 @@ fn a_moment_rescued_onto_a_slider_tick_is_on_the_slider_body_at_its_placement_ti
     let result = plan(&source, &target, &options);
     let placement = result.slider_placements[0].time;
     assert_eq!(placement, t(1500.0));
-    assert_eq!(
-        result.moments,
-        [report(1500.0, MomentOutcome::OnSliderBody { target_time: placement }), report(1500.0, MomentOutcome::OnSliderBody { target_time: placement }),]
-    );
+    let rescued = (1500.0, MomentOutcome::OnSliderBody { target_time: placement });
+    assert_eq!(outcomes(&result), [rescued.clone(), rescued]);
     assert!(result.dropped.is_empty());
 }
 

@@ -8,7 +8,7 @@ use dawsu_hitsounding::generate::{
 };
 use dawsu_hitsounding::lazer::control_points::offset_for;
 use dawsu_hitsounding::rules::{Answer, answer};
-use dawsu_hitsounding::{Decompiled, Hitsounds, MomentId, ProblemKind, SaveProblem, decompile};
+use dawsu_hitsounding::{Decompiled, Hitsounds, MomentId, ProblemKind, SaveProblem, decompile, verify_compiled_osu};
 use dawsu_osu_format::{OsuFile, SaveOutcome};
 use dawsu_test_support::{Scratch, save_pack_bytes, save_pack_files};
 use std::collections::{BTreeMap, BTreeSet};
@@ -225,6 +225,22 @@ fn an_index_the_green_line_does_not_have_needs_a_green_line() {
     h.add_hit(MomentId(0), std(SampleSet::Normal, Hitsound::Clap, 0));
     let (_, problems) = generated(&h, &source);
     assert!(matches!(problems.as_slice(), [p] if p.kind == ProblemKind::NeedsGreenLine), "{problems:?}");
+}
+
+/// The new difficulty plays the mapset's own files, also those without a number in their name.
+#[test]
+fn a_generated_difficulty_plays_the_folder_s_own_files() {
+    let folder = ["normal-hitnormal.wav".to_string(), "normal-hitclap2.wav".to_string()];
+    let source = map("0,500,4,1,1,70,1,0", "100,100,1000,1,0,0:0:0:0:\r\n100,100,2000,1,8,0:0:2:0:");
+    let Decompiled::Done(hits) = decompile(&source, &folder, &|| false, &mut |_, _| {}) else { panic!() };
+    let GenerateOutcome::Planned { file, problems, expected_hitsounds, .. } = generate(&hits, &source, "map.osu", &[], &|| false, &mut |_, _| {}) else {
+        panic!()
+    };
+    assert!(problems.is_empty(), "{problems:?}");
+    verify_compiled_osu(&file.to_bytes(), &expected_hitsounds.unwrap(), &folder).unwrap();
+    let Decompiled::Done(circles) = decompile(&file, &folder, &|| false, &mut |_, _| {}) else { panic!() };
+    let sounds = |hits: &Hitsounds| hits.moments().iter().map(|m| m.hits().cloned().collect::<Vec<_>>()).collect::<Vec<_>>();
+    assert_eq!(sounds(&circles), sounds(&hits));
 }
 
 #[test]

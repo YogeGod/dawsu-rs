@@ -35,7 +35,7 @@ pub(crate) use publish::{occupied_indexes, publish, reserve_folder_names, reserv
 pub(crate) use silent::numbered_hitnormals;
 #[cfg(test)]
 pub(crate) use stage::stage_in_file;
-pub(crate) use stage::stage_in_file_with_options;
+pub(crate) use stage::{StageFailure, needs_only_blank, stage_in_file_with_options};
 
 pub(crate) fn can_render(problem: &SaveProblem, placement: Placement) -> bool {
     dawsu_hitsounding::compile::problem_is_mixable(problem, placement)
@@ -71,7 +71,10 @@ pub(crate) struct MixFiles {
     pub(crate) staged: Vec<StagedMix>,
     pub(crate) combinations: Vec<export_settings::ExportCombination>,
     pub(crate) index_schema: BTreeMap<String, u32>,
+    /// What the difficulty plays with the mixes in, for the check after the write.
     pub(crate) verified_hits: Option<Hitsounds>,
+    /// The mapset's files with the mixes.
+    listing: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -304,6 +307,8 @@ pub(super) struct RoleMerges<'l> {
     /// Hitnormals that other difficulties of the same write will play.
     others: &'l [SampleIdentity],
     blanks: Option<silent::Blanks>,
+    /// Which hitnormals of the target are blank files.
+    blank_normals: HashMap<SampleIdentity, bool>,
     pub(super) by_layers: HashMap<RoleLayerKey<'l>, (u32, i32)>,
     pub(super) clips: HashMap<SampleIdentity, Arc<AudioClip>>,
     pub(super) sections: Option<HashMap<dawsu_osu_format::LineId, Option<String>>>,
@@ -352,6 +357,24 @@ mod tests {
         assert!(error.contains("first.wav"), "{error}");
         assert_eq!(fs::read(first).unwrap(), b"externally edited");
         assert!(!second.exists());
+    }
+
+    /// The check after a write must see that a new file changes a hit that took that sound from the
+    /// skin, so only a hit with a mix finds it.
+    #[test]
+    fn a_new_file_that_another_hit_would_play_is_not_expected() {
+        let map = "osu file format v14\n[General]\nMode:0\nSampleSet:Soft\n[TimingPoints]\n0,500,4,2,1,80,1,0\n[HitObjects]\n";
+        let objects = "256,192,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n";
+        let Decompiled::Done(hits) = decompile(&OsuFile::read(format!("{map}{objects}").into_bytes()).file, &[], &|| false, &mut |_, _| {}) else { panic!() };
+        let blank = [StagedMix::indexed_bytes(Path::new("map"), "soft-hitnormal.wav", 1, crate::STANDARD_SILENT_WAV.to_vec())];
+        let place = |id| mix_place(hits.moment(MomentId(id)).place()).unwrap();
+        let hitnormal = dawsu_hitsounding::rules::read_sample_file_name("soft-hitnormal.wav").unwrap();
+        for (places, found) in [(BTreeSet::from([place(0)]), false), (BTreeSet::from([place(0), place(1)]), true)] {
+            let mut expected = hits.clone();
+            stage::add_new_files(&mut expected, &places, blank.iter());
+            let source = &expected.lane(&hitnormal).unwrap().source;
+            assert_eq!(*source == dawsu_hitsounding::LaneSource::File("soft-hitnormal.wav".into()), found, "{source:?}");
+        }
     }
 
     #[test]

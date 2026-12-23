@@ -145,6 +145,7 @@ impl Checks {
                 app.shell.preferences.default_samples.clone(),
                 app.doc_session.project.clone(),
                 app.shell.preferences.clean_redundant_greenlines,
+                app.shell.preferences.silent_hitnormals,
             )
         });
         let (tx, rx) = mpsc::channel();
@@ -170,7 +171,7 @@ impl Checks {
             }
             // Use the actual Save planner (never PreparedSave::apply), including headroom,
             // prior mix reuse and green-line placement. Check the serialized result.
-            let plan = inputs.map(|(base, written, owned, defaults, project, clean)| {
+            let plan = inputs.map(|(base, written, owned, defaults, project, clean, silent_hitnormals)| {
                 prepare_save(
                     PrepareSaveInput {
                         file: base,
@@ -186,6 +187,7 @@ impl Checks {
                         project: project.as_ref(),
                         review: false,
                         clean_redundant_greenlines: clean,
+                        silent_hitnormals,
                         beat_divisor_override: None,
                     },
                     &cancelled,

@@ -11,12 +11,19 @@ impl Hitsounds {
             let Some(volume) = drawn.bodies.iter().find(|b| b.object == object && b.volume_changed()).map(|b| b.volume) else { continue };
             if let Some(body) = self.bodies.iter_mut().find(|b| b.object == object) {
                 body.volume = volume;
-                body.beside_mix = true;
+                body.own_line = true;
             }
             if let Some(head) = self.moments.iter().position(|m| m.place == problem.place) {
                 self.count_as_changed(MomentId(head));
             }
         }
+    }
+
+    /// Lets the body of the slider that starts at `start` have a green line of its own. False when
+    /// it may already.
+    pub(crate) fn separate_body(&mut self, start: Place) -> bool {
+        let Place::SliderNode { object, node: 0 } = start else { return false };
+        self.bodies.iter_mut().find(|body| body.object == object).is_some_and(|body| !std::mem::replace(&mut body.own_line, true))
     }
 
     /// Makes a moment count as changed, also when the file plays its hits already. A slider head

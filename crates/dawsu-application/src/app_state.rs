@@ -141,6 +141,7 @@ pub(crate) struct DocSessionState {
     pub(crate) external_osu_changed: bool,
     pub(crate) sample_watch: sample_watch::Watch,
     pub(crate) osu_watch: osu_watch::OsuWatch,
+    pub(crate) silent_switch_decides: std::cell::Cell<Option<crate::silent_switch::Decides>>,
     pub(crate) played_on_disk: crate::unused_sounds::PlayedOnDisk,
 }
 
@@ -228,6 +229,8 @@ pub(crate) struct SaveExportState {
     /// The default copies `output_review` holds back, and the mapper's choices.
     pub(crate) output_copies: default_copies::review::Review,
     pub(crate) export: export::Slot,
+    /// The Export that follows a Save by hand, until its message.
+    pub(crate) on_save: Option<export::OnSave>,
     pub(crate) saves: SaveEvents,
     pub(crate) pending_save_review: Option<PendingSave>,
     pub(crate) output_problems: Vec<OutputProblem>,

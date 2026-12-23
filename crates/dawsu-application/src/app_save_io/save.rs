@@ -45,13 +45,17 @@ impl Application {
     /// Cancel or Show in the Save hitsounds summary: the reviewed plan is dropped with it.
     pub fn dismiss_save_problem_review(&mut self) {
         self.save_export.save_problem_review = false;
-        self.save_export.pending_save_review = None;
+        if let Some(review) = self.save_export.pending_save_review.take()
+            && review.then_export.dropped.is_some()
+        {
+            self.shell.status = self.save_ended(review.then_export, "Save cancelled.");
+        }
         self.bump_view_revision();
     }
 
     pub fn review_save(&mut self) {
         let backups = self.default_save_backups_dir();
-        self.begin_save(backups, true);
+        self.begin_save(backups, true, true);
     }
 
     pub fn save_review_files(&self) -> Option<Vec<(&'static str, &Path)>> {
@@ -83,39 +87,37 @@ impl Application {
         if self.is_busy() {
             return;
         }
-        let Some(review) = self.save_export.pending_save_review.take() else {
+        let Some(mut review) = self.save_export.pending_save_review.take() else {
             return;
         };
         self.save_export.save_problem_review = false;
         if !apply {
-            self.shell.status = "Save review cancelled".into();
+            self.shell.status = self.save_ended(review.then_export, "Save review cancelled.");
             self.bump_view_revision();
             return;
         }
-        if self.edit_disputed() {
-            self.shell.error = Some("Resolve the osu! hitsound conflicts before saving.".into());
-            self.bump_view_revision();
-            return;
-        }
-        if self.is_stroke_open()
+        let changed = self.is_stroke_open()
             || self.doc_session.document_generation != review.document_generation
             || !self
                 .doc_session
                 .document
                 .as_ref()
                 .is_some_and(|doc| doc.path == review.plan.path && doc.composer.history.version() == review.version && doc.hs_mode == review.hs)
-        {
-            self.shell.error = Some("The difficulty changed. Review Save again.".into());
+            || self.shell.preferences.silent_hitnormals != review.plan.silent_hitnormals;
+        let keysounds_changed =
+            review.keysound.as_ref().is_some_and(|(_, revision)| self.keysound.keysound_history.revision != *revision || !self.has_dirty_keysounds());
+        let refused = [
+            (self.edit_disputed(), "Resolve the osu! hitsound conflicts before saving."),
+            (changed, "The difficulty changed. Review Save again."),
+            (keysounds_changed, "The Keysound project changed. Review Save again."),
+        ];
+        if let Some((_, reason)) = refused.into_iter().find(|(refused, _)| *refused) {
+            self.shell.error = Some(self.save_ended(review.then_export, reason));
             self.bump_view_revision();
             return;
         }
-        if let Some((_, revision)) = &review.keysound
-            && (self.keysound.keysound_history.revision != *revision || !self.has_dirty_keysounds())
-        {
-            self.shell.error = Some("The Keysound project changed. Review Save again.".into());
-            self.bump_view_revision();
-            return;
-        }
+        // The answer is given by hand, also when Live Sync's own Save asked.
+        review.then_export = crate::save_job::ThenExport { by_hand: true, dropped: self.drop_export_on_save().or(review.then_export.dropped) };
         let (send, receive) = mpsc::channel();
         self.jobs.jobs = Some(receive);
         self.jobs.busy = true;
@@ -133,6 +135,12 @@ impl Application {
         self.save_with_backups(backups);
     }
 
+    /// Live Sync's own Save after an edit. It never exports.
+    pub(crate) fn save_for_live_sync(&mut self) {
+        let backups = self.default_save_backups_dir();
+        self.begin_save(backups, false, false);
+    }
+
     fn default_save_backups_dir(&self) -> PathBuf {
         if let Some(doc) = &self.doc_session.document
             && crate::practice::is_practice_mapset_path(&doc.path)
@@ -144,10 +152,10 @@ impl Application {
     }
 
     pub(crate) fn save_with_backups(&mut self, backups: PathBuf) {
-        self.begin_save(backups, false);
+        self.begin_save(backups, false, true);
     }
 
-    pub(crate) fn begin_save(&mut self, backups: PathBuf, review: bool) {
+    fn begin_save(&mut self, backups: PathBuf, review: bool, by_hand: bool) {
         if self.is_busy() {
             return;
         }
@@ -211,13 +219,17 @@ impl Application {
         });
         let defaults = self.shell.preferences.default_samples.clone();
         let clean_redundant_greenlines = self.shell.preferences.clean_redundant_greenlines;
+        let silent_hitnormals = self.shell.preferences.silent_hitnormals;
         let beat_divisor_override =
             self.plugins.live_sync.pending_beat_divisor.or_else(|| crate::live_sync_ops::changed_osu_file_beat_divisor(&d.compile_base, &d.file));
         let pending = d.pending.clone();
+        // A question about the Save before this one goes, and what that one knew comes along.
+        let waiting = self.save_export.pending_save_review.take().and_then(|review| review.then_export.dropped);
+        let dropped = if review { None } else { self.drop_export_on_save() }.or(waiting);
+        let then_export = crate::save_job::ThenExport { by_hand, dropped };
         let (send, receive) = mpsc::channel();
         self.jobs.jobs = Some(receive);
         self.jobs.busy = true;
-        self.save_export.pending_save_review = None;
         self.save_export.save_problem_review = false;
         self.save_export.output_problems.clear();
         self.save_export.output_problem_revision = Some((version, hs));
@@ -245,6 +257,7 @@ impl Application {
                     project: project.as_ref(),
                     review,
                     clean_redundant_greenlines,
+                    silent_hitnormals,
                     beat_divisor_override,
                 },
                 &cancelled,
@@ -282,7 +295,7 @@ impl Application {
                     settings.pending_samples = (!plan.pending_kept.is_empty()).then(|| plan.pending_kept.clone());
                     settings
                 });
-                PendingSave { data_root, document_generation, version, hs, plan, project: project.clone(), settings, keysound }
+                PendingSave { data_root, document_generation, version, then_export, hs, plan, project: project.clone(), settings, keysound }
             });
             let job = if review {
                 JobResult::SaveCheck { document_generation, version, path, hs, result: result.map(Box::new), diagnostics }
@@ -298,6 +311,7 @@ impl Application {
                             document_generation,
                             version,
                             path,
+                            then_export,
                             hs_mode: hs,
                             keysound: None,
                             project: project.map(Box::new),
@@ -375,16 +389,19 @@ impl Application {
     pub fn generate_with_options(&mut self, include_slider_audio: bool, auto_fix_staged_mixes: bool) {
         let defaults = self.shell.preferences.default_samples.clone();
         let clean_redundant_greenlines = self.shell.preferences.clean_redundant_greenlines;
+        let silent = self.shell.preferences.silent_hitnormals;
         let settings = self.doc_session.document.as_ref().and_then(|document| document.export_settings.clone());
         let projects = self.doc_session.project_root.clone();
         self.review_job(move |source, cancel, diagnostics, progress| {
-            let mut plan = output::generate_report_with_options(
+            let mut plan = output::generate_report_with_options_and_format(
                 &source,
                 &defaults,
                 settings.as_ref(),
                 projects.as_deref(),
                 include_slider_audio,
                 auto_fix_staged_mixes,
+                crate::MixFormat::Wav16,
+                silent.then_some(&[]),
                 &|| cancel.load(Ordering::Relaxed),
                 diagnostics,
                 progress,
@@ -421,6 +438,8 @@ impl Application {
     pub fn copy_hitsounds(&mut self, targets: Vec<PathBuf>, options: dawsu_hitsounding::copy::CopyOptions) {
         let defaults = self.shell.preferences.default_samples.clone();
         let clean_redundant_greenlines = self.shell.preferences.clean_redundant_greenlines;
+        let addition_only_normal = self.addition_only_normal(options.addition_only_normal);
+        let options = dawsu_hitsounding::copy::CopyOptions { addition_only_normal, ..options };
         self.review_job(move |source, cancel, diagnostics, progress| {
             let mut plan = output::copy_report(&source, &defaults, &targets, &options, &|| cancel.load(Ordering::Relaxed), diagnostics, progress)?;
             if clean_redundant_greenlines {

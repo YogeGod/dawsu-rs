@@ -1,5 +1,5 @@
-use super::{FileDiffKind, draw_count_dot, target_count_items, target_coverage_pct};
-use dawsu_application::output::TargetCounts;
+use super::{CountTone, FileDiffKind, draw_count_dot, target_count_items, target_coverage_pct};
+use dawsu_application::output::{HitCounts, TargetCounts};
 use eframe::egui::{self, RichText, vec2};
 
 #[derive(Debug, PartialEq)]
@@ -21,7 +21,7 @@ pub(super) fn failed(ui: &mut egui::Ui) {
     ui.label(RichText::new("✕ Check failed").size(11.5).color(crate::theme::palette().error));
 }
 
-pub(super) fn draw(ui: &mut egui::Ui, cnt: &TargetCounts, diff: Option<FileDiffKind>, passed: Option<bool>) {
+pub(super) fn draw(ui: &mut egui::Ui, cnt: &TargetCounts, hits: HitCounts, diff: Option<FileDiffKind>, passed: Option<bool>) {
     let p = crate::theme::palette();
     let empty = cnt.matched == 0 && cnt.changed == 0;
     ui.horizontal_wrapped(|ui| {
@@ -49,6 +49,9 @@ pub(super) fn draw(ui: &mut egui::Ui, cnt: &TargetCounts, diff: Option<FileDiffK
         }
         for (tone, text) in target_count_items(cnt).into_iter().skip(1) {
             draw_count_dot(ui, tone, &text);
+        }
+        if hits.left_out > 0 {
+            draw_count_dot(ui, CountTone::Kept, &format!("{} don't fit", hits.left_out));
         }
         if let Some(pct) = target_coverage_pct(cnt) {
             ui.label(RichText::new(format!("{pct}% covered")).size(11.5).family(crate::theme::semi_family()).color(p.secondary));
@@ -95,6 +98,7 @@ mod tests {
                 &target,
                 &mut Default::default(),
                 Some(plan),
+                &Default::default(),
                 false,
                 560.0,
                 false,

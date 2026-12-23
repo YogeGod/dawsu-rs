@@ -52,6 +52,7 @@ mod ruler_zoom;
 mod sample_browser;
 mod sample_editor_d1;
 mod sample_editor_d2_d3;
+mod save_options;
 mod shared_base_sound_sets;
 mod slider_samples_lanes;
 mod snap_objects_mode;

@@ -6,10 +6,21 @@ pub(crate) struct SaveJob {
     pub(crate) keysound: Option<(PathBuf, u64)>,
     pub(crate) version: u64,
     pub(crate) path: PathBuf,
+    pub(crate) then_export: ThenExport,
     pub(crate) hs_mode: bool,
     pub(crate) settings: Option<Box<project::SessionSettings>>,
     pub(crate) project: Option<Box<project::Project>>,
     pub(crate) diagnostics: Vec<OutputProblem>,
+}
+
+/// Whether the other difficulties may follow this Save (`export::OnSave`).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ThenExport {
+    /// Live Sync saves by itself, and that never exports.
+    pub(crate) by_hand: bool,
+    /// This Save stopped the export of the Save before it, whose message never came: whether that
+    /// Save wrote the difficulty.
+    pub(crate) dropped: Option<bool>,
 }
 
 pub(crate) struct PendingSave {
@@ -17,6 +28,7 @@ pub(crate) struct PendingSave {
     pub(crate) document_generation: u64,
     pub(crate) keysound: Option<(PathBuf, u64)>,
     pub(crate) version: u64,
+    pub(crate) then_export: ThenExport,
     pub(crate) hs: bool,
     pub(crate) plan: PreparedSave,
     pub(crate) project: Option<project::Project>,
@@ -40,6 +52,7 @@ impl PendingSave {
                 keysound: self.keysound,
                 version: self.version,
                 path,
+                then_export: self.then_export,
                 hs_mode: self.hs,
                 project: self.project.map(Box::new),
                 settings: self.settings.map(Box::new),

@@ -43,7 +43,8 @@ impl Application {
     }
 
     pub(crate) fn poll_osu_watch(&mut self) {
-        if self.jobs.busy || self.is_stroke_open() {
+        // The watch tells about a change once, and a busy map cannot load it.
+        if self.is_mapset_busy() || self.is_stroke_open() {
             return;
         }
         let Some(document) = &self.doc_session.document else {
@@ -59,7 +60,7 @@ impl Application {
             self.spawn_live_sync_disk_parse();
             return;
         }
-        if !self.has_dirty_beatmap() {
+        if !self.has_unsaved_edits() {
             self.start_reload_from_disk("Reloaded changes from disk", false);
         } else {
             self.doc_session.external_osu_changed = true;

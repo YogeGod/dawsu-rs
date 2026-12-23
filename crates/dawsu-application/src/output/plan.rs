@@ -1,9 +1,11 @@
 //! Generate, new-difficulty, and combined Export planning.
 
 use super::execute::{copy_after, plan_copies};
+use super::left_out::{LeftOutGroups, Sounds, base_moments};
 use super::{PlannedFile, Source, VerifyExpectation, WritePlan};
 use crate::{OutputProblem, generate_receipt, mixes};
 use dawsu_foundation::SampleIdentity;
+use dawsu_hitsounding::copy::CopyOptions;
 use dawsu_hitsounding::generate::{GenerateOutcome, NewDiff};
 use dawsu_osu_format::OsuFile;
 use std::path::Path;
@@ -55,6 +57,7 @@ pub(crate) fn generate_report(
     )
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn generate_report_with_options(
     source: &Source,
@@ -107,12 +110,14 @@ pub(crate) fn generate_report_with_options_and_format(
         auto_fix_staged_mixes,
         format,
         silent,
+        false,
         cancel,
         diagnostics,
         progress,
     )
 }
 
+/// With `leave_out`, a hit no circle can hold gets no circle and the rest is planned without it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn generate_report_for_version(
     source: &Source,
@@ -124,6 +129,7 @@ pub(crate) fn generate_report_for_version(
     auto_fix_staged_mixes: bool,
     format: mixes::MixFormat,
     silent: Option<&[SampleIdentity]>,
+    leave_out: bool,
     cancel: &dyn Fn() -> bool,
     diagnostics: &mut Vec<OutputProblem>,
     progress: &mut dyn FnMut(usize, usize),
@@ -141,97 +147,114 @@ pub(crate) fn generate_report_for_version(
     if previous.is_some() {
         siblings.retain(|(sibling, _)| sibling != &file_name);
     }
-    match dawsu_hitsounding::generate::generate_with_version(&source.hits, &source.file, &name, version, &siblings, cancel, progress) {
-        GenerateOutcome::Planned { file, file_name, problems, expected_hitsounds } => {
-            let target = root.join(file_name);
-            let old_bytes = previous.as_ref().map_or(&[][..], |output| output.bytes.as_slice());
-            let old_mixes = previous.as_ref().map_or(&[][..], |output| output.mixes.as_slice());
-            let can_mix = problems.iter().all(|problem| mixes::can_render(problem, dawsu_hitsounding::Placement::OnObjects));
-            let staged = if problems.is_empty() {
-                Ok((file, mixes::MixFiles::default()))
-            } else if can_mix {
-                crate::mixes::stage_in_file_with_options(
-                    &source.hits,
-                    None,
-                    file,
-                    &problems,
-                    root,
-                    defaults,
-                    old_bytes,
-                    dawsu_hitsounding::Placement::OnObjects,
-                    &[],
-                    settings,
-                    old_mixes,
-                    2,
-                    format,
-                    &source.pending,
-                    auto_fix_staged_mixes,
-                    crate::export_manifest::SingleSampleFormat::MatchMixFormat,
-                    &source.export_index_schema,
-                    silent,
-                    cancel,
-                )
-            } else {
-                Err(format!("Generate needs fixes at {} places. No files were written.", problems.len()))
-            };
-            let (mut file, mut mixes) = staged.inspect_err(|error| {
-                diagnostics.extend(problems.iter().map(|problem| {
-                    let diagnostic = OutputProblem::new(problem, &target, &source.path);
-                    if can_mix { diagnostic.with_message(error) } else { diagnostic }
-                }));
-            })?;
-            let mut slider_expected = None;
-            if include_slider_audio {
-                let (slider_mixes, slider_hits) = crate::slider_export::stage(
-                    &crate::slider_export::StageInput { source, root, defaults, previous: old_bytes, already_staged: &mixes.staged, format },
-                    &mut file,
-                    cancel,
-                )?;
-                mixes.staged.extend(slider_mixes);
-                slider_expected = slider_hits;
-            }
-            let verify_expectation = match if include_slider_audio {
-                slider_expected.or(mixes.verified_hits).or_else(|| expected_hitsounds.map(|h| *h))
-            } else {
-                mixes.verified_hits.or_else(|| expected_hitsounds.map(|h| *h))
-            } {
-                Some(hits) => VerifyExpectation::Hitsounds(hits),
-                None => VerifyExpectation::NewEmptyDiff,
-            };
-            let details = if previous.is_some() {
-                "The earlier generated difficulty will be replaced after creating a backup."
-            } else {
-                "A new hitsound difficulty is created. The editing difficulty is unchanged."
-            };
-            let mut plan = WritePlan {
-                label: "Generate hitsound difficulty".into(),
-                generated: Some((target.clone(), mixes.staged.len())),
-                files: vec![PlannedFile::new(target.clone(), file, previous.map(|output| output.bytes), verify_expectation, true, Some(&source.file), None)],
-                pending: Vec::new(),
-                ledger: None,
-                mixes: mixes.staged,
-                combinations: mixes.combinations,
-                generation,
-                include_slider_audio,
-                details: vec![details.into()],
-                targets: Vec::new(),
-                moments: Vec::new(),
-                starter: None,
-                hs_mode_targets: vec![target.clone()],
-                sample_warnings: Vec::new(),
-                export_index_schema: (!mixes.index_schema.is_empty()).then_some(mixes.index_schema), // Empty: no index work, keep the mapset's.
-                tick_writes: Default::default(),
-                verification: Default::default(),
-                pending_snapshot: None,
-                source: source.path.clone(),
-                version: source.version,
-            };
-            plan.add_pending(source)?;
-            plan.check_staged_mixes();
-            Ok(plan)
-        }
-        other => Err(crate::refusals::generate(&other)),
+    let target = root.join(&file_name);
+    let old_bytes = previous.as_ref().map_or(&[][..], |output| output.bytes.as_slice());
+    let old_mixes = previous.as_ref().map_or(&[][..], |output| output.mixes.as_slice());
+    let mut left_out = LeftOutGroups::default();
+    let mut sounds = Sounds::new(source, defaults);
+    let (mut file, mut mixes, expected_hitsounds) = loop {
+        let outcome = dawsu_hitsounding::generate::generate_without(&source.hits, &source.file, &name, version, &siblings, &left_out.times(), cancel, progress);
+        let GenerateOutcome::Planned { file, problems, expected_hitsounds, .. } = outcome else { return Err(crate::refusals::generate(&outcome)) };
+        let unfit: Vec<_> = problems.iter().filter(|problem| !mixes::can_render(problem, dawsu_hitsounding::Placement::OnObjects)).cloned().collect();
+        let can_mix = unfit.is_empty();
+        let staged = if leave_out && !unfit.is_empty() {
+            Err(mixes::StageFailure::NoRoom(unfit))
+        } else if problems.is_empty() {
+            Ok((file, mixes::MixFiles::default()))
+        } else if can_mix {
+            crate::mixes::stage_in_file_with_options(
+                &source.hits,
+                expected_hitsounds.as_deref(),
+                file,
+                &problems,
+                root,
+                defaults,
+                old_bytes,
+                dawsu_hitsounding::Placement::OnObjects,
+                &[],
+                settings,
+                old_mixes,
+                2,
+                format,
+                &source.pending,
+                auto_fix_staged_mixes,
+                crate::export_manifest::SingleSampleFormat::MatchMixFormat,
+                &source.export_index_schema,
+                silent,
+                cancel,
+            )
+        } else {
+            Err(format!("Generate needs fixes at {} places. No files were written.", problems.len()).into())
+        };
+        let error = match staged {
+            Ok((file, mixes)) => match mixes.check(&file) {
+                Ok(()) => break (file, mixes, expected_hitsounds),
+                Err(error) => error,
+            },
+            Err(mixes::StageFailure::NoRoom(unfit)) if leave_out && left_out.add(&source.file, &unfit) => continue,
+            Err(mixes::StageFailure::Stopped(_)) if leave_out && left_out.add(&source.file, &sounds.unavailable(None, &problems, cancel)) => continue,
+            Err(failure) => failure.into(),
+        };
+        diagnostics.extend(problems.iter().map(|problem| {
+            let diagnostic = OutputProblem::new(problem, &target, &source.path);
+            if can_mix { diagnostic.with_message(&error) } else { diagnostic }
+        }));
+        return Err(error);
+    };
+    let moments = expected_hitsounds.as_deref().map(|circles| base_moments(source, &file, circles, &left_out)).unwrap_or_default();
+    let left_out = left_out.into_problems();
+    diagnostics.extend(left_out.iter().map(|problem| OutputProblem::new(problem, &target, &source.path)));
+    let mut slider_expected = None;
+    if include_slider_audio {
+        let (slider_mixes, slider_hits) = crate::slider_export::stage(
+            &crate::slider_export::StageInput { source, root, defaults, previous: old_bytes, already_staged: &mixes.staged, format },
+            &mut file,
+            cancel,
+        )?;
+        mixes.staged.extend(slider_mixes);
+        slider_expected = slider_hits;
     }
+    let verify_expectation = match if include_slider_audio {
+        slider_expected.or(mixes.verified_hits).or_else(|| expected_hitsounds.map(|h| *h))
+    } else {
+        mixes.verified_hits.or_else(|| expected_hitsounds.map(|h| *h))
+    } {
+        Some(hits) => VerifyExpectation::Hitsounds(hits),
+        None => VerifyExpectation::NewEmptyDiff,
+    };
+    let details = if previous.is_some() {
+        "The earlier generated difficulty will be replaced after creating a backup."
+    } else {
+        "A new hitsound difficulty is created. The editing difficulty is unchanged."
+    };
+    let mut plan = WritePlan {
+        label: "Generate hitsound difficulty".into(),
+        generated: Some((target.clone(), mixes.staged.len())),
+        files: vec![PlannedFile::new(target.clone(), file, previous.map(|output| output.bytes), verify_expectation, true, Some(&source.file), None)],
+        pending: Vec::new(),
+        ledger: None,
+        mixes: mixes.staged,
+        combinations: mixes.combinations,
+        generation,
+        include_slider_audio,
+        details: vec![details.into()],
+        targets: Vec::new(),
+        moments: vec![(target.clone(), moments)],
+        left_out: vec![(target.clone(), left_out)],
+        skipped: Vec::new(),
+        starter: None,
+        hs_mode_targets: vec![target],
+        sample_warnings: Vec::new(),
+        export_index_schema: (!mixes.index_schema.is_empty()).then_some(mixes.index_schema), // Empty: no index work, keep the mapset's.
+        tick_writes: Default::default(),
+        verification: Default::default(),
+        pending_snapshot: None,
+        source: source.path.clone(),
+        version: source.version,
+    };
+    plan.add_pending(source)?;
+    plan.check_staged_mixes();
+    Ok(plan)
 }
 
 pub fn new_diff(source: &Source, name: &str) -> Result<WritePlan, String> {
@@ -248,6 +271,8 @@ pub fn new_diff(source: &Source, name: &str) -> Result<WritePlan, String> {
                 combinations: Vec::new(),
                 targets: Vec::new(),
                 moments: Vec::new(),
+                left_out: Vec::new(),
+                skipped: Vec::new(),
                 generation: None,
                 generated: None,
                 include_slider_audio: false,
@@ -270,7 +295,8 @@ pub fn new_diff(source: &Source, name: &str) -> Result<WritePlan, String> {
 
 /// The Export window's one write: the base hitsound difficulty (Generate) when chosen, then Copy
 /// into the included difficulties. Copy is planned after Generate's mixes, and everything is
-/// written or rolled back together.
+/// written or rolled back together. A hit or a difficulty that does not fit is left out, and the
+/// rest is written.
 pub(crate) struct ExportConfig<'a> {
     pub defaults: &'a Path,
     pub settings: Option<&'a crate::ExportSettings>,
@@ -296,19 +322,28 @@ pub(crate) fn export_report(
             copy_total = total;
             progress(done, total);
         };
-        Some(plan_copies(source, &options.targets, &options.copy, options.addition_only_normal, cancel, progress)?)
+        let copy = CopyOptions { leave_out: true, ..options.copy.clone() };
+        Some(plan_copies(source, &options.targets, &copy, options.addition_only_normal, cancel, progress)?)
     };
     let stage_copies = |copies, already_staged, diagnostics: &mut Vec<OutputProblem>| {
         let (auto_fix, format, single_format) = (options.auto_fix_staged_mixes, options.mix_format, options.single_format);
         copy_after(source, defaults, copies, already_staged, auto_fix, format, single_format, cancel, diagnostics)
     };
     let copies = match copies {
-        Some(copies) if !options.base => return stage_copies(copies, Vec::new(), diagnostics),
+        Some(copies) if !options.base => {
+            let plan = stage_copies(copies, Vec::new(), diagnostics)?;
+            if plan.files.is_empty() {
+                let skipped = plan.skipped.iter().map(|skipped| format!("{}: {}", display_file_name(&skipped.path), skipped.reason));
+                return Err(skipped.collect::<Vec<_>>().join("\n"));
+            }
+            return Ok(plan);
+        }
         copies => copies,
     };
     let hitnormals = copies.as_ref().map(|copies| copies.hitnormals()).unwrap_or_default();
-    let mut base = generate_report_with_options_and_format(
+    let mut base = generate_report_for_version(
         source,
+        dawsu_hitsounding::generate::HITSOUNDS_VERSION,
         defaults,
         settings,
         projects,
@@ -316,6 +351,7 @@ pub(crate) fn export_report(
         options.auto_fix_staged_mixes,
         options.mix_format,
         (options.addition_only_normal == crate::AdditionOnlyNormal::Silent).then_some(hitnormals.as_slice()),
+        true,
         cancel,
         diagnostics,
         &mut |done, total| progress(copy_total + done, copy_total + total),
@@ -331,6 +367,9 @@ pub(crate) fn export_report(
     files.append(&mut plan.files);
     let mut details = base.details;
     details.append(&mut plan.details);
+    let (mut moments, mut left_out) = (base.moments, base.left_out);
+    moments.append(&mut plan.moments);
+    left_out.append(&mut plan.left_out);
     let mut merged_schema = base.export_index_schema;
     merged_schema.get_or_insert_default().extend(plan.export_index_schema.unwrap_or_default());
     let mut export = WritePlan {
@@ -346,7 +385,9 @@ pub(crate) fn export_report(
         include_slider_audio: base.include_slider_audio,
         details,
         targets: plan.targets,
-        moments: plan.moments,
+        moments,
+        left_out,
+        skipped: plan.skipped,
         starter: None,
         hs_mode_targets: base.hs_mode_targets,
         sample_warnings: Vec::new(),

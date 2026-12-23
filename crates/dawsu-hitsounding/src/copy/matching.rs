@@ -2,8 +2,8 @@
 //! half to even, with the collision policy deciding what several nearby source moments do.
 
 use super::CopyCollisionPolicy;
-use crate::Moment;
-use dawsu_foundation::SongTime;
+use crate::{Moment, Place, ProblemKind, SaveProblem};
+use dawsu_foundation::{SampleIdentity, SongTime};
 use std::collections::{BTreeMap, HashMap};
 
 fn round(t: f64) -> f64 {
@@ -45,7 +45,15 @@ pub(super) struct Matches {
 pub enum MomentOutcome {
     Matched {
         target_time: SongTime,
+        target_place: Place,
         distance_ms: f64,
+    },
+    /// It matched a target moment that cannot hold its sound, so that moment keeps its own
+    /// (`CopyOptions::leave_out`).
+    DoesNotFit {
+        target_time: SongTime,
+        target_place: Place,
+        reason: ProblemKind,
     },
     OutsideTolerance {
         nearest_target: SongTime,
@@ -56,6 +64,7 @@ pub enum MomentOutcome {
     /// Under Later moment wins, a later source moment took this one's target moment.
     DisplacedByLaterMoment {
         target_time: SongTime,
+        target_place: Place,
     },
     /// Unmatched, then placed on a slider tick or slide as timed slider audio.
     OnSliderBody {
@@ -67,6 +76,8 @@ pub enum MomentOutcome {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MomentReport {
     pub source_time: SongTime,
+    /// The sounds of the source moment; empty when it has none.
+    pub lanes: Vec<SampleIdentity>,
     pub outcome: MomentOutcome,
 }
 
@@ -83,15 +94,27 @@ pub(super) fn reports(matches: &Matches, from: &[&Moment], before: &[Moment]) ->
     for (&t, sources) in &matches.retained {
         for &s in sources {
             let distance_ms = matches.nearest[s].map_or(0.0, |n| n.1);
-            outcomes[s] = MomentOutcome::Matched { target_time: before[t].time(), distance_ms };
+            outcomes[s] = MomentOutcome::Matched { target_time: before[t].time(), target_place: before[t].place(), distance_ms };
         }
     }
     for (&t, sources) in &matches.displaced {
         for &s in sources {
-            outcomes[s] = MomentOutcome::DisplacedByLaterMoment { target_time: before[t].time() };
+            outcomes[s] = MomentOutcome::DisplacedByLaterMoment { target_time: before[t].time(), target_place: before[t].place() };
         }
     }
-    from.iter().zip(outcomes).map(|(m, outcome)| MomentReport { source_time: m.time(), outcome }).collect()
+    from.iter().zip(outcomes).map(|(m, outcome)| MomentReport { source_time: m.time(), lanes: m.hits().cloned().collect(), outcome }).collect()
+}
+
+/// Marks every source moment meant for a target moment of `left_out`, also one that a later moment
+/// replaced there. Two objects can share a time, so the place decides.
+pub(super) fn mark_left_out(reports: &mut [MomentReport], left_out: &[SaveProblem]) {
+    for report in reports {
+        if let MomentOutcome::Matched { target_time, target_place, .. } | MomentOutcome::DisplacedByLaterMoment { target_time, target_place } = report.outcome
+            && let Some(problem) = left_out.iter().find(|problem| problem.place == target_place)
+        {
+            report.outcome = MomentOutcome::DoesNotFit { target_time, target_place, reason: problem.kind.clone() };
+        }
+    }
 }
 
 /// Marks the source moments `copy_slider::plan` placed on slider bodies.

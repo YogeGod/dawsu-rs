@@ -1,5 +1,6 @@
 //! Export preview slot, running worker handle, status projection, and deferred manifest commit.
 
+use super::check::Worker;
 #[cfg(test)]
 use super::transaction;
 use super::{ExportOptions, PreviewOrigin, Stale, hitsound_only};
@@ -8,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 use std::path::Path;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::atomic::Ordering;
+use std::sync::mpsc;
 use std::thread::JoinHandle;
 
 pub struct ExportPreview {
@@ -48,10 +49,7 @@ pub(super) struct Running {
     pub(super) hs_mode: bool,
     pub(super) settings: Option<crate::ExportSettings>,
     pub(super) clean_redundant_greenlines: bool,
-    pub(super) handle: JoinHandle<()>,
-    pub(super) cancel: Arc<AtomicBool>,
-    pub(super) receive: mpsc::Receiver<PreviewResult>,
-    pub(super) progress: Arc<Mutex<Option<(usize, usize)>>>,
+    pub(super) worker: Worker,
 }
 
 #[derive(Clone, Debug)]
@@ -140,10 +138,15 @@ impl Slot {
 
     pub(super) fn stop(&mut self) {
         if let Some(running) = self.running.take() {
-            running.cancel.store(true, Ordering::Relaxed);
-            self.ending.push(running.handle);
+            self.end(running.worker);
         }
         self.waiting = None;
+    }
+
+    /// Stops a check whose result nobody needs any more.
+    pub(super) fn end(&mut self, worker: Worker) {
+        worker.cancel.store(true, Ordering::Relaxed);
+        self.ending.push(worker.handle);
     }
 
     /// Stops the preview and forgets the finished one, its problems and its error.
