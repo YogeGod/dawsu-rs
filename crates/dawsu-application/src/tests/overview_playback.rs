@@ -163,6 +163,8 @@ impl Fixture {
         write("Song (m) [Insane].osu", diff("Insane", 0, &circles(&[(700, 0), (1700, 0), (2700, 0)])));
         write("Song (m) [Taiko].osu", diff("Taiko", 1, &circles(&[(100, 0)])));
         let mut app = Application::headless();
+        // As in osu!lazer, which plays each hit at its own volume.
+        app.shell.preferences.listen_as_lazer = true;
         app.update_preferences(|p| p.default_samples = defaults.clone());
         super::open(&mut app, folder.join("Song (m) [Open].osu"));
         app.request_mapset_overview(true, None);

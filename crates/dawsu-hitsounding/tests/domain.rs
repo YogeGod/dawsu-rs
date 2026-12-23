@@ -190,7 +190,7 @@ fn cue_times_equal_the_oracle_s_object_and_nested_object_times() {
                 other => panic!("{name}: {other}"),
             }
         }
-        let mut ours: Vec<f64> = cue_list(&h, ClientRules::Stable, &[], &[]).iter().map(|c| c.time().ms()).collect();
+        let mut ours: Vec<f64> = cue_list(&h, ClientRules::Lazer, &[], &[]).iter().map(|c| c.time().ms()).collect();
         for v in [&mut ours, &mut expected] {
             v.sort_by(f64::total_cmp);
             v.dedup();

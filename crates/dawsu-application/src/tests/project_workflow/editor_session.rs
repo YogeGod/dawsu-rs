@@ -166,6 +166,8 @@ fn transport_plays_numbered_map_additions_alongside_default_hitnormal() {
     let mut app = Application::headless();
     app.doc_session.document = Some(loaded.document);
     app.playback.samples = loaded.samples;
+    // As in osu!lazer, which plays each hit at its own volume.
+    app.shell.preferences.listen_as_lazer = true;
     let mix = |app: &Application| {
         let mut mixer = dawsu_audio::Mixer::new(48_000);
         mixer.song = app.playback.song.clone();

@@ -47,7 +47,7 @@ fn build(
     let (muted, solo): (&[SampleIdentity], &[SampleIdentity]) = if mix { (&app.playback.muted, &app.playback.solo) } else { (&[], &[]) };
     let gain_of = |lane: &SampleIdentity| if mix { app.lane_gain(lane) } else { 1.0 };
     let strip_id = |lane: &SampleIdentity| if mix { app.plugins.mixer_fx.strip_id_for_sample(lane) } else { dawsu_audio::STRIP_DRY };
-    let mut sounds = Vec::new();
+    let mut sounds: Vec<ScheduledSound> = Vec::new();
     let mut midi_cues = Vec::new();
     if include_hitsounds {
         // Per-hit mute is keyed by moment and lane. Apply it before cue_list_filtered resolves

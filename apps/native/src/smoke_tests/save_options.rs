@@ -20,7 +20,9 @@ fn playback_switches_between_the_two_games() {
         assert_eq!(harness.state().app.listen_as(), ClientRules::Stable, "the default");
         for (client, name) in [(ClientRules::Lazer, "osu!lazer"), (ClientRules::Stable, "osu!stable")] {
             let label = if size.x < 1080.0 {
-                harness.get_by_label("100%").click();
+                // The interface scale says 100% too. The speed is the one at the bottom.
+                let speeds = harness.get_all_by_label("100%").max_by(|a, b| a.rect().bottom().total_cmp(&b.rect().bottom()));
+                speeds.expect("the speed menu").click();
                 harness.run_steps(3);
                 format!("Sound like {name}")
             } else {
