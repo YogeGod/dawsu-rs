@@ -28,7 +28,8 @@ fn instrument(scratch: &Scratch, plugin: &'static str) -> Kit {
 /// The Garstka kit as an earlier dawsu! built it: every sound on a lane of its own.
 fn old_kit(scratch: &Scratch) -> Kit {
     let mut kit = instrument(scratch, "GGD Matt Garstka");
-    kit.rebuild(&kit.preview());
+    let preview = kit.preview();
+    kit.rebuild(&preview);
     separate_lanes(&mut kit.app, &mut kit.drums, &kit.map);
     kit
 }
@@ -121,7 +122,7 @@ fn a_split_snare_keeps_its_row_lane_and_hits_and_a_second_rebuild_changes_nothin
     let clap = |lane: &SampleIdentity| matches!(lane, SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), .. });
     assert!(lanes.iter().all(clap), "each is a snare sound: {lanes:?}");
     let layout = kit.app.document().unwrap().lane_layout().cloned().unwrap();
-    assert!(layout.family_collapsed(&piece_fold_key("Snare")), "it starts folded");
+    assert!(layout.collapsed_families.contains(&piece_fold_key("Snare")), "it starts folded");
 
     // Reopen the map and Rebuild: the bar shows the parts, and rebuilding is no change at all.
     let split = kit.rows();
