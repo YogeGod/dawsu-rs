@@ -24,7 +24,8 @@ fn button(ui: &mut egui::Ui, r: Rect, id: egui::Id, label: &str, tip: &str, on: 
     } else {
         look.p.control
     };
-    let edge = if fx && !on { Stroke::new(0.85, look.p.major) } else { Stroke::NONE };
+    // The edge shows the button where a scheme has the same grey for buttons and strips.
+    let edge = if on { Stroke::NONE } else { Stroke::new(0.85, look.p.major) };
     ui.painter().rect(r, crate::theme::RADIUS_SMALL, fill, edge, egui::StrokeKind::Inside);
     caption(
         ui,

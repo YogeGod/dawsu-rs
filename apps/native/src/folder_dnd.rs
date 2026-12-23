@@ -491,8 +491,7 @@ pub fn show_folder_menu(
 
 fn menu_row(ui: &mut egui::Ui, enabled: bool, label: &str) -> egui::Response {
     let p = crate::theme::palette();
-    let ink = if enabled { p.text } else { p.disabled };
-    let btn = egui::Button::new(RichText::new(label).size(12.0).color(ink))
+    let btn = egui::Button::new(RichText::new(label).size(12.0).color(p.text))
         .fill(Color32::TRANSPARENT)
         .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
         .min_size(vec2(ui.available_width(), 24.0));

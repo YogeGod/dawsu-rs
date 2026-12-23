@@ -42,7 +42,13 @@ pub fn playhead_group_compact(ui: &mut egui::Ui, app: &mut Application, follow: 
                     egui::Color32::TRANSPARENT,
                     on_fill,
                     on,
-                    if on { p.accent_ink } else { p.secondary },
+                    if !on {
+                        p.secondary
+                    } else if on_fill == p.warning {
+                        egui::Color32::BLACK
+                    } else {
+                        p.accent_ink
+                    },
                 );
                 btn.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, on, label));
                 btn.on_hover_text(tip).on_disabled_hover_text(disabled_tip).clicked()

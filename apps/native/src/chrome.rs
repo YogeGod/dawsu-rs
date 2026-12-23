@@ -221,7 +221,7 @@ pub fn pill_compact(ui: &mut egui::Ui, p: Pill<'_>, icon_only: bool) -> egui::Re
     let enabled = ui.is_enabled();
     let compact = (icon_only || p.icon_only) && p.icon.is_some();
     let ink = if !enabled {
-        pal.disabled
+        crate::theme::off_ink(ui)
     } else if p.on {
         pal.accent_text_on(pal.selected)
     } else {
@@ -310,7 +310,7 @@ pub fn icon_button_radius(
     if let Some(lit) = lit {
         squircle_filled(ui.painter(), rect.shrink(2.0), crate::theme::CONTROL, lit);
     }
-    draw(ui, name, rect.center(), icon_size, if enabled { ink } else { pal.disabled });
+    draw(ui, name, rect.center(), icon_size, if enabled { ink } else { crate::theme::off_ink(ui) });
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, on, ""));
     response
 }
@@ -507,7 +507,7 @@ pub fn modal_frame(ctx: &egui::Context, spec: ModalSpec<'_>, open: &mut bool, bu
 pub fn primary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
     let enabled = enabled && ui.is_enabled();
     let p = crate::theme::palette();
-    let ink = if enabled { p.accent_ink } else { p.disabled };
+    let ink = if enabled { p.accent_ink } else { crate::theme::off_ink(ui) };
     let g = ui.painter().layout_no_wrap(label.to_string(), crate::theme::semibold(12.0), ink);
     let (rect, resp) = ui
         .add_enabled_ui(enabled, |ui| {
@@ -549,7 +549,7 @@ pub fn radio<'a>(ui: &mut egui::Ui, on: bool, label: impl egui::IntoAtoms<'a>) -
 pub fn secondary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
     let enabled = enabled && ui.is_enabled();
     let p = crate::theme::palette();
-    let ink = if enabled { p.text } else { p.disabled };
+    let ink = if enabled { p.text } else { crate::theme::off_ink(ui) };
     let g = ui.painter().layout_no_wrap(label.to_string(), crate::theme::medium(12.0), ink);
     let (rect, resp) = ui
         .add_enabled_ui(enabled, |ui| {
@@ -586,7 +586,7 @@ pub fn danger_button(ui: &mut egui::Ui, label: &str, solid: bool, enabled: bool)
     let p = crate::theme::palette();
     let (solid_ink, solid_hover) = solid_danger_colors(p.error);
     let (ink, fill, stroke) = if !enabled {
-        (p.disabled, p.control, egui::Stroke::new(1.0, p.border))
+        (crate::theme::off_ink(ui), p.control, egui::Stroke::new(1.0, p.border))
     } else if solid {
         (solid_ink, p.error, egui::Stroke::NONE)
     } else {
@@ -696,7 +696,7 @@ pub fn switch_row(ui: &mut egui::Ui, on: &mut bool, label: &str, enabled: bool) 
                 if sw.clicked() {
                     clicked = true;
                 }
-                let r = ui.add(egui::Label::new(egui::RichText::new(label).size(12.5).color(if enabled { p.text } else { p.disabled })).sense(Sense::click()));
+                let r = ui.add(egui::Label::new(egui::RichText::new(label).size(12.5).color(p.text)).sense(Sense::click()));
                 sw.labelled_by(r.id);
                 if r.clicked() {
                     clicked = true;

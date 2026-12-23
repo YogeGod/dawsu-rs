@@ -55,6 +55,7 @@ fn palette_tokens(p: &Palette) -> BTreeMap<String, Colour> {
         secondary,
         muted,
         disabled,
+        outline,
         accent,
         accent_ink,
         focus,
@@ -100,6 +101,7 @@ fn palette_tokens(p: &Palette) -> BTreeMap<String, Colour> {
         ("secondary", secondary),
         ("muted", muted),
         ("disabled", disabled),
+        ("outline", outline),
         ("accent", accent),
         ("accent_ink", accent_ink),
         ("focus", focus),
@@ -261,6 +263,7 @@ mod tests {
             ("secondary", d.secondary),
             ("muted", d.muted),
             ("disabled", d.disabled),
+            ("outline", d.outline),
             ("accent", d.accent),
             ("accent_ink", d.accent_ink),
             ("focus", d.focus),
@@ -284,7 +287,7 @@ mod tests {
         let other = Palette { accent: Color32::from_rgb(0xff, 0x00, 0xaa), ..theme::DARK };
         let tokens = design_tokens(&ctx(), &other);
         let fields = dark_fields();
-        assert_eq!(fields.len(), 43, "Palette has 43 fields");
+        assert_eq!(fields.len(), 44, "Palette has 44 fields");
         assert_eq!(tokens.default_palette.len(), fields.len(), "every field, nothing more");
         for (name, c) in fields {
             let token = &tokens.default_palette[name];
@@ -305,7 +308,7 @@ mod tests {
         assert!(tint.css.ends_with("14"), "cycle_tint keeps alpha 0x14: {}", tint.css);
         assert_eq!(tint.premultiplied, Color32::from_rgba_unmultiplied(0x5a, 0xc8, 0xfa, 0x14).to_array());
         assert_eq!(tokens.live_palette["accent"].css, "#ff00aa", "the live palette is the one passed in");
-        assert_eq!(tokens.live_palette.len(), 43);
+        assert_eq!(tokens.live_palette.len(), 44);
     }
 
     #[test]
@@ -343,7 +346,7 @@ mod tests {
         save(&root, &json(&ctx()).unwrap()).unwrap();
         let bytes = std::fs::read(root.join(TOKENS_FILE)).unwrap();
         let tokens = dawsu_test_helper::tokens::read_tokens(&bytes).unwrap();
-        assert_eq!(tokens.default_palette.len(), 43);
+        assert_eq!(tokens.default_palette.len(), 44);
         if let Some(out) = std::env::var_os("DAWSU_TOKENS_OUT") {
             save(Path::new(&out), &json(&ctx()).unwrap()).unwrap();
         }

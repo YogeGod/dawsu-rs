@@ -406,13 +406,7 @@ pub fn show_multi_controls(ui: &mut egui::Ui, app: &mut Application, body_indice
 fn seg_button(ui: &mut egui::Ui, enabled: bool, active: bool, label: &str, a11y_label: &str) -> egui::Response {
     let p = theme::palette();
     let font = if active { theme::semibold(11.0) } else { FontId::proportional(11.0) };
-    let ink = if !enabled {
-        p.disabled
-    } else if active {
-        p.accent_text_on(p.selected)
-    } else {
-        p.text
-    };
+    let ink = if enabled && active { p.accent_text_on(p.selected) } else { p.text };
     let fill = if active { p.selected } else { p.control };
     let stroke = if active { Stroke::new(1.0, p.accent) } else { Stroke::new(1.0, p.border) };
     let btn = egui::Button::new(RichText::new(label).font(font).color(ink))
@@ -427,8 +421,7 @@ fn seg_button(ui: &mut egui::Ui, enabled: bool, active: bool, label: &str, a11y_
 
 fn preview_button(ui: &mut egui::Ui, enabled: bool, label: &str, tip: &str) -> egui::Response {
     let p = theme::palette();
-    let ink = if enabled { p.text } else { p.disabled };
-    let btn = egui::Button::new(RichText::new(label).size(11.0).color(ink))
+    let btn = egui::Button::new(RichText::new(label).size(11.0).color(p.text))
         .fill(p.control)
         .stroke(Stroke::new(1.0, p.border))
         .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))

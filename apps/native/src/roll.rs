@@ -962,7 +962,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                                     t.id(),
                                     Rect::from_center_size(er.center(), egui::vec2(15.0, 15.0)),
                                     Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                    if loaded { p.text } else { p.disabled },
+                                    p.text,
                                 );
                             }
                             resp

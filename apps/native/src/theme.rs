@@ -133,6 +133,11 @@ impl Palette {
         crate::schemes::text_on(self.accent, bg)
     }
 
+    /// The accent as an edge, a mark or a wash. A custom accent close to the panel is raised to 3:1.
+    pub fn accent_mark(&self) -> Color32 {
+        crate::schemes::lifted(self.accent, self.panel, 3.)
+    }
+
     /// The focus color drawn as text or a focus outline on the panel, raised to 4.5:1 there.
     pub fn focus_text(&self) -> Color32 {
         crate::schemes::text_on(self.focus, self.panel)
@@ -384,6 +389,10 @@ struct ClearBox;
 impl StyleProvider<CheckboxStyle> for ClearBox {
     fn style(&mut self, args: &StyleArgs<'_>) -> CheckboxStyle {
         let mut style: CheckboxStyle = DefaultStyle.style(args);
+        // The test helper's own light paper keeps its own boxes.
+        if !args.style.visuals.dark_mode {
+            return style;
+        }
         let line = &mut style.checkbox_frame.stroke;
         if matches!(args.state, WidgetState::Inactive | WidgetState::Noninteractive) {
             *line = Stroke::new(1., palette().outline);
@@ -393,6 +402,13 @@ impl StyleProvider<CheckboxStyle> for ClearBox {
         }
         style
     }
+}
+
+/// The ink of what is switched off. egui itself fades a switched-off `ui` by half, so there the ink
+/// starts as strong as other text. `disabled` on top of that fade would be next to invisible.
+pub fn off_ink(ui: &egui::Ui) -> Color32 {
+    let p = palette();
+    if ui.is_enabled() { p.disabled } else { p.text }
 }
 
 /// Builds egui widget visuals from `p` (pure, used by `apply_visuals` and unit tests).

@@ -483,13 +483,14 @@ fn sample_table_row(
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h), Sense::hover());
     let resp = ui.interact(rect, row_id(table_id, &entry.rel_path), Sense::click_and_drag());
     let row_rect = rect.shrink2(egui::vec2(0.0, 1.0));
-    let picked = if primary { crate::ribbon::active_face(&p).0 } else { p.panel.lerp_to_gamma(p.accent, 0.14) };
+    let picked = if primary { crate::ribbon::active_face(&p).0 } else { p.panel.lerp_to_gamma(p.accent_mark(), 0.14) };
+    let side = if selected { crate::schemes::text_on(p.muted, picked) } else { p.muted };
     if selected {
-        let border = if primary { Stroke::new(1., p.accent.gamma_multiply(0.7)) } else { Stroke::NONE };
+        let border = if primary { Stroke::new(1., p.accent_mark().gamma_multiply(0.7)) } else { Stroke::NONE };
         ui.painter().rect(row_rect, crate::theme::RADIUS_SMALL, picked, border, egui::StrokeKind::Inside);
         let mut mark = row_rect.shrink2(egui::vec2(1., 4.));
         mark.set_width(3.);
-        ui.painter().rect_filled(mark, crate::theme::RADIUS_MARK, p.accent);
+        ui.painter().rect_filled(mark, crate::theme::RADIUS_MARK, p.accent_mark());
     } else if resp.hovered() {
         ui.painter().rect_filled(row_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.hover);
     }
@@ -508,7 +509,7 @@ fn sample_table_row(
     } else if selected {
         p.accent_text_on(picked)
     } else {
-        p.muted.lerp_to_gamma(p.accent, 0.25)
+        p.muted.lerp_to_gamma(p.accent_mark(), 0.25)
     };
     let file_tags = data.tags.get(&entry.rel_path);
     let mut x = rect.left() + 4.0;
@@ -561,7 +562,7 @@ fn sample_table_row(
             (Some(lane), _) => lane.clone(),
             _ => pack.map_or_else(String::new, |p| p.name.clone()),
         };
-        text_at(ui, sub, FontId::proportional(10.5), p.muted, x, rect.center().y + 7., l.name_w, false);
+        text_at(ui, sub, FontId::proportional(10.5), side, x, rect.center().y + 7., l.name_w, false);
     } else {
         let font = if primary { crate::theme::semibold(12.) } else { FontId::proportional(12.) };
         let short = facets.and_then(|f| f.slot).filter(|_| l.wave_w < 42.).map(|s| slot_name(&s.label(), s.index));
@@ -572,7 +573,7 @@ fn sample_table_row(
         text_at(ui, name, font, name_color, x, rect.center().y - if lane.is_some() { 6. } else { 0. }, l.name_w, false);
         if let Some(lane) = lane {
             let small = FontId::proportional(10.);
-            text_at(ui, crate::browser_preview::fit(ui, lane, &small, l.name_w), small, p.muted, x, rect.center().y + 7., l.name_w, false);
+            text_at(ui, crate::browser_preview::fit(ui, lane, &small, l.name_w), small, side, x, rect.center().y + 7., l.name_w, false);
         }
     }
     x += l.name_w + 4.0;
@@ -591,7 +592,7 @@ fn sample_table_row(
     }
 
     if l.wide {
-        text_at(ui, slot.clone().unwrap_or_else(|| "—".into()), FontId::monospace(10.5), p.muted, x, rect.center().y, SLOT_COL_W, false);
+        text_at(ui, slot.clone().unwrap_or_else(|| "—".into()), FontId::monospace(10.5), side, x, rect.center().y, SLOT_COL_W, false);
         x += SLOT_COL_W + 4.0;
         text_at(ui, late.clone().unwrap_or_default(), FontId::monospace(10.5), p.warning, x, rect.center().y, LATE_COL_W, true);
         x += LATE_COL_W + 4.0;
@@ -610,7 +611,7 @@ fn sample_table_row(
     text_at(ui, len_text, FontId::monospace(10.5), len_color, x, rect.center().y, LENGTH_COL_W, true);
     x += LENGTH_COL_W + 4.0;
     if l.wide {
-        text_at(ui, format_date(entry.mtime_ms), FontId::monospace(10.5), p.muted, x, rect.center().y, DATE_COL_W, true);
+        text_at(ui, format_date(entry.mtime_ms), FontId::monospace(10.5), side, x, rect.center().y, DATE_COL_W, true);
     }
 
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, drum_label.unwrap_or(&entry.file_name)));

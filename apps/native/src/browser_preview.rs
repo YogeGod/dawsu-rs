@@ -133,7 +133,11 @@ pub(crate) fn button(ui: &mut egui::Ui, label: &str, size: egui::Vec2, style: St
     ui.painter().rect(
         rect,
         crate::theme::RADIUS_SMALL,
-        if enabled && r.hovered() { fill.gamma_multiply(1.15) } else { fill },
+        match style {
+            _ if !enabled || !r.hovered() => fill,
+            Style::Assign => p.focus,
+            _ => fill.gamma_multiply(1.15),
+        },
         Stroke::new(if r.has_focus() { 2. } else { 1. }, stroke),
         egui::StrokeKind::Inside,
     );

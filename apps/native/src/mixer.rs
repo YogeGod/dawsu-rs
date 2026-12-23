@@ -146,12 +146,6 @@ impl Mixer {
         self.fx = None;
     }
 
-    /// The ink of what you don't hear.
-    #[cfg(test)]
-    pub(crate) fn dim_ink() -> Color32 {
-        Look::now().dim
-    }
-
     /// Whether the "Write into sounds…" window waits for an answer.
     pub fn modal(&self) -> bool {
         self.write.is_open()

@@ -185,7 +185,7 @@ fn new_hs_button(ui: &mut egui::Ui) -> bool {
     if response.hovered() {
         ui.painter().rect_filled(rect, crate::theme::RADIUS_SMALL, p.hover);
     }
-    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "+", FontId::proportional(18.), p.accent_text());
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "+", FontId::proportional(18.), p.accent_text_on(p.hover));
     response.on_hover_text("Choose a name and starter for a new hitsound difficulty").clicked()
 }
 

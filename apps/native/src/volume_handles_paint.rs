@@ -8,7 +8,7 @@ use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Stro
 
 /// The colors of the handles and the guides, from the scheme in use.
 pub(crate) struct Look {
-    /// The guides, the rail and a lit pill: the accent, readable on the lane.
+    /// The guides: the accent, readable on the lane.
     pub line: Color32,
     /// The pivot, and what Alt changes.
     pub alt: Color32,
@@ -17,20 +17,28 @@ pub(crate) struct Look {
     pub pill: Color32,
     pub pill_edge: Color32,
     pub pill_lit: Color32,
+    /// The accent on a lit pill, on the readout, and on the rail and the Alt chip.
+    pub lit_ink: Color32,
+    pub pill_ink: Color32,
+    pub rail_ink: Color32,
     pub rail: Color32,
     pub icon: Color32,
 }
 
 impl Look {
     pub fn of(p: &crate::theme::Palette) -> Self {
+        let (pill_lit, _, lit_ink) = crate::ribbon::active_face(p);
         Self {
             line: p.accent_text_on(p.volume),
             alt: p.warning,
-            box_fill: p.accent.gamma_multiply(0.08),
-            box_edge: p.accent.gamma_multiply(0.65),
+            box_fill: p.accent_text_on(p.volume).gamma_multiply(0.08),
+            box_edge: p.accent_text_on(p.volume).gamma_multiply(0.65),
             pill: p.chrome,
             pill_edge: p.selected,
-            pill_lit: crate::ribbon::active_face(p).0,
+            pill_lit,
+            lit_ink,
+            pill_ink: p.accent_text_on(p.chrome),
+            rail_ink: p.accent_text(),
             rail: p.panel,
             icon: p.secondary,
         }
@@ -96,9 +104,9 @@ pub(crate) fn paint_pivot_guide(
 
 pub(crate) fn paint_alt_chip(painter: &egui::Painter, box_rect: Rect, alt: bool, look: &Look) {
     let chip_rect = Rect::from_min_size(Pos2::new(box_rect.left() + 6.0, box_rect.bottom() - 20.0), egui::vec2(114.0, 16.0));
-    let chip_border = if alt { look.line } else { look.pill_edge };
-    let chip_ink = if alt { look.line } else { look.icon };
-    painter.rect_filled(chip_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), look.rail.gamma_multiply(0.84));
+    let chip_border = if alt { look.rail_ink } else { look.pill_edge };
+    let chip_ink = if alt { look.rail_ink } else { look.icon };
+    painter.rect_filled(chip_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), look.rail);
     painter.rect_stroke(chip_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), Stroke::new(1.0, chip_border), egui::StrokeKind::Inside);
     painter.text(chip_rect.center(), Align2::CENTER_CENTER, "Alt: Compress / Rel", FontId::proportional(9.5), chip_ink);
 }
@@ -129,7 +137,7 @@ pub(crate) fn paint_hud_pill(
     let max_x = (lane.right() - hud_w - 4.0).max(lane.left() + 4.0);
     let rect = Rect::from_min_size(Pos2::new(x.clamp(lane.left() + 4.0, max_x), y), egui::vec2(hud_w, hud_h));
     painter.rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), look.pill);
-    painter.rect_stroke(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), Stroke::new(1.0, look.line), egui::StrokeKind::Inside);
+    painter.rect_stroke(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), Stroke::new(1.0, look.pill_ink), egui::StrokeKind::Inside);
     painter.galley(Pos2::new(rect.left() + 7.0, rect.center().y - galley.size().y * 0.5), galley, Color32::WHITE);
 }
 

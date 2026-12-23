@@ -453,7 +453,7 @@ fn tool_button(ui: &mut egui::Ui, icon: &str, label: &str, on: bool, compact: bo
     let p = crate::theme::palette();
     let (active, outline, lit) = crate::ribbon::active_face(&p);
     let ink = if !ui.is_enabled() {
-        p.disabled
+        crate::theme::off_ink(ui)
     } else if on {
         lit
     } else {

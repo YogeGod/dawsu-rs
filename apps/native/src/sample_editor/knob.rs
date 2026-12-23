@@ -160,7 +160,8 @@ impl<'a> RotaryKnob<'a> {
             let dial_r = outer_r - 3.5;
 
             // Label above knob
-            let label_color = if enabled { p.secondary } else { p.disabled };
+            let off = crate::theme::off_ink(ui);
+            let label_color = if enabled { p.secondary } else { off };
             painter.text(pos2(rect.center().x, rect.top() + label_h * 0.5), Align2::CENTER_CENTER, self.label, FontId::proportional(10.0), label_color);
 
             // Background 270-degree track arc
@@ -169,7 +170,7 @@ impl<'a> RotaryKnob<'a> {
 
             // Active value arc
             let norm = self.value_to_norm(*self.value);
-            let active_color = if enabled { self.color } else { p.disabled };
+            let active_color = if enabled { self.color } else { off };
             let (arc_start, arc_end) = if self.bipolar {
                 let mid = self.value_to_norm(self.default_value);
                 (mid.min(norm), mid.max(norm))
@@ -198,11 +199,11 @@ impl<'a> RotaryKnob<'a> {
             let dir = Vec2::angled(angle);
             let inner = center + dir * (dial_r * 0.28);
             let tip = center + dir * (dial_r - 2.0);
-            let notch_color = if enabled { Color32::WHITE } else { p.disabled };
+            let notch_color = if enabled { Color32::WHITE } else { off };
             painter.line_segment([inner, tip], Stroke::new(1.8, notch_color));
 
             // Numeric readout below knob
-            let value_color = if enabled { p.text } else { p.disabled };
+            let value_color = if enabled { p.text } else { off };
             painter.text(pos2(rect.center().x, rect.bottom() - readout_h * 0.5), Align2::CENTER_CENTER, &formatted, FontId::monospace(9.5), value_color);
         }
 

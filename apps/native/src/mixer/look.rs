@@ -24,6 +24,8 @@ pub(super) struct Look {
     pub well: Color32,
     /// The name of a strip you don't hear, and an effect that is off.
     pub dim: Color32,
+    /// The filled part of the active lane's fader rail.
+    pub rail: Color32,
     /// The accent as text on a button.
     pub accent_text: Color32,
     /// The Mixer tab, and a header button that is on.
@@ -43,13 +45,14 @@ impl Look {
             Tone { back, ink: text_on(color, back) }
         };
         let (song, hitsounds) = (tone(p.teal, 0.06), tone(HITSOUNDS, 0.06));
-        let (active, picked) = (tone(p.accent, 0.1), tone(p.hit_selection_text(p.chrome), 0.08));
+        let (active, picked) = (tone(p.accent_mark(), 0.1), tone(p.hit_selection_text(p.chrome), 0.08));
         Self {
             p: *p,
             bar: p.chrome,
             well: p.top_bar_bg(),
-            dim: [song, hitsounds, active, picked].iter().fold(p.disabled, |ink, tone| lifted(ink, tone.back, 3.0)),
-            accent_text: p.accent_text_on(p.control),
+            dim: [song, hitsounds, active, picked].iter().fold(p.muted, |ink, tone| text_on(ink, tone.back)),
+            rail: lifted(p.accent, p.top_bar_bg(), 3.),
+            accent_text: p.accent_text_on(p.hover),
             lit: crate::ribbon::active_face(p),
             song,
             hitsounds,

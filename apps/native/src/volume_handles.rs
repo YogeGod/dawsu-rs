@@ -378,7 +378,7 @@ pub fn show_overlay(
         if let Some(rail) = g.rail_rect {
             painter.line_segment([Pos2::new(g.leader_x, rail.bottom()), Pos2::new(g.leader_x, g.box_rect.top())], Stroke::new(1.0, look.line));
             painter.rect_filled(rail, CornerRadius::same(crate::theme::RADIUS_SMALL), look.rail);
-            painter.rect_stroke(rail, CornerRadius::same(crate::theme::RADIUS_SMALL), Stroke::new(1.0, look.line), egui::StrokeKind::Inside);
+            painter.rect_stroke(rail, CornerRadius::same(crate::theme::RADIUS_SMALL), Stroke::new(1.0, look.rail_ink), egui::StrokeKind::Inside);
         }
 
         let mut any_hovered = false;
@@ -425,7 +425,7 @@ pub fn show_overlay(
             let alt_lit = alt && slot.has_alt_mode();
             let fill = if lit { look.pill_lit } else { look.pill };
             let border = if lit {
-                Stroke::new(1.2, look.line)
+                Stroke::new(1.2, look.lit_ink)
             } else if alt_lit {
                 Stroke::new(1.0, look.alt)
             } else {
@@ -434,7 +434,7 @@ pub fn show_overlay(
             let col = if active_slot {
                 Color32::WHITE
             } else if hovered_pill {
-                look.line
+                look.lit_ink
             } else if alt_lit {
                 look.alt
             } else {

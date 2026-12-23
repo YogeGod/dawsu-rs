@@ -530,8 +530,8 @@ pub fn native_palette(config: &ColorConfig) -> Palette {
     }
     // In every scheme you can read an error and the side text, and see what is switched off or
     // not ticked. The ruler keeps the picked red. Obsidian meets all four as it is.
-    palette.error = text_on(palette.error, palette.panel);
-    palette.muted = text_on(palette.muted, palette.chrome);
+    palette.error = text_on(palette.error, palette.chrome);
+    palette.muted = text_on(palette.muted, palette.toolbar_bg());
     palette.disabled = lifted(palette.disabled, palette.control, 3.0);
     palette.outline = lifted(palette.outline, palette.chrome, 3.0);
     palette
@@ -902,8 +902,10 @@ mod tests {
             assert_eq!(Some(p.reverse), parse_css_color(&resolve_palette(&config)["reverse"]), "{scheme}: the ruler keeps its red");
             for (what, ink, back, least) in [
                 ("error text", p.error, p.panel, 4.5),
+                ("error text on a card", p.error, p.chrome, 4.5),
                 ("side text", p.muted, p.panel, 4.5),
-                ("side text on a bar", p.muted, p.chrome, 4.5),
+                ("side text on a card", p.muted, p.chrome, 4.5),
+                ("side text on the toolbar", p.muted, p.toolbar_bg(), 4.5),
                 ("a switched-off button", p.disabled, p.control, 3.0),
                 ("the outline of an empty box", p.outline, p.panel, 3.0),
                 ("the outline of an empty box on a bar", p.outline, p.chrome, 3.0),

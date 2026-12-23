@@ -81,7 +81,7 @@ pub(super) fn fader_in_rect(
     let look = Look::now();
     let accent = look.p.accent;
     painter.rect(rail, crate::theme::RADIUS_MARK, look.well, Stroke::new(0.7, look.p.major), egui::StrokeKind::Inside);
-    painter.line_segment([center, point(1.)], Stroke::new(2., if active { accent } else { look.p.disabled }));
+    painter.line_segment([center, point(1.)], Stroke::new(2., if active { look.rail } else { look.p.disabled }));
     if !horizontal {
         let ticks = if travel > 180. { 20 } else { 10 };
         let (top, bottom) = fader_reach(min, max);

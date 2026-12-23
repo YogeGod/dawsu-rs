@@ -312,15 +312,15 @@ fn sound_row(
     let is_dragged = state.setup_ui.drag_from == Some(row.index);
     let is_selected = state.setup_ui.selected_rows.contains(&row.index);
     let bg = if is_dragged {
-        p.accent.gamma_multiply(0.14)
+        p.accent_mark().gamma_multiply(0.14)
     } else if is_selected {
-        p.accent.gamma_multiply(0.09)
+        p.accent_mark().gamma_multiply(0.09)
     } else if row.index % 2 == 1 {
         p.panel
     } else {
         Color32::TRANSPARENT
     };
-    let stroke = if is_dragged || is_selected { Stroke::new(1.0, p.accent) } else { Stroke::NONE };
+    let stroke = if is_dragged || is_selected { Stroke::new(1.0, p.accent_mark()) } else { Stroke::NONE };
     let mut grip_rect = Rect::NOTHING;
     let mut color_rect = Rect::NOTHING;
     let frame_resp =

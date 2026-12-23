@@ -72,7 +72,7 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &Cx<'_>, st: &mut State, tex: &mut row
     let lanes = if place.open > 0.0 { tex.marks(diff, compared).names.clone() } else { Vec::new() };
     let detail = detail(diff, is_main, is_open);
     let note = match &verdict {
-        Some(v) => Some((v.text.clone(), if v.ink == p.muted { v.ink } else { crate::schemes::text_on(v.ink, p.control) })),
+        Some(v) => Some((v.text.clone(), crate::schemes::text_on(v.ink, p.control))),
         None => stopped_at(cx.progress, diff).map(|ms| (format!("Up to {}", paint::minutes(ms)), p.secondary)),
     };
     let look = Names { name: &diff.version, detail: &detail, stars, tier, main: is_main, note, lanes: &lanes, open: place.open };

@@ -130,7 +130,7 @@ pub fn chip(ui: &mut egui::Ui, beats: u32, divisor: u32) {
     let p = crate::theme::palette();
     // Grayed out like the slider when its ui is disabled (Snap mode Objects).
     let enabled = ui.is_enabled();
-    let ink = if enabled { p.text } else { p.disabled };
+    let ink = p.text;
     let g = ui.painter().layout_no_wrap(format!("{beats}/{divisor}"), crate::theme::semibold(13.0), ink);
     let (rect, response) = ui.allocate_exact_size(egui::vec2(g.size().x + 16.0, 22.0), egui::Sense::hover());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, enabled, format!("Snap {beats}/{divisor}")));

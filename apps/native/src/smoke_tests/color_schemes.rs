@@ -16,13 +16,22 @@ impl Drop for Restore {
     }
 }
 
-/// The palette of each scheme, and of Slate with an orange accent of the user's own.
+/// The palette of each scheme, and of a few with colors of the user's own.
 fn schemes() -> Vec<(String, Palette)> {
-    let mut all: Vec<_> =
-        SCHEMES.iter().map(|(id, _, _)| (id.to_string(), native_palette(&ColorConfig { scheme: (*id).into(), ..Default::default() }))).collect();
-    let mut own = ColorConfig { scheme: "slate".into(), ..Default::default() };
-    own.rows.insert("accent".into(), Hsb { h: 30.0, s: 0.9, b: 0.9 });
-    all.push(("slate with an orange accent".into(), native_palette(&own)));
+    let palette = |scheme: &str, row: Option<(&str, Hsb)>| {
+        let rows = row.map(|(id, color)| (id.to_owned(), color)).into_iter().collect();
+        native_palette(&ColorConfig { scheme: scheme.into(), rows })
+    };
+    let own = |h, s, b| Hsb { h, s, b };
+    let mut all: Vec<_> = SCHEMES.iter().map(|(id, _, _)| (id.to_string(), palette(id, None))).collect();
+    for (what, scheme, row) in [
+        ("slate with an orange accent", "slate", ("accent", own(30.0, 0.9, 0.9))),
+        ("obsidian with a nearly black accent", "obsidian", ("accent", own(222.0, 0.88, 0.1))),
+        ("obsidian with a yellow accent", "obsidian", ("accent", own(60.0, 0.9, 1.0))),
+        ("obsidian with a bright grid", "obsidian", ("gridBg", own(0.0, 0.0, 0.7))),
+    ] {
+        all.push((what.into(), palette(scheme, Some(row))));
+    }
     all
 }
 
@@ -46,6 +55,43 @@ fn shapes<'a>(harness: &'a Harness<'_, Native>) -> impl Iterator<Item = &'a Shap
     let mut out = Vec::new();
     harness.output().shapes.iter().for_each(|c| flat(&c.shape, &mut out));
     out.into_iter()
+}
+
+/// `top` painted over the opaque `back`.
+fn over(top: Color32, back: Color32) -> Color32 {
+    back.blend(top)
+}
+
+/// Every word inside `area` that is hard to read on what is painted behind it: its text and contrast.
+fn weak_words(harness: &Harness<'_, Native>, area: Rect, p: &Palette) -> Vec<String> {
+    let all: Vec<_> = shapes(harness).collect();
+    let mut weak = Vec::new();
+    for (i, shape) in all.iter().enumerate() {
+        let Shape::Text(t) = shape else { continue };
+        let at = shape.visual_bounding_rect();
+        if !area.contains_rect(at) || t.galley.job.text.trim().is_empty() {
+            continue;
+        }
+        let back = all[..i].iter().fold(p.panel, |back, s| match s {
+            Shape::Rect(r) if r.brush.is_none() && r.rect.contains(at.center()) => over(r.fill, back),
+            Shape::Path(path) if Rect::from_points(&path.points).contains(at.center()) => over(path.fill, back),
+            _ => back,
+        });
+        let ink = t.override_text_color.unwrap_or(t.galley.job.sections[0].format.color).gamma_multiply(t.opacity_factor);
+        // Letters on the accent itself keep the ink each scheme was tuned with (4.4:1 in Grey).
+        let least = if ink.a() < 255 {
+            3.0
+        } else if back == p.accent {
+            4.3
+        } else {
+            4.5
+        };
+        let got = contrast32(over(ink, back), back);
+        if got < least {
+            weak.push(format!("{:?} has {ink:?} on {back:?}, {got:.1}:1", t.galley.job.text));
+        }
+    }
+    weak
 }
 
 /// The fill of the button painted last under `at`, and the color of its icon.
@@ -172,29 +218,7 @@ fn the_mixer_takes_its_colors_from_the_scheme() {
         for (what, color) in [("back", p.panel), ("strips", p.chrome), ("a lit M", p.accent), ("a lit S", p.warning)] {
             assert!(seen.contains_key(&color.to_array()), "{scheme}: {what} is {color:?}");
         }
-        // Each word in the Mixer reads on what is behind it. The name of a strip you don't hear is dim.
-        let dim = crate::mixer::Mixer::dim_ink();
-        for shape in shapes(&harness) {
-            let Shape::Text(t) = shape else { continue };
-            let at = shape.visual_bounding_rect();
-            if !mixer.contains_rect(at) || t.galley.job.text.trim().is_empty() {
-                continue;
-            }
-            let back = shapes(&harness).take_while(|s| !std::ptr::eq(*s, shape)).filter_map(|s| match s {
-                Shape::Rect(r) if r.brush.is_none() && r.fill.a() == 255 && r.rect.contains(at.center()) => Some(r.fill),
-                _ => None,
-            });
-            let (ink, back) = (t.galley.job.sections[0].format.color, back.last().unwrap());
-            // Letters on the accent itself keep the ink each scheme was tuned with (4.4:1 in Grey).
-            let least = if ink == dim {
-                3.0
-            } else if back == p.accent {
-                4.3
-            } else {
-                4.5
-            };
-            assert!(contrast32(ink, back) >= least, "{scheme}: {:?} has {ink:?} on {back:?}, {:.1}:1", t.galley.job.text, contrast32(ink, back));
-        }
+        assert_eq!(weak_words(&harness, mixer, &p), Vec::<String>::new(), "{scheme}: the words in the Mixer");
     }
 }
 
@@ -216,5 +240,49 @@ fn a_picked_sample_in_media_takes_the_color_of_the_scheme() {
         for old in [[22, 54, 68], [27, 43, 53], [101, 205, 252], [24, 54, 68], [34, 35, 41]] {
             assert!(!seen.contains_key(&[old[0], old[1], old[2], 255]), "{scheme}: Media still paints {old:?}");
         }
+        let row = harness.get_by_label("soft-hitclap.wav").rect().expand2(egui::vec2(400.0, 4.0));
+        assert_eq!(weak_words(&harness, row, &p), Vec::<String>::new(), "{scheme}: the picked row");
+    }
+}
+
+/// Center stays switched off until Follow is on. egui fades it by half, so its ink must start strong.
+#[test]
+fn a_switched_off_icon_is_still_visible_in_every_scheme() {
+    let _palette = palette_lock();
+    let scratch = Scratch::new("colors-off");
+    let mut harness = open(&scratch);
+    crate::menus::set_toggle(&mut harness.state_mut().app, "follow", false);
+    harness.run_steps(3);
+    let _restore = Restore(harness.ctx.clone(), theme::palette());
+    for (scheme, p) in schemes() {
+        theme::set_palette(&harness.ctx, p);
+        harness.run_steps(3);
+        let button = harness.get_by_label("Center");
+        assert!(button.accesskit_node().is_disabled());
+        let at = button.rect().center();
+        let icon = shapes(&harness).filter_map(|s| match s {
+            Shape::Mesh(m) if m.texture_id != egui::TextureId::default() && m.calc_bounds().contains(at) => Some(m.vertices[0].color),
+            _ => None,
+        });
+        let back = p.toolbar_bg();
+        let got = contrast32(over(icon.last().expect("a painted icon"), back), back);
+        assert!(got >= 3.0, "{scheme}: {got:.1}:1");
+    }
+}
+
+/// The volume handles paint the accent on the lane, on a lit pill, on the readout and on the Alt chip.
+#[test]
+fn the_volume_handles_read_on_each_of_their_backgrounds() {
+    for (scheme, p) in schemes() {
+        let look = crate::volume_handles_paint::Look::of(&p);
+        for (what, ink, back) in [
+            ("a guide", look.line, p.volume),
+            ("a lit pill", look.lit_ink, look.pill_lit),
+            ("the readout", look.pill_ink, look.pill),
+            ("the Alt chip", look.rail_ink, look.rail),
+        ] {
+            assert!(contrast32(ink, back) >= 4.5, "{scheme}: {what} has {:.1}:1", contrast32(ink, back));
+        }
+        assert!(contrast32(p.accent_mark(), p.panel) >= 3.0, "{scheme}: the mark of a picked row");
     }
 }

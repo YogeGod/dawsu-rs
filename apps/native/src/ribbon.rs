@@ -58,7 +58,7 @@ pub(crate) fn active_face(p: &theme::Palette) -> (Color32, Stroke, Color32) {
     if *p == theme::DARK {
         return (Color32::from_rgb(24, 52, 65), Stroke::new(1., Color32::from_rgb(47, 85, 104)), p.accent);
     }
-    let fill = p.canvas.lerp_to_gamma(p.accent, 0.3);
+    let fill = p.canvas.lerp_to_gamma(p.accent_mark(), 0.3);
     let ink = p.accent_text_on(fill);
     (fill, Stroke::new(1., fill.lerp_to_gamma(ink, 0.5)), ink)
 }

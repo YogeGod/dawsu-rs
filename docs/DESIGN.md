@@ -36,7 +36,9 @@ Hit diamonds and volume controller bars interpolate across three stops (`theme::
 
 Custom accent and focus colours automatically elevate to a **4.5:1** contrast floor when drawn as text or focus outlines (`Palette::accent_text`, `Palette::accent_text_on`, `Palette::focus_text`).
 
-Every scheme keeps error and side text at 4.5:1, and switched-off text and the outline of an empty box at 3:1 (`schemes::native_palette`). A lit button takes its fill, edge and ink from `ribbon::active_face`. The Mixer works its colors out from the palette in `mixer/look.rs`; only the Hitsounds orange, the meters and the grey fader caps are its own.
+Every scheme keeps error text at 4.5:1 on `panel` and `chrome`, side text (`muted`) at 4.5:1 there and on the toolbar, `disabled` at 3:1 on `control`, and the outline of an empty box at 3:1 on `chrome` (`schemes::native_palette`). On any other fill, lift the ink with `schemes::text_on`. The accent as an edge, a mark or a wash is `Palette::accent_mark`. Inside a switched-off `ui`, which egui fades by half, use `theme::off_ink`.
+
+The toolbar, the panel buttons, the difficulty strip, Media and the Mixer take a lit button's fill, edge and ink from `ribbon::active_face`. Tabs and pills (`chrome::pill`, `segmented_tabs`) still use `selected`. The Mixer works its colors out from the palette in `mixer/look.rs`; only the Hitsounds orange, the meters and the grey fader caps are its own.
 
 ### Drum kit colors
 

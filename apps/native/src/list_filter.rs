@@ -77,7 +77,7 @@ pub fn bar(ui: &mut egui::Ui, id_salt: impl std::hash::Hash + std::fmt::Debug, p
                     tex.id(),
                     r,
                     egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                    if state.query.is_empty() { p.muted } else { p.accent_text() },
+                    if state.query.is_empty() { p.muted } else { p.accent_text_on(p.chrome) },
                 );
             }
             let avail = (ui.available_width() - if state.query.is_empty() { 0.0 } else { 20.0 }).max(110.0);

@@ -247,7 +247,7 @@ fn result(ui: &mut egui::Ui, row: &Row<'_>, found: &Found, look: &mut Look, at: 
     if let Some(failed) = &found.failed {
         bar(ui, p.error, |ui| {
             let text = format!("{failed} Switch this difficulty off to export the others.");
-            ui.add(egui::Label::new(RichText::new(text).size(12.0).color(p.error)).wrap_mode(egui::TextWrapMode::Wrap));
+            ui.add(egui::Label::new(RichText::new(text).size(12.0).color(on_bar(p.error))).wrap_mode(egui::TextWrapMode::Wrap));
         });
     }
     if !found.timeline.is_empty() {
@@ -285,6 +285,12 @@ fn legend(ui: &mut egui::Ui, found: &Found) {
             ui.add_space(16.0);
         }
     });
+}
+
+/// `ink` as text inside its own `bar` on a card.
+pub(crate) fn on_bar(ink: Color32) -> Color32 {
+    let card = crate::theme::palette().chrome;
+    crate::schemes::text_on(ink, card.lerp_to_gamma(ink, 0.1))
 }
 
 /// A tinted band with a coloured edge on the left.
