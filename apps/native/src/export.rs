@@ -459,7 +459,8 @@ fn body(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[Pa
     let status = app.export_status();
     let error = export.error.as_deref().or(status.error.filter(|_| check == Check::Failed)).or(export.listen_error.as_deref());
     let width = ui.available_width();
-    let error = error.map(|error| ui.painter().layout(error.to_owned(), egui::FontId::proportional(12.5), p.error, width - 2.0 * MARGIN));
+    let error_ink = crate::schemes::text_on(p.error, p.panel.lerp_to_gamma(p.error, 0.12));
+    let error = error.map(|error| ui.painter().layout(error.to_owned(), egui::FontId::proportional(12.5), error_ink, width - 2.0 * MARGIN));
     let error_h = error.as_ref().map_or(0.0, |error| error.size().y + 16.0);
     // The same height with and without an open row, so the window does not move under the pointer.
     let height = ui.available_height().min(if export.settings { 560.0 } else { 480.0 }) - error_h;
@@ -497,7 +498,7 @@ fn body(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[Pa
         let (rect, response) = ui.allocate_exact_size(vec2(width, error_h), egui::Sense::hover());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, error.text()));
         ui.painter().rect_filled(rect, 0.0, p.error.gamma_multiply(0.12));
-        ui.painter().galley(rect.min + vec2(MARGIN, 8.0), error, p.error);
+        ui.painter().galley(rect.min + vec2(MARGIN, 8.0), error, error_ink);
     }
 }
 

@@ -433,7 +433,12 @@ pub(super) fn strip(
         name.to_string()
     };
     let plate_size = if compact { if plate_label.len() > 9 { 10.2 } else { 11.2 } } else { 12.8 };
-    caption(ui, select_plate, &plate_label, plate_size, if quiet { look.dim } else { tone.ink });
+    let name_ink = match quiet {
+        false => tone.ink,
+        true if lane && !active && !selected => look.dim_lane,
+        true => look.dim,
+    };
+    caption(ui, select_plate, &plate_label, plate_size, name_ink);
     let level = Rect::from_center_size(egui::pos2(r.center().x, if shallow { y - 12. } else { r.bottom() - 36. }), egui::vec2(size.x - 12., 20.));
     let fader = if shallow {
         stereo(&p, Rect::from_min_size(r.min + egui::vec2(6., 23.), egui::vec2(size.x - 12., 9.)), [peak; 2], true);

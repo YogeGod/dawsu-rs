@@ -269,6 +269,12 @@ enum StripAsk {
     CopyInsert(controls::FxDrag),
 }
 
+/// The ink of a plain lane you don't hear.
+#[cfg(test)]
+pub(crate) fn silent_lane_ink() -> Color32 {
+    look::Look::now().dim_lane
+}
+
 /// The controller owns the outer bounds. Only the channel bank scrolls horizontally.
 pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, lanes: &Lanes, mixer: &mut Mixer) {
     let prefs = app.preferences().clone();

@@ -924,7 +924,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                                 p.control
                             };
                             ui.painter().rect(pr, RADIUS_SMALL, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
-                            let ink = if track.is_some() { p.text } else { p.disabled };
+                            let ink = p.text;
                             if let Some(icon) = crate::chrome::icon(ui.ctx(), "Piano") {
                                 ui.painter().image(
                                     icon.id(),

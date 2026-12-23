@@ -325,7 +325,7 @@ pub(crate) fn group_edit_bar(
 
     egui::Frame::new()
         .fill(p.accent_mark().gamma_multiply(0.07))
-        .stroke(Stroke::new(1.0, p.accent.gamma_multiply(0.55)))
+        .stroke(Stroke::new(1.0, p.accent_mark().gamma_multiply(0.55)))
         .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
         .inner_margin(egui::Margin::symmetric(8, 4))
         .show(ui, |ui| {

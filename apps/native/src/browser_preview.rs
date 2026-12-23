@@ -386,7 +386,7 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
                 }
                 if footer.can_delete_mapset
                     && ui
-                        .add_enabled(!footer.keysounds, egui::Button::new(RichText::new("Delete").color(p.error)))
+                        .add_enabled(!footer.keysounds, egui::Button::new(RichText::new("Delete").color(crate::schemes::text_on(p.error, p.control))))
                         .on_hover_text("Delete selected mapset samples after confirmation")
                         .on_disabled_hover_text(crate::browser::KEYSOUNDS_NO_DELETE)
                         .clicked()

@@ -361,7 +361,7 @@ fn tag_menu(ui: &mut egui::Ui, table_id: egui::Id, entry: &MediaSampleEntry, dat
     if is_mapset {
         ui.separator();
         let p = crate::theme::palette();
-        let delete = ui.add_enabled(!keysounds, egui::Button::new(RichText::new("Delete from mapset…").color(p.error)));
+        let delete = ui.add_enabled(!keysounds, egui::Button::new(RichText::new("Delete from mapset…").color(crate::schemes::text_on(p.error, p.control))));
         if delete.on_disabled_hover_text(crate::browser::KEYSOUNDS_NO_DELETE).clicked() {
             out = Some(RowMenuAction::DeleteMapset);
         }
@@ -484,7 +484,11 @@ fn sample_table_row(
     let resp = ui.interact(rect, row_id(table_id, &entry.rel_path), Sense::click_and_drag());
     let row_rect = rect.shrink2(egui::vec2(0.0, 1.0));
     let picked = if primary { crate::ribbon::active_face(&p).0 } else { p.panel.lerp_to_gamma(p.accent_mark(), 0.14) };
-    let side = if selected { crate::schemes::text_on(p.muted, picked) } else { p.muted };
+    let side = match (selected, resp.hovered()) {
+        (true, _) => crate::schemes::text_on(p.muted, picked),
+        (_, true) => crate::schemes::text_on(p.muted, p.hover),
+        _ => p.muted,
+    };
     if selected {
         let border = if primary { Stroke::new(1., p.accent_mark().gamma_multiply(0.7)) } else { Stroke::NONE };
         ui.painter().rect(row_rect, crate::theme::RADIUS_SMALL, picked, border, egui::StrokeKind::Inside);
@@ -496,7 +500,7 @@ fn sample_table_row(
     }
 
     if data.active_sample.is_some_and(|name| name.eq_ignore_ascii_case(&entry.rel_path)) {
-        ui.painter().rect_stroke(row_rect, crate::theme::RADIUS_SMALL, Stroke::new(1.5, p.accent), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(row_rect, crate::theme::RADIUS_SMALL, Stroke::new(1.5, p.accent_mark()), egui::StrokeKind::Inside);
     }
     let facets = data.facets.samples.get(row.entry_index);
     let role = match data.roles.get(&row.entry_index) {

@@ -1,6 +1,6 @@
 //! The Mixer's colors, taken from the color scheme in use.
 
-use crate::schemes::{lifted, text_on};
+use crate::schemes::{contrast32, lifted, text_on};
 use crate::theme::{Palette, palette};
 use eframe::egui::{Color32, Stroke};
 use std::cell::Cell;
@@ -22,8 +22,10 @@ pub(super) struct Look {
     pub bar: Color32,
     /// Behind a meter and in a fader's rail.
     pub well: Color32,
-    /// The name of a strip you don't hear, and an effect that is off.
+    /// The name of a colored strip you don't hear, and an effect that is off.
     pub dim: Color32,
+    /// The name of a plain lane you don't hear. It must differ from `lane.ink`, which is grey too.
+    pub dim_lane: Color32,
     /// The filled part of the active lane's fader rail.
     pub rail: Color32,
     /// The accent as text on a button.
@@ -51,6 +53,8 @@ impl Look {
             bar: p.chrome,
             well: p.top_bar_bg(),
             dim: [song, hitsounds, active, picked].iter().fold(p.muted, |ink, tone| text_on(ink, tone.back)),
+            // Some schemes have nearly the same grey for `muted` and `secondary`.
+            dim_lane: if contrast32(p.muted, p.secondary) >= 1.4 { p.muted } else { lifted(p.disabled, p.chrome, 3.2) },
             rail: lifted(p.accent, p.top_bar_bg(), 3.),
             accent_text: p.accent_text_on(p.hover),
             lit: crate::ribbon::active_face(p),

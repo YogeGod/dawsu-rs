@@ -65,21 +65,23 @@ fn over(top: Color32, back: Color32) -> Color32 {
 /// Every word inside `area` that is hard to read on what is painted behind it: its text and contrast.
 fn weak_words(harness: &Harness<'_, Native>, area: Rect, p: &Palette) -> Vec<String> {
     let all: Vec<_> = shapes(harness).collect();
-    let mut weak = Vec::new();
+    let (mut weak, mut seen) = (Vec::new(), 0);
     for (i, shape) in all.iter().enumerate() {
         let Shape::Text(t) = shape else { continue };
         let at = shape.visual_bounding_rect();
         if !area.contains_rect(at) || t.galley.job.text.trim().is_empty() {
             continue;
         }
+        seen += 1;
         let back = all[..i].iter().fold(p.panel, |back, s| match s {
             Shape::Rect(r) if r.brush.is_none() && r.rect.contains(at.center()) => over(r.fill, back),
             Shape::Path(path) if Rect::from_points(&path.points).contains(at.center()) => over(path.fill, back),
             _ => back,
         });
         let ink = t.override_text_color.unwrap_or(t.galley.job.sections[0].format.color).gamma_multiply(t.opacity_factor);
+        // Greyed out needs less: what egui fades, and the names of the lanes you don't hear.
         // Letters on the accent itself keep the ink each scheme was tuned with (4.4:1 in Grey).
-        let least = if ink.a() < 255 {
+        let least = if ink.a() < 255 || ink == crate::mixer::silent_lane_ink() {
             3.0
         } else if back == p.accent {
             4.3
@@ -91,6 +93,7 @@ fn weak_words(harness: &Harness<'_, Native>, area: Rect, p: &Palette) -> Vec<Str
             weak.push(format!("{:?} has {ink:?} on {back:?}, {got:.1}:1", t.galley.job.text));
         }
     }
+    assert!(seen >= 3, "only {seen} words in {area:?}");
     weak
 }
 
@@ -284,5 +287,41 @@ fn the_volume_handles_read_on_each_of_their_backgrounds() {
             assert!(contrast32(ink, back) >= 4.5, "{scheme}: {what} has {:.1}:1", contrast32(ink, back));
         }
         assert!(contrast32(p.accent_mark(), p.panel) >= 3.0, "{scheme}: the mark of a picked row");
+    }
+}
+
+/// Solo on the active lane greys out the names of the lanes you no longer hear, in every scheme.
+#[test]
+fn a_silent_lane_looks_different_in_the_mixer_in_every_scheme() {
+    let _palette = palette_lock();
+    let scratch = Scratch::new("colors-silent");
+    let mut harness = open(&scratch);
+    harness.state_mut().open_mixer();
+    harness.run_steps(3);
+    let _restore = Restore(harness.ctx.clone(), theme::palette());
+    for (scheme, p) in schemes() {
+        theme::set_palette(&harness.ctx, p);
+        let mut names = || {
+            harness.run_steps(3);
+            let mixer = harness.state().mixer_rect.unwrap();
+            let plate = shapes(&harness).filter_map(|s| match s {
+                Shape::Text(t) if mixer.contains_rect(s.visual_bounding_rect()) => Some((t.galley.job.text.clone(), t.galley.job.sections[0].format.color)),
+                _ => None,
+            });
+            let names = plate.filter(|(text, _)| text.starts_with("Soft ")).collect::<Vec<_>>();
+            // Solo on for the next call, off after it.
+            let app = &mut harness.state_mut().app;
+            let lane = app.document().unwrap().composer.lanes[app.active_lane()].clone();
+            app.solo(lane);
+            names
+        };
+        let (heard, silent) = (names(), names());
+        // The active lane has a color of its own, the others are grey either way.
+        let plain: Vec<_> = heard.iter().zip(&silent).filter(|((_, on), _)| *on == p.secondary).collect();
+        assert!(!plain.is_empty() && heard.len() == silent.len(), "{scheme}: {heard:?} {silent:?}");
+        for ((name, on), (_, off)) in plain {
+            assert!(contrast32(*on, p.chrome) > contrast32(*off, p.chrome), "{scheme}: {name} is the weaker one while silent");
+            assert!(contrast32(*on, *off) >= 1.3, "{scheme}: {name} {on:?} and {off:?}, {:.2}:1", contrast32(*on, *off));
+        }
     }
 }

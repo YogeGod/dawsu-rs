@@ -262,7 +262,7 @@ fn design_tokens_are_written_by_the_worker_not_the_egui_thread() {
     }
     ctx.on_exit();
     let tokens = read_tokens(&std::fs::read(root.join(TOKENS_FILE)).unwrap()).unwrap();
-    assert_eq!(tokens.default_palette.len(), 43);
+    assert_eq!(tokens.default_palette.len(), 44);
 }
 
 fn at(time: f64, events: Vec<Event>) -> RawInput {
