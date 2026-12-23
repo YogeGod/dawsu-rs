@@ -1,6 +1,7 @@
 use super::{load, recorded_pending};
 use crate::app_state::Loaded;
-use crate::open_project::{Choice, Found, OpenFailed};
+use crate::export::transaction::settle::Look;
+use crate::open_project::{Belongs, Choice, Found, OpenFailed};
 use crate::project_file::is_project_file;
 use crate::{Application, JobProgress, JobResult, OpenSource, ReloadPreserve, pending, recovery, refusals, safe_child, sweep};
 use dawsu_audio::AudioEngine;
@@ -196,6 +197,7 @@ impl Application {
         let data_root = self.shell.data_root.clone();
         let imports = self.shell.data_root.join("imports");
         let here = self.project_place();
+        let search = self.search_for_earlier_work(&source, preserve.as_ref());
         let legacy_root = here.roots.as_ref().and_then(|roots| roots.legacy.clone());
         let progress = JobProgress { label: "Opening the project…", unit: "files", current: Arc::new(Mutex::new(None)) };
         self.jobs.job_progress = Some(progress.clone());
@@ -237,9 +239,15 @@ impl Application {
                     Ok(Found::new(map, recovery, belongs))
                 };
                 let mut report = |done, total| progress.report(done, total);
+                let mut answer = None;
                 let mut found = match source {
                     OpenSource::Map(path) if is_project_file(&path) => here.open_file(&path, Choice::Ask, &cancelled, &mut report)?,
                     OpenSource::Map(path) => direct(resolve_osz(path)?, None)?,
+                    OpenSource::Moved(path, said) => {
+                        answer = Some(said);
+                        direct(path, None)?
+                    }
+                    OpenSource::Renamed(old) => direct(search.new_name(&old)?, None)?,
                     OpenSource::Project(path, choice) => here.open_file(&path, choice, &cancelled, &mut report)?,
                     OpenSource::SaveAs(request) => here.save_as(*request, &cancelled, &mut report)?,
                     OpenSource::MapBatch(paths) => {
@@ -271,6 +279,12 @@ impl Application {
                     OpenSource::Practice => direct(crate::practice::materialize_practice_mapset(outgoing_mapset.as_deref())?, None)?,
                 };
                 let is_practice = crate::practice::is_practice_mapset_path(&found.map);
+                // Before anything reads or claims what dawsu! keeps for the map.
+                let moved = if !is_practice && found.recovery.is_none() && matches!(found.belongs, Belongs::Map) {
+                    search.run(&found.map, answer.as_ref())?
+                } else {
+                    Default::default()
+                };
                 let practice_project_root = is_practice.then(|| crate::practice::practice_project_root_for(&found.map)).flatten();
                 let effective_project_root = if is_practice { practice_project_root.as_deref() } else { project_root.as_deref() };
                 let effective_legacy_root = if is_practice { None } else { legacy_root.as_deref() };
@@ -290,6 +304,10 @@ impl Application {
                 };
                 loaded.warnings.extend(found.warning);
                 loaded.belongs = found.belongs;
+                if let (Some(text), Ok(Look::Nothing)) = (&moved.marker, &loaded.cut_off) {
+                    loaded.cut_off = Ok(Look::Cleared(Some(text.clone())));
+                }
+                loaded.moved = moved;
                 loaded.extra_imported = extra_imported;
                 loaded.warnings.extend(batch_warnings);
                 loaded.outgoing_keep = outgoing_mapset.filter(|_| !outgoing_had_autosave).and_then(|mapset| {

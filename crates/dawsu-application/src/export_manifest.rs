@@ -5,6 +5,7 @@
 //! mapset folder, keeping the mapset 100% clean of non-gameplay files per Ranking Criteria).
 
 use crate::project::path_digest;
+use crate::project_file::rename_row;
 use dawsu_foundation::digest::sha256_hex;
 use dawsu_hitsounding::index_packing::CustomIndexPool;
 use dawsu_hitsounding::tick_render::SliderEditHistory;
@@ -99,8 +100,21 @@ struct Decisions {
 pub use dawsu_export::HitsoundOnlyExportResult;
 
 pub fn manifest_path(data_root: &Path, mapset_root: &Path) -> PathBuf {
-    let canonical = mapset_root.canonicalize().unwrap_or_else(|_| mapset_root.to_path_buf());
-    data_root.join("export-manifests").join(format!("manifest-{}.json", path_digest(&canonical)))
+    path_as_is(data_root, &mapset_root.canonicalize().unwrap_or_else(|_| mapset_root.to_path_buf()))
+}
+
+/// [`manifest_path`] of a folder that is canonical, or gone.
+pub(crate) fn path_as_is(data_root: &Path, folder: &Path) -> PathBuf {
+    data_root.join("export-manifests").join(format!("manifest-{}.json", path_digest(folder)))
+}
+
+/// The file `bytes` with the slider ticks of one difficulty under its new file name. `None` when it
+/// has none.
+pub(crate) fn rename_difficulty(bytes: &[u8], old: &str, new: &str) -> Option<Vec<u8>> {
+    let mut manifest: ExportOwnershipManifest = serde_json::from_slice(bytes).ok()?;
+    let rows = &mut manifest.slider_history.tick_times_by_diff;
+    let old = rows.keys().find(|name| name.eq_ignore_ascii_case(old))?.clone();
+    if manifest.version <= MANIFEST_VERSION && rename_row(rows, &old, new) { serde_json::to_vec_pretty(&manifest).ok() } else { None }
 }
 
 pub fn load_manifest(data_root: &Path, mapset_root: &Path) -> ExportOwnershipManifest {

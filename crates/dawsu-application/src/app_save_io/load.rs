@@ -387,6 +387,7 @@ pub(crate) fn load(
         extra_imported: Vec::new(),
         belongs: crate::open_project::Belongs::Map,
         cut_off,
+        moved: Default::default(),
     })
 }
 

@@ -14,6 +14,7 @@ mod ordinary_lane_restart;
 mod osu_saved;
 mod pending_files;
 mod publish;
+mod renamed;
 mod satellites_clean;
 mod save_left_out;
 mod save_recovery;
