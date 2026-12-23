@@ -2,6 +2,7 @@
 //! folder stays as it was.
 
 use super::*;
+use dawsu_foundation::safe_write::write_new;
 use dawsu_osu_format::{OszImport, OszLimits, import_osz};
 use std::collections::BTreeMap;
 
@@ -19,15 +20,15 @@ fn set(name: &str) -> Set {
     std::fs::create_dir_all(folder.join("sb")).unwrap();
     let plain = |version: &str| MAP.replace("DIFF", version).replace("EVENTS", "");
     let two = "256,192,1000,1,0,1:0:3:0:\n300,192,1000,1,0,2:0:4:0:";
-    std::fs::write(folder.join("Source.osu"), plain("Source").replace("256,192,1000,1,0,0:0:0:0:", two)).unwrap();
-    std::fs::write(folder.join("Target.osu"), plain("Target")).unwrap();
-    std::fs::write(folder.join("Other.osu"), plain("Other")).unwrap();
-    std::fs::write(folder.join("song.mp3"), b"song").unwrap();
+    write_new(&folder.join("Source.osu"), plain("Source").replace("256,192,1000,1,0,0:0:0:0:", two).as_bytes()).unwrap();
+    write_new(&folder.join("Target.osu"), plain("Target").as_bytes()).unwrap();
+    write_new(&folder.join("Other.osu"), plain("Other").as_bytes()).unwrap();
+    write_new(&folder.join("song.mp3"), b"song").unwrap();
     for (name, value) in [("normal-hitnormal3.wav", 0.125), ("soft-hitnormal4.wav", 0.25)] {
-        std::fs::write(folder.join(name), dawsu_export::mixdown::encode_wav16(&[value; 4096]).unwrap()).unwrap();
+        write_new(&folder.join(name), &dawsu_export::mixdown::encode_wav16(&[value; 4096]).unwrap()).unwrap();
     }
-    std::fs::write(folder.join("dawsu-mix-old.wav"), b"RIFFold").unwrap();
-    std::fs::write(folder.join("sb/bg.png"), b"png").unwrap();
+    write_new(&folder.join("dawsu-mix-old.wav"), b"RIFFold").unwrap();
+    write_new(&folder.join("sb/bg.png"), b"png").unwrap();
     let mut app = Application::headless();
     app.shell.data_root = scratch.path("data");
     let manifest = export_manifest::ExportOwnershipManifest {
@@ -123,7 +124,7 @@ fn a_refused_osz_keeps_the_check_and_writes_nothing() {
     assert_eq!(set.app.export_status().preview.map(|preview| preview.id), Some(id), "the check can be used again");
 
     // Another program changes a difficulty that Export does not write.
-    std::fs::write(set.scratch.path("set").join("Other.osu"), MAP.replace("DIFF", "Changed").replace("EVENTS", "")).unwrap();
+    write_new(&set.scratch.path("set").join("Other.osu"), MAP.replace("DIFF", "Changed").replace("EVENTS", "").as_bytes()).unwrap();
     let archive = set.scratch.path("out.osz");
     set.app.run_export_osz(id, archive.clone()).unwrap();
     wait_main(&mut set.app);
@@ -137,7 +138,7 @@ fn a_sample_changed_since_the_check_is_never_replaced_in_the_osz() {
     let mut set = set("export-osz-sample");
     let id = set.check();
     let taken = set.new_samples().remove(0);
-    std::fs::write(&taken, b"the mapper's own").unwrap();
+    write_new(&taken, b"the mapper's own").unwrap();
     let archive = set.scratch.path("out.osz");
     set.app.run_export_osz(id, archive.clone()).unwrap();
     wait_main(&mut set.app);
