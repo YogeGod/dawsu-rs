@@ -95,7 +95,14 @@ pub(super) fn stage(input: &StageInput<'_>, file: &mut OsuFile, cancel: &dyn Fn(
                         entry.insert(clip)
                     }
                 };
-                cues.push(ScheduledSound { at_ms: 0.0, end_ms: duration.map(f64::from_bits), gain: *volume as f32 / 100.0, clip: clip.clone(), strip_id: 0 });
+                cues.push(ScheduledSound {
+                    at_ms: 0.0,
+                    end_ms: duration.map(f64::from_bits),
+                    gain: *volume as f32 / 100.0,
+                    clip: clip.clone(),
+                    strip_id: 0,
+                    shape: Default::default(),
+                });
             }
             // One default sound alone is encoded as it is, never mastered.
             let default_only = matches!(layers.as_slice(), [(sample, ..)] if source.hits.lane(sample).is_some_and(|lane| matches!(lane.source, dawsu_hitsounding::LaneSource::Skin)));

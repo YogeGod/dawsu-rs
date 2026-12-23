@@ -309,7 +309,7 @@ mod tests {
         let cue = || {
             let samples = [vec![0.0; 960], vec![0.4; 9_600]].concat();
             let clip = std::sync::Arc::new(dawsu_audio::AudioClip { samples, channels: 2, sample_rate: 48_000 });
-            vec![dawsu_audio::ScheduledSound { at_ms: 0.0, end_ms: None, clip, gain: 1.0, strip_id: 0 }]
+            vec![dawsu_audio::ScheduledSound { at_ms: 0.0, end_ms: None, clip, gain: 1.0, strip_id: 0, shape: Default::default() }]
         };
         for format in [dawsu_export::MixFormat::Wav16, dawsu_export::MixFormat::OggVorbis] {
             let new = dawsu_export::rc_master::master(cue(), format, &|| false).unwrap();

@@ -33,7 +33,8 @@ const IDLE_FRAMES: u8 = 3;
 /// An open from the song list without a zoom: the list stays until the map is there, also when it
 /// never comes.
 pub(crate) struct Leaving {
-    /// The document generation before it.
+    path: PathBuf,
+    /// The last document generation that was looked at.
     generation: u64,
     idle: u8,
 }
@@ -101,16 +102,20 @@ impl Native {
         // The open map's path is the real one. A linked Songs folder gives another.
         let path = path.canonicalize().map_or(path, |real| dawsu_foundation::path::plain_os_path(&real));
         let busy = self.app.is_busy();
+        let error = self.app.error().map(str::to_owned);
         if !busy {
             self.app.request_open(path.clone());
         }
         if busy || !(self.app.is_busy() || self.app.has_pending_open()) {
-            crate::toasts::show(crate::toasts::Input {
-                tone: "warning",
-                title: "Busy".into(),
-                body: "Wait for the current job to finish, then open the mapset again.".into(),
-                ..Default::default()
-            });
+            // An error of its own already says why.
+            if self.app.error() == error.as_deref() {
+                crate::toasts::show(crate::toasts::Input {
+                    tone: "warning",
+                    title: "Busy".into(),
+                    body: "Wait for the current job to finish, then open the mapset again.".into(),
+                    ..Default::default()
+                });
+            }
             return;
         }
         match scene {
@@ -121,7 +126,7 @@ impl Native {
                 let way = Way::In { path, generation, began: false, idle: 0, landed: None };
                 self.zoom = Some(Zoom { scene, clock: Clock::new(true, now(ctx)), way, window });
             }
-            None => self.start.leaving = Some(Leaving { generation, idle: 0 }),
+            None => self.start.leaving = Some(Leaving { path, generation, idle: 0 }),
         }
     }
 
@@ -155,10 +160,13 @@ impl Native {
 
     fn follow_open(&mut self, ctx: &egui::Context) {
         let Some(leaving) = &mut self.start.leaving else { return };
-        if self.app.document_generation() != leaving.generation {
+        // A Save before the open is a new generation of the old map.
+        let generation = self.app.document_generation();
+        let is_new = std::mem::replace(&mut leaving.generation, generation) != generation;
+        if is_new && crate::start::is_open_map(&self.app, &leaving.path) {
             self.start.home = false;
             self.start.leaving = None;
-        } else if self.app.is_busy() || self.app.has_pending_open() {
+        } else if self.app.is_busy() || self.app.has_pending_open() || self.app.project_question().is_some() {
             leaving.idle = 0;
         } else {
             leaving.idle += 1;

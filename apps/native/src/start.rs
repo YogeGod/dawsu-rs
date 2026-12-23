@@ -175,6 +175,25 @@ impl Start {
         self.list.view
     }
 
+    /// Only the ranked mapsets, by difficulty, for the README's picture.
+    #[cfg(test)]
+    pub(crate) fn show_ranked(&mut self) {
+        use dawsu_application::songs_filter::{GroupMode, SortMode};
+        self.filters = Filters { group: GroupMode::RankedStatus, wanted_group: "Ranked".into(), sort: SortMode::Difficulty, ..Filters::default() };
+    }
+
+    /// Scrolls the unfolded song to `y` under the top of the list, for the README's picture.
+    #[cfg(test)]
+    pub(crate) fn put_open_song(&mut self, y: f32) {
+        self.list.put = Some(y);
+    }
+
+    /// The songs are found and nothing on screen is being read, for the README's picture.
+    #[cfg(test)]
+    pub(crate) fn is_quiet(&self, app: &Application) -> bool {
+        self.library.result.is_some() && !self.library.is_searching() && !app.mapset_peeks_in_flight() && !app.listed_song().loading
+    }
+
     /// Everything on screen is read, for the pictures.
     #[cfg(test)]
     pub(crate) fn is_settled(&self, app: &Application) -> bool {
@@ -230,8 +249,8 @@ pub enum Ask {
 }
 
 /// `path` is the open map or project, also when a linked Songs folder or a short name spells it
-/// another way. It asks the disk: only for a click.
-fn is_open_map(app: &Application, path: &Path) -> bool {
+/// another way. It asks the disk: not for every frame.
+pub(crate) fn is_open_map(app: &Application, path: &Path) -> bool {
     let open = [app.project_file(), app.document().map(|open| open.path.as_path())];
     let names = [Some(recent::folder_key(path)), path.canonicalize().ok().map(|real| recent::folder_key(&real))];
     open.into_iter().flatten().any(|open| names.contains(&Some(recent::folder_key(open))))
@@ -304,6 +323,7 @@ fn body(
     let area = ui.max_rect();
     ui.painter().rect_filled(area, 0.0, p.canvas);
     let key = read_key(ui.ctx(), start);
+    start.list.enter_waits &= start.takes_keys && start.intake.is_none() && !egui::Popup::is_any_open(ui.ctx());
     let mut ask = None;
 
     let bar = Rect::from_min_size(area.min, vec2(area.width(), toolbar::HEIGHT));

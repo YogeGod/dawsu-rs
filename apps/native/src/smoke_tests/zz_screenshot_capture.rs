@@ -1,6 +1,6 @@
 //! Retakes the README and wiki screenshots (`docs/screenshots/*.png`) headless (STUDIO-SHOTS-1).
 //!
-//! Off by default: every test returns at once unless `DAWSU_SHOTS=1`. Retake all five PNGs:
+//! Off by default: every test returns at once unless `DAWSU_SHOTS=1`. Retake all of them:
 //! `DAWSU_SHOTS=1 cargo test -p dawsu-native --lib zz_screenshot_capture`
 //!
 //! Each test renders the real `Native::draw_ui` with `egui_kittest`'s `wgpu` feature
@@ -14,12 +14,14 @@
 //! `warp_snapshot_guard`, an in-process lock. Under nextest the `render_` names put them in the
 //! serialized `gpu` test group (`.config/nextest.toml`).
 
-use super::{settle_jobs, warp_snapshot_guard};
+use super::{settle_jobs, step_until, warp_snapshot_guard};
 use crate::Native;
+use crate::mockups::examples;
 use crate::mockups::harness::{self as shared, DataRoot};
 use eframe::egui;
 use egui_kittest::Harness;
 use std::path::PathBuf;
+use std::time::Duration;
 
 const W: f32 = 1600.0;
 const H: f32 = 900.0;
@@ -60,6 +62,56 @@ fn render_start_screen() {
     let mut h = harness(&root);
     settle_jobs(&mut h, "start");
     save(&mut h, "start-screen.png");
+}
+
+/// The README's song list: the ranked mapsets of a real Songs folder, which is only read. Set
+/// `DAWSU_SHOTS_SONGS` to that folder; without it the picture stays as it is.
+#[test]
+fn render_readme_song_list() {
+    let Ok(songs) = std::env::var("DAWSU_SHOTS_SONGS") else { return };
+    if !enabled() {
+        return;
+    }
+    let _guard = warp_snapshot_guard();
+    let root = DataRoot::create();
+    let mut h = harness(&root);
+    // A map with a difficulty of every color.
+    let map = PathBuf::from(&songs).join("1608572 Ando Hirokazu - Gourmet Race [no video]");
+    assert!(map.is_dir(), "pick another ranked map: {} is gone", map.display());
+    h.state_mut().app.update_preferences(|p| p.songs_folder = songs.into());
+    h.state_mut().start.show_ranked();
+    h.run_steps(3);
+    let quiet = |n: &Native| n.start.is_quiet(&n.app);
+    step_until(&mut h, Duration::from_secs(120), quiet);
+    let ctx = h.ctx.clone();
+    h.state_mut().start.show_mapset(&ctx, &map);
+    for _ in 0..3 {
+        h.run_steps(30);
+        // Near the top, under a part of the song before it.
+        h.state_mut().start.put_open_song(32.0);
+        h.run_steps(5);
+        step_until(&mut h, Duration::from_secs(120), quiet);
+        // The small pictures come from a worker of their own.
+        std::thread::sleep(Duration::from_millis(700));
+    }
+    let start = &h.state().start;
+    let (open, list) = (start.open_rect().expect("the song is on screen"), start.list_view().unwrap());
+    assert!((open.top() - list.top() - 32.0).abs() < 1.0, "the song is near the top, not at {}", open.top());
+    h.run_steps(30);
+    save(&mut h, "readme/start-screen.png");
+}
+
+/// The README's Overview, with a made-up song of the gallery.
+#[test]
+fn render_readme_overview() {
+    if !enabled() {
+        return;
+    }
+    let _guard = warp_snapshot_guard();
+    let root = DataRoot::create();
+    let mut h = harness(&root);
+    (examples::OVERVIEW_SONG.setup)(&mut h);
+    save(&mut h, "readme/overview.png");
 }
 
 #[test]
@@ -179,9 +231,6 @@ fn render_readme_shots() {
     let root = DataRoot::create();
     let mut h = harness(&root);
     open_practice(&mut h);
-    h.run_steps(4);
-    shared::render_png(&mut h, &out("readme/overview.png"));
-
     to_editor(&mut h);
     h.state_mut().open_mixer();
     h.run_steps(4);

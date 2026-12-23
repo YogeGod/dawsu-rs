@@ -92,9 +92,9 @@ pub(super) struct List {
     first_click: Option<FirstClick>,
     clicked: Option<Section>,
     /// Enter was pressed while a search ran: it is for what the search finds.
-    enter_waits: bool,
+    pub(super) enter_waits: bool,
     /// Put the unfolded song's top there in this frame.
-    put: Option<f32>,
+    pub(super) put: Option<f32>,
     /// Scroll until all of the unfolded song shows.
     pub(super) reveal: bool,
     /// What the list was made of last frame.
@@ -211,7 +211,7 @@ impl List {
         self.reveal = true;
     }
 
-    fn choose(&mut self, ctx: &egui::Context, section: Section, folder: PathBuf, y: Option<f32>) {
+    pub(super) fn choose(&mut self, ctx: &egui::Context, section: Section, folder: PathBuf, y: Option<f32>) {
         let key = folder_key(&folder);
         // It unfolds from the height of its row.
         ctx.animate_value_with_time(height_id(&key), 0.0, 0.0);
@@ -220,11 +220,13 @@ impl List {
         self.put = y;
         self.reveal = true;
         self.chosen = true;
+        self.enter_waits = false;
     }
 
     fn fold(&mut self) {
         self.open = None;
         self.listen = false;
+        self.enter_waits = false;
     }
 
     /// The unfolded song in the list as it is now. One that a search left out of its section is
