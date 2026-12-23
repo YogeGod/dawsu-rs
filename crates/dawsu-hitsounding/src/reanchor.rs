@@ -129,6 +129,9 @@ pub struct OwnCircle {
     pub moment: usize,
     /// By how many ms osu! moved it.
     pub step: i64,
+    /// The circle here that it is, when that one is empty beside the loose hits. In another Undo
+    /// step a hit can sit on it.
+    pub stands_for: Option<Place>,
 }
 
 /// Which hits go with their object when it is gone ([`Reanchor::dropping`]).
@@ -211,6 +214,15 @@ impl<'a> Reanchor<'a> {
         if self.own.is_empty() {
             return steps;
         }
+        // A hit that sits on such a circle stays there. The partners can come from another step.
+        let circles: HashMap<_, _> = self.own.values().filter_map(|circle| Some((circle.stands_for?, circle.moment))).collect();
+        let mut held = BTreeSet::new();
+        for (moment, partner) in moments.iter().zip(partners.iter_mut()) {
+            if let Some(circle) = circles.get(&moment.place) {
+                *partner = (!moment.hits.is_empty()).then_some(*circle);
+                held.extend(*partner);
+            }
+        }
         let mut groups = BTreeMap::<i64, Vec<usize>>::new();
         for (index, moment) in moments.iter().enumerate().filter(|(_, m)| m.place == Place::NoObject && !m.hits.is_empty()) {
             let time = group_time(self.offset, moment.time);
@@ -223,7 +235,9 @@ impl<'a> Reanchor<'a> {
             for index in &members {
                 steps[*index] = circle.step;
             }
-            if let [only] = members[..] {
+            if let [only] = members[..]
+                && !held.contains(&circle.moment)
+            {
                 partners[only] = Some(circle.moment);
             }
         }
@@ -624,7 +638,7 @@ mod tests {
         }
         let file = make_file(&format!("100,192,1000,1,0,0:0:0:0:\r\n256,192,{},1,8,0:0:0:0:\r\n", 3000 + step));
         let incoming = dec(&file);
-        let own = BTreeMap::from([(3000, OwnCircle { moment: 1, step })]);
+        let own = BTreeMap::from([(3000, OwnCircle { moment: 1, step, stands_for: None })]);
         Reanchor::new(&incoming).with_own_circles(&file, own).apply(&mut hits);
         hits
     }

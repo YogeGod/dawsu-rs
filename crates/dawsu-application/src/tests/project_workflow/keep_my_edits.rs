@@ -159,6 +159,8 @@ fn two_hits_in_one_millisecond_move_with_the_map_after_reopening() {
     keep(&mut app);
     save(&mut app, &scratch);
     assert_eq!(objects(&path), [1010, 1510, 2510, 3010, 3710, 8000]);
+    let both: Vec<_> = voices(&cold(&scratch, &path)).into_iter().filter(|voice| voice.0 == 3010).collect();
+    assert_eq!(both, [(3010, KICK.into(), 40), (3010, KICK.into(), 80)]);
 }
 
 #[test]
@@ -175,6 +177,74 @@ fn a_hit_whose_own_circle_is_gone_still_has_to_be_saved() {
     assert!(app.is_dirty(), "{}", app.shell.status);
     save(&mut app, &scratch);
     assert_eq!(objects(&path), [1000, 1500]);
+}
+
+#[test]
+fn a_hit_without_its_circle_has_to_be_saved_after_a_second_keep_and_after_undo() {
+    for second in [true, false] {
+        let scratch = Scratch::new("keep-own-deleted-later");
+        let (mut app, path) = fixture(&scratch, "1000,Snare,100\n1500,Ride Bow,70", false);
+        save(&mut app, &scratch);
+        draw(&mut app, 2000., KICK, 80);
+        if second {
+            let id = at(&app, 2000.);
+            edit(&mut app, |hits| hits.remove_hit(id, &project::lane_identity(KICK).unwrap()));
+        }
+        osu_saves(&mut app, &path, |text| text.lines().filter(|line| !line.starts_with("256,192,1000,")).map(|line| format!("{line}\n")).collect());
+        keep(&mut app);
+        assert!(app.is_dirty(), "{}", app.shell.status);
+        if second {
+            osu_saves(&mut app, &path, |text| text + AWAY);
+            keep(&mut app);
+        } else {
+            app.command("undo");
+        }
+        assert!(app.is_dirty(), "second {second}: {}", app.shell.status);
+        save(&mut app, &scratch);
+        let times: &[i64] = if second { &[1000, 1500, 9000] } else { &[1000, 1500] };
+        assert_eq!(objects(&path), times, "second {second}");
+    }
+}
+
+#[test]
+fn undo_after_keep_brings_back_a_hit_that_was_drawn_again_in_the_same_millisecond() {
+    let scratch = Scratch::new("keep-undo-same-ms");
+    let (mut app, path) = fixture(&scratch, "1000,Snare,100\n1500,Ride Bow,70", false);
+    save(&mut app, &scratch);
+    drop(app);
+    let mut app = cold(&scratch, &path);
+    let first_take = voices(&app);
+    let id = at(&app, 1000.);
+    edit(&mut app, |hits| hits.remove_hit(id, &project::lane_identity(SNARE).unwrap()));
+    draw(&mut app, 1000.25, SNARE, 60);
+    osu_saves(&mut app, &path, |text| text + AWAY);
+    keep(&mut app);
+    app.command("undo");
+    app.command("undo");
+    assert_eq!(voices(&app).into_iter().filter(|voice| voice.0 < 9000).collect::<Vec<_>>(), first_take);
+    draw(&mut app, 2000., KICK, 80);
+    save(&mut app, &scratch);
+    assert_eq!(objects(&path), [1000, 1500, 2000, 9000]);
+}
+
+#[test]
+fn undo_after_a_second_keep_has_the_first_of_two_hits_in_one_millisecond() {
+    let scratch = Scratch::new("keep-undo-one-ms");
+    let (mut app, path) = fixture(&scratch, "1000,Snare,100", false);
+    draw(&mut app, 3000., KICK, 80);
+    draw(&mut app, 3000.25, KICK, 40);
+    save(&mut app, &scratch);
+    draw(&mut app, 2000., KICK, 80);
+    osu_saves(&mut app, &path, |text| text + AWAY);
+    keep(&mut app);
+    osu_saves(&mut app, &path, |text| text.replace("300,50,9000", "300,50,9500"));
+    keep(&mut app);
+    while voices(&app).contains(&(3000, KICK.into(), 40)) {
+        app.command("undo");
+    }
+    assert!(voices(&app).contains(&(3000, KICK.into(), 80)), "{:?}", voices(&app));
+    save(&mut app, &scratch);
+    assert_eq!(objects(&path), [1000, 3000, 9500]);
 }
 
 #[test]

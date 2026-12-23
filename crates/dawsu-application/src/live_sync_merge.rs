@@ -195,6 +195,9 @@ impl Application {
                 });
             }
             doc.delivery.noted.extend(own.now_on_circles(doc.composer.hitsounds(), &parsed.hits));
+            if keep || unwritten {
+                doc.composer.history.mark_unsaved();
+            }
             if !plan.has_conflicts() && doc.delivery.body_conflicts.is_empty() && local_tick_changes.is_empty() {
                 let matches_disk =
                     doc.composer.hitsounds().moments().iter().all(|m| !m.is_changed()) && doc.composer.hitsounds().bodies().iter().all(|b| !b.is_changed());
@@ -675,7 +678,7 @@ SliderTickRate: 1
         wait_idle(&mut app);
         assert_eq!(std::fs::read_to_string(&app.document().unwrap().path).unwrap(), BASE_MAP);
         assert!(!target.exists() && app.has_dirty_keysounds());
-        assert!(!app.save_review_pending() && app.error().is_some_and(|e| e.contains("conflicts")));
+        assert!(!app.save_review_pending() && app.error().is_some_and(|e| e.contains("Pick Take osu! or Keep dawsu!")));
     }
 
     #[test]

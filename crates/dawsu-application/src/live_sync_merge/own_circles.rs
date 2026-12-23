@@ -19,6 +19,7 @@ struct Made {
     group: i64,
     /// Where osu! has it, unless osu! deleted it.
     now: Option<OwnCircle>,
+    stands_for: Option<Place>,
 }
 
 pub(super) struct OwnCircles {
@@ -36,6 +37,8 @@ struct Wanted {
     made: bool,
     /// No other circle in the middle of the screen plays at its time.
     alone: bool,
+    /// The empty circle of the open map that it is, see [`OwnCircle::stands_for`].
+    stands_for: Option<Place>,
     found: Option<(LineId, i64)>,
 }
 
@@ -96,8 +99,9 @@ pub(super) fn find(doc: &Document, known: &Known, disk: &OsuFile, incoming: &Hit
         .iter()
         .filter(|circle| circle.made)
         .filter_map(|circle| {
-            let now = circle.found.and_then(|(line, step)| Some(OwnCircle { moment: *after.get(&line)?, step }));
-            Some(Made { known: *before.get(&circle.line)?, group: *group.get(&circle.line)?, now })
+            let stands_for = circle.stands_for;
+            let now = circle.found.and_then(|(line, step)| Some(OwnCircle { moment: *after.get(&line)?, step, stands_for }));
+            Some(Made { known: *before.get(&circle.line)?, group: *group.get(&circle.line)?, now, stands_for })
         })
         .collect();
     let lines = wanted.iter().filter_map(|circle| Some(circle.found?.0)).collect();
@@ -124,17 +128,21 @@ fn wanted(doc: &Document, known: &Known) -> Vec<Wanted> {
     let (hits, loose) = (doc.composer.hitsounds(), loose_hits(doc));
     let (moments, times) = (circle_moments(hits), group_times(&doc.compile_base));
     // Two hits in one ms are loose beside their empty circle: the one in the file is made for them.
-    let is_empty = |line: &LineId| moments.get(line).is_none_or(|index| hits.moments()[*index].hits().next().is_none());
-    let stands_for_loose = |line: &LineId| is_empty(line) && times.get(line).is_some_and(|time| loose.contains_key(time));
-    let opened = circles_by_time(&doc.compile_base);
-    let on_a_hit = |line: &&LineId| doc.owned_hs_circles.contains(line) && !stands_for_loose(line);
-    let opened = |time: &i64| opened.get(time).map_or(0, |lines| lines.iter().filter(on_a_hit).count());
+    let empty_for_loose = |line: &LineId| {
+        let circle = moments.get(line).map(|index| &hits.moments()[*index]).filter(|circle| circle.hits().next().is_none())?;
+        times.get(line).is_some_and(|time| loose.contains_key(time)).then(|| circle.place())
+    };
+    let mut opened = circles_by_time(&doc.compile_base);
     let mut wanted = Vec::new();
     for (time, lines) in circles_by_time(&known.file) {
-        let on_hits = opened(&time);
+        let own: Vec<_> = opened.remove(&time).unwrap_or_default().into_iter().filter(|line| doc.owned_hs_circles.contains(line)).collect();
+        let mut empty: Vec<_> = own.iter().filter_map(empty_for_loose).collect();
+        let on_hits = own.len() - empty.len();
         let alone = lines.len() == 1;
         for (index, line) in lines.into_iter().filter(|line| mine.contains(line)).enumerate() {
-            wanted.push(Wanted { line, time, made: index >= on_hits, alone, found: None });
+            let made = index >= on_hits;
+            let stands_for = if made { empty.pop() } else { None };
+            wanted.push(Wanted { line, time, made, alone, stands_for, found: None });
         }
     }
     wanted
@@ -170,7 +178,7 @@ impl OwnCircles {
         for ((circle, then), found) in missing.into_iter().zip(&then).zip(found) {
             if let Some(moment) = found {
                 let step = (incoming.moments()[moment].time().ms() - then.time().ms()).round() as i64;
-                circle.now = Some(OwnCircle { moment, step });
+                circle.now = Some(OwnCircle { moment, step, stands_for: circle.stands_for });
                 self.known_of[moment] = Some(circle.known);
             }
         }
@@ -179,6 +187,11 @@ impl OwnCircles {
     /// For [`dawsu_hitsounding::reanchor::Reanchor::with_own_circles`].
     pub(super) fn anchors(&self) -> BTreeMap<i64, OwnCircle> {
         self.made.iter().filter_map(|circle| Some((circle.group, circle.now?))).collect()
+    }
+
+    /// The file times of the hits whose circle osu! deleted: the map does not have them any more.
+    pub(super) fn gone(&self) -> BTreeSet<i64> {
+        self.made.iter().filter(|circle| circle.now.is_none()).map(|circle| circle.group).collect()
     }
 
     /// The known moments that no hit in dawsu! sits on.
