@@ -119,6 +119,10 @@ pub(crate) fn right_sound_table(
             if let Some((from_index, to_index)) = pending_move {
                 act(app, drums, DrumMapAction::MoveRow { from_index, to_index });
             }
+            // After the rows: a name or note typed before the click goes to its own row first.
+            if let Some(rows) = state.setup_ui.pending_delete.take() {
+                drum_setup_keys::delete_rows(app, drums, &mut state.setup_ui, rows, view.rows.len());
+            }
         });
 
         ui.add_space(6.0);
@@ -521,7 +525,7 @@ fn instrument_cell(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
         let targets = drum_setup_slots::edit_targets(&state.setup_ui.selected_rows, row.index);
         let label = if targets.len() > 1 { format!("Delete {} rows", targets.len()) } else { "Delete row".to_owned() };
         if ui.button(label).clicked() {
-            drum_setup_keys::delete_rows(app, drums, &mut state.setup_ui, targets);
+            state.setup_ui.pending_delete = Some(targets);
             ui.close();
         }
     });
@@ -655,13 +659,14 @@ fn lane_cell(
             // Stays open: set, sound and index are picked one after the other.
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show_ui(ui, |ui| {
-                if ui.selectable_label(current.is_none(), "Unassigned").clicked() && (current.is_some() || targets.len() > 1) {
+                let cleared = ui.selectable_label(current.is_none(), "Unassigned").clicked();
+                if cleared && (current.is_some() || targets.len() > 1) {
                     for &idx in targets {
                         act(app, drums, DrumMapAction::AssignRow { row_index: idx, lane_key: None });
                     }
                 }
                 ui.separator();
-                drum_setup_slots::assign_slot_grid(ui, app, drums, all_rows, targets, row.index);
+                drum_setup_slots::assign_slot_grid(ui, app, drums, all_rows, targets, row.index, cleared);
                 ui.separator();
                 for (key, label, _) in choices {
                     if ui.selectable_label(current == Some(key), label).clicked() && (current != Some(key) || targets.len() > 1) {

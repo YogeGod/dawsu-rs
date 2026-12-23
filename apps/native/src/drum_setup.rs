@@ -127,6 +127,8 @@ pub struct SetupState {
     pub scroll_to: Option<usize>,
     /// The row whose osu! lane picker Enter opens.
     pub open_lane_picker: Option<usize>,
+    /// Rows to delete once this frame's rows are drawn.
+    pub pending_delete: Option<Vec<usize>>,
     /// "Show MIDI columns" (P2-02 S5): In note, Out note and Channel. Off by default, session only.
     pub show_midi_columns: bool,
     /// The "Sample presets" section (issue #129).
@@ -226,7 +228,9 @@ pub fn show_setup_window(
     // Escape or a click outside closes only a child dialog drawn on top of Drum Map Setup.
     let child_open = state.setup_ui.defaults.open || state.pack.is_some() || state.rebuild.is_open();
     drums.track_window_edits(app);
-    if !child_open {
+    // Nor behind a message the app shows over this window.
+    let on_top = ctx.memory(|m| m.top_modal_layer()).is_none_or(|layer| layer.id == egui::Id::unique("drum-map-setup"));
+    if !child_open && on_top {
         drum_setup_keys::handle(ctx, app, drums, view, &mut state.setup_ui);
     }
     let mut spec = crate::chrome::ModalSpec::new("drum-map-setup", "Drum Map Setup", width);

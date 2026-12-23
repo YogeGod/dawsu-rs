@@ -5,11 +5,11 @@ use crate::presentation::scene_lane_key;
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet};
 use dawsu_hitsounding::{
     Lane,
-    drums::{DEFAULT_OSU_KIT_NAME, drum_map_from_kit, instrument_kit_by_name, lane_for_key, lane_key},
+    drums::{DEFAULT_OSU_KIT_NAME, drum_map_from_kit, instrument_kit_by_name, lane_key},
 };
 use std::{
     collections::{HashMap, HashSet},
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 /// The highest custom index the osu! lane picker offers.
@@ -62,8 +62,8 @@ impl DrumView {
     }
 
     /// Puts `rows`, in order, on one osu! hitsound with an index each: `first`, `first + 1` and so
-    /// on. Lanes an earlier pick made that are still empty and no row plays are hidden again, so
-    /// trying sounds leaves no lanes behind. The number of rows left as they were, past index 99.
+    /// on. Lanes that the picks just before showed and no row plays now are hidden again, so trying
+    /// sounds leaves no lanes behind. The number of rows left as they were, past index 99.
     pub fn assign_osu_sounds(
         &mut self,
         app: &mut Application,
@@ -76,30 +76,6 @@ impl DrumView {
         let left = rows.len() - lanes.len();
         self.assign_lanes(app, expected_map, lanes)?;
         Ok(left)
-    }
-
-    pub(super) fn hide_unused_picked_lanes(&mut self, app: &mut Application, expected_map: &Path) {
-        let Some(document) = app.document() else { return };
-        let Some(kit) = self.kit_for(document) else { return };
-        let lanes = document.composer.hitsounds().lanes();
-        let played: HashSet<&SampleIdentity> =
-            kit.preset.rows.iter().filter_map(|row| lane_for_key(row.lane.as_deref()?, lanes)).map(|i| &lanes[i].identity).collect();
-        // Undo or Redo can bring a note back: its lane stays.
-        let has_hits = |id: &SampleIdentity| document.composer.history.states().any(|hits| hits.moments().iter().any(|m| m.has_hit(id)));
-        // A lane whose key changed got a sample of its own since: it stays too.
-        let unused = |(map, id, key): &(PathBuf, SampleIdentity, String)| {
-            map == expected_map && !played.contains(id) && lanes.iter().any(|lane| lane.identity == *id && lane_key(lane) == *key) && !has_hits(id)
-        };
-        let hide: Vec<SampleIdentity> = self.picked_lanes.iter().filter(|lane| unused(lane)).map(|(_, id, _)| id.clone()).collect();
-        if hide.is_empty() {
-            return;
-        }
-        self.picked_lanes.retain(|(map, id, _)| map != expected_map || !hide.contains(id));
-        if let Some(document) = app.doc_session.document.as_mut() {
-            document.composer.history.update_external(|hits| hide.iter().for_each(|lane| hits.set_lane_hidden(lane, true)));
-        }
-        app.bump_view_revision();
-        self.sync_app(app);
     }
 
     pub fn set_midi_note(&mut self, app: &Application, expected_map: &Path, row_index: usize, midi_note: Option<u8>) -> Result<(), String> {

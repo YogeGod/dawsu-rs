@@ -27,6 +27,20 @@ pub(super) struct WindowEdits {
     undone: Vec<DrumMap>,
 }
 
+/// Lanes the osu! lane picker showed for a pick, so they can be hidden again when the next pick
+/// leaves them. Only for picks in a row: after any other change of the song (a note, a sample, an
+/// Undo) they may hold something, and stay.
+#[derive(Default)]
+pub(super) struct PickedLanes {
+    /// The document and its history's version after the last pick.
+    at: Option<(u64, u64)>,
+    lanes: Vec<SampleIdentity>,
+}
+
+fn song_version(app: &Application) -> Option<(u64, u64)> {
+    Some((app.document_generation(), app.document()?.composer.history.version()))
+}
+
 fn song_place(app: &Application) -> Option<(u64, u64)> {
     let history = &app.document()?.composer.history;
     Some((app.document_generation(), history.evicted() + history.position() as u64))
@@ -74,16 +88,16 @@ impl DrumView {
         self.window_edits.as_ref().map_or((false, false), |w| (!w.done.is_empty(), !w.undone.is_empty()))
     }
 
-    /// Takes the window's last change of the rows back, or with `redo` makes it again. `false`
-    /// when there is no step.
-    pub fn step_window_edits(&mut self, app: &mut Application, expected_map: &Path, redo: bool) -> Result<bool, String> {
+    /// Takes the window's last change of the rows back, or with `redo` makes it again. `None`
+    /// when there is no step, else whether rows came, went or moved.
+    pub fn step_window_edits(&mut self, app: &mut Application, expected_map: &Path, redo: bool) -> Result<Option<bool>, String> {
         let folder = current_mapset(app, expected_map)?.to_path_buf();
         self.track_window_edits(app);
         self.promote_to_per_diff(expected_map, &folder);
-        let Some(edits) = self.window_edits.as_mut() else { return Ok(false) };
-        let Some(kit) = self.per_diff.get_mut(expected_map) else { return Ok(false) };
+        let Some(edits) = self.window_edits.as_mut() else { return Ok(None) };
+        let Some(kit) = self.per_diff.get_mut(expected_map) else { return Ok(None) };
         let (from, to) = if redo { (&mut edits.undone, &mut edits.done) } else { (&mut edits.done, &mut edits.undone) };
-        let Some(map) = from.pop() else { return Ok(false) };
+        let Some(map) = from.pop() else { return Ok(None) };
         let before = std::mem::replace(&mut edits.last, map.clone());
         to.push(before.clone());
         kit.preset = map.clone();
@@ -92,11 +106,12 @@ impl DrumView {
         if let Some(edits) = self.window_edits.as_mut() {
             edits.revision = self.revision;
         }
+        self.forget_changed_picks(app);
         self.show_changed_rows(app, &before, &map);
-        self.hide_unused_picked_lanes(app, expected_map);
+        self.hide_unused_picked_lanes(app);
         self.persist_edit(app, expected_map);
         self.sync_app(app);
-        Ok(true)
+        Ok(Some(!before.rows.iter().map(|row| &row.id).eq(map.rows.iter().map(|row| &row.id))))
     }
 
     /// The lanes of the rows that differ are shown again, and muted as the row says.
@@ -134,6 +149,8 @@ impl DrumView {
         let mut taken: HashSet<SampleIdentity> = sounds.iter().flatten().cloned().collect();
         taken.extend(model.moments().iter().flat_map(|m| m.hits()).cloned());
         taken.extend(model.lanes().iter().filter(|lane| matches!(lane.source, LaneSource::File(_))).map(|lane| lane.identity.clone()));
+        // A slot whose sound another file plays: a row there would play that file's lane.
+        taken.extend(model.lanes().iter().filter_map(|lane| model.lane_slot(&lane.identity)).cloned());
         let mut seen = HashSet::new();
         let (mut moves, mut left) = (Vec::new(), 0);
         for (row, id) in sounds.into_iter().enumerate() {
@@ -160,6 +177,7 @@ impl DrumView {
 
     /// Puts each row on its lane, which is shown, in one edit.
     pub(super) fn assign_lanes(&mut self, app: &mut Application, expected_map: &Path, rows: Vec<(usize, SampleIdentity)>) -> Result<(), String> {
+        self.forget_changed_picks(app);
         let mut lanes = Vec::new();
         for (row_index, lane) in rows {
             lanes.push((row_index, Some(self.show_picked_lane(app, &lane).ok_or("Open a difficulty first.")?)));
@@ -167,8 +185,29 @@ impl DrumView {
         if !lanes.is_empty() {
             self.apply_action_and_sync(app, expected_map, DrumMapAction::AssignRows { lanes })?;
         }
-        self.hide_unused_picked_lanes(app, expected_map);
+        self.hide_unused_picked_lanes(app);
+        self.sync_app(app);
         Ok(())
+    }
+
+    fn forget_changed_picks(&mut self, app: &Application) {
+        if self.picked_lanes.at != song_version(app) {
+            self.picked_lanes.lanes.clear();
+        }
+    }
+
+    fn hide_unused_picked_lanes(&mut self, app: &mut Application) {
+        let Some(document) = app.doc_session.document.as_mut() else { return };
+        let Some(kit) = self.per_diff.get(&document.path) else { return };
+        let lanes = document.composer.hitsounds().lanes();
+        let played: HashSet<&SampleIdentity> =
+            kit.preset.rows.iter().filter_map(|row| lane_for_key(row.lane.as_deref()?, lanes)).map(|i| &lanes[i].identity).collect();
+        let (keep, hide): (Vec<_>, Vec<_>) = std::mem::take(&mut self.picked_lanes.lanes).into_iter().partition(|lane| played.contains(lane));
+        if !hide.is_empty() {
+            document.composer.history.update_external(|hits| hide.iter().for_each(|lane| hits.set_lane_hidden(lane, true)));
+            app.bump_view_revision();
+        }
+        self.picked_lanes = PickedLanes { at: song_version(app), lanes: keep };
     }
 
     /// Shows `lane` for a row and gives its key. A lane that was not shown before is remembered,
@@ -177,7 +216,7 @@ impl DrumView {
         let shown = visible_lanes(app).iter().any(|l| l.identity == *lane);
         let key = app.ensure_drum_target_lane(lane)?;
         if !shown {
-            self.picked_lanes.push((app.document()?.path.clone(), lane.clone(), key.clone()));
+            self.picked_lanes.lanes.push(lane.clone());
         }
         Some(key)
     }

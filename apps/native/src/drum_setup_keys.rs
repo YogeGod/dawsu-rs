@@ -21,7 +21,7 @@ pub(crate) fn handle(ctx: &egui::Context, app: &mut Application, drums: &mut Dru
     } else if pressed(Modifiers::COMMAND, Key::Z) {
         step(app, drums, setup, false);
     } else if pressed(Modifiers::NONE, Key::Delete) {
-        delete_rows(app, drums, setup, setup.selected_rows.iter().copied().collect());
+        delete_rows(app, drums, setup, setup.selected_rows.iter().copied().collect(), view.rows.len());
     }
     // A control reached with Tab uses the arrows and Enter itself.
     if ctx.memory(|m| m.focused().is_some()) || view.rows.is_empty() {
@@ -56,8 +56,8 @@ pub(crate) fn handle(ctx: &egui::Context, app: &mut Application, drums: &mut Dru
 fn step(app: &mut Application, drums: &mut DrumView, setup: &mut SetupState, redo: bool) {
     let Some(map) = app.document().map(|d| d.path.clone()) else { return };
     let result = drums.step_window_edits(app, &map, redo);
-    if matches!(result, Ok(true)) {
-        // The rows may have moved, so the numbers of the selected ones no longer fit.
+    if matches!(result, Ok(Some(true))) {
+        // The rows moved, so the numbers of the selected ones no longer fit.
         setup.selected_rows.clear();
         setup.selection_anchor = None;
     }
@@ -65,14 +65,15 @@ fn step(app: &mut Application, drums: &mut DrumView, setup: &mut SetupState, red
 }
 
 /// Removes `rows` from the drum map and selects the row that takes their place.
-pub(crate) fn delete_rows(app: &mut Application, drums: &mut DrumView, setup: &mut SetupState, rows: Vec<usize>) {
+pub(crate) fn delete_rows(app: &mut Application, drums: &mut DrumView, setup: &mut SetupState, rows: Vec<usize>, row_count: usize) {
     let Some(&first) = rows.first() else { return };
+    let next = first.min(row_count.saturating_sub(rows.len() + 1));
     let before = drums.revision();
     act(app, drums, DrumMapAction::RemoveRows { row_indexes: rows });
     if drums.revision() != before {
-        setup.selected_rows = [first].into();
-        setup.selection_anchor = Some(first);
-        setup.cursor = Some(first);
+        setup.selected_rows = [next].into();
+        setup.selection_anchor = Some(next);
+        setup.cursor = Some(next);
     }
 }
 
@@ -104,7 +105,7 @@ pub(crate) fn edit_buttons(ui: &mut egui::Ui, app: &mut Application, drums: &mut
             Ok((_, left)) => crate::toasts::show(crate::toasts::Input {
                 tone: "warning",
                 title: "Some rows still share a sound".into(),
-                body: format!("{left} rows found no free index up to 99. Pick another sound for them."),
+                body: format!("Rows with no free index up to 99: {left}. Pick another sound for them."),
                 ..Default::default()
             }),
             Err(error) => app.set_error(Some(error)),

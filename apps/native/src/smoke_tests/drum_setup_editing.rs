@@ -48,6 +48,46 @@ fn delete_undo_and_redo_drum_rows() {
 }
 
 #[test]
+fn delete_waits_for_typed_names_and_stays_out_of_messages() {
+    let scratch = Scratch::new("kittest-drum-delete-guards");
+    let mut h = harness_with_a_drum_vst_kit(&scratch, "dawsu! - Drum Guards (Tests) [Test].osu");
+    let mut expected = rows(&h);
+    expected[5].0 = "Renamed".into();
+    expected.drain(1..3);
+
+    // A name still being typed belongs to row 5, not to the row that moves up into its place.
+    let setup = &mut h.state_mut().drum_ui.setup_ui;
+    setup.selected_rows = [1, 2].into();
+    setup.rename_row = Some((5, "Renamed".into()));
+    setup.rename_just_started = true;
+    h.run_steps(3);
+    h.get_by_label("Delete rows").click();
+    h.run_steps(3);
+    assert_eq!(rows(&h), expected);
+
+    h.state_mut().app.set_error(Some("A message".into()));
+    h.run_steps(3);
+    press(&mut h, Modifiers::NONE, Key::Delete);
+    assert_eq!(rows(&h), expected, "Delete does nothing behind a message");
+}
+
+#[test]
+fn an_index_typed_before_a_sound_is_picked_counts() {
+    let scratch = Scratch::new("kittest-drum-typed-index");
+    let mut h = harness_with_a_drum_vst_kit(&scratch, "dawsu! - Drum Typed (Tests) [Test].osu");
+    press(&mut h, Modifiers::NONE, Key::ArrowDown);
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    h.get_by_role(egui::accesskit::Role::SpinButton).click();
+    h.run_steps(3);
+    press(&mut h, Modifiers::COMMAND, Key::A);
+    h.event(egui::Event::Text("12".into()));
+    h.run_steps(3);
+    h.query_all_by_label_contains("soft-hitwhistle").next().expect("the picker offers soft-hitwhistle").click();
+    h.run_steps(4);
+    assert_eq!(rows(&h)[0].1.as_deref(), Some("Skin|soft-hitwhistle12"));
+}
+
+#[test]
 fn fix_double_sounds_gives_each_row_its_own_index_and_undo_takes_it_back() {
     let scratch = Scratch::new("kittest-drum-fix-doubles");
     let mut h = harness_with_a_drum_vst_kit(&scratch, "dawsu! - Drum Doubles (Tests) [Test].osu");

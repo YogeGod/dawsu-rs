@@ -84,8 +84,7 @@ pub struct DrumView {
     pub(super) revision: u64,
     generated_lanes: HashMap<PathBuf, rebuild::GeneratedLanes>,
     pub(super) color_memory: colors::ColorMemory,
-    /// The lanes the osu! lane picker made visible for a pick: map, lane and its key then.
-    picked_lanes: Vec<(PathBuf, SampleIdentity, String)>,
+    picked_lanes: window_edits::PickedLanes,
     window_edits: Option<window_edits::WindowEdits>,
 }
 
@@ -105,7 +104,7 @@ impl Default for DrumView {
             revision: 0,
             generated_lanes: HashMap::new(),
             color_memory: Default::default(),
-            picked_lanes: Vec::new(),
+            picked_lanes: Default::default(),
             window_edits: None,
         }
     }
@@ -128,7 +127,7 @@ impl DrumView {
             revision: 0,
             generated_lanes: HashMap::new(),
             color_memory: HashMap::new(),
-            picked_lanes: Vec::new(),
+            picked_lanes: Default::default(),
             window_edits: None,
         }
     }

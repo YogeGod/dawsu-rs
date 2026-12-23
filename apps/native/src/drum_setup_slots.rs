@@ -126,6 +126,8 @@ pub(crate) fn osu_slot_grid(
     }
     .max(first);
     let mut index_picked = false;
+    let mut cell = None;
+    let mut chip = None;
 
     let label_w = 46.0;
     let cell_w = 54.0;
@@ -194,7 +196,7 @@ pub(crate) fn osu_slot_grid(
                 );
                 resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, full_name));
                 if resp.on_hover_text(tip).clicked() {
-                    picked = Some((set, sound, index));
+                    cell = Some((set, sound));
                 }
             }
         });
@@ -225,19 +227,28 @@ pub(crate) fn osu_slot_grid(
                 })
                 .clicked()
             {
-                index = idx_val;
-                index_picked = true;
+                chip = Some(idx_val);
             }
         }
         // Typed digits count once the field is left, so 12 does not pass through 1.
         let field = ui
             .add(egui::DragValue::new(&mut index).range(first..=99).speed(0.2).update_while_editing(fill.is_none()))
             .on_hover_text(format!("Custom sample index ({first}–99)"));
-        index_picked |= field.drag_stopped() || (field.changed() && !field.dragged());
+        index_picked |= chip.is_some() || field.drag_stopped() || (field.changed() && !field.dragged());
+        // A click on a button also leaves the field: the button's own index wins.
+        index = chip.unwrap_or(index);
     });
+    // After the index row: a click on a sound takes the digits typed just before it.
+    picked = cell.map(|(set, sound)| (set, sound, index)).or(picked);
     if let Some(rows) = fill.filter(|rows| *rows > 1) {
         let last = (index + rows - 1).min(99);
-        let indexes = if index == 0 { format!("skin, then index 1 to {last}") } else { format!("index {index} to {last}") };
+        let indexes = if index == 0 && last == 1 {
+            "skin, then index 1".to_owned()
+        } else if index == 0 {
+            format!("skin, then index 1 to {last}")
+        } else {
+            format!("index {index} to {last}")
+        };
         ui.label(RichText::new(format!("{rows} rows, top to bottom: {indexes}")).size(10.5).color(p.muted));
     }
     ui.data_mut(|d| d.insert_temp(index_id, (active_stem.map(str::to_owned), index)));
@@ -264,6 +275,7 @@ pub(crate) fn edit_targets(selected: &std::collections::BTreeSet<usize>, row_ind
 
 /// The osu! lane picker's slot grid for `targets` (Drum Map Setup): a pick puts the first row on
 /// it and the rows below on the next indexes of the same sound. It leaves the picker open.
+/// `cleared`: "Unassigned" was clicked this frame, which wins over digits typed before it.
 pub(crate) fn assign_slot_grid(
     ui: &mut egui::Ui,
     app: &mut Application,
@@ -271,18 +283,19 @@ pub(crate) fn assign_slot_grid(
     rows: &[DrumSetupRow],
     targets: &[usize],
     id_salt: impl std::hash::Hash + std::fmt::Debug,
+    cleared: bool,
 ) {
     let first = targets.first().and_then(|&i| rows.get(i)).filter(|r| r.assigned);
     let active_stem = first.and_then(|r| r.lane_key.as_deref()).and_then(lane_slot_stem);
     let used_slots = used_slots_map(rows, targets);
-    let Some(slot) = osu_slot_grid(ui, id_salt, active_stem.as_deref(), &used_slots, 0, Some(targets.len() as u32)) else { return };
+    let Some(slot) = osu_slot_grid(ui, id_salt, active_stem.as_deref(), &used_slots, 0, Some(targets.len() as u32)).filter(|_| !cleared) else { return };
     let Some(map) = app.document().map(|d| d.path.clone()) else { return };
     match drums.assign_osu_sounds(app, &map, targets, slot) {
         Ok(0) => {}
         Ok(left) => crate::toasts::show(crate::toasts::Input {
             tone: "warning",
             title: "Index 99 is the last one".into(),
-            body: format!("{left} of the selected rows kept their old lane. Start at a lower index to fill them all."),
+            body: format!("Rows that kept their old lane: {left}. Start at a lower index to fill them all."),
             ..Default::default()
         }),
         Err(error) => app.set_error(Some(error)),
@@ -348,13 +361,14 @@ pub(crate) fn group_edit_bar(
 
                 let lane_btn = ui.small_button("osu! lane ▾");
                 egui::Popup::menu(&lane_btn).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-                    if ui.selectable_label(false, "Unassigned (clear all)").clicked() {
+                    let cleared = ui.selectable_label(false, "Unassigned (clear all)").clicked();
+                    if cleared {
                         for &idx in &targets {
                             act(app, drums, DrumMapAction::AssignRow { row_index: idx, lane_key: None });
                         }
                     }
                     ui.separator();
-                    assign_slot_grid(ui, app, drums, &view.rows, &targets, "group-lane");
+                    assign_slot_grid(ui, app, drums, &view.rows, &targets, "group-lane", cleared);
                     if !choices.is_empty() {
                         ui.separator();
                         egui::ScrollArea::vertical().id_salt("drum-group-lane-list").max_height(160.0).show(ui, |ui| {
@@ -380,7 +394,7 @@ pub(crate) fn group_edit_bar(
                 });
 
                 if ui.small_button("Delete rows").on_hover_text("Remove the selected rows from the drum map (Delete). Their notes stay in the map.").clicked() {
-                    super::drum_setup_keys::delete_rows(app, drums, &mut state.setup_ui, targets.clone());
+                    state.setup_ui.pending_delete = Some(targets.clone());
                 }
                 if ui.small_button("Clear selection").clicked() {
                     state.setup_ui.selected_rows.clear();

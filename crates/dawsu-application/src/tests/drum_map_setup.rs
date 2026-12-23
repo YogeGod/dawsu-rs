@@ -312,7 +312,7 @@ fn copying_long_name_map_truncates_utf16_safely_within_128_units() {
 /// pick made that nothing plays any more are hidden again.
 #[test]
 fn rows_put_on_one_hitsound_count_up_and_leave_no_empty_lanes() {
-    let (_scratch, _folder, mut app) = open_drum_fixture("drum-fill-indexes");
+    let (scratch, _folder, mut app) = open_drum_fixture("drum-fill-indexes");
     let map = app.document().unwrap().path.clone();
     let mut drums = DrumView::for_editor();
     drums.sync_on_document_open(&mut app);
@@ -344,7 +344,7 @@ fn rows_put_on_one_hitsound_count_up_and_leave_no_empty_lanes() {
     let now = keys(&drums, &app);
     assert_eq!([&now[2], &now[3]].map(|k| k.as_deref()), [Some("Skin|normal-hitclap99"), Some("Skin|normal-hitwhistle3")]);
 
-    // A note placed on a tried lane and undone can come back with Redo: its lane stays.
+    // A note placed on a tried lane and undone can come back with Redo: the lane stays.
     let clap = crate::drum_library::drum_osu_target(SampleSet::Normal, Hitsound::Clap, 98);
     let history = &mut app.doc_session.document.as_mut().unwrap().composer.history;
     history.begin("Place hit");
@@ -356,7 +356,15 @@ fn rows_put_on_one_hitsound_count_up_and_leave_no_empty_lanes() {
     assert!(history.undo());
     assert_eq!(drums.assign_osu_sounds(&mut app, &map, &[0, 2], (SampleSet::Normal, Hitsound::Finish, 5)), Ok(0));
     assert!(shown(&app, Hitsound::Clap, 98), "Redo would bring its note back");
-    assert!(!shown(&app, Hitsound::Clap, 99));
+
+    // A picked lane that got a sample since stays: its notes may sit on another index.
+    let clap_file = scratch.path("new_clap.wav");
+    wav(&clap_file, 8000);
+    let skin = crate::drum_library::drum_osu_target(SampleSet::Drum, Hitsound::Clap, 0);
+    assert_eq!(drums.assign_osu_sounds(&mut app, &map, &[0], (SampleSet::Drum, Hitsound::Clap, 0)), Ok(0));
+    app.replace_lane_sample(&map, &skin, &clap_file).unwrap();
+    assert_eq!(drums.assign_osu_sounds(&mut app, &map, &[0], (SampleSet::Normal, Hitsound::Finish, 9)), Ok(0));
+    assert!(!app.document().unwrap().composer.hitsounds().is_lane_hidden(&skin));
 }
 
 /// Index 1 picked in the slot grid, without its file: the row keeps its lane when a sample lands.
