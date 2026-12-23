@@ -2,6 +2,7 @@
 
 use super::*;
 use dawsu_keysounding::KeysoundProject;
+use std::time::UNIX_EPOCH;
 
 /// The keysounds as a recovery copy stores them. Older builds ignore this part.
 #[derive(Clone, Serialize, Deserialize)]
@@ -38,6 +39,16 @@ impl RecoveryCopy {
     pub(crate) fn only_keysounds(&self) -> bool {
         let data = &self.checkpoint;
         data.keysounds.is_some() && !data.working.dirty && data.replacements.is_empty()
+    }
+
+    /// Such a copy also opens after a save in osu!, but not when another difficulty has the name now.
+    pub(crate) fn check_name(&self, data_root: &Path, document: &Document) -> Result<(), String> {
+        let made = UNIX_EPOCH + Duration::from_millis(self.offer.created_ms);
+        let is_as_it_was = document.last_synced_sha256 == self.checkpoint.digest;
+        if !is_as_it_was && crate::project_file::moved::is_another_since(data_root, &document.path, &document.file, made) {
+            return Err(HAS_MOVED.into());
+        }
+        Ok(())
     }
 
     pub(crate) fn unsaved_keysounds(&self) -> Option<SavedKeysounds> {

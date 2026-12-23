@@ -154,7 +154,20 @@ fn keysounds_saved(app: &mut Application, path: PathBuf, bytes: Vec<u8>) -> Path
         app.drop_autosave();
         app.archive_restored_copy();
     }
+    if own {
+        write_first_session(app);
+    }
     path
+}
+
+/// After a rename or a move, a difficulty is found again by its session ([`crate::project_file::moved`]).
+/// One that only ever had its keysounds saved has none until it closes, so a crash would lose them.
+fn write_first_session(app: &mut Application) {
+    let (Some(root), Some(document)) = (&app.doc_session.project_root, &app.doc_session.document) else { return };
+    let has_one = crate::project::Project::files(root, &document.path).first().is_some_and(|session| session.is_file());
+    if !has_one && let Err(error) = app.save_session() {
+        app.shell.warnings.push(format!("The keysounds are saved, but the session is not: {error}"));
+    }
 }
 
 /// Saves the open Keysound project safely using optimistic concurrency against `saved_bytes`.

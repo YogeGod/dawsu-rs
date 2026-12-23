@@ -39,6 +39,9 @@ pub(crate) fn load(
     let mut document = Document::read_matching(path, recovery.as_ref())?;
     // Unsaved keysounds alone wait until the difficulty is open, which then opens as usual.
     let only_keysounds = recovery.take_if(|copy| copy.only_keysounds());
+    if let Some(copy) = &only_keysounds {
+        copy.check_name(data_root, &document)?;
+    }
     let mapset = document.path.parent().ok_or("Missing mapset folder")?.to_path_buf();
     document.pending = pending::Pending::for_mapset(data_root, &mapset);
     document.presence = Some(

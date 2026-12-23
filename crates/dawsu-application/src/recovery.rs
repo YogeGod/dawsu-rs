@@ -27,6 +27,7 @@ use std::{
 };
 
 const VERSION: u32 = 1;
+const HAS_MOVED: &str = "The difficulty has moved. Put it back at its original path and retry. Use Discard to remove this card.";
 static NEXT_COPY: AtomicU64 = AtomicU64::new(0);
 
 /// Seconds between timed recovery copies of a dirty difficulty, unless the mapper picks another.
@@ -573,7 +574,7 @@ impl RecoveryCopy {
 
     pub(super) fn verify_source(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
         if path != self.source() {
-            return Err("The difficulty has moved. Put it back at its original path and retry. Use Discard to remove this card.".into());
+            return Err(HAS_MOVED.into());
         }
         if !self.only_keysounds() && sha256_hex(bytes) != self.checkpoint.digest {
             return Err("The difficulty changed on disk. The recovery copy was kept. Use Discard to remove this card.".into());

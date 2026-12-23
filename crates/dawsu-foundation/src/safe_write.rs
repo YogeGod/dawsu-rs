@@ -186,7 +186,12 @@ pub fn replace(target: &Path, read_bytes: &[u8], new_bytes: &[u8], backups: &Bac
 
 /// The newest backup of `target` that [`replace`] keeps under `root`. The file itself can be gone.
 pub fn newest_backup(target: &Path, root: &Path) -> Option<PathBuf> {
-    existing_backups(&backup_folder_for(target, root), &file_name(target)).pop().map(|(_, path)| path)
+    backups(target, root).pop()
+}
+
+/// All backups of `target` that [`replace`] keeps under `root`, the newest last.
+pub fn backups(target: &Path, root: &Path) -> Vec<PathBuf> {
+    existing_backups(&backup_folder_for(target, root), &file_name(target)).into_iter().map(|(_, path)| path).collect()
 }
 
 /// Keeps `bytes` as the newest backup of `target`, as [`replace`] keeps the version it replaces.

@@ -796,3 +796,31 @@ fn an_unsaved_slider_sound_stays_on_its_slider() {
     save(&mut app, &scratch);
     assert_eq!(set(&cold(&scratch, &path)), Some(SampleSet::Normal));
 }
+
+#[test]
+fn unsaved_keysounds_stay_as_they_are() {
+    let scratch = Scratch::new("keep-keysounds");
+    let (mut app, path) = plain(&scratch, SLIDERS);
+    let notes = |app: &Application| app.keysound.keysounds.document.tracks.iter().flat_map(|t| &t.notes).map(|n| n.start_ms).collect::<Vec<_>>();
+    app.keysounds_action(&serde_json::json!({ "kind": "add_track", "name": "Lead" })).unwrap();
+    let id = app.keysound.keysounds.document.tracks[0].id;
+    app.keysounds_action(&serde_json::json!({ "kind": "add_note", "trackId": id, "startMs": 1500.0, "endMs": 1700.0, "pitch": 60, "velocity": 100 })).unwrap();
+    edit(&mut app, |hits| hits.add_hit(MomentId(0), clap()));
+    osu_saves(&mut app, &path, |text| text + AWAY);
+    keep(&mut app);
+    assert!(app.has_dirty_keysounds() && notes(&app) == [1500.0]);
+
+    // A crash now brings back both, on osu!'s version.
+    app.autosave_recovery_now();
+    drop(app);
+    let mut app = Application::headless_with_projects(scratch.path("data"));
+    let offer = app.recovery_offers().unwrap().remove(0);
+    app.restore_recovery(&offer.id).unwrap();
+    wait(&mut app);
+    assert!(app.error().is_none(), "{:?}", app.error());
+    assert!(has_clap(&app, 1000.) && notes(&app) == [1500.0]);
+    save(&mut app, &scratch);
+    assert!(app.recovery_offers().unwrap().is_empty() && objects(&path).contains(&9000));
+    drop(app);
+    assert_eq!(notes(&cold(&scratch, &path)), [1500.0]);
+}

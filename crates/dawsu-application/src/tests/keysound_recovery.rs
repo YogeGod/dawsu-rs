@@ -363,3 +363,63 @@ fn keysounds_that_cannot_be_read_do_not_hold_up_the_rest() {
         }
     }
 }
+
+/// A difficulty with 40 circles, `apart` ms from each other.
+fn long_map(version: &str, apart: usize) -> String {
+    let circles: String = (0..40).map(|n| format!("{},100,{},1,0,0:0:0:0:\n", 10 + (n * apart) % 400, 1000 + n * apart)).collect();
+    format!(
+        "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:{version}\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,1,0,70,1,0\n\n[HitObjects]\n{circles}"
+    )
+}
+
+/// osu! makes [Insane] out of [Hard] and [Hard] out of [Normal]. The saved keysounds go along, and
+/// the unsaved ones of the old [Hard] never land in the new one.
+#[test]
+fn a_copy_with_only_keysounds_stays_out_of_another_difficulty_with_its_name() {
+    for opened_first in [false, true] {
+        let mut desk = Desk::new("keysound-crash-name-taken");
+        let [hard, insane, normal] = ["Hard", "Insane", "Normal"].map(|name| desk.map.with_file_name(format!("song [{name}].osu")));
+        std::fs::remove_file(&desk.map).unwrap();
+        std::fs::write(&hard, long_map("Hard", 250)).unwrap();
+        std::fs::write(&normal, long_map("Normal", 370)).unwrap();
+        // Nothing but keysounds was ever saved, and neither window closed well.
+        desk.map = normal.clone();
+        let mut app = desk.open();
+        note(&mut app, 5000.0);
+        save(&mut app);
+        drop(app);
+        desk.map = hard.clone();
+        let mut app = desk.open();
+        note(&mut app, 1000.0);
+        save(&mut app);
+        note(&mut app, 2000.0);
+        app.autosave_recovery_now();
+        drop(app);
+        std::fs::remove_file(&normal).unwrap();
+        std::fs::write(&insane, long_map("Insane", 250)).unwrap();
+        std::fs::write(&hard, long_map("Hard", 370)).unwrap();
+
+        if opened_first {
+            drop(desk.open());
+        }
+        let app = desk.restore();
+        assert!(app.error().is_some_and(|error| error.contains("has moved")), "opened first: {opened_first}, {:?}", app.error());
+        assert!(app.document().is_none());
+        assert_eq!(desk.copies().len(), 1);
+        drop(app);
+
+        desk.map = insane;
+        let mut app = desk.open();
+        assert_eq!(notes(&app), [1000.0], "the saved ones came along");
+        let file = desk.scratch.path("mine.dawsuks");
+        let mut opened = dawsu_keysounding::KeysoundProject::new("", "Mine");
+        opened.document.add_track("Elsewhere", 0, false);
+        std::fs::write(&file, opened.to_json().unwrap()).unwrap();
+        act(&mut app, json!({ "kind": "load_dawsuks", "path": file.to_string_lossy() }));
+        save(&mut app);
+        assert!(std::fs::read_to_string(desk.own_file()).unwrap().contains("Elsewhere"), "Save writes under the new name");
+        drop(app);
+        desk.map = hard;
+        assert_eq!(notes(&desk.open()), [5000.0], "and the new [Hard] has those of [Normal]");
+    }
+}
