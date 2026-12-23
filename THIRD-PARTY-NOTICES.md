@@ -73,7 +73,7 @@ THE SOFTWARE.
 
 ## Mapping Tools (OliBomby/Mapping_Tools)
 
-`crates/dawsu-hitsounding/src/copy.rs` follows the behaviour and options of the Hitsound Copier in Mapping Tools (https://github.com/OliBomby/Mapping_Tools), by OliBomby and contributors, licensed under the MIT Licence. The sharing of sample numbers in `crates/dawsu-hitsounding/src/index_packing.rs` goes back to its Hitsound Studio, by way of hitsounds-rs (below). Its licence file holds no copyright line; the permission notice is the one above.
+`crates/dawsu-hitsounding/src/copy.rs` follows the behaviour and options of the Hitsound Copier in Mapping Tools (https://github.com/OliBomby/Mapping_Tools), by OliBomby and contributors, licensed under the MIT Licence. The sharing of sample numbers in `crates/dawsu-hitsounding/src/index_packing.rs` goes back to its Hitsound Studio, by way of hitsounds-rs (below). Mapping Tools' licence file holds no copyright line; the permission notice is the one above.
 
 ## hitsounds-rs (SEApodEErman/hitsounds-rs)
 
