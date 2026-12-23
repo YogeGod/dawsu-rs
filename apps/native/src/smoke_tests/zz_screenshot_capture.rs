@@ -1,6 +1,6 @@
 //! Retakes the README and wiki screenshots (`docs/screenshots/*.png`) headless (STUDIO-SHOTS-1).
 //!
-//! Off by default: every test returns at once unless `DAWSU_SHOTS=1`. Retake all five PNGs:
+//! Off by default: every test returns at once unless `DAWSU_SHOTS=1`. Retake all of them:
 //! `DAWSU_SHOTS=1 cargo test -p dawsu-native --lib zz_screenshot_capture`
 //!
 //! Each test renders the real `Native::draw_ui` with `egui_kittest`'s `wgpu` feature
@@ -16,6 +16,7 @@
 
 use super::{settle_jobs, warp_snapshot_guard};
 use crate::Native;
+use crate::mockups::examples;
 use crate::mockups::harness::{self as shared, DataRoot};
 use eframe::egui;
 use egui_kittest::Harness;
@@ -60,6 +61,21 @@ fn render_start_screen() {
     let mut h = harness(&root);
     settle_jobs(&mut h, "start");
     save(&mut h, "start-screen.png");
+}
+
+/// The README's song list and Overview, with the gallery's made-up songs.
+#[test]
+fn render_readme_songs_and_overview() {
+    if !enabled() {
+        return;
+    }
+    let _guard = warp_snapshot_guard();
+    for (mockup, name) in [(&examples::SONGS, "readme/start-screen.png"), (&examples::OVERVIEW_SONG, "readme/overview.png")] {
+        let root = DataRoot::create();
+        let mut h = harness(&root);
+        (mockup.setup)(&mut h);
+        save(&mut h, name);
+    }
 }
 
 #[test]

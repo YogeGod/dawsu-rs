@@ -30,7 +30,7 @@ On the start screen, **Setup** at the bottom left lists four quick steps:
 <p align="center">
 <img src="../screenshots/start-screen.png" alt="dawsu! Start screen" width="100%">
 <br>
-<sub>The start screen: your songs, the ways to open a map at the top and Setup at the bottom.</sub>
+<sub>The start screen at the first launch: the ways to open a map at the top and Setup at the bottom. Your songs come in the middle.</sub>
 </p>
 
 1. **Audio:** Click **Audio** (or **Playback → Audio output…**, or the speaker button in the bottom-right status bar) to pick your output backend (**WASAPI**, **DirectSound**, or **MME**), audio device, and buffer size (up to `500` ms; minimum `2` ms on WASAPI and `10` ms on DirectSound and MME).
