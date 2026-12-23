@@ -10,13 +10,18 @@ import { stripVTControlCharacters } from "node:util";
 import {
   FEATURE_OFF_CHECKS,
   NODE_TEST_FILES,
+  affectedPackages,
   autoSkipsRustChecks,
   featureOnChecks,
   isRustAffectingPath,
+  isTestOnlyPath,
+  lastPassedCommit,
   nodeTestLabel,
   parsePorcelainZ,
   resolveTargetDir,
   resolveUseNextest,
+  rustSteps,
+  touchesTestHelper,
 } from "./verify-handoff.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -306,6 +311,88 @@ test("autoSkipsRustChecks skips only when a non-empty change set has no Rust-aff
   assert.equal(autoSkipsRustChecks([]), false, "an empty diff (HEAD at the base, e.g. on main) must run the full gate");
   assert.equal(autoSkipsRustChecks(["docs/README.md", "tools/setup-worktree.ps1"]), true);
   assert.equal(autoSkipsRustChecks(["docs/README.md", "crates/dawsu-audio/src/lib.rs"]), false);
+});
+
+// --auto tests only what a change can break. Every case that is not clearly inside one crate must
+// fall back to null, which means "test everything".
+const samplePackages = [
+  { name: "dawsu-foundation", dir: "crates/dawsu-foundation", deps: [] },
+  { name: "dawsu-audio", dir: "crates/dawsu-audio", deps: ["dawsu-foundation"] },
+  { name: "dawsu-hitsounding", dir: "crates/dawsu-hitsounding", deps: ["dawsu-foundation"] },
+  { name: "dawsu-application", dir: "crates/dawsu-application", deps: ["dawsu-audio", "dawsu-hitsounding"] },
+  { name: "dawsu-native", dir: "apps/native", deps: ["dawsu-application"] },
+];
+
+test("affectedPackages tests the changed crate, every crate that uses it, and dawsu-application", () => {
+  const run = (...paths) => affectedPackages(paths, samplePackages);
+  assert.deepEqual(run("apps/native/src/roll.rs"), ["dawsu-application", "dawsu-native"]);
+  assert.deepEqual(run("crates\\dawsu-audio\\src\\lib.rs"), ["dawsu-application", "dawsu-audio", "dawsu-native"]);
+  assert.deepEqual(run("crates/dawsu-foundation/src/midi.rs"), samplePackages.map(p => p.name).sort());
+  assert.deepEqual(run("crates/dawsu-hitsounding/tests/copy.rs", "docs/PRODUCT.md"), ["dawsu-application", "dawsu-hitsounding"]);
+});
+
+test("affectedPackages tests everything when a change is not clearly inside one crate", () => {
+  for (const path of [
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    ".cargo/config.toml",
+    ".config/nextest.toml",
+    "tests/fixtures/save-pack/a.osu",
+    "assets/osu-defaults-cc-by-nc/a.wav",
+    "native/vst3-host/host.cpp",
+    "tools/make-demo-mapset.mjs",
+    "crates/dawsu-audio/Cargo.toml",
+    "crates/dawsu-audio/build.rs",
+    "crates/dawsu-deleted/src/lib.rs",
+  ]) {
+    assert.equal(affectedPackages(["apps/native/src/roll.rs", path], samplePackages), null, path);
+  }
+  assert.equal(affectedPackages([], samplePackages), null);
+  assert.equal(affectedPackages(["docs/README.md"], samplePackages), null);
+});
+
+test("isTestOnlyPath accepts only Rust test files", () => {
+  for (const path of ["crates/a/tests/x.rs", "crates/a/src/tests/x.rs", "crates/a/src/b/tests.rs", "crates/a/src/osz_tests.rs", "apps/native/src/smoke_tests/x.rs"]) {
+    assert.equal(isTestOnlyPath(path), true, path);
+  }
+  for (const path of ["crates/a/src/lib.rs", "crates/a/src/latests.rs", "crates/a/tests/x.osu", "tests/fixtures/x.rs", "crates/dawsu-test-support/src/lib.rs"]) {
+    assert.equal(isTestOnlyPath(path), false, path);
+  }
+});
+
+test("touchesTestHelper finds helper code by folder and by feature name", () => {
+  const read = path => (path.endsWith("menus.rs") ? '#[cfg(feature = "test-helper")]' : "fn plain() {}");
+  assert.equal(touchesTestHelper(["crates/dawsu-test-helper/src/cli.rs"], read), true);
+  assert.equal(touchesTestHelper(["apps/native/src/test_helper/panel.rs"], read), true);
+  assert.equal(touchesTestHelper(["apps/native/src/smoke_tests/test_helper_report.rs"], read), true);
+  assert.equal(touchesTestHelper(["apps/native/src/menus.rs"], read), true);
+  assert.equal(touchesTestHelper(["apps/native/src/roll.rs", "crates/dawsu-audio/src/lib.rs"], read), false);
+});
+
+test("rustSteps keeps every step in full mode and narrows only the slow ones", () => {
+  const commands = options => rustSteps({ nextest: true, ...options }).filter(step => !step.skip).map(step => step.args.join(" "));
+  const helper = featureOnChecks({ nextest: true }).map(check => check.args.join(" "));
+  const off = FEATURE_OFF_CHECKS.map(check => check.args.join(" "));
+  const clippy = "clippy --workspace --all-targets --locked -- -D warnings";
+  assert.deepEqual(commands({}), [clippy, "nextest run --workspace --locked --no-fail-fast", "build -p dawsu-native --locked", ...off, ...helper]);
+  const affected = ["dawsu-application", "dawsu-native"];
+  const tests = "nextest run -p dawsu-application -p dawsu-native --locked --no-fail-fast";
+  assert.deepEqual(commands({ affected, helperTouched: true }), [clippy, tests, "check -p dawsu-native --locked", ...off, ...helper]);
+  assert.deepEqual(commands({ affected, helperTouched: false }), [clippy, tests, "check -p dawsu-native --locked", ...off, helper[0]]);
+});
+
+test("GitHub runs every Rust step in full, so a narrowed local run is always completed there", () => {
+  const checks = readFileSync(join(repoRoot, ".github", "workflows", "checks.yml"), "utf8");
+  for (const step of rustSteps({ nextest: true })) {
+    assert.ok(checks.includes(`run: cargo ${step.args.join(" ")}`), `checks.yml has no step for ${step.label}`);
+  }
+});
+
+test("lastPassedCommit picks the newest commit of the branch that passed", () => {
+  assert.equal(lastPassedCommit(["c", "b", "a"], new Set(["a", "b", "other-branch"])), "b");
+  assert.equal(lastPassedCommit(["c"], new Set(["b"])), null);
+  assert.equal(lastPassedCommit([], new Set(["b"])), null);
 });
 
 // IDEA-1: the CC BY-NC osu! default sounds (assets/osu-defaults-cc-by-nc/) must stay behind
