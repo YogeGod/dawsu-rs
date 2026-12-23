@@ -602,8 +602,6 @@ mod tests {
         let target = set.target_bytes.replace("256,192,1000,1,0,0:0:0:0:", "256,192,4000,1,2,0:0:0:0:\n256,192,4500,1,0,0:0:0:0:");
         std::fs::write(&set.target, target).unwrap();
         let mut app = opened(&set.source);
-        // As in osu!lazer, which plays each hit at its own volume.
-        app.shell.preferences.listen_as_lazer = true;
         let std_lane = |sound| SampleIdentity::Standard { set: SampleSet::Normal, sound, index: CustomIndex::new(0) };
         let (whistle, normal) = (std_lane(Sound::Hit(Hitsound::Whistle)), std_lane(Sound::Hit(Hitsound::Normal)));
         for id in [&whistle, &normal] {
@@ -628,7 +626,7 @@ mod tests {
         app.playback.muted.push(normal.clone());
         app.set_lane_gain(whistle.clone(), 0.5);
         let (sounds, midi) = app.export_target_cues(&set.target).unwrap();
-        assert_eq!(sounds.iter().map(|s| (s.at_ms, s.gain)).collect::<Vec<_>>(), [(4000.0, 1.0), (4500.0, 1.0)]);
+        assert_eq!(sounds.iter().map(|s| (s.at_ms, s.gain)).collect::<Vec<_>>(), [(4000.0, 0.8), (4500.0, 0.8)]);
         assert_eq!(midi, expected);
         app.playback.muted.clear();
 

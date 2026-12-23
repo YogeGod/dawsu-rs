@@ -308,7 +308,7 @@ mod tests {
         let objects = "0,192,1000,1,0,0:0:0:0:\r\n512,192,2000,1,0,0:0:0:0:\r\n256,192,3000,1,0,0:0:0:0:\r\n";
         let mut local = dec(&make_file(objects));
         let sides = |hits: &Hitsounds| {
-            let cues = crate::cue_list(hits, crate::rules::ClientRules::Stable, &[], &[]);
+            let cues = crate::cue_list(hits, &[], &[]);
             cues.iter().map(|cue| (cue.time().ms(), cue.sides())).collect::<Vec<_>>()
         };
         let expected = [(1000.0, [1.0, 0.6]), (2000.0, [0.6, 1.0]), (3000.0, [1.0, 1.0])];

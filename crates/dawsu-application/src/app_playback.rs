@@ -3,7 +3,6 @@ use crate::waveform::WaveBin;
 use crate::{Application, Document, JobResult, OutputBackend, OutputDevice, Preferences, open_preferred_audio, sample_watch, toggle, waveform};
 use dawsu_audio::{AudioClip, AudioEngine, AudioTelemetryHandle, ScheduledSound};
 use dawsu_foundation::SampleIdentity;
-use dawsu_hitsounding::rules::ClientRules;
 use dawsu_media_pool::wave::WaveLevels;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -532,7 +531,7 @@ impl Application {
             return;
         }
         if let (Some(a), Some(clip)) = (&self.playback.audio, self.listen_clip_for_lane(lane)) {
-            let gain = self.listen_as().gain(lane, (gain * 100.0).round() as i32) as f32;
+            let gain = dawsu_hitsounding::listen::gain(lane, (gain * 100.0).round() as i32) as f32;
             a.audition(clip.clone(), gain * self.lane_gain(lane));
         }
     }
@@ -683,25 +682,6 @@ impl Application {
         }
         self.save_preferences();
         self.shell.status = if enabled { "Keep pitch during speed changes: On".into() } else { "Keep pitch during speed changes: Off".into() };
-        self.bump_view_revision();
-    }
-
-    /// The game that playback sounds like.
-    pub fn listen_as(&self) -> ClientRules {
-        if self.shell.preferences.listen_as_lazer { ClientRules::Lazer } else { ClientRules::Stable }
-    }
-
-    pub fn set_listen_as(&mut self, client: ClientRules) {
-        if self.listen_as() == client {
-            return;
-        }
-        self.shell.preferences.listen_as_lazer = client == ClientRules::Lazer;
-        self.save_preferences();
-        self.sync_audio();
-        self.shell.status = match client {
-            ClientRules::Stable => "Playback sounds like osu!stable".into(),
-            ClientRules::Lazer => "Playback sounds like osu!lazer".into(),
-        };
         self.bump_view_revision();
     }
 

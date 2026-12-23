@@ -158,16 +158,10 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
                         SampleIdentity::File(_) => None,
                     };
                     let volume = slide.lazer.volume;
-                    // Lanes that sound without a hit of their own. The folder is searched once for each.
-                    let mut ensure_lane = |sample: &LegacySample| {
-                        lanes.entry(lane_of(sample)).or_insert_with(|| source(&rules::resolve_one(sample, folder_files).plays));
-                    };
-                    if !ticks.is_empty() {
-                        ensure_lane(&slide.lazer.renamed("slidertick"));
-                    }
                     let slide_numbers = slide_numbers(&points, o, &slide.lazer);
                     for (_, sample) in &slide_numbers {
-                        ensure_lane(sample);
+                        // Its lane sounds without a hit of its own. The folder is searched once for each.
+                        lanes.entry(lane_of(sample)).or_insert_with(|| source(&rules::resolve_one(sample, folder_files).plays));
                     }
                     let slide_numbers = slide_numbers.into_iter().filter_map(|(at, sample)| Some((at, index_of(&lane_of(&sample))?))).collect();
                     let whistle_lane = identity(&s.whistle_sample);

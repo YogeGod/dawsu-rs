@@ -164,8 +164,6 @@ impl Fixture {
         write("Song (m) [Insane].osu", diff("Insane", 0, &circles(&[(700, 0), (1700, 0), (2700, 0)])));
         write("Song (m) [Taiko].osu", diff("Taiko", 1, &circles(&[(100, 0)])));
         let mut app = Application::headless();
-        // As in osu!lazer, which plays each hit at its own volume.
-        app.shell.preferences.listen_as_lazer = true;
         app.update_preferences(|p| p.default_samples = defaults.clone());
         super::open(&mut app, folder.join("Song (m) [Open].osu"));
         app.request_mapset_overview(true, None);
@@ -346,7 +344,7 @@ fn edit_of_open_diff_while_closed_loading_keeps_previous_target() {
     set_open_volume(&mut app, 30);
     assert_eq!(app.playback_target(), PlaybackTarget::Open);
     assert_eq!(times(&app), OPEN_TIMES);
-    assert_eq!(open_gains(&app)[0], 0.3, "the open difficulty's edit is heard while Hard loads");
+    assert_eq!(open_gains(&app)[0], 0.24, "the open difficulty's edit is heard while Hard loads");
     assert!(app.listening_to().unwrap().loading);
     hold(&mut app, false);
     wait_listen(&mut app);
@@ -361,7 +359,7 @@ fn edit_of_open_diff_while_closed_soloed_keeps_closed_cues() {
     wait_listen(&mut app);
     set_open_volume(&mut app, 30);
     assert_eq!(times(&app), HARD_TIMES, "an edit of the open difficulty keeps the closed cues");
-    assert!(open_gains(&app).iter().all(|g| *g == 1.0));
+    assert_eq!(open_gains(&app), [0.8, 0.8, 0.85], "two hitnormals and a clap at 100%");
 }
 
 #[test]
@@ -375,7 +373,7 @@ fn unsolo_returns_to_open_difficulty_with_unsaved_edits() {
     app.set_overview_solo(None).unwrap();
     assert_eq!(app.playback_target(), PlaybackTarget::Open);
     assert_eq!(times(&app), OPEN_TIMES);
-    assert_eq!(open_gains(&app), [0.3, 1.0], "the unsaved edit is heard");
+    assert_eq!(open_gains(&app), [0.24, 0.8], "the unsaved edit is heard");
     assert_eq!(app.listening_to(), None);
 }
 
@@ -390,7 +388,7 @@ fn soloing_open_diff_uses_memory_not_disk() {
     assert!(!app.mapset_overview_in_flight(), "no job reads the open difficulty");
     assert_eq!(app.playback_target(), PlaybackTarget::Soloed(row_path(&app, "Open")));
     assert!(app.editor_view.view_revision > revision);
-    assert_eq!(open_gains(&app), [0.3, 1.0], "cues come from memory with the unsaved edit");
+    assert_eq!(open_gains(&app), [0.24, 0.8], "cues come from memory with the unsaved edit");
     assert_eq!(app.listening_to(), None);
 }
 

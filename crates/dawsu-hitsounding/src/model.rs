@@ -242,7 +242,7 @@ pub struct SliderBody {
     pub(crate) whistle_set: Option<SampleSet>,
     pub(crate) decompiled_whistle: (Option<SampleSet>, SampleIdentity),
     pub(crate) whistle: bool,
-    /// The green lines inside the slider that give osu!stable another number for the slide.
+    /// The green lines inside the slider that give the slide another number, as osu!stable plays it.
     pub(crate) slide_numbers: Vec<(SongTime, CustomIndex)>,
     pub(crate) ticks: Vec<SongTime>,
     pub(crate) tick_samples: Vec<(SampleIdentity, TickOwner)>,

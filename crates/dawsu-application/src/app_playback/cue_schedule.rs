@@ -80,15 +80,14 @@ fn build(
             }
             midi_cues.sort_by(|a, b| a.at_ms.total_cmp(&b.at_ms));
         }
-        let client = app.listen_as();
         // By clip: with skin sounds only, many files of the map play one sound.
         let mut ringing: HashMap<*const AudioClip, VecDeque<usize>> = HashMap::new();
-        for cue in cue_list_filtered(hits, client, muted, solo, |moment, lane| is_listen_muted(moment, lane) || routed_vst_note(lane).is_some()) {
+        for cue in cue_list_filtered(hits, muted, solo, |moment, lane| is_listen_muted(moment, lane) || routed_vst_note(lane).is_some()) {
             let lane_gain = gain_of(cue.sample());
             if let Some(clip) = clip_for(cue.sample()) {
                 if cue.loop_end().is_none() {
                     let ringing = ringing.entry(Arc::as_ptr(&clip)).or_default();
-                    if ringing.len() == client.rings_at_once()
+                    if ringing.len() == dawsu_hitsounding::listen::RINGS_AT_ONCE
                         && let Some(oldest) = ringing.pop_front()
                     {
                         sounds[oldest].shape.cut_ms = Some(cue.time().ms());
@@ -180,8 +179,6 @@ mod tests {
     /// whistle lane routed to a drum VST.
     fn fixture(scratch: &Scratch) -> Application {
         let mut app = Application::headless();
-        // osu!lazer plays each hit at its own volume, so the numbers below stay easy to read.
-        app.shell.preferences.listen_as_lazer = true;
         open(&mut app, scratch, "Map.osu", MAP);
         fill_samples(&mut app);
         app.set_lane_gain(clap(), 0.5);
@@ -204,17 +201,17 @@ mod tests {
         let app = fixture(&scratch);
         let (sounds, midi) = app.scheduled_audio_and_midi(app.document().unwrap());
         // Captured from `scheduled_audio_and_midi` before the cue builder was extracted. The
-        // listen-muted hitnormal at 1000 ms is left out, the clap keeps its 0.5 lane gain and its
+        // listen-muted hitnormal at 1000 ms is left out, the clap (85%) keeps its 0.5 lane gain and its
         // FX strip, and the VST-routed whistle at 3000 ms is a MIDI cue, not audio.
         let hit = |sound: &str| format!("Standard {{ set: Normal, sound: {sound}, index: CustomIndex(0) }}");
         let expected = vec![
-            format!("1500|None|1|0|{}", hit("Hit(Normal)")),
-            format!("1500|None|0.5|16|{}", hit("Hit(Clap)")),
-            format!("2000|None|1|0|{}", hit("Hit(Normal)")),
+            format!("1500|None|0.8|0|{}", hit("Hit(Normal)")),
+            format!("1500|None|0.425|16|{}", hit("Hit(Clap)")),
+            format!("2000|None|0.8|0|{}", hit("Hit(Normal)")),
             format!("2000|Some(3000.0)|1|0|{}", hit("Slider(Slide)")),
             format!("2500|None|1|0|{}", hit("Slider(Tick)")),
-            format!("3000|None|1|0|{}", hit("Hit(Normal)")),
-            format!("3000|None|1|0|{}", hit("Hit(Normal)")),
+            format!("3000|None|0.8|0|{}", hit("Hit(Normal)")),
+            format!("3000|None|0.8|0|{}", hit("Hit(Normal)")),
         ];
         let expected_midi = vec![drum_vst::DrumMidiCue { at_ms: 3000.0, note: 42, velocity: 127 }];
         assert_eq!(describe(&app, &sounds), expected);
@@ -240,18 +237,16 @@ mod tests {
     const RINGING: &[u8] = b"osu file format v14\n[General]\nMode:0\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n[TimingPoints]\n0,500,4,1,0,50,1,0\n[HitObjects]\n0,192,1000,1,0,0:0:0:0:\n256,192,1100,1,4,0:0:0:0:\n512,192,1200,1,0,0:0:0:0:\n0,192,1300,2,0,L|280:192,1,280\n256,192,2400,1,0,0:0:0:0:\n256,192,2500,1,0,0:0:0:0:\n256,192,2600,1,0,0:0:0:0:\n256,192,2700,1,0,0:0:0:0:\n256,192,2800,1,0,0:0:0:0:\n256,192,2900,1,0,0:0:0:0:\n";
 
     #[test]
-    fn stable_turns_hits_down_and_keeps_eight_ringing_and_lazer_plays_them_as_set_and_keeps_five() {
+    fn hits_play_as_loud_as_in_osu_and_eight_of_one_file_ring() {
         let scratch = Scratch::new("cue-schedule-stable");
         let mut app = Application::headless();
         open(&mut app, &scratch, "Map.osu", RINGING);
         fill_samples(&mut app);
-        let cues = |app: &Application| app.scheduled_sounds(app.document().unwrap());
         let of = |app: &Application, sounds: &[ScheduledSound], lane: SampleIdentity| -> Vec<ScheduledSound> {
             sounds.iter().filter(|s| Arc::ptr_eq(&s.clip, &app.playback.samples[&lane])).cloned().collect()
         };
 
-        assert_eq!(app.listen_as(), dawsu_hitsounding::rules::ClientRules::Stable, "the default");
-        let sounds = cues(&app);
+        let sounds = app.scheduled_sounds(app.document().unwrap());
         let normals = of(&app, &sounds, normal());
         let times: Vec<f64> = normals.iter().map(|s| s.at_ms).collect();
         assert_eq!(times, [1000.0, 1100.0, 1200.0, 1300.0, 2300.0, 2400.0, 2500.0, 2600.0, 2700.0, 2800.0, 2900.0]);
@@ -266,26 +261,6 @@ mod tests {
         assert_eq!((finish.len(), finish[0].gain, finish[0].shape.cut_ms), (1, 0.5, None), "another file counts for itself");
         let slide = of(&app, &sounds, std_lane(Sound::Slider(dawsu_foundation::SliderSound::Slide)));
         assert_eq!((slide[0].gain, slide[0].shape), (0.5, Shape::default()));
-
-        app.set_listen_as(dawsu_hitsounding::rules::ClientRules::Lazer);
-        assert!(app.preferences().listen_as_lazer);
-        let sounds = cues(&app);
-        assert!(sounds.iter().all(|s| s.gain == 0.5), "every hit as set");
-        assert!(sounds.iter().all(|s| s.shape.sides == [1.0, 1.0]), "both sides the same");
-        let cuts: Vec<Option<f64>> = of(&app, &sounds, normal()).iter().map(|s| s.shape.cut_ms).collect();
-        assert_eq!(cuts[..6], [2400.0, 2500.0, 2600.0, 2700.0, 2800.0, 2900.0].map(Some), "the sixth start stops the first");
-        assert!(cuts[6..].iter().all(Option::is_none));
-    }
-
-    #[test]
-    fn the_game_to_sound_like_is_remembered() {
-        use dawsu_hitsounding::rules::ClientRules;
-        let scratch = Scratch::new("cue-schedule-remembered");
-        let mut app = Application::headless_with_projects(scratch.path("data"));
-        assert_eq!(app.listen_as(), ClientRules::Stable);
-        app.set_listen_as(ClientRules::Lazer);
-        drop(app);
-        assert_eq!(Application::headless_with_projects(scratch.path("data")).listen_as(), ClientRules::Lazer);
     }
 
     #[test]
@@ -463,14 +438,14 @@ mod tests {
         assert_eq!(
             describe(&app, &sounds),
             [
-                format!("1000|None|1|0|{}", hit("Hit(Normal)")),
-                format!("1500|None|1|0|{}", hit("Hit(Normal)")),
-                format!("1500|None|1|0|{}", hit("Hit(Clap)")),
-                format!("2000|None|1|0|{}", hit("Hit(Normal)")),
+                format!("1000|None|0.8|0|{}", hit("Hit(Normal)")),
+                format!("1500|None|0.8|0|{}", hit("Hit(Normal)")),
+                format!("1500|None|0.85|0|{}", hit("Hit(Clap)")),
+                format!("2000|None|0.8|0|{}", hit("Hit(Normal)")),
                 format!("2000|Some(3000.0)|1|0|{}", hit("Slider(Slide)")),
                 format!("2500|None|1|0|{}", hit("Slider(Tick)")),
-                format!("3000|None|1|0|{}", hit("Hit(Normal)")),
-                format!("3000|None|1|0|{}", hit("Hit(Normal)")),
+                format!("3000|None|0.8|0|{}", hit("Hit(Normal)")),
+                format!("3000|None|0.8|0|{}", hit("Hit(Normal)")),
             ],
             "every hit at file volume, dry, no mute, solo, listen mute or keysound"
         );

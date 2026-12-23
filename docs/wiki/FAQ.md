@@ -52,25 +52,21 @@ Before **Export** overwrites any mapset file or writes a **Hitsound-only folder*
 
 ### Why are some hitsounds quieter in playback than their volume?
 
-Because osu!stable plays them that way, and dawsu! sounds like osu!stable from the start. Click **osu!lazer** beside **Pitch** at the bottom to hear every sound at its own volume. In a narrow window both are in the menu of the speed button. The switch changes only what you hear, never the map.
+Because osu!stable plays them that way, and playback in dawsu! sounds like osu!stable. It changes only what you hear, never the map.
 
-| | osu!stable | osu!lazer |
-| --- | --- | --- |
-| Hitnormal | 80% of its volume | As set |
-| Whistle and clap | 85% of its volume | As set |
-| Finish, slider sounds, files named on a circle | As set | As set |
-| Lowest volume | Under 8% counts as 8% | Under 5% counts as 5% |
-| Object at the left or right edge | The far ear gets 60% | Same in both ears |
-| One file many times at once | The last 8 ring, the oldest stops | The last 5 ring, the oldest stops |
-| Green line inside a slider | Ticks take its number and volume, the slide only its number | Nothing changes |
+| | Plays at |
+| --- | --- |
+| Hitnormal | 80% of its volume |
+| Whistle and clap | 85% of its volume |
+| Finish, slider sounds, files named on a circle | Its own volume |
+| A volume under 8% | Counts as 8% |
+| Object at the left or right edge | The far ear gets 60% |
+| One file many times at once | The last 8 ring, the oldest stops |
+| Green line inside a slider | Ticks take its number and volume, the slide only its number |
 
-The numbers come from recordings of both games, played with Auto. Left and right was recorded for circles, and dawsu! plays the start, reverses and end of a slider the same way. Slides and ticks stay in the middle. In osu!lazer it depends on **Hitsound stereo separation**, which dawsu! takes as off. `tools/play-rules` has the test map, so you can measure it again.
+The numbers come from recordings of osu!stable, played with Auto. Left and right was recorded for circles, and dawsu! plays the start, reverses and end of a slider the same way. Slides and ticks stay in the middle. Sounds from a VST3 drum instrument are never turned down and stay in the middle.
 
-Some things still play the same with both:
-
-- A timing line without a sample set plays Soft. osu!lazer plays Normal, and osu!stable plays Soft in one of our test maps and Normal in the other. dawsu! warns about such lines when you open the map.
-- A circle with its own file name plays without its clap, as in osu!stable. osu!lazer plays the clap too.
-- Sounds from a VST3 drum instrument are never turned down and stay in the middle.
+osu!lazer is different: it plays every sound at its own volume, lets fewer copies of one file ring, and ignores green lines inside a slider.
 
 ## Stems & Ranking Criteria
 

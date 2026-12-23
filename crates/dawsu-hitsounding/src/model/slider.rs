@@ -56,7 +56,7 @@ impl SliderBody {
         })
     }
 
-    /// The lanes that lines inside the slider ask for in osu!stable, each with when it starts.
+    /// The lanes that lines inside the slider ask for, each with when it starts.
     pub(crate) fn slide_changes(&self) -> impl Iterator<Item = (SongTime, SampleIdentity)> + '_ {
         self.slide_numbers.iter().filter_map(|&(at, index)| match &self.slide {
             SampleIdentity::Standard { set, sound, .. } => Some((at, SampleIdentity::Standard { set: *set, sound: *sound, index })),

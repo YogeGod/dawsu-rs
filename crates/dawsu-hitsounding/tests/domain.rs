@@ -3,7 +3,7 @@
 
 use dawsu_foundation::safe_write::BackupPolicy;
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SongTime, Sound};
-use dawsu_hitsounding::rules::{Answer, ClientRules, answer, saved_volume};
+use dawsu_hitsounding::rules::{Answer, answer, saved_volume};
 use dawsu_hitsounding::{Compiled, Decompiled, Hitsounds, LaneSource, MomentId, Place, Placement, ProblemKind, SaveProblem, compile, cue_list, decompile};
 use dawsu_osu_format::{OsuFile, SaveOutcome};
 use dawsu_test_support::serde_json::Value;
@@ -97,7 +97,7 @@ fn catch_map_decompiles_without_sliderslide_and_compiles_round_trip() {
         )),
         "catch maps must not expose sliderslide or sliderwhistle lanes"
     );
-    let cues = cue_list(&h, ClientRules::Stable, &[], &[]);
+    let cues = dawsu_hitsounding::cue_list(&h, &[], &[]);
     assert!(
         cues.iter().all(|c| !matches!(
             c.sample(),
@@ -190,7 +190,9 @@ fn cue_times_equal_the_oracle_s_object_and_nested_object_times() {
                 other => panic!("{name}: {other}"),
             }
         }
-        let mut ours: Vec<f64> = cue_list(&h, ClientRules::Lazer, &[], &[]).iter().map(|c| c.time().ms()).collect();
+        // A slide that changes at a line starts again there. osu!lazer has no object for that.
+        let starts = |c: &dawsu_foundation::Cue| c.loop_end().is_none() || h.bodies().iter().any(|b| b.start() == c.time());
+        let mut ours: Vec<f64> = cue_list(&h, &[], &[]).iter().filter(|c| starts(c)).map(|c| c.time().ms()).collect();
         for v in [&mut ours, &mut expected] {
             v.sort_by(f64::total_cmp);
             v.dedup();
@@ -208,13 +210,12 @@ fn the_cue_list_applies_the_played_volume_and_leaves_out_muted_and_unsoloed_lane
     let mut h = dec(&file);
     let clap = std(SampleSet::Soft, Hitsound::Clap, 1);
     h.add_hit(MomentId(0), clap.clone());
-    let cues = cue_list(&h, ClientRules::Lazer, &[], &[]);
+    let cues = cue_list(&h, &[], &[]);
     assert_eq!(cues.len(), 3, "two hitnormals and the unsaved clap");
-    assert!(cues.iter().all(|c| c.gain() == 0.05), "volume 3 plays at 5%");
-    assert!(cue_list(&h, ClientRules::Stable, &[], &[]).iter().all(|c| c.gain() == 0.06), "osu!stable: 8%, turned down to 80 or 85%, in whole percent");
+    assert!(cues.iter().all(|c| c.gain() == 0.06), "volume 3 counts as 8%, turned down to 80 or 85%, in whole percent");
     let normal = std(SampleSet::Soft, Hitsound::Normal, 1);
-    assert_eq!(cue_list(&h, ClientRules::Stable, std::slice::from_ref(&normal), &[]).len(), 1, "muted hitnormals");
-    let soloed = cue_list(&h, ClientRules::Stable, &[], std::slice::from_ref(&clap));
+    assert_eq!(cue_list(&h, std::slice::from_ref(&normal), &[]).len(), 1, "muted hitnormals");
+    let soloed = cue_list(&h, &[], std::slice::from_ref(&clap));
     assert_eq!(soloed.len(), 1);
     assert_eq!(soloed[0].time(), SongTime::from_ms(1000.0));
     assert_eq!(soloed[0].sample(), &std(SampleSet::Soft, Hitsound::Clap, 0), "no file in the folder: the skin's clap plays");
@@ -366,7 +367,7 @@ fn hits_with_no_object_are_kept_but_never_create_an_object() {
     let mut h = dec(&file);
     let m = h.add_moment(SongTime::from_ms(1500.0), 60);
     h.add_hit(m, std(SampleSet::Soft, Hitsound::Normal, 0));
-    assert_eq!(cue_list(&h, ClientRules::Stable, &[], &[]).len(), 3, "the hit plays");
+    assert_eq!(cue_list(&h, &[], &[]).len(), 3, "the hit plays");
     let (out, problems) = comp(&file, &h, Placement::GreenLines);
     assert_eq!(problems.iter().map(|p| &p.kind).collect::<Vec<_>>(), vec![&ProblemKind::NoObject]);
     assert!(out.change_summary().is_empty(), "invariant 6");
@@ -524,7 +525,7 @@ fn a_slider_body_whistle_compiles_back_and_leaves_the_nodes_alone() {
         let mut h = dec(&file);
         assert!(!h.bodies()[0].whistle());
         h.set_body_whistle(0, true);
-        let cues = cue_list(&h, ClientRules::Stable, &[], &[]);
+        let cues = cue_list(&h, &[], &[]);
         assert!(cues.iter().any(|c| c.sample() == &h.bodies()[0].whistle_lane()
             || matches!(c.sample(), SampleIdentity::Standard { sound: Sound::Slider(dawsu_foundation::SliderSound::Whistle), .. })));
         let (out, problems) = comp(&file, &h, Placement::GreenLines);

@@ -80,9 +80,6 @@ pub struct Preferences {
     /// Keep original song pitch when slowed down or sped up (default true).
     #[serde(default = "default_true")]
     pub keep_pitch: bool,
-    /// Playback follows osu!lazer's loudness and slider rules instead of osu!stable's (default false).
-    #[serde(default)]
-    pub listen_as_lazer: bool,
     /// Automatically check GitHub Releases for newer builds when the app launches (default true).
     #[serde(default = "default_true")]
     pub auto_check_updates: bool,
@@ -338,7 +335,6 @@ impl Default for Preferences {
             clean_redundant_greenlines: false,
             silent_hitnormals: true,
             keep_pitch: true,
-            listen_as_lazer: false,
             auto_check_updates: true,
             reload_osu_after_save: false,
             preview_window: None,

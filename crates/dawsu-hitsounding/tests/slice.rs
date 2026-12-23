@@ -6,7 +6,6 @@
 
 use dawsu_foundation::safe_write::BackupPolicy;
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, Sound};
-use dawsu_hitsounding::rules::ClientRules;
 use dawsu_hitsounding::{Compiled, Decompiled, Hitsounds, MomentId, Place, Placement, compile, cue_list, decompile};
 use dawsu_osu_format::{LineEnding, OsuFile, SaveOutcome, list_folder};
 use dawsu_test_support::{Scratch, save_pack_bytes, sha256_hex, workspace_root};
@@ -69,7 +68,7 @@ fn prepare(name: &str) -> (Scratch, PathBuf, OsuFile, Hitsounds, MomentId) {
     assert_eq!(h.moments().len(), 1531 - 648 + h.moments().iter().filter(|m| matches!(m.place(), Place::SliderNode { .. })).count());
 
     // 4. Plan cues.
-    let cues = cue_list(&h, ClientRules::Stable, &[], &[]);
+    let cues = cue_list(&h, &[], &[]);
     assert!(cues.windows(2).all(|w| w[0].time() <= w[1].time()));
     assert!(cues.iter().all(|c| (0.05..=1.0).contains(&c.gain())));
 

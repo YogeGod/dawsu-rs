@@ -617,7 +617,7 @@ mod open_audit_tests {
         assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         assert!(app.warnings().iter().any(|w| w.contains("Soft in osu!stable")), "{:?}", app.warnings());
         let hits = app.document().unwrap().composer.hitsounds();
-        let cues = dawsu_hitsounding::cue_list(hits, Default::default(), &[], &[]);
+        let cues = dawsu_hitsounding::cue_list(hits, &[], &[]);
         assert!(matches!(cues[0].sample(), dawsu_foundation::SampleIdentity::Standard { set: dawsu_foundation::SampleSet::Soft, .. }));
         assert_eq!(std::fs::read_to_string(path).unwrap(), source);
     }
