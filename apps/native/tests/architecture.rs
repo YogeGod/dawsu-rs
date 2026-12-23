@@ -15,7 +15,7 @@ fn crate_references_allowed_dawsu_dependencies_only() {
     let manifest = fs::read_to_string(manifest_dir().join("Cargo.toml")).unwrap();
     let dawsu_deps: Vec<String> = cargo_production_dependencies(&manifest).into_iter().filter(|name| name.starts_with("dawsu-")).collect();
     // `dawsu-test-helper` is optional, behind the `test-helper` feature (test builds only); the
-    // `gui_test_helper_*` tests in `dawsu-application/tests/architecture.rs` keep it out of release builds.
+    // `gui_test_helper_*` tests in `dawsu-test-support/tests/architecture.rs` keep it out of release builds.
     assert_eq!(dawsu_deps, ["dawsu-application", "dawsu-editor", "dawsu-foundation", "dawsu-hitsounding", "dawsu-test-helper", "dawsu-updater",]);
 }
 

@@ -334,12 +334,12 @@ const samplePackages = [
   { name: "dawsu-native", dir: "apps/native", deps: ["dawsu-application"] },
 ];
 
-test("affectedPackages tests the changed crate, every crate that uses it, and dawsu-application", () => {
+test("affectedPackages tests the changed crate, every crate that uses it, and dawsu-test-support", () => {
   const run = (...paths) => affectedPackages(paths, samplePackages);
-  assert.deepEqual(run("apps/native/src/roll.rs"), ["dawsu-application", "dawsu-native"]);
-  assert.deepEqual(run("crates\\dawsu-audio\\src\\lib.rs"), ["dawsu-application", "dawsu-audio", "dawsu-native"]);
-  assert.deepEqual(run("crates/dawsu-foundation/src/midi.rs"), samplePackages.map(p => p.name).sort());
-  assert.deepEqual(run("crates/dawsu-hitsounding/tests/copy.rs", "docs/PRODUCT.md"), ["dawsu-application", "dawsu-hitsounding"]);
+  assert.deepEqual(run("apps/native/src/roll.rs"), ["dawsu-native", "dawsu-test-support"]);
+  assert.deepEqual(run("crates\\dawsu-audio\\src\\lib.rs"), ["dawsu-application", "dawsu-audio", "dawsu-native", "dawsu-test-support"]);
+  assert.deepEqual(run("crates/dawsu-foundation/src/midi.rs"), [...samplePackages.map(p => p.name), "dawsu-test-support"].sort());
+  assert.deepEqual(run("crates/dawsu-hitsounding/tests/copy.rs", "docs/PRODUCT.md"), ["dawsu-hitsounding", "dawsu-test-support"]);
 });
 
 test("affectedPackages tests everything when a change is not clearly inside one crate", () => {
@@ -392,8 +392,8 @@ test("rustSteps keeps every step in full mode and narrows only the slow ones", (
   assert.deepEqual(commands({}), [clippy, "nextest run --workspace --locked --no-fail-fast", "build -p dawsu-native --locked", ...off, ...helper]);
   const affected = ["dawsu-application", "dawsu-native"];
   const tests = "nextest run -p dawsu-application -p dawsu-native --locked --no-fail-fast";
-  assert.deepEqual(commands({ affected, helperTouched: true }), [clippy, tests, "check -p dawsu-native --locked", ...off, ...helper]);
-  assert.deepEqual(commands({ affected, helperTouched: false }), [clippy, tests, "check -p dawsu-native --locked", ...off, helper[0]]);
+  assert.deepEqual(commands({ affected, helperTouched: true }), [clippy, tests, ...off, ...helper]);
+  assert.deepEqual(commands({ affected, helperTouched: false }), [clippy, tests, ...off, helper[0]]);
 });
 
 test("GitHub runs every Rust step in full, so a narrowed local run is always completed there", () => {
