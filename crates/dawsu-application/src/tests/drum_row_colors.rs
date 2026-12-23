@@ -162,22 +162,12 @@ fn a_rebuilt_kit_keeps_each_instruments_color() {
     let kick = row_index(&app, &drums, "Kick");
     drums.apply_action_and_sync(&mut app, &map, DrumMapAction::SetRowColor { row_index: kick, color: Some("#445566".into()) }).unwrap();
 
-    let item = |id, name: &str, note| RebuildKitItem {
-        id,
-        display_name: name.into(),
-        midi_note: note,
-        is_choke: false,
-        is_misc_snare: false,
-        is_flex: false,
-        included: true,
-        default_included: true,
-    };
     let preview = RebuildKitPreview {
         source: RebuildKitSource::Preset,
         plugin_name: "Test kit".into(),
         source_label: "Test kit".into(),
         suggested_preset_name: "Test kit".into(),
-        groups: vec![RebuildKitGroup { name: "Kit".into(), items: vec![item(0, "Kick", 36), item(1, "Ride", 51)] }],
+        groups: vec![RebuildKitGroup::new("Kick", vec![RebuildKitItem::new("Kick", 36)]), RebuildKitGroup::new("Ride", vec![RebuildKitItem::new("Ride", 51)])],
     };
     drums.build_from_rebuild_selection(&mut app, &map, &preview, "Rebuilt kit", false, Some(false)).unwrap();
     assert_eq!(own_color(&app, &drums, "Kick").as_deref(), Some("#445566"), "the rebuilt kick keeps its color");

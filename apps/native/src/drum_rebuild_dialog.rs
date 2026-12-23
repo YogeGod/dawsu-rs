@@ -1,14 +1,16 @@
 //! Interactive "Rebuild from instrument" checklist modal for `dawsu-native`.
 //!
 //! Lets the user inspect the live-detected (or fallback preset) kit pieces and MIDI notes,
-//! toggle whole kit pieces or individual articulations, filter chokes / misc. snare hits,
+//! toggle whole kit pieces or individual articulations, split a note into sounds by velocity
+//! ([`crate::drum_velocity_bar`]), filter chokes / misc. snare hits,
 //! edit the preset name, and choose whether to save/upsert into `DrumMapLibrary`.
 
 use crate::drums::format_midi_note_label;
 use dawsu_application::{
     Application,
-    drum_view::{DrumView, RebuildChanges, RebuildKitItem, RebuildKitPreview, RebuildKitSource, RebuildMode},
+    drum_view::{DrumView, RebuildChanges, RebuildKitItem, RebuildKitPreview, RebuildKitSource, RebuildMode, VelocityZone},
 };
+use dawsu_hitsounding::{colors::drum_kind_color, drums::DrumKind};
 use eframe::egui::{self, CornerRadius, RichText, Stroke};
 use std::collections::HashSet;
 
@@ -29,7 +31,7 @@ struct ActiveRebuildDialog {
     expanded_groups: HashSet<usize>,
     mode: RebuildMode,
     changes: RebuildChanges,
-    selection: Vec<bool>,
+    selection: Vec<usize>,
     confirmed: bool,
     history: u64,
     list: KitList,
@@ -79,12 +81,49 @@ impl KitList {
         let piece = piece.to_lowercase();
         let search = self.search.trim().to_lowercase();
         let found = search.is_empty() || piece.contains(&search) || item.display_name.to_lowercase().contains(&search);
+        let found = found || item.zones.zones().iter().any(|zone| zone.name.to_lowercase().contains(&search));
         found
             && match self.show {
                 KitShow::All => true,
                 KitShow::Core => CORE_KIT.iter().any(|word| piece.contains(word)),
                 KitShow::Used => self.used.contains(&item.midi_note),
             }
+    }
+}
+
+/// The shades of a sound's parts, as their hits have them on the folded lane.
+fn part_colors(group: &str, item: &RebuildKitItem) -> Vec<egui::Color32> {
+    let kinds = [item.display_name.as_str(), group].map(DrumKind::from_name);
+    let kind = kinds.into_iter().find(|kind| *kind != DrumKind::Other).unwrap_or(DrumKind::Other);
+    let shade = |zone: &VelocityZone| crate::timeline::drum_rows::shade(drum_kind_color(kind), 0, Some(zone.velocity));
+    item.zones.zones().iter().map(|zone| crate::colour::colour32(&shade(zone), 255)).collect()
+}
+
+/// The ticked sound `item`, opened: its velocity bar and the button that splits it.
+fn velocity_row(ui: &mut egui::Ui, app: &Application, group: &str, item: &mut RebuildKitItem) {
+    let vst = app.drum_vst().filter(|v| v.is_enabled());
+    let note = item.midi_note;
+    let play = |velocity: u8| {
+        if let Some(vst) = vst {
+            vst.preview(note, velocity);
+        }
+    };
+    ui.horizontal(|ui| {
+        ui.add_space(36.0);
+        ui.push_id(("velocities", item.id, note), |ui| {
+            let colors = part_colors(group, item);
+            crate::drum_velocity_bar::show(ui, &mut item.zones, &colors, vst.is_some().then_some(&play as &dyn Fn(u8)));
+        });
+    });
+}
+
+fn split_button(ui: &mut egui::Ui, group: &str, item: &mut RebuildKitItem) {
+    let can = item.included && item.zones.can_split();
+    let split = ui.add_enabled(can, egui::Button::new(RichText::new("+ Split").size(11.0)).small());
+    split.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, can, format!("Split {}", item.display_name)));
+    let why = if item.included { "This note has no room for another sound" } else { "Tick this sound first" };
+    if split.on_hover_text("Make another sound from part of the velocities").on_disabled_hover_text(why).clicked() {
+        item.split(group);
     }
 }
 
@@ -96,7 +135,7 @@ fn note_and_play(ui: &mut egui::Ui, app: &Application, item: &RebuildKitItem, mu
     if play.on_disabled_hover_text("Turn the drum instrument on to hear this").clicked()
         && let Some(vst) = vst
     {
-        vst.preview(item.midi_note, 100);
+        vst.preview(item.midi_note, item.zones.zones()[item.zones.at(100)].velocity);
     }
     ui.label(RichText::new(format_midi_note_label(Some(item.midi_note))).size(11.5).color(muted));
 }
@@ -272,10 +311,10 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
                             let selected = group.items.iter().filter(|i| i.included).count();
                             let partial = selected > 0 && selected < total;
                             let mut group_checked = selected > 0;
-                            let expanded = list.searching() || dialog.expanded_groups.contains(&g_idx);
+                            let expanded = (list.searching() && total > 1) || dialog.expanded_groups.contains(&g_idx);
 
                             ui.horizontal(|ui| {
-                                if total > 1 {
+                                if total > 1 || selected > 0 {
                                     let arrow = if expanded { "▾" } else { "▸" };
                                     let toggle_label = format!("{} {}", if expanded { "Collapse" } else { "Expand" }, group.name);
                                     let resp = ui.add(
@@ -308,7 +347,8 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
                                 }
 
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if total == 1 {
+                                    let sounds = group.sound_count();
+                                    if total == 1 && !expanded && sounds < 2 {
                                         note_and_play(ui, app, &group.items[0], p.muted);
                                     } else {
                                         let badge_color = if selected > 0 { p.accent } else { p.muted };
@@ -318,17 +358,27 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
                                             .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
                                             .inner_margin(egui::Margin::symmetric(6, 1))
                                             .show(ui, |ui| {
-                                                ui.label(RichText::new(format!("{selected}/{total}")).size(11.0).color(badge_color));
+                                                let text = format!("{sounds} {}", if sounds == 1 { "sound" } else { "sounds" });
+                                                let hint = format!("{selected} of {total} ticked. Each sound is an osu! sample of its own.");
+                                                ui.label(RichText::new(text).size(11.0).color(badge_color)).on_hover_text(hint);
                                             });
+                                    }
+                                    if sounds > 1 {
+                                        ui.checkbox(&mut group.one_lane, RichText::new("One lane that unfolds").size(11.5))
+                                            .on_hover_text("Shows these sounds on one Drums lane. Click its arrow to see a lane for each.");
                                     }
                                 });
                             });
 
-                            if total > 1 && expanded {
-                                for item in group.items.iter_mut().filter(|item| list.shows(&group.name, item)) {
+                            if (total > 1 || selected > 0) && expanded {
+                                let name = &group.name;
+                                for item in group.items.iter_mut().filter(|item| list.shows(name, item)) {
                                     ui.horizontal(|ui| {
                                         ui.add_space(36.0);
-                                        ui.checkbox(&mut item.included, &item.display_name);
+                                        // A piece with one sound has its checkbox above.
+                                        if total > 1 {
+                                            ui.checkbox(&mut item.included, &item.display_name);
+                                        }
                                         if item.is_choke {
                                             ui.label(RichText::new("choke").size(10.5).color(p.muted));
                                         } else if item.is_misc_snare {
@@ -338,8 +388,12 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
                                         }
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                             note_and_play(ui, app, item, p.muted);
+                                            split_button(ui, name, item);
                                         });
                                     });
+                                    if item.included {
+                                        velocity_row(ui, app, name, item);
+                                    }
                                 }
                             }
                         }
@@ -348,7 +402,9 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
                         }
                     });
                 });
-            let selection: Vec<_> = dialog.preview.groups.iter().flat_map(|group| &group.items).map(|item| item.included).collect();
+            // Moving an edge changes no counts, so the map is not read again for every pixel.
+            let parts = |item: &RebuildKitItem| if item.included { item.zones.zones().len() } else { 0 };
+            let selection: Vec<_> = dialog.preview.groups.iter().flat_map(|group| &group.items).map(parts).collect();
             if selection != dialog.selection {
                 dialog.changes = drums.review_rebuild(app, &dialog.preview);
                 dialog.selection = selection;

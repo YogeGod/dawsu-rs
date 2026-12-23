@@ -9,7 +9,7 @@ use dawsu_application::{Application, view::SceneSnapshot};
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Stroke};
 
 pub(crate) mod corner;
-mod drum_rows;
+pub(crate) mod drum_rows;
 pub(crate) mod header_layout;
 mod song_row;
 #[cfg(test)]

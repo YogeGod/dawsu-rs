@@ -572,6 +572,10 @@ pub(crate) fn build_silent_kit(native: &mut crate::Native, kit: &str) {
     let doc_path = native.app.document().expect("a map is open").path.clone();
     native.app.install_drum_vst_for_test(handle);
     native.drums.build_from_instrument(&mut native.app, &doc_path, Some(kit), false, Some(true), false).unwrap_or_else(|e| panic!("build the {kit} kit: {e}"));
+    // The tests work on one lane for each sound.
+    let mut preview = native.drums.preview_rebuild_from_instrument(&mut native.app, &doc_path, Some(kit), false).expect("read the kit");
+    preview.groups.iter_mut().for_each(|group| group.one_lane = false);
+    native.drums.build_from_rebuild_selection(&mut native.app, &doc_path, &preview, kit, false, Some(true)).expect("one lane for each sound");
 }
 
 /// Opens a copy of the synthetic map with a silent "GGD P5" Drum VST3 live and its kit built,

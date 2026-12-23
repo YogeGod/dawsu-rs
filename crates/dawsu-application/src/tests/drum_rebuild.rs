@@ -6,7 +6,7 @@ use crate::drum_vst::{DrumBlockProcessor, DrumVstLiveHandle};
 use crate::{Application, HsStarterMode};
 use dawsu_hitsounding::drums::base64_encode;
 use dawsu_test_support::Scratch;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub(super) struct SilentProcessor;
@@ -138,6 +138,14 @@ pub(super) fn open_vst_diff(scratch: &Scratch) -> (Application, DrumView, PathBu
     let mut drums = DrumView::for_editor();
     drums.sync_on_document_open(&mut app);
     (app, drums, hs)
+}
+
+/// Gives every sound of the kit a lane of its own, as unticking "One lane that unfolds" does.
+pub(super) fn separate_lanes(app: &mut Application, drums: &mut DrumView, map: &Path) {
+    let mut preview = drums.preview_rebuild_from_instrument(app, map, None, false).unwrap();
+    preview.groups.iter_mut().for_each(|group| group.one_lane = false);
+    drums.build_from_rebuild_selection(app, map, &preview, &preview.suggested_preset_name, false, Some(true)).unwrap();
+    assert!(drums.active_map(app).unwrap().rows.iter().all(|row| row.piece.is_none()));
 }
 
 #[test]
@@ -434,6 +442,7 @@ fn drum_rows_use_their_own_grid() {
     let (handle, _source) = DrumVstLiveHandle::new("test".into(), "GGD P5".into(), "test.vst3".into(), None, true, Box::new(SilentProcessor));
     app.install_drum_vst_for_test(handle);
     drums.build_from_instrument(&mut app, &hs, Some("GGD P5"), false, Some(true), false).unwrap();
+    separate_lanes(&mut app, &mut drums, &hs);
     app.set_normal_protection(false);
     app.set_tool(ToolKind::Draw);
     app.set_snap(true, 2);

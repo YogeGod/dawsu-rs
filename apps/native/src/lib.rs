@@ -28,6 +28,7 @@ mod drum_rebuild_dialog;
 mod drum_setup;
 mod drum_setup_table;
 mod drum_typing_window;
+mod drum_velocity_bar;
 mod drum_vst;
 mod drums;
 mod edit_dialogs;

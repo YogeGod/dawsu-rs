@@ -1,6 +1,6 @@
 //! Kit pieces: several sounds of one drum on a lane that unfolds.
 
-use super::drum_rebuild::{SilentProcessor, open_vst_diff};
+use super::drum_rebuild::{SilentProcessor, open_vst_diff, separate_lanes};
 use crate::drum_view::{DrumMapAction, DrumView, piece_fold_key};
 use crate::drum_vst::DrumVstLiveHandle;
 use crate::{Application, PointerPhase};
@@ -31,6 +31,7 @@ fn grouped(scratch: &Scratch) -> Kit {
     let (handle, _source) = DrumVstLiveHandle::new("t".into(), "GGD Matt Garstka".into(), "t.vst3".into(), None, true, Box::new(SilentProcessor));
     app.install_drum_vst_for_test(handle);
     drums.build_from_instrument(&mut app, &map, Some("GGD Matt Garstka"), false, Some(true), false).unwrap();
+    separate_lanes(&mut app, &mut drums, &map);
     app.set_normal_protection(false);
     let rows: Vec<usize> =
         drums.active_map(&app).unwrap().rows.iter().enumerate().filter(|(_, r)| r.name.starts_with("Hats")).map(|(i, _)| i).take(3).collect();

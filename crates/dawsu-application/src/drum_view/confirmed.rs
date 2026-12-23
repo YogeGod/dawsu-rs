@@ -1,7 +1,8 @@
 //! Local, audio-free mapping for one plugin and exact preset state.
-use super::{Application, DrumView, RebuildKitGroup, RebuildKitItem, RebuildKitPreview, RebuildKitSource};
+use super::velocity_zones::ZoneRow;
+use super::{Application, DrumView, RebuildKitGroup, RebuildKitItem, RebuildKitPreview, RebuildKitSource, VelocityZones};
 use dawsu_foundation::{digest::sha256_hex, safe_write};
-use dawsu_hitsounding::drums::{DrumMap, read_dawsudrum, write_dawsudrum};
+use dawsu_hitsounding::drums::{DrumMap, DrumRow, read_dawsudrum, same_piece, write_dawsudrum};
 use std::path::PathBuf;
 
 fn location(app: &Application) -> Option<PathBuf> {
@@ -24,31 +25,26 @@ pub(super) fn load(app: &Application) -> Option<DrumMap> {
     (map.audio.is_empty() && !map.rows.is_empty()).then_some(map)
 }
 
+/// The remembered rows by kit piece. Rows of one note with velocities of their own are its parts.
 pub(super) fn checklist(map: DrumMap, plugin_name: String) -> RebuildKitPreview {
-    let items = map
-        .rows
-        .into_iter()
-        .enumerate()
-        .filter_map(|(id, row)| {
-            Some(RebuildKitItem {
-                id,
-                display_name: row.name,
-                midi_note: row.midi_note?,
-                is_choke: false,
-                is_misc_snare: false,
-                is_flex: false,
-                included: true,
-                default_included: true,
-            })
-        })
-        .collect();
-    RebuildKitPreview {
-        source: RebuildKitSource::Confirmed,
-        source_label: map.name.clone(),
-        suggested_preset_name: map.name,
-        plugin_name,
-        groups: vec![RebuildKitGroup { name: "Confirmed rows".into(), items }],
+    let mut groups: Vec<RebuildKitGroup> = Vec::new();
+    let zone_row = |row: &DrumRow| ZoneRow { id: row.id.clone(), name: row.name.clone(), strength: row.strength, range: row.input_velocity, has_hits: false };
+    let mut read: Vec<usize> = Vec::new();
+    for (id, row) in map.rows.iter().enumerate() {
+        let Some(note) = row.midi_note.filter(|_| !read.contains(&id)) else { continue };
+        let same: Vec<usize> = (id..map.rows.len()).filter(|&i| map.rows[i].midi_note == Some(note) && !read.contains(&i)).collect();
+        let parts = VelocityZones::from_rows(&row.name, same.iter().map(|&i| zone_row(&map.rows[i])).collect());
+        read.extend(if parts.is_some() { same } else { vec![id] });
+        let zones = parts.or_else(|| VelocityZones::from_rows(&row.name, vec![zone_row(row)]));
+        let mut item = RebuildKitItem { id, ..RebuildKitItem::new(row.name.clone(), note) };
+        item.zones = zones.unwrap_or(item.zones);
+        let name = row.piece.clone().unwrap_or_else(|| row.name.clone());
+        match groups.iter_mut().find(|g| row.piece.as_ref().is_some_and(|p| same_piece(p, &g.name)) && g.one_lane) {
+            Some(group) => group.items.push(item),
+            None => groups.push(RebuildKitGroup { one_lane: row.piece.is_some(), ..RebuildKitGroup::new(name, vec![item]) }),
+        }
     }
+    RebuildKitPreview { source: RebuildKitSource::Confirmed, source_label: map.name.clone(), suggested_preset_name: map.name, plugin_name, groups }
 }
 
 impl DrumView {

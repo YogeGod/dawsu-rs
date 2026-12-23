@@ -379,7 +379,7 @@ impl Application {
                     let orig_vol = moment.hit_volume(lane);
                     let volume = orig_vol.clamp(5, 100) as u8;
                     hits.push(Vst3DrumHit { time_ms: moment.time().ms(), name: clean_vst_drum_hit_name(&lane_name(lane)), pitch, volume });
-                    strikes.push(moment.strike(lane).cloned());
+                    strikes.push(moment.strike(lane).or_else(|| self.part_strike(lane)).cloned());
                     sources.push((moment_idx, lane.clone(), orig_vol));
                 }
             }

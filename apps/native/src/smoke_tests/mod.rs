@@ -15,6 +15,7 @@ mod drum_pieces;
 mod drum_rebuild;
 mod drum_sounds;
 mod drum_typing;
+mod drum_velocity;
 mod drums_copy_paste;
 mod drums_inspector_replace;
 mod export_cleanup;

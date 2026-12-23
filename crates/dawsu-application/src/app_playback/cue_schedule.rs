@@ -72,7 +72,10 @@ fn build(
                         midi_cues.push(drum_vst::DrumMidiCue {
                             at_ms: m.time().ms(),
                             note,
-                            velocity: m.strike(lane).map_or_else(|| drum_vst::gain_to_midi_velocity(hit_gain), |strike| strike.velocity),
+                            velocity: m
+                                .strike(lane)
+                                .or_else(|| app.part_strike(lane))
+                                .map_or_else(|| drum_vst::gain_to_midi_velocity(hit_gain), |strike| strike.velocity),
                         });
                     }
                 }

@@ -601,7 +601,8 @@ fn reassign_rows(map: &mut crate::drums::DrumMap, table: &DrumSoundTable, pick: 
     let moving: Vec<usize> = (0..map.rows.len()).filter(|&i| pick(map.rows[i].lane.as_deref())).collect();
     let taken: std::collections::HashSet<SampleIdentity> =
         map.rows.iter().enumerate().filter(|(i, _)| !moving.contains(i)).filter_map(|(_, row)| row.lane.as_deref().and_then(osu_lane_of_key)).collect();
-    let names: Vec<&str> = moving.iter().map(|&i| map.rows[i].name.as_str()).collect();
+    let names: Vec<_> = moving.iter().map(|&i| map.rows[i].drum_name()).collect();
+    let names: Vec<&str> = names.iter().map(AsRef::as_ref).collect();
     let lanes = default_osu_lanes_with(&names, &taken, table);
     let mut changed = 0;
     for (&i, lane) in moving.iter().zip(&lanes) {

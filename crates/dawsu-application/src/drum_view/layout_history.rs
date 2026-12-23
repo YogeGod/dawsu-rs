@@ -1,4 +1,5 @@
-use super::{Application, DrumMap, DrumView, Kit, RebuildKitPreview, write_dawsudrum};
+use super::rebuild_parts::{Restrike, restrike};
+use super::{Application, DrumMap, DrumView, Kit, RebuildKitItem, RebuildKitPreview, write_dawsudrum};
 use dawsu_hitsounding::drums::read_dawsudrum;
 use std::collections::{BTreeMap, HashSet};
 
@@ -56,7 +57,15 @@ impl DrumView {
         let used: HashSet<_> = model.moments().iter().flat_map(|m| m.hits()).collect();
         let rows = self.kit_for(doc).filter(|k| !k.auto_detected).map_or(&[][..], |k| k.preset.rows.as_slice());
         let items: Vec<_> = preview.groups.iter().flat_map(|g| &g.items).filter(|i| i.included).collect();
+        let is_row = |id: &Option<String>| rows.iter().any(|r| Some(&r.id) == id.as_ref());
         for item in &items {
+            let parts = item.zones.zones();
+            if parts.len() > 1 || parts.iter().any(|zone| is_row(&zone.row)) {
+                for zone in parts {
+                    if is_row(&zone.row) { &mut result.matched } else { &mut result.added }.push(zone.name.clone());
+                }
+                continue;
+            }
             let peers = rows.iter().filter(|r| r.midi_note == Some(item.midi_note));
             let exact = peers.clone().filter(|r| r.name.eq_ignore_ascii_case(&item.display_name)).count();
             if exact == 1 {
@@ -68,7 +77,8 @@ impl DrumView {
             }
         }
         for row in rows {
-            if items.iter().any(|i| row.midi_note == Some(i.midi_note) && row.name.eq_ignore_ascii_case(&i.display_name)) {
+            let same_name = |i: &RebuildKitItem| row.midi_note == Some(i.midi_note) && row.name.eq_ignore_ascii_case(&i.display_name);
+            if items.iter().any(|i| same_name(i) || i.zones.zones().iter().any(|z| z.row.as_ref() == Some(&row.id))) {
                 continue;
             }
             if row
@@ -87,23 +97,28 @@ impl DrumView {
 }
 
 impl Application {
-    pub(super) fn record_kit_step(&mut self, before: Option<Kit>, after: Kit) {
-        self.push_kit_step(KitStep { label: STEP, before, after, layout_only: false });
+    /// An Undo step for a rebuilt drum map, with the hits that change their velocity with it.
+    pub(super) fn record_kit_step(&mut self, before: Option<Kit>, after: Kit, restrikes: &[Restrike]) {
+        self.push_kit_step(KitStep { label: STEP, before, after, layout_only: false }, restrikes);
     }
 
     /// An Undo step for a new order or grouping of the drum rows. Undo puts back only these, so a
     /// row renamed or reassigned since keeps that.
     pub(super) fn record_layout_step(&mut self, label: &'static str, before: Kit, after: Kit) {
-        self.push_kit_step(KitStep { label, before: Some(before), after, layout_only: true });
+        self.push_kit_step(KitStep { label, before: Some(before), after, layout_only: true }, &[]);
     }
 
-    fn push_kit_step(&mut self, step: KitStep) {
+    fn push_kit_step(&mut self, step: KitStep, restrikes: &[Restrike]) {
         let Some(doc) = self.doc_session.document.as_mut() else { return };
         if step.before.as_ref().is_some_and(|k| k.preset == step.after.preset && k.enabled == step.after.enabled) {
             return;
         }
         let h = &mut doc.composer.history;
-        if h.apply::<(), ()>(step.label, false, |_| Ok(())).is_err() {
+        let edit = |hits: &mut dawsu_hitsounding::Hitsounds| {
+            restrike(hits, restrikes);
+            Ok(())
+        };
+        if h.apply::<(), ()>(step.label, !restrikes.is_empty(), edit).is_err() {
             return;
         }
         let key = h.evicted() + h.position() as u64;

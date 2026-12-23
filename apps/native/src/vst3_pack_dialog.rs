@@ -743,19 +743,10 @@ mod tests {
     fn a_drum_opens_to_add_a_ghost_note_and_its_other_articulations() {
         use dawsu_application::drum_view::RebuildKitItem;
         let mut dialog = kit();
-        let item = |name: &str, note, is_choke| RebuildKitItem {
-            id: 0,
-            display_name: name.into(),
-            midi_note: note,
-            is_choke,
-            is_misc_snare: false,
-            is_flex: false,
-            included: true,
-            default_included: true,
-        };
+        let item = |name: &str, note, is_choke| RebuildKitItem { is_choke, ..RebuildKitItem::new(name, note) };
         dialog.kit = vec![
-            RebuildKitGroup { name: "Kicks".into(), items: vec![item("Kick", 36, false)] },
-            RebuildKitGroup { name: "Snare".into(), items: vec![item("Snare", 38, false), item("Rimshot", 40, false), item("Snare Choke", 41, true)] },
+            RebuildKitGroup::new("Kicks", vec![item("Kick", 36, false)]),
+            RebuildKitGroup::new("Snare", vec![item("Snare", 38, false), item("Rimshot", 40, false), item("Snare Choke", 41, true)]),
         ];
         let mut h = harness(dialog);
         click(&mut h, "Show extra lanes of Snare", Modifiers::NONE);

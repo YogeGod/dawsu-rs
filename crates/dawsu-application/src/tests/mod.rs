@@ -8,6 +8,7 @@ mod drum_map_setup;
 mod drum_pieces;
 mod drum_rebuild;
 mod drum_row_colors;
+mod drum_velocity;
 mod drum_vst_routing;
 mod export_unsaved;
 mod greenline_cleanup;

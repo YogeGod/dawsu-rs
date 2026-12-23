@@ -727,7 +727,8 @@ impl crate::Application {
             }
         }
         let olds: Vec<Option<SampleIdentity>> = moving.iter().map(|&i| kit.rows[i].lane.as_deref().and_then(identity_of)).collect();
-        let names: Vec<&str> = moving.iter().map(|&i| kit.rows[i].name.as_str()).collect();
+        let names: Vec<_> = moving.iter().map(|&i| kit.rows[i].drum_name()).collect();
+        let names: Vec<&str> = names.iter().map(AsRef::as_ref).collect();
         let table = dawsu_hitsounding::drums::DrumFamily::sound_table(&self.shell.preferences.drum_sound_defaults);
         let targets = dawsu_hitsounding::drums::DrumFamily::osu_lanes_with(&names, &taken, &table);
         let mut moves: Vec<(SampleIdentity, SampleIdentity)> = Vec::new();

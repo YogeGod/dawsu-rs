@@ -6,10 +6,14 @@ mod layout_history;
 mod mapping;
 mod pieces;
 mod rebuild;
+mod rebuild_parts;
+mod rebuild_sources;
+mod velocity_zones;
 pub(crate) use layout_history::KitSteps;
 pub use layout_history::{RebuildChanges, RebuildMode};
 pub(crate) use pieces::gather_pieces;
 pub use pieces::{ShownPiece, piece_fold_key, shown_pieces};
+pub use velocity_zones::{VelocityZone, VelocityZones};
 
 use crate::drum_library::DrumMapLibrary;
 pub use crate::drum_library::DrumMapListItem;
@@ -20,7 +24,8 @@ use dawsu_hitsounding::{
     Lane,
     drums::{DrumMap, write_dawsudrum},
 };
-pub use rebuild::{RebuildKitGroup, RebuildKitItem, RebuildKitPreview, RebuildKitSource, instrument_groups};
+pub use rebuild::{RebuildKitGroup, RebuildKitItem, RebuildKitPreview, RebuildKitSource};
+pub use rebuild_sources::instrument_groups;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,

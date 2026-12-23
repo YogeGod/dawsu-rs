@@ -194,7 +194,7 @@ fn hit_size(strength: Option<u8>) -> f32 {
 
 /// A sound's shade of the piece's color: darker when it is played softer than a medium hit, lighter
 /// when harder. Sounds without a velocity take steps by their place; the main one is the color itself.
-fn shade(base: &str, place: usize, strength: Option<u8>) -> String {
+pub(crate) fn shade(base: &str, place: usize, strength: Option<u8>) -> String {
     const STEPS: [f32; 6] = [0.35, -0.3, 0.55, -0.45, 0.2, -0.15];
     let toward = match strength {
         Some(v) => ((f32::from(v) - 80.0) / 110.0).clamp(-0.5, 0.5),
