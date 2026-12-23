@@ -61,16 +61,7 @@ Append-LinesIfMissing ".gitattributes" @("*.sh text eol=lf")
 Write-FileUtf8 ".claude/settings.json" @'
 {
   "enabledPlugins": {
-    "rust-analyzer-lsp@claude-plugins-official": true,
-    "ravenseat@ravenseat": true
-  },
-  "extraKnownMarketplaces": {
-    "ravenseat": {
-      "source": {
-        "source": "github",
-        "repo": "vegardjorg/ravenseat"
-      }
-    }
+    "rust-analyzer-lsp@claude-plugins-official": true
   },
   "permissions": {
     "denyInsteadOfPrompting": true,
@@ -410,7 +401,7 @@ paths:
 - Cover new views with deterministic headless `egui_kittest` (`0.37.0`, `dt = 1/60 s`, `max_failed_pixels <= 10`).
 '@
 
-# 6. Harness section appended to the existing CLAUDE.md (never overwrites it)
+# 6. CLAUDE.md, only when there is none: the committed one holds the owner's rules
 $HarnessSection = @'
 # dawsu-rs — Agent Operating Manual
 
@@ -436,7 +427,9 @@ Model policy: Opus 5.5 (`opus`) for all slices and subagents (`medium` default e
 When compacting, preserve: active slice ID from `roadmap-tasks.json`, modified file list, exact test/clippy failures, and any open ADR/RC constraints.
 '@
 # Keeps the committed `@AGENTS.md` include; drops the local Gemini delegation section (Opus-only policy).
-Write-FileUtf8 "CLAUDE.md" ("@AGENTS.md`n`n" + $HarnessSection)
+if (-not (Test-Path (Join-Path $Root "CLAUDE.md"))) {
+    Write-FileUtf8 "CLAUDE.md" ("@AGENTS.md`n`n" + $HarnessSection)
+}
 
 # 7. Outer Fresh-Context Runner (Opus 5.5 Default)
 Write-FileUtf8 "tools/run-roadmap.ps1" @'

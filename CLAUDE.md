@@ -32,4 +32,5 @@ When compacting, preserve: active slice ID from `roadmap-tasks.json`, modified f
 - **Deviations.** When your build differs from the plan or an acceptance criterion, list it with the reason, and ask the owner if users see the difference.
 - **UI-visible state** (status text, a pref, a mode flag): when you set or reuse it, search its other writers and screens. No later write may hide your value, and each screen that uses it shows its toggle and indicator.
 - Never kill processes by pattern; stop only the pid you started.
-- **Ravenseat was uninstalled (owner, 2026-12-23).** Do not run `ravenseat`. `CLAUDE.queue.md`, `queue.config.json` and the other files in `docs/queue/` are leftovers. Where a skill or agent file still calls `ravenseat`, skip that step and give the owner the item in chat. For a test-helper `queue_request`, skip `queue-claim` too: a claim cannot be repeated.
+- **New work and ideas** go in `backlog.md` in the design vault (`DAWSU_VAULT` or `AGENTS.local.md`).
+- **Ravenseat was uninstalled (owner, 2026-12-23).** Do not run `ravenseat`. `CLAUDE.queue.md`, `queue.config.json` and the other files in `docs/queue/` are leftovers.
