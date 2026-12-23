@@ -5,7 +5,7 @@ use crate::{
 use dawsu_audio::AudioClip;
 use dawsu_editor::transport::BookmarkList;
 use dawsu_editor_composer::Composer;
-use dawsu_foundation::{SampleIdentity, SongTime};
+use dawsu_foundation::{SampleIdentity, SongTime, digest::sha256_hex};
 use dawsu_hitsounding::Placement;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -147,10 +147,13 @@ pub(crate) fn load(
             Err(_) => {}
         }
     }
-    // Sound set links come back once every hit they name is in place.
+    // Sound set links come back once every hit they name is in place. When the record is of an
+    // earlier version of the file, a recovery copy has them already: taken from both, a link
+    // would count twice.
     if opens_last_save
         && let Some(project) = project.as_mut()
         && let Some(links) = project.settings.sound_sets.clone()
+        && (recovery.is_none() || links.for_digest(&sha256_hex(document.file.original_bytes())).is_some())
     {
         let (kept, warning) = sound_sets::restore_links(&mut document, &links);
         project.kept_links = kept;

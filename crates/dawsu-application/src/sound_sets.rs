@@ -576,7 +576,7 @@ impl Application {
     }
 }
 
-/// Puts the links of the record for the opened file back, last on open, without an undo step.
+/// Puts the links of the record for the opened file back, once its hits are, without an undo step.
 pub(crate) fn restore_links(document: &mut super::Document, links: &Links) -> (Vec<PlacementRecord>, Option<String>) {
     let restored = dawsu_sound_sets::links::restore_links(&document.file, document.composer.hitsounds(), links);
     if let Some(placements) = restored.placements {
@@ -1176,6 +1176,32 @@ pub(crate) mod tests {
             restored.command("undo");
             assert_eq!(times(&restored), [1500.0], "undo returns to the last Save, with its link");
         }
+    }
+
+    #[test]
+    fn a_link_of_an_earlier_version_of_the_file_does_not_count_twice_after_a_crash() {
+        let f = fixture("links-recovery-changed");
+        let mut app = app(&f);
+        let map = open(&mut app, &f.map);
+        app.seek(1000.0);
+        app.place_sound_set_file(&map, &f.set).unwrap();
+        save(&mut app, &f);
+        let mut edited = std::fs::read(&f.map).unwrap();
+        edited.extend(b"// edited in another program\n");
+        std::fs::write(&f.map, &edited).unwrap();
+        // The link is live on the changed file, and the project has it for the earlier one.
+        let mut app = reopen(&f);
+        app.seek(1000.0);
+        app.place_sound_set_file(&map, &f.set).unwrap();
+        app.poll();
+        let offer = app.write_recovery_copy().unwrap().unwrap();
+        let mut restored = Application::create(crate::Preferences::default(), false, None, None, false, f.scratch.path("data"));
+        restored.doc_session.project_root = app.doc_session.project_root.clone();
+        restored.restore_recovery(&offer.id).unwrap();
+        wait(&mut restored);
+        assert!(restored.shell.error.is_none(), "{:?}", restored.shell.error);
+        save(&mut restored, &f);
+        assert_eq!(links(&reopen(&f)), [(0, SET_ID.to_string())]);
     }
 
     #[test]
