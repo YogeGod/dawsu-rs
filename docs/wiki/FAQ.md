@@ -1,6 +1,6 @@
 # Frequently Asked Questions
 
-[← README](../../README.md) &nbsp;|&nbsp; [Setting Up](Setting-Up.md) · [First Project](First-Project.md) · [Shared Base & Export](Shared-Base-and-Export.md) · [Drums, Stems & Keysounds](Drums-Stems-and-Keysounds.md) · **FAQ** · [Reporting Bugs](Reporting-Bugs.md)
+[← README](../../README.md) &nbsp;|&nbsp; [Setting Up](Setting-Up.md) · [First Project](First-Project.md) · [Shared Base & Export](Shared-Base-and-Export.md) · [Project Files](Project-Files.md) · [Drums, Stems & Keysounds](Drums-Stems-and-Keysounds.md) · **FAQ** · [Reporting Bugs](Reporting-Bugs.md)
 
 Quick jump: [File Safety](#file-safety) · [Editing & Export](#editing--export) · [Stems & Ranking Criteria](#stems--ranking-criteria) · [Setup, Updates & Platform](#setup-updates--platform)
 
@@ -21,6 +21,10 @@ On the start screen, click **Practice mapset**. It opens a temporary two-difficu
 Everything dawsu! creates for itself lives in its app data folder (`%LOCALAPPDATA%\dawsu-rs` on Windows), never inside your osu! mapset folder — keeping your mapset clean for osu! Ranking Criteria. See [PRIVACY.md](../../PRIVACY.md) for the full list and how to delete it.
 
 You can also export into a standalone **Hitsound-only folder** in the Export window if you want to inspect the output before touching your real mapset.
+
+### How do I keep a whole project in one file, or move it to another computer?
+
+Pick **File → Save project as…**. It makes one `.dawsuhs` file with the mapset, the song, your samples, lanes, effects, Shared Base and keysounds. Open it in dawsu! on any computer. Plug-ins and SoundFonts are not in it. See [Project Files](Project-Files.md).
 
 ### Can I undo a mistake across the whole mapset?
 

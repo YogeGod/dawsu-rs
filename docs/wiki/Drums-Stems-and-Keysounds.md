@@ -1,6 +1,6 @@
 # Drums, Stems & Keysounds
 
-[← README](../../README.md) &nbsp;|&nbsp; [Setting Up](Setting-Up.md) · [First Project](First-Project.md) · [Shared Base & Export](Shared-Base-and-Export.md) · **Drums, Stems & Keysounds** · [FAQ](FAQ.md) · [Reporting Bugs](Reporting-Bugs.md)
+[← README](../../README.md) &nbsp;|&nbsp; [Setting Up](Setting-Up.md) · [First Project](First-Project.md) · [Shared Base & Export](Shared-Base-and-Export.md) · [Project Files](Project-Files.md) · **Drums, Stems & Keysounds** · [FAQ](FAQ.md) · [Reporting Bugs](Reporting-Bugs.md)
 
 Beyond sample-lane editing, **dawsu!** includes drum kit mapping and VST3 hosting, optional local AI drum stem separation, and an inline Keysounding Piano Roll.
 

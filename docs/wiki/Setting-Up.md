@@ -1,6 +1,6 @@
 # Setting Up
 
-[← README](../../README.md) &nbsp;|&nbsp; **Setting Up** · [First Project](First-Project.md) · [Shared Base & Export](Shared-Base-and-Export.md) · [Drums, Stems & Keysounds](Drums-Stems-and-Keysounds.md) · [FAQ](FAQ.md) · [Reporting Bugs](Reporting-Bugs.md)
+[← README](../../README.md) &nbsp;|&nbsp; **Setting Up** · [First Project](First-Project.md) · [Shared Base & Export](Shared-Base-and-Export.md) · [Project Files](Project-Files.md) · [Drums, Stems & Keysounds](Drums-Stems-and-Keysounds.md) · [FAQ](FAQ.md) · [Reporting Bugs](Reporting-Bugs.md)
 
 This page walks you through installing **dawsu!**, configuring audio and your osu! Songs folder, picking shortcuts, and connecting with osu!.
 

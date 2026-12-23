@@ -1,6 +1,6 @@
 # Shared Base & Export
 
-[← README](../../README.md) &nbsp;|&nbsp; [Setting Up](Setting-Up.md) · [First Project](First-Project.md) · **Shared Base & Export** · [Drums, Stems & Keysounds](Drums-Stems-and-Keysounds.md) · [FAQ](FAQ.md) · [Reporting Bugs](Reporting-Bugs.md)
+[← README](../../README.md) &nbsp;|&nbsp; [Setting Up](Setting-Up.md) · [First Project](First-Project.md) · **Shared Base & Export** · [Project Files](Project-Files.md) · [Drums, Stems & Keysounds](Drums-Stems-and-Keysounds.md) · [FAQ](FAQ.md) · [Reporting Bugs](Reporting-Bugs.md)
 
 Once you have hitsounded one difficulty (such as `[Hard]` or `[Hitsounds]`), **dawsu!** gives you two ways to carry those hitsounds cleanly across the rest of your mapset and verify every `.osu` file before writing to disk.
 
@@ -50,6 +50,8 @@ Switch to the **Volume** tab to shape section loudness across your song without 
 ## 2. Export (`Export…`)
 
 Click **Export…** in the top bar (or **File → Export…**) to copy the hitsounds of the open difficulty to the others. The window checks everything again after each change, so there is nothing to refresh. Nothing is written until you press **Export to N difficulties**.
+
+While a [project file](Project-Files.md) is open, **Export…** writes to the map in osu! instead. This window is then **File → Export more → Export to other difficulties…**.
 
 <p align="center">
 <img src="../screenshots/export-review.png" alt="dawsu! Export window with one difficulty open" width="100%">

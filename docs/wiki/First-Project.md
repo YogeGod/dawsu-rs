@@ -1,6 +1,6 @@
 # First Project
 
-[← README](../../README.md) &nbsp;|&nbsp; [Setting Up](Setting-Up.md) · [Guided Tour](Guided-Tour.md) · **First Project** · [Shared Base & Export](Shared-Base-and-Export.md) · [Drums, Stems & Keysounds](Drums-Stems-and-Keysounds.md) · [FAQ](FAQ.md) · [Reporting Bugs](Reporting-Bugs.md)
+[← README](../../README.md) &nbsp;|&nbsp; [Setting Up](Setting-Up.md) · [Guided Tour](Guided-Tour.md) · **First Project** · [Shared Base & Export](Shared-Base-and-Export.md) · [Project Files](Project-Files.md) · [Drums, Stems & Keysounds](Drums-Stems-and-Keysounds.md) · [FAQ](FAQ.md) · [Reporting Bugs](Reporting-Bugs.md)
 
 This walkthrough takes you through a complete hitsounding session in **dawsu!**, from opening a mapset to balancing volumes, auditing your spread, and saving safely.
 

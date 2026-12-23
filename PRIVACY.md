@@ -57,11 +57,23 @@ dawsu! keeps its data in one folder on your computer:
 | **Windows** | `%LOCALAPPDATA%\dawsu-rs` *(usually `C:\Users\<you>\AppData\Local\dawsu-rs`)* |
 | **macOS & Linux** | `$XDG_DATA_HOME/dawsu` when set, otherwise `~/.local/share/dawsu` |
 
-This folder holds your settings (`preferences.json`), backups made before each save, Shared Base data, projects and sessions, recovery copies of unsaved work, your saved drum maps (**Drum Map Setup → Drum maps**) and sample presets, cached stems and the **+ Stem** model, downloaded free SoundFonts, downloaded updates, and crash logs. **Preferences → Updates → Open crash logs folder** (or **Help → Open crash log folder**) opens it directly.
+This folder holds your settings (`preferences.json`), backups made before each save, Shared Base data, projects and sessions, working copies and earlier versions of project files, recovery copies of unsaved work, your saved drum maps (**Drum Map Setup → Drum maps**) and sample presets, cached stems and the **+ Stem** model, downloaded free SoundFonts, downloaded updates, and crash logs. **Preferences → Updates → Open crash logs folder** (or **Help → Open crash log folder**) opens it directly.
 
 One exception: **Practice mapset** unpacks the built-in practice mapset into a `dawsu-practice` folder in your system temp folder (`%TEMP%` on Windows, usually `$TMPDIR` or `/tmp` on macOS and Linux), so practice edits never mix with your real data. Saves of the practice mapset keep their backups in that folder too, not in the data folder.
 
 **Opening a mapset never edits its files.** dawsu! only writes to your mapset folder when you **Save**, **Export**, **Copy hitsounds**, or **Generate hitsound difficulty**, and it keeps a backup in the data folder first (the practice mapset keeps its backup in its own temp folder, see above).
+
+---
+
+## What is in a project file
+
+**File → Save project as…** makes a `.dawsuhs` file where you choose. dawsu! never sends it anywhere: it leaves your computer only when you share it. Look at this list before you do.
+
+- **In it:** every file in the mapset folder except videos, so also notes or other files you keep there. Your hits, lanes, colors, effects, kit, Shared Base, volume curves and keysounds. The names of the plug-ins, SoundFonts and stem you use. The mapper names and tags that are in the `.osu` files.
+- **Not in it:** the folders on your computer, your Windows user name, your preferences, your backups, and the plug-ins and SoundFonts themselves. dawsu! takes the folders out when it saves.
+- **Plug-in settings:** a plug-in saves its settings in its own way, and dawsu! puts them in the file as they are. Some plug-ins write a folder or a name in there. dawsu! can't see or remove that.
+
+dawsu! keeps a working copy of an open project, and the last five versions of the file, in the data folder.
 
 ---
 

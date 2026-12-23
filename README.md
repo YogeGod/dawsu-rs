@@ -270,6 +270,7 @@ Grab the latest **Windows** build from the [**Releases page**](https://github.co
 | [**Setting Up**](docs/wiki/Setting-Up.md) | Installing, audio output, Songs folder, shortcuts, and connecting with osu! |
 | [**First Project**](docs/wiki/First-Project.md) | The timeline, placing and tapping hits, volumes, skin safety, and saving |
 | [**Shared Base & Export**](docs/wiki/Shared-Base-and-Export.md) | Spreading hitsounds across diffs, lane rules, green-line volumes, and Export |
+| [**Project Files**](docs/wiki/Project-Files.md) | Keeping a whole project in one `.dawsuhs` file, moving it, and exporting it to osu! |
 | [**Drums, Stems & Keysounds**](docs/wiki/Drums-Stems-and-Keysounds.md) | Drum maps, VST3 kits, drum stems, the piano roll, and MIDI |
 | [**FAQ**](docs/wiki/FAQ.md) | File safety, backups, osu!stable and osu!lazer, Ranking Criteria, updates |
 | [**Reporting Bugs**](docs/wiki/Reporting-Bugs.md) | Where crash logs live and what makes a useful bug report |

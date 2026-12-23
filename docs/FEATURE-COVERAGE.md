@@ -20,7 +20,7 @@ Checkpoint: **v2.2.0-beta.1** (2026-12-17). Desktop app: pure-Rust `dawsu-native
 - **Open verification:** Formal human ear & feel listening passes, third-party VST3/ASIO/MIDI hardware matrix, live osu!stable/lazer reload matrix, and physical macOS/Linux runtime & audio checks.
 - **Out of scope (osu! Ranking Criteria):** Automated hitsound placement is forbidden by osu! Ranking Criteria and intentionally omitted; drum stem separation stays a listening aid only.
 
-## Capability ledger (F001–F091)
+## Capability ledger (F001–F092)
 
 Status legend: **Shipped (auto)** = implemented and covered by Rust + headless `egui_kittest` tests; **Shipped (manual open)** = implemented with automated coverage, real OS/hardware/listening check still open; **Partial** = core built, listed gap remains; **Removed** = intentionally removed per osu! RC.
 
@@ -117,6 +117,7 @@ Status legend: **Shipped (auto)** = implemented and covered by Rust + headless `
 | F089 | Sample Editor | Built-in non-destructive Sample Editor (Phases 1–3) | **Shipped (manual open)** — `dawsu-sample-editor` + `sample_editor.rs`: Trim/Crop, Fades, Peak/`-0.3 dBTP` True-Peak normalize, safety limiter, Pitch & Time Stretch (`-24..+24` st, `0.25x..4.0x`), HP/LP + 3-band EQ, Transient Punch + Compressor (live GR meter), Layer B two-sample layering (`-100..+100 ms`, polarity invert `Ø`), RC health badges, and Undo-backed bounce/replace/save. Listening pass open. |
 | F090 | Hit editing | Default Hitsounding mode (12 built-in skin sounds, zero custom mixes) | **Shipped (auto)** — Top-bar/Edit toggle with smart-swapping, unified per-beat volumes, auto Volume Line mode, Default osu! kit sync, and zero-WAV default save. |
 | F091 | Platforms | Multi-platform CI & release packaging (Windows x64, macOS arm64/x64, Linux x64) | **Shipped (manual open)** — Automated CI (`checks.yml`) and release bundles (`release.yml`, `tools/package-macos.sh`, `tools/package-linux.sh`); third-party VST3 hosting Windows-only. Physical macOS/Linux runtime pass open. |
+| F092 | Map files | `.dawsuhs` project files and Export to osu! | **Shipped (manual open)** — One file with the mapset, sessions, Shared Base, curves, keysounds and records, without full paths (`project_file/`); work in a project with a locked working folder, crash recovery and five earlier versions (`open_project/`); **Export…** to the map in osu! with one card per difficulty, hitsounds only for a difficulty changed in osu!, a question before a sound is replaced, and a journal that puts everything back after a failure (`project_file/to_osu/`, `apps/native/src/to_osu.rs`). Check on a second PC and with osu! open is still to do. |
 
 ## Keysound workflow acceptance (K01–K07)
 

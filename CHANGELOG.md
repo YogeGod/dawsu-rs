@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- **Save your project as one file.** **File > Save project as…** makes a `.dawsuhs` file with the whole mapset, the song, your samples, lanes, effects, kit, Shared Base, volume curves and keysounds. Open it on any computer and go on where you were. Plug-ins, SoundFonts and videos are not in it: dawsu! names the ones that are missing and keeps their settings.
+- While a project is open, **Ctrl+S** saves into the file and the map in osu! stays as it is. dawsu! keeps the last five versions.
+- In a project, **Export…** writes to the map in osu! and shows first what happens to each difficulty. One that was changed in osu! gets only the hitsounds. A sound that is different in osu! is not replaced without asking. dawsu! backs up every file it changes.
 - **Drums can share a lane that unfolds.** In Drums mode, select the lanes of one drum (Ctrl+click), right-click and pick **Put selected drums in one lane**. Click the arrow to see each sound on its own lane, such as a rimshot and a ghost note. Folded, soft sounds show as small dark hits and hard ones as big bright hits, once you give each sound a velocity: right-click ▶ in Drum Map Setup, set it and pick **Use for this row**.
 - Drawing on the folded lane places its main sound, the top one. Unfold it and pick **Make main sound** to change it, or **Take out of this drum** to give a sound its own lane again. Each sound keeps its own sample. Older versions of dawsu! show the sounds as separate lanes and forget the group when they save.
 - **Rebuild from instrument** splits one note into several sounds by velocity, such as a ghost note, a medium hit and a hard hit. Tick a sound and click **+ Split**. Drag the edges on the bar to say where each sound starts, and click anywhere on it to hear that velocity. The line in each part sets the velocity its hits play at.
