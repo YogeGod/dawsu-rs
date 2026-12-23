@@ -314,6 +314,11 @@ pub struct ProcessTransport {
 
 impl ProcessTransport {
     pub fn spawn(config: &Vst3HostConfig) -> Result<Self, HostError> {
+        // A project file names a plug-in without its folder. Such a name must not start whatever
+        // has that name in the current folder.
+        if !config.plugin_path.is_absolute() {
+            return Err(HostError::SpawnFailed(format!("{} was not found on this computer", config.plugin_path.display())));
+        }
         let mut cmd = Command::new(&config.host_executable);
         cmd.args(config.args()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         #[cfg(windows)]

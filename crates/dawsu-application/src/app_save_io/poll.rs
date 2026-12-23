@@ -382,7 +382,8 @@ impl Application {
                     if !keep_drum_vst {
                         if let Some(saved_vst) = settings.drum_vst.clone() {
                             self.plugins.drum_vst_saved = Some(saved_vst.clone());
-                            if !Path::new(&saved_vst.plugin_path).exists() {
+                            let path = Path::new(&saved_vst.plugin_path);
+                            if !path.is_absolute() || !path.exists() {
                                 vst_status_note = Some(format!("Drum VST3 unavailable: plugin not found at {}", saved_vst.plugin_path));
                             } else {
                                 self.spawn_drum_vst_restore(saved_vst);

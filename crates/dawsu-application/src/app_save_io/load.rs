@@ -278,7 +278,7 @@ pub(crate) fn load(
         None => None,
     };
     // Check paths and hash audio on the open worker. A saved empty choice can mean Clear.
-    let stem_path = project.as_ref().and_then(|p| p.settings.drum_stem_path.as_deref()).map(PathBuf::from).filter(|p| p.is_file());
+    let stem_path = project.as_ref().and_then(|p| p.settings.drum_stem_path.as_deref()).map(PathBuf::from).filter(|p| p.is_absolute() && p.is_file());
     #[cfg(feature = "stem-separation")]
     let stem_path = stem_path.or_else(|| {
         if project.as_ref().is_some_and(|p| p.has_saved_file) || !dawsu_stems::stems_dir(data_root).is_dir() {
