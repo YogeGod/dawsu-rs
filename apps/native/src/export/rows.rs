@@ -37,7 +37,7 @@ pub(super) struct Row<'a> {
     pub(super) slider_sounds: Option<bool>,
     /// What the mapper chose about the own hitsounds of this difficulty.
     pub(super) chosen: Chosen,
-    /// Export writes into the mapset, not into a folder of its own.
+    /// Export writes the mapset itself, or an `.osz` of it, not a folder with hitsounds alone.
     pub(super) into_mapset: bool,
 }
 

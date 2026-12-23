@@ -304,6 +304,52 @@ pub(crate) fn crowd(target: &Path) {
     fs::write(target, crowded).unwrap();
 }
 
+/// ".osz file" asks where to put it, packs the new hitsounds, and leaves the mapset alone. With every
+/// difficulty off it packs the mapset as it is saved.
+#[test]
+fn the_window_exports_an_osz() {
+    let pick = |path: Option<std::path::PathBuf>| crate::prompts::EXPORT_OSZ_PICK_FOR_TEST.with(|slot| *slot.borrow_mut() = path);
+    let scratch = Scratch::new("kittest-export-window-osz");
+    let (source, target) = copy_synthetic_multi_diff(&scratch);
+    crowd(&target);
+    let before = fs::read(&target).unwrap();
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    open_export(&mut harness);
+    harness.get_by_label(".osz file").click();
+    ready(&mut harness, "Export .osz…");
+
+    pick(None);
+    harness.get_by_role_and_label(Role::Button, "Export .osz…").click();
+    harness.run_steps(3);
+    assert!(harness.state().export.open && !harness.state().app.is_busy(), "cancelling the Save dialog does nothing");
+
+    // A place inside the mapset is refused, and Try again asks for another one.
+    pick(Some(target.with_file_name("inside.osz")));
+    harness.get_by_role_and_label(Role::Button, "Export .osz…").click();
+    step_until(&mut harness, Duration::from_secs(10), |native| native.export.error.is_some());
+    ready(&mut harness, "Try again");
+    let archive = scratch.path("window.osz");
+    pick(Some(archive.clone()));
+    export(&mut harness, "Try again");
+    let status = harness.state().app.status().to_owned();
+    assert!(status.starts_with("Exported window.osz (") && status.ends_with("3 of 4 hits. 1 keeps the sound the map had."), "{status}");
+    assert_eq!(crate::announce::toast_tone("Exported .osz", &status), "warning");
+    assert!(archive.is_file());
+    assert_eq!(fs::read(&target).unwrap(), before);
+
+    settle(&mut harness);
+    click_menu_item(&mut harness, "File", "Export…");
+    harness.run_steps(3);
+    harness.get_by_label("Include Hard").click();
+    ready(&mut harness, "Export .osz…");
+    let saved = scratch.path("saved.osz");
+    pick(Some(saved.clone()));
+    export(&mut harness, "Export .osz…");
+    settle(&mut harness);
+    assert!(saved.is_file() && harness.state().app.status().starts_with("Exported saved.osz ("));
+}
+
 #[test]
 fn an_export_that_left_a_hit_out_says_so() {
     let scratch = Scratch::new("kittest-export-left-out");
@@ -321,7 +367,7 @@ fn an_export_that_left_a_hit_out_says_so() {
     assert_eq!(crate::announce::toast_tone("Hitsound-only export written", &status), "warning");
 
     open_export(&mut harness);
-    harness.get_by_label("This mapset").click();
+    harness.get_by_label(".osu files").click();
     ready(&mut harness, ONE);
     export(&mut harness, ONE);
     let text = "Exported to 1 difficulty. 3 of 4 hits. 1 keeps the sound the map had.";
