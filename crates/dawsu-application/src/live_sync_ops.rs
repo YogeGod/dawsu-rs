@@ -735,11 +735,12 @@ impl Application {
                 Ok::<_, std::convert::Infallible>(())
             });
         }
+        let hits = if count == 1 { "1 hit".to_string() } else { format!("{count} hits") };
         if take_osu {
             self.sync_audio();
-            self.shell.status = format!("Applied osu!'s hitsounds on {count} conflicted moment(s).");
+            self.shell.status = format!("Took osu!'s version of {hits}.");
         } else {
-            self.shell.status = format!("Kept dawsu!'s hitsounds on {count} conflicted moment(s).");
+            self.shell.status = format!("Kept dawsu!'s version of {hits}.");
         }
         self.plugins.live_sync.bump_coarse_revision();
         self.bump_view_revision();

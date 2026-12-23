@@ -29,15 +29,27 @@ struct Header {
 
 /// The records of one mapset.
 pub(crate) fn folder(data: &Path, mapset: &Path) -> PathBuf {
-    let canonical = mapset.canonicalize().unwrap_or_else(|_| mapset.to_path_buf());
-    data.join("export-manifests").join(format!("last-{}", path_digest(&canonical)))
+    folder_as_is(data, &mapset.canonicalize().unwrap_or_else(|_| mapset.to_path_buf()))
+}
+
+/// [`folder`] of a mapset whose folder is canonical, or gone.
+pub(crate) fn folder_as_is(data: &Path, mapset: &Path) -> PathBuf {
+    data.join("export-manifests").join(format!("last-{}", path_digest(mapset)))
 }
 
 /// The record of one difficulty. Windows and osu! ignore case in file names, so it does too.
 pub(crate) fn path(data: &Path, difficulty: &Path) -> Result<PathBuf, String> {
-    let mapset = difficulty.parent().ok_or("Missing mapset folder")?;
+    Ok(folder(data, difficulty.parent().ok_or("Missing mapset folder")?).join(record_name(difficulty)?))
+}
+
+/// [`path`] of a difficulty whose folder is canonical, or gone.
+pub(crate) fn path_as_is(data: &Path, difficulty: &Path) -> Result<PathBuf, String> {
+    Ok(folder_as_is(data, difficulty.parent().ok_or("Missing mapset folder")?).join(record_name(difficulty)?))
+}
+
+fn record_name(difficulty: &Path) -> Result<String, String> {
     let name = difficulty.file_name().ok_or("Missing difficulty name")?.to_string_lossy().to_lowercase();
-    Ok(folder(data, mapset).join(format!("{}.last", &sha256_hex(name.as_bytes())[..32])))
+    Ok(format!("{}.last", &sha256_hex(name.as_bytes())[..32]))
 }
 
 /// Every record of a mapset.

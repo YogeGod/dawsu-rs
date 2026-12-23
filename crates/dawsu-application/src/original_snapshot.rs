@@ -12,6 +12,19 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+/// The name of a mapset's folder, for the mapper.
+pub(crate) fn folder_name(folder: &Path) -> String {
+    let folder = folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf());
+    folder.file_name().map_or_else(|| dawsu_foundation::display_path(&folder), |name| name.to_string_lossy().into_owned())
+}
+
+/// Why nothing is written to a mapset where a write was cut off ([`crate::export::transaction::settle`]).
+pub(crate) fn interrupted(folder: &Path) -> String {
+    format!("{INTERRUPTED}. Writing to {} was cut off. Open that map in dawsu! to sort it out.", folder_name(folder))
+}
+
+pub(crate) const INTERRUPTED: &str = "Interrupted mapset change";
+
 pub(crate) fn lock(data: &Path, folder: &Path) -> Result<std::fs::File, String> {
     acquire(data, folder, true)
 }
@@ -19,7 +32,7 @@ pub(crate) fn lock(data: &Path, folder: &Path) -> Result<std::fs::File, String> 
 fn acquire(data: &Path, folder: &Path, wait: bool) -> Result<std::fs::File, String> {
     let (file, marker) = acquire_for_save(data, folder, wait)?;
     if marker.try_exists().map_err(err)? {
-        return Err(format!("Interrupted mapset change. Recover from {} before writing.", marker.display()));
+        return Err(interrupted(folder));
     }
     Ok(file)
 }
@@ -56,7 +69,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const META_FILE: &str = "snapshot-meta.json";
+/// The list of the original files, written last: without it a snapshot counts as not there.
+pub(crate) const META_FILE: &str = "snapshot-meta.json";
 const PRE_REVERT_META_FILE: &str = "pre-revert-meta.json";
 const PRE_REVERT_PREFIX: &str = "pre-revert-";
 
@@ -493,6 +507,15 @@ pub(crate) fn restore_with_options(data_root: &Path, mapset_folder: &Path, inclu
     }
     let meta = verified_meta(&dir, &originals)?;
     restore_from_dir(data_root, mapset_folder, &dir, &meta, include_deleted, None, &[], true)
+}
+
+/// Revert as the window does it, which also takes these difficulties of dawsu!'s out.
+#[cfg(test)]
+pub(crate) fn revert_setting_aside(data_root: &Path, mapset_folder: &Path, remove: &[String]) -> Result<usize, String> {
+    let _guard = lock(data_root, mapset_folder)?;
+    let dir = snapshot_dir(data_root, mapset_folder);
+    let meta = verified_meta(&dir, &osu_entries(&dir)?)?;
+    restore_from_dir(data_root, mapset_folder, &dir, &meta, &[], None, remove, true)
 }
 
 /// Convenience wrapper for `restore_with_options` that keeps deleted difficulties deleted.

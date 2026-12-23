@@ -200,6 +200,13 @@ impl Slot {
         true
     }
 
+    /// Forgets why the last check failed, when that is over.
+    pub(crate) fn drop_error(&mut self, is_over: impl FnOnce(&str) -> bool) {
+        if self.error.as_deref().is_some_and(is_over) {
+            self.error = None;
+        }
+    }
+
     pub(super) fn begin_write(&mut self) -> u64 {
         self.writing = true;
         self.written = None;

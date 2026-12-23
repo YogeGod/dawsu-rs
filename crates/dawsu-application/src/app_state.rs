@@ -1,5 +1,8 @@
 //! Owned sub-structs for [`crate::Application`] plus internal background-job payloads.
 
+use crate::app_save_io::cut_off::{CutOffJob, CutOffState};
+use crate::export::transaction::settle;
+use crate::project_file::moved;
 use crate::{
     Document, KeyMap, OutputProblem, PlatformRequest, Preferences, SelectionVolumeScope, WaveBin, WaveLevels, async_jobs, base_layer, bounce_plan, controller,
     default_copies, drum_editing, drum_view, drum_vst, export, export_manifest, keysound_live, keysound_ops, keysound_session, keysound_vst, lane_selection,
@@ -35,6 +38,10 @@ pub(crate) struct Loaded {
     /// Additional difficulties imported in a multi-file `.osz`/map batch (added to Recent).
     pub(crate) extra_imported: Vec<PathBuf>,
     pub(crate) belongs: open_project::Belongs,
+    /// What became of a write that was cut off in this map's folder.
+    pub(crate) cut_off: Result<settle::Look, String>,
+    /// The earlier work that came along because the map was renamed or moved.
+    pub(crate) moved: moved::Moved,
 }
 
 /// A message about the opened map that stays until the mapper closes it.
@@ -50,6 +57,10 @@ pub(crate) enum OpenSource {
     MapBatch(Vec<PathBuf>),
     Recovery(PathBuf),
     Practice,
+    /// A map, once the question whether it is a renamed or moved one is answered.
+    Moved(PathBuf, moved::Answer),
+    /// The difficulty that was open here, under the name osu! gave it since.
+    Renamed(PathBuf),
     /// A project file, once the question about its unsaved work is answered.
     Project(PathBuf, open_project::Choice),
     SaveAs(Box<open_project::SaveAs>),
@@ -120,6 +131,7 @@ pub(crate) enum JobResult {
         target: PathBuf,
         result: Result<(dawsu_osu_format::OszExport, Option<u64>), String>,
     },
+    CutOff(Box<CutOffJob>),
 }
 
 #[derive(Clone)]
@@ -146,8 +158,12 @@ pub(crate) struct DocSessionState {
     pub(crate) project: Option<project::Project>,
     pub(crate) project_file: Option<open_project::OpenProject>,
     pub(crate) project_question: Option<open_project::ProjectQuestion>,
+    pub(crate) moved_question: Option<moved::MovedQuestion>,
+    /// Locate found the first folder at the second place: the next open brings its work along.
+    pub(crate) located: Option<(PathBuf, PathBuf)>,
     pub(crate) project_save: Option<open_project::ProjectSave>,
     pub(crate) project_to_osu: Option<open_project::ToOsu>,
+    pub(crate) cut_off: CutOffState,
     pub(crate) base_layer: base_layer::SharedBaseRuntime,
     /// Counts loads and Saves of the open difficulty, for the Export preview's identity.
     pub(crate) document_generation: u64,
@@ -349,6 +365,8 @@ pub(crate) struct ShellState {
     pub(crate) warnings: Vec<String>,
     /// Waits for [`crate::Application::take_opened`].
     pub(crate) opened: Option<Option<OpenNote>>,
+    /// Wait for [`crate::Application::take_notices`].
+    pub(crate) notices: Vec<moved::Notice>,
     pub(crate) requests: Vec<PlatformRequest>,
     pub(crate) pending_open: Option<PathBuf>,
     pub(crate) first_launch: bool,

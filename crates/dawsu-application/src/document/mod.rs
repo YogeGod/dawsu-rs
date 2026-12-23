@@ -111,6 +111,14 @@ pub struct Document {
     pub(crate) drum_view_enabled: Option<bool>,
 }
 
+/// Reads the difficulty again before a Save writes over it.
+pub(crate) fn read_before_save(path: &Path) -> Result<Vec<u8>, String> {
+    std::fs::read(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => "The file of this difficulty is gone, so Save cannot write it. Your hits are still open here.".into(),
+        _ => e.to_string(),
+    })
+}
+
 impl Document {
     /// The map's `Title` from the `.osu` metadata, or empty when it has none.
     pub fn map_title(&self) -> String {

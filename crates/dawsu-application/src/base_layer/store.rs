@@ -1,4 +1,5 @@
 use super::{BaseRule, RelinkMapsetResult, SHARED_BASE_VERSION, SharedBaseLayer, canonical_mapset_folder, mapset_base_digest};
+use crate::project_file::{moved::difficulty_name, rename_row};
 use crate::{Application, songs_index};
 use dawsu_hitsounding::volume_envelope::VolumeEnvelope;
 use std::collections::{BTreeMap, BTreeSet};
@@ -63,6 +64,7 @@ impl BaseLayerCache {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn storage_path(projects_root: &Path, map_path: &Path) -> Result<PathBuf, String> {
     Ok(folder_storage_path(projects_root, &canonical_mapset_folder(map_path)?))
 }
@@ -126,6 +128,18 @@ pub(crate) fn parse_base(bytes: &[u8]) -> Result<SharedBaseLayer, String> {
     Ok(layer)
 }
 
+/// The file `bytes` with the rows of one difficulty under its new file name. `None` when it has none.
+pub(crate) fn rename_difficulty(bytes: &[u8], old: &str, new: &str) -> Option<Vec<u8>> {
+    let mut layer = parse_base(bytes).ok()?;
+    let (old, new) = (old.to_ascii_lowercase(), new.to_ascii_lowercase());
+    let renamed = [
+        rename_row(&mut layer.overrides_by_diff, &old, &new),
+        rename_row(&mut layer.rules_by_diff, &old, &new),
+        rename_row(&mut layer.volume_envelopes_by_diff, &old, &new),
+    ];
+    if renamed.contains(&true) { serde_json::to_vec_pretty(&layer).ok() } else { None }
+}
+
 pub(super) fn save_base(path: &Path, layer: &SharedBaseLayer) -> Result<(), String> {
     let Some(parent) = path.parent() else {
         return Err("Invalid Shared Base storage path.".into());
@@ -187,9 +201,9 @@ impl Application {
         Ok(())
     }
 
-    /// Locates a moved mapset folder using `songs_folder` (matching exact folder name or
-    /// difficulty filename) or relinks directly to `explicit_new_folder`, migrating any stored
-    /// Shared Base and recent-file entry cleanly so work is never lost when a folder moves.
+    /// Finds the difficulty of a mapset that moved, by its file name in the Songs folder or in
+    /// `explicit_new_folder`. The open of the new path then brings along what dawsu! keeps for the
+    /// whole mapset ([`crate::project_file::moved`]), and Recent follows.
     pub fn relink_moved_mapset(&mut self, missing_osu_path: &Path, explicit_new_folder: Option<&Path>) -> Result<RelinkMapsetResult, String> {
         let missing_file = missing_osu_path.file_name().and_then(|n| n.to_str()).ok_or("Missing difficulty filename.")?;
         let old_folder = missing_osu_path.parent().ok_or("Missing old mapset folder.")?;
@@ -199,13 +213,10 @@ impl Application {
             if direct.is_file() {
                 direct
             } else {
-                // Fall back to first `.osu` file in the chosen folder if the diff was renamed.
-                fs::read_dir(folder)
-                    .map_err(|e| format!("Could not read folder: {e}"))?
-                    .flatten()
-                    .map(|e| e.path())
-                    .find(|p| p.is_file() && p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("osu")))
-                    .ok_or("No .osu difficulty found in the chosen folder.")?
+                return Err(format!(
+                    "[{}] is not in that folder under its old name. Open the difficulty you want from the song list.",
+                    difficulty_name(missing_osu_path)
+                ));
             }
         } else {
             let songs_dir = &self.shell.preferences.songs_folder;
@@ -232,36 +243,12 @@ impl Application {
 
     fn finish_relink_moved_mapset(&mut self, missing_osu_path: &Path, old_folder: &Path, new_osu_path: PathBuf) -> RelinkMapsetResult {
         let projects_root = self.shared_base_projects_root();
-        let mut migrated_base = false;
-        let old_base_path = projects_root.join(format!("base-{}.json", mapset_base_digest(old_folder)));
-        if let Ok(new_base_path) = storage_path(&projects_root, &new_osu_path)
-            && old_base_path.is_file()
-            && old_base_path != new_base_path
-            && let Ok(Some(layer)) = load_base(&old_base_path)
-            && save_base(&new_base_path, &layer).is_ok()
-        {
-            migrated_base = true;
-            if self.doc_session.base_layer.cache.base_path.as_ref() == Some(&new_base_path) {
-                let mtime = read_mtime(&new_base_path).unwrap_or(None);
-                let mapset_root = canonical_mapset_folder(&new_osu_path).unwrap_or_else(|_| new_osu_path.to_path_buf());
-                self.doc_session.base_layer.cache.record_saved(mapset_root, new_base_path, mtime, layer);
-            }
-        }
-
-        let mut migrated_project = false;
-        let old_proj_path = projects_root.join(format!("{}.json", mapset_base_digest(missing_osu_path)));
-        let new_proj_path = projects_root.join(format!("{}.json", mapset_base_digest(&new_osu_path)));
-        if old_proj_path.is_file() && old_proj_path != new_proj_path && !new_proj_path.exists() && fs::copy(&old_proj_path, &new_proj_path).is_ok() {
-            migrated_project = true;
-        }
-
-        // Replace missing path in recent maps list if present.
-        for recent in &mut self.shell.preferences.recent {
-            if *recent == missing_osu_path {
-                *recent = new_osu_path.clone();
-            }
-        }
-        self.save_preferences();
+        let new_folder = canonical_mapset_folder(&new_osu_path).unwrap_or_default();
+        let comes_along = |old: PathBuf, new: PathBuf| old != new && old.is_file() && !new.exists();
+        let session = |map: &Path| projects_root.join(format!("{}.json", mapset_base_digest(map)));
+        let migrated_base = comes_along(folder_storage_path(&projects_root, old_folder), folder_storage_path(&projects_root, &new_folder));
+        let migrated_project = comes_along(session(missing_osu_path), session(&new_folder.join(new_osu_path.file_name().unwrap_or_default())));
+        self.doc_session.located = Some((old_folder.to_path_buf(), new_folder));
 
         RelinkMapsetResult {
             old_path: missing_osu_path.to_string_lossy().into_owned(),

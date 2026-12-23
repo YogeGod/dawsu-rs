@@ -143,6 +143,10 @@ pub(crate) fn poll(app: &mut Application, home: &mut bool, toasts: &mut crate::t
             crate::toasts::show(crate::toasts::Input { tone: "warning", title, body, sticky: true, about_map: true, ..Default::default() });
         }
     }
+    for note in app.take_notices() {
+        let (tone, title, body) = (if note.stays { "warning" } else { "success" }, note.title, note.body);
+        crate::toasts::show(crate::toasts::Input { tone, title, body, sticky: note.stays, about_map: true, ..Default::default() });
+    }
 }
 
 #[cfg(test)]

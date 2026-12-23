@@ -6,6 +6,44 @@ fn corrupt_tracking(app: &Application, set: &Mapset) {
     dawsu_foundation::safe_write::write_new(&crate::original_snapshot::snapshot_dir(&app.shell.data_root, folder).join("created.json"), b"{").unwrap();
 }
 
+fn marker(app: &Application, set: &Mapset) -> PathBuf {
+    app.shell.data_root.join("mapset-locks").join(crate::pending::mapset_key(set.source.parent().unwrap())).with_extension("journal")
+}
+
+/// An antivirus program holds the marker for longer than dawsu! waits.
+#[cfg(windows)]
+#[test]
+fn a_marker_held_during_the_whole_save_does_not_fail_it() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let set = mapset("transaction-held-marker");
+    let mut app = opened(&set.source);
+    let before = std::fs::read(&set.source).unwrap();
+    app.doc_session.document.as_mut().unwrap().composer.apply("Volume", |h| h.set_volume(dawsu_hitsounding::MomentId(0), 55));
+    app.review_save();
+    wait_main(&mut app);
+    let save = app.save_export.pending_save_review.take().expect("a Save that waits for its answer");
+    let marker = marker(&app, &set);
+    let held = std::cell::OnceCell::new();
+    let hold = || {
+        if held.get().is_none()
+            && let Ok(file) = std::fs::OpenOptions::new().read(true).share_mode(3).open(&marker)
+        {
+            held.set(file).unwrap();
+        }
+        false
+    };
+    let result = save.finish(&hold);
+    assert!(held.get().is_some() && marker.exists(), "the marker was held and stays");
+    drop(held);
+    assert_ne!(std::fs::read(&set.source).unwrap(), before, "the difficulty is written");
+    let (send, receive) = mpsc::channel();
+    send.send(result).unwrap();
+    app.jobs.jobs = Some(receive);
+    app.jobs.busy = true;
+    wait_main(&mut app);
+    assert!(app.shell.error.is_none() && !app.is_dirty(), "{:?}", app.shell.error);
+}
+
 #[test]
 fn transaction_copy_keeps_direct_stamp() {
     let set = mapset("transaction-copy-stamp");

@@ -279,6 +279,33 @@ fn replace_never_overwrites_a_change_made_while_it_waited() {
     assert_eq!(files_in(&s.0), vec!["backups", "map.osu"], "no temporary file is left");
 }
 
+#[test]
+fn removing_a_file_that_is_not_there_is_fine() {
+    let s = Scratch::new("remove-missing");
+    safe_write::remove_waiting(&s.path("gone.journal")).unwrap();
+    fs::write(s.path("there.journal"), b"marker").unwrap();
+    safe_write::remove_waiting(&s.path("there.journal")).unwrap();
+    assert!(files_in(&s.0).is_empty());
+}
+
+#[cfg(windows)]
+#[test]
+fn removing_waits_for_another_program_that_briefly_holds_the_file() {
+    let s = Scratch::new("remove-held");
+    let target = s.path("map.journal");
+    fs::write(&target, b"marker").unwrap();
+    let handle = hold_without_delete_sharing(&target);
+    assert!(fs::remove_file(&target).is_err(), "it cannot be removed at once");
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        drop(handle);
+    });
+    let removed = safe_write::remove_waiting(&target);
+    release.join().unwrap();
+    removed.unwrap();
+    assert!(!target.exists());
+}
+
 #[cfg(windows)]
 #[test]
 fn write_new_waits_for_another_program_that_briefly_holds_the_target() {
@@ -427,6 +454,21 @@ fn publish_gives_up_cleanly_when_the_target_stays_held() {
     assert!(outcome.is_err(), "expected an error, got {outcome:?}");
     assert_eq!(fs::read(&target).unwrap(), b"old");
     assert_eq!(files_in(&s.0), vec!["Song.dawsuhs", "backups"], "no temporary file is left");
+}
+
+#[test]
+fn a_kept_version_is_the_newest_backup_and_the_oldest_go() {
+    let s = Scratch::new("keep-version");
+    let (target, root) = (s.path("Song [Hard].osu"), s.path("backups"));
+    assert_eq!(safe_write::newest_backup(&target, &root), None);
+    for version in [b"one", b"two", b"six"] {
+        safe_write::keep_version(&target, version, &BackupPolicy::new(root.clone(), 2)).unwrap();
+        assert_eq!(fs::read(safe_write::newest_backup(&target, &root).unwrap()).unwrap(), version);
+    }
+    let folder = safe_write::newest_backup(&target, &root).unwrap().parent().unwrap().to_path_buf();
+    assert_eq!(fs::read_dir(folder).unwrap().count(), 2);
+    assert!(!target.exists());
+    assert_eq!(safe_write::newest_backup(&s.path("Song [Easy].osu"), &root), None);
 }
 
 // ---------------------------------------------------------------- hashing without holding a file

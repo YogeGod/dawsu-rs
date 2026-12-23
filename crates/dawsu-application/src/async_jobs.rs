@@ -517,7 +517,10 @@ impl Application {
                         crate::keysound_export::commit_staged_hitsound_export(self, *stage)
                     }
                 }
-                Ok(Err(err)) => Err(err),
+                Ok(Err(err)) => {
+                    self.look_after_refusal(&err, self.open_folder());
+                    Err(err)
+                }
                 Err(()) => Err("Keysounds bounce worker stopped unexpectedly.".into()),
             });
             self.bump_view_revision();

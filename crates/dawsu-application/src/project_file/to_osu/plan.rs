@@ -1,6 +1,7 @@
 //! What an Export would do to each difficulty and sound. Nothing is written here.
 
 use super::{CANCELLED, Cancel, Choices, FileWrite, Plan, Request, Row, State, copy, is_difficulty, is_storyboard, sounds};
+use crate::export::transaction::settle::{self, Clear};
 use crate::project_file::links::{self, ExportedDifficulty};
 use crate::{original_snapshot, output, pending, practice};
 use dawsu_foundation::digest::sha256_hex;
@@ -82,6 +83,7 @@ fn pair(project: Vec<Difficulty>, mut osu: Vec<Difficulty>) -> (Vec<(Difficulty,
 
 pub(crate) fn plan(request: &Request<'_>, choices: &Choices, cancel: Cancel<'_>, progress: &mut dyn FnMut(usize, usize)) -> Result<Plan, String> {
     let Request { origin, roots, folder, .. } = *request;
+    settle::look(roots.data, folder, Clear::All)?;
     let _lock = original_snapshot::lock(roots.data, folder)?;
     let last = links::read(roots.data, &origin.project_id)?.exported;
     let last = last.filter(|last| practice::same_normalized_path(&last.folder, folder));

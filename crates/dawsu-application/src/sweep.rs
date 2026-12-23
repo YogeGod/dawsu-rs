@@ -6,6 +6,7 @@
 //! builds before the ledger (`dawsu-mix-…`) are cleaned up the same way.
 
 use super::{Application, layers, mixes, pending, project, recovery, safe_child};
+use crate::export::transaction::settle;
 use dawsu_foundation::{SampleIdentity, digest::sha256_hex};
 use dawsu_hitsounding::rules::read_sample_file_name;
 use dawsu_osu_format::list_folder;
@@ -121,14 +122,16 @@ fn project_text(project_root: &Path, path: &Path) -> Option<String> {
 }
 
 /// The raw text of every project of the mapset's difficulties but `except`, lowercased: a file
-/// any of them names stays where it is.
+/// any of them names stays where it is. A difficulty that osu! renamed counts under its old name.
 pub(crate) fn project_texts(project_root: Option<&Path>, root: &Path, except: Option<&Path>) -> Vec<String> {
     let Some(project_root) = project_root else { return Vec::new() };
     let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
     entries
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")) && Some(path.as_path()) != except)
+        .filter(|path| path.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")))
+        .chain(crate::project_file::moved::gone_difficulties(project_root, root))
+        .filter(|path| Some(path.as_path()) != except)
         .filter_map(|path| project_text(project_root, &path))
         .collect()
 }
@@ -240,6 +243,8 @@ pub(crate) fn run(mut request: Request) -> Outcome {
         opens: request.opens,
     };
     let root = request.root.clone();
+    // The marker of a Save that another program held for too long. When it stays, the lock says why.
+    let _ = settle::look(&request.data_root, &root, settle::Clear::OnOpen);
     let _guard = match crate::original_snapshot::lock(&request.data_root, &root) {
         Ok(g) => g,
         Err(e) => {

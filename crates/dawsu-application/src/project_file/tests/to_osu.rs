@@ -4,11 +4,12 @@
 use super::no_paths::use_every_path;
 use super::round_trip::wave;
 use super::*;
-use crate::export::last_export;
+use crate::export::{last_export, transaction::settle::Clear};
 use crate::export_manifest::{ExportOwnershipManifest, save_manifest};
 use crate::original_snapshot;
 use crate::pending::{Pending, PendingSample};
 use crate::project_file::to_osu::{self, Affected, Choices, Plan, Request, State};
+use crate::tests::cut_off::{COMPLETE, Stopped, UNSTARTED, look};
 use crate::tick_sounds::put_tick_sound;
 use dawsu_foundation::{SampleSet, digest::sha256_hex};
 use dawsu_hitsounding::tick_render::{TickSound, tick_pairs_at};
@@ -599,4 +600,54 @@ fn only_a_map_outside_the_data_folder_can_be_the_target() {
     }
     let error = desk.with(|request| to_osu::plan(request, &Choices::default(), RUN, &mut |_, _| {})).unwrap_err();
     assert!(error.contains("no difficulty"), "{error}");
+}
+
+/// An Export of a sound that dawsu! made there earlier and of both difficulties, which ran to its end.
+fn cut_off(name: &str) -> (Desk, Stopped) {
+    let desk = Desk::new(name);
+    let (data, folder) = (desk.computer.data.clone(), desk.folder());
+    original_snapshot::capture_once(&data, &folder).unwrap();
+    let made = PendingSample { name: "soft-hitclap2.wav".into(), sha256: sha256_hex(&wave(200)) };
+    let both = ExportOwnershipManifest { owned_samples: BTreeMap::from([(made.name.clone(), made.sha256.clone())]), ..Default::default() };
+    save_manifest(&data, &folder, &both).unwrap();
+    Pending::for_mapset(&data, &folder).ledger().unwrap().add(&[made]).unwrap();
+    std::fs::write(desk.project("soft-hitclap2.wav"), wave(210)).unwrap();
+    for name in ["easy.osu", "hard.osu"] {
+        desk.edit(&desk.project(name), PLAIN, "256,192,1500,1,8,2:2:2:0:\n");
+    }
+    let plan = desk.plan(&Choices::default());
+    let export = Stopped::record(&data, &folder, |cancel| desk.write(&plan, cancel).unwrap());
+    assert_eq!(export.changed(), [folder.join("soft-hitclap2.wav"), folder.join("easy.osu"), folder.join("hard.osu")]);
+    (desk, export)
+}
+
+#[test]
+fn an_export_that_was_cut_off_is_cleared_or_asks() {
+    let (desk, export) = cut_off("to-osu-cut-off");
+    let (data, folder) = (desk.computer.data.clone(), desk.folder());
+    let complete = format!("{COMPLETE} The next Export can list its hits as your changes.");
+    for (files, answer) in [
+        (0, UNSTARTED),
+        (1, r#"OnlySounds new ["soft-hitclap2.wav"] old ["easy.osu", "hard.osu"] changed []"#),
+        (2, r#"Half new ["soft-hitclap2.wav", "easy.osu"] old ["hard.osu"] changed []"#),
+        (3, complete.as_str()),
+    ] {
+        export.after(files);
+        assert_eq!(look(&data, &folder, Clear::OnOpen), answer, "after {files} files");
+    }
+}
+
+#[test]
+fn an_export_that_was_cut_off_at_the_end_does_not_block_the_next_one() {
+    let (desk, export) = cut_off("to-osu-cut-off-end");
+    export.after(3);
+    let plan = desk.plan(&Choices::default());
+    assert_eq!(states(&plan), [("Easy", State::Same, true), ("Hard", State::Same, true)]);
+    // dawsu!'s lists know what the sound holds now.
+    original_snapshot::restore(&desk.computer.data, &desk.folder()).unwrap();
+    // The write looks, too.
+    export.after(0);
+    let plan = desk.plan(&Choices::default());
+    export.after(0);
+    desk.write(&plan, RUN).unwrap();
 }

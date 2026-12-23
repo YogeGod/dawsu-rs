@@ -257,7 +257,7 @@ impl Application {
     pub(crate) fn delivery_status(&self) -> Option<&'static str> {
         let doc = self.doc_session.document.as_ref()?;
         if self.edit_disputed() {
-            Some("Resolve conflicting hits before saving.")
+            Some("Some hits are different in osu! and dawsu!. Pick Take osu! or Keep dawsu! first.")
         } else if self.plugins.live_sync.auto_push_due.is_some() {
             Some("Save pending. Waiting for both editors to pause.")
         } else if doc.delivery.pending.is_some() {

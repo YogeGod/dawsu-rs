@@ -78,6 +78,20 @@ pub fn rename_waiting(from: &Path, to: &Path) -> Result<(), Error> {
     }
 }
 
+/// Removes `path`, waiting a moment and trying again while another program holds it, as replaces do.
+/// A file that is not there counts as removed.
+pub fn remove_waiting(path: &Path) -> Result<(), Error> {
+    let mut waits = REPLACE_WAITS.iter();
+    loop {
+        match fs::remove_file(path) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(e) if wait_if_held(&e, &mut waits) => continue,
+            Err(e) => return Err(Error::io("removing", path, e)),
+        }
+    }
+}
+
 /// Publishes a new file atomically without replacing an existing destination.
 /// Falls back to `create_new` when the filesystem (e.g. FAT32/exFAT) does not support hard links.
 pub fn create(target: &Path, bytes: &[u8]) -> Result<(), Error> {
@@ -168,6 +182,19 @@ pub fn replace(target: &Path, read_bytes: &[u8], new_bytes: &[u8], backups: &Bac
     // 6. Delete old backups; a failure here is only a warning.
     let warnings = prune(&backup_dir, &name, backups.keep());
     Ok(WriteOutcome::Saved { warnings })
+}
+
+/// The newest backup of `target` that [`replace`] keeps under `root`. The file itself can be gone.
+pub fn newest_backup(target: &Path, root: &Path) -> Option<PathBuf> {
+    existing_backups(&backup_folder_for(target, root), &file_name(target)).pop().map(|(_, path)| path)
+}
+
+/// Keeps `bytes` as the newest backup of `target`, as [`replace`] keeps the version it replaces.
+pub fn keep_version(target: &Path, bytes: &[u8], backups: &BackupPolicy) -> Result<(), Error> {
+    let (dir, name) = (backup_folder_for(target, backups.folder()), file_name(target));
+    keep_backup(&dir, &name, bytes)?;
+    prune(&dir, &name, backups.keep());
+    Ok(())
 }
 
 /// Puts the finished file `temp`, written beside `target`, in place: check, backup, check again,

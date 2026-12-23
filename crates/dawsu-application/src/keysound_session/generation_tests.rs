@@ -25,6 +25,19 @@ fn generation_worker_finishes_without_ui_poll() {
 }
 
 #[test]
+fn generation_clears_a_marker_that_an_earlier_write_left() {
+    let (_scratch, folder, mut app) = generation_fixture("generation-cut-off");
+    let data = app.shell.data_root.clone();
+    drop(crate::original_snapshot::writer(&data, &folder).unwrap());
+    crate::tests::cut_off::arm(&data, &[&folder], &[(folder.join("other.osu"), b"never written")]);
+    assert!(crate::original_snapshot::lock(&data, &folder).is_err());
+    app.spawn_keysounds_bounce(json!({}), false).unwrap();
+    let done = app.jobs.async_jobs.keysounds_bounce.as_ref().unwrap().recv_timeout(std::time::Duration::from_secs(30)).unwrap().unwrap();
+    assert!(matches!(done, crate::async_jobs::KeysoundsBounceWorkerDone::Generated(_)));
+    assert!(crate::original_snapshot::lock(&data, &folder).is_ok());
+}
+
+#[test]
 fn generation_blocks_close_and_competing_writers_until_polled() {
     let (_scratch, _folder, mut app) = start_generation("generation-busy");
     assert!(app.is_busy());

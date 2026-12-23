@@ -7,6 +7,7 @@
 mod color_schemes;
 pub(crate) mod corpus_sampler;
 mod corpus_sweep;
+mod cut_off_card;
 mod cycle_ruler;
 mod default_mode_and_sliders;
 mod design_gallery;
@@ -43,6 +44,7 @@ mod look_round_screens;
 mod mapset_volume_lane;
 mod media_browser;
 mod mixer_volume_fx_menu;
+mod moved_card;
 mod multi_select_and_drag;
 mod one_look;
 mod one_radius;

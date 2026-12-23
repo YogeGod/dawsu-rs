@@ -1,4 +1,5 @@
 use super::*;
+use crate::export::transaction::settle;
 use crate::{Application, JobResult, OpenSource};
 
 #[derive(Default)]
@@ -21,6 +22,7 @@ enum Request {
 
 fn run(data: &Path, path: &Path, request: Request) -> Result<Completion, String> {
     let folder = path.parent().ok_or("Missing mapset folder")?;
+    settle::look(data, folder, settle::Clear::All)?;
     let _guard = lock(data, folder)?;
     let active = path.file_name().and_then(|n| n.to_str()).map(str::to_owned);
     let mut desired = active.clone();
@@ -115,6 +117,7 @@ impl Application {
     pub(crate) fn finish_restore(&mut self, path: PathBuf, result: Result<Completion, String>) {
         match result {
             Err(e) => {
+                self.look_after_refusal(&e, path.parent().map(Path::to_path_buf));
                 self.shell.error = Some(e);
                 self.shell.status = "Mapset operation failed".into();
             }

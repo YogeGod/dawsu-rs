@@ -1,4 +1,5 @@
 use super::follow::follow;
+use crate::export::transaction::settle;
 use crate::{
     Document, Loaded, OutputProblem, lane_name, mixes, pending, project, recovery, roll_back, safe_child, sample_checks, sample_path, sound_sets, sweep,
     unwritten,
@@ -62,6 +63,8 @@ pub(crate) fn load(
             document.composer.history.update_external(|hits| hits.add_folder_samples(&back));
         }
     }
+    // After a stopped cleanup is back under its names, so that no sound counts as gone.
+    let cut_off = settle::look(data_root, &mapset, if recovery.is_some() { settle::Clear::Restoring } else { settle::Clear::OnOpen });
     let mut warnings = dawsu_hitsounding::rules::compatibility_warnings(&document.file);
     // A recovery copy's pending files come back first, so every hit it restores finds its sound.
     if let Some(copy) = &recovery {
@@ -386,6 +389,8 @@ pub(crate) fn load(
         outgoing_keep: None,
         extra_imported: Vec::new(),
         belongs: crate::open_project::Belongs::Map,
+        cut_off,
+        moved: Default::default(),
     })
 }
 

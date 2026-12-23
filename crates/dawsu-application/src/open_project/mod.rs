@@ -252,6 +252,11 @@ impl Application {
                 self.doc_session.project_question = Some(question);
                 None
             }
+            OpenFailed::AskMoved(question) => {
+                self.shell.status = question.title().into();
+                self.doc_session.moved_question = Some(question);
+                None
+            }
         }
     }
 

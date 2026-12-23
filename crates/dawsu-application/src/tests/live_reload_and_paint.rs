@@ -140,6 +140,79 @@ mod live_osu_reload_tests {
         assert_eq!(std::fs::read(&session).unwrap(), theirs);
     }
 
+    /// Polls until the open file counts as gone, and what follows from that is done.
+    fn wait_until_gone_is_told(app: &mut Application) {
+        app.doc_session.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
+        let until = std::time::Instant::now() + Duration::from_millis(2500);
+        while std::time::Instant::now() < until {
+            app.poll();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        wait_busy(app);
+    }
+
+    /// The map open in dawsu!, with an offset of its own, and the name osu! gives it.
+    fn renamed_map(scratch: &Scratch) -> (Application, std::path::PathBuf, std::path::PathBuf) {
+        let folder = scratch.path("Songs/1 Artist - Song");
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("Artist - Song (Mapper) [Hard].osu");
+        std::fs::write(&path, BASE_MAP).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.open_now(OpenSource::Map(path.clone()));
+        wait_busy(&mut app);
+        app.set_song_offset(-77.0);
+        (app, path, folder.join("Artist - Song (Mapper) [Insane].osu"))
+    }
+
+    #[test]
+    fn a_difficulty_that_osu_renamed_opens_by_itself() {
+        let scratch = Scratch::new("live-osu-renamed-clean");
+        let (mut app, path, new) = renamed_map(&scratch);
+        std::fs::rename(&path, &new).unwrap();
+        wait_until_gone_is_told(&mut app);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+        assert_eq!(app.document().unwrap().path, new.canonicalize().unwrap());
+        assert_eq!(app.song_offset(), -77.0);
+        assert!(app.take_notices().iter().any(|note| note.title == "Found this difficulty's earlier work"));
+    }
+
+    #[test]
+    fn unsaved_hits_stay_open_when_osu_renames_the_difficulty() {
+        let scratch = Scratch::new("live-osu-renamed-dirty");
+        let (mut app, path, new) = renamed_map(&scratch);
+        app.doc_session.document.as_mut().unwrap().composer.apply("Quieter", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 33));
+        std::fs::rename(&path, &new).unwrap();
+        wait_until_gone_is_told(&mut app);
+        assert!(app.document().unwrap().path.ends_with("Artist - Song (Mapper) [Hard].osu") && app.is_dirty());
+        let notices = app.take_notices();
+        assert!(notices.len() == 1 && notices[0].title == "[Hard] is gone" && notices[0].stays, "{notices:?}");
+        app.save();
+        wait_busy(&mut app);
+        assert_eq!(app.error(), Some("The file of this difficulty is gone, so Save cannot write it. Your hits are still open here."));
+        assert!(app.is_dirty() && !path.exists());
+    }
+
+    #[test]
+    fn a_folder_that_is_gone_gives_no_error_and_no_search() {
+        let scratch = Scratch::new("live-osu-folder-gone");
+        let (mut app, path, _) = renamed_map(&scratch);
+        std::fs::rename(path.parent().unwrap(), scratch.path("Songs/moved")).unwrap();
+        wait_until_gone_is_told(&mut app);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+        assert_eq!(app.shell.status, "This map's folder was moved or removed.");
+        assert!(app.take_notices().is_empty() && app.document().is_some());
+    }
+
+    #[test]
+    fn a_difficulty_that_was_deleted_says_so() {
+        let scratch = Scratch::new("live-osu-deleted");
+        let (mut app, path, _) = renamed_map(&scratch);
+        std::fs::remove_file(&path).unwrap();
+        wait_until_gone_is_told(&mut app);
+        assert_eq!(app.error(), Some("[Hard] is not in its folder any more. Open another difficulty to go on."));
+        assert!(app.document().is_some());
+    }
+
     #[test]
     fn dirty_document_keeps_edits_on_external_osu_change_and_supports_keep_and_reload() {
         let scratch = Scratch::new("live-osu-reload-dirty");

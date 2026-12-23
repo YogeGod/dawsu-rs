@@ -5,6 +5,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 const DEFAULT_CHECK_INTERVAL: Duration = Duration::from_millis(250);
 const DEFAULT_DEBOUNCE: Duration = Duration::from_millis(300);
+/// The open file counts as gone after this long.
+const MISSING: Duration = Duration::from_secs(2);
 const LIVE_SYNC_CHECK_INTERVAL: Duration = Duration::from_millis(100);
 const LIVE_SYNC_DEBOUNCE: Duration = Duration::from_millis(100);
 
@@ -28,6 +30,10 @@ pub(crate) struct OsuWatch {
     siblings_initialised: bool,
     siblings_revision: u64,
     app_consumed_siblings_rev: u64,
+    /// Since when the open file is gone.
+    missing_since: Option<Instant>,
+    /// That it is gone was told.
+    told_missing: bool,
 }
 
 impl Default for OsuWatch {
@@ -44,6 +50,8 @@ impl Default for OsuWatch {
             siblings_initialised: false,
             siblings_revision: 0,
             app_consumed_siblings_rev: 0,
+            missing_since: None,
+            told_missing: false,
         }
     }
 }
@@ -71,6 +79,7 @@ impl OsuWatch {
     }
 
     pub(crate) fn clear(&mut self) {
+        self.is_there();
         self.last_stamp = None;
         self.pending_since = None;
         self.clear_retry();
@@ -82,6 +91,7 @@ impl OsuWatch {
     }
 
     pub(crate) fn reset_for(&mut self, path: &Path) {
+        self.is_there();
         self.last_stamp = file_stamp(path);
         self.pending_since = None;
         self.clear_retry();
@@ -90,6 +100,19 @@ impl OsuWatch {
         self.siblings_revision = self.siblings_revision.wrapping_add(1);
         self.app_consumed_siblings_rev = self.siblings_revision;
         self.next_check = Instant::now() + self.check_interval;
+    }
+
+    fn is_there(&mut self) {
+        self.missing_since = None;
+        self.told_missing = false;
+    }
+
+    /// Returns `true` once when the open file has been gone for longer than any program takes to
+    /// replace it.
+    pub(crate) fn take_missing(&mut self) -> bool {
+        let gone = !self.told_missing && self.missing_since.is_some_and(|since| since.elapsed() >= MISSING);
+        self.told_missing |= gone;
+        gone
     }
 
     pub(crate) fn siblings_revision(&self) -> u64 {
@@ -139,8 +162,10 @@ impl OsuWatch {
 
         let Some(current_stamp) = file_stamp(path) else {
             // File may be mid-rename (e.g. osu! temp-file swap); wait for next tick.
+            self.missing_since.get_or_insert(now);
             return false;
         };
+        self.is_there();
 
         if self.last_stamp != Some(current_stamp) {
             self.clear_retry();
@@ -239,6 +264,30 @@ mod tests {
         assert!(watch.take_siblings_changed(), "the first sibling of a one-difficulty set is a change");
         assert!(!watch.take_siblings_changed(), "app cursor consumes once without resetting siblings_revision");
         assert!(watch.siblings_revision() > rev_before);
+    }
+
+    #[test]
+    fn a_file_that_is_gone_for_two_seconds_is_told_once() {
+        let scratch = Scratch::new("osu-watch-gone");
+        let path = scratch.path("Open.osu");
+        std::fs::write(&path, b"old").unwrap();
+        let mut watch = OsuWatch::default();
+        watch.reset_for(&path);
+        let gone_for = |watch: &mut OsuWatch, ms: u64| {
+            watch.set_timings(Duration::ZERO, Duration::ZERO);
+            assert!(!watch.poll(&path, b"old"));
+            watch.missing_since = watch.missing_since.map(|_| Instant::now().checked_sub(Duration::from_millis(ms)).unwrap());
+            watch.take_missing()
+        };
+        assert!(!gone_for(&mut watch, 5000), "it is there");
+        std::fs::remove_file(&path).unwrap();
+        assert!(!gone_for(&mut watch, 200), "osu! can still be writing it");
+        assert!(gone_for(&mut watch, 2000));
+        assert!(!gone_for(&mut watch, 5000), "said once");
+        std::fs::write(&path, b"old").unwrap();
+        assert!(!gone_for(&mut watch, 5000));
+        std::fs::remove_file(&path).unwrap();
+        assert!(gone_for(&mut watch, 2000), "gone again");
     }
 
     #[test]

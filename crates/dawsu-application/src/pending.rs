@@ -615,6 +615,16 @@ impl Presence {
     }
 }
 
+/// Whether another dawsu! window has the mapset open that leaves its marks in `folder`.
+pub(crate) fn is_open_elsewhere(folder: &Path) -> bool {
+    let own = format!("{}-", std::process::id());
+    let entries = std::fs::read_dir(folder).into_iter().flatten().filter_map(Result::ok);
+    entries.filter(|entry| !entry.file_name().to_string_lossy().starts_with(&own)).any(|entry| {
+        let file = std::fs::OpenOptions::new().read(true).write(true).open(entry.path());
+        file.is_ok_and(|file| matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
+    })
+}
+
 impl Drop for Presence {
     fn drop(&mut self) {
         drop(self.file.take());

@@ -10,7 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 mod journal;
-pub(crate) use journal::Journal;
+pub(crate) use journal::{Journal, put_back, settle};
+use settle::{Clear, Look};
 
 // Pending owns fresh writes. Retire old Direct claims only after publication
 // succeeds, while the journal can still restore the exact previous manifest.
@@ -105,6 +106,10 @@ pub(crate) fn write(
     for path in std::iter::once(&plan.source).chain(plan.files.iter().map(|f| &f.path)) {
         folders.insert(path.parent().ok_or("No mapset folder")?.canonicalize().map_err(err)?);
     }
+    // What an earlier write left behind goes first, where that is certain.
+    for folder in &folders {
+        settle::look(data, folder, Clear::All)?;
+    }
     let _locks = folders.iter().map(|p| original_snapshot::writer(data, p)).collect::<Result<Vec<_>, _>>()?;
     if let Some((payload, stamp)) = &mut direct {
         let root = &payload.mapset_root;
@@ -177,6 +182,11 @@ pub(crate) fn save(
 ) -> Result<crate::SaveReport, String> {
     let path = plan.path.clone();
     let folder = path.parent().ok_or("Missing mapset folder")?;
+    // A Save that changes no difficulty can be the very one that was cut off, and then finishes it.
+    let look = settle::look(data, folder, if plan.map_changed { Clear::All } else { Clear::SameMap })?;
+    if plan.map_changed && matches!(look, Look::Ask(_)) {
+        return Err(original_snapshot::interrupted(folder));
+    }
     let (_guard, marker) = original_snapshot::acquire_for_save(data, folder, true)?;
     let interrupted = optional(&marker)?;
     if interrupted.is_none() {

@@ -22,7 +22,7 @@ pub(crate) fn try_mapset(data: &Path, root: &Path) -> Result<File, String> {
     let path = data.join("mapset-locks").join(mapset_key(&root.canonicalize().map_err(err)?));
     let file = try_exclusive(&path)?;
     if path.with_extension("journal").try_exists().map_err(err)? {
-        return Err("Interrupted mapset change. Recover the mapset before writing.".into());
+        return Err(crate::original_snapshot::interrupted(root));
     }
     Ok(file)
 }
@@ -132,7 +132,12 @@ impl Ownership {
             safe_write::write_new(&self.history, &serde_json::to_vec(&state).map_err(err)?).map_err(err)?;
         }
         if own_marker {
-            std::fs::remove_file(marker).map_err(err)?;
+            // Everything is written: a marker that another program holds waits for the next look.
+            // The editor thread does not wait for it.
+            let _ = match self.access {
+                Access::Worker => safe_write::remove_waiting(&marker).map_err(err),
+                Access::Interactive => std::fs::remove_file(&marker).map_err(err),
+            };
         }
         Ok(())
     }
