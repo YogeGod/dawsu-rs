@@ -119,17 +119,22 @@ impl TickChange {
     }
 }
 
-pub(crate) fn retain_for_hits(changes: &mut Vec<TickChange>, hits: &Hitsounds) {
+/// Drops the changes of ticks that `hits` does not have, and gives when those play.
+pub(crate) fn retain_for_hits(changes: &mut Vec<TickChange>, hits: &Hitsounds) -> Vec<f64> {
     if changes.is_empty() {
-        return;
+        return Vec::new();
     }
     let mut times = tick_times(hits);
     times.sort_by(f64::total_cmp);
+    let mut dropped = Vec::new();
     changes.retain(|change| {
         let t = change.time_ms();
         let i = times.partition_point(|&time| time < t - 1.0);
-        times.get(i).is_some_and(|&time| time <= t + 1.0)
+        let found = times.get(i).is_some_and(|&time| time <= t + 1.0);
+        dropped.extend((!found).then_some(t));
+        found
     });
+    dropped
 }
 
 /// The tick sounds `document.compile_base` changed since the file it holds was opened.

@@ -95,7 +95,8 @@ impl Marker {
                     let step = Step { path, copy: prior, before, after: planned };
                     if is_record { marker.records.push(step) } else { marker.steps.push(step) }
                 }
-                marker.copies = marker.all().find_map(|step| step.copy.as_ref()?.parent().map(Path::to_path_buf));
+                let copies = marker.all().find_map(|step| step.copy.as_ref()?.parent().map(Path::to_path_buf));
+                marker.copies = copies;
             }
         }
         marker.unchanged_map = marker.steps.iter().any(|step| step.is_map() && step.before == step.after);

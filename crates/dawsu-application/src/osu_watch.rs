@@ -25,7 +25,6 @@ pub(crate) struct OsuWatch {
     pending_since: Option<(Instant, (u64, SystemTime))>,
     retry_at: Option<Instant>,
     retry_delay: Duration,
-    dismissed_bytes: Option<Vec<u8>>,
     sibling_stamps: BTreeMap<PathBuf, (u64, SystemTime)>,
     /// `sibling_stamps` holds a real snapshot (it may be empty for a one-difficulty set).
     siblings_initialised: bool,
@@ -47,7 +46,6 @@ impl Default for OsuWatch {
             pending_since: None,
             retry_at: None,
             retry_delay: Duration::ZERO,
-            dismissed_bytes: None,
             sibling_stamps: BTreeMap::new(),
             siblings_initialised: false,
             siblings_revision: 0,
@@ -85,7 +83,6 @@ impl OsuWatch {
         self.last_stamp = None;
         self.pending_since = None;
         self.clear_retry();
-        self.dismissed_bytes = None;
         self.sibling_stamps.clear();
         self.siblings_initialised = false;
         self.siblings_revision = self.siblings_revision.wrapping_add(1);
@@ -98,7 +95,6 @@ impl OsuWatch {
         self.last_stamp = file_stamp(path);
         self.pending_since = None;
         self.clear_retry();
-        self.dismissed_bytes = None;
         self.sibling_stamps = snapshot_sibling_stamps(path);
         self.siblings_initialised = true;
         self.siblings_revision = self.siblings_revision.wrapping_add(1);
@@ -144,18 +140,8 @@ impl OsuWatch {
         self.retry_delay = Duration::ZERO;
     }
 
-    /// Remember the on-disk bytes the mapper chose to ignore ("Keep my edits") so we don't
-    /// keep alerting for the same write, while still alerting if osu! writes a newer change.
-    pub(crate) fn dismiss(&mut self, path: &Path) {
-        self.last_stamp = file_stamp(path);
-        self.pending_since = None;
-        self.clear_retry();
-        self.dismissed_bytes = std::fs::read(path).ok();
-        self.next_check = Instant::now() + self.check_interval;
-    }
-
     /// Returns `true` once a settled external change is detected whose bytes differ from
-    /// `expected_bytes` (the bytes `dawsu!` last loaded or saved) and from any dismissed write.
+    /// `expected_bytes` (the bytes `dawsu!` last loaded or saved).
     pub(crate) fn poll(&mut self, path: &Path, expected_bytes: &[u8]) -> bool {
         let now = Instant::now();
         if now < self.next_check {
@@ -225,13 +211,7 @@ impl OsuWatch {
             self.invalidate_stamp();
             return false;
         };
-        if disk_bytes == expected_bytes {
-            return false;
-        }
-        if self.dismissed_bytes.as_deref() == Some(disk_bytes.as_slice()) {
-            return false;
-        }
-        true
+        disk_bytes != expected_bytes
     }
 }
 

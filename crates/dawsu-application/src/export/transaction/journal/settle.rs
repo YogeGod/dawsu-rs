@@ -139,8 +139,8 @@ impl Found {
         match self.marker.kind {
             Kind::Unreadable => return Ok(Verdict::Ask(CutOffKind::Unreadable)),
             Kind::Lists => return Ok(Verdict::Finished),
-            _ if self.ended => return Ok(if any(Now::New) || any(Now::Changed) { Verdict::Finished } else { Verdict::Unstarted }),
             _ if any(Now::Changed) => return Ok(Verdict::Ask(CutOffKind::Changed)),
+            _ if self.ended => return Ok(if any(Now::New) { Verdict::Finished } else { Verdict::Unstarted }),
             _ if !any(Now::New) => return Ok(Verdict::Unstarted),
             Kind::Revert => return Ok(if any(Now::Old) { Verdict::Ask(CutOffKind::Half) } else { Verdict::Finished }),
             Kind::Write => {}
@@ -161,7 +161,7 @@ impl Found {
 
     /// What the mapper reads after a marker went by itself.
     fn text(&self, verdict: Verdict) -> Option<String> {
-        if self.marker.kind == Kind::Lists || self.ended && self.states.contains(&Now::Changed) {
+        if self.marker.kind == Kind::Lists {
             return None;
         }
         if verdict == Verdict::Unstarted {

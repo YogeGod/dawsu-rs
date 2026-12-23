@@ -30,7 +30,11 @@ pub enum CompiledHs {
 /// The file time HS mode gives a moment with no object: its time rounded half to even to the
 /// millisecond.
 pub fn hs_group_time(file: &OsuFile, time: SongTime) -> i64 {
-    (time.ms() - offset_for(file.format_version())).round_ties_even() as i64
+    group_time(offset_for(file.format_version()), time)
+}
+
+pub(crate) fn group_time(offset: f64, time: SongTime) -> i64 {
+    (time.ms() - offset).round_ties_even() as i64
 }
 
 impl crate::Hitsounds {

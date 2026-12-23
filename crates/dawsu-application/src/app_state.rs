@@ -176,6 +176,8 @@ pub(crate) struct DocSessionState {
     pub(crate) restore: original_snapshot::RestoreState,
     pub(crate) revert_requested: bool,
     pub(crate) external_osu_changed: bool,
+    pub(crate) keep_edits: Option<crate::app_save_io::KeepEdits>,
+    pub(crate) lost_sliders: Option<crate::app_save_io::LostSliders>,
     pub(crate) sample_watch: sample_watch::Watch,
     pub(crate) osu_watch: osu_watch::OsuWatch,
     pub(crate) silent_switch_decides: std::cell::Cell<Option<crate::silent_switch::Decides>>,

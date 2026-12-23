@@ -5,6 +5,7 @@
 //! - `poll`: the per-frame poll of background jobs and audition bursts.
 //! - `save`: output problems, the Save review, Save, Generate, Copy hitsounds and Apply output.
 //! - `save_done`: what follows a finished Save job.
+//! - `keep_edits`: "Keep my edits" after osu! saved the map.
 //! - `hs_diff`: creating a Hitsounds difficulty.
 //! - `cut_off`: the question about a write that was cut off.
 //! - `folder_watch`: mapset sample folder and `.osu` watch, sample registration.
@@ -15,6 +16,8 @@ pub(crate) mod cut_off;
 mod folder_watch;
 mod follow;
 mod hs_diff;
+mod keep_edits;
+pub(crate) use keep_edits::{KeepEdits, LostSliders, Merged};
 mod load;
 mod midi_and_instruments;
 mod moved;

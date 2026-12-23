@@ -104,6 +104,7 @@ pub(crate) fn load(
     // session brings that state along.
     let opens_last_save = recovery.as_ref().is_none_or(|copy| !copy.has_last_save());
     // The records of the last Save go onto a map that osu! saved since while its hits are as read.
+    document.saved_circles = project.as_ref().and_then(|project| project.settings.hs_circle_ownership.clone());
     let followed = follow(&mut document, project.as_mut(), opens_last_save);
     let decoded = recovery.is_some().then(|| document.composer.hitsounds().clone());
     if opens_last_save {

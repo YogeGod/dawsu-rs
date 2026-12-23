@@ -44,7 +44,7 @@ fn saved(scratch: &Scratch, clicks: &str) -> (PathBuf, Voices) {
     (path, expected)
 }
 
-fn in_osu(path: &Path, change: impl FnOnce(String) -> String) {
+pub(super) fn in_osu(path: &Path, change: impl FnOnce(String) -> String) {
     let text = fs::read_to_string(path).unwrap();
     let changed = change(text.clone());
     assert_ne!(text, changed);
@@ -60,7 +60,7 @@ fn line_at(text: &str, time: i64) -> String {
 }
 
 /// The hit at `time` one percent louder or quieter, as a volume change in osu! writes it.
-fn other_volume(text: String, time: i64) -> String {
+pub(super) fn other_volume(text: String, time: i64) -> String {
     let line = line_at(&text, time);
     let mut parts: Vec<_> = line.trim_end().split(':').map(str::to_owned).collect();
     let volume: i32 = parts[3].parse().unwrap();

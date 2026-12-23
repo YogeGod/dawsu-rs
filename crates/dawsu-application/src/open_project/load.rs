@@ -213,7 +213,7 @@ impl Here {
             if let Some(copy) = &request.checkpoint
                 && !copy.fits(&std::fs::read(&request.map).map_err(|e| e.to_string())?)
             {
-                return Err("The map changed on disk since you opened it, so your edits no longer fit it. Reload it first. That drops your edits.".into());
+                return Err("The map changed on disk since you opened it. Press Keep my edits or Reload from disk at the bottom first.".into());
             }
             let open_keysounds = request.open_keysounds.as_deref();
             let pack = PackRequest { map: &request.map, roots: roots.as_ref(), open_keysounds, origin: request.origin.as_ref(), plugins: &self.plugins };

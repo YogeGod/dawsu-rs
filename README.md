@@ -234,7 +234,7 @@ Switch to **Drums** if you'd rather see *Kick*, *Snare*, and *Crash* than raw sa
 ### Works with osu!
 
 - **Open from osu!** grabs whatever map you have open in the osu!stable editor (including Mapping Tools IPC), or the one you sent out of osu!lazer with **Edit externally**.
-- Keep editing in osu! alongside dawsu! without losing work: dawsu! reloads when you have no unsaved edits, and asks which version to keep when you do.
+- Keep editing in osu! alongside dawsu! without losing work: dawsu! reloads when you have no unsaved edits, and asks which version to keep when you do. **Keep my edits** puts your unsaved hits on the version you saved in osu!.
 - After a save, dawsu! can reload the osu!stable editor for you (<kbd>Ctrl</kbd>+<kbd>L</kbd>).
 - Pick osu! editor controls or DAW-style shortcuts, rebind whatever you like, and press <kbd>Ctrl</kbd>+<kbd>K</kbd> to jump to any command.
 

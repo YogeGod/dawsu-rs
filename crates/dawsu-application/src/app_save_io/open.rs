@@ -107,15 +107,6 @@ impl Application {
         self.start_reload_from_disk("Reloaded changes from disk", true);
     }
 
-    pub fn dismiss_external_osu_change(&mut self) {
-        self.doc_session.external_osu_changed = false;
-        if let Some(d) = &self.doc_session.document {
-            self.doc_session.osu_watch.dismiss(&d.path);
-        }
-        self.shell.status = "Kept your edits. Save will still check for conflicts.".into();
-        self.bump_view_revision();
-    }
-
     pub(crate) fn start_reload_from_disk(&mut self, status_note: &'static str, forced: bool) {
         if self.is_mapset_busy() || self.is_stroke_open() {
             return;
@@ -144,6 +135,8 @@ impl Application {
             hidden_lanes: d.composer.hitsounds().hidden_lanes().cloned().collect(),
         };
         self.doc_session.external_osu_changed = false;
+        self.doc_session.keep_edits = None;
+        self.doc_session.lost_sliders = None;
         self.start_open_inner(OpenSource::Map(path), false, Some(preserve));
     }
 
