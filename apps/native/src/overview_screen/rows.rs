@@ -355,7 +355,11 @@ mod tests {
         }
         let p = crate::theme::DARK;
         for tier in TIERS.into_iter().filter(|t| *t != Tier::ExpertPlus) {
-            assert_eq!(region_colors(tier, &p).0, p.canvas.lerp_to_gamma(tier_colors(tier).0, REGION_ALPHA), "{tier:?}: the default look keeps the plain blend");
+            assert_eq!(
+                region_colors(tier, &p).0,
+                p.canvas.lerp_to_gamma(tier_colors(tier).0, REGION_ALPHA),
+                "{tier:?}: the default look keeps the plain blend"
+            );
         }
     }
 

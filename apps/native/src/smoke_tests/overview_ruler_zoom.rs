@@ -1,7 +1,9 @@
 //! P3-02b SCR-1b: the Overview ruler, zoom, hover, follow and info strip. The ruler and follow are
 //! the editor's own since R-OVX-SHARED-RULER.
 
-use super::overview_screen::{click_at, four_diff_mapset, history_version, names_w, osu_bytes, row_labels, row_rect, set_stars, settle_overview};
+use super::overview_screen::{
+    HARNESS_MARGIN, click_at, four_diff_mapset, history_version, names_w, osu_bytes, row_labels, row_rect, set_stars, settle_overview,
+};
 use super::*;
 use crate::overview_screen::row::{hover_text, info_text};
 use crate::overview_screen::{LEGEND, Screen, marks, ruler, view};
@@ -41,7 +43,8 @@ fn marks_in(harness: &Harness<'_, Native>, rect: egui::Rect) -> Vec<egui::Rect> 
     shapes(harness)
         .iter()
         .filter_map(|s| match s {
-            egui::Shape::Mesh(mesh) if rect.contains(mesh.calc_bounds().center()) => Some(mesh.clone()),
+            // An icon is a mesh with a picture of its own.
+            egui::Shape::Mesh(mesh) if mesh.texture_id == egui::TextureId::default() && rect.contains(mesh.calc_bounds().center()) => Some(mesh.clone()),
             _ => None,
         })
         .flat_map(|mesh| {
@@ -178,7 +181,7 @@ fn zoom_draws_one_mesh_per_row_with_the_visible_hits() {
 fn zoom_8x_keeps_hits_within_2px_of_their_time() {
     let scratch = Scratch::new("overview-zoom-8x");
     // A window whose lanes are 1024 px wide beside the names.
-    let (mut harness, _) = open_with(&scratch, egui::vec2(1442.0, DEFAULT_SIZE.y), |t| t);
+    let (mut harness, _) = open_with(&scratch, egui::vec2(1442.0 + 2.0 * HARNESS_MARGIN, DEFAULT_SIZE.y), |t| t);
     let lane_rect = lane(&harness, "Hard");
     assert!((lane_rect.width() - 1024.0).abs() < 0.5, "lane is 1024 px: {lane_rect:?}");
     set_view(&mut harness, 8.0, 950.0);

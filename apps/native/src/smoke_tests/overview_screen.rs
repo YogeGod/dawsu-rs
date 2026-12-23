@@ -45,9 +45,12 @@ pub(super) fn history_version(harness: &Harness<'_, Native>) -> u64 {
     harness.state().app.document().unwrap().composer.history.version()
 }
 
+/// The space `egui_kittest` leaves on each side of the window, which the app itself does not have.
+pub(super) const HARNESS_MARGIN: f32 = 8.0;
+
 /// The width of the names column beside the lanes.
 pub(super) fn names_w(harness: &Harness<'_, Native>) -> f32 {
-    crate::map_scene::layout::names_width(harness.ctx.content_rect().width())
+    crate::map_scene::layout::names_width(harness.ctx.content_rect().width() - 2.0 * HARNESS_MARGIN)
 }
 
 pub(super) fn row_rect(harness: &Harness<'_, Native>, version: &str) -> egui::Rect {
