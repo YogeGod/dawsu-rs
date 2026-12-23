@@ -26,8 +26,9 @@ rules of osu! live in crates that know nothing about the window.
 
 Most keys and many menu items skip steps 1 to 4. They run a command from
 [`commands.rs`](../crates/dawsu-application/src/commands.rs) through `Application::command` or
-`Application::key`. The other menu items, such as Export and Preferences, are handled in
-[`menus.rs`](../apps/native/src/menus.rs).
+`Application::key`. The other menu items start in
+[`menus.rs`](../apps/native/src/menus.rs); the ones that open a window, such as Export and
+Preferences, are carried out in [`lib.rs`](../apps/native/src/lib.rs).
 
 A new method on `Application` that changes something you can see must call `bump_view_revision`.
 Without it the window keeps drawing the old picture.
