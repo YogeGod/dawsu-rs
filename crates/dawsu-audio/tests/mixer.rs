@@ -8,7 +8,7 @@ fn clip(samples: Vec<f32>) -> Arc<AudioClip> {
 fn audio_clock_pause_seek_and_a_cue_use_output_frames() {
     let mut m = Mixer::new(1000);
     m.song = Some(clip(vec![0.2; 20]));
-    m.cues = vec![ScheduledSound { at_ms: 2.0, end_ms: None, clip: clip(vec![0.3, 0.4]), gain: 1.0, strip_id: 0 }];
+    m.cues = vec![ScheduledSound { at_ms: 2.0, end_ms: None, clip: clip(vec![0.3, 0.4]), gain: 1.0, strip_id: 0, cut_ms: None }];
     m.playing = true;
     let mut output = [0.0; 4];
     m.render(&mut output, 1);
@@ -38,8 +38,8 @@ fn final_output_is_bounded_and_loop_restarts_cues() {
 fn seeking_into_overlapping_and_looped_samples_reconstructs_active_audio() {
     let mut m = Mixer::new(1000);
     m.cues = vec![
-        ScheduledSound { at_ms: 0.0, end_ms: None, clip: clip(vec![0.1; 10]), gain: 1.0, strip_id: 0 },
-        ScheduledSound { at_ms: 2.0, end_ms: Some(8.0), clip: clip(vec![0.2, 0.3]), gain: 1.0, strip_id: 0 },
+        ScheduledSound { at_ms: 0.0, end_ms: None, clip: clip(vec![0.1; 10]), gain: 1.0, strip_id: 0, cut_ms: None },
+        ScheduledSound { at_ms: 2.0, end_ms: Some(8.0), clip: clip(vec![0.2, 0.3]), gain: 1.0, strip_id: 0, cut_ms: None },
     ];
     m.seek(5.0);
     m.playing = true;
@@ -48,4 +48,22 @@ fn seeking_into_overlapping_and_looped_samples_reconstructs_active_audio() {
     for (a, b) in output.iter().zip([0.4, 0.3, 0.4, 0.1, 0.1]) {
         assert!((a - b).abs() < 1e-6);
     }
+}
+
+#[test]
+fn a_cut_stops_a_sound_that_still_rings() {
+    let cue = |end_ms| ScheduledSound { at_ms: 1.0, end_ms, clip: clip(vec![0.5; 10]), gain: 1.0, strip_id: 0, cut_ms: Some(3.0) };
+    let render = |cue: ScheduledSound, from: f64, frames: usize| {
+        let mut m = Mixer::new(1000);
+        m.cues = vec![cue];
+        m.seek(from);
+        m.playing = true;
+        let mut output = vec![0.0; frames];
+        m.render(&mut output, 1);
+        output
+    };
+    assert_eq!(render(cue(None), 0.0, 5), [0.0, 0.5, 0.5, 0.0, 0.0]);
+    assert_eq!(render(cue(None), 2.0, 2), [0.5, 0.0], "a start in the middle of it");
+    assert_eq!(render(cue(None), 4.0, 2), [0.0; 2], "a start after the cut");
+    assert_eq!(render(cue(Some(5.0)), 0.0, 6), [0.0, 0.5, 0.5, 0.5, 0.5, 0.0], "a slide has an end of its own");
 }

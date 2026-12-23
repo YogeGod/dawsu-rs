@@ -181,7 +181,14 @@ mod tests {
     use super::*;
 
     fn cue(samples: Vec<f32>, gain: f32) -> ScheduledSound {
-        ScheduledSound { at_ms: 0.0, end_ms: None, clip: Arc::new(AudioClip { samples, channels: 2, sample_rate: MIX_SAMPLE_RATE }), gain, strip_id: 0 }
+        ScheduledSound {
+            at_ms: 0.0,
+            end_ms: None,
+            clip: Arc::new(AudioClip { samples, channels: 2, sample_rate: MIX_SAMPLE_RATE }),
+            gain,
+            strip_id: 0,
+            cut_ms: None,
+        }
     }
 
     /// A stereo 1 kHz sine of `frames` frames peaking at `level`, after `silence` frames of silence.
@@ -305,6 +312,7 @@ mod tests {
             clip: Arc::new(AudioClip { samples, channels: 1, sample_rate: 44_100 }),
             gain: 1.0,
             strip_id: 0,
+            cut_ms: None,
         };
         let mut broken = mono(441, 221, 0.9);
         broken[500] = f32::NAN;

@@ -3,9 +3,41 @@
 
 use super::{build_harness_with_size, copy_synthetic_multi_diff, open_copied_map};
 use crate::header::SAVE_OPTIONS;
+use dawsu_hitsounding::rules::ClientRules;
 use dawsu_test_support::Scratch;
-use eframe::egui::vec2;
+use eframe::egui::{self, vec2};
 use egui_kittest::kittest::Queryable;
+
+/// The game playback sounds like: two buttons beside Pitch, or in the speed menu of a narrow window.
+#[test]
+fn playback_switches_between_the_two_games() {
+    for size in [vec2(1024.0, 768.0), vec2(1280.0, 720.0)] {
+        let scratch = Scratch::new("kittest-listen-as");
+        let (source, _) = copy_synthetic_multi_diff(&scratch);
+        let mut harness = build_harness_with_size(&scratch, size);
+        open_copied_map(&mut harness, source);
+        harness.run_steps(4);
+        assert_eq!(harness.state().app.listen_as(), ClientRules::Stable, "the default");
+        for (client, name) in [(ClientRules::Lazer, "osu!lazer"), (ClientRules::Stable, "osu!stable")] {
+            let label = if size.x < 1080.0 {
+                harness.get_by_label("100%").click();
+                harness.run_steps(3);
+                format!("Sound like {name}")
+            } else {
+                name.to_owned()
+            };
+            harness.get_by_label(&label).click();
+            harness.run_steps(3);
+            assert_eq!(harness.state().app.listen_as(), client, "{name} at {size}");
+            assert!(harness.state().app.status().contains(name), "at {size}: {}", harness.state().app.status());
+            if size.x < 1080.0 {
+                harness.key_press(egui::Key::Escape);
+                harness.run_steps(3);
+            }
+        }
+        assert!(!harness.state().app.is_dirty(), "the map does not change");
+    }
+}
 
 #[test]
 fn the_arrow_beside_save_opens_its_switches() {

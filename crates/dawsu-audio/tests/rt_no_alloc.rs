@@ -123,7 +123,7 @@ fn audio_callback_performs_zero_rust_allocations_over_1000_buffers() {
     let cue_clip = sine_clip(sample_rate, 1024, 1, 880.0);
     let listen_clip = sine_clip(sample_rate, 2048, 2, 220.0);
     let cues: Vec<ScheduledSound> =
-        (0..64).map(|i| ScheduledSound { at_ms: i as f64 * 100.0, end_ms: None, clip: cue_clip.clone(), gain: 0.7, strip_id: 0 }).collect();
+        (0..64).map(|i| ScheduledSound { at_ms: i as f64 * 100.0, end_ms: None, clip: cue_clip.clone(), gain: 0.7, strip_id: 0, cut_ms: None }).collect();
 
     // Off-thread setup: build schedule + live source outside the RT callback measurement.
     let mut harness = RtBenchHarness::new(sample_rate, channels);
@@ -268,6 +268,7 @@ fn audio_callback_with_fx_graph_and_dynamic_pdc_performs_zero_rust_allocations()
             clip: cue_clip.clone(),
             gain: 0.7,
             strip_id: if i % 2 == 0 { STRIP_LANE_BASE } else { STRIP_DRY },
+            cut_ms: None,
         })
         .collect();
 

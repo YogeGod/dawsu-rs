@@ -1,45 +1,54 @@
 //! The cue list (hitsound domain Responsibility 23): what the audio engine plays for a difficulty,
-//! built from its lanes, hits and moments with unsaved edits included, at the rules' played volume.
+//! built from its lanes, hits and moments with unsaved edits included, as loud as `client` plays them.
 
-use crate::model::Hitsounds;
-use crate::rules::played_volume;
-use dawsu_foundation::{Cue, SampleIdentity};
+use crate::model::{Hitsounds, with_sound};
+use crate::rules::ClientRules;
+use dawsu_foundation::{Cue, SampleIdentity, SliderSound, Sound};
 
 /// The cues of `hitsounds`, in time order. Lanes in `muted` are left out, and while `soloed` is
 /// not empty every lane not in it is left out too.
-pub fn cue_list(hitsounds: &Hitsounds, muted: &[SampleIdentity], soloed: &[SampleIdentity]) -> Vec<Cue> {
-    cue_list_filtered(hitsounds, muted, soloed, |_, _| false)
+pub fn cue_list(hitsounds: &Hitsounds, client: ClientRules, muted: &[SampleIdentity], soloed: &[SampleIdentity]) -> Vec<Cue> {
+    cue_list_filtered(hitsounds, client, muted, soloed, |_, _| false)
 }
 
 /// Like [`cue_list`], except per-hit `(moment_idx, lane)` pairs for which `is_hit_muted` returns
 /// `true` are left out before lanes resolve to their played sample.
 pub fn cue_list_filtered(
     hitsounds: &Hitsounds,
+    client: ClientRules,
     muted: &[SampleIdentity],
     soloed: &[SampleIdentity],
     is_hit_muted: impl Fn(usize, &SampleIdentity) -> bool,
 ) -> Vec<Cue> {
     let audible = |lane: &SampleIdentity| !muted.contains(lane) && (soloed.is_empty() || soloed.contains(lane));
     let plays = |lane: &SampleIdentity| hitsounds.lane(lane).map_or_else(|| lane.clone(), |l| l.plays_as());
-    let gain = |volume: i32| f64::from(played_volume(volume)) / 100.0;
+    let gain = |lane: &SampleIdentity, volume: i32| client.gain(lane, volume);
 
     let mut cues = Vec::new();
     for (moment_idx, m) in hitsounds.moments().iter().enumerate() {
         for lane in m.hits().filter(|l| audible(l) && !is_hit_muted(moment_idx, l)) {
-            cues.push(Cue::new(m.time(), plays(lane), gain(m.hit_volume(lane)), None));
+            cues.push(Cue::new(m.time(), plays(lane), gain(lane, m.hit_volume(lane)), None));
         }
     }
     for b in hitsounds.bodies() {
         if audible(b.slide()) {
-            cues.push(Cue::new(b.start(), plays(b.slide()), gain(b.volume()), Some(b.end())));
+            let mut parts = b.slide_parts(client).peekable();
+            while let Some((start, lane)) = parts.next() {
+                let end = parts.peek().map_or(b.end(), |(next, _)| *next);
+                cues.push(Cue::new(start, plays(&lane), gain(&lane, b.volume()), Some(end)));
+            }
         }
         let whistle = b.whistle_lane();
         if b.whistle() && audible(&whistle) {
-            cues.push(Cue::new(b.start(), plays(&whistle), gain(b.volume()), Some(b.end())));
+            cues.push(Cue::new(b.start(), plays(&whistle), gain(&whistle, b.volume()), Some(b.end())));
         }
+        // osu!lazer plays every tick as at the start of the slider, whatever a line inside it says.
+        let at_start = with_sound(b.slide(), Sound::Slider(SliderSound::Tick));
+        let at_start = (client == ClientRules::Lazer && hitsounds.lane(&at_start).is_some()).then_some(at_start);
         for (time, lane, volume) in b.tick_events() {
+            let (lane, volume) = at_start.as_ref().map_or((lane, volume), |tick| (tick, b.volume()));
             if audible(lane) {
-                cues.push(Cue::new(time, plays(lane), gain(volume), None));
+                cues.push(Cue::new(time, plays(lane), gain(lane, volume), None));
             }
         }
     }
@@ -102,8 +111,8 @@ Mode: 0
         for (m, lane) in &listen_muted {
             cloned.remove_hit(MomentId(*m), lane);
         }
-        let expected = cue_list(&cloned, &[], &[]);
-        let actual = cue_list_filtered(&hits, &[], &[], |m, lane| listen_muted.iter().any(|(mm, l)| *mm == m && l == lane));
+        let expected = cue_list(&cloned, ClientRules::Lazer, &[], &[]);
+        let actual = cue_list_filtered(&hits, ClientRules::Lazer, &[], &[], |m, lane| listen_muted.iter().any(|(mm, l)| *mm == m && l == lane));
         assert_eq!(actual, expected);
 
         // At moment 0 (1000 ms), clap2 (40%) was listen-muted, while clap3 (80%) — which resolves
@@ -115,8 +124,8 @@ Mode: 0
 
         // Lane mute/solo still applies alongside listen-mute.
         let normal = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(0) };
-        let expected_muted = cue_list(&cloned, std::slice::from_ref(&normal), &[]);
-        let actual_muted = cue_list_filtered(&hits, &[normal], &[], |m, lane| listen_muted.iter().any(|(mm, l)| *mm == m && l == lane));
+        let expected_muted = cue_list(&cloned, ClientRules::Lazer, std::slice::from_ref(&normal), &[]);
+        let actual_muted = cue_list_filtered(&hits, ClientRules::Lazer, &[normal], &[], |m, lane| listen_muted.iter().any(|(mm, l)| *mm == m && l == lane));
         assert_eq!(actual_muted, expected_muted);
     }
 }

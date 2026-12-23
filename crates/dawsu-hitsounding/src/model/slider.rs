@@ -1,5 +1,6 @@
 use super::*;
 use crate::compile::{ProblemKind, SaveProblem};
+use crate::rules::ClientRules;
 
 impl Hitsounds {
     /// Gives slider bodies the volume `drawn` asks for where `problems` holds their head back for a
@@ -54,6 +55,16 @@ impl SliderBody {
             };
             (time, lane, volume)
         })
+    }
+
+    /// The slide in the parts `client` plays it in: each with its start and its lane.
+    pub(crate) fn slide_parts(&self, client: ClientRules) -> impl Iterator<Item = (SongTime, SampleIdentity)> + '_ {
+        let numbers = if client == ClientRules::Stable { self.slide_numbers.as_slice() } else { &[] };
+        let numbered = |&(at, index): &(SongTime, CustomIndex)| match &self.slide {
+            SampleIdentity::Standard { set, sound, .. } => Some((at, SampleIdentity::Standard { set: *set, sound: *sound, index })),
+            SampleIdentity::File(_) => None,
+        };
+        std::iter::once((self.start, self.slide.clone())).chain(numbers.iter().filter_map(numbered))
     }
 
     pub fn object(&self) -> ObjectId {

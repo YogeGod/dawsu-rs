@@ -10,9 +10,26 @@
 use dawsu_application::Application;
 use dawsu_application::view::SceneSnapshot;
 use dawsu_application::wheel::{WheelAction, WheelKeys};
+use dawsu_hitsounding::rules::ClientRules;
 use eframe::egui::{self, RichText};
 
 pub const PLAYBACK_SPEEDS: [f64; 6] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5];
+
+/// The games playback can sound like, with their names.
+const LISTEN_AS: [(ClientRules, &str); 2] = [(ClientRules::Stable, "osu!stable"), (ClientRules::Lazer, "osu!lazer")];
+
+fn listen_as_tip(client: ClientRules) -> &'static str {
+    match client {
+        ClientRules::Stable => {
+            "Playback as in osu!stable: hitnormals at 80%, whistles and claps at 85%, nothing below 8%. \
+             The 9th start of a file stops its oldest one. Only what you hear changes, never the map."
+        }
+        ClientRules::Lazer => {
+            "Playback as in osu!lazer: every sound at the volume you set, nothing below 5%. \
+             Slider ticks stay as at the slider's start. Only what you hear changes, never the map."
+        }
+    }
+}
 
 // This list includes audio warnings for hits that were successfully written.
 pub(crate) fn issue_label(count: usize) -> String {
@@ -39,6 +56,18 @@ pub fn problem_tooltip(messages: &[&str]) -> String {
 pub fn sound_moment_lane_counts(sounds: usize, moments: usize, lanes: usize) -> String {
     let n = |count: usize, one: &str, many: &str| format!("{count} {}", if count == 1 { one } else { many });
     format!("{} · {} · {} shown", n(sounds, "sound", "sounds"), n(moments, "moment", "moments"), n(lanes, "lane", "lanes"))
+}
+
+/// The same switch in Preferences.
+pub fn listen_as_row(ui: &mut egui::Ui, app: &mut Application) {
+    ui.horizontal(|ui| {
+        ui.label("Playback sounds like");
+        for (client, name) in LISTEN_AS {
+            if ui.selectable_label(app.listen_as() == client, name).on_hover_text(listen_as_tip(client)).clicked() {
+                app.set_listen_as(client);
+            }
+        }
+    });
 }
 
 /// The open difficulty's moments: the one count the status bar and Export say "moments" for.
@@ -279,6 +308,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                             if ui.add_enabled(!busy, egui::Button::selectable(keep_pitch, "Keep pitch")).clicked() {
                                 app.set_keep_pitch(!keep_pitch);
                             }
+                            for (client, name) in LISTEN_AS {
+                                let button = egui::Button::selectable(app.listen_as() == client, format!("Sound like {name}"));
+                                if ui.add_enabled(!busy, button).on_hover_text(listen_as_tip(client)).clicked() {
+                                    app.set_listen_as(client);
+                                }
+                            }
                         })
                         .response
                         .on_hover_text(speed_tip);
@@ -295,6 +330,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                         ui.add_space(2.0);
                         if ui.add_enabled(!busy, small("Pitch".into(), keep_pitch)).on_hover_text(tip).clicked() {
                             app.set_keep_pitch(!keep_pitch);
+                        }
+                        for (client, name) in LISTEN_AS {
+                            if ui.add_enabled(!busy, small(name.into(), app.listen_as() == client)).on_hover_text(listen_as_tip(client)).clicked() {
+                                app.set_listen_as(client);
+                            }
                         }
                     }
                     ui.spacing_mut().item_spacing.x = 8.0;

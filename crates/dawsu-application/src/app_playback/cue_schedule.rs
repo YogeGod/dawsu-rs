@@ -5,6 +5,7 @@ use dawsu_audio::{AudioClip, ScheduledSound};
 use dawsu_editor_composer::HitKey;
 use dawsu_foundation::SampleIdentity;
 use dawsu_hitsounding::{Hitsounds, cue_list_filtered};
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 /// The audio and drum VST MIDI cues for `hits` under the transport solos, lane mute, solo and
@@ -79,15 +80,27 @@ fn build(
             }
             midi_cues.sort_by(|a, b| a.at_ms.total_cmp(&b.at_ms));
         }
-        for cue in cue_list_filtered(hits, muted, solo, |moment, lane| is_listen_muted(moment, lane) || routed_vst_note(lane).is_some()) {
+        let client = app.listen_as();
+        let mut ringing: HashMap<SampleIdentity, VecDeque<usize>> = HashMap::new();
+        for cue in cue_list_filtered(hits, client, muted, solo, |moment, lane| is_listen_muted(moment, lane) || routed_vst_note(lane).is_some()) {
             let lane_gain = gain_of(cue.sample());
             if let Some(clip) = clip_for(cue.sample()) {
+                if let Some(limit) = client.rings_at_once().filter(|_| cue.loop_end().is_none()) {
+                    let ringing = ringing.entry(cue.sample().clone()).or_default();
+                    if ringing.len() == limit
+                        && let Some(oldest) = ringing.pop_front()
+                    {
+                        sounds[oldest].cut_ms = Some(cue.time().ms());
+                    }
+                    ringing.push_back(sounds.len());
+                }
                 sounds.push(ScheduledSound {
                     at_ms: cue.time().ms(),
                     end_ms: cue.loop_end().map(|t| t.ms()),
                     clip,
                     gain: cue.gain() as f32 * lane_gain,
                     strip_id: strip_id(cue.sample()),
+                    cut_ms: None,
                 });
             }
         }
@@ -166,6 +179,8 @@ mod tests {
     /// whistle lane routed to a drum VST.
     fn fixture(scratch: &Scratch) -> Application {
         let mut app = Application::headless();
+        // osu!lazer plays each hit at its own volume, so the numbers below stay easy to read.
+        app.shell.preferences.listen_as_lazer = true;
         open(&mut app, scratch, "Map.osu", MAP);
         fill_samples(&mut app);
         app.set_lane_gain(clap(), 0.5);
@@ -218,6 +233,40 @@ mod tests {
     fn cues_from_open(app: &Application, listen_muted: &[HitKey]) -> (Vec<ScheduledSound>, Vec<drum_vst::DrumMidiCue>) {
         let hits = app.document().unwrap().composer.hitsounds();
         super::build_cues(app, hits, listen_muted, |id| app.playback.samples.get(id).cloned())
+    }
+
+    /// Eleven hits of one file, with a finish and a slide between them.
+    const RINGING: &[u8] = b"osu file format v14\n[General]\nMode:0\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n[TimingPoints]\n0,500,4,1,0,50,1,0\n[HitObjects]\n0,192,1000,1,0,0:0:0:0:\n256,192,1100,1,4,0:0:0:0:\n512,192,1200,1,0,0:0:0:0:\n0,192,1300,2,0,L|280:192,1,280\n256,192,2400,1,0,0:0:0:0:\n256,192,2500,1,0,0:0:0:0:\n256,192,2600,1,0,0:0:0:0:\n256,192,2700,1,0,0:0:0:0:\n256,192,2800,1,0,0:0:0:0:\n256,192,2900,1,0,0:0:0:0:\n";
+
+    #[test]
+    fn stable_turns_hits_down_and_stops_the_oldest_of_nine_and_lazer_does_neither() {
+        let scratch = Scratch::new("cue-schedule-stable");
+        let mut app = Application::headless();
+        open(&mut app, &scratch, "Map.osu", RINGING);
+        fill_samples(&mut app);
+        let cues = |app: &Application| app.scheduled_sounds(app.document().unwrap());
+        let of = |app: &Application, sounds: &[ScheduledSound], lane: SampleIdentity| -> Vec<ScheduledSound> {
+            sounds.iter().filter(|s| Arc::ptr_eq(&s.clip, &app.playback.samples[&lane])).cloned().collect()
+        };
+
+        assert_eq!(app.listen_as(), dawsu_hitsounding::rules::ClientRules::Stable, "the default");
+        let sounds = cues(&app);
+        let normals = of(&app, &sounds, normal());
+        let times: Vec<f64> = normals.iter().map(|s| s.at_ms).collect();
+        assert_eq!(times, [1000.0, 1100.0, 1200.0, 1300.0, 2300.0, 2400.0, 2500.0, 2600.0, 2700.0, 2800.0, 2900.0]);
+        let cuts: Vec<Option<f64>> = normals.iter().map(|s| s.cut_ms).collect();
+        assert_eq!(cuts[..4], [Some(2700.0), Some(2800.0), Some(2900.0), None], "the ninth start stops the first");
+        assert!(cuts[4..].iter().all(Option::is_none));
+        assert!(normals.iter().all(|s| s.gain == 0.4), "50% of a hitnormal's 80%");
+        let finish = of(&app, &sounds, std_lane(Sound::Hit(Hitsound::Finish)));
+        assert_eq!((finish.len(), finish[0].gain, finish[0].cut_ms), (1, 0.5, None), "another file counts for itself");
+        let slide = of(&app, &sounds, std_lane(Sound::Slider(dawsu_foundation::SliderSound::Slide)));
+        assert_eq!((slide[0].gain, slide[0].cut_ms), (0.5, None));
+
+        app.set_listen_as(dawsu_hitsounding::rules::ClientRules::Lazer);
+        assert!(app.preferences().listen_as_lazer);
+        let sounds = cues(&app);
+        assert!(sounds.iter().all(|s| s.gain == 0.5 && s.cut_ms.is_none()), "every hit as set, and all of them ring");
     }
 
     #[test]

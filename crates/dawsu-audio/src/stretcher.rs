@@ -465,7 +465,7 @@ mod streaming_stretch_tests {
             assert!((hz_song - 440.0).abs() < 3.0, "song pitch drifted at sync_rate_ratio={ratio}: measured {hz_song:.2} Hz (expected ~440 Hz)");
 
             let mut m_cue = Mixer::new(rate);
-            m_cue.cues = vec![crate::ScheduledSound { at_ms: 0.0, end_ms: None, clip: tone_440.clone(), gain: 0.8, strip_id: 0 }];
+            m_cue.cues = vec![crate::ScheduledSound { at_ms: 0.0, end_ms: None, clip: tone_440.clone(), gain: 0.8, strip_id: 0, cut_ms: None }];
             m_cue.speed = 1.0;
             m_cue.playing = true;
             m_cue.set_sync_rate_ratio(ratio);

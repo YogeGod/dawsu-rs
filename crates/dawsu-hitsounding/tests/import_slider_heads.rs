@@ -480,7 +480,7 @@ fn tick_owner_fractional_render() {
     assert_eq!(count, 1);
     verify_compiled_osu(&out.to_bytes(), &expected, &[]).unwrap();
     let lane = expected.bodies()[0].tick_events().next().unwrap().1.clone();
-    let cues = dawsu_hitsounding::cue_list(&dec(&out, &[]), &[], &[lane]);
+    let cues = dawsu_hitsounding::cue_list(&dec(&out, &[]), dawsu_hitsounding::rules::ClientRules::Stable, &[], &[lane]);
     assert_eq!(cues.len(), 1);
     assert_eq!((cues[0].time().ms(), cues[0].gain()), (time_ms, 0.35));
 }

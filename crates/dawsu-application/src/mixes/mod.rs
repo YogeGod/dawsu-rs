@@ -509,11 +509,11 @@ mod tests {
     #[test]
     fn staged_mix_preview_uses_the_same_pcm_without_opening_its_output_path() {
         let clip = AudioClip { samples: vec![0.25], channels: 1, sample_rate: dawsu_export::mixdown::MIX_SAMPLE_RATE };
-        let wav =
-            dawsu_export::mixdown::render(vec![ScheduledSound { at_ms: 0.0, end_ms: None, clip: std::sync::Arc::new(clip), gain: 0.5, strip_id: 0 }], &|| {
-                false
-            })
-            .unwrap();
+        let wav = dawsu_export::mixdown::render(
+            vec![ScheduledSound { at_ms: 0.0, end_ms: None, clip: std::sync::Arc::new(clip), gain: 0.5, strip_id: 0, cut_ms: None }],
+            &|| false,
+        )
+        .unwrap();
         let staged = StagedMix { path: PathBuf::new(), wav, reuse: false, overwrite_digest: None, index: None, notes: MixNotes::default(), default_copy: None };
         let preview = staged.clip();
         assert_eq!(preview.samples, [0.125, 0.125]);

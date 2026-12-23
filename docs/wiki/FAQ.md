@@ -50,6 +50,27 @@ Before **Export** overwrites any mapset file or writes a **Hitsound-only folder*
 
 ---
 
+### Why are some hitsounds quieter in playback than their volume?
+
+Because osu!stable plays them that way, and dawsu! sounds like osu!stable from the start. Click **osu!lazer** beside **Pitch** at the bottom to hear every sound at its own volume. The switch changes only what you hear, never the map.
+
+| | osu!stable | osu!lazer |
+| --- | --- | --- |
+| Hitnormal | 80% of its volume | As set |
+| Whistle and clap | 85% of its volume | As set |
+| Finish, slider sounds, files named on a circle | As set | As set |
+| Quietest | 8% | 5% |
+| One file many times at once | The last 8 ring, the oldest stops | All of them ring |
+| Green line inside a slider | Ticks take its number and volume, the slide only its number | Nothing changes |
+
+The numbers come from recordings of both games, osu!stable with Auto and osu!lazer in its editor. `tools/play-rules` has the test map, so you can measure it again.
+
+Some things still play the same with both:
+
+- A timing line without a sample set plays Soft. osu!lazer plays Normal, and osu!stable played Soft in one recording and Normal in another. dawsu! warns about such lines when you open the map.
+- A circle with its own file name plays without its clap, as in osu!stable. osu!lazer plays the clap too.
+- Sounds from a VST3 drum instrument are never turned down.
+
 ## Stems & Ranking Criteria
 
 ### Does AI drum stem separation upload my music anywhere?

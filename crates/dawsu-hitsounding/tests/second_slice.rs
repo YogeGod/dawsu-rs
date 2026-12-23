@@ -2,7 +2,7 @@
 //! body's sample set and volume, and compiling hold notes and zero-length sliders.
 
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, SongTime, Sound};
-use dawsu_hitsounding::rules::{Answer, answer};
+use dawsu_hitsounding::rules::{Answer, ClientRules, answer};
 use dawsu_hitsounding::{Compiled, Decompiled, Error, Hitsounds, MomentId, Place, Placement, ProblemKind, SaveProblem, compile, cue_list, decompile};
 use dawsu_osu_format::OsuFile;
 use dawsu_test_support::save_pack_files;
@@ -140,7 +140,7 @@ fn changing_a_slider_body_s_volume_changes_its_head_too() {
     h.set_body_volume(0, 80);
     let head = h.moments().iter().position(|m| matches!(m.place(), Place::SliderNode { node: 0, .. })).unwrap();
     assert_eq!(h.moments()[head].volume(), 80, "the head follows the body in the model");
-    assert!(cue_list(&h, &[], &[]).iter().any(|c| c.loop_end().is_some() && c.gain() == 0.8), "the cue list plays the unsaved volume");
+    assert!(cue_list(&h, ClientRules::Stable, &[], &[]).iter().any(|c| c.loop_end().is_some() && c.gain() == 0.8), "the cue list plays the unsaved volume");
 
     let (out, problems) = comp(&file, &h, Placement::GreenLines);
     assert!(problems.is_empty(), "{problems:?}");

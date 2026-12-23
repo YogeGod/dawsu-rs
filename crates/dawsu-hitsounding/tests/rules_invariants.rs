@@ -179,9 +179,43 @@ fn stable_tick_changes_reach_cues_but_lazer_keeps_start() {
     let events: Vec<_> = h.bodies()[0].tick_events().collect();
     assert_ne!(events[0].1, events[1].1);
     assert_eq!((events[0].2, events[1].2), (80, 40));
-    let cues = cue_list(&h, &[], &[events[1].1.clone()]);
+    let cues = cue_list(&h, ClientRules::Stable, &[], &[events[1].1.clone()]);
     assert_eq!(cues.len(), 1);
     assert_eq!((cues[0].time().ms(), cues[0].gain()), (2000.0, 0.4));
+    let cues = cue_list(&h, ClientRules::Lazer, &[], &[events[0].1.clone()]);
+    assert_eq!(cues.iter().map(|c| (c.time().ms(), c.gain())).collect::<Vec<_>>(), [(1500.0, 0.8), (2000.0, 0.8)]);
+}
+
+/// Recorded on 23 December 2026: a green line inside a slider gives osu!stable another slide file at
+/// once, at the volume of the slider's start. osu!lazer keeps the file of the start.
+#[test]
+fn stable_changes_the_slide_at_a_line_with_another_number_and_lazer_does_not() {
+    use dawsu_foundation::{Cue, SampleIdentity};
+    use dawsu_hitsounding::rules::ClientRules;
+    use dawsu_hitsounding::{Decompiled, cue_list, decompile};
+    let folder = ["soft-sliderslide2.wav", "soft-sliderslide4.wav"].map(String::from);
+    let slides = |lines: &str, sample: &str, client: ClientRules| {
+        let file = map(&format!("0,500,4,2,2,80,1,0{lines}"), &format!("256,192,1000,2,0,L|556:192,1,300{sample}"));
+        let Decompiled::Done(h) = decompile(&file, &folder, &|| false, &mut |_, _| {}) else { unreachable!() };
+        let end = h.bodies()[0].end().ms();
+        let name = |cue: &Cue| if let SampleIdentity::File(name) = cue.sample() { name.clone() } else { format!("{:?}", cue.sample()) };
+        let part = |cue: &Cue| Some((name(cue), cue.time().ms(), cue.loop_end().filter(|e| e.ms() < end)?.ms(), cue.gain()));
+        let cues = cue_list(&h, client, &[], &[]);
+        let looped: Vec<&Cue> = cues.iter().filter(|cue| cue.loop_end().is_some()).collect();
+        assert_eq!(looped.last().unwrap().loop_end().unwrap().ms(), end, "the last part plays to the end");
+        (looped.iter().filter_map(|cue| part(cue)).collect::<Vec<_>>(), name(looped.last().unwrap()), looped.last().unwrap().gain())
+    };
+    let (two, four) = ("soft-sliderslide2.wav".to_owned(), "soft-sliderslide4.wav".to_owned());
+    let changed = "\r\n1700,-100,4,2,4,40,0,0";
+    assert_eq!(slides(changed, "", ClientRules::Stable), (vec![(two.clone(), 1000.0, 1700.0, 0.8)], four.clone(), 0.8));
+    assert_eq!(slides(changed, "", ClientRules::Lazer), (vec![], two.clone(), 0.8));
+    let back = "\r\n1300,-100,4,2,4,80,0,0\r\n1700,-100,4,2,2,80,0,0";
+    let parts = vec![(two.clone(), 1000.0, 1300.0, 0.8), (four, 1300.0, 1700.0, 0.8)];
+    assert_eq!(slides(back, "", ClientRules::Stable), (parts, two.clone(), 0.8));
+    // Only the volume, and the short line dawsu! writes for one tick.
+    for lines in ["\r\n1700,-100,4,2,2,40,0,0", "\r\n1500,-100,4,2,4,40,0,0\r\n1505,-100,4,2,2,80,0,0"] {
+        assert_eq!(slides(lines, "", ClientRules::Stable), (vec![], two.clone(), 0.8), "{lines}");
+    }
 }
 
 #[test]

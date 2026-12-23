@@ -864,6 +864,7 @@ fn audio(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
     if pitch != was_pitch {
         app.set_keep_pitch(pitch);
     }
+    crate::status::listen_as_row(ui, app);
 }
 
 /// Editor view preferences (Tauri `PreferencesModal.svelte` `tab === "view"`).
