@@ -166,7 +166,7 @@ pub(crate) fn names(painter: &Painter, rect: Rect, n: &Names<'_>, p: &Palette) -
     let name_y = y - 8.0 * second;
     painter.galley(pos2(name_x, name_y - name.size().y * 0.5), name, p.text);
     if second > 0.0 && !n.detail.is_empty() {
-        let ink = p.muted.gamma_multiply(second);
+        let ink = crate::schemes::text_on(p.muted, p.control).gamma_multiply(second);
         let detail = one_line(painter, n.detail, FontId::proportional(12.0), ink, width);
         painter.galley(pos2(name_x, y + 9.0 - detail.size().y * 0.5), detail, ink);
     }

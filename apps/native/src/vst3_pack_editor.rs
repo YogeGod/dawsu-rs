@@ -214,7 +214,7 @@ pub(super) fn show(ui: &mut egui::Ui, app: &mut Application, dialog: &mut PackDi
     let files = dialog.selected_files().len();
     ui.horizontal(|ui| {
         let title = if files > 1 { format!("Editing {files} files") } else { file.names.join(" + ") };
-        ui.label(RichText::new(title).font(crate::theme::semibold(15.0)).color(if files > 1 { p.accent } else { p.text }));
+        ui.label(RichText::new(title).font(crate::theme::semibold(15.0)).color(if files > 1 { p.accent_text() } else { p.text }));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(RichText::new(&file.file_name).size(11.5).color(p.muted));
         });

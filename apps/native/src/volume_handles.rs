@@ -363,21 +363,22 @@ pub fn show_overlay(
     }
 
     // 3. Selection box, pivot guide, Option X rail, upper-border strips, and 5 fixed-slot pills.
+    let look = paint::Look::of(&crate::theme::palette());
     let geom = OverlayGeometry::compute(lane, bars, &x_of);
     state.last_geometry = geom;
     let mut started_drag = false;
 
     if let Some(g) = geom {
-        painter.rect_filled(g.box_rect, 0.0, paint::BOX_FILL);
-        painter.rect_stroke(g.box_rect, 0.0, Stroke::new(1.2, paint::BOX_BORDER), egui::StrokeKind::Inside);
+        painter.rect_filled(g.box_rect, 0.0, look.box_fill);
+        painter.rect_stroke(g.box_rect, 0.0, Stroke::new(1.2, look.box_edge), egui::StrokeKind::Inside);
 
         if let Some(drag) = &state.active_drag {
-            paint::paint_pivot_guide(painter, drag, &g, cfg, &x_of, &y_of);
+            paint::paint_pivot_guide(painter, drag, &g, cfg, &x_of, &y_of, &look);
         }
         if let Some(rail) = g.rail_rect {
-            painter.line_segment([Pos2::new(g.leader_x, rail.bottom()), Pos2::new(g.leader_x, g.box_rect.top())], Stroke::new(1.0, paint::CYAN));
-            painter.rect_filled(rail, CornerRadius::same(crate::theme::RADIUS_SMALL), paint::RAIL_FILL);
-            painter.rect_stroke(rail, CornerRadius::same(crate::theme::RADIUS_SMALL), Stroke::new(1.0, paint::CYAN), egui::StrokeKind::Inside);
+            painter.line_segment([Pos2::new(g.leader_x, rail.bottom()), Pos2::new(g.leader_x, g.box_rect.top())], Stroke::new(1.0, look.line));
+            painter.rect_filled(rail, CornerRadius::same(crate::theme::RADIUS_SMALL), look.rail);
+            painter.rect_stroke(rail, CornerRadius::same(crate::theme::RADIUS_SMALL), Stroke::new(1.0, look.rail_ink), egui::StrokeKind::Inside);
         }
 
         let mut any_hovered = false;
@@ -422,22 +423,22 @@ pub fn show_overlay(
             }
             let lit = active_slot || hovered_pill;
             let alt_lit = alt && slot.has_alt_mode();
-            let fill = if lit { paint::PILL_ACTIVE_FILL } else { paint::PILL_FILL };
+            let fill = if lit { look.pill_lit } else { look.pill };
             let border = if lit {
-                Stroke::new(1.2, paint::CYAN)
+                Stroke::new(1.2, look.lit_ink)
             } else if alt_lit {
-                Stroke::new(1.0, paint::YELLOW)
+                Stroke::new(1.0, look.alt)
             } else {
-                Stroke::new(1.0, paint::PILL_BORDER)
+                Stroke::new(1.0, look.pill_edge)
             };
             let col = if active_slot {
                 Color32::WHITE
             } else if hovered_pill {
-                paint::CYAN
+                look.lit_ink
             } else if alt_lit {
-                paint::YELLOW
+                look.alt
             } else {
-                paint::ICON_IDLE
+                look.icon
             };
             painter.rect_filled(vis_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill);
             painter.rect_stroke(vis_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), border, egui::StrokeKind::Inside);
@@ -445,10 +446,10 @@ pub fn show_overlay(
         }
 
         if !g.narrow && g.box_rect.width() >= 180.0 && state.active_drag.is_none() {
-            paint::paint_alt_chip(painter, g.box_rect, alt);
+            paint::paint_alt_chip(painter, g.box_rect, alt, &look);
         }
         if let Some(drag) = &state.active_drag {
-            paint::paint_hud_pill(ui, painter, drag, &g, lane, cfg.bounds, cfg.suffix);
+            paint::paint_hud_pill(ui, painter, drag, &g, lane, cfg.bounds, cfg.suffix, &look);
         }
         if any_hovered || state.is_dragging() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
@@ -480,8 +481,8 @@ pub fn show_overlay(
         && ((m.current_pos.x - m.start_pos.x).abs() >= 3.0 || (m.current_pos.y - m.start_pos.y).abs() >= 3.0)
     {
         let mrect = Rect::from_two_pos(m.start_pos, m.current_pos).intersect(lane);
-        painter.rect_filled(mrect, 0.0, paint::BOX_FILL);
-        crate::chrome::dashed_rect(painter, mrect, Stroke::new(1.2, paint::CYAN), 5.0, 4.0);
+        painter.rect_filled(mrect, 0.0, look.box_fill);
+        crate::chrome::dashed_rect(painter, mrect, Stroke::new(1.2, look.line), 5.0, 4.0);
     }
 
     events

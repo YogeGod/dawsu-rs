@@ -82,7 +82,7 @@ pub(crate) fn button(ui: &egui::Ui, app: &Application, centre: Pos2, diff: &Diff
     });
     let ink = match look {
         Look::Lit => p.warning,
-        Look::Heard => p.accent,
+        Look::Heard => p.accent_text_on(p.control),
         Look::Plain if response.hovered() => p.text,
         Look::Plain => p.muted,
         Look::Off => p.disabled,

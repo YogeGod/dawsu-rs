@@ -272,7 +272,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut dawsu_application::Application, scene: 
             }
             egui::ScrollArea::vertical().id_salt("coverage-rows").max_height(220.0).show(ui, |ui| {
                 for issue in rows {
-                    let dot = if issue.empty { p.warning } else { p.accent };
+                    let dot = if issue.empty { p.warning } else { p.accent_text() };
                     let text = RichText::new(format!("{}    {}", issue.label(), issue.clock()));
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("●").color(dot));

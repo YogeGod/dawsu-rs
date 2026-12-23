@@ -7,14 +7,16 @@
 mod controls;
 mod fader;
 mod fx_menu;
+mod look;
 mod strip_icon;
 mod volume;
 mod write_window;
 
 use crate::timeline::Lanes;
-use controls::{CYAN, header, master, rgb, strip};
+use controls::{header, master, strip};
 use dawsu_application::{Application, FxSlotView, MixerFxSnapshot, view::SceneSnapshot};
 use eframe::egui::{self, Align2, Color32, FontId, Rect, Stroke};
+use look::Look;
 use strip_icon::{StripIcon, draw_strip_icon};
 
 const FADER_STOPS: [(f64, f64); 8] = [(6.0, 0.0), (0.0, 0.14), (-5.0, 0.27), (-10.0, 0.4), (-20.0, 0.6), (-30.0, 0.75), (-40.0, 0.85), (-60.0, 1.0)];
@@ -267,6 +269,12 @@ enum StripAsk {
     CopyInsert(controls::FxDrag),
 }
 
+/// The ink of a plain lane you don't hear.
+#[cfg(test)]
+pub(crate) fn silent_lane_ink() -> Color32 {
+    look::Look::now().dim_lane
+}
+
 /// The controller owns the outer bounds. Only the channel bank scrolls horizontally.
 pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, lanes: &Lanes, mixer: &mut Mixer) {
     let prefs = app.preferences().clone();
@@ -299,7 +307,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
 
     let full = ui.available_rect_before_wrap();
     ui.shrink_clip_rect(full);
-    ui.painter().rect_filled(full, 0, rgb(0x141519));
+    ui.painter().rect_filled(full, 0, crate::theme::palette().panel);
     let shallow = full.height() < 160.;
     let wide = full.width() >= 900. && full.height() >= 280.;
     let compact = !wide && !shallow;

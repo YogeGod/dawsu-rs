@@ -108,9 +108,9 @@ pub fn map_chip(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSn
 fn action_ink(ui: &egui::Ui, dirty: bool) -> egui::Color32 {
     let p = crate::theme::palette();
     if !ui.is_enabled() {
-        p.disabled
+        crate::theme::off_ink(ui)
     } else if dirty {
-        p.accent
+        p.accent_text_on(p.hover)
     } else {
         p.text
     }
@@ -151,7 +151,7 @@ fn save_action(ui: &mut egui::Ui, label: &str, icon: Option<&str>, width: f32, d
     let (save_rect, arrow_rect) = rect.split_left_right_at_x(rect.right() - SAVE_ARROW);
     let save = ui.interact(save_rect, ui.scope_id().with("save"), Sense::click());
     let arrow = ui.interact(arrow_rect, ui.scope_id().with("save-options"), Sense::click());
-    let line = egui::Stroke::new(1., if dirty { p.accent } else { p.selected });
+    let line = egui::Stroke::new(1., if dirty { p.accent_mark() } else { p.selected });
     chrome::squircle(ui.painter(), rect, crate::theme::CONTROL, p.control, line);
     for (part, hovered) in [(save_rect, save.hovered()), (arrow_rect, arrow.hovered())] {
         if hovered {

@@ -100,7 +100,7 @@ pub fn note_colors_radios(ui: &mut egui::Ui, data_root: &std::path::Path) -> boo
         (NoteColors::Volume, "Volume", "Notes show their volume: blue is quiet, red is loud."),
         (NoteColors::Lane, "Lane color", "Notes show their lane's color. The bar under each note shows its volume."),
     ] {
-        if ui.radio(now == mode, label).on_hover_text(tip).clicked() {
+        if crate::chrome::radio(ui, now == mode, label).on_hover_text(tip).clicked() {
             picked = Some(mode);
         }
     }

@@ -312,15 +312,15 @@ fn sound_row(
     let is_dragged = state.setup_ui.drag_from == Some(row.index);
     let is_selected = state.setup_ui.selected_rows.contains(&row.index);
     let bg = if is_dragged {
-        Color32::from_rgba_unmultiplied(90, 200, 250, 36)
+        p.accent_mark().gamma_multiply(0.14)
     } else if is_selected {
-        Color32::from_rgba_unmultiplied(90, 200, 250, 22)
+        p.accent_mark().gamma_multiply(0.09)
     } else if row.index % 2 == 1 {
         p.panel
     } else {
         Color32::TRANSPARENT
     };
-    let stroke = if is_dragged || is_selected { Stroke::new(1.0, p.accent) } else { Stroke::NONE };
+    let stroke = if is_dragged || is_selected { Stroke::new(1.0, p.accent_mark()) } else { Stroke::NONE };
     let mut grip_rect = Rect::NOTHING;
     let mut color_rect = Rect::NOTHING;
     let frame_resp =
@@ -332,7 +332,7 @@ fn sound_row(
                 let (gr, g_resp) = ui.allocate_exact_size(egui::vec2(18.0, 24.0), Sense::click_and_drag());
                 grip_rect = gr;
                 g_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Drag to reorder {}", row.name)));
-                paint_grip_dots(ui.painter(), gr, if g_resp.hovered() || is_dragged { p.accent } else { p.muted });
+                paint_grip_dots(ui.painter(), gr, if g_resp.hovered() || is_dragged { p.accent_text() } else { p.muted });
                 if g_resp.hovered() && state.setup_ui.drag_from.is_none() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
                 }

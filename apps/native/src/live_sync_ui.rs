@@ -41,7 +41,7 @@ pub fn top_bar_pill(ui: &mut egui::Ui, app: &mut Application, icon_only: bool) -
     } else if matches!(view.status, LiveSyncStatus::Synced) {
         p.play
     } else if is_open {
-        p.accent
+        p.accent_text()
     } else {
         p.border
     };

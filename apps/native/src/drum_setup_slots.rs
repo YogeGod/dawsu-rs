@@ -8,7 +8,7 @@ use dawsu_application::{
 };
 use dawsu_foundation::{Hitsound, SampleSet};
 use dawsu_hitsounding::drums::VALID_SNAP_DIVISORS;
-use eframe::egui::{self, Color32, CornerRadius, RichText, Stroke};
+use eframe::egui::{self, CornerRadius, RichText, Stroke};
 
 const SETS: [(SampleSet, &str); 3] = [(SampleSet::Normal, "normal"), (SampleSet::Soft, "soft"), (SampleSet::Drum, "drum")];
 const SOUNDS: [(Hitsound, &str); 4] = [(Hitsound::Normal, "normal"), (Hitsound::Whistle, "whistle"), (Hitsound::Finish, "finish"), (Hitsound::Clap, "clap")];
@@ -138,7 +138,7 @@ pub(crate) fn osu_slot_grid(
         if !used_slots.is_empty()
             && ui
                 .add(
-                    egui::Button::new(RichText::new("Next free").size(10.0).color(p.accent))
+                    egui::Button::new(RichText::new("Next free").size(10.0).color(p.accent_text_on(p.control)))
                         .fill(p.control)
                         .stroke(Stroke::new(1.0, p.accent.gamma_multiply(0.6)))
                         .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL)),
@@ -324,14 +324,14 @@ pub(crate) fn group_edit_bar(
     let first_color = targets.first().and_then(|&i| view.rows.get(i)).and_then(|r| r.color.as_deref());
 
     egui::Frame::new()
-        .fill(Color32::from_rgba_unmultiplied(90, 200, 250, 18))
-        .stroke(Stroke::new(1.0, p.accent.gamma_multiply(0.55)))
+        .fill(p.accent_mark().gamma_multiply(0.07))
+        .stroke(Stroke::new(1.0, p.accent_mark().gamma_multiply(0.55)))
         .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
         .inner_margin(egui::Margin::symmetric(8, 4))
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                ui.label(RichText::new(format!("{} rows selected", targets.len())).size(11.5).family(crate::theme::semi_family()).color(p.accent));
+                ui.label(RichText::new(format!("{} rows selected", targets.len())).size(11.5).family(crate::theme::semi_family()).color(p.accent_text()));
 
                 let mute_label = if any_unmuted { "Mute all" } else { "Unmute all" };
                 if ui.small_button(mute_label).clicked() {

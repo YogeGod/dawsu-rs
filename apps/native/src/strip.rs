@@ -43,8 +43,8 @@ pub(crate) fn compact(
                 job.wrap = egui::text::TextWrapping::truncate_at_width((width - 36.).max(1.));
                 let g = ui.fonts_mut(|f| f.layout_job(job));
                 ui.painter().galley(r.left_center() + vec2(12., -g.size().y / 2.), g, p.text);
-                crate::chrome::draw(ui, "ChevronDown", r.right_center() - vec2(14., 0.), 14., p.accent);
-                ui.painter().hline(r.x_range(), r.bottom(), Stroke::new(2., p.accent));
+                crate::chrome::draw(ui, "ChevronDown", r.right_center() - vec2(14., 0.), 14., p.accent_text());
+                ui.painter().hline(r.x_range(), r.bottom(), Stroke::new(2., p.accent_text()));
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Switch difficulty"));
                 egui::Popup::menu(&resp.on_hover_text(name)).show(|ui| {
                     crate::theme::menu(ui);
@@ -96,11 +96,11 @@ pub(crate) fn compact(
                         let mut job = egui::text::LayoutJob::simple_singleline(
                             format!("{} {}", sel.count, if sel.count == 1 { "hit" } else { "hits" }),
                             crate::theme::semibold(12.),
-                            p.accent,
+                            p.accent_text(),
                         );
                         job.wrap = egui::text::TextWrapping::truncate_at_width((t.left() - area.left() - 12.).max(1.));
                         let title = ui.fonts_mut(|f| f.layout_job(job));
-                        ui.painter().galley(t.left_center() - vec2(title.size().x + 8., title.size().y / 2.), title, p.accent);
+                        ui.painter().galley(t.left_center() - vec2(title.size().x + 8., title.size().y / 2.), title, p.accent_text());
                         if let Some(stamp) = stamp {
                             let resp = ui.interact(area, ui.scope_id().with("strip-copy-selection"), Sense::click());
                             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Copy selection {stamp}")));
@@ -138,11 +138,11 @@ pub(crate) fn compact(
             x += w;
             let resp = ui.interact(r, ui.scope_id().with(label), Sense::click());
             resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, label));
-            let (fill, edge) = crate::ribbon::active_face(&p);
+            let (fill, edge, lit) = crate::ribbon::active_face(&p);
             if on || resp.hovered() {
                 crate::chrome::squircle(ui.painter(), r, crate::theme::CONTROL, if on { fill } else { p.hover }, if on { edge } else { Stroke::NONE });
             }
-            let ink = if on { p.accent } else { p.text };
+            let ink = if on { lit } else { p.text };
             crate::chrome::draw(ui, icon, if small { r.center() } else { r.left_center() + vec2(14., 0.) }, 15., ink);
             if !small {
                 ui.painter().text(r.center() + vec2(10., 0.), egui::Align2::CENTER_CENTER, title, crate::theme::semibold(12.5), ink);
@@ -185,7 +185,7 @@ fn new_hs_button(ui: &mut egui::Ui) -> bool {
     if response.hovered() {
         ui.painter().rect_filled(rect, crate::theme::RADIUS_SMALL, p.hover);
     }
-    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "+", FontId::proportional(18.), p.accent);
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "+", FontId::proportional(18.), p.accent_text_on(p.hover));
     response.on_hover_text("Choose a name and starter for a new hitsound difficulty").clicked()
 }
 
@@ -224,7 +224,7 @@ fn tab(ui: &mut egui::Ui, text: &str, active: bool, dot: bool, tip: &str) -> boo
     };
     ui.painter().rect(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill, Stroke::NONE, egui::StrokeKind::Inside);
     if active {
-        ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(2., p.accent));
+        ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(2., p.accent_text()));
     }
     if dot {
         ui.painter().circle_filled(egui::pos2(rect.left() + 12.0, rect.center().y), 3.0, p.secondary);

@@ -162,7 +162,7 @@ pub(super) fn show_panel_header(
                 let can_flatten = env.points.len() > 1;
                 let flat_vol = env.points.first().map_or(100, |pt| pt.volume);
                 ui.scope_builder(egui::UiBuilder::new().max_rect(flat_rect), |ui| {
-                    let btn = egui::Button::new(egui::RichText::new("Flatten").size(11.5).color(if can_flatten { p.secondary } else { p.disabled }))
+                    let btn = egui::Button::new(egui::RichText::new("Flatten").size(11.5).color(if can_flatten { p.secondary } else { p.text }))
                         .fill(p.control)
                         .stroke(Stroke::NONE)
                         .corner_radius(crate::theme::RADIUS_SMALL)

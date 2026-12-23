@@ -38,7 +38,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
 
     // 2. Post-edit live waveform (or source highlighted when A/B Original is active).
     let active_wave = if snap.ab_original { &snap.source_waveform } else { &snap.edited_waveform };
-    let active_color = if snap.ab_original { p.secondary } else { p.accent };
+    let active_color = if snap.ab_original { p.secondary } else { p.accent_text() };
     draw_waveform_columns(&painter, inner, mid_y, half_h, active_wave, active_color);
 
     // 3. Trim handles and fade slope overlays in source-time coordinates.

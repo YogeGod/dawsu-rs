@@ -142,7 +142,7 @@ impl MidiImport {
                                         if on { self.selected.push(track.index) } else { self.selected.retain(|&i| i != track.index) }
                                     }
                                     if track.is_drum {
-                                        let tint = egui::Color32::from_rgba_unmultiplied(79, 168, 255, 41);
+                                        let tint = p.accent.gamma_multiply(0.16);
                                         egui::Frame::new()
                                             .fill(tint)
                                             .corner_radius(crate::theme::RADIUS_SMALL)

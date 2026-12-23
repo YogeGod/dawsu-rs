@@ -6,16 +6,46 @@ use crate::volume_handles::{ActiveDrag, Config, OverlayGeometry};
 use dawsu_editor::volume_transform::{TransformMode, ValueBounds, hud_readout};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Stroke};
 
-pub(crate) const CYAN: Color32 = Color32::from_rgb(0x5a, 0xc8, 0xfa);
-pub(crate) const YELLOW: Color32 = Color32::from_rgb(0xff, 0xd6, 0x0a);
-pub(crate) const BOX_FILL: Color32 = Color32::from_rgba_premultiplied(7, 16, 20, 20);
-pub(crate) const BOX_BORDER: Color32 = Color32::from_rgba_premultiplied(59, 130, 163, 166);
+/// The colors of the handles and the guides, from the scheme in use.
+pub(crate) struct Look {
+    /// The guides: the accent, readable on the lane.
+    pub line: Color32,
+    /// The pivot, and what Alt changes.
+    pub alt: Color32,
+    pub box_fill: Color32,
+    pub box_edge: Color32,
+    pub pill: Color32,
+    pub pill_edge: Color32,
+    pub pill_lit: Color32,
+    /// The accent on a lit pill, on the readout, and on the rail and the Alt chip.
+    pub lit_ink: Color32,
+    pub pill_ink: Color32,
+    pub rail_ink: Color32,
+    pub rail: Color32,
+    pub icon: Color32,
+}
+
+impl Look {
+    pub fn of(p: &crate::theme::Palette) -> Self {
+        let (pill_lit, _, lit_ink) = crate::ribbon::active_face(p);
+        Self {
+            line: p.accent_text_on(p.volume),
+            alt: p.warning,
+            box_fill: p.accent_text_on(p.volume).gamma_multiply(0.08),
+            box_edge: p.accent_text_on(p.volume).gamma_multiply(0.65),
+            pill: p.chrome,
+            pill_edge: p.selected,
+            pill_lit,
+            lit_ink,
+            pill_ink: p.accent_text_on(p.chrome),
+            rail_ink: p.accent_text(),
+            rail: p.panel,
+            icon: p.secondary,
+        }
+    }
+}
+
 pub(crate) const GHOST_FILL: Color32 = Color32::from_rgba_premultiplied(36, 36, 36, 36);
-pub(crate) const PILL_FILL: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1f);
-pub(crate) const PILL_BORDER: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x41);
-pub(crate) const PILL_ACTIVE_FILL: Color32 = Color32::from_rgb(0x08, 0x42, 0x66);
-pub(crate) const RAIL_FILL: Color32 = Color32::from_rgb(0x15, 0x15, 0x17);
-pub(crate) const ICON_IDLE: Color32 = Color32::from_rgb(0xc7, 0xc7, 0xcc);
 
 pub(crate) fn paint_pivot_guide(
     painter: &egui::Painter,
@@ -24,6 +54,7 @@ pub(crate) fn paint_pivot_guide(
     cfg: &Config<'_>,
     x_of: &impl Fn(f64) -> f32,
     y_of: &impl Fn(f32) -> f32,
+    look: &Look,
 ) {
     let x0 = geom.box_rect.left();
     let x1 = geom.box_rect.right();
@@ -39,8 +70,8 @@ pub(crate) fn paint_pivot_guide(
             let lx = x_of(drag.t_min).clamp(x0, x1);
             let p_left = Pos2::new(lx, y_of(clamp_v(left_v + drag.last_delta_v)));
             let p_right = Pos2::new(ax, y_of(clamp_v(right_v)));
-            dashed_line(painter, p_left, p_right, Stroke::new(1.5, CYAN), 5.0, 4.0);
-            painter.circle_filled(p_right, 4.0, YELLOW);
+            dashed_line(painter, p_left, p_right, Stroke::new(1.5, look.line), 5.0, 4.0);
+            painter.circle_filled(p_right, 4.0, look.alt);
         }
         TransformMode::TiltRight => {
             let left_v = drag.originals.first().map_or(mean, |o| f64::from(o.2));
@@ -49,38 +80,48 @@ pub(crate) fn paint_pivot_guide(
             let rx = x_of(drag.t_max).clamp(x0, x1);
             let p_left = Pos2::new(ax, y_of(clamp_v(left_v)));
             let p_right = Pos2::new(rx, y_of(clamp_v(right_v + drag.last_delta_v)));
-            dashed_line(painter, p_left, p_right, Stroke::new(1.5, CYAN), 5.0, 4.0);
-            painter.circle_filled(p_left, 4.0, YELLOW);
+            dashed_line(painter, p_left, p_right, Stroke::new(1.5, look.line), 5.0, 4.0);
+            painter.circle_filled(p_left, 4.0, look.alt);
         }
         TransformMode::CompressLeft | TransformMode::CompressRight | TransformMode::ScaleAroundRelativeCenter => {
             let y = y_of(mean as f32);
-            dashed_line(painter, Pos2::new(x0, y), Pos2::new(x1, y), Stroke::new(1.5, YELLOW), 5.0, 4.0);
+            dashed_line(painter, Pos2::new(x0, y), Pos2::new(x1, y), Stroke::new(1.5, look.alt), 5.0, 4.0);
         }
         TransformMode::ScaleAroundAbsoluteCenter => {
             let y = y_of(bounds.abs_center as f32);
-            dashed_line(painter, Pos2::new(x0, y), Pos2::new(x1, y), Stroke::new(1.5, CYAN), 5.0, 4.0);
+            dashed_line(painter, Pos2::new(x0, y), Pos2::new(x1, y), Stroke::new(1.5, look.line), 5.0, 4.0);
         }
         TransformMode::ScaleVertically => {
             let y = y_of(bounds.floor as f32);
-            dashed_line(painter, Pos2::new(x0, y), Pos2::new(x1, y), Stroke::new(1.5, CYAN), 5.0, 4.0);
+            dashed_line(painter, Pos2::new(x0, y), Pos2::new(x1, y), Stroke::new(1.5, look.line), 5.0, 4.0);
         }
         TransformMode::MoveVertically => {
             let y = y_of(clamp_v(mean + drag.last_delta_v));
-            dashed_line(painter, Pos2::new(x0, y), Pos2::new(x1, y), Stroke::new(1.5, CYAN), 5.0, 4.0);
+            dashed_line(painter, Pos2::new(x0, y), Pos2::new(x1, y), Stroke::new(1.5, look.line), 5.0, 4.0);
         }
     }
 }
 
-pub(crate) fn paint_alt_chip(painter: &egui::Painter, box_rect: Rect, alt: bool) {
+pub(crate) fn paint_alt_chip(painter: &egui::Painter, box_rect: Rect, alt: bool, look: &Look) {
     let chip_rect = Rect::from_min_size(Pos2::new(box_rect.left() + 6.0, box_rect.bottom() - 20.0), egui::vec2(114.0, 16.0));
-    let chip_border = if alt { CYAN } else { PILL_BORDER };
-    let chip_ink = if alt { CYAN } else { Color32::from_rgb(0x9a, 0x9a, 0xa2) };
-    painter.rect_filled(chip_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), Color32::from_rgba_unmultiplied(21, 21, 23, 215));
+    let chip_border = if alt { look.rail_ink } else { look.pill_edge };
+    let chip_ink = if alt { look.rail_ink } else { look.icon };
+    painter.rect_filled(chip_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), look.rail);
     painter.rect_stroke(chip_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), Stroke::new(1.0, chip_border), egui::StrokeKind::Inside);
     painter.text(chip_rect.center(), Align2::CENTER_CENTER, "Alt: Compress / Rel", FontId::proportional(9.5), chip_ink);
 }
 
-pub(crate) fn paint_hud_pill(ui: &egui::Ui, painter: &egui::Painter, drag: &ActiveDrag, geom: &OverlayGeometry, lane: Rect, bounds: ValueBounds, suffix: &str) {
+#[expect(clippy::too_many_arguments, reason = "the pill needs the drag, its place and the look")]
+pub(crate) fn paint_hud_pill(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    drag: &ActiveDrag,
+    geom: &OverlayGeometry,
+    lane: Rect,
+    bounds: ValueBounds,
+    suffix: &str,
+    look: &Look,
+) {
     let text = hud_readout(drag.last_mode, drag.last_delta_v, bounds, suffix);
     let galley = ui.painter().layout_no_wrap(text, crate::theme::semibold(11.5), Color32::WHITE);
     let hud_w = galley.size().x + 14.0;
@@ -95,8 +136,8 @@ pub(crate) fn paint_hud_pill(ui: &egui::Ui, painter: &egui::Painter, drag: &Acti
     };
     let max_x = (lane.right() - hud_w - 4.0).max(lane.left() + 4.0);
     let rect = Rect::from_min_size(Pos2::new(x.clamp(lane.left() + 4.0, max_x), y), egui::vec2(hud_w, hud_h));
-    painter.rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), PILL_FILL);
-    painter.rect_stroke(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), Stroke::new(1.0, CYAN), egui::StrokeKind::Inside);
+    painter.rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), look.pill);
+    painter.rect_stroke(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), Stroke::new(1.0, look.pill_ink), egui::StrokeKind::Inside);
     painter.galley(Pos2::new(rect.left() + 7.0, rect.center().y - galley.size().y * 0.5), galley, Color32::WHITE);
 }
 

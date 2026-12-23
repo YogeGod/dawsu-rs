@@ -306,13 +306,13 @@ fn left_maps_pane(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView
                         let (rect, resp) = ui.allocate_exact_size(egui::vec2(row_w, 26.0), Sense::click());
                         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, item.active, &item.name));
                         let fill = if item.active {
-                            Color32::from_rgba_unmultiplied(90, 200, 250, 26)
+                            p.accent_mark().gamma_multiply(0.1)
                         } else if resp.hovered() {
                             p.hover
                         } else {
                             Color32::TRANSPARENT
                         };
-                        let stroke = if item.active { Stroke::new(1.0, p.accent) } else { Stroke::NONE };
+                        let stroke = if item.active { Stroke::new(1.0, p.accent_mark()) } else { Stroke::NONE };
                         ui.painter().rect(rect, CornerRadius::same(RADIUS_SMALL), fill, stroke, egui::StrokeKind::Inside);
                         let ink = if item.active { p.text } else { p.secondary };
                         let mut job = egui::text::LayoutJob::simple_singleline(
@@ -401,15 +401,10 @@ fn confirm_remove(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView
 
 pub(crate) fn sidebar_btn(ui: &mut egui::Ui, label: &str, width: f32, enabled: bool, danger: bool) -> egui::Response {
     let p = crate::theme::palette();
-    let ink = if !enabled {
-        p.disabled
-    } else if danger {
-        p.error
-    } else {
-        p.text
-    };
-    let fill = if danger && enabled { Color32::from_rgba_unmultiplied(255, 69, 58, 28) } else { p.control };
-    let stroke = if danger && enabled { Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 69, 58, 120)) } else { Stroke::new(1.0, p.border) };
+    let wash = p.panel.lerp_to_gamma(p.error, 0.11);
+    let ink = if danger && enabled { crate::schemes::text_on(p.error, wash) } else { p.text };
+    let fill = if danger && enabled { wash } else { p.control };
+    let stroke = if danger && enabled { Stroke::new(1.0, p.error.gamma_multiply(0.47)) } else { Stroke::new(1.0, p.border) };
     ui.add_enabled(
         enabled,
         egui::Button::new(RichText::new(label).size(11.5).color(ink)).fill(fill).stroke(stroke).corner_radius(RADIUS_SMALL).min_size(egui::vec2(width, 25.0)),

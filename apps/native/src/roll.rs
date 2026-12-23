@@ -924,7 +924,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                                 p.control
                             };
                             ui.painter().rect(pr, RADIUS_SMALL, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
-                            let ink = if track.is_some() { p.text } else { p.disabled };
+                            let ink = p.text;
                             if let Some(icon) = crate::chrome::icon(ui.ctx(), "Piano") {
                                 ui.painter().image(
                                     icon.id(),
@@ -962,7 +962,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                                     t.id(),
                                     Rect::from_center_size(er.center(), egui::vec2(15.0, 15.0)),
                                     Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                    if loaded { p.text } else { p.disabled },
+                                    p.text,
                                 );
                             }
                             resp
@@ -1183,8 +1183,8 @@ pub fn inspector_footer(ui: &mut egui::Ui, app: &mut Application, roll: &mut Rol
         let full_w = ui.available_width().max(120.0);
         if !checks_banner.is_empty() {
             let (cr, cresp) = ui.allocate_exact_size(egui::vec2(full_w, 30.0), egui::Sense::click());
-            let fill = Color32::from_rgba_unmultiplied(255, 214, 10, if cresp.hovered() { 28 } else { 15 });
-            let border = Color32::from_rgba_unmultiplied(255, 214, 10, 115);
+            let fill = p.warning.gamma_multiply(if cresp.hovered() { 0.11 } else { 0.06 });
+            let border = p.warning.gamma_multiply(0.45);
             ui.painter().rect(cr, RADIUS_SMALL, fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
             ui.painter().text(
                 Pos2::new(cr.left() + 10.0, cr.center().y),

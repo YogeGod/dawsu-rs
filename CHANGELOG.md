@@ -72,6 +72,10 @@
 - In Keysounds, **Media** and the Sample Editor no longer change a hitsound lane you can't see. Assigning, adding, replacing and deleting samples wait until you switch to Hitsounds or Drums, and dawsu! says so. **Save WAV copy…** works everywhere.
 - A yellow **Skin sounds only** sign at the bottom shows while you hear the skin instead of the map's own sounds. Click it to turn that off.
 - A lit **M** is now blue and a lit **S** yellow on the Song row, in Drum Map Setup and for the two layers in the Sample Editor too, as on every lane.
+- **Every color scheme shows what is on.** In Grey, Slate, Teal and the others, lit buttons, error text and switched-off buttons were hard to see. Now you can read them in all six, and with your own **Accent Color** too.
+- **The Mixer uses your color scheme.** The list in **Media**, the volume handles, Drum Map Setup and the spectrum do too. Before, they kept their own blue.
+- A lane you don't hear has a grey name in the Mixer. A lit **S** there is the same yellow as on the lanes, and every **M** and **S** has an edge.
+- An empty checkbox or round button has an outline, also in the menus.
 
 ## 2.4.0-beta.1 (2026-12-21)
 

@@ -21,6 +21,7 @@ The default colour scheme is **Obsidian** (`theme::DARK`), with 6 built-in schem
 | Controls / hover / selected | `control` / `hover` / `selected` | `#242428` / `#303036` / `#3a3a41` |
 | Hairlines / major dividers / ruler | `border` / `major` / `ruler` | `#2b2b30` / `#34343a` / `#08080a` |
 | Text hierarchy | `text` / `secondary` / `muted` / `disabled` | `#f5f5f7` / `#c7c7cc` / `#98989f` / `#6e6e75` |
+| Outline of an empty checkbox or round button | `outline` | `#6e6e75` |
 | Active accent & focus | `accent` / `accent_ink` / `focus` | `#5ac8fa` / `#08080a` / `#8ee0ff` |
 | Transport & status | `play` / `warning` / `error` | `#34c759` / `#ffd60a` / `#ff453a` |
 | Cycle & locators | `locator` / `cycle` / `reverse` | `#8e8e96` / `#ffd60a` / `#ff453a` |
@@ -34,6 +35,10 @@ Hit diamonds and volume controller bars interpolate across three stops (`theme::
 - Muted hits use neutral grey `MUTED_HIT` (`#858585`)
 
 Custom accent and focus colours automatically elevate to a **4.5:1** contrast floor when drawn as text or focus outlines (`Palette::accent_text`, `Palette::accent_text_on`, `Palette::focus_text`).
+
+Every scheme keeps error text at 4.5:1 on `panel` and `chrome`, side text (`muted`) at 4.5:1 there and on the toolbar, `disabled` at 3:1 on `control`, and the outline of an empty box at 3:1 on `chrome` (`schemes::native_palette`). On any other fill, lift the ink with `schemes::text_on`. The accent as an edge, a mark or a wash is `Palette::accent_mark`. Inside a switched-off `ui`, which egui fades by half, use `theme::off_ink`.
+
+The toolbar, the panel buttons, the difficulty strip, Media and the Mixer take a lit button's fill, edge and ink from `ribbon::active_face`. Tabs and pills (`chrome::pill`, `segmented_tabs`) still use `selected`. The Mixer works its colors out from the palette in `mixer/look.rs`; only the Hitsounds orange, the meters and the grey fader caps are its own.
 
 ### Drum kit colors
 

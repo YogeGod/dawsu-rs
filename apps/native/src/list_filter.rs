@@ -77,7 +77,7 @@ pub fn bar(ui: &mut egui::Ui, id_salt: impl std::hash::Hash + std::fmt::Debug, p
                     tex.id(),
                     r,
                     egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                    if state.query.is_empty() { p.muted } else { p.accent },
+                    if state.query.is_empty() { p.muted } else { p.accent_text_on(p.chrome) },
                 );
             }
             let avail = (ui.available_width() - if state.query.is_empty() { 0.0 } else { 20.0 }).max(110.0);
@@ -142,7 +142,7 @@ pub fn chip(ui: &mut egui::Ui, id_salt: impl std::hash::Hash + std::fmt::Debug, 
                 ui.spacing_mut().item_spacing.x = 5.0;
                 if let Some(tex) = crate::chrome::icon(ui.ctx(), "Search") {
                     let (r, _) = ui.allocate_exact_size(vec2(12.0, 12.0), egui::Sense::hover());
-                    ui.painter().image(tex.id(), r, egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), if active { p.accent } else { p.muted });
+                    ui.painter().image(tex.id(), r, egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), if active { p.accent_text() } else { p.muted });
                 }
                 if active {
                     ui.label(RichText::new(&state.query).size(11.5).strong().color(p.text));

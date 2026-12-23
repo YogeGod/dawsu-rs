@@ -315,7 +315,7 @@ pub fn show_compact(
                     }
                     // Tauri's mode pill: the accent outline and a faint accent fill when on (small radius, one radius rule).
                     let text = egui::RichText::new(pill).size(if compact_snap { 11. } else { 13. }).family(crate::theme::semi_family()).color(p.text);
-                    let fill = if objects { egui::Color32::from_rgba_unmultiplied(56, 189, 248, 41) } else { p.control };
+                    let fill = if objects { p.accent.gamma_multiply(0.16) } else { p.control };
                     let stroke = egui::Stroke::new(1.0, if objects { p.accent } else { p.border });
                     let mode_w = if compact {
                         if keys || crate::ribbon::small_row(ui) { 40.0 } else { 46.0 }
@@ -451,11 +451,11 @@ pub fn show_compact(
 fn tool_button(ui: &mut egui::Ui, icon: &str, label: &str, on: bool, compact: bool, raised: bool) -> egui::Response {
     use egui::{Stroke, vec2};
     let p = crate::theme::palette();
-    let (active, outline) = crate::ribbon::active_face(&p);
+    let (active, outline, lit) = crate::ribbon::active_face(&p);
     let ink = if !ui.is_enabled() {
-        p.disabled
+        crate::theme::off_ink(ui)
     } else if on {
-        p.accent_text_on(active)
+        lit
     } else {
         p.secondary
     };
@@ -552,11 +552,11 @@ fn insert_volume_well(ui: &mut egui::Ui, app: &mut Application, current: i32, ma
         if crate::strip::separate_panel_row(ui.ctx()) {
             ui.spacing_mut().button_padding.x = 3.;
             if match_hit {
-                ui.visuals_mut().override_text_color = Some(p.accent);
+                ui.visuals_mut().override_text_color = Some(p.accent_text_on(p.toolbar_bg()));
             }
         } else {
             ui.add_space(if compact { 3.0 } else { 5.0 });
-            ui.label(egui::RichText::new(label).size(13.0).color(if match_hit { p.accent } else { p.muted })).on_hover_text(tip);
+            ui.label(egui::RichText::new(label).size(13.0).color(if match_hit { p.accent_text_on(p.toolbar_bg()) } else { p.muted })).on_hover_text(tip);
             ui.add_space(if compact { 2.0 } else { 3.0 });
         }
         let drag = ui.add(egui::DragValue::new(&mut vol).range(5..=100).suffix("%").speed(0.5)).on_hover_text(tip);

@@ -107,10 +107,13 @@ pub(crate) enum Style {
 pub(crate) fn button(ui: &mut egui::Ui, label: &str, size: egui::Vec2, style: Style, reason: Option<&str>, tip: &str) -> egui::Response {
     let p = crate::theme::palette();
     let (fill, ink, border) = match style {
-        _ if reason.is_some() => (Color32::from_rgb(34, 35, 41), Color32::from_rgb(156, 159, 172), Color32::from_rgb(54, 55, 64)),
-        Style::Assign => (Color32::from_rgb(101, 205, 252), Color32::from_rgb(12, 26, 33), Color32::from_rgb(115, 214, 255)),
-        Style::Group | Style::Toggle(true) => (Color32::from_rgb(24, 54, 68), Color32::from_rgb(143, 222, 253), Color32::from_rgb(50, 99, 122)),
-        _ => (p.control, p.text, Color32::from_rgb(59, 61, 72)),
+        _ if reason.is_some() => (p.control, crate::schemes::text_on(p.muted, p.control), p.major),
+        Style::Assign => (p.accent, p.accent_ink, p.accent),
+        Style::Group | Style::Toggle(true) => {
+            let (fill, edge, ink) = crate::ribbon::active_face(&p);
+            (fill, ink, edge.color)
+        }
+        _ => (p.control, p.text, p.selected),
     };
     let font = match style {
         Style::Assign => crate::theme::semibold(if size.x >= 157.0 && size.y < 48.0 { 13. } else { 12.5 }),
@@ -130,7 +133,11 @@ pub(crate) fn button(ui: &mut egui::Ui, label: &str, size: egui::Vec2, style: St
     ui.painter().rect(
         rect,
         crate::theme::RADIUS_SMALL,
-        if enabled && r.hovered() { fill.gamma_multiply(1.15) } else { fill },
+        match style {
+            _ if !enabled || !r.hovered() => fill,
+            Style::Assign => p.focus,
+            _ => fill.gamma_multiply(1.15),
+        },
         Stroke::new(if r.has_focus() { 2. } else { 1. }, stroke),
         egui::StrokeKind::Inside,
     );
@@ -211,7 +218,7 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
     ui.allocate_ui_with_layout(egui::vec2(w, height), egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.spacing_mut().item_spacing = egui::vec2(6., 6.);
         let (header, info) = ui.allocate_exact_size(egui::vec2(w, 46.), Sense::hover());
-        ui.painter().hline(header.x_range(), header.top(), Stroke::new(1., Color32::from_rgb(72, 75, 87)));
+        ui.painter().hline(header.x_range(), header.top(), Stroke::new(1., p.selected));
         ui.painter().text(header.left_top() + egui::vec2(0., 16.), egui::Align2::LEFT_CENTER, "Preview", FontId::proportional(12.), p.muted);
         let font = crate::theme::semibold(if wide { 14. } else { 13. });
         ui.painter().text(header.right_top() + egui::vec2(0., 16.), egui::Align2::RIGHT_CENTER, fit(ui, &footer.short, &font, w - 55.), font, p.text);
@@ -251,7 +258,7 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
                 ui.painter().hline(inner.x_range(), inner.center().y, Stroke::new(1., p.border));
             } else if let Some(wave) = snapshot.and_then(|s| s.wave.as_ref()) {
                 let snap = snapshot.expect("wave comes from the snapshot");
-                crate::browser::wave_paint::paint_wave(ui.painter(), inner, &wave.wave, Color32::from_rgb(84, 188, 232), 1.0);
+                crate::browser::wave_paint::paint_wave(ui.painter(), inner, &wave.wave, p.accent_text(), 1.0);
                 crate::browser::wave_paint::paint_attack(ui.painter(), inner, wave.attack, snap.duration_ms as f32);
                 if snap.playing && snap.duration_ms > 0.0 {
                     let px = inner.left() + inner.width() * (snap.position_ms / snap.duration_ms).clamp(0.0, 1.0) as f32;
@@ -271,6 +278,7 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
                 if !bars.is_empty() {
                     let step_w = f64::from(inner.width()) / bars.len() as f64;
                     let h = f64::from(inner.height());
+                    let wave = p.accent_text();
                     for (x, y, width, height) in bars {
                         let min_x = inner.left() + (x * step_w) as f32;
                         let bar_w = ((width * step_w) as f32).max(1.5);
@@ -278,9 +286,9 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
                         let bar_h = ((height * h) as f32).max(2.0);
                         let bar_rect = egui::Rect::from_min_size(egui::pos2(min_x, min_y), egui::vec2(bar_w, bar_h));
                         let color = match playhead_x {
-                            Some(px) if bar_rect.center().x <= px => p.accent,
+                            Some(px) if bar_rect.center().x <= px => wave,
                             Some(_) => Color32::from_rgba_unmultiplied(p.muted.r(), p.muted.g(), p.muted.b(), 140),
-                            None => Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), 185),
+                            None => wave.gamma_multiply(0.73),
                         };
                         ui.painter().rect_filled(bar_rect, CornerRadius::same(crate::theme::RADIUS_MARK), color);
                     }
@@ -318,7 +326,7 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
             }
         });
         if let Some(msg) = reason {
-            let color = if msg == "FLAC converts to WAV." { p.accent } else { p.warning };
+            let color = if msg == "FLAC converts to WAV." { p.accent_text() } else { p.warning };
             ui.allocate_ui_with_layout(egui::vec2(w, 18.), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.label(RichText::new(msg).size(12.).color(color));
             });
@@ -378,7 +386,7 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
                 }
                 if footer.can_delete_mapset
                     && ui
-                        .add_enabled(!footer.keysounds, egui::Button::new(RichText::new("Delete").color(p.error)))
+                        .add_enabled(!footer.keysounds, egui::Button::new(RichText::new("Delete").color(crate::schemes::text_on(p.error, p.control))))
                         .on_hover_text("Delete selected mapset samples after confirmation")
                         .on_disabled_hover_text(crate::browser::KEYSOUNDS_NO_DELETE)
                         .clicked()

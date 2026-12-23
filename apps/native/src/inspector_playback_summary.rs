@@ -142,7 +142,7 @@ fn layer_row(ui: &mut egui::Ui, sound: &ResolvedSoundSummary, tip: &str) {
     } else if sound.origin == SoundOrigin::AutoFallback {
         ("LayerWave", p.warning)
     } else {
-        ("LayerWave", p.accent)
+        ("LayerWave", p.accent_text())
     };
     crate::chrome::draw(ui, icon, rect.left_center() + egui::vec2(7., 0.), 14., tint);
     ui.painter().galley(rect.left_center() + egui::vec2(20., -galley.size().y / 2.), galley, ink);

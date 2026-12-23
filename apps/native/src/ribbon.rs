@@ -52,9 +52,15 @@ pub(crate) fn group_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) ->
         .inner
 }
 
-/// Apply the same accent wash to active workspace controls in every colour scheme.
-pub(crate) fn active_face(p: &theme::Palette) -> (Color32, Stroke) {
-    if *p == theme::DARK { (Color32::from_rgb(24, 52, 65), Stroke::new(1., Color32::from_rgb(47, 85, 104))) } else { (p.selected, Stroke::new(1., p.accent)) }
+/// A lit workspace button: a wash of the accent, its edge, and the accent for its icon and text,
+/// which reads on that wash in every color scheme.
+pub(crate) fn active_face(p: &theme::Palette) -> (Color32, Stroke, Color32) {
+    if *p == theme::DARK {
+        return (Color32::from_rgb(24, 52, 65), Stroke::new(1., Color32::from_rgb(47, 85, 104)), p.accent);
+    }
+    let fill = p.canvas.lerp_to_gamma(p.accent_mark(), 0.3);
+    let ink = p.accent_text_on(fill);
+    (fill, Stroke::new(1., fill.lerp_to_gamma(ink, 0.5)), ink)
 }
 
 /// Actions the workspace ribbon asks `Native` to perform after rendering.
@@ -439,10 +445,11 @@ pub(super) fn default_hitsound_mode_well(ui: &mut egui::Ui, app: &mut Applicatio
     let mut draw_btn = |ui: &mut egui::Ui| {
         let label = "Default";
         let font = theme::semibold(13.0);
+        let (lit, _, lit_ink) = active_face(&p);
         let ink = if busy {
             p.disabled
         } else if on {
-            p.accent_text_on(p.selected)
+            lit_ink
         } else {
             p.text
         };
@@ -451,7 +458,7 @@ pub(super) fn default_hitsound_mode_well(ui: &mut egui::Ui, app: &mut Applicatio
         let (rect, resp) = ui.allocate_exact_size(vec2(total_w, 28.0), if busy { Sense::hover() } else { Sense::click() });
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, !busy, on, "Default hitsounding"));
         let fill = if on {
-            active_face(&p).0
+            lit
         } else if !busy && resp.hovered() {
             p.hover
         } else {
@@ -461,7 +468,7 @@ pub(super) fn default_hitsound_mode_well(ui: &mut egui::Ui, app: &mut Applicatio
             ui.painter().rect_filled(rect, CornerRadius::same(theme::RADIUS_SMALL), fill);
         }
         let stroke = if on {
-            Stroke::new(1.0, p.accent)
+            Stroke::new(1.0, lit_ink)
         } else if narrow {
             Stroke::new(1.0, p.border)
         } else {
@@ -476,7 +483,7 @@ pub(super) fn default_hitsound_mode_well(ui: &mut egui::Ui, app: &mut Applicatio
                 tex.id(),
                 Rect::from_center_size(icon_center, Vec2::splat(14.0)),
                 Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                if on { p.accent } else { ink },
+                if on { lit_ink } else { ink },
             );
         }
         if let Some(g) = galley {
@@ -541,8 +548,8 @@ fn zone_switches_well(ui: &mut egui::Ui, app: &mut Application, mixer_active: bo
             ("PanelRight", show_browser, "Side Panel", "Toggle Side Panel (Media, History, Bookmarks, Difficulty)", 2u8),
         ];
         for (icon, on, label, tip, which) in zones {
-            let ink = if on { p.accent } else { p.muted };
-            let (fill, stroke) = active_face(&p);
+            let (fill, stroke, lit) = active_face(&p);
+            let ink = if on { lit } else { p.muted };
             let size = if small_row(ui) { vec2(23., 28.) } else { ZONE_BTN_SIZE };
             let btn = chrome::icon_button(ui, icon, size, 15.0, Color32::TRANSPARENT, fill, on, ink);
             if on {

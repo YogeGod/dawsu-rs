@@ -42,7 +42,13 @@ pub fn playhead_group_compact(ui: &mut egui::Ui, app: &mut Application, follow: 
                     egui::Color32::TRANSPARENT,
                     on_fill,
                     on,
-                    if on { p.accent_ink } else { p.secondary },
+                    if !on {
+                        p.secondary
+                    } else if on_fill == p.warning {
+                        egui::Color32::BLACK
+                    } else {
+                        p.accent_ink
+                    },
                 );
                 btn.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, on, label));
                 btn.on_hover_text(tip).on_disabled_hover_text(disabled_tip).clicked()
@@ -436,11 +442,11 @@ fn selection_cell(ui: &mut egui::Ui, stamp: &str, summary: Option<(usize, f64)>,
         Some((count, start)) => (if count == 1 { "1 hit".to_owned() } else { format!("{count} hits") }, clock(start)),
         None => ("Selection".to_owned(), parse_time(stamp).map(clock).unwrap_or_else(|| short_stamp(stamp))),
     };
-    let title = ui.painter().layout_no_wrap(caption, crate::theme::semibold(12.), p.accent);
+    let title = ui.painter().layout_no_wrap(caption, crate::theme::semibold(12.), p.accent_text());
     let readout = ui.painter().layout_no_wrap(time, egui::FontId::monospace(if compact { 12. } else { 13. }), p.text);
     let width = title.size().x.max(readout.size().x).max(if compact { 66. } else { 80. });
     let (rect, value) = ui.allocate_exact_size(egui::vec2(width, 34.), egui::Sense::click());
-    ui.painter().galley(rect.left_center() - egui::vec2(0., 8. + title.size().y / 2.), title, p.accent);
+    ui.painter().galley(rect.left_center() - egui::vec2(0., 8. + title.size().y / 2.), title, p.accent_text());
     ui.painter().galley(rect.left_center() + egui::vec2(0., 8. - readout.size().y / 2.), readout, p.text);
     // A screen reader hears the full stamp and what a click does, not the cut readout.
     let action = if compact { "Copy selection" } else { "Copy" };

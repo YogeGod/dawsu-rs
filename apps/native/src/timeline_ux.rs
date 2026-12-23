@@ -179,7 +179,10 @@ pub fn paint_song_header(ui: &mut egui::Ui, painter: &egui::Painter, app: &Appli
         let (lit, lit_ink) = match text {
             "M" => (p.accent, p.accent_ink),
             "S" => (p.warning, Color32::BLACK),
-            _ => (crate::ribbon::active_face(p).0, p.accent),
+            _ => {
+                let (fill, _, ink) = crate::ribbon::active_face(p);
+                (fill, ink)
+            }
         };
         head_painter.rect_filled(r, crate::theme::RADIUS_SMALL, if on { lit } else { p.control });
         let ink = if on {
@@ -489,7 +492,7 @@ pub fn paint_draw_snap_guide(painter: &egui::Painter, main: Rect, time_left: f32
 /// Paints a crisp non-interactive floating tool icon badge beside the mouse pointer on the Tooltip
 /// layer for the effective active tool (including live `Alt` Draw/Drumstick override).
 pub fn paint_tool_cursor_badge(ctx: &egui::Context, pointer: Pos2, tool: ToolKind, alt_override: bool, p: &Palette) {
-    let ink = if alt_override { p.accent } else { p.text };
+    let ink = if alt_override { p.accent_text() } else { p.text };
     if tool == ToolKind::Draw {
         paint_tool_cursor_sprite(ctx, pointer, "Drumstick", DRUMSTICK_HOTSPOT, "dawsu-drumstick-cursor", ink);
         return;
@@ -509,7 +512,7 @@ pub fn paint_tool_cursor_badge(ctx: &egui::Context, pointer: Pos2, tool: ToolKin
 /// Paints the floating cursor sprite (`Pencil` in Draw) or tool badge (`Scissors` / `Eraser`) for
 /// the Keysounds piano roll.
 pub fn paint_keysound_tool_cursor_badge(ctx: &egui::Context, pointer: Pos2, tool: crate::tools::KeysoundTool, alt_override: bool, p: &Palette) {
-    let ink = if alt_override { p.accent } else { p.text };
+    let ink = if alt_override { p.accent_text() } else { p.text };
     if tool == crate::tools::KeysoundTool::Draw {
         paint_tool_cursor_sprite(ctx, pointer, "Pencil", PENCIL_HOTSPOT, "dawsu-pencil-cursor", ink);
         return;
