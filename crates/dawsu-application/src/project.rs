@@ -350,6 +350,10 @@ pub(crate) struct ProjectHit {
 #[derive(Serialize, Deserialize)]
 struct FileData {
     version: u32,
+    /// The full path of the map, as `Document::path` has it: the file name is only its hash. Never
+    /// in a project file ([`encode`]). Older builds ignore the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    map: Option<String>,
     settings: SessionSettings,
 }
 
@@ -362,9 +366,14 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<SessionSettings, String> {
     Ok(data.settings)
 }
 
-/// The bytes of a session file.
+/// The bytes of a session file, without the path of its map.
 pub(crate) fn encode(settings: &SessionSettings) -> Result<Vec<u8>, String> {
-    let bytes = serde_json::to_vec_pretty(&FileData { version: file_version(settings), settings: settings.clone() }).map_err(|e| e.to_string())?;
+    encode_for(None, settings)
+}
+
+fn encode_for(map: Option<&Path>, settings: &SessionSettings) -> Result<Vec<u8>, String> {
+    let map = map.and_then(Path::to_str).map(str::to_owned);
+    let bytes = serde_json::to_vec_pretty(&FileData { version: file_version(settings), map, settings: settings.clone() }).map_err(|e| e.to_string())?;
     if bytes.len() as u64 > MAX_PROJECT_BYTES { Err("Session exceeds the supported size limit".into()) } else { Ok(bytes) }
 }
 
@@ -431,6 +440,7 @@ struct LegacyTimeSignature {
 #[derive(Clone)]
 pub(crate) struct Project {
     path: PathBuf,
+    map: PathBuf,
     expected: Option<Vec<u8>>,
     pub has_saved_file: bool,
     pub settings: SessionSettings,
@@ -487,7 +497,7 @@ impl Project {
         } else {
             (SessionSettings::default(), false)
         };
-        Ok(Self { path, expected, has_saved_file, settings, kept_links: Vec::new(), accepted_versions: Default::default() })
+        Ok(Self { path, map: map.to_owned(), expected, has_saved_file, settings, kept_links: Vec::new(), accepted_versions: Default::default() })
     }
 
     pub(super) fn path(&self) -> &Path {
@@ -499,6 +509,19 @@ impl Project {
         let path = root.join(format!("{}.json", path_digest(map)));
         let markers = OFFSET_MARKERS.map(|marker| path.with_extension(marker));
         std::iter::once(path).chain(markers).collect()
+    }
+
+    /// The map a session file belongs to, read from its first lines. None for a file of an older
+    /// build, and for one that does not have the name of the map it gives.
+    #[cfg_attr(not(test), expect(dead_code, reason = "finding a renamed map (plan of 2026-12-23, round 4) reads it"))]
+    pub(crate) fn map_of(file: &Path) -> Option<PathBuf> {
+        let mut head = Vec::new();
+        File::open(file).ok()?.take(4096).read_to_end(&mut head).ok()?;
+        let head = String::from_utf8_lossy(&head);
+        let (before, map) = head.split_once("\"map\":")?;
+        let map = serde_json::Deserializer::from_str(map).into_iter::<String>().next()?.ok()?;
+        let map = PathBuf::from(map);
+        (!before.contains("\"settings\"") && file.file_stem()?.to_str()? == path_digest(&map)).then_some(map)
     }
 
     pub(super) fn check_current(&self) -> Result<(), String> {
@@ -520,10 +543,11 @@ impl Project {
         if self.settings == settings {
             return finish();
         }
-        let bytes = encode(&settings)?;
+        let bytes = encode_for(Some(&self.map), &settings)?;
         let folder = self.path.parent().expect("project path has a folder");
         fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-        if let Some(expected) = &self.expected {
+        // A file that is gone holds nothing to protect: it is made again.
+        if let Some(expected) = self.expected.as_ref().filter(|_| !matches!(self.path.try_exists(), Ok(false))) {
             match safe_write::replace(&self.path, expected, &bytes, &BackupPolicy::new(folder.join("backups"), 5)).map_err(|e| e.to_string())? {
                 WriteOutcome::Saved { .. } => {}
                 WriteOutcome::ChangedOnDisk => {
@@ -768,7 +792,7 @@ mod tests {
 
     #[test]
     fn a_project_file_without_left_out_moments_loads_and_the_record_round_trips() {
-        let scratch = Scratch::new("project-unwritten");
+        let scratch = Scratch::new("project-left-out");
         let map = scratch.path("map.osu");
         let path = scratch.dir().join(format!("{}.json", path_digest(&map)));
         // A project an older build wrote has no `unwritten` field.
@@ -789,6 +813,46 @@ mod tests {
         assert_eq!(reloaded.settings.unwritten, Some(unwritten));
         let file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(file["version"], 1);
+    }
+
+    #[test]
+    fn a_saved_session_names_its_map_and_an_old_one_still_loads() {
+        let scratch = Scratch::new("project-map");
+        let map = scratch.path("mäp [Hard].osu");
+        fs::write(&map, b"osu file format v14\n").unwrap();
+        let map = map.canonicalize().unwrap();
+        let path = scratch.dir().join(format!("{}.json", path_digest(&map)));
+        fs::write(&path, br#"{"version":1,"settings":{"song_offset":3.0,"unanchored":null}}"#).unwrap();
+        assert_eq!(Project::map_of(&path), None, "a session of an older dawsu!");
+        let mut project = Project::load(scratch.dir(), None, &map).unwrap();
+        assert_eq!(project.settings.song_offset, 3.0);
+        project.save(SessionSettings { song_offset: 4.0, ..project.settings.clone() }).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        let file: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(file["map"].as_str(), map.to_str(), "exactly as Document::path has it");
+        assert_eq!(file["version"], 1);
+        assert_eq!(Project::map_of(&path), Some(map.clone()));
+        assert_eq!(Project::load(scratch.dir(), None, &map).unwrap().settings.song_offset, 4.0);
+        assert!(!String::from_utf8(encode(&project.settings).unwrap()).unwrap().contains("\"map\""), "a project file gets no path");
+
+        // The session of another map, copied to a new name, does not say whose it is.
+        let other = scratch.dir().join(format!("{}.json", path_digest(&scratch.path("other.osu"))));
+        fs::write(&other, &bytes).unwrap();
+        assert_eq!(Project::map_of(&other), None);
+        assert_eq!(Project::map_of(&scratch.path("none.json")), None);
+    }
+
+    #[test]
+    fn a_session_file_that_vanished_is_made_again_by_the_next_save() {
+        let scratch = Scratch::new("project-vanished");
+        let map = scratch.path("map.osu");
+        let mut project = Project::load(scratch.dir(), None, &map).unwrap();
+        project.save(SessionSettings { song_offset: 5.0, ..SessionSettings::default() }).unwrap();
+        fs::remove_file(project.path()).unwrap();
+        project.save(SessionSettings { song_offset: 6.0, ..project.settings.clone() }).unwrap();
+        assert_eq!(Project::load(scratch.dir(), None, &map).unwrap().settings.song_offset, 6.0);
+        project.save(SessionSettings { song_offset: 7.0, ..project.settings.clone() }).unwrap();
+        assert_eq!(Project::load(scratch.dir(), None, &map).unwrap().settings.song_offset, 7.0);
     }
 
     #[test]

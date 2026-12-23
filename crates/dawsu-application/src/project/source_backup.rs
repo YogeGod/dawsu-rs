@@ -14,7 +14,7 @@ fn keep(path: &Path, bytes: &[u8]) -> Result<(), String> {
 impl Project {
     pub(crate) fn keep_source_pair(&self, map: &[u8], audio: &BTreeMap<PathBuf, String>, settings: Option<&SessionSettings>) -> Result<(), String> {
         let bytes = match settings {
-            Some(next) => serde_json::to_vec_pretty(&FileData { version: file_version(next), settings: next.clone() }).map_err(|e| e.to_string())?,
+            Some(next) => encode(next)?,
             None => match &self.expected {
                 Some(previous) => previous.clone(),
                 None => return Ok(()),
