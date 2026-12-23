@@ -255,7 +255,8 @@ impl DrumView {
                 if let Some(art) = instrument_kit_by_name(&name) {
                     current_mapset(app, expected_map)?;
                     // Each kit has row ids of its own: Undo finds the drums of an arrangement by them.
-                    let kit = INSTRUMENT_KIT_PRESETS.iter().position(|&k| k == name).unwrap_or_default();
+                    // Number 0 is what older versions gave every kit.
+                    let kit = INSTRUMENT_KIT_PRESETS.iter().position(|&k| k == name).map_or(0, |i| i + 1);
                     let mut seq = 0u64;
                     let mut next_id = || {
                         seq += 1;

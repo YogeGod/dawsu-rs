@@ -400,6 +400,8 @@ fn the_fader_of_a_folded_lane_keeps_the_balance_of_its_sounds() {
         for (i, gain) in [0.0, 0.8, 1.6].into_iter().enumerate() {
             kit.app.set_lane_gain(plays[i].clone(), gain);
         }
+        crate::presentation::set_row_gain(&mut kit.app, kit.scene[0], 0.0);
+        assert_eq!(gains(&kit), [0.0, 0.8, 1.6], "a fader that is down already changes nothing");
         for step in 1..=steps {
             crate::presentation::set_row_gain(&mut kit.app, kit.scene[0], step as f32 / steps as f32);
         }
@@ -418,6 +420,18 @@ fn undoing_an_arrangement_leaves_another_kit_alone() {
     let other = kit.drums.active_map(&kit.app).unwrap().rows.clone();
     kit.undo();
     assert_eq!(kit.drums.active_map(&kit.app).unwrap().rows, other);
+
+    // The same with a map whose rows have the ids of the grouped one, as two imported files do.
+    kit.act(DrumMapAction::LoadBuiltin { name: "GGD Matt Garstka".into() });
+    kit.act(DrumMapAction::GroupRows { rows: vec![2, 3, 4] });
+    let mut twin = kit.drums.active_map(&kit.app).unwrap().clone();
+    twin.id = "d0000009-0000-4000-8000-000000000001".into();
+    twin.name = "Another file".into();
+    twin.rows.iter_mut().for_each(|row| row.piece = Some("Its own".into()));
+    let json = dawsu_hitsounding::drums::write_dawsudrum(&twin).unwrap();
+    kit.app.set_saved_drum_map(Some(json.clone()), Some(true));
+    kit.app.undo_with_layout().unwrap();
+    assert_eq!(kit.app.saved_drum_map().0, Some(json.as_str()));
 }
 
 #[test]

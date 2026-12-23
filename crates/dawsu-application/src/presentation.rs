@@ -517,6 +517,9 @@ fn set_piece_gain(app: &mut Application, row: usize, gain: f32) {
     }
     let Some(main) = lanes.first() else { return };
     let main_now = app.lane_gain(main);
+    if gain <= 0.0 && main_now <= 0.0 {
+        return; // Q-Link sends the 0 of a fader that is down already.
+    }
     let loudest = lanes.iter().map(|lane| app.lane_gain(lane)).fold(FLOOR, f32::max);
     // With only the main sound off there is no balance to it, so it comes up level with the loudest.
     let from = if main_now <= 0.0 && loudest > 20.0 * FLOOR { loudest } else { main_now.max(FLOOR) };
