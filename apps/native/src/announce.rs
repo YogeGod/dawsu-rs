@@ -90,7 +90,7 @@ fn output_announcement(status: &str) -> Option<(&'static str, String)> {
 /// Toast tone for a write announcement: `"warning"` when an `.osz` exceeds the Bancho limit or an
 /// Export left something out, else `"success"`.
 pub fn toast_tone(title: &str, body: &str) -> &'static str {
-    let left_out = ["the sound the map had", "not in [Hitsounds]", " skipped,"].iter().any(|part| body.contains(part));
+    let left_out = ["the sound the map had", "not in [Hitsounds]", " skipped,", "no Level curves"].iter().any(|part| body.contains(part));
     if title == "Exported .osz" && body.contains("over limit") || title != "Saved" && title != "Exported .osz" && left_out { "warning" } else { "success" }
 }
 

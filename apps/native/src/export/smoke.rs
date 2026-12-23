@@ -153,6 +153,70 @@ fn start_writing(harness: &mut Harness<'_, Native>, label: &str) {
     step_until(harness, Duration::from_secs(10), |native| native.export.writing.is_some());
 }
 
+/// Waits for the write to fail. It mostly ends before the next frame, the one that sees a change
+/// made just now.
+fn fails_to_write(harness: &mut Harness<'_, Native>) {
+    std::thread::sleep(Duration::from_millis(500));
+    step_until(harness, Duration::from_secs(10), |native| native.export.writing.is_none());
+    let error = harness.state().export.error.clone();
+    assert!(error.as_deref().is_some_and(|error| error.contains("export conflicts")), "{error:?}");
+}
+
+/// The check after a change made while Export writes fails too: its reason is the newer one, and
+/// Try again only checks.
+#[test]
+fn a_failed_check_after_a_failed_write_tells_its_own_reason() {
+    let scratch = Scratch::new("kittest-export-both-failed");
+    let (source, target) = copy_synthetic_multi_diff(&scratch);
+    let conflict = scratch.path("data").join("exports").join("mapset-hitsound-only").join(target.file_name().unwrap());
+    fs::create_dir_all(conflict.parent().unwrap()).unwrap();
+    fs::write(&conflict, b"user file").unwrap();
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    open_export(&mut harness);
+    harness.get_by_label("Hitsound-only folder").click();
+    ready(&mut harness, ONE);
+
+    start_writing(&mut harness, ONE);
+    let record = break_the_check(&scratch, &target);
+    harness.state_mut().export.choices.copy_volumes ^= true;
+    fails_to_write(&mut harness);
+    step_until(&mut harness, Duration::from_secs(10), |native| native.app.export_status().error.is_some());
+    harness.run_steps(3);
+    assert_eq!(harness.state().export.error, None);
+    assert!(harness.query_by_label_contains("Invalid Direct ownership record").is_some() && harness.query_by_label("✓ all 4 hits").is_none());
+
+    fs::remove_file(record).unwrap();
+    fs::remove_file(&conflict).unwrap();
+    harness.get_by_role_and_label(Role::Button, "Try again").click();
+    ready(&mut harness, ONE);
+    harness.run_steps(20);
+    assert!(harness.state().export.open && !conflict.exists());
+}
+
+/// Volume curves of a newer dawsu! are not used. The window and the message after it say so.
+#[test]
+fn volume_curves_that_are_not_used_are_named() {
+    let scratch = Scratch::new("kittest-export-volume-curves");
+    let (source, target) = copy_synthetic_multi_diff(&scratch);
+    // Both files have the same code for the mapset in their names.
+    let record = dawsu_application::export_manifest::manifest_path(&scratch.path("data"), target.parent().unwrap());
+    let curves = scratch.path("data").join("projects").join(record.file_name().unwrap().to_string_lossy().replace("manifest-", "volume-curves-"));
+    fs::create_dir_all(curves.parent().unwrap()).unwrap();
+    fs::write(&curves, br#"{"version":2,"curves":{}}"#).unwrap();
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    open_export(&mut harness);
+    harness.state_mut().export.choices.apply_volume_envelope = true;
+    ready(&mut harness, ONE);
+    assert!(curves.is_file());
+    assert!(harness.query_by_label_contains("this Export writes no Level curves").is_some());
+    export(&mut harness, ONE);
+    let status = harness.state().app.status().to_owned();
+    assert!(status.contains("this Export writes no Level curves"), "{status}");
+    assert_eq!(crate::announce::toast_tone("Exported", &status), "warning");
+}
+
 /// A setting changed while Export writes does not hide why the write failed, and is kept with the map.
 #[test]
 fn a_change_during_the_write_loses_nothing() {
@@ -169,11 +233,7 @@ fn a_change_during_the_write_loses_nothing() {
 
     start_writing(&mut harness, ONE);
     harness.state_mut().export.choices.copy_volumes ^= true;
-    // The write ends before the next frame, the one that sees the change.
-    std::thread::sleep(Duration::from_millis(500));
-    harness.run_steps(5);
-    let error = harness.state().export.error.clone();
-    assert!(harness.state().export.writing.is_none() && error.as_deref().is_some_and(|error| error.contains("export conflicts")), "{error:?}");
+    fails_to_write(&mut harness);
 
     fs::remove_file(&conflict).unwrap();
     ready(&mut harness, "Try again");

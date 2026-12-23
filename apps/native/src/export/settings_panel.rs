@@ -222,10 +222,12 @@ mod tests {
         choices
     }
 
+    type Change = fn(&mut Choices);
+
     #[test]
     fn every_switch_changes_its_own_choice() {
         let muted = changed(&Choices::default(), |c| c.slider_end_mute.enabled = true);
-        let cases: [(&str, &Choices, fn(&mut Choices)); 11] = [
+        let cases: [(&str, &Choices, Change); 11] = [
             (COPY_VOLUMES, &Choices::default(), |c| c.copy_volumes = false),
             (EXPORT_MUTE_UNMATCHED, &Choices::default(), |c| c.slider_end_mute.enabled = true),
             ("Spinner ends too", &muted, |c| c.slider_end_mute.mute_spinner_ends ^= true),
@@ -250,7 +252,7 @@ mod tests {
     #[test]
     fn every_list_changes_its_own_choice() {
         let muted = changed(&Choices::default(), |c| c.slider_end_mute.enabled = true);
-        let cases: [(&str, &str, &Choices, fn(&mut Choices)); 5] = [
+        let cases: [(&str, &str, &Choices, Change); 5] = [
             (TWO_HITS, LATER_WINS, &Choices::default(), |c| c.later_wins = true),
             ("Sound they get", "Soft", &Choices::default(), |c| {
                 c.fallback_sound = Some(FallbackSound { set: SampleSet::Soft, sound: Hitsound::Normal, volume: 80 });

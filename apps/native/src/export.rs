@@ -220,6 +220,8 @@ impl Export {
         let running = status.running || status.waiting;
         if mine && !running && self.due.is_none() {
             if status.error.is_some() {
+                // Newer than the reason a write before it failed for.
+                self.error = None;
                 return Check::Failed;
             }
             match status.preview {
