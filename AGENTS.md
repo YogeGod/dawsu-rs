@@ -29,7 +29,7 @@ Repo rules for coding agents. Cross-platform (Windows, macOS, Linux), LF line en
 - **Do not wait for GitHub's tests (owner, 2026-12-23).** When the local gate passed on that commit, merge without waiting for them. Steps `--auto` skips because nothing they test changed count as passed. Wait only when the change touches `.github/workflows/`, or when the local gate did not run or failed. A GitHub check that has already failed still blocks the merge until it is explained. After the merge, look at the result on `main` once and fix a failure first.
 - **Git hygiene:** `git fetch origin` before committing/pushing `main`; merge `--ff-only`; never modify sibling worktrees or delete branches checked out elsewhere.
 - **Pre-commit hook (opt-in):** `pwsh tools/install-git-hooks.ps1` copies `tools/git-hooks/pre-commit` into `.git/hooks` (`-Force` replaces other hook). Blocks `git diff --cached --check` errors (whitespace, conflict markers) + staged files >5 MB; skips Ravenseat track worktrees.
-- Never set `core.hooksPath` (kills Ravenseat pre-push block). After install, owner runs `ravenseat surface` then `ravenseat surface accept --by owner`.
+- Never set `core.hooksPath`: it switches off the hooks in `.git/hooks`.
 - Hook edited? Rerun installer with `-Force`.
 
 ## Context pointers

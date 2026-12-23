@@ -23,13 +23,10 @@ Model policy: Opus 5.6 (`opus`) for all slices and subagents (`medium` default e
 ## Compact Instructions
 When compacting, preserve: active slice ID from `roadmap-tasks.json`, modified file list, exact test/clippy failures, and any open ADR/RC constraints.
 
-@CLAUDE.queue.md
-
-## Ravenseat overrides (these win over CLAUDE.queue.md)
-- **PR branches may be pushed.** Every change merges into `main` through a GitHub PR, so the main session pushes PR branches matching `push.allowBranches` in `queue.config.json`. `queue/*` track branches stay local; `main` keeps Ravenseat's batch push rules. Overrides "the orchestrator pushes only the base branch" and "No GitHub posts" in CLAUDE.queue.md for these PRs and their review comments. Use the T3 Code pull request tools for them: the push guard refuses `gh` writes.
-- **Decision popups.** Keep routine queue updates non-blocking. Ask Ravenseat approvals (held steps, overrides) in chat (owner, 2026-12-23). The guard no longer stops all of these, so get the owner's yes in chat BEFORE you accept a surface or owner-log change, approve a helper agent, weaken a guard with `settings set`, edit a control file, call the board's API, or run any other command with `--by owner` or `--i-understand`. Use a popup only for other required approvals, decisions the owner must make, or requested interviews. Finish verified work without a follow-up popup.
-- **Compaction is not silent.** Say once in one line when a handover note is written or a new session is advisable. Overrides "Compaction is silent" in CLAUDE.queue.md.
-- **Plain words for the owner.** Anything said to the owner about the queue, roadmap or a change follows `docs/queue/plain-words.md` (project file, not vendored).
-- **Owner edits in vendored docs.** `docs/queue/mission-template.md` has three owner blocks: "When your build differs from what a mission point ...", "Change only the lines the mission needs ..." and "Before writing a helper, rule or draw routine ... toggle and indicator". Re-apply them after every Ravenseat docs update.
-- **Which Ravenseat docs to read.** Only `mission-template.md` and `plain-words.md` in `docs/queue/` are current. The other files there are old 0.22.1 copies; read those docs in the plugin: `~/.claude/plugins/cache/ravenseat/ravenseat/<version>/docs/` (`ravenseat --version` prints the version).
-- **One Ravenseat install.** Install it once, at user scope. Do not enable it in `.claude/settings.json`: that gives every worktree its own copy, which then falls behind.
+## Owner rules
+- **PR branches may be pushed.** Every change merges into `main` through a GitHub PR. Use the T3 Code pull request tools. Never force push.
+- **Commit only your own files**, named in the commit (`git commit -m "..." -- <files>`): others may have staged files.
+- **Popups** only for required approvals, decisions the owner must make, or requested interviews. Finish verified work without a follow-up popup.
+- **Plain words for the owner.** Anything said to the owner about the roadmap or a change follows `docs/queue/plain-words.md`.
+- Never kill processes by pattern; stop only the pid you started.
+- **Ravenseat was uninstalled (owner, 2026-12-23).** Do not run `ravenseat`. `CLAUDE.queue.md`, `queue.config.json` and the other files in `docs/queue/` are leftovers.
