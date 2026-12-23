@@ -4,9 +4,12 @@ mod defaults;
 mod kit;
 mod layout_history;
 mod mapping;
+mod pieces;
 mod rebuild;
 pub(crate) use layout_history::KitSteps;
 pub use layout_history::{RebuildChanges, RebuildMode};
+pub(crate) use pieces::gather_pieces;
+pub use pieces::{ShownPiece, piece_fold_key, shown_pieces};
 
 use crate::drum_library::DrumMapLibrary;
 pub use crate::drum_library::DrumMapListItem;
@@ -35,25 +38,77 @@ pub struct BuiltKitSummary {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DrumMapAction {
-    LoadBuiltin { name: String },
-    AssignRow { row_index: usize, lane_key: Option<String> },
-    SetMidiNote { row_index: usize, midi_note: Option<u8> },
+    LoadBuiltin {
+        name: String,
+    },
+    AssignRow {
+        row_index: usize,
+        lane_key: Option<String>,
+    },
+    SetMidiNote {
+        row_index: usize,
+        midi_note: Option<u8>,
+    },
     AutoDetect,
-    SetAutoDetect { on: bool },
-    SetHideUnassigned { on: bool },
-    MoveRow { from_index: usize, to_index: usize },
-    SelectMap { id: String },
+    SetAutoDetect {
+        on: bool,
+    },
+    SetHideUnassigned {
+        on: bool,
+    },
+    MoveRow {
+        from_index: usize,
+        to_index: usize,
+    },
+    /// Several moves, each on the order the one before left, as one Undo step.
+    MoveRows {
+        moves: Vec<(usize, usize)>,
+    },
+    /// Puts the rows in one unfolding lane.
+    GroupRows {
+        rows: Vec<usize>,
+    },
+    UngroupRow {
+        row_index: usize,
+    },
+    MakeMainRow {
+        row_index: usize,
+    },
+    SelectMap {
+        id: String,
+    },
     NewMap,
     CopyActiveMap,
-    RemoveMap { id: String },
+    RemoveMap {
+        id: String,
+    },
     AddRow,
-    RemoveRow { row_index: usize },
-    RenameRow { row_index: usize, name: String },
-    SetInputNote { row_index: usize, note: Option<u8> },
-    SetMidiChannel { row_index: usize, channel: Option<u8> },
-    SetSnapDivisor { row_index: usize, divisor: Option<u32> },
-    ToggleRowMute { row_index: usize },
-    SetRowColor { row_index: usize, color: Option<String> },
+    RemoveRow {
+        row_index: usize,
+    },
+    RenameRow {
+        row_index: usize,
+        name: String,
+    },
+    SetInputNote {
+        row_index: usize,
+        note: Option<u8>,
+    },
+    SetMidiChannel {
+        row_index: usize,
+        channel: Option<u8>,
+    },
+    SetSnapDivisor {
+        row_index: usize,
+        divisor: Option<u32>,
+    },
+    ToggleRowMute {
+        row_index: usize,
+    },
+    SetRowColor {
+        row_index: usize,
+        color: Option<String>,
+    },
     Preset(crate::drum_view_presets::PresetAction),
 }
 
@@ -82,6 +137,8 @@ pub struct DrumView {
     pub(super) revision: u64,
     generated_lanes: HashMap<PathBuf, rebuild::GeneratedLanes>,
     pub(super) color_memory: colors::ColorMemory,
+    /// The folded pieces the row groups were built for.
+    last_folded: Vec<String>,
 }
 
 impl Default for DrumView {
@@ -100,6 +157,7 @@ impl Default for DrumView {
             revision: 0,
             generated_lanes: HashMap::new(),
             color_memory: Default::default(),
+            last_folded: Vec::new(),
         }
     }
 }
@@ -121,6 +179,7 @@ impl DrumView {
             revision: 0,
             generated_lanes: HashMap::new(),
             color_memory: HashMap::new(),
+            last_folded: Vec::new(),
         }
     }
 
@@ -152,12 +211,21 @@ impl DrumView {
     /// Syncs Drum VST3 routing, choke groups, and `Application::drum_row_groups` from the active kit.
     pub fn sync_app(&mut self, app: &mut Application) {
         self.sync_vst(app);
+        self.last_folded = pieces::folded_keys(app);
         let groups = if self.active_map(app).is_some() {
-            self.build_view(app, true).and_then(|view| view.drum_rows).map(|rows| DrumRowGroups::from_rows(&rows))
+            self.build_view(app, true)
+                .and_then(|view| view.drum_rows)
+                .map(|rows| DrumRowGroups::from_folded_rows(&rows, |key| self.last_folded.iter().any(|f| f == key)))
         } else {
             None
         };
         app.set_drum_row_groups(groups);
+        // A folded lane stands for its main sound, so the active lane is never a hidden one.
+        let active = app.active_lane();
+        let folded = app.drum_row_groups().filter(|g| g.is_folded_piece(active));
+        if let Some(main) = folded.and_then(|g| g.members_for_row(active)?.first().copied()) {
+            app.set_active_lane(main);
+        }
         app.editor_view.drum_inputs = self
             .active_map(app)
             .zip(app.document())

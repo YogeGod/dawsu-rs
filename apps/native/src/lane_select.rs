@@ -34,6 +34,12 @@ pub fn shown_rows(lanes: &Lanes) -> Vec<usize> {
         .collect()
 }
 
+/// The drum map rows the lanes at scene `rows` belong to, in the Drums view's order.
+pub fn drum_rows_of(scene: Option<&dawsu_application::view::SceneSnapshot>, rows: &[usize]) -> Vec<usize> {
+    let drums = scene.into_iter().flat_map(|s| s.drum_rows.iter().flatten());
+    drums.filter(|d| d.row.into_iter().chain(d.rows.iter().copied()).any(|r| rows.contains(&r))).filter_map(|d| d.drum_row_index).collect()
+}
+
 /// The selected lanes as scene rows (one pass per frame over the composer's lanes).
 pub fn selected_rows(app: &Application) -> Vec<usize> {
     let Some(doc) = app.document() else { return Vec::new() };
@@ -43,7 +49,7 @@ pub fn selected_rows(app: &Application) -> Vec<usize> {
 
 /// The colour keys of every selected lane's row, for a colour change on a selected header.
 pub fn picked_colour_keys(lanes: &Lanes, picked: &[usize]) -> Vec<String> {
-    lanes.rows.iter().filter(|row| row.members.iter().any(|m| picked.contains(m))).flat_map(|row| row.member_colour_keys.clone()).collect()
+    lanes.rows.iter().filter(|row| row.members.iter().any(|m| picked.contains(m))).flat_map(|row| row.own_colour_keys()).collect()
 }
 
 /// A bulk remove waiting for its confirm: the map, the lanes, the history version shown, and the

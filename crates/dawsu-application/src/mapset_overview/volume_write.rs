@@ -42,7 +42,7 @@ impl Application {
         }
         let refusal = match self.doc_session.document.as_ref() {
             None => Some("Open a difficulty first.".to_string()),
-            Some(_) if self.is_dirty() => Some(format!("{SAVE_FIRST}.")),
+            Some(_) if self.has_unsaved_map() => Some(format!("{SAVE_FIRST}.")),
             Some(d) => {
                 let vc = self.volume_curves();
                 (vc.load_state() == CurveLoad::Loading || d.path.parent() != Some(vc.folder())).then(|| "Volume curves are still loading.".to_string())

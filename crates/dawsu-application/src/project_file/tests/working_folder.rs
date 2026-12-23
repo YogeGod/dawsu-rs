@@ -1,0 +1,154 @@
+//! Task 6: the working folder, its lock and state, and the clean-up.
+
+use super::working::{self, Earlier, State, WorkingFolder};
+use super::*;
+use std::process::Command;
+
+const PROJECT: &str = "01234567-89ab-4cde-8f01-23456789abcd";
+
+/// A working folder with a real mapset and its records, let go again.
+fn folder(scratch: &Scratch, computer: &Computer, n: usize, change: impl FnOnce(&mut State)) -> PathBuf {
+    let map = scratch.path("packed/hard.osu");
+    let file = scratch.path("Thrash.dawsuhs");
+    if !file.exists() {
+        std::fs::create_dir_all(map.parent().unwrap()).unwrap();
+        std::fs::write(&map, "osu file format v14\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n").unwrap();
+        computer.save_session(&map, |s| s.zoom = Some(2.0));
+        stores::create(&stores::last_export_path(&computer.roots(), &map).unwrap(), &last_export_record()).unwrap();
+        computer.pack(&map, &file).unwrap();
+    }
+    let held = WorkingFolder::reserve(&computer.data, PROJECT).unwrap();
+    let opened = computer.open(&file, held.path()).unwrap();
+    let mut state = State::new(file, format!("save-{n}"), opened.origin, "hard.osu".into());
+    change(&mut state);
+    held.write_state(&state).unwrap();
+    // The clean-up goes by age, and two writes in a row can have one time.
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    held.path().to_path_buf()
+}
+
+#[test]
+fn two_windows_never_share_a_folder() {
+    const CHILD: &str = "DAWSU_WORKING_FOLDER";
+    if let Some(folder) = std::env::var_os(CHILD) {
+        let entered = WorkingFolder::enter(Path::new(&folder)).unwrap();
+        // Without destructors, as in a crash: Windows lets the lock go.
+        std::process::exit(if entered.is_some() { 42 } else { 41 });
+    }
+    let scratch = Scratch::new("project-folder-two-windows");
+    let here = Computer::new(&scratch, "here");
+    let path = folder(&scratch, &here, 1, |_| {});
+    let file = scratch.path("Thrash.dawsuhs");
+    let other_window = || {
+        Command::new(std::env::current_exe().unwrap())
+            .env(CHILD, &path)
+            .args(["--exact", "project_file::tests::working_folder::two_windows_never_share_a_folder"])
+            .status()
+            .unwrap()
+            .code()
+    };
+    let (held, _) = WorkingFolder::enter(&path).unwrap().expect("free");
+    assert_eq!(other_window(), Some(41), "another process cannot take it");
+    assert!(WorkingFolder::enter(&path).unwrap().is_none(), "nor can a second open in this one");
+    assert_eq!(working::earlier(&here.data, &file, PROJECT, "save-1", None).unwrap(), Some(Earlier::Open));
+    assert_eq!(working::earlier(&here.data, &file, PROJECT, "save-1", Some(held.path())).unwrap(), None, "the window's own folder does not count");
+    assert!(working::is_open_elsewhere(&here.data, &file, None));
+    drop(held);
+    assert_eq!(other_window(), Some(42));
+    assert!(WorkingFolder::enter(&path).unwrap().is_some(), "a crash lets the folder go");
+}
+
+#[test]
+fn each_open_gets_its_own_folder_and_unsaved_work_is_found_again() {
+    let scratch = Scratch::new("project-folder-earlier");
+    let here = Computer::new(&scratch, "here");
+    let file = scratch.path("Thrash.dawsuhs");
+    let clean = folder(&scratch, &here, 1, |_| {});
+    assert_eq!(working::earlier(&here.data, &file, PROJECT, "save-1", None).unwrap(), None, "nothing unsaved");
+
+    let first = folder(&scratch, &here, 1, |s| s.unsaved = true);
+    let second = folder(&scratch, &here, 1, |s| s.unsaved = true);
+    assert!(clean != first && first != second);
+    let found = |file: &Path, save: &str| match working::earlier(&here.data, file, PROJECT, save, None).unwrap() {
+        Some(Earlier::Unsaved(folder, _)) => Some(folder),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(found(&file, "a later save"), Some(second.clone()), "the newest, also when the file was saved again since");
+    assert_eq!(found(&scratch.path("moved/Renamed.dawsuhs"), "save-1"), Some(second.clone()), "and after the file was renamed");
+    assert_eq!(working::earlier(&here.data, &scratch.path("Other.dawsuhs"), PROJECT, "other", None).unwrap(), None);
+    assert_eq!(working::earlier(&here.data, &file, "f1234567-89ab-4cde-8f01-23456789abcd", "save-1", None).unwrap(), None);
+
+    let map = second.join("map").join("hard.osu");
+    assert_eq!(working::containing(&here.data, &map), Some(second));
+    assert_eq!(working::containing(&here.data, &scratch.path("packed/hard.osu")), None);
+}
+
+#[test]
+fn the_clean_up_keeps_five_and_never_removes_unsaved_work() {
+    let scratch = Scratch::new("project-folder-clean-up");
+    let here = Computer::new(&scratch, "here");
+    let unsaved = folder(&scratch, &here, 0, |s| s.unsaved = true);
+    let recovery = folder(&scratch, &here, 0, |_| {});
+    let interrupted = folder(&scratch, &here, 0, |_| {});
+    let damaged = folder(&scratch, &here, 0, |_| {});
+    let open = folder(&scratch, &here, 0, |_| {});
+    let unfinished = folder(&scratch, &here, 0, |_| {});
+    let old: Vec<PathBuf> = (1..=7).map(|n| folder(&scratch, &here, n, |_| {})).collect();
+
+    std::fs::write(damaged.join("state.json"), b"{").unwrap();
+    std::fs::remove_file(unfinished.join("state.json")).unwrap();
+    let map = |folder: &Path| folder.join("map").canonicalize().unwrap();
+    let journal = stores::lock_files(&here.roots(), &map(&interrupted))[1].clone();
+    stores::create(&journal, b"unfinished").unwrap();
+    // Opened with another data folder: an open cleans up in its own, at a time of its choosing.
+    let mut app = crate::Application::headless_with_projects(scratch.path("other data"));
+    app.request_open(recovery.join("map/hard.osu"));
+    while app.jobs.busy {
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    crate::recovery::Checkpoint::new(app.document().unwrap()).write(&here.data).unwrap();
+    drop(app);
+    let held = WorkingFolder::enter(&open).unwrap().unwrap();
+    let records = |folder: &Path| stores::records(&here.roots(), &map(folder)).into_iter().filter(|path| path.exists()).collect::<Vec<_>>();
+    let removed: Vec<PathBuf> = [&unfinished, &old[0], &old[1]].into_iter().flat_map(|folder| records(folder)).collect();
+    assert!(removed.len() >= 3, "each has a session: {removed:?}");
+    assert_eq!(removed.iter().filter(|path| path.is_dir()).count(), 3, "each has records of the last Export: {removed:?}");
+    let source = here.session(&scratch.path("packed/hard.osu"));
+
+    working::clean_up(&here.roots());
+
+    for (kept, why) in
+        [(&unsaved, "unsaved work"), (&recovery, "a recovery copy"), (&interrupted, "an interrupted Save"), (&damaged, "an unreadable state"), (&open, "open")]
+    {
+        assert!(kept.join("map/hard.osu").is_file(), "{why}");
+        assert!(!records(kept).is_empty(), "{why}");
+    }
+    assert!(old[2..].iter().all(|folder| folder.join("map/hard.osu").is_file()), "the five newest stay");
+    for gone in [&unfinished, &old[0], &old[1]] {
+        assert!(!gone.exists() && !gone.with_file_name(format!("{}.lock", gone.file_name().unwrap().to_string_lossy())).exists(), "{gone:?}");
+    }
+    assert!(removed.iter().all(|record| !record.exists()), "their records are gone too");
+    let file = scratch.path("Thrash.dawsuhs");
+    std::fs::remove_file(unsaved.join("state.json")).unwrap();
+    drop(held);
+    let offered = working::earlier(&here.data, &file, PROJECT, "save-0", None).unwrap();
+    assert!(matches!(&offered, Some(Earlier::Unsaved(folder, _)) if *folder == recovery), "a recovery copy is unsaved work, too: {offered:?}");
+    assert_eq!(here.session(&scratch.path("packed/hard.osu")), source, "no other map's record is touched");
+}
+
+#[test]
+fn the_links_remember_the_map_and_the_files_of_this_computer() {
+    let scratch = Scratch::new("project-links");
+    let data = scratch.path("data");
+    let piano = scratch.path("Piano.sf2");
+    std::fs::write(&piano, b"sound").unwrap();
+    let file = |name: &str| NeededFile { name: name.into(), size: 5 };
+    let places = BTreeMap::from([(file("Piano.sf2"), piano.clone()), (file("Gone.sf2"), scratch.path("Gone.sf2"))]);
+    links::remember(&data, PROJECT, &places, Some(&scratch.path("Songs/1 Thrash"))).unwrap();
+    links::remember(&data, PROJECT, &BTreeMap::new(), None).unwrap();
+    let read = links::read(&data, PROJECT).unwrap();
+    assert_eq!(read.map_folder, Some(scratch.path("Songs/1 Thrash")));
+    assert_eq!(read.places(), BTreeMap::from([(file("Piano.sf2"), piano)]), "a file that is gone is not offered");
+    assert!(links::read(&data, "../../elsewhere").is_err(), "an ID from a file never names a path");
+}

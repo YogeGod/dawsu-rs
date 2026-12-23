@@ -243,6 +243,7 @@ impl DrumMapLibrary {
                 input_velocity: None,
                 snap_divisor: s.snap_divisor,
                 muted: false,
+                piece: None,
             });
         }
         let mut map = DrumMap { id: map_id, name: self.unique_name("Custom Drum Map"), rows, audio: Vec::new() };
@@ -398,6 +399,7 @@ pub(crate) fn add_row(preset: &mut DrumMap, library: &mut DrumMapLibrary) -> Res
         input_velocity: None,
         snap_divisor: Some(4),
         muted: false,
+        piece: None,
     });
     preset.validate().map_err(|e| e.to_string())
 }
@@ -1076,6 +1078,7 @@ mod osu_target_tests {
             input_velocity: None,
             snap_divisor: None,
             muted: false,
+            piece: None,
             kind: dawsu_hitsounding::drums::DrumKind::from_name(name),
             color: None,
         };
@@ -1127,6 +1130,7 @@ mod osu_target_tests {
                 input_velocity: None,
                 snap_divisor: None,
                 muted: false,
+                piece: None,
                 kind: dawsu_hitsounding::drums::DrumKind::Kick,
                 color: None,
             }],
@@ -1172,6 +1176,7 @@ mod osu_target_tests {
             input_velocity: None,
             snap_divisor: None,
             muted: false,
+            piece: None,
             kind,
             color: None,
         };
@@ -1214,6 +1219,7 @@ mod osu_target_tests {
                 input_velocity: None,
                 snap_divisor: None,
                 muted: false,
+                piece: None,
                 kind: DrumKind::Kick,
                 color: None,
             }],
@@ -1335,6 +1341,7 @@ mod osu_target_tests {
                 input_velocity: None,
                 snap_divisor: None,
                 muted: false,
+                piece: None,
                 kind: DrumKind::Kick,
                 color: None,
             }],

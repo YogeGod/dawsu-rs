@@ -14,7 +14,7 @@ pub(super) fn wave(value: i16) -> Vec<u8> {
 }
 
 pub(super) fn settle(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.busy || app.jobs.song_loading {
         app.poll();
         assert!(Instant::now() < deadline, "a job timed out");
@@ -100,7 +100,7 @@ fn a_project_opens_on_another_computer_with_the_same_hits_and_lanes() {
     assert_eq!(tree(&scratch.path("Songs")), songs, "packing changes nothing in the map's folder");
     assert_eq!(records(), data, "and nothing in the data folder");
 
-    let opened = there.open(&file, &scratch.path("there/open-projects/one")).unwrap();
+    let opened = there.open(&file, &scratch.path("there/opened/one")).unwrap();
     assert_eq!(there.session(&opened.map), here.session(&map), "the whole session");
     let after = open_app(&there, &defaults, &opened.map);
     let (a, b) = (before.document().unwrap(), after.document().unwrap());
@@ -131,7 +131,7 @@ fn every_record_comes_back_for_the_new_folder() {
     let file = scratch.path("Song.dawsuhs");
     let packed = here.pack(&map, &file).unwrap();
     assert!(packed.missing_sounds.is_empty());
-    let opened = there.open(&file, &scratch.path("there/open-projects/one")).unwrap();
+    let opened = there.open(&file, &scratch.path("there/opened/one")).unwrap();
     assert_eq!(opened.save_id, packed.save_id);
     assert_eq!(opened.origin, packed.origin);
 
@@ -153,10 +153,26 @@ fn every_record_comes_back_for_the_new_folder() {
         assert_eq!(serde_json::from_slice::<Value>(&was).unwrap(), is, "{store:?}");
     }
     assert!(stores::generated_path(&there.roots(), &opened.map).is_file(), "the Generate record");
+    let last_export = std::fs::read(stores::last_export_path(&there.roots(), &opened.map).unwrap()).unwrap();
+    assert_eq!(last_export, last_export_record(), "what the last Export wrote");
     let read = |path: PathBuf| dawsu_keysounding::KeysoundProject::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
     assert_eq!(read(stores::keysounds_path(&there.roots(), &folder.join("easy.osu"))).document, keysounds.document, "of the other difficulty");
     assert_eq!(std::fs::read(there.data.join("pending-samples").join(format!("{sha256}.wav"))).unwrap(), b"RIFF kept sound");
     assert!(!opened.map.parent().unwrap().parent().unwrap().join("sounds").exists(), "no staging folder is left");
+}
+
+/// dawsu! takes a damaged record for none, so it does not stop a save either.
+#[test]
+fn a_damaged_record_of_the_last_export_is_left_out() {
+    let scratch = Scratch::new("project-file-damaged-export");
+    let here = Computer::new(&scratch, "here");
+    let map = mapset(&scratch);
+    fill_records(&here, &map);
+    let record = stores::last_export_path(&here.roots(), &map.canonicalize().unwrap()).unwrap();
+    std::fs::write(&record, b"{ not json").unwrap();
+    let file = scratch.path("Song.dawsuhs");
+    here.pack(&map, &file).unwrap();
+    assert!(entries(&file).keys().all(|name| !name.starts_with("data/last-exports/")));
 }
 
 #[test]

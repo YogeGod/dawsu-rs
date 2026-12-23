@@ -192,6 +192,7 @@ mod tests {
             input_velocity: None,
             snap_divisor: None,
             muted: false,
+            piece: None,
             kind: dawsu_hitsounding::drums::DrumKind::from_name(name),
             color: None,
         }
@@ -355,7 +356,8 @@ mod tests {
         assert!(lanes.len() >= 2);
         assert!(!app.toggle_drum_vst_lane(0).unwrap());
         assert!(app.toggle_drum_vst_lane(0).unwrap());
-        app.editor_view.drum_row_groups = Some(DrumRowGroups { groups: vec![vec![0, 1]], group_of_lane: HashMap::from([(0, 0), (1, 0)]) });
+        app.editor_view.drum_row_groups =
+            Some(DrumRowGroups { groups: vec![vec![0, 1]], group_of_lane: HashMap::from([(0, 0), (1, 0)]), ..Default::default() });
         assert!(!app.toggle_drum_vst_lane(1).unwrap());
         let vst = app.plugins.drum_vst.as_ref().unwrap();
         assert!(vst.is_lane_vst_muted(&lanes[0]) && vst.is_lane_vst_muted(&lanes[1]));

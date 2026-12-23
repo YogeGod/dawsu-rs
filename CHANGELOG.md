@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- **Drums can share a lane that unfolds.** In Drums mode, select the lanes of one drum (Ctrl+click), right-click and pick **Put selected drums in one lane**. Click the arrow to see each sound on its own lane, such as a rimshot and a ghost note. Folded, soft sounds show as small dark hits and hard ones as big bright hits, once you give each sound a velocity: right-click ▶ in Drum Map Setup, set it and pick **Use for this row**.
+- Drawing on the folded lane places its main sound, the top one. Unfold it and pick **Make main sound** to change it, or **Take out of this drum** to give a sound its own lane again. Each sound keeps its own sample. Older versions of dawsu! show the sounds as separate lanes and forget the group when they save.
+- A hit you drag to a drum with its own velocity now plays at that velocity. Painted hits and step hits use it too.
 - **Export…** lets you choose what to save as: the **.osu files** of your mapset, or one **.osz file** with the whole mapset and the new hitsounds. The .osz leaves your mapset as it is.
 - A lane's **Mixer** fader no longer changes how hard a loaded VST3 drum instrument is hit. The hit's own volume, or its recorded strength, sets the velocity. The instrument sends all its drums as one sound, so the fader does nothing on a lane it plays: set the loudness of a single drum inside the instrument.
 - **Make hitsound pack from kit** lets cymbals ring out for up to 10 seconds. The old default cut every sound at 3 seconds. Set **Max length** to keep a sound shorter.
@@ -21,6 +24,8 @@
 - After a Save the message says how many hits play alone with a silent hitnormal.
 - The same menu has **Also export to my difficulties**, off for every map until you turn it on. Ctrl+S then saves the open difficulty and exports it to the others with your last choices in Export. You can go on drawing meanwhile, a difficulty that is already up to date is not written, and one message tells what happened.
 - Export no longer refuses a difficulty because some hits don't fit. Those hits keep the sound the map has now, the rest is exported, and Export lists each one with its time and the reason. A difficulty that cannot be used at all, such as osu!mania, is skipped and the others are still written.
+- **Your changes stay.** Remove a clap in [Easy], or change a sound or volume there, and the next Export keeps it that way. Everything else still follows the open difficulty. It works for changes made in osu! too, and for Ctrl+S with **Also export to my difficulties**. Export lists each change, and one click gives it up.
+- The first Export to a difficulty with hitsounds says that it replaces them, and **Keep mine** keeps them. Ctrl+S leaves such a difficulty out until you have exported to it once in the mapset.
 - Export and Copy Hitsounds no longer stop on a hit that needs a blank hitnormal or a mix, sits on a slider start and changes its volume. The slider gets the new volume too.
 - Export also writes hits on a slider whose slide or ticks have their own sound files. The slide gets its own green line right after the start, so both keep the right sound.
 - The new [Hitsounds] difficulty that Export can make keeps the mapset's own sound files. Before, Export stopped on many mapsets with custom samples.

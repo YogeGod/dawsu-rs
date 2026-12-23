@@ -1,7 +1,18 @@
-use super::{Application, DrumView, Kit, RebuildKitPreview, write_dawsudrum};
+use super::{Application, DrumMap, DrumView, Kit, RebuildKitPreview, write_dawsudrum};
+use dawsu_hitsounding::drums::read_dawsudrum;
 use std::collections::{BTreeMap, HashSet};
 
-pub(crate) type KitSteps = BTreeMap<u64, (Option<Kit>, Kit)>;
+pub(crate) type KitSteps = BTreeMap<u64, KitStep>;
+
+/// The drum map before and after one Undo step.
+pub(crate) struct KitStep {
+    label: &'static str,
+    before: Option<Kit>,
+    after: Kit,
+    /// Only the rows' order and pieces changed.
+    layout_only: bool,
+}
+
 const STEP: &str = "Rebuild drum map";
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -77,32 +88,70 @@ impl DrumView {
 
 impl Application {
     pub(super) fn record_kit_step(&mut self, before: Option<Kit>, after: Kit) {
+        self.push_kit_step(KitStep { label: STEP, before, after, layout_only: false });
+    }
+
+    /// An Undo step for a new order or grouping of the drum rows. Undo puts back only these, so a
+    /// row renamed or reassigned since keeps that.
+    pub(super) fn record_layout_step(&mut self, label: &'static str, before: Kit, after: Kit) {
+        self.push_kit_step(KitStep { label, before: Some(before), after, layout_only: true });
+    }
+
+    fn push_kit_step(&mut self, step: KitStep) {
         let Some(doc) = self.doc_session.document.as_mut() else { return };
-        if before.as_ref().is_some_and(|k| k.preset == after.preset && k.enabled == after.enabled) {
+        if step.before.as_ref().is_some_and(|k| k.preset == step.after.preset && k.enabled == step.after.enabled) {
             return;
         }
         let h = &mut doc.composer.history;
-        if h.apply::<(), ()>(STEP, false, |_| Ok(())).is_err() {
+        if h.apply::<(), ()>(step.label, false, |_| Ok(())).is_err() {
             return;
         }
         let key = h.evicted() + h.position() as u64;
         doc.kit_steps.retain(|&step, _| step > h.evicted() && step < key);
         doc.slot_overwrite_history.remove(&key);
         doc.drum_history.remove(&key);
-        doc.kit_steps.insert(key, (before, after));
+        doc.kit_steps.insert(key, step);
     }
 
     pub(crate) fn restore_kit_step(&mut self, key: u64, redo: bool) {
+        let (map, enabled_now) = self.saved_drum_map();
+        let current = map.and_then(|json| read_dawsudrum(json).ok());
         let Some(doc) = self.doc_session.document.as_mut() else { return };
-        let Some((before, after)) = doc.kit_steps.get(&key) else { return };
+        let Some(step) = doc.kit_steps.get(&key) else { return };
         let index = key.saturating_sub(doc.composer.history.evicted() + 1) as usize;
-        if doc.composer.history.steps().get(index).copied() != Some(STEP) {
+        if doc.composer.history.steps().get(index).copied() != Some(step.label) {
             return;
         }
-        let kit = if redo { Some(after.clone()) } else { before.clone() };
+        // An arrangement belongs to its own drum map. Imported maps can have the same ids, so the
+        // name tells them apart.
+        let other_map = |map: &DrumMap| map.name != step.after.preset.name;
+        if step.layout_only && current.as_ref().is_some_and(other_map) {
+            return;
+        }
+        let mut kit = if redo { Some(step.after.clone()) } else { step.before.clone() };
+        if step.layout_only
+            && let (Some(kit), Some(current)) = (&mut kit, current)
+        {
+            kit.preset = arranged_as(current, &kit.preset);
+            kit.auto_detected = false;
+            // Undoing an arrangement never switches between Hitsounds and Drums.
+            kit.enabled = enabled_now.unwrap_or(kit.enabled);
+        }
         let json = kit.as_ref().and_then(|k| write_dawsudrum(&k.preset).ok());
         let enabled = kit.as_ref().map(|k| k.enabled);
         doc.restored_kit = Some(kit);
         self.set_saved_drum_map(json, enabled);
     }
+}
+
+/// `map` with its rows in the order and pieces `like` has them; rows `like` lacks go last.
+fn arranged_as(mut map: DrumMap, like: &DrumMap) -> DrumMap {
+    let place = |id: &str| like.rows.iter().position(|r| r.id == id);
+    map.rows.sort_by_key(|row| place(&row.id).unwrap_or(usize::MAX));
+    for row in &mut map.rows {
+        if let Some(i) = place(&row.id) {
+            row.piece.clone_from(&like.rows[i].piece);
+        }
+    }
+    map
 }

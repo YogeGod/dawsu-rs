@@ -399,6 +399,7 @@ impl Application {
             self.jobs.async_jobs.vst3_scan_result = Some(match msg {
                 Ok(Ok((report, blacklist, dirty))) => {
                     self.plugins.vst3.apply_scan_result(&report, blacklist, dirty);
+                    self.find_project_plugins();
                     Ok(report)
                 }
                 Ok(Err(err)) => Err(err),

@@ -45,7 +45,7 @@ fn resolve_active_lane(app: &Application, scene: Option<&SceneSnapshot>, lanes: 
             title: row.name.clone(),
             set: set_short.to_owned(),
             colour: row.colour.clone(),
-            member_colour_keys: row.member_colour_keys.clone(),
+            member_colour_keys: row.own_colour_keys(),
             muted: row.muted,
             solo: row.solo,
             keys: row.keys.clone(),

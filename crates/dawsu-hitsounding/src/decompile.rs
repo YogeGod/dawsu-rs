@@ -219,7 +219,10 @@ fn source(plays: &Plays) -> LaneSource {
 
 /// The lane a sample sounds on.
 pub(crate) fn identity(s: &Sample) -> SampleIdentity {
-    let l = &s.lazer;
+    lane_of(&s.lazer)
+}
+
+pub(crate) fn lane_of(l: &crate::lazer::samples::LegacySample) -> SampleIdentity {
     if let Some(f) = &l.filename {
         // A named sample selects an exact file, even when its stem is a standard slot.
         return SampleIdentity::File(f.clone());

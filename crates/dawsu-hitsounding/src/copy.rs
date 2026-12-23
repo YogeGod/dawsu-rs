@@ -21,11 +21,15 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 mod keep_volumes;
 mod left_out;
 mod matching;
+mod mute;
+pub mod own_changes;
 #[path = "copy_slider.rs"]
 mod slider;
 mod storyboard;
 use matching::{Matches, match_moments};
 pub use matching::{MomentOutcome, MomentReport};
+use mute::mute_ends;
+use own_changes::{GaveWay, KeptChange, Merged, OwnChanges};
 
 /// What happens to target moments the source has nothing for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +95,14 @@ impl FallbackSound {
 
     pub fn clamped_volume(self) -> i32 {
         self.volume.clamp(MINIMUM_PLAYED_VOLUME, 100)
+    }
+
+    fn lanes(self) -> Vec<SampleIdentity> {
+        let mut lanes = vec![hitnormal(self.set, 0)];
+        if self.sound != Hitsound::Normal {
+            lanes.push(SampleIdentity::Standard { set: self.set, sound: Sound::Hit(self.sound), index: CustomIndex::new(0) });
+        }
+        lanes
     }
 }
 
@@ -212,6 +224,8 @@ pub struct CopyOptions {
     pub silent_normal_index: Option<u32>,
     /// Targets (indexes into the targets, in order) that keep their own volumes ([`keep_volumes`]).
     pub keep_volumes: Vec<usize>,
+    /// What the mapper changed in each target since the last Export, in the targets' order. It stays.
+    pub own_changes: Vec<OwnChanges>,
     /// Export: a hit that does not fit is left out and the rest is copied ([`left_out`]). Off, it
     /// stays a problem in the plan and the caller decides.
     pub leave_out: bool,
@@ -246,6 +260,7 @@ impl Default for CopyOptions {
             addition_only_normal: AdditionOnlyNormal::Silent,
             silent_normal_index: None,
             keep_volumes: Vec::new(),
+            own_changes: Vec::new(),
             leave_out: false,
         }
     }
@@ -306,6 +321,12 @@ pub struct TargetPlan {
     pub expected_hitsounds: Hitsounds,
     /// One outcome per source moment, in source time order; empty with hitsounds off.
     pub moments: Vec<MomentReport>,
+    /// The changes of `CopyOptions::own_changes` that still differ, for the next Export.
+    pub own_changes: OwnChanges,
+    /// The hits that stay different from the source because of them, to show.
+    pub kept_changes: Vec<KeptChange>,
+    /// New objects that get a source hit instead of their own sounds.
+    pub gave_way: Vec<GaveWay>,
 }
 
 #[derive(Debug, Clone)]
@@ -378,7 +399,7 @@ pub fn copy_hitsounds_with_silence(
                 progress(completed + done, total);
             }
         };
-        let ctx = CopyContext { source, source_file, folder_files, options: &keep_volumes::for_target(options, index) };
+        let ctx = CopyContext { source, source_file, folder_files, options: &keep_volumes::for_target(options, index), index };
         match plan_target(&ctx, target, is_silent, cancel, &mut report) {
             Some(outcome) => outcomes.push(outcome),
             None => return CopyOutcome::Cancelled,
@@ -508,6 +529,8 @@ struct CopyContext<'a> {
     source_file: &'a OsuFile,
     folder_files: &'a [String],
     options: &'a CopyOptions,
+    /// The target's place among the targets.
+    index: usize,
 }
 
 /// Plans one target; `None` when cancelled.
@@ -518,7 +541,7 @@ fn plan_target(
     cancel: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Option<TargetOutcome> {
-    let CopyContext { source, source_file, folder_files, options } = *ctx;
+    let CopyContext { source, source_file, folder_files, options, index } = *ctx;
     let folder = FolderIndex::new(folder_files);
     let mut to = match decompile(target, folder_files, cancel, progress) {
         Decompiled::Done(h) => h,
@@ -550,6 +573,7 @@ fn plan_target(
             displaced_source_times: sources.into_iter().map(|index| from[index].time()).collect(),
         })
         .collect();
+    let mut own = own_changes::Own::new(options, index, target);
     let mut problems = Vec::new();
     let mut changed = 0;
     let mut changed_moments: HashSet<usize> = HashSet::new();
@@ -565,6 +589,31 @@ fn plan_target(
         }
     };
 
+    // What Overwrite everything gives a hit no source moment lands on.
+    let plain = |i: usize| {
+        let source_state = state_at(&source_cp, target_times[i] + source_offset + CONTROL_POINT_LENIENCY);
+        let target_state = state_at(&target_cp, target_times[i] + target_offset + CONTROL_POINT_LENIENCY);
+        let state = if options.copy_sample_sets { source_state } else { target_state };
+        (hitnormal(state.set, state.index), source_state.volume)
+    };
+    // The ends that would be muted if the mapper had changed nothing. One with a sound of the mapper is
+    // not empty, so it is never muted.
+    let mutes = options.slider_end_mute.enabled || options.mute_slider_ends;
+    let mut muted_ends = HashMap::new();
+    if mutes && !own.is_empty() {
+        let mut trial = to.clone();
+        for (i, _) in before.iter().enumerate().filter(|(i, m)| !matched.contains_key(i) && own.keeps_hit(m.place())) {
+            let (lane, volume) = plain(i);
+            set_moment(&mut trial, MomentId(i), &[lane], volume);
+        }
+        let taken = matched.keys().copied().collect();
+        let ends = mute_ends(&mut trial, target, &target_cp, target_offset, &taken, options, &mut 0, &mut HashSet::new()).1;
+        for i in ends.into_iter().filter(|&i| !own.plays_own_sound(&before[i])) {
+            let end = trial.moment(MomentId(i));
+            muted_ends.insert(i, end.hits().map(|lane| (lane.clone(), end.volume())).collect::<Vec<_>>());
+        }
+    }
+
     for (i, m) in before.iter().enumerate() {
         if cancel() {
             return None;
@@ -578,6 +627,26 @@ fn plan_target(
         let preserve_volume = options.copy_volumes && options.always_preserve_5_volume && m.volume() == MINIMUM_PLAYED_VOLUME;
         let mut overrides = None;
         let (lanes, volume) = match matched.get(&i) {
+            found if own.has_hit(m.place(), found.is_some()) => {
+                let muted = muted_ends.get(&i);
+                let planned = match (found, muted, options.fallback_sound) {
+                    (Some(found), ..) => own_changes::layers(found.iter().map(|&s| from[s]), options, (target_state.set, target_state.index)),
+                    (None, Some(muted), _) => muted.clone(),
+                    (None, None, Some(fallback)) => fallback.lanes().into_iter().map(|lane| (lane, fallback.clamped_volume())).collect(),
+                    (None, None, None) => vec![plain(i)],
+                };
+                match own.merge(m, &planned, (!options.copy_volumes || preserve_volume) && muted.is_none()) {
+                    Merged::Stays => continue,
+                    Merged::Mix(layers) => {
+                        problems.push(SaveProblem { time: m.time(), place: m.place(), kind: mix_problem(&layers) });
+                        continue;
+                    }
+                    Merged::Plays(mut lanes, volume) => {
+                        apply_addition_only_normal(&mut lanes, target_state.set, options.addition_only_normal, &folder);
+                        (lanes, volume)
+                    }
+                }
+            }
             Some(sources) if sources.len() > 1 => {
                 // Multiple source moments (simultaneous or merged within the leniency window) land on this target moment.
                 let same_time = sources.iter().all(|&s| source_times[s] == source_times[sources[0]]);
@@ -686,7 +755,9 @@ fn plan_target(
         }
     }
 
-    let matched_indices: HashSet<usize> = matched.keys().copied().collect();
+    // Muting and the fallback sound also leave the mapper's own changes alone.
+    let own_hits = before.iter().enumerate().filter(|(_, m)| own.keeps_hit(m.place())).map(|(i, _)| i);
+    let matched_indices: HashSet<usize> = matched.keys().copied().chain(own_hits).collect();
     let mute_candidates = crate::slider_end_mute::find_slider_end_mute_candidates(
         &to,
         target,
@@ -699,7 +770,7 @@ fn plan_target(
         true,
     )
     .len();
-    let (mut muted, muted_indices) = if options.slider_end_mute.enabled || options.mute_slider_ends {
+    let (mut muted, muted_indices) = if mutes {
         mute_ends(&mut to, target, &target_cp, target_offset, &matched_indices, options, &mut changed, &mut changed_moments)
     } else {
         (0, HashSet::new())
@@ -709,13 +780,9 @@ fn plan_target(
         && let Some(fb) = options.fallback_sound
     {
         let fb_volume = fb.clamped_volume();
-        let fb_lanes = if fb.sound == Hitsound::Normal {
-            vec![hitnormal(fb.set, 0)]
-        } else {
-            vec![hitnormal(fb.set, 0), SampleIdentity::Standard { set: fb.set, sound: Sound::Hit(fb.sound), index: CustomIndex::new(0) }]
-        };
+        let fb_lanes = fb.lanes();
         for (i, m) in before.iter().enumerate() {
-            if matched.contains_key(&i) || muted_indices.contains(&i) || matches!(m.place(), Place::NoObject) {
+            if matched_indices.contains(&i) || muted_indices.contains(&i) || matches!(m.place(), Place::NoObject) {
                 continue;
             }
             fallback_applied.insert(i);
@@ -724,9 +791,9 @@ fn plan_target(
             }
         }
     }
-    if options.copy_hitsounds {
-        copy_bodies(source, &mut to, &before, &matched, &from, options);
-    }
+    let copied = if options.copy_hitsounds { copy_bodies(source, &mut to, &before, &matched, &from, options) } else { HashSet::new() };
+    own.keep_bodies(&mut to, &copied, options.copy_volumes);
+    let own_changes::Finished { changes: mut own_changes, kept: mut kept_changes, mut gave_way } = own.finish(&before, &to, &problems);
 
     let storyboard = left_out::Storyboard { source_file, target_times: &target_times, folder_files, options };
     let left_out::Written { file, problems, left_out, pile_ups } = left_out::compile_target(target, &mut to, problems, &storyboard, Vec::new(), cancel)?;
@@ -735,7 +802,9 @@ fn plan_target(
         muted -= usize::from(muted_indices.contains(&i));
         fallback_applied.remove(&i);
     }
+    own_changes::leave_out(&mut own_changes, &mut kept_changes, &mut gave_way, &left_out);
     matching::mark_left_out(&mut moments, &left_out);
+    matching::mark_kept(&mut moments, &kept_changes);
     let (dropped, slider_placements, rescued) = slider::plan(dropped, &from, to.bodies(), target_offset - source_offset, options, cancel)?;
     matching::mark_rescued(&mut moments, rescued);
     let dropped = dropped.into_iter().map(|s| from[s].time()).collect();
@@ -756,6 +825,9 @@ fn plan_target(
         fallback_applied: fallback_applied.len(),
         expected_hitsounds: to,
         moments,
+        own_changes,
+        kept_changes,
+        gave_way,
     })))
 }
 
@@ -776,114 +848,21 @@ pub(crate) fn set_moment(h: &mut Hitsounds, id: MomentId, lanes: &[SampleIdentit
     true
 }
 
-/// Automatic slider-end (and optional spinner-end) muting.
-/// Returns how many were muted and their moment indices.
-#[allow(clippy::too_many_arguments)]
-fn mute_ends(
-    to: &mut Hitsounds,
-    target: &OsuFile,
-    cp: &ControlPoints,
-    offset: f64,
-    matched: &HashSet<usize>,
-    o: &CopyOptions,
-    changed: &mut usize,
-    changed_moments: &mut HashSet<usize>,
-) -> (usize, HashSet<usize>) {
-    if o.slider_end_mute.enabled {
-        let candidates = crate::slider_end_mute::find_slider_end_mute_candidates(
-            to,
-            target,
-            cp,
-            offset,
-            matched,
-            &o.slider_end_mute,
-            o.muted_sample_set,
-            o.muted_index,
-            false,
-        );
-        let mut muted_indices = HashSet::with_capacity(candidates.len());
-        for c in &candidates {
-            muted_indices.insert(c.moment_index);
-            if set_moment(to, MomentId(c.moment_index), &[hitnormal(c.set, c.index)], MINIMUM_PLAYED_VOLUME) && changed_moments.insert(c.moment_index) {
-                *changed += 1;
-            }
-        }
-        return (candidates.len(), muted_indices);
-    }
-
-    let starts: HashMap<ObjectId, f64> = target.hit_objects().iter().map(|h| (ObjectId(h.line()), h.time() + offset)).collect();
-    let mut last_node: HashMap<ObjectId, usize> = HashMap::new();
-    for m in to.moments() {
-        if let Place::SliderNode { object, node } = m.place() {
-            let e = last_node.entry(object).or_default();
-            *e = (*e).max(node);
-        }
-    }
-    let mut muted = 0;
-    let mut muted_indices = HashSet::new();
-    for i in 0..to.moments().len() {
-        let m = to.moments()[i].clone();
-        let (object, is_spinner) = match m.place() {
-            Place::SliderNode { object, node: 1 } if last_node.get(&object) == Some(&1) => (object, false),
-            Place::SpinnerEnd(object) => (object, true),
-            _ => continue,
-        };
-        // Crucial rule: never mute an end that already has a matched source hitsound.
-        if matched.contains(&i) {
-            continue;
-        }
-        let has_placed_hitsound = m.hits().any(|l| match l {
-            SampleIdentity::Standard { sound: Sound::Hit(h), .. } => *h != Hitsound::Normal,
-            _ => true,
-        });
-        if has_placed_hitsound {
-            continue;
-        }
-        let time = m.time().ms();
-        if !cp.timing.iter().any(|t| t.time <= time - 1.0) {
-            continue;
-        }
-        let red = cp.timing_point_at(time - 1.0);
-        if red.beat_length <= 0.0 {
-            continue;
-        }
-        if !is_spinner && time - starts.get(&object).copied().unwrap_or(time) < o.min_length * red.beat_length - 1e-6 {
-            continue;
-        }
-        let all: Vec<f64> = o.beat_divisors.iter().chain(&o.muted_divisors).map(|d| f64::from(*d)).collect();
-        let snapped = all
-            .iter()
-            .map(|d| red.time + ((time - red.time) / (red.beat_length / d)).round_ties_even() * (red.beat_length / d))
-            .fold((f64::INFINITY, 0.0), |best, t| if (t - time).abs() < best.0 { ((t - time).abs(), t) } else { best })
-            .1;
-        let beats = (snapped - red.time) / red.beat_length;
-        let on = |d: f64| ((beats * d) - (beats * d).round_ties_even()).abs() < 1e-6;
-        let Some(first) = all.iter().copied().find(|d| on(*d)) else { continue };
-        if !o.muted_divisors.iter().any(|d| f64::from(*d) == first) {
-            continue;
-        }
-        let normal = m.hits().find_map(|l| match l {
-            SampleIdentity::Standard { set, sound: Sound::Hit(Hitsound::Normal), index } => Some((*set, index.get())),
-            _ => None,
-        });
-        let state = state_at(cp, time);
-        let set = o.muted_sample_set.or(normal.map(|n| n.0)).unwrap_or(state.set);
-        let index = o.muted_index.or(normal.map(|n| n.1)).unwrap_or(state.index);
-        muted += 1;
-        muted_indices.insert(i);
-        if set_moment(to, MomentId(i), &[hitnormal(set, index)], MINIMUM_PLAYED_VOLUME) && changed_moments.insert(i) {
-            *changed += 1;
-        }
-    }
-    (muted, muted_indices)
-}
-
 /// Slider bodies (plan decision B): a target slider whose head took a source slider head's sounds
 /// takes that slider's body whistle and set; under Overwrite everything an unmatched slider's body
 /// loses its whistle and keeps the set its timing line gives. Under Copy volumes, when this copy
 /// changes the head's volume, the body follows it (ADR 0042 point 6); a body whose volume already
 /// differs from its head's keeps it while the head is untouched.
-fn copy_bodies(source: &Hitsounds, to: &mut Hitsounds, before: &[Moment], matched: &HashMap<usize, Vec<usize>>, from: &[&Moment], o: &CopyOptions) {
+/// Answers with the sliders that got the whistle and sets of a source slider.
+fn copy_bodies(
+    source: &Hitsounds,
+    to: &mut Hitsounds,
+    before: &[Moment],
+    matched: &HashMap<usize, Vec<usize>>,
+    from: &[&Moment],
+    o: &CopyOptions,
+) -> HashSet<ObjectId> {
+    let mut copied = HashSet::new();
     let head_of: HashMap<ObjectId, usize> = to
         .moments()
         .iter()
@@ -906,6 +885,7 @@ fn copy_bodies(source: &Hitsounds, to: &mut Hitsounds, before: &[Moment], matche
                 {
                     to.set_body_whistle(b, src.whistle());
                     if o.copy_sample_sets {
+                        copied.insert(object);
                         if let Some(set) = src.set()
                             && to.bodies()[b].set() != Some(set)
                         {
@@ -932,6 +912,7 @@ fn copy_bodies(source: &Hitsounds, to: &mut Hitsounds, before: &[Moment], matche
             to.set_body_volume(b, head_volume);
         }
     }
+    copied
 }
 
 #[cfg(test)]

@@ -612,6 +612,7 @@ mod tests {
             input_velocity: None,
             snap_divisor: None,
             muted: false,
+            piece: None,
             kind: DrumKind::from_name(name),
             color: None,
         };

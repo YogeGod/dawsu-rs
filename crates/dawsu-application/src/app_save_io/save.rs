@@ -159,38 +159,53 @@ impl Application {
         if self.is_busy() {
             return;
         }
+        let done = self.start_save(backups, review, by_hand);
+        self.project_save_started(done);
+    }
+
+    /// Starts the Save job, or refuses. True when there was only a keysound project to save, and
+    /// that is done.
+    fn start_save(&mut self, backups: PathBuf, review: bool, by_hand: bool) -> bool {
         if self.is_stroke_open() {
             self.shell.error = Some("Finish or cancel the current drag before saving.".into());
             self.bump_view_revision();
-            return;
+            return false;
         }
         if self.edit_disputed() {
             self.shell.error = Some("Resolve the osu! hitsound conflicts before saving.".into());
             self.bump_view_revision();
-            return;
+            return false;
+        }
+        if let Err(error) = self.project_save_starts() {
+            self.shell.error = Some(error);
+            self.bump_view_revision();
+            return false;
         }
         self.remember_vst3_instruments();
         if !review && self.has_dirty_keysounds() {
             if let Err(err) = keysound_session::save_dawsuks_to(self, None, false) {
                 self.shell.error = Some(err);
                 self.bump_view_revision();
-                return;
+                return false;
             }
             if !self.has_dirty_beatmap() {
+                if self.doc_session.project_file.is_some() {
+                    return true;
+                }
                 self.record_output_save("Saved Keysound project.".into());
                 if let Some(path) = self.shell.pending_open.take() {
                     self.open_now(OpenSource::Map(path));
                 }
-                return;
+                return true;
             }
         }
         let Some(d) = &self.doc_session.document else {
-            return;
+            return false;
         };
         if let Some(problem) = &d.project_save_block {
             self.shell.error = Some(problem.clone());
             self.bump_view_revision();
-            return;
+            return false;
         }
         let keysound = (review && self.has_dirty_keysounds()).then(|| {
             let path = self
@@ -324,6 +339,7 @@ impl Application {
             };
             let _ = send.send(job);
         });
+        false
     }
 
     pub fn set_auto_check_updates(&mut self, enabled: bool) {

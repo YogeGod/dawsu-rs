@@ -18,6 +18,7 @@ use std::sync::mpsc;
 
 mod action_card;
 mod layout;
+mod pick;
 mod recent;
 mod recent_ui;
 mod songs_empty;
@@ -816,7 +817,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
     crate::start_drop::paint_overlay(ui.ctx(), busy);
     match action {
         Some("open") => {
-            if let Some(paths) = rfd::FileDialog::new().add_filter("osu! difficulty or mapset", &["osu", "osz"]).pick_files()
+            if let Some(paths) = rfd::FileDialog::new().add_filter("osu! difficulty, mapset or dawsu! project", &["osu", "osz", "dawsuhs"]).pick_files()
                 && !paths.is_empty()
             {
                 app.request_open_many(paths);

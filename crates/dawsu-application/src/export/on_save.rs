@@ -5,7 +5,7 @@
 use super::actions::failed_check;
 use super::check::Worker;
 use super::slot::Previewed;
-use super::{ExportOptions, ExportWriteMode};
+use super::{ExportOptions, ExportWriteMode, OwnChoices};
 use crate::output::{Exported, Source, difficulties};
 use crate::save_job::ThenExport;
 use crate::{Application, BeatmapSaveOutcome};
@@ -100,12 +100,16 @@ impl Application {
     pub(crate) fn start_export_on_save(&mut self, targets: Vec<PathBuf>, drawn: Hitsounds, saved: SavedMap) {
         let Some(document) = self.doc_session.document.as_ref() else { return };
         let options = document.export_choices().cloned().unwrap_or_default().options(targets);
-        let options = ExportOptions { addition_only_normal: self.addition_only_normal(options.addition_only_normal), ..options };
+        let own = OwnChoices { skip_unknown: true, ..OwnChoices::default() };
+        let options = ExportOptions { addition_only_normal: self.addition_only_normal(options.addition_only_normal), own, ..options };
         let source = Source { hits: drawn, version: saved.version, ..Source::from_document(document) };
         self.shell.status = format!("Saved [{}]. Exporting to your other difficulties…", self.version_name());
         let step = Step::Checking(self.export_check(source, &options).start());
         self.save_export.on_save = Some(OnSave { saved, options, step, open_next: None });
-        if let Some(path) = self.shell.pending_open.take() {
+        // A project first writes its file, and then opens it.
+        if self.doc_session.project_file.is_none()
+            && let Some(path) = self.shell.pending_open.take()
+        {
             self.open_after_export(path);
         }
         self.bump_view_revision();
@@ -114,6 +118,12 @@ impl Application {
     /// Opens `path` once the running export is done. False when none runs, or when another job
     /// holds the map.
     pub(crate) fn open_after_export(&mut self, path: PathBuf) -> bool {
+        // A project first writes its file, and then opens it.
+        if self.doc_session.project_file.is_some() && self.exports_after_save() {
+            self.shell.pending_open = Some(path);
+            self.bump_view_revision();
+            return true;
+        }
         let Some(run) = self.save_export.on_save.as_mut() else { return false };
         if let Step::Opening(next) = &mut run.step {
             // Nothing opens yet, so the last map asked for is the one.
@@ -193,13 +203,15 @@ impl Application {
         }
         crate::default_copies::put_back(&mut plan, &held, &BTreeSet::new());
         let exported = Exported::of(&plan, copies.len());
-        if exported.written == 0 && plan.mixes.iter().chain(&plan.pending).all(|file| file.is_reused()) {
+        if exported.written == 0 && plan.recorded && plan.mixes.iter().chain(&plan.pending).all(|file| file.is_reused()) {
             return Ok((exported, false));
         }
         let backups = self.backups_folder();
         let commit = self.manifest_commit(&mut plan, options, &backups)?;
         self.write_reviewed(plan, backups, Some((commit, stamp)));
-        self.shell.status = format!("Exporting to {}…", difficulties(exported.written));
+        if exported.written > 0 {
+            self.shell.status = format!("Exporting to {}…", difficulties(exported.written));
+        }
         Ok((exported, true))
     }
 
