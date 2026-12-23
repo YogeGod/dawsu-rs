@@ -123,13 +123,18 @@ pub(super) fn apply(plan: &mut WritePlan, envelopes: &Envelopes, options: &Expor
     let mut pre_envelope_errors: EnvelopeErrors = HashMap::new();
     if options.apply_volume_envelope {
         let mut total_env_changes = 0usize;
+        plan.details.extend(envelopes.note.clone());
+        plan.volume_notes.extend(envelopes.note.clone());
         let folder_with_writes = plan.folder_listing_after_writes();
         let targets: BTreeSet<String> = options.targets.iter().filter_map(|t| curve_key(t)).collect();
-        let mut level_lines = Vec::new();
         for planned_file in &mut plan.files {
             let level = curve_key(&planned_file.path).filter(|k| targets.contains(k)).and_then(|k| envelopes.levels.get(&k)).filter(|c| !c.is_empty());
             if let Some(curve) = level {
-                level_lines.push(apply_level(planned_file, curve, &folder_with_writes, cancel, &mut pre_envelope_errors)?);
+                let (written, line) = apply_level(planned_file, curve, &folder_with_writes, cancel, &mut pre_envelope_errors)?;
+                if !written {
+                    plan.volume_notes.push(line.clone());
+                }
+                plan.details.push(line);
                 continue;
             }
             let key = planned_file.path.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
@@ -142,8 +147,6 @@ pub(super) fn apply(plan: &mut WritePlan, envelopes: &Envelopes, options: &Expor
                 }
             }
         }
-        plan.details.extend(envelopes.note.clone());
-        plan.details.extend(level_lines);
         if total_env_changes > 0 {
             plan.details.push(format!("Applied master volume curve ({total_env_changes} green-line update(s), 0 extra sample mixes)."));
         }
@@ -151,19 +154,19 @@ pub(super) fn apply(plan: &mut WritePlan, envelopes: &Envelopes, options: &Expor
     Ok(pre_envelope_errors)
 }
 
-/// Rasterizes `curve` into one Copy target; its review line.
+/// Rasterizes `curve` into one Copy target. Answers whether it was written, and its review line.
 fn apply_level(
     planned_file: &mut PlannedFile,
     curve: &VolumeEnvelope,
     folder_with_writes: &[String],
     cancel: &dyn Fn() -> bool,
     errors: &mut EnvelopeErrors,
-) -> Result<String, String> {
+) -> Result<(bool, String), String> {
     let name = planned_file.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let out = match rasterize(&planned_file.file, curve, folder_with_writes) {
         Ok(out) => out,
         Err(RasterError::UnsupportedMode { mode }) => {
-            return Ok(format!("{name}: Level curve not written; volume curves are not supported for game mode {mode}; {SCALE_SKIPPED}"));
+            return Ok((false, format!("{name}: Level curve not written; volume curves are not supported for game mode {mode}; {SCALE_SKIPPED}")));
         }
         Err(e) => return Err(format!("{name}: {e}. Nothing was written.")),
     };
@@ -174,7 +177,7 @@ fn apply_level(
     if out.file.to_bytes() != planned_file.file.to_bytes() {
         patch_verified(planned_file, out.file, folder_with_writes, cancel, errors)?;
     }
-    Ok(line)
+    Ok((true, line))
 }
 
 /// Replaces a planned file's `.osu` with a volume-only patch: the pre-patch bytes are checked

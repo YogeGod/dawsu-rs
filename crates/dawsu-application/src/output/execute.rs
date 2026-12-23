@@ -296,6 +296,7 @@ pub(super) fn copy_after(
         include_slider_audio: false,
         files: Vec::new(),
         details: Vec::new(),
+        volume_notes: Vec::new(),
         targets: Vec::new(),
         moments: Vec::new(),
         left_out: Vec::new(),

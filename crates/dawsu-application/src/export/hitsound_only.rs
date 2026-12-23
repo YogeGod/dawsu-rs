@@ -5,10 +5,11 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
-pub(super) type WriteResult = Result<HitsoundOnlyExportResult, (Box<ExportPreview>, String)>;
+/// The written files and what to say about them, or the check to try again with.
+pub(super) type WriteResult = Result<(HitsoundOnlyExportResult, Vec<String>), (Box<ExportPreview>, String)>;
 
 impl Application {
-    pub(super) fn start_hitsound_only_write(&mut self, preview: ExportPreview) -> u64 {
+    pub(super) fn start_hitsound_only_write(&mut self, preview: ExportPreview, notes: Vec<String>) -> u64 {
         let cancel = Arc::new(AtomicBool::new(false));
         self.jobs.cancel = Arc::clone(&cancel);
         let data_root = self.shell.data_root.clone();
@@ -20,7 +21,8 @@ impl Application {
         self.bump_view_revision();
 
         std::thread::spawn(move || {
-            let result = write(&preview, &data_root, &|| cancel.load(Ordering::Relaxed)).map_err(|error| (Box::new(preview), error));
+            let result =
+                write(&preview, &data_root, &|| cancel.load(Ordering::Relaxed)).map(|files| (files, notes)).map_err(|error| (Box::new(preview), error));
             let _ = send.send(result);
         });
         id
@@ -39,11 +41,12 @@ impl Application {
         self.save_export.export.hitsound_write = None;
         self.jobs.busy = false;
         match result {
-            Ok(files) => {
+            Ok((files, notes)) => {
                 let count = files.osu_files.len();
                 self.save_export.export.take_write(&Ok(count));
-                self.shell.status =
-                    format!("Exported {count} hitsound-only file(s) to {} (mapset untouched).", dawsu_foundation::display_path(&files.output_dir),);
+                let (s, folder) = (if count == 1 { "" } else { "s" }, dawsu_foundation::display_path(&files.output_dir));
+                let done = format!("Exported {count} hitsound-only file{s} to {folder} (mapset untouched).");
+                self.shell.status = std::iter::once(done).chain(notes).collect::<Vec<_>>().join(" ");
                 self.save_export.export.last_hitsound_only_dir = Some(files.output_dir);
             }
             Err(error) => {

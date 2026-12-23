@@ -48,6 +48,8 @@ fn a_hit_without_an_object_is_in_the_small_timeline_and_a_click_goes_there() {
     harness.run_steps(3);
     assert_eq!(position(&harness), 1500.0);
     assert!(harness.state().export.open, "a jump keeps Export open");
+    let after = harness.state().export.mark_for_test(&hard, 1500.0, harness.get_by_label("Hits in Hard").rect());
+    assert_eq!(after, mark, "the mark stays under the pointer");
 }
 
 #[test]

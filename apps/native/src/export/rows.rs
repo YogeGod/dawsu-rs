@@ -14,8 +14,9 @@ const LISTEN_W: f32 = 78.0;
 const RIGHT_W: f32 = LISTEN_W + 34.0;
 /// An icon and the space after it.
 const ICON_W: f32 = 20.0;
-/// The most time buttons a reason has. The rest are marks in the timeline.
-const MOST_TIMES: usize = 4;
+/// The time buttons a reason starts with, and how many more each click on "and 9 more" shows.
+const FIRST_TIMES: usize = 4;
+const MORE_TIMES: usize = 40;
 
 pub(super) struct Row<'a> {
     pub(super) name: &'a str,
@@ -25,8 +26,12 @@ pub(super) struct Row<'a> {
     pub(super) listening: bool,
     /// The result shown is not the one of the current choices yet.
     pub(super) checking: bool,
+    /// A finished check knows what Export would write.
+    pub(super) can_listen: bool,
     pub(super) found: Option<&'a Found>,
     pub(super) changes: Option<&'a OsuDiffSummary>,
+    /// The file that the new hitsound difficulty takes the place of is an earlier one.
+    pub(super) replaces: bool,
     /// The slider option of the new hitsound difficulty. The others have none.
     pub(super) slider_sounds: Option<bool>,
 }
@@ -36,7 +41,10 @@ pub(super) enum Ask {
     Switch(bool),
     Open(bool),
     Listen,
+    /// A click in the small timeline: the view stays.
     Seek(f64),
+    /// A time button: the small timeline goes there too.
+    Show(f64),
     Command(&'static str),
     SliderSounds(bool),
 }
@@ -52,7 +60,13 @@ impl Row<'_> {
             return vec![(Tone::Quiet, text.into())];
         }
         match self.found {
-            Some(found) if !self.checking || found.skipped.is_some() => words::status(found),
+            Some(found) if !self.checking || found.skipped.is_some() => {
+                let mut parts = words::status(found);
+                if self.replaces {
+                    parts.push((Tone::Quiet, "replaces the one made earlier".into()));
+                }
+                parts
+            }
             _ if self.checking => vec![(Tone::Quiet, "Checking…".into())],
             _ => Vec::new(),
         }
@@ -132,7 +146,8 @@ fn head(ui: &mut egui::Ui, row: &Row<'_>, can_open: bool, open: bool) -> Option<
         chevron(ui_right.painter(), pos2(right.right() - 7.0, right.center().y), open, if click.hovered() { p.text } else { p.secondary });
         ui_right.add_space(26.0);
         let (text, tip) = if row.listening { ("■ Stop", "Stop") } else { ("▶ Listen", "Hear this difficulty as Export would write it") };
-        if small_button(&mut ui_right, text, row.listening, LISTEN_W).on_hover_text(tip).clicked() {
+        let listen = ui_right.add_enabled_ui(row.listening || row.can_listen, |ui| small_button(ui, text, row.listening, LISTEN_W)).inner;
+        if listen.on_hover_text(tip).clicked() {
             asked = Some(Ask::Listen);
         }
     }
@@ -191,7 +206,10 @@ fn body(ui: &mut egui::Ui, row: &Row<'_>, look: &mut Look, at: Playing, sections
                 asked = result(ui, row.name, found, look, at);
             });
         }
-        None => _ = ui.label(RichText::new("Checking…").size(12.0).color(p.muted)),
+        None => {
+            let text = if row.checking { "Checking…" } else { "The check did not finish. The reason is below." };
+            ui.label(RichText::new(text).size(12.0).color(p.muted));
+        }
     }
     if let Some(mut on) = row.slider_sounds
         && crate::chrome::switch_row(ui, &mut on, crate::hs_labels::EXPORT_SLIDER_AUDIO, true).changed()
@@ -221,7 +239,7 @@ fn result(ui: &mut egui::Ui, name: &str, found: &Found, look: &mut Look, at: Pla
         legend(ui, found);
     }
     for kept in &found.kept {
-        asked = kept_bar(ui, kept).map(Ask::Seek).or(asked);
+        asked = kept_bar(ui, kept).map(Ask::Show).or(asked);
     }
     if let Some(extras) = &found.extras {
         ui.add(egui::Label::new(RichText::new(extras).size(12.0).color(p.muted)).wrap_mode(egui::TextWrapMode::Wrap));
@@ -260,20 +278,23 @@ fn bar(ui: &mut egui::Ui, ink: Color32, add: impl FnOnce(&mut egui::Ui)) {
 fn kept_bar(ui: &mut egui::Ui, kept: &Kept) -> Option<f64> {
     let p = crate::theme::palette();
     let mut picked = None;
+    let id = ui.scope_id().with(&kept.text);
+    let most = ui.data(|data| data.get_temp(id)).unwrap_or(FIRST_TIMES);
+    let more = kept.times.len().saturating_sub(most);
     let mut times = |ui: &mut egui::Ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
-        for ms in kept.times.iter().take(MOST_TIMES) {
+        for ms in kept.times.iter().take(most) {
             if time_button(ui, *ms) {
                 picked = Some(*ms);
             }
         }
-        if kept.times.len() > MOST_TIMES {
-            ui.label(RichText::new(format!("and {} more", kept.times.len() - MOST_TIMES)).size(12.0).color(p.secondary));
+        if more > 0 && ui.link(RichText::new(format!("and {more} more")).size(12.0).color(p.secondary)).clicked() {
+            ui.data_mut(|data| data.insert_temp(id, most + MORE_TIMES));
         }
     };
     bar(ui, p.warning, |ui| {
         let text = ui.painter().layout_no_wrap(kept.text.clone(), egui::FontId::proportional(12.5), p.text);
-        let buttons = kept.times.len().min(MOST_TIMES) as f32 * 102.0 + if kept.times.len() > MOST_TIMES { 80.0 } else { 0.0 };
+        let buttons = kept.times.len().min(most) as f32 * 102.0 + if more > 0 { 80.0 } else { 0.0 };
         if text.size().x + buttons + 12.0 <= ui.available_width() {
             ui.horizontal(|ui| {
                 ui.set_min_height(26.0);
@@ -314,5 +335,28 @@ fn file_changes(ui: &mut egui::Ui, path: &Path, diff: &OsuDiffSummary, sections:
     }
     if open {
         compare_drawer(ui, path, diff, sections);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    /// Every time of a reason can be reached, a part at a time.
+    #[test]
+    fn and_more_shows_the_other_times() {
+        let kept = Kept { text: "60 other objects keep their sound.".into(), times: (0..60).map(|i| f64::from(i) * 1000.0).collect() };
+        let theme = |ctx: &egui::Context| crate::theme::apply(ctx);
+        let mut harness = Harness::builder().with_size(vec2(760.0, 900.0)).with_context_setup(theme).build_ui(move |ui| _ = kept_bar(ui, &kept));
+        harness.run();
+        for (shown, more) in [(4, Some("and 56 more")), (44, Some("and 16 more")), (60, None)] {
+            assert_eq!(harness.query_all_by_label_contains("Go to ").count(), shown);
+            let Some(more) = more else { break };
+            harness.get_by_label(more).click();
+            harness.run();
+        }
+        assert!(harness.query_by_label_contains(" more").is_none());
     }
 }

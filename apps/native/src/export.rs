@@ -188,19 +188,32 @@ impl Export {
         }
     }
 
+    /// A failed write used up a finished check. A failed check has none, and its result is unknown.
+    fn write_failed(&self) -> bool {
+        self.error.is_some() && self.checked.is_some()
+    }
+
+    /// Takes over a change. Runs before `follow_write`: a change made while Export writes must not
+    /// clear the reason the write failed for.
+    fn follow_key(&mut self, key: &Key) {
+        if self.wanted.as_ref() != Some(key) {
+            self.wanted = Some(key.clone());
+            (self.error, self.listen_error, self.write_next) = (None, None, false);
+            self.due = Some(Instant::now() + CHECK_AFTER);
+        }
+    }
+
     /// Starts the check when nothing has changed for a moment, and tells how it stands.
     fn follow_check(&mut self, ctx: &egui::Context, app: &mut Application, key: &Key, targets: &[PathBuf]) -> Check {
         if self.writing.is_some() {
             ctx.request_repaint_after(Duration::from_millis(100));
             return Check::Writing;
         }
-        if self.wanted.as_ref() != Some(key) {
-            self.wanted = Some(key.clone());
-            (self.error, self.listen_error, self.write_next) = (None, None, false);
-            self.due = Some(Instant::now() + CHECK_AFTER);
-        }
         if !valid(&self.choices) {
             return Check::None;
+        }
+        if self.error.is_some() && self.checked.is_none() && self.due.is_none() {
+            return Check::Failed;
         }
         let status = app.export_status();
         let mine = self.checked.as_ref().is_some_and(|(id, checked)| checked == key && status.requested == Some(*id));
@@ -277,7 +290,8 @@ impl Export {
                 }
             }
             Ask::Open(open) => self.open_row = open.then(|| if new { PathBuf::from(NEW_DIFFICULTY) } else { path.to_path_buf() }),
-            Ask::Seek(ms) => {
+            Ask::Seek(ms) => app.seek(ms.max(0.0)),
+            Ask::Show(ms) => {
                 app.seek(ms.max(0.0));
                 self.look.show(ms);
             }
@@ -318,8 +332,11 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export, s
     let targets = export.cache.refresh_targets(app).to_vec();
     export.was_open = true;
     export.follow_listening(app);
-    export.follow_write(app);
     let key = Key::of(app, &export.choices, &targets);
+    if let Some(key) = &key {
+        export.follow_key(key);
+    }
+    export.follow_write(app);
     let (Some(key), true) = (key, export.open) else {
         export.close(app, &targets);
         return;
@@ -380,7 +397,8 @@ fn draw(ctx: &egui::Context, app: &mut Application, export: &mut Export, key: &K
         app.set_silent_hitnormals(on);
     }
     if asked.again {
-        (export.error, export.write_next, export.due) = (None, true, Some(Instant::now()));
+        // After a failed check the mapper has not seen what Export would do, so it only checks.
+        (export.write_next, export.error, export.due) = (export.write_failed(), None, Some(Instant::now()));
     }
     if let Some(preview) = asked.export {
         export.write(app, preview);
@@ -442,6 +460,7 @@ fn list(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[Pa
     let p = crate::theme::palette();
     let preview = app.export_status().preview.filter(|_| check == Check::Done);
     let at = Playing::of(app);
+    let no_result = check == Check::Failed && !export.write_failed();
     ui.label(RichText::new("Copy to").size(12.5).family(crate::theme::semi_family()).color(p.secondary));
     if targets.is_empty() {
         ui.label(RichText::new("This mapset has no other difficulty yet.").size(13.0).color(p.secondary));
@@ -450,6 +469,7 @@ fn list(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[Pa
     for (path, is_new) in targets.iter().map(|path| (path, false)).chain([(&new, true)]) {
         let name = if is_new { NEW_DIFFICULTY.to_owned() } else { difficulty_name(path) };
         let on = if is_new { export.choices.base } else { !export.choices.left_out.contains(&name_of(path)) };
+        let planned = preview.and_then(|preview| preview.plan.files.iter().find(|file| file.path == *path));
         let row = Row {
             name: &name,
             path,
@@ -457,8 +477,10 @@ fn list(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[Pa
             open: export.open_row.as_deref() == Some(if is_new { Path::new(NEW_DIFFICULTY) } else { path }),
             listening: export.listening.as_ref().is_some_and(|(target, _)| target == path),
             checking: check == Check::Busy,
-            found: export.results.of(path),
-            changes: preview.and_then(|preview| preview.plan.files.iter().find(|file| file.path == *path)).map(|file| file.diff_summary()),
+            can_listen: preview.is_some(),
+            found: export.results.of(path).filter(|_| !no_result),
+            changes: planned.map(|file| file.diff_summary()),
+            replaces: is_new && export.choices.write_mode == ExportWriteMode::Direct && planned.is_some_and(|file| file.expected.is_some()),
             slider_sounds: is_new.then_some(export.choices.slider_audio),
         };
         if let Some(ask) = rows::draw(ui, &row, &mut export.look, at, &mut export.sections) {

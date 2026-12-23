@@ -56,10 +56,10 @@ pub(super) fn save_into(ui: &mut egui::Ui, c: &mut Choices, folder: &str) {
     }
 }
 
-/// What the mapper should know before the write: sample files osu! or the rules would trip over,
-/// and a map that gets too big.
+/// What the mapper should know before the write: volume curves that are not used, sample files osu!
+/// or the rules would trip over, and a map that gets too big.
 pub(super) fn warnings(preview: Option<&ExportPreview>, size: Size) -> Vec<String> {
-    let mut lines = preview.map(|preview| preview.plan.sample_warning_lines()).unwrap_or_default();
+    let mut lines = preview.map(|preview| [preview.plan.volume_notes.clone(), preview.plan.sample_warning_lines()].concat()).unwrap_or_default();
     let near = |bytes: u64| size.limit == 0 || bytes as f64 >= size.limit as f64 * 0.85;
     if let Some(bytes) = size.bytes.filter(|bytes| near(*bytes)) {
         let (now, most) = (format_mb(bytes), format_mb(size.limit));

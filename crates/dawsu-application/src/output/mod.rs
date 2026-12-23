@@ -97,6 +97,8 @@ pub struct WritePlan {
     pub(crate) generated: Option<(PathBuf, usize)>,
     pub(super) include_slider_audio: bool,
     pub details: Vec<String>,
+    /// Volume curves this Export does not write, and why.
+    pub volume_notes: Vec<String>,
     /// Copy's counts per target, in target order. Empty for Generate.
     pub targets: Vec<TargetCounts>,
     /// The outcome of every source moment per difficulty: Export's new hitsound difficulty first,
@@ -317,6 +319,7 @@ mod tests {
             generated: None,
             include_slider_audio: false,
             details: Vec::new(),
+            volume_notes: Vec::new(),
             targets: Vec::new(),
             moments: Vec::new(),
             left_out: Vec::new(),

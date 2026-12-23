@@ -79,7 +79,7 @@ Click a row to open it:
 
 - The small timeline has the same sounds, in the same order, as the main timeline. A green diamond is copied, a yellow one doesn't fit, and a small grey one has no object in this difficulty. Hold the pointer over a hit to see why.
 - Zoom and move with the same wheel keys as in the main timeline, or with the bar and the slider below it. Click a hit to move the playhead there.
-- Under it, one line for each reason, with a button for the time of each hit that doesn't fit.
+- Under it, one line for each reason, with a button for the time of each hit that doesn't fit. "and 9 more" shows the next ones.
 - **Show file changes** lists the lines of the `.osu` file that Export changes.
 
 ### Where it goes
@@ -88,7 +88,7 @@ Click a row to open it:
 - **Save into → Hitsound-only folder** makes a folder of its own with the song, the samples and the difficulties. Your mapset stays as it is. A file that is already there with other contents is never overwritten: Export names it and stops.
 - **What gets written** lists every new sample file, the files that are used again, the old dawsu! files that move out, and the size of the map. A sample that would hold only osu!'s default sounds is left out unless you pick **Write the copy** here.
 
-When Export is done the window closes and one message tells what it did, for example `Exported to 2 difficulties. 34 of 36 hits. 2 keep the sound the map had.` If a write fails, the window stays open with the reason and **Try again**.
+When Export is done the window closes and one message tells what it did, for example `Exported to 2 difficulties. 34 of 36 hits. 2 keep the sound the map had.` If a write fails, the window stays open with the reason and **Try again**. If the check fails, **Try again** only checks again.
 
 To export at every save, turn on **Also export to my difficulties** in the menu of the arrow next to **Save**.
 

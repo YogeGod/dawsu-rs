@@ -218,7 +218,9 @@ impl Application {
         let exported = output::Exported::of(&preview.plan, preview.default_copies.len() - copies.len());
         self.save_export.export.copies.written = (!preview.default_copies.is_empty()).then_some(copies);
         if preview.options.write_mode == ExportWriteMode::HitsoundOnly {
-            return Ok(self.start_hitsound_only_write(preview));
+            // The folder gets every file, also those that did not change.
+            let notes = output::Exported { unchanged: 0, ..exported }.notes();
+            return Ok(self.start_hitsound_only_write(preview, notes));
         }
 
         // Direct write: defer ownership manifest commit & stale cleanup until the write succeeds.
