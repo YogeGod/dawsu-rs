@@ -392,15 +392,19 @@ test("rustSteps keeps every step in full mode and narrows only the slow ones", (
   const off = FEATURE_OFF_CHECKS.map(check => check.args.join(" "));
   const clippy = "clippy --workspace --all-targets --locked -- -D warnings";
   assert.deepEqual(commands({}), [clippy, "nextest run --workspace --locked --no-fail-fast", "build -p dawsu-native --locked", ...off, ...helper]);
-  const affected = ["dawsu-application", "dawsu-native"];
+  const affected = ["dawsu-application", "dawsu-native", "dawsu-test-support"];
+  const structure = "nextest run -p dawsu-test-support --locked --no-fail-fast";
   const tests = "nextest run -p dawsu-application -p dawsu-native --locked --no-fail-fast";
-  assert.deepEqual(commands({ affected, helperTouched: true }), [clippy, tests, ...off, ...helper]);
-  assert.deepEqual(commands({ affected, helperTouched: false }), [clippy, tests, ...off, helper[0]]);
+  assert.deepEqual(commands({ affected, helperTouched: true }), [clippy, structure, tests, ...off, ...helper]);
+  assert.deepEqual(commands({ affected, helperTouched: false }), [clippy, structure, tests, ...off, helper[0]]);
+  assert.deepEqual(commands({ affected: ["dawsu-test-support"], helperTouched: false }), [clippy, structure, ...off, helper[0]]);
 });
 
-test("--auto stops after a failed format check or Clippy, and only then", () => {
+test("--auto stops after a failed format check, Clippy or structure test, and only then", () => {
   const step = (label, status) => ({ label, status, seconds: "1.0" });
   const [clippy, tests] = rustSteps({ nextest: true });
+  const structure = rustSteps({ affected: ["dawsu-native", "dawsu-test-support"], nextest: true })[1];
+  assert.equal(stopEarlyReason([step(structure.label, "FAIL")], true), "Structure tests failed: fix it and run again");
   assert.equal(stopEarlyReason([step(FMT_CHECK.label, "FAIL")], true), "Format check failed: fix it and run again");
   assert.equal(stopEarlyReason([step(FMT_CHECK.label, "PASS"), step(clippy.label, "FAIL")], true), "Clippy lints failed: fix it and run again");
   assert.equal(stopEarlyReason([step(clippy.label, "FAIL")], false), "", "without --auto every step runs");
