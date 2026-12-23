@@ -230,18 +230,20 @@ fn a_recorded_tap_on_a_folded_lane_is_its_main_sound() {
     let scratch = Scratch::new("piece-tap");
     let mut kit = grouped(&scratch);
     kit.app.reset_fresh_open_for_tests();
+    // The hits of each sound with the main sound's velocity, and all of them.
+    let counts = |kit: &Kit| {
+        let moments = kit.app.document().unwrap().composer.hitsounds().moments();
+        [0, 1, 2].map(|i| {
+            let hits = moments.iter().filter(|m| m.has_hit(&kit.lanes[i]));
+            (hits.clone().filter(|m| m.strike(&kit.lanes[i]).is_some_and(|s| s.velocity == 80)).count(), hits.count())
+        })
+    };
+    let before = counts(&kit);
     assert!(kit.app.toggle_tap_recording().unwrap().armed);
-    kit.app.seek(3000.0);
+    kit.app.seek(1122.0);
     assert!(kit.app.tap_lane(kit.scene[2]));
     assert_eq!(kit.app.toggle_tap_recording().unwrap().committed_taps, 1);
-    let hits = kit.app.document().unwrap().composer.hitsounds();
-    let sounds: Vec<_> = hits
-        .moments()
-        .iter()
-        .filter(|m| m.time().ms() > 2500.0)
-        .flat_map(|m| kit.lanes.iter().map(|l| (m.has_hit(l), m.strike(l).map(|s| s.velocity))))
-        .collect();
-    assert_eq!(sounds.iter().filter(|s| s.0).collect::<Vec<_>>(), [&(true, Some(80))]);
+    assert_eq!(counts(&kit), [(before[0].0 + 1, before[0].1 + 1), before[1], before[2]]);
 }
 
 #[test]

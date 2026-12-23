@@ -975,6 +975,7 @@ mod tests {
             row_h: 40.0,
             first_slot: 0,
             last_slot: 4,
+            ..Default::default()
         };
         let drag = |lane_idx: usize, key: &str| LaneReorderDrag {
             lane_idx,
