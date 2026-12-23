@@ -8,6 +8,8 @@ mod dispatch_tracks;
 mod generation_tests;
 mod history;
 mod persistence;
+#[cfg(test)]
+mod recording_tests;
 mod render;
 mod staged;
 
@@ -575,7 +577,8 @@ mod tests {
         let t2 = r2["tracks"][1]["id"].as_u64().unwrap();
         handle(&mut app, &json!({ "kind": "select_track", "trackId": t2 })).unwrap();
 
-        // Arm, inject one note, disarm via toggle_midi_recording.
+        // Arm in Keysounds, inject one note, disarm via toggle_midi_recording.
+        app.set_keysounds_playback(true);
         app.toggle_midi_recording(None, None, None).unwrap();
         app.keysound.midi_recorder.record_event(1000.0, dawsu_audio_instruments::MidiInputEvent::NoteOn { channel: 0, pitch: 64, velocity: 100 });
         app.toggle_midi_recording(None, None, None).unwrap();

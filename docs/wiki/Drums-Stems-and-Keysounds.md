@@ -53,7 +53,7 @@ Click **Keysounds** on the mode bar (or **Map → Keysounds & VST3…**) to swap
 - **Composing, recording & importing:**
   - Click in the grid to place notes, drag to move, drag the right edge to resize, right-click or press <kbd>Delete</kbd> to remove, and drag velocity bars underneath.
   - Toggle **Typing** (<kbd>Alt</kbd>+<kbd>K</kbd>) to play notes from your computer keyboard (<kbd>Z</kbd>/<kbd>X</kbd> shifts octave, <kbd>C</kbd>/<kbd>V</kbd> adjusts velocity).
-  - Connect a hardware MIDI keyboard or drum pad in **Preferences → MIDI Input & VST3** and arm **MIDI Record** in the transport bar to record live against the playhead.
+  - Connect a hardware MIDI keyboard or drum pad in **Preferences → MIDI Input & VST3** and arm **MIDI Record** in the transport bar to record live against the playhead. Notes you record go to the view you are in.
   - Import or export standard `.mid` files via **File → Import MIDI…** / **File → Export MIDI…** (or **Import .mid…** in the track list), or import keysounds from an osu!mania difficulty via **File → Import mania hitsounds…**. Imported MIDI velocity sets hit volume automatically.
   - **Sustain pedal (CC64):** Imported MIDI preserves sustain pedal events — held notes keep ringing until pedal up (or re-trigger) in both playback and bounce, shown as a thin band under the notes. Toggle **Use sustain pedal** per track in the Track inspector (one Undo step).
   - Save and reopen keysound sessions as `.dawsuks` projects.

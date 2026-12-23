@@ -8,6 +8,12 @@ impl Application {
         self.jobs.busy = busy;
         self.bump_view_revision();
     }
+    /// A key pressed on the MIDI keyboard at `time_ms`.
+    #[doc(hidden)]
+    pub fn record_midi_note_for_test(&mut self, time_ms: f64, pitch: u8) {
+        let event = dawsu_audio_instruments::MidiInputEvent::NoteOn { channel: 0, pitch, velocity: 100 };
+        self.keysound.midi_recorder.record_event(time_ms, event);
+    }
     #[doc(hidden)]
     pub fn set_song_loading_for_test(&mut self, loading: bool) {
         self.jobs.song_loading = loading;

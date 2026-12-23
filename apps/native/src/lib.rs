@@ -652,11 +652,11 @@ impl Native {
             self.tool_picker = None;
             self.palette.open();
         }
-        // Keysounds mode reads its summary on entry and again for another map.
-        if self.keys_mode && self.roll_for != path {
+        // Keysounds mode reads its summary on entry, for another map and after a change from elsewhere.
+        if self.keys_mode && (self.roll_for != path || self.roll.is_stale(&self.app)) {
             self.roll_for = path.clone();
             if path.is_some() {
-                self.roll.refresh(&mut self.app);
+                self.roll.read_again(&mut self.app);
             }
         }
         let mut overview_ask = None;

@@ -20,6 +20,10 @@ impl Application {
     pub fn has_dirty_keysounds(&self) -> bool {
         self.keysound.keysound_history.dirty
     }
+    /// Goes up with every change of the keysounds, also one the piano roll did not ask for.
+    pub fn keysounds_revision(&self) -> u64 {
+        self.keysound.keysound_history.revision
+    }
     /// Unsaved hits or keysounds of the open difficulty.
     pub(crate) fn has_unsaved_map(&self) -> bool {
         self.has_dirty_beatmap() || self.has_dirty_keysounds()

@@ -368,6 +368,8 @@ impl Application {
         if self.keysound.keysounds_playback == enabled {
             return;
         }
+        // The view changes also when the take could not be placed: this runs in every frame.
+        self.commit_take_so_far();
         self.keysound.keysounds_playback = enabled;
         if enabled {
             self.clear_overview_solo(None); // m11: Keysounds mode ends an overview solo
@@ -378,6 +380,7 @@ impl Application {
             }
             // No cue build runs while playback is off, so its clips would only hold memory.
             self.keysound.keysound_cue_clips.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+            self.place_waiting_taps();
         }
         self.sync_audio();
         self.bump_view_revision();

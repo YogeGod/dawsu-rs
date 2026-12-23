@@ -513,7 +513,10 @@ pub fn record_toast(status: &dawsu_application::MidiRecordStatus) -> (&'static s
     }
     match status.committed_notes {
         0 => ("info", "MIDI recording stopped", "No notes were recorded.".into()),
-        n => ("success", "MIDI recorded", format!("Added {n} {}. Press Ctrl+Z to undo.", if n == 1 { "hit" } else { "hits" })),
+        n => {
+            let what = if status.keysounds { "note" } else { "hit" };
+            ("success", "MIDI recorded", format!("Added {n} {what}{}. Press Ctrl+Z to undo.", if n == 1 { "" } else { "s" }))
+        }
     }
 }
 
@@ -529,12 +532,16 @@ mod tests {
             port_name: port.map(String::from),
             buffered_notes: 0,
             committed_notes: committed,
+            keysounds: false,
         };
         assert_eq!(record_toast(&status(true, None, 0)).1, "Tap recording armed");
         assert_eq!(record_toast(&status(true, Some("Keys"), 0)), ("info", "MIDI recording armed", "Listening on Keys. Press Space to play and record.".into()));
         assert_eq!(record_toast(&status(false, Some("Keys"), 0)), ("info", "MIDI recording stopped", "No notes were recorded.".into()));
         assert_eq!(record_toast(&status(false, None, 1)).2, "Added 1 hit. Press Ctrl+Z to undo.");
         assert_eq!(record_toast(&status(false, None, 3)), ("success", "MIDI recorded", "Added 3 hits. Press Ctrl+Z to undo.".into()));
+        let in_keysounds = |committed| record_toast(&MidiRecordStatus { keysounds: true, ..status(false, Some("Keys"), committed) }).2;
+        assert_eq!(in_keysounds(1), "Added 1 note. Press Ctrl+Z to undo.");
+        assert_eq!(in_keysounds(12), "Added 12 notes. Press Ctrl+Z to undo.");
     }
 
     /// Recorded from the original: `clock` in ui/src/lib/transport.js, run with Node (2026-11-29).
