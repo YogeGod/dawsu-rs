@@ -1,5 +1,6 @@
 //! Reserve the session before dispatch. The writer never waits for a UI response.
 use super::*;
+use crate::export::transaction::settle;
 impl Application {
     pub(crate) fn cancel_stale_keysound_write(&self) {
         if let Some(owner) = &self.jobs.async_jobs.keysound_write
@@ -84,6 +85,7 @@ impl Application {
                     if !permitted() {
                         return Err("Render cancelled.".into());
                     }
+                    settle::look(&data, &folder, settle::Clear::All)?;
                     let _reservation = crate::original_snapshot::writer(&data, &folder)?;
                     if crate::original_snapshot::recovery_set::optional(&out_path)? != expected || !permitted() {
                         return Err("Cancelled or changed Keysounds destination.".into());

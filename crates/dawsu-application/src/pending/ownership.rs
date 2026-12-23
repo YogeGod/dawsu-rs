@@ -22,7 +22,7 @@ pub(crate) fn try_mapset(data: &Path, root: &Path) -> Result<File, String> {
     let path = data.join("mapset-locks").join(mapset_key(&root.canonicalize().map_err(err)?));
     let file = try_exclusive(&path)?;
     if path.with_extension("journal").try_exists().map_err(err)? {
-        return Err("Interrupted mapset change. Recover the mapset before writing.".into());
+        return Err(crate::original_snapshot::interrupted(root));
     }
     Ok(file)
 }

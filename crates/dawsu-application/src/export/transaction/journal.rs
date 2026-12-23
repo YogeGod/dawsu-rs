@@ -1,7 +1,9 @@
 //! Write-ahead evidence for reviewed output and Save. The caller holds all mapset
 //! locks until publication, bookkeeping and any guarded rollback are finished.
 use super::*;
+mod marker;
 mod retry;
+pub(crate) mod settle;
 use crate::{mixes::StagedMix, project::Project};
 
 #[derive(Serialize)]

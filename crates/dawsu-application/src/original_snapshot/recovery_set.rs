@@ -102,6 +102,11 @@ fn claims(records: &[Option<Vec<u8>>; 2]) -> Result<BTreeMap<String, String>, St
 }
 #[cfg(test)]
 thread_local! {static FAIL_AFTER:std::cell::Cell<Option<usize>>=const{std::cell::Cell::new(None)};}
+#[cfg(test)]
+thread_local! {
+    /// As a crash after this many files: nothing is put back, and the marker stays.
+    pub(crate) static STOP_AFTER: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
 type Change = (PathBuf, Option<Vec<u8>>, Option<Vec<u8>>);
 /// What a file has now, and what it gets.
 type OldAndNew = (Option<Vec<u8>>, Option<Vec<u8>>);
@@ -132,7 +137,7 @@ pub(super) fn apply(data: &Path, folder: &Path, backup: &Path, changes: Vec<Chan
     let result = (|| {
         for (path, old, new) in &changes {
             #[cfg(test)]
-            if FAIL_AFTER.get() == Some(done) {
+            if FAIL_AFTER.get() == Some(done) || STOP_AFTER.get() == Some(done) {
                 return Err("Injected replacement failure".into());
             }
             replace(path, old, new)?;
@@ -145,6 +150,10 @@ pub(super) fn apply(data: &Path, folder: &Path, backup: &Path, changes: Vec<Chan
         }
         Ok(())
     })();
+    #[cfg(test)]
+    if STOP_AFTER.get().is_some() {
+        return Err("Stopped".into());
+    }
     if let Err(cause) = &result {
         for (path, old, new) in changes[..done].iter().rev() {
             replace(path, new, old)

@@ -49,7 +49,7 @@ impl Retry {
 impl Journal {
     pub(in crate::export::transaction) fn arm_save(&mut self, plan: &crate::PreparedSave, interrupted: Option<&[u8]>) -> Result<Option<Retry>, String> {
         let marker = self.markers[0].clone();
-        let blocked = || format!("Interrupted mapset change. Recover from {} before writing.", marker.display());
+        let blocked = || original_snapshot::interrupted(plan.path.parent().unwrap_or(&plan.path));
         if plan.map_changed || (interrupted.is_none() && plan.recovery_revision.is_none()) {
             if interrupted.is_some() {
                 return Err(blocked());

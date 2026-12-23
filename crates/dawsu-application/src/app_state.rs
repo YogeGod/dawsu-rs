@@ -1,5 +1,6 @@
 //! Owned sub-structs for [`crate::Application`] plus internal background-job payloads.
 
+use crate::export::transaction::settle;
 use crate::{
     Document, KeyMap, OutputProblem, PlatformRequest, Preferences, SelectionVolumeScope, WaveBin, WaveLevels, async_jobs, base_layer, bounce_plan, controller,
     default_copies, drum_editing, drum_view, drum_vst, export, export_manifest, keysound_live, keysound_ops, keysound_session, keysound_vst, lane_selection,
@@ -35,6 +36,8 @@ pub(crate) struct Loaded {
     /// Additional difficulties imported in a multi-file `.osz`/map batch (added to Recent).
     pub(crate) extra_imported: Vec<PathBuf>,
     pub(crate) belongs: open_project::Belongs,
+    /// What became of a write that was cut off in this map's folder.
+    pub(crate) cut_off: Result<settle::Look, String>,
 }
 
 /// A message about the opened map that stays until the mapper closes it.

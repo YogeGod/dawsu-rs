@@ -439,6 +439,7 @@ impl Application {
                         self.recovery.autosaved_key = self.recovery.checkpoint.as_ref().map(recovery::Checkpoint::autosave_key);
                     }
                     self.project_difficulty_opened();
+                    self.cut_off_on_open(loaded.cut_off);
                     self.ask_about_set_versions();
                     if std::mem::take(&mut self.jobs.sweep_after_open) {
                         self.start_sweep(false);

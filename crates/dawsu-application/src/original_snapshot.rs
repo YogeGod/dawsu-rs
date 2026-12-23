@@ -12,6 +12,19 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+/// The name of a mapset's folder, for the mapper.
+pub(crate) fn folder_name(folder: &Path) -> String {
+    let folder = folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf());
+    folder.file_name().map_or_else(|| dawsu_foundation::display_path(&folder), |name| name.to_string_lossy().into_owned())
+}
+
+/// Why nothing is written to a mapset where a write was cut off ([`crate::export::transaction::settle`]).
+pub(crate) fn interrupted(folder: &Path) -> String {
+    format!("{INTERRUPTED}. Writing to {} was cut off. Open that map in dawsu! to sort it out.", folder_name(folder))
+}
+
+pub(crate) const INTERRUPTED: &str = "Interrupted mapset change";
+
 pub(crate) fn lock(data: &Path, folder: &Path) -> Result<std::fs::File, String> {
     acquire(data, folder, true)
 }
@@ -19,7 +32,7 @@ pub(crate) fn lock(data: &Path, folder: &Path) -> Result<std::fs::File, String> 
 fn acquire(data: &Path, folder: &Path, wait: bool) -> Result<std::fs::File, String> {
     let (file, marker) = acquire_for_save(data, folder, wait)?;
     if marker.try_exists().map_err(err)? {
-        return Err(format!("Interrupted mapset change. Recover from {} before writing.", marker.display()));
+        return Err(interrupted(folder));
     }
     Ok(file)
 }

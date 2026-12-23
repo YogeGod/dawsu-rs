@@ -42,6 +42,7 @@ mod edit_workflows;
 mod editor_meter;
 mod effect_copies;
 mod export;
+pub use export::transaction::settle::{CutOff, CutOffKind};
 pub mod export_manifest;
 mod export_settings;
 pub mod folders;
