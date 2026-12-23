@@ -505,6 +505,7 @@ impl Application {
                                 self.save_export.save_problem_review = true;
                             }
                             Err(error) => {
+                                self.show_notice_after(&error);
                                 self.shell.error = Some(error);
                                 self.shell.status = "Save review did not complete".into();
                             }

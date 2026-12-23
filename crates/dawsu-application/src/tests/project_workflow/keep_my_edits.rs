@@ -286,3 +286,146 @@ fn a_plain_saved_hit_takes_what_osu_changed() {
     let text = fs::read_to_string(&path).unwrap();
     assert!(text.contains("100,100,1000,1,4,") && text.contains("100,100,2000,1,8,"), "{text}");
 }
+
+const TWO: &str = "100,100,1000,1,0,0:0:0:0:\n100,100,2000,1,0,0:0:0:0:\n";
+
+/// A map with an unsaved clap on the first of two circles.
+fn unsaved_clap(scratch: &Scratch) -> (Application, PathBuf) {
+    let (mut app, path) = plain(scratch, TWO);
+    edit(&mut app, |hits| hits.add_hit(MomentId(0), clap()));
+    (app, path)
+}
+
+fn has_clap(app: &Application, time: f64) -> bool {
+    app.document().unwrap().composer.hitsounds().moments().iter().any(|m| m.time().ms() == time && m.has_hit(&clap()))
+}
+
+#[test]
+fn an_unsaved_clap_and_a_circle_from_osu_are_both_in_the_file() {
+    let scratch = Scratch::new("keep-both");
+    let (mut app, path) = unsaved_clap(&scratch);
+    osu_saves(&mut app, &path, |text| text + AWAY);
+    let theirs = fs::read(&path).unwrap();
+    keep(&mut app);
+    assert_eq!(app.shell.status, "Your edits are on the new version now. Save to write them.");
+    assert_eq!(fs::read(&path).unwrap(), theirs, "nothing is written before Save");
+    save(&mut app, &scratch);
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains("100,100,1000,1,8,") && text.contains("300,50,9000,"), "{text}");
+    let mut folders = vec![scratch.path("backups")];
+    let mut kept = false;
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path()) {
+            if entry.is_dir() { folders.push(entry) } else { kept |= fs::read(entry).unwrap() == theirs }
+        }
+    }
+    assert!(kept, "the backup has osu!'s version");
+}
+
+#[test]
+fn a_clap_whose_circle_moved_or_is_gone_stays_at_its_old_time() {
+    for (name, new) in [("moved", "100,100,1100,1,0,0:0:0:0:\n"), ("gone", "")] {
+        let scratch = Scratch::new(&format!("keep-{name}"));
+        let (mut app, path) = unsaved_clap(&scratch);
+        osu_saves(&mut app, &path, |text| text.replace("100,100,1000,1,0,0:0:0:0:\n", new));
+        keep(&mut app);
+        assert_eq!(loose(&app), [1000.], "{name}");
+        assert!(app.shell.status.contains("1 of your hits has no object any more. It stays at its old time, 00:01.000."), "{}", app.shell.status);
+        save(&mut app, &scratch);
+        let app = cold(&scratch, &path);
+        assert_eq!(loose(&app), [1000.], "{name}");
+        assert!(has_clap(&app, 1000.), "{name}");
+    }
+}
+
+#[test]
+fn a_hit_changed_on_both_sides_is_written_as_drawn_here() {
+    let scratch = Scratch::new("keep-changed-both");
+    let (mut app, path) = unsaved_clap(&scratch);
+    osu_saves(&mut app, &path, |text| text.replace("1000,1,0", "1000,1,4"));
+    keep(&mut app);
+    assert_eq!(app.shell.status, "Your edits are on the new version now. Save to write them. 1 hit was changed in both. Yours is kept.");
+    save(&mut app, &scratch);
+    assert!(fs::read_to_string(&path).unwrap().contains("100,100,1000,1,8,"));
+}
+
+#[test]
+fn a_version_that_has_the_same_edits_leaves_nothing_to_save() {
+    let scratch = Scratch::new("keep-nothing-left");
+    let (mut app, path) = unsaved_clap(&scratch);
+    osu_saves(&mut app, &path, |text| text.replace("1000,1,0", "1000,1,8"));
+    keep(&mut app);
+    assert_eq!(app.shell.status, "The new version already has all your edits.");
+    assert!(!app.is_dirty());
+}
+
+#[test]
+fn the_notice_goes_away_when_osu_wrote_the_old_version_back() {
+    let scratch = Scratch::new("keep-back");
+    let (mut app, path) = unsaved_clap(&scratch);
+    let old = fs::read_to_string(&path).unwrap();
+    osu_saves(&mut app, &path, |text| text + AWAY);
+    fs::write(&path, old).unwrap();
+    app.keep_my_edits();
+    assert!(!app.can_keep_my_edits(), "one at a time");
+    until(&mut app, "the notice goes", |app| !app.external_osu_changed());
+    assert!(has_clap(&app, 1000.) && app.is_dirty());
+    save(&mut app, &scratch);
+}
+
+#[test]
+fn a_half_written_file_changes_nothing_and_the_button_works_again() {
+    let scratch = Scratch::new("keep-half");
+    let (mut app, path) = unsaved_clap(&scratch);
+    osu_saves(&mut app, &path, |text| text[..5].into());
+    let before = voices(&app);
+    app.keep_my_edits();
+    until(&mut app, "the answer", |app| app.can_keep_my_edits());
+    assert!(app.external_osu_changed());
+    assert_eq!(app.shell.status, "The new version could not be read yet. Try again.");
+    assert_eq!(voices(&app), before);
+    fs::write(&path, format!("{HEAD}{TWO}{AWAY}")).unwrap();
+    keep(&mut app);
+    save(&mut app, &scratch);
+}
+
+#[test]
+fn the_edits_win_when_live_sync_is_already_reading_the_file() {
+    let scratch = Scratch::new("keep-while-reading");
+    let (mut app, path) = unsaved_clap(&scratch);
+    osu_saves(&mut app, &path, |text| text.replace("1000,1,0", "1000,1,4"));
+    app.spawn_live_sync_disk_parse();
+    keep(&mut app);
+    assert!(!app.edit_disputed() && has_clap(&app, 1000.));
+    save(&mut app, &scratch);
+}
+
+#[test]
+fn a_refused_save_shows_the_notice_at_once() {
+    let scratch = Scratch::new("keep-refused");
+    let (mut app, path) = unsaved_clap(&scratch);
+    app.doc_session.osu_watch.set_timings(Duration::from_secs(3600), Duration::ZERO);
+    app.doc_session.osu_watch.reset_for(&path);
+    in_osu(&path, |text| text + AWAY);
+    app.save_with_backups(scratch.path("backups"));
+    wait(&mut app);
+    let error = app.take_error().unwrap();
+    assert_eq!(error, "This difficulty changed on disk, so nothing was saved. Press Keep my edits or Reload from disk at the bottom, then save.");
+    keep(&mut app);
+    save(&mut app, &scratch);
+}
+
+#[test]
+fn reload_ends_the_choice() {
+    let scratch = Scratch::new("keep-then-reload");
+    let (mut app, path) = unsaved_clap(&scratch);
+    osu_saves(&mut app, &path, |text| text + AWAY);
+    app.keep_my_edits();
+    app.reload_from_disk();
+    wait(&mut app);
+    assert!(!app.is_dirty() && !has_clap(&app, 1000.) && !app.keeping_my_edits());
+    // The next change is asked about as always.
+    edit(&mut app, |hits| hits.add_hit(MomentId(0), clap()));
+    osu_saves(&mut app, &path, |text| text.replace("300,50,9000", "300,50,9500"));
+    assert!(app.can_keep_my_edits() && has_clap(&app, 1000.));
+}

@@ -36,7 +36,8 @@ pub(crate) struct SlotOverwriteSnapshot {
 /// Undo/redo snapshots for in-place drum slot replacements (keyed by global history step).
 pub(crate) type SlotOverwriteHistory = std::collections::BTreeMap<u64, (SlotOverwriteSnapshot, SlotOverwriteSnapshot)>;
 
-pub(crate) const DIFFICULTY_CHANGED: &str = "The difficulty changed on disk. Your edits are kept. Reopen or save a separate copy.";
+pub(crate) const DIFFICULTY_CHANGED: &str =
+    "This difficulty changed on disk, so nothing was saved. Press Keep my edits or Reload from disk at the bottom, then save.";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]

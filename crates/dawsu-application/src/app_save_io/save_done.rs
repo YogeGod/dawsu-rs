@@ -210,6 +210,7 @@ impl Application {
                 keysound_error.is_none()
             }
             Err(e) => {
+                self.show_notice_after(&e);
                 self.shell.error = Some(self.save_ended(then_export, &e));
                 self.shell.status = "Save did not complete; edits kept".into();
                 self.on_live_sync_save_finished(&path, false, version);

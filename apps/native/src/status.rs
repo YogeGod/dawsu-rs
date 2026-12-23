@@ -340,8 +340,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                     if crate::controls::add_enabled(ui, !busy, egui::Button::new("Reload from disk")).clicked() {
                         app.reload_from_disk();
                     }
-                    if ui.button("Keep my edits").clicked() {
-                        app.dismiss_external_osu_change();
+                    let keep = crate::controls::add_enabled(ui, app.can_keep_my_edits(), egui::Button::new("Keep my edits"));
+                    if keep.on_hover_text("Puts your unsaved edits on the new version. Nothing is written until you save.").clicked() {
+                        app.keep_my_edits();
                     }
                 }
                 let problems: Vec<(String, f64)> = app.output_problems().iter().map(|pr| (pr.message.clone(), pr.time)).collect();

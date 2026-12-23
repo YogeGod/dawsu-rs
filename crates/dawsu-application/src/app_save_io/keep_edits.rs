@@ -67,6 +67,31 @@ impl Application {
         self.bump_view_revision();
     }
 
+    /// A Save that was refused because osu! saved the map names the buttons of the notice.
+    pub(super) fn show_notice_after(&mut self, error: &str) {
+        self.doc_session.external_osu_changed |= error.starts_with(crate::document::DIFFICULTY_CHANGED);
+    }
+
+    /// The map on disk is the one that dawsu! has already.
+    pub(crate) fn osu_version_is_known(&mut self) {
+        self.doc_session.keep_edits = None;
+        if std::mem::take(&mut self.doc_session.external_osu_changed) {
+            self.shell.status = "The map on disk is as it was before. Your edits are kept.".into();
+            self.bump_view_revision();
+        }
+    }
+
+    /// The map on disk cannot be read. True when "Keep my edits" waited for it.
+    pub(crate) fn osu_version_is_unreadable(&mut self) -> bool {
+        let waited = self.keeping_my_edits();
+        self.doc_session.keep_edits = None;
+        if waited {
+            self.shell.status = "The new version could not be read yet. Try again.".into();
+            self.bump_view_revision();
+        }
+        waited
+    }
+
     pub(crate) fn keeping_my_edits(&self) -> bool {
         self.doc_session.keep_edits.as_ref().is_some_and(|keep| keep.generation == self.doc_session.document_generation)
     }

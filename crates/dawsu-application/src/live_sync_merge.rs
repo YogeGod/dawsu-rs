@@ -103,15 +103,18 @@ impl Application {
             }
             Some(Err(mpsc::TryRecvError::Disconnected)) => {
                 self.plugins.live_sync.parse_job = None;
-                self.doc_session.osu_watch.invalidate_stamp();
-                None
+                Some(DiskParseOutcome::TransientError)
             }
             _ => None,
         };
         match outcome {
-            Some(DiskParseOutcome::Unchanged) | None => {}
+            None => {}
+            Some(DiskParseOutcome::Unchanged) => self.osu_version_is_known(),
             Some(DiskParseOutcome::TransientError) => {
-                self.doc_session.osu_watch.invalidate_stamp();
+                // After "Keep my edits" the notice stays, and the mapper tries again.
+                if !self.osu_version_is_unreadable() || self.live_sync_runs() {
+                    self.doc_session.osu_watch.invalidate_stamp();
+                }
             }
             Some(DiskParseOutcome::Parsed(parsed)) => {
                 self.apply_live_sync_disk_merge(*parsed);
