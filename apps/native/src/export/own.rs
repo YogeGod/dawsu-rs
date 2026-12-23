@@ -115,16 +115,16 @@ pub(super) fn status(own: &Own, chosen: Chosen, writes: bool) -> Option<(Tone, S
     (own.unknown > 0 && !chosen.keep_all && writes).then(|| (Tone::Warning, "replaces the hitsounds it has".into()))
 }
 
-/// `writes`: as for `status`.
-pub(super) fn draw(ui: &mut egui::Ui, own: &Own, chosen: Chosen, writes: bool) -> Option<Ask> {
+/// `changes`: the file would change. `into_mapset`: as for the row.
+pub(super) fn draw(ui: &mut egui::Ui, own: &Own, chosen: Chosen, changes: bool, into_mapset: bool) -> Option<Ask> {
     if chosen.drop_all {
         return line(ui, "The export replaces your changes here.", KEEP_MINE).then_some(Ask::DropAll(false));
     }
     if own.unknown > 0 && !chosen.keep_all {
-        if !writes {
+        if !changes {
             return None;
         }
-        return line(ui, &words::unknown(own.unknown), KEEP_MINE).then_some(Ask::KeepAll(true));
+        return line(ui, &words::unknown(own.unknown, into_mapset), KEEP_MINE).then_some(Ask::KeepAll(true));
     }
     let mut asked = None;
     if own.count() > 0 || chosen.keep_all {

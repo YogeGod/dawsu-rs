@@ -4,6 +4,7 @@ use crate::Native;
 use crate::smoke_tests::{
     CRAMPED_SIZE, assert_label_in_viewport, build_harness, build_harness_with_size, click_menu_item, copy_synthetic_multi_diff, open_copied_map, step_until,
 };
+use dawsu_application::ExportWriteMode;
 use dawsu_test_support::Scratch;
 use eframe::egui::{self, accesskit::Role};
 use egui_kittest::Harness;
@@ -515,6 +516,12 @@ fn the_first_export_to_a_difficulty_with_hitsounds_asks_whose_stay() {
     open_export(&mut harness);
     open_first_row(&mut harness);
     shows(&harness, &["✓ all 4 hits · replaces the hitsounds it has", "1 object here has its own sound or volume. This first Export replaces it."]);
+    // The folder gets a copy, and the mapset keeps its file.
+    harness.state_mut().export.choices.write_mode = ExportWriteMode::HitsoundOnly;
+    ready(&mut harness, ONE);
+    shows(&harness, &["1 object here has its own sound or volume. The copy in the folder does not get it.", "Keep mine"]);
+    harness.state_mut().export.choices.write_mode = ExportWriteMode::Direct;
+    ready(&mut harness, ONE);
     harness.get_by_role_and_label(Role::Button, "Keep mine").click();
     ready(&mut harness, ONE);
     shows(&harness, &["✓ 3 hits · 1 change of yours kept"]);

@@ -96,10 +96,11 @@ pub(super) fn own_dropped(count: usize) -> String {
     format!("{}.", counted(count, "change of yours gives way to the export", "changes of yours give way to the export"))
 }
 
-/// Before the first Export into a difficulty with hitsounds.
-pub(super) fn unknown(count: usize) -> String {
+/// Before the first Export into a difficulty with hitsounds, or into a folder of its own.
+pub(super) fn unknown(count: usize, into_mapset: bool) -> String {
     let has = counted(count, "object here has its own sound or volume", "objects here have their own sound or volume");
-    format!("{has}. This first Export replaces {}.", if count == 1 { "it" } else { "them" })
+    let them = if count == 1 { "it" } else { "them" };
+    if into_mapset { format!("{has}. This first Export replaces {them}.") } else { format!("{has}. The copy in the folder does not get {them}.") }
 }
 
 /// "2 new objects had their own sound. They get the one of the open difficulty."

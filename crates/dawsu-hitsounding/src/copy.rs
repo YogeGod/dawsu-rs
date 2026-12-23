@@ -596,7 +596,8 @@ fn plan_target(
         let state = if options.copy_sample_sets { source_state } else { target_state };
         (hitnormal(state.set, state.index), source_state.volume)
     };
-    // The ends that would be muted if the mapper had changed nothing.
+    // The ends that would be muted if the mapper had changed nothing. One with a sound of the mapper is
+    // not empty, so it is never muted.
     let mutes = options.slider_end_mute.enabled || options.mute_slider_ends;
     let mut muted_ends = HashMap::new();
     if mutes && !own.is_empty() {
@@ -606,7 +607,8 @@ fn plan_target(
             set_moment(&mut trial, MomentId(i), &[lane], volume);
         }
         let taken = matched.keys().copied().collect();
-        for i in mute_ends(&mut trial, target, &target_cp, target_offset, &taken, options, &mut 0, &mut HashSet::new()).1 {
+        let ends = mute_ends(&mut trial, target, &target_cp, target_offset, &taken, options, &mut 0, &mut HashSet::new()).1;
+        for i in ends.into_iter().filter(|&i| !own.plays_own_sound(&before[i])) {
             let end = trial.moment(MomentId(i));
             muted_ends.insert(i, end.hits().map(|lane| (lane.clone(), end.volume())).collect::<Vec<_>>());
         }
@@ -790,7 +792,7 @@ fn plan_target(
         }
     }
     let copied = if options.copy_hitsounds { copy_bodies(source, &mut to, &before, &matched, &from, options) } else { HashSet::new() };
-    own.keep_bodies(&mut to, &copied);
+    own.keep_bodies(&mut to, &copied, options.copy_volumes);
     let own_changes::Finished { changes: mut own_changes, kept: mut kept_changes, mut gave_way } = own.finish(&before, &to, &problems);
 
     let storyboard = left_out::Storyboard { source_file, target_times: &target_times, folder_files, options };

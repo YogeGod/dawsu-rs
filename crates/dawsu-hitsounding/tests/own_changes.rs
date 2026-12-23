@@ -418,6 +418,40 @@ fn a_part_that_moves_by_a_beat_follows_the_open_difficulty() {
     assert_eq!([easy.at(7500.0), easy.at(8000.0)], ["Soft Normal 70", "Soft Normal + Soft Clap 70"], "the claps are on their beats again");
 }
 
+/// The other objects tell the offset, so one that also moved on the screen is still the same.
+#[test]
+fn a_new_offset_and_an_object_that_moves_on_the_screen_keep_the_change() {
+    for moved in ["300,300,2012,1,0,0:0:0:0:", "100,100,2012,2,0,L|200:100,1,70,0|0,0:0|0:0,0:0:0:0:"] {
+        let mut easy = Easy::new(&PLAIN);
+        easy.export(&map(SKIN, &CLAPS));
+        easy.edit("100,100,2000,1,8,", "100,100,2000,1,0,");
+        easy.export(&map(SKIN, &CLAPS));
+        easy.file = map(SKIN, &["100,100,1012,1,8,0:0:0:0:", moved, "100,100,3012,1,8,0:0:0:0:"]);
+        let source = map(SKIN, &["256,192,1012,1,8,0:0:0:0:", "256,192,2012,1,8,0:0:0:0:", "256,192,3012,1,8,0:0:0:0:"]);
+        assert_eq!(kept(&easy.export(&source)), [2012.0]);
+        assert_eq!(easy.at(2012.0), "Soft Normal 70");
+    }
+}
+
+/// Jumps between two places, flipped at the same times: most objects are where the one before was.
+#[test]
+fn jumps_that_swap_places_keep_their_times() {
+    let jumps = |places: [u32; 2], sounds: [u8; 4]| {
+        let jump = |i: usize| format!("{},100,{},1,{},0:0:0:0:", places[i % 2], 1000 + 250 * i, sounds[i]);
+        map(SKIN, &(0..4).map(jump).chain(["100,300,4000,1,0,0:0:0:0:".into()]).collect::<Vec<_>>().iter().map(String::as_str).collect::<Vec<_>>())
+    };
+    let source = jumps([100, 400], [0, 8, 0, 8]);
+    let mut easy = Easy { file: jumps([100, 400], [0; 4]), ..Easy::new(&PLAIN) };
+    easy.export(&source);
+    easy.file = jumps([100, 400], [0, 0, 0, 8]);
+    easy.export(&source);
+    easy.file = jumps([400, 100], [0, 0, 0, 8]);
+    for _ in 0..2 {
+        assert_eq!(kept(&easy.export(&source)), [1250.0]);
+        assert_eq!([easy.at(1250.0), easy.at(1750.0)], ["Soft Normal 70", "Soft Normal + Soft Clap 70"]);
+    }
+}
+
 /// A guest mapper sends a new version: what Export wrote says nothing about it.
 #[test]
 fn a_difficulty_with_other_objects_has_no_changes() {
@@ -617,6 +651,29 @@ fn a_changed_slide_is_not_forgotten_by_an_export_in_between() {
     }
 }
 
+/// The slide is as its start again, so it follows the open difficulty again.
+#[test]
+fn a_slide_the_mapper_changes_back_is_no_change() {
+    const QUIET: &str = "0,500,4,2,0,70,1,0\r\n1006,-100,4,2,0,30,0,0\r\n1400,-100,4,2,0,70,0,0";
+    let plain = "100,100,1000,2,0,L|300:100,1,140,8|0,0:0|0:0,0:0:0:0:";
+    for whistle in [false, true] {
+        let mut easy = Easy::new(&[SLIDER]);
+        let source = map(SKIN, &[CLAPS[0]]);
+        easy.export(&source);
+        if whistle {
+            easy.edit(&easy.line("100,100,1000,"), &plain.replace(",2,0,L", ",2,2,L"));
+        } else {
+            easy.edit("0,500,4,2,0,70,1,0", QUIET);
+        }
+        easy.export(&source);
+        assert_eq!(easy.slide(), if whistle { (true, 70) } else { (false, 30) });
+        easy.file = map(SKIN, &[plain]);
+        assert_eq!(kept(&easy.export(&source)), [0.0; 0]);
+        assert_eq!(kept(&easy.export(&map(SKIN, &["256,192,1000,1,8,0:0:0:55:"]))), [0.0; 0]);
+        assert_eq!(easy.slide(), (false, 55));
+    }
+}
+
 /// The end was muted by Export, and the mapper takes the green line away.
 #[test]
 fn an_end_the_mapper_makes_loud_again_is_not_muted_again() {
@@ -632,6 +689,23 @@ fn an_end_the_mapper_makes_loud_again_is_not_muted_again() {
         for _ in 0..3 {
             assert_eq!(kept(&easy.export(&source)), [1500.0]);
             assert_eq!(easy.at(1500.0), "Soft Normal 70");
+        }
+    }
+}
+
+/// Only an empty end is muted. A new slider has a finish on its end, which no hit lands on.
+#[test]
+fn an_end_with_a_sound_of_the_mapper_is_not_muted() {
+    for copy_volumes in [true, false] {
+        let mut easy = Easy::new(&PLAIN);
+        easy.options.slider_end_mute = SliderEndMuteOptions { enabled: true, ..SliderEndMuteOptions::default() };
+        easy.export(&map(SKIN, &CLAPS));
+        let last = easy.line("100,100,3000,");
+        easy.edit(&last, &format!("{last}\r\n100,100,4000,2,0,L|300:100,1,140,0|4,0:0|0:0,0:0:0:0:"));
+        easy.options.copy_volumes = copy_volumes;
+        for _ in 0..3 {
+            assert_eq!(kept(&easy.export(&map(SKIN, &CLAPS))), [4500.0]);
+            assert_eq!(easy.at(4500.0), "Soft Normal + Soft Finish 70");
         }
     }
 }
