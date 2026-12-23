@@ -566,6 +566,7 @@ fn section(
                                     active_stem.as_deref(),
                                     &used_slots,
                                     0,
+                                    None,
                                 ) {
                                     asked = Some(Ask::AssignDrumSlot { row_index, set, sound, index });
                                     ui.close();

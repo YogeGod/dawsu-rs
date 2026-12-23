@@ -5,6 +5,7 @@ mod kit;
 mod layout_history;
 mod mapping;
 mod rebuild;
+mod window_edits;
 pub(crate) use layout_history::KitSteps;
 pub use layout_history::{RebuildChanges, RebuildMode};
 
@@ -37,6 +38,7 @@ pub struct BuiltKitSummary {
 pub enum DrumMapAction {
     LoadBuiltin { name: String },
     AssignRow { row_index: usize, lane_key: Option<String> },
+    AssignRows { lanes: Vec<(usize, Option<String>)> },
     SetMidiNote { row_index: usize, midi_note: Option<u8> },
     AutoDetect,
     SetAutoDetect { on: bool },
@@ -47,7 +49,7 @@ pub enum DrumMapAction {
     CopyActiveMap,
     RemoveMap { id: String },
     AddRow,
-    RemoveRow { row_index: usize },
+    RemoveRows { row_indexes: Vec<usize> },
     RenameRow { row_index: usize, name: String },
     SetInputNote { row_index: usize, note: Option<u8> },
     SetMidiChannel { row_index: usize, channel: Option<u8> },
@@ -82,6 +84,9 @@ pub struct DrumView {
     pub(super) revision: u64,
     generated_lanes: HashMap<PathBuf, rebuild::GeneratedLanes>,
     pub(super) color_memory: colors::ColorMemory,
+    /// The lanes the osu! lane picker made visible for a pick: map, lane and its key then.
+    picked_lanes: Vec<(PathBuf, SampleIdentity, String)>,
+    window_edits: Option<window_edits::WindowEdits>,
 }
 
 impl Default for DrumView {
@@ -100,6 +105,8 @@ impl Default for DrumView {
             revision: 0,
             generated_lanes: HashMap::new(),
             color_memory: Default::default(),
+            picked_lanes: Vec::new(),
+            window_edits: None,
         }
     }
 }
@@ -121,6 +128,8 @@ impl DrumView {
             revision: 0,
             generated_lanes: HashMap::new(),
             color_memory: HashMap::new(),
+            picked_lanes: Vec::new(),
+            window_edits: None,
         }
     }
 

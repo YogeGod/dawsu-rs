@@ -12,6 +12,7 @@ mod design_gallery;
 mod drum_guides;
 mod drum_map_setup;
 mod drum_rebuild;
+mod drum_setup_editing;
 mod drum_sounds;
 mod drum_typing;
 mod drums_copy_paste;

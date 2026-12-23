@@ -68,20 +68,28 @@ pub(crate) fn used_slots_map(rows: &[DrumSetupRow], exclude_rows: &[usize]) -> s
     map
 }
 
-/// Finds the first osu! slot `(set, sound, index)`, from index `first`, whose normalized stem is not in `used_slots`.
-pub(crate) fn next_free_slot(used_slots: &std::collections::HashMap<String, String>, first: u32) -> (SampleSet, Hitsound, u32) {
-    for index in first..=99 {
-        let suffix = if index == 0 { String::new() } else { index.to_string() };
+/// `drum-hitclap3`: the [`lane_slot_stem`] of a slot.
+fn slot_stem(set_name: &str, sound_name: &str, index: u32) -> String {
+    let suffix = if index == 0 { String::new() } else { index.to_string() };
+    format!("{set_name}-hit{sound_name}{suffix}")
+}
+
+/// The slot a [`lane_slot_stem`] names, or `None` for a file with a name of its own.
+pub(crate) fn stem_slot(stem: &str) -> Option<(SampleSet, Hitsound, u32)> {
+    let index = stem_index(stem)?;
+    SETS.iter()
+        .flat_map(|(set, set_name)| SOUNDS.iter().map(move |(sound, name)| (*set, *sound, slot_stem(set_name, name, index))))
+        .find_map(|(set, sound, slot)| (slot == stem).then_some((set, sound, index)))
+}
+
+/// Finds the first osu! slot `(set, sound, index)`, from index `first`, that is not in `used_slots`
+/// (by its normalized stem) and has the next `rows - 1` indexes free too.
+pub(crate) fn next_free_slot(used_slots: &std::collections::HashMap<String, String>, first: u32, rows: u32) -> (SampleSet, Hitsound, u32) {
+    let last = rows.max(1) - 1;
+    for index in first..=99u32.saturating_sub(last) {
         for (set, set_name) in SETS {
-            for (sound, _) in SOUNDS {
-                let full_sound = match sound {
-                    Hitsound::Normal => "hitnormal",
-                    Hitsound::Whistle => "hitwhistle",
-                    Hitsound::Finish => "hitfinish",
-                    Hitsound::Clap => "hitclap",
-                };
-                let stem = format!("{set_name}-{full_sound}{suffix}");
-                if !used_slots.contains_key(&stem) {
+            for (sound, name) in SOUNDS {
+                if (index..=index + last).all(|i| !used_slots.contains_key(&slot_stem(set_name, name, i))) {
                     return (set, sound, index);
                 }
             }
@@ -95,16 +103,29 @@ pub(crate) fn next_free_slot(used_slots: &std::collections::HashMap<String, Stri
 /// indicator + collision tooltip, and offers a 1-click `Next free slot` button.
 /// Returns `Some((set, sound, index))` when the user clicks a slot cell. `first` is the lowest
 /// index on offer: 0 with the skin's sounds, 1 for files only.
+///
+/// `fill` is for a picker that stays open: the number of rows a pick fills. The index row then
+/// shows the active sound's index and changes it at once, so sound and index work in any order.
 pub(crate) fn osu_slot_grid(
     ui: &mut egui::Ui,
     id_salt: impl std::hash::Hash + std::fmt::Debug,
     active_stem: Option<&str>,
     used_slots: &std::collections::HashMap<String, String>,
     first: u32,
+    fill: Option<u32>,
 ) -> Option<(SampleSet, Hitsound, u32)> {
     let p = crate::theme::palette();
     let index_id = ui.make_persistent_id(("drum-osu-slot-index", id_salt));
-    let mut index: u32 = ui.data(|d| d.get_temp(index_id)).unwrap_or_else(|| active_stem.and_then(stem_index).unwrap_or(0)).max(first);
+    let active_slot = active_stem.filter(|_| fill.is_some()).and_then(stem_slot);
+    // The index picked so far, and the sound it was picked for: a new sound brings its own index.
+    let stored: Option<(Option<String>, u32)> = ui.data(|d| d.get_temp(index_id));
+    let mut index = match (stored, active_slot) {
+        (Some((stem, _)), Some((.., own))) if stem.as_deref() != active_stem => own,
+        (Some((_, index)), _) => index,
+        (None, _) => active_stem.and_then(stem_index).unwrap_or(0),
+    }
+    .max(first);
+    let mut index_picked = false;
 
     let label_w = 46.0;
     let cell_w = 54.0;
@@ -123,7 +144,7 @@ pub(crate) fn osu_slot_grid(
                 .on_hover_text("Pick the next unused osu! hitsound slot")
                 .clicked()
         {
-            picked = Some(next_free_slot(used_slots, first));
+            picked = Some(next_free_slot(used_slots, first, fill.unwrap_or(1)));
         }
     });
     ui.add_space(2.0);
@@ -136,19 +157,12 @@ pub(crate) fn osu_slot_grid(
         }
     });
 
-    let suffix = if index == 0 { String::new() } else { index.to_string() };
     for (set, set_name) in SETS {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.add_sized([label_w, 20.0], egui::Label::new(RichText::new(set_name).size(10.5).color(p.muted)));
             for (sound, short) in SOUNDS {
-                let full_sound = match sound {
-                    Hitsound::Normal => "hitnormal",
-                    Hitsound::Whistle => "hitwhistle",
-                    Hitsound::Finish => "hitfinish",
-                    Hitsound::Clap => "hitclap",
-                };
-                let full_name = format!("{set_name}-{full_sound}{suffix}");
+                let full_name = slot_stem(set_name, short, index);
                 let on = active_stem.is_some_and(|s| s == full_name);
                 let owner = used_slots.get(&full_name).map(String::as_str);
                 let cell_label = match (index == 0, owner.is_some() && !on) {
@@ -212,11 +226,24 @@ pub(crate) fn osu_slot_grid(
                 .clicked()
             {
                 index = idx_val;
+                index_picked = true;
             }
         }
-        ui.add(egui::DragValue::new(&mut index).range(first..=99).speed(0.2)).on_hover_text(format!("Custom sample index ({first}–99)"));
+        // Typed digits count once the field is left, so 12 does not pass through 1.
+        let field = ui
+            .add(egui::DragValue::new(&mut index).range(first..=99).speed(0.2).update_while_editing(fill.is_none()))
+            .on_hover_text(format!("Custom sample index ({first}–99)"));
+        index_picked |= field.drag_stopped() || (field.changed() && !field.dragged());
     });
-    ui.data_mut(|d| d.insert_temp(index_id, index));
+    if let Some(rows) = fill.filter(|rows| *rows > 1) {
+        let last = (index + rows - 1).min(99);
+        let indexes = if index == 0 { format!("skin, then index 1 to {last}") } else { format!("index {index} to {last}") };
+        ui.label(RichText::new(format!("{rows} rows, top to bottom: {indexes}")).size(10.5).color(p.muted));
+    }
+    ui.data_mut(|d| d.insert_temp(index_id, (active_stem.map(str::to_owned), index)));
+    if index_picked && let Some((set, sound, own)) = active_slot {
+        picked = picked.or((own != index || fill.is_some_and(|rows| rows > 1)).then_some((set, sound, index)));
+    }
     picked
 }
 
@@ -233,6 +260,33 @@ fn stem_index(stem: &str) -> Option<u32> {
 /// multi-selecting and `row_index` is part of the selection, else just `[row_index]`.
 pub(crate) fn edit_targets(selected: &std::collections::BTreeSet<usize>, row_index: usize) -> Vec<usize> {
     if selected.len() > 1 && selected.contains(&row_index) { selected.iter().copied().collect() } else { vec![row_index] }
+}
+
+/// The osu! lane picker's slot grid for `targets` (Drum Map Setup): a pick puts the first row on
+/// it and the rows below on the next indexes of the same sound. It leaves the picker open.
+pub(crate) fn assign_slot_grid(
+    ui: &mut egui::Ui,
+    app: &mut Application,
+    drums: &mut DrumView,
+    rows: &[DrumSetupRow],
+    targets: &[usize],
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+) {
+    let first = targets.first().and_then(|&i| rows.get(i)).filter(|r| r.assigned);
+    let active_stem = first.and_then(|r| r.lane_key.as_deref()).and_then(lane_slot_stem);
+    let used_slots = used_slots_map(rows, targets);
+    let Some(slot) = osu_slot_grid(ui, id_salt, active_stem.as_deref(), &used_slots, 0, Some(targets.len() as u32)) else { return };
+    let Some(map) = app.document().map(|d| d.path.clone()) else { return };
+    match drums.assign_osu_sounds(app, &map, targets, slot) {
+        Ok(0) => {}
+        Ok(left) => crate::toasts::show(crate::toasts::Input {
+            tone: "warning",
+            title: "Index 99 is the last one".into(),
+            body: format!("{left} of the selected rows kept their old lane. Start at a lower index to fill them all."),
+            ..Default::default()
+        }),
+        Err(error) => app.set_error(Some(error)),
+    }
 }
 
 /// Renders a compact group-editing strip above the table whenever 2+ drum rows are selected.
@@ -293,24 +347,14 @@ pub(crate) fn group_edit_bar(
                 });
 
                 let lane_btn = ui.small_button("osu! lane ▾");
-                egui::Popup::menu(&lane_btn).show(|ui| {
+                egui::Popup::menu(&lane_btn).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                     if ui.selectable_label(false, "Unassigned (clear all)").clicked() {
                         for &idx in &targets {
                             act(app, drums, DrumMapAction::AssignRow { row_index: idx, lane_key: None });
                         }
-                        ui.close();
                     }
                     ui.separator();
-                    let used_slots = used_slots_map(&view.rows, &targets);
-                    if let Some((set, sound, index)) = osu_slot_grid(ui, "group-lane", None, &used_slots, 0) {
-                        let target = dawsu_application::drum_library::drum_osu_target(set, sound, index);
-                        if let Some(key) = app.ensure_drum_target_lane(&target) {
-                            for &idx in &targets {
-                                act(app, drums, DrumMapAction::AssignRow { row_index: idx, lane_key: Some(key.clone()) });
-                            }
-                        }
-                        ui.close();
-                    }
+                    assign_slot_grid(ui, app, drums, &view.rows, &targets, "group-lane");
                     if !choices.is_empty() {
                         ui.separator();
                         egui::ScrollArea::vertical().id_salt("drum-group-lane-list").max_height(160.0).show(ui, |ui| {
@@ -319,7 +363,6 @@ pub(crate) fn group_edit_bar(
                                     for &idx in &targets {
                                         act(app, drums, DrumMapAction::AssignRow { row_index: idx, lane_key: Some(key.clone()) });
                                     }
-                                    ui.close();
                                 }
                             }
                         });
@@ -336,6 +379,9 @@ pub(crate) fn group_edit_bar(
                     }
                 });
 
+                if ui.small_button("Delete rows").on_hover_text("Remove the selected rows from the drum map (Delete). Their notes stay in the map.").clicked() {
+                    super::drum_setup_keys::delete_rows(app, drums, &mut state.setup_ui, targets.clone());
+                }
                 if ui.small_button("Clear selection").clicked() {
                     state.setup_ui.selected_rows.clear();
                     state.setup_ui.selection_anchor = None;
@@ -405,12 +451,17 @@ mod tests {
         assert_eq!((stem_label(&one), stem_label("drum-hitnormal")), ("drum-hitnormal (index 1)".to_owned(), "drum-hitnormal".to_owned()));
 
         let mut used = std::collections::HashMap::new();
-        assert_eq!(next_free_slot(&used, 1), (SampleSet::Normal, Hitsound::Normal, 1), "a pack starts at 1");
+        assert_eq!(next_free_slot(&used, 1, 1), (SampleSet::Normal, Hitsound::Normal, 1), "a pack starts at 1");
         for (_, set) in SETS {
             for (_, sound) in SOUNDS {
                 used.insert(format!("{set}-hit{sound}"), "Kick".to_owned());
             }
         }
-        assert_eq!(next_free_slot(&used, 0).2, 1, "after the skin's sounds comes 1, not 2");
+        assert_eq!(next_free_slot(&used, 0, 1).2, 1, "after the skin's sounds comes 1, not 2");
+        used.insert("normal-hitnormal2".to_owned(), "Snare".to_owned());
+        assert_eq!(next_free_slot(&used, 1, 3), (SampleSet::Normal, Hitsound::Whistle, 1), "three rows need 1, 2 and 3 free");
+
+        assert_eq!(stem_slot("soft-hitclap12"), Some((SampleSet::Soft, Hitsound::Clap, 12)));
+        assert_eq!((stem_slot(&one), stem_slot("kick1")), (Some((SampleSet::Drum, Hitsound::Normal, 1)), None));
     }
 }

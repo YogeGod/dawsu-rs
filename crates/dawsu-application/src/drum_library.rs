@@ -402,11 +402,12 @@ pub(crate) fn add_row(preset: &mut DrumMap, library: &mut DrumMapLibrary) -> Res
     preset.validate().map_err(|e| e.to_string())
 }
 
-pub(crate) fn remove_row(preset: &mut DrumMap, row_index: usize) -> Result<(), String> {
-    if row_index >= preset.rows.len() {
+pub(crate) fn remove_rows(preset: &mut DrumMap, row_indexes: &[usize]) -> Result<(), String> {
+    if row_indexes.iter().any(|&i| i >= preset.rows.len()) {
         return Err("That drum row does not exist.".into());
     }
-    preset.rows.remove(row_index);
+    let mut index = 0..;
+    preset.rows.retain(|_| index.next().is_some_and(|i| !row_indexes.contains(&i)));
     Ok(())
 }
 

@@ -18,6 +18,8 @@ use std::path::{Path, PathBuf};
 // Declared here, not in lib.rs, so the Drum Map Setup files stay together (issue #129 S4).
 #[path = "drum_defaults.rs"]
 pub(crate) mod drum_defaults;
+#[path = "drum_setup_keys.rs"]
+pub(crate) mod drum_setup_keys;
 #[path = "drum_setup_listen.rs"]
 pub(crate) mod drum_setup_listen;
 #[path = "drum_setup_presets.rs"]
@@ -119,6 +121,12 @@ pub struct SetupState {
     pub selected_rows: std::collections::BTreeSet<usize>,
     /// Anchor row index for `Shift+Click` range selection.
     pub selection_anchor: Option<usize>,
+    /// The row the arrow keys are on: the other end of a `Shift` range from the anchor.
+    pub cursor: Option<usize>,
+    /// The row to scroll into view, after an arrow key.
+    pub scroll_to: Option<usize>,
+    /// The row whose osu! lane picker Enter opens.
+    pub open_lane_picker: Option<usize>,
     /// "Show MIDI columns" (P2-02 S5): In note, Out note and Channel. Off by default, session only.
     pub show_midi_columns: bool,
     /// The "Sample presets" section (issue #129).
@@ -152,6 +160,7 @@ impl SetupState {
         if self.selection_anchor.is_some_and(|a| a >= row_count) {
             self.selection_anchor = None;
         }
+        self.cursor = self.cursor.filter(|&c| c < row_count);
     }
 }
 
@@ -216,6 +225,10 @@ pub fn show_setup_window(
     let mut open = true;
     // Escape or a click outside closes only a child dialog drawn on top of Drum Map Setup.
     let child_open = state.setup_ui.defaults.open || state.pack.is_some() || state.rebuild.is_open();
+    drums.track_window_edits(app);
+    if !child_open {
+        drum_setup_keys::handle(ctx, app, drums, view, &mut state.setup_ui);
+    }
     let mut spec = crate::chrome::ModalSpec::new("drum-map-setup", "Drum Map Setup", width);
     spec.max_height = max_height;
 
