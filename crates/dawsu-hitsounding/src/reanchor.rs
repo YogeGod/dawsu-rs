@@ -67,6 +67,7 @@ impl Hitsounds {
 
         // Refresh mapset folder files and lanes while keeping any local custom/virtual lanes.
         self.folder_files = incoming.folder_files.clone();
+        self.object_xs = incoming.object_xs.clone();
         for lane in &incoming.lanes {
             if let Some(existing) = self.lanes.iter_mut().find(|l| l.identity == lane.identity) {
                 existing.source = lane.source.clone();
@@ -299,6 +300,21 @@ mod tests {
         assert!(problems.is_empty(), "expected clean compile after reanchor, got {problems:?}");
         let round_trip = dec(&out_file);
         assert!(round_trip.moments()[2].has_hit(&clap));
+    }
+
+    /// A line that osu! adds shifts every object id by one. Each hit still plays from its own side.
+    #[test]
+    fn reanchor_keeps_each_hit_on_the_side_of_its_object() {
+        let objects = "0,192,1000,1,0,0:0:0:0:\r\n512,192,2000,1,0,0:0:0:0:\r\n256,192,3000,1,0,0:0:0:0:\r\n";
+        let mut local = dec(&make_file(objects));
+        let sides = |hits: &Hitsounds| {
+            let cues = crate::cue_list(hits, crate::rules::ClientRules::Stable, &[], &[]);
+            cues.iter().map(|cue| (cue.time().ms(), cue.sides())).collect::<Vec<_>>()
+        };
+        let expected = [(1000.0, [1.0, 0.6]), (2000.0, [0.6, 1.0]), (3000.0, [1.0, 1.0])];
+        assert_eq!(sides(&local), expected);
+        local.reanchor_to_disk(&dec(&make_file(&format!("256,192,500,1,0,0:0:0:0:\r\n{objects}"))));
+        assert_eq!(sides(&local)[1..], expected);
     }
 
     #[test]

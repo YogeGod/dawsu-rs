@@ -21,11 +21,11 @@ const LISTEN_AS: [(ClientRules, &str); 2] = [(ClientRules::Stable, "osu!stable")
 fn listen_as_tip(client: ClientRules) -> &'static str {
     match client {
         ClientRules::Stable => {
-            "Playback as in osu!stable: hitnormals at 80%, whistles and claps at 85%, nothing below 8%. \
+            "Playback as in osu!stable: hitnormals at 80%, whistles and claps at 85%, and a volume under 8% counts as 8%. \
              The further left or right the object, the quieter the far ear, and the 9th start of a file stops its oldest one. Only what you hear changes, never the map."
         }
         ClientRules::Lazer => {
-            "Playback as in osu!lazer: every sound at the volume you set, nothing below 5%. \
+            "Playback as in osu!lazer: every sound at the volume you set, and a volume under 5% counts as 5%. \
              The 6th start of a file stops its oldest one, and slider ticks stay as at the slider's start. Only what you hear changes, never the map."
         }
     }
@@ -222,6 +222,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     let bar = ui.max_rect();
     let compact = bar.width() < 1080.;
     let tight = bar.width() < 740.;
+    // The buttons for a change on disk and for problems are nowhere else, so the speeds make room for them.
+    let speed_menu = compact || (bar.width() < 1400. && (app.external_osu_changed() || !app.output_problems().is_empty()));
     let needs_attention = app.external_osu_changed() || !app.output_problems().is_empty() || busy || app.error().is_some();
     let full = egui::Rect::from_min_max(egui::pos2(bar.left() - 12.0, bar.top()), egui::pos2(bar.right() + 12.0, bar.bottom()));
     crate::tour_targets::record_union(ui.ctx(), crate::tour_targets::TourTarget::OverviewAndStatus, full);
@@ -296,7 +298,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                     };
                     ui.spacing_mut().item_spacing.x = 2.0;
                     let speed_tip = if keep_pitch { "Playback speed (pitch preserved)" } else { "Playback speed (pitch follows speed)" };
-                    if compact {
+                    if speed_menu {
                         let label = format!("{}%", (speed * 100.).round());
                         ui.menu_button(label, |ui| {
                             for s in PLAYBACK_SPEEDS {

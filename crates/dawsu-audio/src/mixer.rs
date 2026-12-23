@@ -632,7 +632,8 @@ impl Mixer {
                             if cue.end_ms.is_some_and(|end| self.position_ms >= end) {
                                 continue;
                             }
-                            let side = if out_channels == 1 { 1.0 } else { cue.shape.sides[channel] };
+                            let [left, right] = cue.shape.sides;
+                            let side = if out_channels == 1 { (left + right) * 0.5 } else { cue.shape.sides[channel] };
                             hs_mix += cue.clip.sample(active.source_frame, channel) * cue.gain * side * self.hitsound_gain;
                         }
                     }

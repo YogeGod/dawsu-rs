@@ -304,7 +304,8 @@ fn object_answer(
                 lookup_time,
                 sample_point: point.cloned(),
                 samples: resolve(&samples, folder),
-                x: o.x().clamp(0.0, 512.0),
+                // Every spinner sits in the middle, whatever its line says.
+                x: crate::listen::CENTRE_X,
                 slider: None,
             })
         }

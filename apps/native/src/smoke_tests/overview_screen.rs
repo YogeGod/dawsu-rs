@@ -88,7 +88,7 @@ fn wait_open(harness: &mut Harness<'_, Native>, path: &std::path::Path) {
 }
 
 /// Adds one hit so the anchor is dirty (or has history).
-fn add_hit(harness: &mut Harness<'_, Native>) {
+pub(super) fn add_hit(harness: &mut Harness<'_, Native>) {
     let lanes = harness.state().scene.as_ref().unwrap().lanes.len();
     assert!((0..lanes).any(|row| harness.state_mut().app.toggle_step_hit(row, 1000.0)));
     harness.run_steps(2);

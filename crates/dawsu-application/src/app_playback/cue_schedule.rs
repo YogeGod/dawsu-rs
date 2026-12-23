@@ -81,12 +81,13 @@ fn build(
             midi_cues.sort_by(|a, b| a.at_ms.total_cmp(&b.at_ms));
         }
         let client = app.listen_as();
-        let mut ringing: HashMap<SampleIdentity, VecDeque<usize>> = HashMap::new();
+        // By clip: with skin sounds only, many files of the map play one sound.
+        let mut ringing: HashMap<*const AudioClip, VecDeque<usize>> = HashMap::new();
         for cue in cue_list_filtered(hits, client, muted, solo, |moment, lane| is_listen_muted(moment, lane) || routed_vst_note(lane).is_some()) {
             let lane_gain = gain_of(cue.sample());
             if let Some(clip) = clip_for(cue.sample()) {
                 if cue.loop_end().is_none() {
-                    let ringing = ringing.entry(cue.sample().clone()).or_default();
+                    let ringing = ringing.entry(Arc::as_ptr(&clip)).or_default();
                     if ringing.len() == client.rings_at_once()
                         && let Some(oldest) = ringing.pop_front()
                     {
@@ -274,6 +275,17 @@ mod tests {
         let cuts: Vec<Option<f64>> = of(&app, &sounds, normal()).iter().map(|s| s.shape.cut_ms).collect();
         assert_eq!(cuts[..6], [2400.0, 2500.0, 2600.0, 2700.0, 2800.0, 2900.0].map(Some), "the sixth start stops the first");
         assert!(cuts[6..].iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn the_game_to_sound_like_is_remembered() {
+        use dawsu_hitsounding::rules::ClientRules;
+        let scratch = Scratch::new("cue-schedule-remembered");
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        assert_eq!(app.listen_as(), ClientRules::Stable);
+        app.set_listen_as(ClientRules::Lazer);
+        drop(app);
+        assert_eq!(Application::headless_with_projects(scratch.path("data")).listen_as(), ClientRules::Lazer);
     }
 
     #[test]

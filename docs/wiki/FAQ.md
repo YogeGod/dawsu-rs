@@ -52,14 +52,14 @@ Before **Export** overwrites any mapset file or writes a **Hitsound-only folder*
 
 ### Why are some hitsounds quieter in playback than their volume?
 
-Because osu!stable plays them that way, and dawsu! sounds like osu!stable from the start. Click **osu!lazer** beside **Pitch** at the bottom to hear every sound at its own volume. The switch changes only what you hear, never the map.
+Because osu!stable plays them that way, and dawsu! sounds like osu!stable from the start. Click **osu!lazer** beside **Pitch** at the bottom to hear every sound at its own volume. In a narrow window both are in the menu of the speed button. The switch changes only what you hear, never the map.
 
 | | osu!stable | osu!lazer |
 | --- | --- | --- |
 | Hitnormal | 80% of its volume | As set |
 | Whistle and clap | 85% of its volume | As set |
 | Finish, slider sounds, files named on a circle | As set | As set |
-| Quietest | 8% | 5% |
+| Lowest volume | Under 8% counts as 8% | Under 5% counts as 5% |
 | Object at the left or right edge | The far ear gets 60% | Same in both ears |
 | One file many times at once | The last 8 ring, the oldest stops | The last 5 ring, the oldest stops |
 | Green line inside a slider | Ticks take its number and volume, the slide only its number | Nothing changes |

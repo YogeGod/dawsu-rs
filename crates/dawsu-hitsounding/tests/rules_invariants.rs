@@ -186,35 +186,83 @@ fn stable_tick_changes_reach_cues_but_lazer_keeps_start() {
     assert_eq!(cues.iter().map(|c| (c.time().ms(), c.gain())).collect::<Vec<_>>(), [(1500.0, 0.8), (2000.0, 0.8)]);
 }
 
+/// The slider of `slide_map` as `client` plays it: each looped part of the slide with its start, its
+/// end and its file, and each tick with its lane's number and its gain.
+fn slide_map(lines: &str, folder: &[&str], edit: impl Fn(&mut dawsu_hitsounding::Hitsounds)) -> dawsu_hitsounding::Hitsounds {
+    use dawsu_hitsounding::{Decompiled, decompile};
+    let file = map(&format!("0,500,4,2,2,80,1,0{lines}"), "256,192,1000,2,0,L|556:192,1,300");
+    let folder: Vec<String> = folder.iter().map(|name| name.to_string()).collect();
+    let Decompiled::Done(mut h) = decompile(&file, &folder, &|| false, &mut |_, _| {}) else { unreachable!() };
+    edit(&mut h);
+    h
+}
+
+fn slide_parts(h: &dawsu_hitsounding::Hitsounds, client: dawsu_hitsounding::rules::ClientRules) -> Vec<(f64, f64, String, f64)> {
+    let name = |sample: &dawsu_foundation::SampleIdentity| match sample {
+        dawsu_foundation::SampleIdentity::File(name) => name.clone(),
+        other => format!("{other:?}"),
+    };
+    let cues = dawsu_hitsounding::cue_list(h, client, &[], &[]);
+    cues.iter().filter_map(|cue| Some((cue.time().ms(), cue.loop_end()?.ms().round(), name(cue.sample()), cue.gain()))).collect()
+}
+
+const SLIDES: [&str; 2] = ["soft-sliderslide2.wav", "soft-sliderslide4.wav"];
+
 /// Recorded on 23 December 2026: a green line inside a slider gives osu!stable another slide file at
 /// once, at the volume of the slider's start. osu!lazer keeps the file of the start.
 #[test]
 fn stable_changes_the_slide_at_a_line_with_another_number_and_lazer_does_not() {
-    use dawsu_foundation::{Cue, SampleIdentity};
     use dawsu_hitsounding::rules::ClientRules;
-    use dawsu_hitsounding::{Decompiled, cue_list, decompile};
-    let folder = ["soft-sliderslide2.wav", "soft-sliderslide4.wav"].map(String::from);
-    let slides = |lines: &str, sample: &str, client: ClientRules| {
-        let file = map(&format!("0,500,4,2,2,80,1,0{lines}"), &format!("256,192,1000,2,0,L|556:192,1,300{sample}"));
-        let Decompiled::Done(h) = decompile(&file, &folder, &|| false, &mut |_, _| {}) else { unreachable!() };
-        let end = h.bodies()[0].end().ms();
-        let name = |cue: &Cue| if let SampleIdentity::File(name) = cue.sample() { name.clone() } else { format!("{:?}", cue.sample()) };
-        let part = |cue: &Cue| Some((name(cue), cue.time().ms(), cue.loop_end().filter(|e| e.ms() < end)?.ms(), cue.gain()));
-        let cues = cue_list(&h, client, &[], &[]);
-        let looped: Vec<&Cue> = cues.iter().filter(|cue| cue.loop_end().is_some()).collect();
-        assert_eq!(looped.last().unwrap().loop_end().unwrap().ms(), end, "the last part plays to the end");
-        (looped.iter().filter_map(|cue| part(cue)).collect::<Vec<_>>(), name(looped.last().unwrap()), looped.last().unwrap().gain())
-    };
-    let (two, four) = ("soft-sliderslide2.wav".to_owned(), "soft-sliderslide4.wav".to_owned());
+    let (two, four) = (|from: f64, to: f64| (from, to, SLIDES[0].to_owned(), 0.8), |from: f64, to: f64| (from, to, SLIDES[1].to_owned(), 0.8));
+    let slides = |lines: &str, client| slide_parts(&slide_map(lines, &SLIDES, |_| {}), client);
     let changed = "\r\n1700,-100,4,2,4,40,0,0";
-    assert_eq!(slides(changed, "", ClientRules::Stable), (vec![(two.clone(), 1000.0, 1700.0, 0.8)], four.clone(), 0.8));
-    assert_eq!(slides(changed, "", ClientRules::Lazer), (vec![], two.clone(), 0.8));
+    assert_eq!(slides(changed, ClientRules::Stable), [two(1000.0, 1700.0), four(1700.0, 2071.0)]);
+    assert_eq!(slides(changed, ClientRules::Lazer), [two(1000.0, 2071.0)]);
     let back = "\r\n1300,-100,4,2,4,80,0,0\r\n1700,-100,4,2,2,80,0,0";
-    let parts = vec![(two.clone(), 1000.0, 1300.0, 0.8), (four, 1300.0, 1700.0, 0.8)];
-    assert_eq!(slides(back, "", ClientRules::Stable), (parts, two.clone(), 0.8));
+    assert_eq!(slides(back, ClientRules::Stable), [two(1000.0, 1300.0), four(1300.0, 1700.0), two(1700.0, 2071.0)]);
     // Only the volume, and the short line dawsu! writes for one tick.
     for lines in ["\r\n1700,-100,4,2,2,40,0,0", "\r\n1500,-100,4,2,4,40,0,0\r\n1505,-100,4,2,2,80,0,0"] {
-        assert_eq!(slides(lines, "", ClientRules::Stable), (vec![], two.clone(), 0.8), "{lines}");
+        assert_eq!(slides(lines, ClientRules::Stable), [two(1000.0, 2071.0)], "{lines}");
+    }
+    // A volume ramp of short lines that all have the new number.
+    let ramp: String = (0..40).map(|i| format!("\r\n{},-100,4,2,4,{},0,0", 1300 + i * 5, 80 - i)).collect();
+    assert_eq!(slides(&ramp, ClientRules::Stable), [two(1000.0, 1300.0), four(1300.0, 2071.0)]);
+}
+
+#[test]
+fn a_slide_goes_on_where_the_new_number_has_nothing_else_to_play() {
+    use dawsu_foundation::SampleSet;
+    use dawsu_hitsounding::rules::ClientRules;
+    let changed = "\r\n1700,-100,4,2,4,40,0,0";
+    // Drum has no file with number 4, and the model no lane for it.
+    let drum = slide_map(changed, &[SLIDES[0], SLIDES[1], "drum-sliderslide2.wav"], |h| h.set_body_set(0, SampleSet::Drum));
+    assert_eq!(slide_parts(&drum, ClientRules::Stable), [(1000.0, 2071.0, "drum-sliderslide2.wav".to_owned(), 0.8)]);
+    // Neither number has a file: the skin's slide plays for both, without a new start.
+    let skin = slide_parts(&slide_map(changed, &[], |_| {}), ClientRules::Stable);
+    assert_eq!(skin.iter().map(|part| (part.0, part.1)).collect::<Vec<_>>(), [(1000.0, 2071.0)]);
+}
+
+#[test]
+fn lazer_plays_every_tick_as_the_slider_starts_also_when_a_line_comes_before_the_first_one() {
+    use dawsu_foundation::{SampleIdentity, SliderSound, Sound};
+    use dawsu_hitsounding::rules::ClientRules;
+    let files = ["soft-slidertick2.wav", "soft-slidertick4.wav"];
+    for folder in [&files[..], &files[1..]] {
+        let h = slide_map("\r\n1200,-100,4,2,4,40,0,0", folder, |_| {});
+        let ticks: Vec<_> = dawsu_hitsounding::cue_list(&h, ClientRules::Lazer, &[], &[])
+            .into_iter()
+            .filter(|cue| cue.loop_end().is_none() && [1500.0, 2000.0].contains(&cue.time().ms()))
+            .map(|cue| (cue.sample().clone(), cue.gain()))
+            .collect();
+        let start = match folder.len() {
+            2 => SampleIdentity::File(files[0].into()),
+            _ => SampleIdentity::Standard {
+                set: dawsu_foundation::SampleSet::Soft,
+                sound: Sound::Slider(SliderSound::Tick),
+                index: dawsu_foundation::CustomIndex::new(0),
+            },
+        };
+        assert_eq!(ticks, [(start.clone(), 0.8), (start, 0.8)], "{folder:?}");
     }
 }
 

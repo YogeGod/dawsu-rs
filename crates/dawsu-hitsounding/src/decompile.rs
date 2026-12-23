@@ -1,7 +1,8 @@
 //! Decompile (hitsound domain Responsibilities 7 and 8): the rules' one answer grouped into lanes,
 //! hits and moments. Blocking, with a cancel check and a progress report (ADR 0035).
 
-use crate::lazer::control_points::{ControlPoints, SamplePointData};
+use crate::lazer::control_points::ControlPoints;
+use crate::lazer::samples::LegacySample;
 use crate::model::{Hitsounds, Lane, LaneSource, Moment, ObjectId, Place, SliderBody, TickOwner};
 use crate::rules::{self, Answer, Kind, ObjectAnswer, PartKind, Plays, Sample};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, SongTime, Sound};
@@ -157,16 +158,18 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
                         SampleIdentity::File(_) => None,
                     };
                     let volume = slide.lazer.volume;
-                    let mut slide_numbers = Vec::new();
-                    for (point, until) in number_lines(&points, o) {
-                        let sample = rules::resolve_one(&slide.lazer.at_tick(point), folder_files);
-                        let SampleIdentity::Standard { index, .. } = identity(&sample) else { continue };
-                        // A line that dawsu! writes for one tick is over before the slide is heard.
-                        if until - point.time >= SHORTEST_SLIDE_MS && slide_numbers.last().map_or(index_of(&slide_id), |&(_, last)| Some(last)) != Some(index) {
-                            lanes.insert(identity(&sample), source(&sample.plays));
-                            slide_numbers.push((SongTime::from_ms(point.time), index));
-                        }
+                    // Lanes that sound without a hit of their own. The folder is searched once for each.
+                    let mut ensure_lane = |sample: &LegacySample| {
+                        lanes.entry(lane_of(sample)).or_insert_with(|| source(&rules::resolve_one(sample, folder_files).plays));
+                    };
+                    if !ticks.is_empty() {
+                        ensure_lane(&slide.lazer.renamed("slidertick"));
                     }
+                    let slide_numbers = slide_numbers(&points, o, &slide.lazer);
+                    for (_, sample) in &slide_numbers {
+                        ensure_lane(sample);
+                    }
+                    let slide_numbers = slide_numbers.into_iter().filter_map(|(at, sample)| Some((at, index_of(&lane_of(&sample))?))).collect();
                     let whistle_lane = identity(&s.whistle_sample);
                     let whistle_set = match &whistle_lane {
                         SampleIdentity::Standard { set, .. } if !s.whistle_sample.lazer.editor_auto_bank => Some(*set),
@@ -213,13 +216,25 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
 /// A slide that plays for less than this cannot be told from the one around it.
 const SHORTEST_SLIDE_MS: f64 = 10.0;
 
-/// The timing points inside a slider that takes its number from them, each with the time it holds until.
-fn number_lines<'a>(points: &'a ControlPoints, o: &ObjectAnswer) -> impl Iterator<Item = (&'a SamplePointData, f64)> {
+/// The slide with each new number that a line inside the slider gives it, and when.
+fn slide_numbers(points: &ControlPoints, o: &ObjectAnswer, slide: &LegacySample) -> Vec<(SongTime, LegacySample)> {
     let end = o.end_time.unwrap_or(o.start_time);
-    let own_number = o.samples.first().map(|s| s.lazer.custom_sample_bank()) != o.sample_point.as_ref().map(|p| p.custom_sample_bank);
-    let from = points.sample.partition_point(|p| p.time <= o.lookup_time);
-    let inside = if own_number { &[] } else { &points.sample[from..] };
-    inside.iter().enumerate().map(move |(i, p)| (p, inside.get(i + 1).map_or(end, |next| next.time.min(end)))).take_while(move |(p, _)| p.time < end)
+    let number = LegacySample::custom_sample_bank;
+    let mut changes: Vec<(f64, LegacySample)> = Vec::new();
+    for point in points.sample[points.sample.partition_point(|p| p.time <= o.lookup_time)..].iter().take_while(|p| p.time < end) {
+        if point.custom_sample_bank != changes.last().map_or(number(slide), |(_, last)| number(last)) {
+            changes.push((point.time, slide.at_tick(point)));
+        }
+    }
+    let mut kept: Vec<(SongTime, LegacySample)> = Vec::new();
+    for (i, (at, sample)) in changes.iter().enumerate() {
+        // The line that dawsu! writes for one tick is over before the slide is heard.
+        let holds = changes.get(i + 1).map_or(end, |(next, _)| *next) - at;
+        if holds >= SHORTEST_SLIDE_MS && number(sample) != kept.last().map_or(number(slide), |(_, last)| number(last)) {
+            kept.push((SongTime::from_ms(*at), sample.clone()));
+        }
+    }
+    kept
 }
 
 fn index_of(lane: &SampleIdentity) -> Option<CustomIndex> {

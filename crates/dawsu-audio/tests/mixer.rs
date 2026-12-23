@@ -1,4 +1,4 @@
-use dawsu_audio::{AudioClip, Mixer, ScheduledSound, Shape};
+use dawsu_audio::{AudioClip, FxStripSpec, Mixer, MixerFxGraph, STRIP_DRY, STRIP_HITSOUNDS, STRIP_MASTER, STRIP_SONG, ScheduledSound, Shape};
 use std::sync::Arc;
 
 fn clip(samples: Vec<f32>) -> Arc<AudioClip> {
@@ -63,10 +63,29 @@ fn a_cut_stops_a_sound_and_the_sides_have_their_own_gain() {
         m.render(&mut output, channels);
         output
     };
+    // The effects path plays the same.
+    let with_effects = |cue: ScheduledSound, frames: usize, channels: usize| {
+        let strip = |id, outputs| FxStripSpec { id, inserts: vec![], outputs };
+        let strips = vec![
+            strip(STRIP_DRY, vec![(STRIP_HITSOUNDS, 1.0)]),
+            strip(STRIP_HITSOUNDS, vec![(STRIP_MASTER, 1.0)]),
+            strip(STRIP_SONG, vec![(STRIP_MASTER, 1.0)]),
+            strip(STRIP_MASTER, vec![]),
+        ];
+        let mut m = Mixer::new(1000);
+        m.set_fx_graph(Some(Box::new(MixerFxGraph::new(1000, strips).unwrap())));
+        m.cues = vec![cue];
+        m.playing = true;
+        let mut output = vec![0.0; frames * channels];
+        m.render(&mut output, channels);
+        output
+    };
     let near = |a: Vec<f32>, b: &[f32]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6);
     assert!(near(render(cue(None), 0.0, 5, 2), &[0.0, 0.0, 0.5, 0.3, 0.5, 0.3, 0.0, 0.0, 0.0, 0.0]));
     assert!(near(render(cue(None), 2.0, 2, 2), &[0.5, 0.3, 0.0, 0.0]), "a start in the middle of it");
     assert!(near(render(cue(None), 4.0, 2, 2), &[0.0; 4]), "a start after the cut");
-    assert!(near(render(cue(None), 1.0, 1, 1), &[0.5]), "one speaker plays the near side");
-    assert!(near(render(cue(Some(5.0)), 0.0, 6, 1), &[0.0, 0.5, 0.5, 0.5, 0.5, 0.0]), "a slide has an end of its own");
+    assert!(near(render(cue(None), 0.0, 4, 1), &[0.0, 0.4, 0.4, 0.0]), "one speaker plays the mean of both sides");
+    assert!(near(render(cue(Some(5.0)), 0.0, 6, 1), &[0.0, 0.4, 0.4, 0.4, 0.4, 0.0]), "a slide has an end of its own");
+    assert!(near(with_effects(cue(None), 5, 2), &[0.0, 0.0, 0.5, 0.3, 0.5, 0.3, 0.0, 0.0, 0.0, 0.0]));
+    assert!(near(with_effects(cue(None), 4, 1), &[0.0, 0.4, 0.4, 0.0]));
 }

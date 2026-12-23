@@ -34,10 +34,18 @@ pub fn cue_list_filtered(
     }
     for b in hitsounds.bodies() {
         if audible(b.slide()) {
-            let mut parts = b.slide_parts(client).peekable();
-            while let Some((start, lane)) = parts.next() {
-                let end = parts.peek().map_or(b.end(), |(next, _)| *next);
-                cues.push(Cue::new(start, plays(&lane), gain(&lane, b.volume()), Some(end)));
+            let mut parts = vec![(b.start(), plays(b.slide()))];
+            if client == ClientRules::Stable {
+                // The slide goes on where the new number has no lane, or plays the same sample.
+                for (at, lane) in b.slide_changes() {
+                    if let Some(sample) = hitsounds.lane(&lane).map(|lane| lane.plays_as()).filter(|sample| *sample != parts[parts.len() - 1].1) {
+                        parts.push((at, sample));
+                    }
+                }
+            }
+            let ends: Vec<_> = parts.iter().skip(1).map(|(at, _)| *at).chain([b.end()]).collect();
+            for ((start, sample), end) in parts.into_iter().zip(ends) {
+                cues.push(Cue::new(start, sample, gain(b.slide(), b.volume()), Some(end)));
             }
         }
         let whistle = b.whistle_lane();
@@ -46,9 +54,12 @@ pub fn cue_list_filtered(
         }
         // osu!lazer plays every tick as at the start of the slider, whatever a line inside it says.
         let at_start = with_sound(b.slide(), Sound::Slider(SliderSound::Tick));
-        let at_start = (client == ClientRules::Lazer && hitsounds.lane(&at_start).is_some()).then_some(at_start);
+        let has_start = hitsounds.lane(&at_start).is_some();
         for (time, lane, volume) in b.tick_events() {
-            let (lane, volume) = at_start.as_ref().map_or((lane, volume), |tick| (tick, b.volume()));
+            let (lane, volume) = match client {
+                ClientRules::Lazer => (if has_start { &at_start } else { lane }, b.volume()),
+                ClientRules::Stable => (lane, volume),
+            };
             if audible(lane) {
                 cues.push(Cue::new(time, plays(lane), gain(lane, volume), None));
             }
