@@ -629,7 +629,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
                 let card_gap = 8.0;
                 let card_w = ((col_w - card_gap * (cols - 1) as f32) / cols as f32).floor();
                 let actions = [
-                    ("open", ActionIcon::Bundled("FolderOpen"), "Open map…", "An .osu difficulty or .osz mapset"),
+                    ("open", ActionIcon::Bundled("FolderOpen"), "Open map…", "An .osu, .osz or .dawsuhs file"),
                     ("createHsDiff", ActionIcon::Bundled("Plus"), HS_DIFF_CARD.0, HS_DIFF_CARD.1),
                     ("openFromOsu", ActionIcon::Link, "Open from osu!", "Open the map active in osu! editor"),
                     ("importOsz", ActionIcon::Bundled("PackageOpen"), "Import .osz…", "Unpack a mapset and open it"),

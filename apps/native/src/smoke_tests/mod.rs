@@ -79,6 +79,7 @@ mod test_helper_settings;
 #[cfg(feature = "test-helper")]
 mod test_helper_shots;
 mod timeline_inspector_edit;
+mod to_osu;
 mod toolbar_collapse;
 mod track_event_colors;
 mod ui_polish_palette_c;

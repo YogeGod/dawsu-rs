@@ -58,9 +58,11 @@ fn grouped_file_and_view_menus_preserve_all_items_palette_groups_and_work_folded
         "openKeysoundProject",
         "openFolder",
         "save",
+        "saveProjectAs",
         "saveKeysoundProject",
         "reloadInOsu",
         "export",
+        "exportToDifficulties",
         "exportOsz",
         "exportMidi",
         "revert",
@@ -72,7 +74,7 @@ fn grouped_file_and_view_menus_preserve_all_items_palette_groups_and_work_folded
     ] {
         assert!(file_ids.contains(&expected), "File menu missing {expected}");
     }
-    assert_eq!(file_ids.len(), 19, "File menu must account for all 19 items verbatim");
+    assert_eq!(file_ids.len(), 21, "File menu must account for all 21 items verbatim");
 
     let view_rows = crate::menus_data::MENUS.iter().find(|(t, _)| *t == "View").expect("View menu").1;
     let view_ids: Vec<&str> = crate::menus_data::iter_items(view_rows).into_iter().map(|i| i.id).collect();

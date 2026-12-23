@@ -407,7 +407,7 @@ pub(crate) fn export_report(
 }
 
 /// The name a mapper knows a difficulty by: its `Version`, else its file name.
-pub(super) fn difficulty_label(file: &OsuFile, path: &Path) -> String {
+pub(crate) fn difficulty_label(file: &OsuFile, path: &Path) -> String {
     file.value("Metadata", "Version")
         .filter(|version| !version.trim().is_empty())
         .unwrap_or_else(|| path.file_stem().map_or_else(|| path.display().to_string(), |stem| stem.to_string_lossy().into_owned()))

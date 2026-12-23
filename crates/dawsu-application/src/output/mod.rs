@@ -16,7 +16,7 @@ pub use dawsu_export::osu_diff::*;
 pub(crate) use dawsu_export::verify::VerifyExpectation;
 pub use dawsu_export::verify::{ExportFileVerificationEntry, ExportVerificationSummary, FileVerificationReport, PlannedFile, VerificationCheckItem};
 pub use execute::copy;
-pub(crate) use execute::copy_report;
+pub(crate) use execute::{CopyTarget, copy_onto, copy_report};
 pub use exported::Exported;
 pub(crate) use exported::difficulties;
 pub use left_out::{HitCounts, SkippedTarget};
@@ -24,7 +24,7 @@ pub use left_out::{HitCounts, SkippedTarget};
 pub(crate) use plan::generate_report;
 #[cfg(test)]
 pub(crate) use plan::generate_report_with_options;
-pub(crate) use plan::{ExportConfig, export_report, generate_report_with_options_and_format};
+pub(crate) use plan::{ExportConfig, difficulty_label, export_report, generate_report_with_options_and_format};
 pub use plan::{generate, new_diff};
 
 pub struct Source {
@@ -284,8 +284,6 @@ impl WritePlan {
 
 #[cfg(test)]
 use dawsu_hitsounding::copy::CopyOptions;
-#[cfg(test)]
-use plan::difficulty_label;
 
 #[cfg(test)]
 mod tests {

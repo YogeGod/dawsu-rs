@@ -50,10 +50,14 @@ impl Application {
     /// "Exported Song.osz (1.2 MB / 20.0 MB Bancho limit)", with `size` once it is known.
     pub(crate) fn exported_osz_status(&self, name: &str, size: Option<u64>) -> String {
         let limit = self.bancho_osz_limit_bytes();
-        match size {
+        let done = match size {
             Some(bytes) if bytes > limit => format!("Exported {name} ({} / {} Bancho limit — over limit)", format_byte_size(bytes), format_byte_size(limit)),
             Some(bytes) => format!("Exported {name} ({} / {} Bancho limit)", format_byte_size(bytes), format_byte_size(limit)),
             None => format!("Exported {name}"),
+        };
+        match self.left_out_videos().join(", ") {
+            videos if videos.is_empty() => done,
+            videos => format!("{done}. A project has no video, so this is not in it: {videos}"),
         }
     }
 

@@ -45,7 +45,7 @@ impl Native {
             }
             Some("reviewOutput") => {
                 self.app.take_requested_edit();
-                self.export.open = true;
+                self.open_export();
             }
             Some("makeHitsoundPack") => {
                 self.app.take_requested_edit();

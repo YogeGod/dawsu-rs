@@ -13,6 +13,7 @@ mod paths;
 mod stores;
 #[cfg(test)]
 mod tests;
+pub mod to_osu;
 pub(crate) mod working;
 
 pub use open::{OpenRequest, Opened, open_project};

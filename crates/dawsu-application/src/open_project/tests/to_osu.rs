@@ -1,0 +1,213 @@
+//! Tasks 13 to 15 of the project file plan, through the steps of the window: save first, choose the
+//! folder, export, and open the map in osu!'s folder afterwards.
+
+use super::*;
+use crate::project_file::to_osu::State;
+
+/// Waits for the check of what the window shows now.
+fn check(app: &mut Application) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        app.poll();
+        let window = app.to_osu().expect("the window is open");
+        if !window.is_checking() && (window.plan().is_some() || window.error().is_some()) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "not checked");
+        std::thread::sleep(Duration::from_millis(3));
+    }
+}
+
+fn polls(app: &mut Application) {
+    for _ in 0..20 {
+        app.poll();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn save(app: &mut Application) {
+    app.save();
+    settle(app);
+    if app.save_review_pending() {
+        app.answer_save_review(true);
+        settle(app);
+    }
+    assert!(!app.is_dirty(), "{}", app.status());
+}
+
+fn export(app: &mut Application) {
+    app.open_to_osu();
+    check(app);
+    assert!(app.can_export_to_osu(), "{:?} {:?}", app.to_osu().unwrap().plan(), app.to_osu().unwrap().error());
+    app.export_to_osu();
+    settle(app);
+    check(app);
+    let window = app.to_osu().unwrap();
+    assert_eq!(window.error(), None);
+    assert!(window.done().is_some());
+    assert_eq!(window.plan().unwrap().changed_difficulties(), 0, "osu! has it now");
+}
+
+#[test]
+fn export_writes_the_saved_project_into_osu() {
+    let desk = Desk::new("open-project-to-osu");
+    let mut app = desk.project();
+    let easy = std::fs::read(desk.map.with_file_name("easy.osu")).unwrap();
+    add_clap(&mut app);
+    app.open_to_osu();
+    polls(&mut app);
+    let window = app.to_osu().unwrap();
+    assert_eq!(window.folder(), Some(desk.map.parent().unwrap().canonicalize().unwrap().as_path()), "the map the project was made from");
+    assert!(window.plan().is_none() && !window.is_checking() && !app.can_export_to_osu(), "unsaved work is saved first");
+
+    save(&mut app);
+    check(&mut app);
+    let plan = app.to_osu().unwrap().plan().unwrap();
+    assert_eq!(plan.difficulties.iter().map(|row| (row.state, row.changes)).collect::<Vec<_>>(), [(State::Same, false), (State::Same, true)]);
+    export(&mut app);
+    let working = app.document().unwrap().path.clone();
+    assert_eq!(std::fs::read(&desk.map).unwrap(), std::fs::read(&working).unwrap());
+    assert_eq!(std::fs::read(desk.map.with_file_name("easy.osu")).unwrap(), easy);
+    // The new sound is the silent hitnormal under the clap.
+    assert!(app.status().contains("Exported 1 difficulty, 1 new sound to") && app.status().contains("Ctrl+L"), "{}", app.status());
+    assert!(!app.is_dirty(), "an Export is no change to the project");
+
+    name_lane(&mut app, "Snare");
+    app.export_to_osu();
+    assert!(!app.is_busy() && app.is_dirty(), "a change right before the click is not left out silently");
+    app.poll();
+    assert_eq!(app.to_osu().unwrap().done(), None, "and the window does not say any more that all is exported");
+
+    app.close_to_osu();
+    assert!(app.to_osu().is_none());
+    app.open_to_osu();
+    app.close_document();
+    assert!(app.to_osu().is_none(), "the window goes with its project");
+}
+
+#[test]
+fn a_choice_starts_a_new_check() {
+    let desk = Desk::new("open-project-to-osu-choice");
+    let mut app = desk.project();
+    app.open_to_osu();
+    check(&mut app);
+    app.choose_for_osu("easy.osu", false);
+    assert!(!app.can_export_to_osu(), "not what the window showed");
+    app.poll();
+    check(&mut app);
+    assert!(!app.to_osu().unwrap().plan().unwrap().difficulties[0].chosen);
+    app.choose_for_osu("hard.osu", false);
+    app.poll();
+    check(&mut app);
+    assert!(!app.can_export_to_osu(), "nothing is chosen");
+}
+
+#[test]
+fn a_project_without_a_known_map_asks_for_the_folder_once() {
+    let desk = Desk::new("open-project-to-osu-folder");
+    let mut app = desk.project();
+    let songs = desk.map.parent().unwrap();
+    let moved = desk.scratch.path("Songs/moved");
+    std::fs::rename(songs, &moved).unwrap();
+    app.open_to_osu();
+    polls(&mut app);
+    let window = app.to_osu().unwrap();
+    assert!(window.folder().is_none() && window.plan().is_none() && window.error().is_none());
+
+    app.set_to_osu_folder(&desk.scratch.path("data"));
+    assert!(app.to_osu().unwrap().error().unwrap().contains("own folders"));
+    app.set_to_osu_folder(&desk.scratch.path("Projects"));
+    app.poll();
+    check(&mut app);
+    assert!(app.to_osu().unwrap().error().unwrap().contains("no difficulty"));
+    assert!(!app.can_export_to_osu());
+    app.set_to_osu_folder(&moved);
+    assert_eq!(app.to_osu().unwrap().error(), None);
+    export(&mut app);
+    app.close_to_osu();
+    app.open_to_osu();
+    assert_eq!(app.to_osu().unwrap().folder(), Some(moved.canonicalize().unwrap().as_path()), "it is known now");
+}
+
+/// Two sounds that one hit cannot play without a mix.
+fn clack() -> SampleIdentity {
+    SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(3) }
+}
+
+fn tap_and_clack(app: &mut Application, at: MomentId, volume: i32) {
+    app.doc_session.document.as_mut().unwrap().composer.apply("Tap and Clack", |hits| {
+        for sound in [clap(), clack()] {
+            hits.add_hit(at, sound);
+        }
+        hits.set_hit_volume(at, &clack(), volume);
+    });
+}
+
+#[test]
+fn the_map_in_osu_opens_with_the_lanes_hits_and_volumes_of_the_project() {
+    let desk = Desk::new("open-project-to-osu-open");
+    std::fs::write(desk.map.with_file_name("soft-hitclap3.wav"), wave(-1500)).unwrap();
+    let mut app = desk.project();
+    let mut layout = app.document().unwrap().lane_layout.clone().unwrap_or_default();
+    layout.lane_names.insert(lane_key(&clap()), "Tap".into());
+    layout.lane_names.insert(lane_key(&clack()), "Clack".into());
+    app.set_lane_layout(layout).unwrap();
+    for (moment, volume) in [(MomentId(0), 35), (MomentId(1), 50)] {
+        tap_and_clack(&mut app, moment, volume);
+        save(&mut app);
+        export(&mut app);
+        // Compared with the project as it opens again: every map that has a mix lists the mix's own
+        // sound then, too.
+        drop(app);
+        app = desk.open(&desk.target);
+        for time in ["first", "second"] {
+            let there = desk.open(&desk.map);
+            assert!(there.project_file().is_none(), "the map in osu!, not the project");
+            let (ours, theirs) = (app.document().unwrap(), there.document().unwrap());
+            assert!(ours.composer.hitsounds().moment(moment).has_hit(&clack()), "both sounds are hits");
+            assert_eq!(theirs.composer.hitsounds(), ours.composer.hitsounds(), "the {time} time");
+            assert_eq!(theirs.composer.lanes, ours.composer.lanes, "no extra lanes, the {time} time");
+            assert_eq!(theirs.lane_layout(), ours.lane_layout());
+            assert!(!there.is_dirty());
+            assert!(there.recovery_offers().unwrap().is_empty());
+        }
+    }
+}
+
+#[test]
+fn an_osz_of_a_project_names_the_video_it_does_not_have() {
+    let desk = Desk::new("open-project-osz");
+    let mut app = desk.project();
+    app.request_export_osz(desk.scratch.path("Song.osz"));
+    settle(&mut app);
+    assert!(app.status().contains("Exported Song.osz") && app.status().contains("not in it: video.mp4"), "{}", app.status());
+    let mut app = desk.open(&desk.map);
+    app.request_export_osz(desk.scratch.path("Map.osz"));
+    settle(&mut app);
+    assert!(!app.status().contains("video"), "{}", app.status());
+}
+
+#[test]
+fn a_recovery_copy_that_does_not_restore_leaves_no_question() {
+    let desk = Desk::new("open-project-no-restore");
+    let mut app = desk.project();
+    add_clap(&mut app);
+    app.refresh_recovery_edit();
+    app.write_recovery_copy().unwrap().expect("a copy");
+    let map = app.document().unwrap().path.clone();
+    drop(app);
+    // The copy was made of another state of the difficulty.
+    std::fs::write(&map, MAP.replace("256,192,1500", "300,192,1500")).unwrap();
+
+    let mut app = desk.window();
+    let offer = app.recovery_offers().unwrap().remove(0);
+    app.restore_recovery(&offer.id).unwrap();
+    wait(&mut app);
+    assert!(app.document().is_none() && app.error().is_some());
+    app.set_error(None);
+    app.discard_recovery(&offer.id).unwrap();
+    app.request_open(desk.target.clone());
+    settle(&mut app);
+    assert_eq!(app.project_question(), None);
+    assert_eq!(app.project_file(), Some(desk.target.as_path()));
+}
