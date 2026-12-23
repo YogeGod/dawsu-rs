@@ -36,7 +36,8 @@ pub(crate) struct SlotOverwriteSnapshot {
 /// Undo/redo snapshots for in-place drum slot replacements (keyed by global history step).
 pub(crate) type SlotOverwriteHistory = std::collections::BTreeMap<u64, (SlotOverwriteSnapshot, SlotOverwriteSnapshot)>;
 
-pub(crate) const DIFFICULTY_CHANGED: &str = "The difficulty changed on disk. Your edits are kept. Reopen or save a separate copy.";
+pub(crate) const DIFFICULTY_CHANGED: &str =
+    "This difficulty changed on disk, so nothing was saved. Press Keep my edits or Reload from disk at the bottom, then save.";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -75,6 +76,9 @@ pub struct Document {
     /// What the last Save left out of the `.osu`, listed while each part still holds it.
     pub(crate) left_out: Vec<roll_back::LeftOut>,
     pub(crate) owned_hs_circles: BTreeSet<LineId>,
+    /// The circles of `file` that dawsu! made, also those that the last Save made for loose hits.
+    /// Those are in no other list, and only in memory here.
+    pub(crate) saved_circles: Option<crate::project::HsCircleOwnership>,
     pub(crate) bookmarks: BookmarkList,
     pub(crate) bookmark_override: bool,
     pub(crate) lane_layout: Option<LaneLayout>,
@@ -85,7 +89,8 @@ pub struct Document {
     pub(crate) drum_history: drum_history::DrumHistory,
     /// Save must not replace unavailable editor data with flattened playback samples.
     pub(crate) project_save_block: Option<String>,
-    /// Verified compiled voices replaced by authored hits on this open.
+    /// Verified compiled voices replaced by authored hits on this open, and the mixes of every
+    /// Save since that no drawn hit plays.
     pub(crate) recovered_outputs: BTreeSet<dawsu_foundation::SampleIdentity>,
     pub(crate) slot_overwrite_history: SlotOverwriteHistory,
     pub(crate) volume_line_envelope: Option<dawsu_hitsounding::volume_envelope::VolumeEnvelope>,
@@ -183,6 +188,7 @@ impl Document {
             last_synced_sha256,
             left_out: Vec::new(),
             owned_hs_circles: BTreeSet::new(),
+            saved_circles: None,
             bookmarks,
             bookmark_override: false,
             composer,

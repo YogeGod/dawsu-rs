@@ -715,12 +715,14 @@ impl Application {
                 doc.delivery.observed.remove(&conflict.moment_id);
                 if take_osu {
                     doc.delivery.protected.remove(&conflict.moment_id);
+                    doc.delivery.noted.remove(&conflict.moment_id);
                 }
             }
             for i in bodies.keys() {
                 doc.delivery.observed_bodies.remove(i);
                 if take_osu {
                     doc.delivery.protected_bodies.remove(i);
+                    doc.delivery.noted_bodies.remove(i);
                 }
             }
             let _ = doc.composer.history.apply("Resolve osu! sync conflicts", take_osu, |h| {

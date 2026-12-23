@@ -217,6 +217,14 @@ impl Moment {
     pub fn has_hit(&self, lane: &SampleIdentity) -> bool {
         self.hits.contains(lane)
     }
+    /// Whether both play the same lanes, each at the same volume.
+    pub fn plays_like(&self, other: &Moment) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0) || self.hits == other.hits && self.hits.iter().all(|lane| self.hit_volume(lane) == other.hit_volume(lane))
+    }
+    /// As [`Self::plays_like`], with the same strengths of the drum hits, which the map cannot hold.
+    pub fn is_drawn_like(&self, other: &Moment) -> bool {
+        self.plays_like(other) && self.strikes == other.strikes
+    }
     /// True when an edit changed the hits or gains since loading this moment.
     pub fn is_changed(&self) -> bool {
         match &self.baseline {

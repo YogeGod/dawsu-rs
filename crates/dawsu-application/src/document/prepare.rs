@@ -43,26 +43,29 @@ pub(crate) fn compile_once(
     let mut removed_circles = BTreeSet::new();
     let (out, mut problems) = if hs {
         let groups = dawsu_hitsounding::hs::hs_groups(file, hits);
+        // Its own circles that lost their hits go first: a new circle at the same time could not
+        // get a green line of its own beside one.
+        let mut base = file.clone();
+        let mut removed = BTreeSet::new();
+        for moment in hits.moments() {
+            if let dawsu_hitsounding::Place::Circle(id) = moment.place()
+                && moment.hits().next().is_none()
+                && owned.remove(&id.line())
+            {
+                if cancel() {
+                    return Err("Save cancelled".into());
+                }
+                base.remove_hit_object(id.line())
+                    .map_err(|error| format!("Could not remove an empty circle that HS mode made: {}.", refusals::line(&error)))?;
+                removed.insert(id);
+            }
+        }
         // Save adds the green lines a hit needs in HS mode too (Yoge 2026-11-28): under a timing line
         // with a custom index, a skin sound (index 0) on a circle can only play through a green line
         // of its own (lazer LegacyDecoder.cs:192-200, an object's index 0 takes the line's index).
         // On objects only, every such hit was left out. Generate and New hitsound diff stay on objects.
-        match dawsu_hitsounding::hs::compile_hs(file, hits, Placement::GreenLines, cancel, progress) {
-            dawsu_hitsounding::hs::CompiledHs::Done { mut file, mut problems, created } => {
-                let mut removed = BTreeSet::new();
-                for moment in hits.moments() {
-                    if let dawsu_hitsounding::Place::Circle(id) = moment.place()
-                        && moment.hits().next().is_none()
-                        && owned.remove(&id.line())
-                    {
-                        if cancel() {
-                            return Err("Save cancelled".into());
-                        }
-                        file.remove_hit_object(id.line())
-                            .map_err(|error| format!("Could not remove an empty circle that HS mode made: {}.", refusals::line(&error)))?;
-                        removed.insert(id);
-                    }
-                }
+        match dawsu_hitsounding::hs::compile_hs(&base, hits, Placement::GreenLines, cancel, progress) {
+            dawsu_hitsounding::hs::CompiledHs::Done { file, mut problems, created } => {
                 problems.retain(|problem| !matches!(problem.place, dawsu_hitsounding::Place::Circle(id) if removed.contains(&id)));
                 removed_circles = removed.into_iter().map(dawsu_hitsounding::ObjectId::line).collect();
                 circles = created.iter().map(|id| id.line()).zip(groups.into_keys()).collect();

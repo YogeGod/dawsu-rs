@@ -223,8 +223,15 @@ pub fn popover_contents(ui: &mut egui::Ui, app: &mut Application) {
     }
 }
 
-/// Compact non-blocking conflict banner rendered at the top of the editor when a 3-way `.osu`
-/// merge detected moments edited in both `osu!stable` and `dawsu!`.
+fn different_hits(count: usize) -> String {
+    match count {
+        1 => "1 hit is different in osu! and dawsu!".into(),
+        n => format!("{n} hits are different in osu! and dawsu!"),
+    }
+}
+
+/// Compact non-blocking conflict banner rendered at the top of the editor when a merge of the
+/// `.osu` needs an answer, with Live Sync or after "Keep my edits".
 pub fn conflict_banner(ui: &mut egui::Ui, app: &mut Application) {
     let view = app.live_sync_view();
     if view.pending_conflict_count == 0 {
@@ -232,7 +239,6 @@ pub fn conflict_banner(ui: &mut egui::Ui, app: &mut Application) {
     }
     let p = crate::theme::palette();
     let n = view.pending_conflict_count;
-    let noun = if n == 1 { "moment" } else { "moments" };
     let tint = Color32::from_rgba_unmultiplied(p.warning.r(), p.warning.g(), p.warning.b(), 28);
 
     egui::Frame::new().fill(tint).stroke(Stroke::new(1.0, p.warning)).corner_radius(CornerRadius::ZERO).inner_margin(egui::Margin::symmetric(12, 4)).show(
@@ -243,13 +249,13 @@ pub fn conflict_banner(ui: &mut egui::Ui, app: &mut Application) {
                 let (dot_r, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
                 ui.painter().circle_filled(dot_r.center(), 3.5, p.warning);
                 ui.add_space(4.0);
-                ui.label(RichText::new(format!("{n} {noun} edited in both osu! and dawsu!")).font(crate::theme::medium(12.5)).color(p.text));
+                ui.label(RichText::new(different_hits(n)).font(crate::theme::medium(12.5)).color(p.text));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    if ui.small_button("Take osu!").on_hover_text("Replace conflicted moments with osu!'s saved hitsounds").clicked() {
+                    if ui.small_button("Take osu!").on_hover_text("Use what osu! saved for these hits").clicked() {
                         app.resolve_live_sync_conflicts(true);
                     }
-                    if ui.small_button("Keep dawsu!").on_hover_text("Keep dawsu!'s unsaved hitsounds on conflicted moments").clicked() {
+                    if ui.small_button("Keep dawsu!").on_hover_text("Keep these hits as they are in dawsu!").clicked() {
                         app.resolve_live_sync_conflicts(false);
                     }
                 });
@@ -340,14 +346,13 @@ fn status_section(ui: &mut egui::Ui, app: &mut Application, view: &LiveSyncView)
 
 fn conflict_inline_card(ui: &mut egui::Ui, app: &mut Application, count: usize) {
     let p = crate::theme::palette();
-    let noun = if count == 1 { "moment" } else { "moments" };
     egui::Frame::new()
         .fill(p.chrome)
         .stroke(Stroke::new(1.0, p.warning))
         .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
         .inner_margin(egui::Margin::symmetric(8, 6))
         .show(ui, |ui| {
-            ui.label(RichText::new(format!("{count} {noun} edited in both osu! and dawsu!.")).small().color(p.text));
+            ui.label(RichText::new(different_hits(count)).small().color(p.text));
             ui.horizontal(|ui| {
                 if ui.small_button("Keep dawsu!").clicked() {
                     app.resolve_live_sync_conflicts(false);
