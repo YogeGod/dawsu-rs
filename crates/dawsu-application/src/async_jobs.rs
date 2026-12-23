@@ -483,6 +483,10 @@ impl Application {
             if self.jobs.async_jobs.keysound_write.take().is_some() {
                 self.jobs.busy = false;
             }
+            // All but the preview write a difficulty (also when its result comes too late to show).
+            if !matches!(msg, Ok(Ok(KeysoundsBounceWorkerDone::Preview { .. }))) {
+                self.recheck_mapset_peeks();
+            }
             self.jobs.async_jobs.keysounds_bounce_result = Some(match msg {
                 Ok(Ok(KeysoundsBounceWorkerDone::Preview { generation, preview, newly_loaded_sf })) => {
                     for (path, inst) in newly_loaded_sf {

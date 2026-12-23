@@ -31,6 +31,7 @@ const NOT_IN_IS_BUSY: &[(&str, &str)] = &[
         "no mapset writes: reads .osu files and osu!.db; may refresh the Songs index cache (.sidx) in the data folder through an atomic safe_write, so an interrupted close loses nothing (P3-02 S1b)",
     ),
     ("shared_base_scan", "read-only sibling object cache scanner; never writes files"),
+    ("mapset_peek", "read-only: reads the .osu files of closed mapsets for the song list; never writes files"),
 ];
 
 /// `is_busy` before the R-I129-S2 fix (commit 28af4b1): the reproduction the gate must catch.

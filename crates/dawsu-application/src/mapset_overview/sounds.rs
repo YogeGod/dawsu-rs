@@ -3,6 +3,7 @@
 use dawsu_foundation::{Hitsound, SampleIdentity, Sound};
 use dawsu_hitsounding::Hitsounds;
 use dawsu_osu_format::OsuFile;
+use std::collections::BTreeMap;
 
 /// A difficulty's sounds. Empty for a difficulty whose hits cannot be read.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -18,19 +19,32 @@ pub struct DiffSounds {
 }
 
 /// A hit the mapper chose, not the plain hitnormal every object has: a whistle, finish or clap, a
-/// hitnormal with a number of its own (2 and up), or a sample file the object names itself.
-/// Numbers 0 and 1 are a map's default hitnormal, so they say nothing.
-pub(crate) fn is_hitsound(lane: &SampleIdentity) -> bool {
+/// hitnormal with a number of its own, or a sample file the object names itself. `usual` is the
+/// number the difficulty's hitnormals mostly have: a timing line can give one to every object, so
+/// it says nothing. Numbers 0 and 1 are osu!'s own hitnormal and never do.
+fn is_hitsound(lane: &SampleIdentity, usual: u32) -> bool {
     match lane {
         SampleIdentity::File(_) => true,
-        SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), index, .. } => index.get() > 1,
+        SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), index, .. } => index.get() > 1 && index.get() != usual,
         SampleIdentity::Standard { sound, .. } => matches!(sound, Sound::Hit(_)),
     }
 }
 
+/// The number most hitnormals of the difficulty have; the lowest one when several are as common.
+fn usual_number(h: &Hitsounds) -> u32 {
+    let mut counts = BTreeMap::<u32, usize>::new();
+    for lane in h.moments().iter().flat_map(|m| m.hits()) {
+        if let SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), index, .. } = lane {
+            *counts.entry(index.get()).or_default() += 1;
+        }
+    }
+    counts.into_iter().rev().max_by_key(|(_, count)| *count).map_or(1, |(number, _)| number)
+}
+
 impl DiffSounds {
     pub(super) fn of(h: &Hitsounds, file: &OsuFile, lanes: Vec<SampleIdentity>) -> Self {
-        let moments = h.moments().iter().filter(|m| m.hits().any(is_hitsound)).map(|m| m.time().ms());
+        let usual = usual_number(h);
+        let moments = h.moments().iter().filter(|m| m.hits().any(|lane| is_hitsound(lane, usual))).map(|m| m.time().ms());
         let whistles = h.bodies().iter().filter(|b| b.whistle()).map(|b| b.end().ms());
         let samples = file.storyboard_samples();
         let samples = samples.iter().map(|s| s.time);
@@ -51,8 +65,12 @@ mod tests {
 
     /// Red line at 0 with 500 ms beats; a slider of 100 px lasts 500 ms at 1.0x and SV 1.
     fn sounds(events: &str, objects: &str) -> DiffSounds {
+        with_lines("0,500,4,1,0,100,1,0", events, objects)
+    }
+
+    fn with_lines(lines: &str, events: &str, objects: &str) -> DiffSounds {
         let text = format!(
-            "osu file format v14\n[General]\nMode:0\nSampleSet:Normal\n[Metadata]\nVersion:Hard\n[Difficulty]\nSliderMultiplier:1\nSliderTickRate:1\n[Events]\n{events}\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n{objects}\n"
+            "osu file format v14\n[General]\nMode:0\nSampleSet:Normal\n[Metadata]\nVersion:Hard\n[Difficulty]\nSliderMultiplier:1\nSliderTickRate:1\n[Events]\n{events}\n[TimingPoints]\n{lines}\n[HitObjects]\n{objects}\n"
         );
         let file = OsuFile::read(text.into_bytes()).file;
         let Decompiled::Done(h) = decompile(&file, &[], &|| false, &mut |_, _| {}) else { panic!("osu!standard decompiles") };
@@ -84,6 +102,27 @@ mod tests {
         let s = sounds("", "256,192,1000,1,0,3:0:1:0:\n256,192,2000,1,0,3:0:14:0:\n256,192,3000,1,0,3:0:0:0:");
         assert_eq!((s.hitsounds, s.last_hitsound_ms), (1, Some(2000.0)));
         assert!(names(&s).contains(&"drum-hitnormal14".to_string()), "{:?}", s.lanes);
+    }
+
+    /// Review of PR 333: a map with only plain hits whose timing line has number 69 was "Done".
+    #[test]
+    fn the_number_of_the_timing_line_is_no_hitsound() {
+        let plain = "256,192,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n256,192,3000,1,0,0:0:0:0:";
+        for number in [2, 14, 69] {
+            let s = with_lines(&format!("0,500,4,2,{number},100,1,0"), "", plain);
+            assert_eq!((s.hitsounds, s.last_hitsound_ms), (0, None), "number {number}");
+        }
+        // A part with another number was chosen; so is one hit's own number, and a clap.
+        let s = with_lines("0,500,4,2,2,100,1,0\n2900,-100,4,2,3,100,0,0", "", plain);
+        assert_eq!((s.hitsounds, s.last_hitsound_ms), (1, Some(3000.0)));
+        let s = with_lines("0,500,4,2,2,100,1,0", "", &format!("{plain}\n256,192,4000,1,8,0:0:0:0:\n256,192,5000,1,0,0:0:0:0:"));
+        assert_eq!((s.hitsounds, s.last_hitsound_ms), (1, Some(4000.0)));
+    }
+
+    #[test]
+    fn as_many_of_two_numbers_makes_the_lower_one_usual() {
+        let s = with_lines("0,500,4,2,2,100,1,0\n1900,-100,4,2,5,100,0,0", "", "256,192,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:");
+        assert_eq!((s.hitsounds, s.last_hitsound_ms), (1, Some(2000.0)));
     }
 
     #[test]

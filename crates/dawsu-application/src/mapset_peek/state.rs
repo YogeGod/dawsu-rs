@@ -17,8 +17,8 @@ pub enum MapState {
     /// Not every difficulty has been read yet.
     #[default]
     Checking,
-    /// No osu!standard or osu!catch difficulty could be read, or the only hitsounds are in a
-    /// difficulty that cannot be read (a mania hitsound difficulty).
+    /// No osu!standard or osu!catch difficulty could be read, or the only hitsounds may be in a
+    /// difficulty that could not be read (a mania hitsound difficulty, a broken or locked file).
     Unknown,
     NoHitsounds,
     Unfinished,
@@ -59,7 +59,7 @@ fn best(rows: &[DiffSummary], score: impl Fn(&DiffSummary) -> usize) -> Option<&
 /// difficulty left out. Star ratings are not used, so the answer is the same without osu!.db.
 pub fn map_progress(rows: &[DiffSummary]) -> MapProgress {
     let Some(from) = hitsound_difficulty(rows).or_else(|| best(rows, |row| row.sounds.hitsounds)) else {
-        let hidden = rows.iter().any(|row| matches!(row.status, RowStatus::UnsupportedMode { .. }) && named_hitsounds(row));
+        let hidden = rows.iter().any(|row| row.status != RowStatus::Ready && named_hitsounds(row));
         let readable = rows.iter().any(|row| row.status == RowStatus::Ready);
         let state = if hidden || !readable { MapState::Unknown } else { MapState::NoHitsounds };
         return MapProgress { state, ..MapProgress::default() };
@@ -130,6 +130,8 @@ mod tests {
             ("only taiko", vec![other("Oni", 1), other("Muzukashii", 1)], Unknown),
             ("a broken file next to a good one", vec![diff("Hard", 100, 100), broken("Easy")], Done),
             ("only broken files", vec![broken("Hard")], Unknown),
+            ("a broken hitsound difficulty next to a plain one", vec![diff("Hard", 100, 0), broken("Hitsounds")], Unknown),
+            ("a broken hitsound difficulty next to a done one", vec![diff("Hard", 100, 100), broken("Hitsounds")], Done),
             ("no difficulty at all", vec![], Unknown),
         ];
         for (what, rows, state) in cases {

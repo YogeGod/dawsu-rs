@@ -218,25 +218,33 @@ impl PeekJobs {
         while let Ok(Msg { key, id, what }) = self.recv.try_recv() {
             let revision = self.number();
             let Some(entry) = self.entries.get_mut(&key).filter(|e| e.job.as_ref().is_some_and(|(job, _)| *job == id)) else { continue };
-            let rows = Arc::make_mut(&mut entry.peek.rows);
             match what {
                 What::Row(mut row) => {
                     row.revision = revision;
+                    let rows = Arc::make_mut(&mut entry.peek.rows);
                     match rows.iter_mut().find(|old| old.path == row.path) {
                         Some(old) => *old = *row,
                         None => rows.push(*row),
                     }
                 }
                 What::End(paths) => {
-                    entry.peek.progress = if let Some(paths) = paths {
-                        rows.retain(|row| paths.contains(&row.path));
-                        map_progress(rows)
+                    entry.job = None;
+                    ended = true;
+                    let gone = paths.as_ref().is_some_and(|paths| entry.peek.rows.iter().any(|row| !paths.contains(&row.path)));
+                    let progress = if let Some(paths) = paths {
+                        if gone {
+                            Arc::make_mut(&mut entry.peek.rows).retain(|row| paths.contains(&row.path));
+                        }
+                        map_progress(&entry.peek.rows)
                     } else {
                         // The reader crashed: the rows it did send are not the whole mapset.
                         MapProgress { state: MapState::Unknown, ..MapProgress::default() }
                     };
-                    entry.job = None;
-                    ended = true;
+                    if !gone && progress == entry.peek.progress {
+                        // Checked again, and nothing is different.
+                        continue;
+                    }
+                    entry.peek.progress = progress;
                 }
             }
             entry.peek.revision = revision;

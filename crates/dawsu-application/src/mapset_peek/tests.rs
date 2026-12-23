@@ -8,10 +8,15 @@ use std::time::{Duration, SystemTime};
 
 /// A difficulty with one circle each second from 1000 ms; the first `claps` of them are claps.
 fn write_diff(folder: &Path, version: &str, moments: usize, claps: usize) -> PathBuf {
+    write_numbered(folder, version, moments, claps, 0)
+}
+
+/// The same with sample number `number` on its timing line.
+fn write_numbered(folder: &Path, version: &str, moments: usize, claps: usize, number: u32) -> PathBuf {
     let objects: String = (0..moments).map(|i| format!("256,192,{},1,{},0:0:0:0:\n", 1000 + i * 1000, if i < claps { 8 } else { 0 })).collect();
     let path = folder.join(format!("A - S (m) [{version}].osu"));
     let text = format!(
-        "osu file format v14\n[General]\nMode:0\nSampleSet:Normal\n[Metadata]\nVersion:{version}\nCreator:m\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n{objects}"
+        "osu file format v14\n[General]\nMode:0\nSampleSet:Normal\n[Metadata]\nVersion:{version}\nCreator:m\n[TimingPoints]\n0,500,4,1,{number},100,1,0\n[HitObjects]\n{objects}"
     );
     std::fs::write(&path, text).unwrap();
     path
@@ -85,6 +90,42 @@ fn reads_every_difficulty_of_a_closed_mapset_and_writes_nothing() {
     assert!(matches!(broken.status, RowStatus::Unreadable { .. }), "{:?}", broken.status);
     assert_eq!([&done, &half, &plain].map(|f| snapshot(f)).to_vec(), before, "the mapsets are untouched");
     assert!(app.document().is_none(), "nothing was opened");
+}
+
+/// Review of PR 333: a number on the timing line made plain hits count, and a hitsound difficulty
+/// that could not be read counted as none.
+#[test]
+fn plain_hits_with_a_numbered_timing_line_and_an_empty_hitsound_file() {
+    let scratch = Scratch::new("peek-numbered");
+    let [plain, half, empty] = ["Plain", "Half", "Empty"].map(|name| mapset(&scratch, name, &[]));
+    write_numbered(&plain, "Hard", 100, 0, 2);
+    write_numbered(&half, "Hard", 100, 50, 2);
+    write_diff(&empty, "Hard", 30, 0);
+    std::fs::write(empty.join("A - S (m) [Hitsounds].osu"), b"").unwrap();
+    let mut app = app(&scratch);
+    let sets = [plain, half, empty];
+    read_all(&mut app, &sets);
+    assert_eq!(sets.each_ref().map(|s| state(&app, s)), [MapState::NoHitsounds, MapState::Unfinished, MapState::Unknown]);
+}
+
+#[test]
+fn a_check_that_finds_nothing_new_changes_nothing() {
+    let scratch = Scratch::new("peek-same");
+    let set = mapset(&scratch, "Set", &[("Easy", 10, 0), ("Hard", 30, 30)]);
+    let mut app = app(&scratch);
+    read_all(&mut app, std::slice::from_ref(&set));
+    let before = (app.editor_view.view_revision, peek_revision(&app, &set));
+    app.recheck_mapset_peeks();
+    app.show_mapset_peeks(std::slice::from_ref(&set));
+    until(&mut app, "the second check", |a| !a.mapset_peeks_in_flight());
+    assert_eq!((app.editor_view.view_revision, peek_revision(&app, &set)), before);
+    // A difficulty that is gone does change it.
+    std::fs::remove_file(set.join("A - S (m) [Easy].osu")).unwrap();
+    app.recheck_mapset_peeks();
+    app.show_mapset_peeks(std::slice::from_ref(&set));
+    until(&mut app, "the third check", |a| !a.mapset_peeks_in_flight());
+    assert_eq!(versions(&app, &set), ["Hard"]);
+    assert!(app.editor_view.view_revision > before.0 && peek_revision(&app, &set) > before.1);
 }
 
 #[test]
@@ -243,4 +284,37 @@ fn a_save_checks_the_mapsets_on_screen_again() {
     app.save();
     until(&mut app, "the save and the check after it", |a| !a.jobs.busy && !a.mapset_peeks_in_flight());
     assert_eq!(volume(&app), 40, "{:?}", app.shell.error);
+}
+
+/// Review of PR 333: these two write difficulties without a `JobResult`.
+#[test]
+fn shared_base_and_keysound_jobs_check_the_mapsets_on_screen_again() {
+    let scratch = Scratch::new("peek-other-jobs");
+    let set = mapset(&scratch, "Set", &[("Hard", 30, 0)]);
+    let mut app = app(&scratch);
+    read_all(&mut app, std::slice::from_ref(&set));
+    assert_eq!(state(&app, &set), MapState::NoHitsounds);
+
+    std::thread::sleep(Duration::from_millis(40));
+    let written = write_diff(&set, "Hard", 30, 20);
+    let (tx, rx) = mpsc::channel();
+    app.jobs.async_jobs.shared_base_apply_all = Some(rx);
+    let output = crate::base_layer::SharedBaseApplyAllJobOutput {
+        doc_generation: 0,
+        base_path: set.join("base.json"),
+        started_base_revision: 0,
+        updated_sibling_stamps: vec![written],
+        pending_overrides_to_merge: BTreeMap::new(),
+        outcome: Err("only the check matters here".into()),
+    };
+    assert!(tx.send(output).is_ok());
+    until(&mut app, "the check after Shared Base", |a| state(a, &set) == MapState::Unfinished);
+
+    until(&mut app, "the end of it", |a| !a.mapset_peeks_in_flight());
+    std::thread::sleep(Duration::from_millis(40));
+    write_diff(&set, "Hard", 30, 30);
+    let (tx, rx) = mpsc::channel();
+    app.jobs.async_jobs.keysounds_bounce = Some(rx);
+    assert!(tx.send(Err("only the check matters here".into())).is_ok());
+    until(&mut app, "the check after keysounds", |a| state(a, &set) == MapState::Done);
 }
