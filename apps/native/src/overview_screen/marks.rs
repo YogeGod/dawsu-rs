@@ -496,13 +496,13 @@ mod tests {
             ],
             ..IntegrityReport::default()
         };
-        let marks = row_marks(&[hit(1000.0, 60, 0b01), hit(2000.0, 60, 0b11)], &sounds, Some(&report));
+        let marks = row_marks(&[hit(1000.0, 60, 0b01), hit(2000.0, 60, 0b11), hit(5000.0, 60, 0b01)], &sounds, Some(&report));
         assert_eq!(marks.names, [&normal, &whistle, &clap].map(dawsu_application::lane_name), "the clap it never plays gets a lane of its own");
         assert_eq!(marks.missing, vec![vec![], vec![], vec![2000.0, 4000.0]]);
         assert_eq!(marks.different, vec![vec![], vec![2000.0], vec![]]);
         let m = mapping(1.0, 10_000.0);
         let (mesh, drawn) = row_mesh(&marks, INSIDE, &m, &look(1.0, 3.0), None);
-        assert_eq!(drawn, 3, "only hits count");
+        assert_eq!(drawn, 4, "only hits count");
         let (_, centre) = lane_centres(INSIDE, 3);
         // A hollow diamond has two colored rings of corners.
         let missing = of_color(&mesh, RED);
@@ -511,10 +511,10 @@ mod tests {
         let ring = of_color(&mesh, GOLD);
         assert_eq!(ring.len(), 2);
         assert!((ring[0].center().x - m.x_of(2000.0)).abs() <= 0.5 && ring[0].width() > 2.0 * 3.0, "around the diamond: {ring:?}");
-        // Zoomed in on 0 to 1.25 s, where neither stands.
+        // Zoomed in on 4.4 to 5.6 s, where neither stands.
         let (mesh, _) = row_mesh(&marks, INSIDE, &mapping(8.0, 10_000.0), &look(1.0, 3.0), None);
         assert!(of_color(&mesh, RED).is_empty() && of_color(&mesh, GOLD).is_empty(), "marks outside the view are left out");
-        assert_eq!(diamonds(&mesh).len(), 1, "the hit at 1 s stays");
+        assert_eq!(diamonds(&mesh).len(), 1, "the hit at 5 s stays");
     }
 
     #[test]

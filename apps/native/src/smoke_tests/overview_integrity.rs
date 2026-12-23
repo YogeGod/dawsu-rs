@@ -266,7 +266,7 @@ fn a_difference_shows_in_place_and_keeps_the_open_difficulty() {
     assert_eq!(harness.state().overview.selected.as_ref(), Some(&hard));
     let RowIntegrity::Report(report) = integrity_of(harness.state(), "Hard").unwrap() else { unreachable!() };
     assert_eq!(listed(&harness).len(), report.findings.len(), "one line for each difference: {:?}", listed(&harness));
-    assert_eq!(differences::items(&report).len(), report.discrepancies() as usize, "the list and the row count the same");
+    assert_eq!(differences::items(&report).len(), report.discrepancies(), "the list and the row count the same");
     let item = harness.get_by_label_contains("00:01:500 – Missing").rect();
     click_at(&mut harness, item.center(), 1);
     harness.run_steps(5);

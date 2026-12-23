@@ -20,7 +20,7 @@ fn kiai(ms: f64) -> bool {
 fn sound(i: usize, ms: f64) -> (u8, u8) {
     let quiet = ms < 16_000.0;
     let clap = i % 4 == 2 && !quiet;
-    let whistle = i % 2 == 0;
+    let whistle = i.is_multiple_of(2);
     let finish = i % 64 == 48 && !quiet;
     let bits = u8::from(whistle) * 2 + u8::from(finish) * 4 + u8::from(clap) * 8;
     (

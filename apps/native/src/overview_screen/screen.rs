@@ -125,7 +125,7 @@ pub(super) fn show(
     move_view(ui, app, st, follow, jumped_ms, &l, playhead, &mut actions);
     if l.strip.height() > 1.0 {
         let row = ov.rows.iter().find(|r| is_main(r)).or(selected.as_ref()).unwrap_or(&ov.rows[0]);
-        if strip::show(ui, l.strip, l.names_w, st.hits.sorted(row), duration, &mut st.view, &mut st.strip_drag, &p) {
+        if strip::show(ui, l.strip, l.names_w, (st.hits.sorted(row), duration), &mut st.view, &mut st.strip_drag, &p) {
             st.glide = None;
             actions.push(Action::TimelineInteract);
         }

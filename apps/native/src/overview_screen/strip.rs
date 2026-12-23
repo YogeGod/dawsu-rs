@@ -62,9 +62,10 @@ fn moved(drag: Drag, share: f64, view: View) -> View {
     }
 }
 
-/// Draws the strip in `rect` (`names_w` is the names column) and moves `view`. Returns whether it
-/// moved.
-pub(crate) fn show(ui: &egui::Ui, rect: Rect, names_w: f32, hits: &[(f64, u8)], duration: f64, view: &mut View, drag: &mut Option<Drag>, p: &Palette) -> bool {
+/// Draws the strip in `rect` (`names_w` is the names column) and moves `view`. The song is its
+/// hits, with their volume, and its length in ms. Returns whether the view moved.
+pub(crate) fn show(ui: &egui::Ui, rect: Rect, names_w: f32, song: (&[(f64, u8)], f64), view: &mut View, drag: &mut Option<Drag>, p: &Palette) -> bool {
+    let (hits, duration) = song;
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, p.canvas);
     let area = Rect::from_min_max(pos2(rect.left() + names_w, rect.top() + 1.0), rect.max - vec2(0.0, 1.0));

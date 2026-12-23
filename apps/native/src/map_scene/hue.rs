@@ -68,7 +68,7 @@ pub(crate) fn of_picture(rgba: &[u8]) -> Option<Color32> {
     let (mut sum, mut weight) = ([0.0f64; 3], 0.0f64);
     // A few thousand pixels are plenty for one average.
     let step = (rgba.len() / 4 / 4096).max(1);
-    for px in rgba.chunks_exact(4).step_by(step) {
+    for px in rgba.as_chunks::<4>().0.iter().step_by(step) {
         let (min, max) = (px[0].min(px[1]).min(px[2]), px[0].max(px[1]).max(px[2]));
         let w = f64::from(max - min) / 255.0;
         for i in 0..3 {
