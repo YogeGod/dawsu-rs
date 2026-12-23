@@ -4,7 +4,7 @@ use crate::app_save_io::Merged;
 use crate::{Application, Document};
 use dawsu_foundation::SampleIdentity;
 use dawsu_hitsounding::reanchor::Reanchor;
-use dawsu_hitsounding::{Decompiled, Hitsounds, decompile};
+use dawsu_hitsounding::{Decompiled, Hitsounds, MomentId, decompile};
 use dawsu_live_sync::{LiveSyncStatus, SyncDirection, TosuClientKind, TosuSnapshot, apply_merge_edits, compute_three_way_merge};
 use dawsu_osu_format::OsuFile;
 use std::cell::RefCell;
@@ -142,6 +142,7 @@ impl Application {
                 .or_else(|| Known::read(doc.file.original_bytes().to_vec(), &doc.files))
                 .unwrap_or_else(|| Known { file: doc.file.clone(), hits: doc.sync_base.clone() });
             let own = own_circles::find(doc, &known, &parsed.file, &parsed.hits);
+            let drawn = own.in_the_map(doc.composer.hitsounds());
             let mut reanchor = Reanchor::new(&parsed.hits).with_own_circles(&parsed.file, own.anchors());
             let partners = reanchor.body_partners(doc.composer.hitsounds());
             let mut local_tick_changes = crate::tick_sounds::unsaved_tick_changes(doc);
@@ -150,7 +151,7 @@ impl Application {
             // Loose hits whose circle osu! changed or does not have: the map still needs them.
             let mut unwritten = false;
             let (plan, bodies) = if keep {
-                let kept = keep_mine::plan(doc, &known, &parsed.hits, &reanchor, &own);
+                let kept = keep_mine::plan(doc, &drawn, &known, &parsed.hits, &reanchor, &own);
                 let lost = keep_mine::lost_sliders(doc, &kept, &lost_ticks);
                 if lost.iter().any(|time| !given_up.contains(time)) {
                     return self.ask_about_sliders(lost);
@@ -160,13 +161,17 @@ impl Application {
                 (said.both, said.loose, said.gone) = (kept.both, kept.loose, kept.gone);
                 (kept.plan, kept.bodies)
             } else {
-                let mut plan = compute_three_way_merge(&doc.sync_base, doc.composer.hitsounds(), &parsed.hits);
+                let mut plan = compute_three_way_merge(&own.in_the_map(&doc.sync_base), &drawn, &parsed.hits);
+                let theirs = reanchor.moment_partners(&drawn);
+                let changed = |id: MomentId| theirs[id.0].is_none_or(|now| !own.is_as_known(now, &known.hits, &parsed.hits));
+                plan.external_edits.retain(|edit| changed(edit.moment_id));
+                plan.conflicts.retain(|conflict| changed(conflict.moment_id));
                 let Some(retained) = doc.delivery.guard_bodies(doc.composer.hitsounds(), &parsed.hits) else {
                     return self.stop_merge();
                 };
                 doc.delivery.guard_disk(doc.composer.hitsounds(), &mut plan);
                 doc.delivery.move_bodies(&partners, None);
-                let (changed, without) = own.changed(doc, &known.hits, &parsed.hits);
+                let (changed, without) = own.changed(doc, &drawn, &known.hits, &parsed.hits);
                 said.both = changed;
                 unwritten = changed > 0 || !without.is_empty();
                 (plan, retained)
@@ -179,6 +184,7 @@ impl Application {
             // Reanchor every history snapshot first so Undo/Redo always target parsed.file's LineIds.
             let reanchor = RefCell::new(reanchor);
             doc.composer.history.update_external(|h| {
+                h.take_off(&own.taken_out);
                 reanchor.borrow_mut().apply(h);
             });
             keep_mine::move_written(&mut doc.written, &mut reanchor.borrow_mut(), &known, &parsed.hits, &own);

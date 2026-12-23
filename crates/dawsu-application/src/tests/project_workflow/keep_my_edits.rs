@@ -8,6 +8,8 @@ use crate::tests::moved_in_osu;
 use dawsu_hitsounding::{MomentId, Place};
 use std::fs;
 
+mod random;
+
 const AWAY: &str = "300,50,9000,1,0,0:0:0:0:\n";
 const HEAD: &str = "osu file format v14\n[General]\nMode:0\nSampleSet:Normal\n[Metadata]\nVersion:Hard\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n[TimingPoints]\n0,500,4,1,0,70,1,0\n[HitObjects]\n";
 
@@ -70,6 +72,34 @@ fn objects(path: &Path) -> Vec<i64> {
     let text = fs::read_to_string(path).unwrap();
     let (_, objects) = text.split_once("[HitObjects]").unwrap();
     objects.lines().filter_map(|line| line.split(',').nth(2)?.parse().ok()).collect()
+}
+
+/// osu! saves the open map, and its version comes in with the button or with Live Sync.
+fn merge(app: &mut Application, path: &Path, button: bool, change: impl FnOnce(String) -> String) {
+    if button {
+        osu_saves(app, path, change);
+        return keep(app);
+    }
+    in_osu(path, change);
+    let generation = app.document_generation();
+    app.spawn_live_sync_disk_parse();
+    until(app, "the merge", |app| app.document_generation() != generation);
+}
+
+/// What plays before the circles that osu! added.
+fn mine(app: &Application) -> Vec<(i64, String, i32)> {
+    voices(app).into_iter().filter(|voice| voice.0 < 9000).collect()
+}
+
+/// The first moment with a hit on `lane`.
+fn with(app: &Application, lane: &str) -> MomentId {
+    let lane = project::lane_identity(lane).unwrap();
+    MomentId(app.document().unwrap().composer.hitsounds().moments().iter().position(|m| m.has_hit(&lane)).unwrap())
+}
+
+fn erase(app: &mut Application, lane: &str) {
+    let id = with(app, lane);
+    edit(app, |hits| hits.remove_hit(id, &project::lane_identity(lane).unwrap()));
 }
 
 fn cold(scratch: &Scratch, path: &Path) -> Application {
@@ -245,6 +275,114 @@ fn undo_after_a_second_keep_has_the_first_of_two_hits_in_one_millisecond() {
     assert!(voices(&app).contains(&(3000, KICK.into(), 80)), "{:?}", voices(&app));
     save(&mut app, &scratch);
     assert_eq!(objects(&path), [1000, 3000, 9500]);
+}
+
+#[test]
+fn a_hit_drawn_again_beside_a_second_circle_of_dawsu_stays_the_only_change() {
+    // Both hits erased, only the first, and only the first with a Save before osu! saves.
+    for (both, saved) in [(true, false), (false, false), (false, true)] {
+        let what = format!("both {both}, saved {saved}");
+        let scratch = Scratch::new("keep-two-own-circles");
+        let (mut app, path) = fixture(&scratch, "1000,Snare,100\n1500,Ride Bow,70", false);
+        save(&mut app, &scratch);
+        drop(app);
+        let mut app = cold(&scratch, &path);
+        draw(&mut app, 1000.25, KICK, 100);
+        save(&mut app, &scratch);
+        assert_eq!(objects(&path), [1000, 1000, 1500], "two circles in one ms");
+        drop(app);
+        let mut app = cold(&scratch, &path);
+        let first_take = mine(&app);
+        let erased: &[&str] = if both { &[SNARE, KICK] } else { &[SNARE] };
+        erased.iter().for_each(|lane| erase(&mut app, lane));
+        draw(&mut app, 1000.1, SNARE, 60);
+        if saved {
+            save(&mut app, &scratch);
+            let id = with(&app, KICK);
+            edit(&mut app, |hits| hits.set_hit_volume(id, &project::lane_identity(KICK).unwrap(), 40));
+        }
+        let expected = mine(&app);
+        merge(&mut app, &path, true, |text| text + AWAY);
+        assert_eq!(mine(&app), expected, "{what}");
+        let edits = erased.len() + 1 + usize::from(saved);
+        (0..edits).for_each(|_| app.command("undo"));
+        assert_eq!(mine(&app), first_take, "{what}");
+        (0..edits).for_each(|_| app.command("redo"));
+        save(&mut app, &scratch);
+        assert_eq!(mine(&cold(&scratch, &path)), expected, "{what}");
+    }
+}
+
+#[test]
+fn an_erased_hit_leaves_the_one_beside_it_alone_and_comes_back_with_undo() {
+    // A snare and a kick of one stroke. The snare is recorded again, or only erased.
+    for (again, button) in [(false, true), (false, false), (true, true), (true, false)] {
+        let what = format!("again {again}, button {button}");
+        let scratch = Scratch::new("keep-one-stroke");
+        let (mut app, path) = fixture(&scratch, "1000,Snare,100\n1001,Kick R,80", false);
+        save(&mut app, &scratch);
+        drop(app);
+        let mut app = cold(&scratch, &path);
+        let first_take = mine(&app);
+        erase(&mut app, SNARE);
+        if again {
+            draw(&mut app, 1000.25, SNARE, 60);
+        }
+        save(&mut app, &scratch);
+        draw(&mut app, 2000., KICK, 80);
+        let expected = mine(&app);
+        merge(&mut app, &path, button, |text| text + AWAY);
+        assert_eq!(mine(&app), expected, "{what}");
+        save(&mut app, &scratch);
+        assert_eq!(mine(&cold(&scratch, &path)), expected, "{what}");
+        // Live Sync's version is a step of its own.
+        (0..2 + usize::from(again) + usize::from(!button)).for_each(|_| app.command("undo"));
+        assert_eq!(mine(&app), first_take, "{what}");
+        save(&mut app, &scratch);
+        assert_eq!(objects(&path), [1000, 1001, 9000], "{what}");
+        assert_eq!(mine(&cold(&scratch, &path)), first_take, "{what}");
+    }
+}
+
+#[test]
+fn live_sync_brings_no_hitnormal_that_nobody_drew() {
+    // The circle of the snare has a hitnormal as well. That is no change in osu!.
+    for changed in [false, true] {
+        let scratch = Scratch::new("sync-no-hitnormal");
+        let (mut app, path) = fixture(&scratch, "1000,Snare,100\n1500,Ride Bow,70", false);
+        save(&mut app, &scratch);
+        drop(app);
+        let mut app = cold(&scratch, &path);
+        save(&mut app, &scratch);
+        draw(&mut app, 2000., KICK, 80);
+        if changed {
+            let id = with(&app, SNARE);
+            edit(&mut app, |hits| hits.set_hit_volume(id, &project::lane_identity(SNARE).unwrap(), 40));
+        }
+        let expected = mine(&app);
+        merge(&mut app, &path, false, |text| text + AWAY);
+        assert!(!app.edit_disputed(), "{}", app.shell.status);
+        assert_eq!(mine(&app), expected, "changed {changed}");
+        save(&mut app, &scratch);
+        assert_eq!(mine(&cold(&scratch, &path)), expected, "changed {changed}");
+    }
+}
+
+#[test]
+fn both_hits_of_one_millisecond_can_be_erased_after_reopening() {
+    let scratch = Scratch::new("erase-one-ms");
+    let (mut app, path) = fixture(&scratch, "1000,Kick R,60", false);
+    draw(&mut app, 3000., KICK, 80);
+    draw(&mut app, 3000.25, SNARE, 40);
+    save(&mut app, &scratch);
+    drop(app);
+    let mut app = cold(&scratch, &path);
+    let hits = app.document().unwrap().composer.hitsounds().moments().iter().enumerate();
+    let both: Vec<_> = hits.filter(|(_, m)| m.time().ms() >= 3000.).flat_map(|(index, m)| m.hits().map(move |lane| (MomentId(index), lane.clone()))).collect();
+    assert_eq!(both.len(), 2);
+    edit(&mut app, |hits| both.iter().for_each(|(id, lane)| hits.remove_hit(*id, lane)));
+    save(&mut app, &scratch);
+    assert_eq!(objects(&path), [1000]);
 }
 
 #[test]
