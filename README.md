@@ -282,6 +282,8 @@ If you want a lighter, more stripped-back hitsound editor without the extra DAW 
 
 It keeps the workflow focused on straightforward hitsounding for **osu!stable** (both standard and **osu!catch**): a simple channel grid with one base layer and per-diff overrides, optional local drum-stem playback, Mapping Tools-style sample merging and green lines, read-back checks, and automatic backups — without the full DAW learning curve.
 
+dawsu!'s volume curves and a few of its Export options are adapted from hitsounds-rs. Thank you, SEApodEErman! See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
 ---
 
 ## Privacy, updates & feedback

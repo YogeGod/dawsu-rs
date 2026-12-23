@@ -75,6 +75,17 @@ THE SOFTWARE.
 
 `crates/dawsu-hitsounding/src/copy.rs` follows the behaviour and options of the Hitsound Copier in Mapping Tools (https://github.com/OliBomby/Mapping_Tools), by OliBomby and contributors, licensed under the MIT Licence. Its licence file holds no copyright line; the permission notice is the one above.
 
+## hitsounds-rs (SEApodEErman/hitsounds-rs)
+
+These parts are adapted from [hitsounds-rs](https://github.com/SEApodEErman/hitsounds-rs), by SEApodEErman and contributors, at commit 5dc0850d3480b1e04f636806f78c5d7b850aee2b, licensed under the MIT Licence:
+
+- `crates/dawsu-hitsounding/src/volume_envelope.rs`: the points of a volume curve and how it is read (`crates/hs-core/src/volume.rs`)
+- `crates/dawsu-hitsounding/src/index_packing.rs`: the choices for the hitnormal under a lone whistle, finish or clap (`crates/hs-core/src/project.rs`)
+- `crates/dawsu-hitsounding/src/tick_render.rs`: the choice for hits on slider ticks (`crates/hs-core/src/diff.rs`)
+- `crates/dawsu-export/src/options.rs`: the choice where Export writes (`crates/hs-core/src/project.rs`)
+
+Copyright (c) 2026 hitsounds-rs contributors. The permission notice is the one above.
+
 ## Rust crates used by `dawsu-hitsounding`
 
 Each is used under its MIT Licence (where a crate offers a choice, MIT is the one taken). The permission notice is the one above; the copyright lines are those of each crate's `LICENSE-MIT` file, and the crates whose file has none are listed by their authors.
