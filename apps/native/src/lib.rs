@@ -129,6 +129,7 @@ mod volume_handles_paint;
 mod wave;
 mod workspace_preset;
 mod workspace_zones;
+mod zoom;
 mod zoom_sliders;
 
 use dawsu_application::Application;
@@ -230,6 +231,8 @@ pub struct Native {
     prefs: prefs::Prefs,
     /// The start screen.
     start: start::Start,
+    /// The zoom between the song list, the Overview and the editor.
+    zoom: Option<zoom::Zoom>,
     /// The Quick start tour.
     quick: quick_start::QuickStart,
     /// The window's close, held for unsaved changes.
@@ -360,6 +363,7 @@ impl Native {
             key_bounce: bounce::KeyBounce::default(),
             prefs,
             start: start::Start::default(),
+            zoom: None,
             // Test builds never auto-open the first-run tour: its "done" marker is in the real
             // %LOCALAPPDATA%, so on a fresh machine (the release CI runner) it covered the editor
             // and swallowed the headless tests' clicks and drags.
@@ -577,6 +581,10 @@ impl Native {
             ctx.request_repaint();
         }
         self.overview_frame(self.app.document().is_none() || self.start.home);
+        if let Some(path) = self.overview.opened.take() {
+            self.zoom_into_editor(&ctx, &path);
+        }
+        self.zoom_frame(&ctx);
         let editor = self.overview.is_editor();
         // PR #174: auto-open drum instrument picker once when opening a `vst3_kit` starter map with no VST3 loaded.
         if let Some(scene) = self.scene.as_ref()
@@ -1043,7 +1051,12 @@ impl Native {
                         perf_probe::probe_end!(segment);
                         if showing_start {
                             let free = ui.available_rect_before_wrap();
-                            start_ask = start::top_actions::show(ui, free, self.app.is_busy() || other_modal, &theme::palette());
+                            start_ask = start::top_actions::show(
+                                ui,
+                                free,
+                                self.app.is_busy() || other_modal || self.zoom.as_ref().is_some_and(zoom::Zoom::covers_list),
+                                &theme::palette(),
+                            );
                         }
                         if !showing_start {
                             let mut flex_w = 0.;
@@ -1107,7 +1120,7 @@ impl Native {
             self.lane_menu.open = None;
             self.tool_picker = None;
             self.palette.close();
-            self.start.home = true;
+            self.go_to_songs(&ctx);
         }
         if open_palette_from_bar && editor && !other_modal {
             self.lane_menu.open = None;
@@ -1148,7 +1161,7 @@ impl Native {
                 Some(menus::Ask::Window("preferences")) => self.prefs.show(),
                 Some(menus::Ask::Window("folders")) => self.prefs.show_tab("folders"),
                 Some(menus::Ask::Window("viewSettings")) => self.prefs.show_tab("view"),
-                Some(menus::Ask::Window("startScreen")) => self.start.home = true,
+                Some(menus::Ask::Window("startScreen")) => self.go_to_songs(&ctx),
                 Some(menus::Ask::Window("export")) => self.export.open = true,
                 Some(menus::Ask::Window("quickStart")) => self.quick.open(),
                 Some(menus::Ask::Window("extendedTour")) => self.quick.open_extended(),
@@ -1283,7 +1296,7 @@ impl Native {
             self.start.leave(&mut self.app);
         }
         // The one summary-job request per frame: it runs only while the Overview shows (plan § 8.2 M3).
-        let overview_visible = !showing_start && !self.overview.is_editor() && !self.keys_mode;
+        let overview_visible = (!showing_start && !self.overview.is_editor() && !self.keys_mode) || self.zoom.as_ref().is_some_and(zoom::Zoom::needs_overview);
         self.app.request_mapset_overview(overview_visible, if overview_visible { self.start.songs_cache() } else { None });
         perf_probe::probe_end!(menu_bar);
         if self.drum_ui.pack.is_none() {

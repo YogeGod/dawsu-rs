@@ -55,7 +55,7 @@ pub(super) fn show(
         return (ask, Vec::new());
     }
     let still = is_still(ui, app);
-    let duration = tex.duration(app, ov.revision);
+    let duration = song_length(&ctx, st, app, tex.duration(app, ov.revision), still);
     st.duration = duration;
     if st.progress.as_ref().is_none_or(|(revision, _)| *revision != ov.revision) {
         st.progress = Some((ov.revision, map_progress(&ov.rows)));
@@ -87,6 +87,7 @@ pub(super) fn show(
         })
         .collect();
     let names_w = layout::names_width(area.width());
+    st.sections_h = ruler::sections_h(app, &mut st.sections);
     let l = layout::layout(
         1.0,
         &Inputs {
@@ -96,7 +97,7 @@ pub(super) fn show(
             list_picture_h: layout::PICTURE_H,
             rows: &unfolds,
             row_height: st.row_height,
-            sections_h: ruler::sections_h(app, &mut st.sections),
+            sections_h: st.sections_h,
             strip: strip_out,
             side_w: side * differences::WIDTH,
             slot_h: 0.0,
@@ -149,6 +150,8 @@ pub(super) fn show(
 
     // The difficulties. The last one drawn is on top: the main one, which the others scroll under.
     st.drawn_hits = 0;
+    st.places.clear();
+    st.drawn_at = Some((m, area));
     ui.painter().rect_filled(Rect::from_min_max(l.rows_view.min, pos2(l.time_left(), l.rows_view.bottom())), 0.0, p.panel);
     let cx = Cx { app, p, names_w: l.names_w, duration, playhead, anchor, stars: &ov.stars, grid: &grid, progress: &progress, stale, still: !moving };
     let mut list = egui::ScrollArea::vertical().id_salt("overview-rows").auto_shrink(false);
@@ -179,6 +182,8 @@ pub(super) fn show(
             }
             if rect.intersects(l.rows_view) {
                 let place = Place { rect, volume_h: l.rows[i].volume_h, open: unfolds[i].open };
+                let lanes = pos2(l.time_left(), rect.top() + 3.0)..=pos2(rect.right(), rect.bottom() - place.volume_h - 3.0);
+                st.places.push((row.path.clone(), Rect::from_min_max(*lanes.start(), *lanes.end())));
                 ask = row::show(ui, &cx, st, &mut tex, row, place, is_main(row)).or(ask.take());
             }
         }
@@ -213,6 +218,17 @@ pub(super) fn show(
     }
     info(ui, st, selected.as_ref(), l.info, playhead, &p);
     (ask, actions)
+}
+
+/// The song length the rows are drawn against. A new one eases in, so the marks glide to their new
+/// places instead of jumping (the song is read after the difficulties).
+fn song_length(ctx: &egui::Context, st: &mut State, app: &Application, known: f64, still: bool) -> f64 {
+    let hint = st.length_hint.filter(|_| app.is_song_loading());
+    st.length_hint = hint;
+    let to = hint.unwrap_or(known);
+    let id = egui::Id::unique(("overview-song-length", app.document().map(|d| &d.path)));
+    let now = f64::from(ctx.animate_value_with_time(id, to as f32, if still { 0.0 } else { UNFOLD_S }));
+    if (now - to).abs() < 1.0 { to } else { now }
 }
 
 /// A child `Ui` for one part of the screen, cut to it.

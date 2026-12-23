@@ -68,6 +68,29 @@ fn song_list(h: &mut Harness<'static, Native>, unfold: Option<&str>) {
     h.run_steps(30);
 }
 
+/// The zoom from the list into the Overview, halfway.
+pub(crate) const SONGS_ZOOM: Mockup = Mockup { name: "songs-zoom", size: SIZE, setup: songs_zoom, overlay: None };
+
+/// The zoom from the Overview into the editor, halfway.
+pub(crate) const EDITOR_ZOOM: Mockup = Mockup { name: "editor-zoom", size: SIZE, setup: editor_zoom, overlay: None };
+
+/// Leaves the harness a few frames into the zoom; rendering adds 10 more.
+fn songs_zoom(h: &mut Harness<'static, Native>) {
+    song_list(h, None);
+    h.ctx.all_styles_mut(|style| style.animation_time = 0.1);
+    h.get_by_label(crate::start::OPEN).click();
+    step_until(h, Duration::from_secs(30), |n| n.zoom.as_ref().is_some_and(crate::zoom::Zoom::covers_list));
+    h.run_steps(4);
+}
+
+fn editor_zoom(h: &mut Harness<'static, Native>) {
+    songs_zoom(h);
+    step_until(h, Duration::from_secs(30), |n| n.zoom.is_none() && n.app.document().is_some() && !n.app.is_busy());
+    h.run_steps(20);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+}
+
 /// (k) Drum lanes that unfold: Hats open with a lane for each sound, Ride folded.
 pub(crate) const DRUM_PIECES: Mockup = Mockup { name: "drum-pieces", size: SIZE, setup: drum_pieces, overlay: None };
 
@@ -83,6 +106,8 @@ pub(crate) const ALL: &[&Mockup] = &[
     &SONGS_STARTERS,
     &SONGS_SMALL,
     &SONGS_EMPTY,
+    &SONGS_ZOOM,
+    &EDITOR_ZOOM,
     &DRUM_PIECES,
 ];
 

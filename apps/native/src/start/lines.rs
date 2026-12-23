@@ -6,7 +6,7 @@ use std::ops::Range;
 /// A closed song.
 pub(super) const ROW_H: f32 = 44.0;
 /// "Recent", "Songs folder" and the group titles.
-pub(super) const HEADING_H: f32 = 28.0;
+pub(super) const HEADING_H: f32 = crate::map_scene::layout::HEADING_ABOVE_LIST;
 /// The space under the open song.
 pub(super) const OPEN_GAP: f32 = 9.0;
 

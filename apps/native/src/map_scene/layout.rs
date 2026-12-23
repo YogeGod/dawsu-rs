@@ -22,6 +22,8 @@ const SONG_H: [f32; 2] = [40.0, 50.0];
 const RULER_H: [f32; 2] = [26.0, crate::timeline::RULER_H];
 /// The line with the selected difficulty's numbers under the Overview's rows.
 pub(crate) const INFO_H: f32 = 28.0;
+/// The heading over the first song of the list.
+pub(crate) const HEADING_ABOVE_LIST: f32 = 28.0;
 /// A difficulty row inside the list.
 pub(crate) const LIST_ROW_H: f32 = 24.0;
 /// A folded difficulty row on the Overview: it fills the window between these heights.

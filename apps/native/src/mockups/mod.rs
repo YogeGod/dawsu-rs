@@ -126,6 +126,16 @@ fn render_mockup_songs() {
 }
 
 #[test]
+fn render_mockup_songs_zoom() {
+    render_to_gallery(&examples::SONGS_ZOOM);
+}
+
+#[test]
+fn render_mockup_editor_zoom() {
+    render_to_gallery(&examples::EDITOR_ZOOM);
+}
+
+#[test]
 fn render_mockup_songs_starters() {
     render_to_gallery(&examples::SONGS_STARTERS);
 }

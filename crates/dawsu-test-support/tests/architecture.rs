@@ -20,7 +20,7 @@ const LEGACY_HOTFIX_MARGIN: usize = 25;
 /// Shrink baselines whenever a file is split; never add new files here.
 const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
     ("apps/native/src/inspector.rs", 910),
-    ("apps/native/src/lib.rs", 1553),
+    ("apps/native/src/lib.rs", 1464),
     ("apps/native/src/prefs.rs", 1086),
     ("apps/native/src/roll.rs", 1366),
     ("apps/native/src/timeline.rs", 2289),

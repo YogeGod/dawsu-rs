@@ -174,6 +174,13 @@ pub(crate) struct Mapping {
 }
 
 impl Mapping {
+    /// The mapping that shows `window` across `width` from `left`, also one the Overview's own zoom
+    /// does not reach.
+    pub(crate) fn of_window(window: Window, left: f32, width: f32, duration: f64) -> Self {
+        let zoom = if window.span_ms > 0.0 { duration / window.span_ms } else { 1.0 };
+        Self { left, width, duration, scroll: if duration > 0.0 { window.start_ms / duration } else { 0.0 }, zoom }
+    }
+
     pub(crate) fn valid(&self) -> bool {
         self.duration > 0.0 && self.duration.is_finite() && self.width > 0.0
     }

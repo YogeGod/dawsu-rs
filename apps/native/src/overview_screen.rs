@@ -28,6 +28,8 @@ pub(crate) mod volume_lane;
 pub(crate) use bar::LEGEND;
 
 use crate::Native;
+use crate::map_scene::row::Wave;
+use crate::map_scene::scene::Scene;
 use crate::map_scene::{background::Background, first_click::FirstClick, hue, paint};
 use crate::theme;
 use dawsu_application::Application;
@@ -36,6 +38,7 @@ use dawsu_application::mapset_peek::MapProgress;
 use eframe::egui;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// The free key that goes between the Overview and the editor (no default keymap binding).
 pub(crate) const SHORTCUT: egui::Key = egui::Key::F2;
@@ -134,6 +137,8 @@ pub(crate) struct State {
     sections: sections_ui::Cache,
     /// How far the rows were scrolled last frame.
     scrolled: f32,
+    /// The height of the song sections last frame.
+    sections_h: f32,
     /// Up/Down moved the selection: the selected row is scrolled into view until it is unfolded.
     reveal: bool,
     /// The last click on a row. A second one at the same place opens that row, wherever the rows
@@ -147,6 +152,14 @@ pub(crate) struct State {
     /// How far the mapset's hitsounds are, for an Overview revision.
     progress: Option<(u64, MapProgress)>,
     slide: Slide,
+    /// The song length of the picture that zoomed in, until the song itself is read: the length
+    /// guessed from the last hit would move every mark twice.
+    pub(crate) length_hint: Option<f64>,
+    /// The rows of the last frame with their lanes' area, the time across them and the screen.
+    places: Vec<(PathBuf, egui::Rect)>,
+    drawn_at: Option<(view::Mapping, egui::Rect)>,
+    /// A difficulty of this mapset opened and the editor shows now.
+    pub(crate) opened: Option<PathBuf>,
 }
 
 /// The rows' places last frame, and a glide from an old order to a new one.
@@ -195,6 +208,41 @@ impl State {
         self.screen == Screen::Editor
     }
 
+    /// Where the row of `path` stood in the last frame: its lanes, the time across them, and the
+    /// whole screen.
+    pub(crate) fn row_place(&self, path: &Path) -> Option<(egui::Rect, view::Mapping, egui::Rect)> {
+        let (mapping, screen) = self.drawn_at?;
+        let (_, rect) = self.places.iter().find(|(p, _)| p == path)?;
+        Some((*rect, mapping, screen))
+    }
+
+    /// The picture of the last frame, for the way back to the songs.
+    pub(crate) fn scene(&self, app: &Application) -> Option<Scene> {
+        let ov = app.mapset_overview();
+        let main = app.mapset_master().path().map(Path::to_path_buf);
+        let (first, others): (Vec<&DiffSummary>, Vec<&DiffSummary>) = ov.rows.iter().partition(|r| Some(&r.path) == main.as_ref());
+        let (_, song) = self.song.as_ref().filter(|_| !ov.rows.is_empty())?;
+        let bins = app.active_waveform();
+        let shape = self.editor_view.cache.wave_mipmap.as_ref().map(|(.., shape)| Arc::new(shape.clone()));
+        Some(Scene {
+            folder: app.document()?.path.parent()?.to_path_buf(),
+            song: paint::Song { length_ms: self.duration, ..song.clone() },
+            picture: self.background.last(),
+            texture: self.background.texture(),
+            rows: Arc::new(first.into_iter().chain(others).cloned().collect()),
+            stars: ov.stars.clone(),
+            main,
+            progress: self.progress.as_ref().map(|(_, progress)| progress.clone()).unwrap_or_default(),
+            duration: self.duration,
+            kiai: ov.song.kiai.clone(),
+            wave: shape.map(|shape| Wave { bins: Arc::new(bins.to_vec()), levels: app.song_wave_levels(), shape }),
+            unfolded: self.selected.clone(),
+            sections_h: self.sections_h,
+            scrolled: self.scrolled,
+            ..Scene::default()
+        })
+    }
+
     /// Where the view is, or where it is gliding to.
     fn view_target(&self) -> view::View {
         self.glide.map_or(self.view, |glide| glide.target())
@@ -232,6 +280,7 @@ impl Native {
             let opened_row = st.pending.as_ref().is_some_and(|p| p.path == path);
             if opened_row {
                 st.centre = st.pending.take().map(|p| p.ms);
+                st.opened = (st.screen == Screen::Overview && !showing_start).then(|| path.clone());
                 st.screen = Screen::Editor;
             } else if new_path {
                 st.pending = None;
@@ -270,6 +319,7 @@ impl Native {
             self.overview.pending = None;
             self.overview.centre = Some(ms);
             self.overview.screen = Screen::Editor;
+            self.overview.opened = Some(path);
             return;
         }
         // A second Enter / double-click on the row already opening: keep that open, no toast.
@@ -361,7 +411,7 @@ impl Native {
                 let to = if now.zoom >= close.zoom { now.centred(ms, duration) } else { close };
                 self.overview.glide_to(ui, to);
             }
-            Some(Ask::Songs) => self.start.home = true,
+            Some(Ask::Songs) => self.go_to_songs(ui.ctx()),
             Some(Ask::Listen) => self.app.play_pause_from(self.playback_start.position(&self.app)),
             Some(Ask::SectionCycle { start, end }) => {
                 if let Err(body) = self.app.set_cycle_to_section(start, end) {

@@ -13,7 +13,9 @@ use super::thumbs::Thumbs;
 use crate::map_scene::background::{Background, Picture};
 use crate::map_scene::first_click::FirstClick;
 use crate::map_scene::layout::names_width;
+use crate::map_scene::paint::Song;
 use crate::map_scene::row::Wave;
+use crate::map_scene::scene::Scene;
 use crate::overview_screen::rows;
 use crate::theme::{self, Palette};
 use crate::wave::WaveMipmap;
@@ -95,12 +97,17 @@ pub(super) struct List {
     made_of: Option<(u64, Filters, usize)>,
     textures: rows::State,
     sorted: Sorted,
+    /// The unfolded song's title line in the last frame.
+    title: Song,
     /// The timing of a new hitsound difficulty.
     timing: Option<PathBuf>,
     background: Background,
     wave: Option<(PathBuf, Wave)>,
     /// The folders on screen in the last frame, the unfolded one first.
     pub(super) folders: Vec<PathBuf>,
+    /// Where the unfolded song was drawn in the last frame, and the part of the screen the list has.
+    pub(super) open_rect: Option<Rect>,
+    pub(super) view: Option<Rect>,
     /// The songs drawn in the last frame, for the smoke tests.
     pub(super) drawn: usize,
 }
@@ -165,6 +172,40 @@ impl List {
         self.background.show(ctx, source.as_deref(), still)
     }
 
+    /// The unfolded song as a picture that can move into the Overview: when `path` is one of its
+    /// difficulties and all of them are read.
+    pub(super) fn scene(&self, app: &Application, path: &Path) -> Option<Scene> {
+        let open = self.open.as_ref().filter(|open| path.parent().is_some_and(|folder| folder_key(folder) == open.key))?;
+        let peek = app.mapset_peek(&open.folder).filter(|p| p.progress.state != MapState::Checking && !p.rows.is_empty())?;
+        self.open_rect?;
+        let unfolded = self.sorted.rows.iter().find(|row| row.path.file_name() == path.file_name()).map(|row| row.path.clone());
+        let scene = Scene {
+            folder: open.folder.clone(),
+            song: self.title.clone(),
+            picture: self.background.last(),
+            texture: self.background.texture(),
+            rows: Arc::clone(&self.sorted.rows),
+            stars: self.sorted.stars.clone(),
+            main: self.sorted.main.clone(),
+            progress: peek.progress.clone(),
+            duration: self.title.length_ms,
+            kiai: app.listed_song().song.map(|song| song.kiai.clone()).unwrap_or_default(),
+            wave: self.wave.as_ref().map(|(_, wave)| wave.clone()),
+            unfolded,
+            slot: open_song::has_slot(Some(peek)),
+            ..Scene::default()
+        };
+        Some(scene).filter(|scene| scene.duration > 0.0)
+    }
+
+    /// Unfolds this mapset at once, wherever it is in the list.
+    pub(super) fn show_mapset(&mut self, ctx: &egui::Context, folder: &Path) {
+        if self.open.as_ref().is_none_or(|open| open.key != folder_key(folder)) {
+            self.choose(ctx, Section::Recent, folder.to_path_buf(), None);
+        }
+        self.reveal = true;
+    }
+
     fn choose(&mut self, ctx: &egui::Context, section: Section, folder: PathBuf, y: Option<f32>) {
         let key = folder_key(&folder);
         // It unfolds from the height of its row.
@@ -209,6 +250,8 @@ impl List {
         let ctx = ui.ctx().clone();
         let p = theme::palette();
         let view = ui.available_rect_before_wrap();
+        self.view = Some(view);
+        self.open_rect = None;
         let recent = if cx.filters.is_plain() { cx.recent } else { &[] };
         if !self.chosen
             && let Some(first) = recent.first().filter(|song| !song.checking || song.is_open())
@@ -449,6 +492,7 @@ impl List {
         let recovery: Vec<RecoveryOffer> =
             cx.recovery.iter().filter(|o| o.source.parent().is_some_and(|f| folder_key(f) == folder_key(&folder))).cloned().collect();
         let l = open_song::place(rect.min, rect.width(), names_width(rect.width()), self.sorted.rows.len(), open_song::has_slot(peek));
+        self.open_rect = Some(l.area);
         let open = open_song::Open {
             facts: &song.facts,
             peek,
@@ -460,6 +504,7 @@ impl List {
             busy: cx.busy,
             names_w: l.names_w,
         };
+        self.title = open_song::title(&open);
         let mut part = ui.new_child(egui::UiBuilder::new().id_salt("unfolded-song").max_rect(rect));
         part.set_clip_rect(Rect::from_min_max(rect.min, rect.max - vec2(0.0, OPEN_GAP)).intersect(ui.clip_rect()));
         let click = open_song::show(&mut part, &mut self.textures, &l, &open, &self.sorted, &mut self.timing, p).filter(|_| !taken)?;

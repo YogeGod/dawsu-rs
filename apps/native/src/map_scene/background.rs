@@ -78,6 +78,11 @@ impl Background {
 }
 
 impl Background {
+    /// The picture itself, to keep it when this lets go of it.
+    pub(crate) fn texture(&self) -> Option<TextureHandle> {
+        self.texture.clone()
+    }
+
     /// The picture as `show` last had it, without asking for another one.
     pub(crate) fn last(&self) -> Picture {
         let texture = self.texture.as_ref().map(|t| (t.id(), t.size_vec2()));

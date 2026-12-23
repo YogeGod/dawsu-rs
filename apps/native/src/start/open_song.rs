@@ -22,9 +22,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The picture with the title and the actions.
-pub(super) const PICTURE_H: f32 = 158.0;
+pub(crate) const PICTURE_H: f32 = 158.0;
 /// The empty Hitsounds row of a mapset without hitsounds.
-const SLOT_H: f32 = 84.0;
+pub(crate) const SLOT_H: f32 = 84.0;
 
 /// What a click in the open song asks.
 #[derive(Clone, Debug, PartialEq)]
@@ -61,8 +61,8 @@ pub(super) struct Open<'a> {
 pub(super) struct Sorted {
     of: Option<(PathBuf, u64, u64)>,
     pub(super) rows: Arc<Vec<DiffSummary>>,
-    stars: HashMap<PathBuf, Option<f64>>,
-    main: Option<PathBuf>,
+    pub(super) stars: HashMap<PathBuf, Option<f64>>,
+    pub(super) main: Option<PathBuf>,
 }
 
 impl Sorted {
@@ -227,7 +227,7 @@ fn picture(ui: &egui::Ui, l: &Layout, song: &Open<'_>, p: &Palette) -> Option<Cl
 }
 
 /// The main button.
-pub(super) const OPEN: &str = "Open mapset";
+pub(crate) const OPEN: &str = "Open mapset";
 /// The dialog for a new hitsound difficulty; the Map menu has the same name for it.
 pub(super) const CREATE: &str = "New hitsound difficulty…";
 

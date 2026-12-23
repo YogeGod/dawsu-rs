@@ -49,6 +49,7 @@ mod overview_screen;
 mod pack_maker;
 mod palette_menus_prefs_modes;
 mod perf_hit_edits;
+mod perf_overview;
 mod perf_timeline;
 mod project_file;
 mod redesign;

@@ -3,6 +3,7 @@
 //!
 //! The mapsets are read through `Application::show_mapset_peeks` and never changed here.
 
+use crate::map_scene::scene::Scene;
 use crate::theme;
 use dawsu_application::desktop_services::SongsIndexCache;
 use dawsu_application::project_file::is_project_file;
@@ -32,6 +33,10 @@ mod songs_empty;
 mod thumbs;
 mod toolbar;
 pub(crate) mod top_actions;
+
+#[cfg(test)]
+pub(crate) use open_song::OPEN;
+pub(crate) use open_song::{PICTURE_H, SLOT_H};
 
 /// `recentMapName`: "Artist - Title (Creator) [Difficulty].osu" gives the map and "[Difficulty]";
 /// any other name shows whole.
@@ -148,6 +153,26 @@ impl Start {
         }
     }
 
+    /// The unfolded song as a picture that can move, when `path` is one of its difficulties and all
+    /// of them are read.
+    pub(crate) fn scene(&self, app: &Application, path: &Path) -> Option<Scene> {
+        self.list.scene(app, path)
+    }
+
+    /// Unfolds this mapset, for the way back from its Overview.
+    pub(crate) fn show_mapset(&mut self, ctx: &egui::Context, folder: &Path) {
+        self.list.show_mapset(ctx, folder);
+    }
+
+    /// Where the unfolded song was drawn, and the part of the screen the list has.
+    pub(crate) fn open_rect(&self) -> Option<Rect> {
+        self.list.open_rect
+    }
+
+    pub(crate) fn list_view(&self) -> Option<Rect> {
+        self.list.view
+    }
+
     /// Everything on screen is read, for the pictures.
     #[cfg(test)]
     pub(crate) fn is_settled(&self, app: &Application) -> bool {
@@ -198,6 +223,8 @@ pub enum Ask {
     UndoRevert,
     /// The open map was picked: show its mapset.
     OpenMapset,
+    /// A map was picked in the list.
+    Open(PathBuf),
 }
 
 fn is_open_map(app: &Application, path: &Path) -> bool {
@@ -340,7 +367,7 @@ fn body(
             start.home = false;
             ask = Some(Ask::OpenMapset);
         }
-        Some(Act::Open(path)) => start.open(app, path),
+        Some(Act::Open(path)) => ask = Some(Ask::Open(path)),
         Some(Act::Create(reference, starter)) => open_pick(app, start, Pick::Create(reference, starter)),
         Some(Act::CreateDialog(folder)) => start.intake = known_mapset(app, &folder),
         Some(Act::Restore(id)) => copy_done(app, start, |app| app.restore_recovery(&id)),
