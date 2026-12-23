@@ -64,6 +64,10 @@ pub(crate) fn follow(
     Ok(marked)
 }
 
+/// Whether the open difficulty has hits the switch decides on, at one view revision, history version
+/// and Hitsounds mode.
+pub(crate) type Decides = ((u64, u64, bool), bool);
+
 /// The words the Save message has for these hits.
 pub(crate) fn saved_text(count: usize) -> Option<String> {
     match count {

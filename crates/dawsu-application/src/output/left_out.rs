@@ -105,6 +105,8 @@ impl<'a> Sounds<'a> {
     }
 }
 
+type Staged = Result<(OsuFile, MixFiles), StageFailure>;
+
 /// Stages the mixes of one Copy target with `stage`. With `CopyOptions::leave_out`, a hit whose sound
 /// is gone or whose mix has no room keeps the target's sound, and the rest is staged again from the
 /// start, so a failed round leaves no file behind. Every round leaves out at least one hit.
@@ -114,7 +116,7 @@ pub(super) fn stage_target(
     source: &Source,
     options: &CopyOptions,
     sounds: &mut Sounds<'_>,
-    stage: &dyn Fn(&TargetPlan) -> Result<(OsuFile, MixFiles), StageFailure>,
+    stage: &dyn Fn(&TargetPlan) -> Staged,
     cancel: &dyn Fn() -> bool,
 ) -> Result<(OsuFile, MixFiles), String> {
     let mut failed = Vec::new();
