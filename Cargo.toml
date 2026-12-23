@@ -59,7 +59,7 @@ opt-level = 3
 
 # The two biggest crates take minutes to compile. Tests build them without optimization, which makes
 # compiling and running their tests 5.6 min instead of 8.8 min (2026-12-23). Keep the other crates
-# optimized: with every crate at 0, four tests that parse and mix whole maps run out of time.
+# optimized: with every crate at 0, three tests on whole maps and one speed test run out of time.
 [profile.test.package.dawsu-application]
 opt-level = 0
 
