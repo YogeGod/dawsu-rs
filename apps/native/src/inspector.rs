@@ -628,11 +628,10 @@ mod inspector_difficulty;
 pub use inspector_difficulty::show_difficulty_body;
 
 /// Right Zone `Bookmarks` tab body: add-at-playhead header, full-height scrollable bookmark list, and actions.
-pub fn show_bookmarks_body(ui: &mut egui::Ui, app: &mut Application, state: &mut Inspector, keys: bool) {
+pub fn show_bookmarks_body(ui: &mut egui::Ui, app: &mut Application, state: &mut Inspector) {
     let p = crate::theme::palette();
-    let busy = app.is_busy() || app.is_stroke_open();
+    let locked = app.is_busy() || app.is_stroke_open();
     let path = app.document().map(|d| d.path.clone());
-    let locked = busy || keys;
     let ready = !locked && path.is_some();
     let bookmarks: Vec<(f64, Option<String>)> =
         app.document().map(|d| d.bookmarks().iter().map(|b| (b.time.ms(), b.label.clone())).collect()).unwrap_or_default();
@@ -642,10 +641,6 @@ pub fn show_bookmarks_body(ui: &mut egui::Ui, app: &mut Application, state: &mut
     }
     let rows = bookmark_rows(&bookmarks, picked_time);
 
-    if keys {
-        ui.label(RichText::new("Switch to Hitsounds or Drums to edit bookmarks.").size(11.0).color(p.muted));
-        ui.add_space(4.0);
-    }
     let mut add_clicked = false;
     ui.horizontal(|ui| {
         let count_text = match rows.len() {

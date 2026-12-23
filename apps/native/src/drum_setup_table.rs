@@ -547,13 +547,13 @@ fn mute_cell(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, row
     let (mr, m_resp) = ui.allocate_exact_size(egui::vec2(24.0, 22.0), Sense::click());
     m_resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, row.muted, format!("Mute {}", row.name)));
     let m_fill = if row.muted {
-        p.error
+        p.accent
     } else if m_resp.hovered() {
         p.hover
     } else {
         p.control
     };
-    let m_ink = if row.muted { Color32::WHITE } else { p.secondary };
+    let m_ink = if row.muted { p.accent_ink } else { p.secondary };
     ui.painter().rect(
         mr.shrink2(egui::vec2(3.0, 1.0)),
         CornerRadius::same(crate::theme::RADIUS_SMALL),

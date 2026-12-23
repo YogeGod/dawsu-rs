@@ -42,6 +42,14 @@ fn edit_block(app: &Application) -> Option<&'static str> {
     }
 }
 
+/// Why no sample can go to a hitsound lane now: [`edit_block`], or Keysounds hides the lanes.
+fn lane_block(app: &Application, state: &Browser) -> Option<&'static str> {
+    edit_block(app).or_else(|| state.editor_mode.is_keysounds().then_some(KEYSOUNDS_BLOCK))
+}
+
+/// Said wherever Keysounds keeps a sample from going to a lane you cannot see.
+pub(crate) const KEYSOUNDS_BLOCK: &str = "Switch to Hitsounds or Drums to assign.";
+
 /// A Browser sample being dragged (Tauri `sampleDragType`): its path in the location's folder, and
 /// the folder root when it comes from Hitsound Library or a Custom Folder.
 #[derive(Clone, Debug, PartialEq)]
@@ -301,7 +309,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                     pack_active: !state.filters.packs.is_empty(),
                     folder_active: state.query.folder.is_some(),
                     shown: cache.result.rows.len(),
-                    blocked: crate::browser::edit_block(app),
+                    blocked: lane_block(app, state),
                 },
                 &mut state.auto_fit_pack,
             );
@@ -551,10 +559,8 @@ pub(crate) fn preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&S
     let file = key.and_then(|k| k.rsplit('/').next());
     let selected_drum_label = key.and_then(|k| state.source.as_ref()?.names.get(k).cloned());
     let short = selected_drum_label.or_else(|| selected.as_ref().and_then(|d| d.short.clone())).unwrap_or_else(|| file.unwrap_or("No sample").to_owned());
-    let blocked = edit_block(app).or_else(|| {
-        if state.editor_mode.is_keysounds() {
-            Some("Switch to Hitsounds or Drums to assign.")
-        } else if state.missing_pick {
+    let blocked = lane_block(app, state).or_else(|| {
+        if state.missing_pick {
             Some("Sample not found.")
         } else if selected_count == 0 && !state.selected_keys.is_empty() {
             Some("Select a visible sample.")

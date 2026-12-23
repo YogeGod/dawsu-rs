@@ -59,6 +59,7 @@ pub(super) fn show(
             ui.allocate_ui_with_layout(group, egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 crate::transport::playhead_group_compact(ui, app, follow, true);
             });
+            crate::status::skin_sounds_sign(ui, app);
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.add(egui::Label::new(RichText::new(title).font(theme::semibold(14.0)).color(p.text)).truncate().selectable(false));
             });

@@ -739,6 +739,11 @@ impl Native {
         }
         // Set again by Browser table this frame when a sample row still holds keyboard focus.
         let browser_keys = std::mem::take(&mut self.browser.row_focused);
+        // Save also works with the mouse over a floating window, which keeps the other keys to itself.
+        let stroke_open = self.app.is_stroke_open() || self.view.vol_handles.is_active() || self.roll.has_active_stroke();
+        if keys_free && over_graph && !stroke_open && keysound_keys::save_pressed(&ctx, &self.app) {
+            self.app.command("save");
+        }
         if self.keys_mode && (!keys_free || over_graph) {
             // Key-ups always end held typing notes and active tool quasimodes, even when hovering a tooltip/menu or modal opens.
             let now = ctx.input(|i| i.time) * 1000.0;
@@ -825,28 +830,10 @@ impl Native {
             {
                 self.app.set_error(Some(error));
             }
-            // Allow `jumpToTime` (Ctrl+G) and `copyOsuTimestamp` (Ctrl+Shift+C) inside Keysounds too.
-            let nav_cmd: Option<&'static str> = ctx.input(|i| {
-                i.events.iter().find_map(|e| match e {
-                    egui::Event::Key { key, pressed: true, modifiers, .. } => {
-                        let chord = input::chord(*key, *modifiers)?;
-                        self.app.keymap().commands_for(chord.combination()).find_map(|id| match id {
-                            "jumpToTime" => Some("jumpToTime"),
-                            "copyOsuTimestamp" => Some("copyOsuTimestamp"),
-                            _ => None,
-                        })
-                    }
-                    _ => None,
-                })
-            });
-            if let Some(cmd) = nav_cmd {
-                self.app.command(cmd);
-            } else {
-                let snap = self.scene.as_ref().map(keysounds::SnapScene::of).unwrap_or_default();
-                keysound_keys::handle(&ctx, &mut self.app, &mut self.roll, &snap, self.scene.as_ref(), browser_keys);
-            }
+            let snap = self.scene.as_ref().map(keysounds::SnapScene::of).unwrap_or_default();
+            keysound_keys::handle(&ctx, &mut self.app, &mut self.roll, &snap, self.scene.as_ref(), browser_keys);
             // `handle` runs Copy/Cut under the same guard (no open stroke), so notes were picked and copied.
-            if copies && nav_cmd.is_none() && !self.roll.clipboard.is_empty() {
+            if copies && !self.roll.clipboard.is_empty() {
                 ctx.copy_text(input::CLIPBOARD_TEXT.to_owned());
             }
         } else if keys_free {

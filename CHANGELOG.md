@@ -67,6 +67,10 @@
 - The import buttons in **Media** say what they do: **Add 5 lanes** or **Replace matching slots (5)**.
 - Importing the same drum map again uses the saved one instead of adding a numbered copy.
 - The same error twice shows as one message.
+- **Ctrl+S saves in Keysounds too.** Before, the key did nothing there. The keys for Open, Help, the jumps and the bookmarks work there as well, also when you gave them another key in **Preferences > Shortcuts**. While you play notes on the keyboard, the letters stay notes. In every mode, Ctrl+S also works with the mouse over an open menu or window.
+- **Media** no longer changes a hitsound lane you can't see. In Keysounds, a double-click, Enter, **Browse file for active lane…** and the buttons for a whole pack now wait until you switch to Hitsounds or Drums, and say so.
+- A yellow **Skin sounds only** sign shows while you hear the skin instead of the map's own sounds. Click it to turn that off.
+- A lit **M** is blue and a lit **S** is yellow everywhere now, also on the Song row, in Drum Map Setup and for the two layers in the Sample Editor.
 
 ## 2.4.0-beta.1 (2026-12-21)
 

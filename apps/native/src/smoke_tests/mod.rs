@@ -36,6 +36,7 @@ mod keysounds_wave_c_export;
 mod lane_scroll_partial;
 mod lane_select;
 mod live_sync;
+mod look_round;
 mod mapset_volume_lane;
 mod media_browser;
 mod mixer_volume_fx_menu;
