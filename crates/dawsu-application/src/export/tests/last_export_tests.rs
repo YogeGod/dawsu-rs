@@ -248,6 +248,34 @@ fn a_changed_volume_goes_with_sounds_of_different_numbers() {
     }
 }
 
+/// The quieter clap is quieter inside its file. One volume for both would make it louder.
+#[test]
+fn a_changed_volume_leaves_a_hit_with_two_volumes_as_it_is() {
+    use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
+    let lane = |role, index| SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(role), index: CustomIndex::new(index) };
+    let source = difficulty(0, "HS", SKIN, &["256,192,1000,1,0,0:0:0:0:", "256,192,2000,1,0,0:0:0:0:"]);
+    let sounds = ["soft-hitnormal3.wav", "soft-hitclap3.wav"];
+    let mut set = set("own-two-volumes", &source, &[("easy", difficulty(0, "Easy", SKIN, &PLAIN))], &sounds);
+    let data = Scratch::new("own-two-volumes-data");
+    set.app.shell.data_root = data.path("data");
+    set.app.doc_session.project_root = Some(data.path("data/projects"));
+    set.app.doc_session.document.as_mut().unwrap().composer.apply("Draw", |hits| {
+        hits.set_moment_state(dawsu_hitsounding::MomentId(1), 70, [(lane(Hitsound::Normal, 3), 70), (lane(Hitsound::Clap, 3), 40)]);
+    });
+    set.export();
+    let written = line(&set.text(0), "100,100,2000,").to_owned();
+    let mut fields: Vec<&str> = written.split(':').collect();
+    fields[3] = "35";
+    let quieter = fields.join(":");
+    set.edit(&written, &quieter);
+    for _ in 0..2 {
+        let id = set.preview_with(set.options());
+        assert_eq!(set.kept(), [2000.0]);
+        set.write(id);
+        assert_eq!(line(&set.text(0), "100,100,2000,"), quieter);
+    }
+}
+
 /// The curve sets the volume at each Export, so a volume cannot be the mapper's too.
 #[test]
 fn with_a_volume_curve_the_sounds_stay_and_the_volume_follows() {
@@ -255,7 +283,7 @@ fn with_a_volume_curve_the_sounds_stay_and_the_volume_follows() {
     set.export();
     let curve = VolumeEnvelope::new(vec![VolumePoint { time_ms: 0, volume: 50, curve: CurveKind::Step }]);
     set.app.shared_base_set_volume_envelope(None, curve).unwrap();
-    set.edit(&line(&set.text(0), "100,100,2000,").to_owned(), "100,100,2000,1,0,0:0:0:30:");
+    set.edit(line(&set.text(0), "100,100,2000,"), "100,100,2000,1,0,0:0:0:30:");
     let mut lines = Vec::new();
     for _ in 0..3 {
         set.export();

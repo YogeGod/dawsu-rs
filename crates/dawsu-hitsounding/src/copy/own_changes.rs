@@ -6,6 +6,7 @@
 //! files. That is why the list goes from one Export to the next ([`OwnChanges::entries`]).
 
 use super::{CopyMode, CopyOptions, retarget, state_at};
+use crate::compile::{ProblemKind, SaveProblem};
 use crate::decompile::{Decompiled, decompile, lane_of};
 use crate::lazer::control_points::{CONTROL_POINT_LENIENCY, ControlPoints, offset_for};
 use crate::lazer::samples::LegacySample;
@@ -13,7 +14,8 @@ use crate::model::{BodyState, Hitsounds, Moment, ObjectId, Place, SliderBody};
 use crate::rules::{part_samples, played_volume};
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, SongTime, Sound};
 use dawsu_osu_format::{HitObject, HitSample, ObjectKind, OsuFile};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 
 /// The parts of one object that are the mapper's own.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -94,6 +96,17 @@ pub struct KeptChange {
     pub lanes: Vec<SampleIdentity>,
     /// It stays as it is, because one object cannot play the mapper's and the new sounds together.
     pub whole: bool,
+}
+
+/// A new object on which a hit of the open difficulty lands.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GaveWay {
+    pub time: SongTime,
+    /// A sound of the object is gone, which is worth telling.
+    pub lost: bool,
+    place: Place,
+    spot: Spot,
+    parts: Parts,
 }
 
 /// What a difficulty has of the mapper since the last Export into it.
@@ -198,71 +211,105 @@ fn spot(numbers: &HashMap<ObjectId, usize>, place: Place) -> Option<Spot> {
     Some((*numbers.get(&object)?, node))
 }
 
+/// Whether two objects can be the same one, apart from their time.
+type Alike = fn(&Object, &Object) -> bool;
+
+fn same_place(a: &Object, b: &Object) -> bool {
+    a.kind == b.kind && a.at == b.at
+}
+
 /// Which object of `last` each object of `now` was. An object without a partner is new.
 fn pairs(last: &[Object], now: &[Object]) -> BTreeMap<usize, usize> {
-    let mut paired = pairs_at(last, now, 0.0);
-    if paired.len() * 2 < last.len().min(now.len()) {
-        // Most objects moved: a new offset moves them all by the same time, and none on the screen. The
-        // same shift of other objects comes from the beat they share.
-        let mut votes: HashMap<i64, usize> = HashMap::new();
-        for new in now.iter().step_by(now.len().div_ceil(200)) {
-            for old in last.iter().filter(|old| old.kind == new.kind && old.at == new.at) {
-                *votes.entry((new.time - old.time).round() as i64).or_default() += 1;
-            }
+    let (all_last, all_now) = (0..last.len(), 0..now.len());
+    let mut paired = Pairs::default();
+    paired.at_one_time(last, all_last.clone(), now, all_now.clone(), 0.0, same_place);
+    if paired.was.len() * 2 < last.len().min(now.len())
+        && let Some(shift) = common_shift(last, now)
+    {
+        paired = Pairs::default();
+        paired.at_one_time(last, all_last.clone(), now, all_now.clone(), shift, same_place);
+    }
+    // A part of the map that moves by whole beats lands on the times of other objects, so its own shift
+    // comes before the time alone.
+    let mut end = 0;
+    while let Some(start) = (end..now.len()).find(|number| !paired.was.contains_key(number)) {
+        end = (start..now.len()).find(|number| paired.was.contains_key(number)).unwrap_or(now.len());
+        let old = paired.between(start..end, last.len());
+        if let Some(shift) = common_shift(&last[old.clone()], &now[start..end]) {
+            paired.at_one_time(last, old, now, start..end, shift, same_place);
         }
-        if let Some((shift, _)) = votes.into_iter().max_by_key(|(shift, votes)| (*votes, -shift.abs())) {
-            let moved = pairs_at(last, now, shift as f64);
-            if moved.len() > paired.len() {
-                paired = moved;
-            }
-        }
+    }
+    // An object that moved on the screen, and a circle that became a slider in its place.
+    let alike: [Alike; 2] = [|a, b| a.kind == b.kind, |a, b| a.at == b.at && !a.is_spinner && !b.is_spinner];
+    for alike in alike {
+        paired.at_one_time(last, all_last.clone(), now, all_now.clone(), 0.0, alike);
     }
     // An object that moved in time alone keeps its place on the screen, between the same neighbours.
     let neighbours = paired.clone();
-    let mut taken: BTreeSet<usize> = paired.values().copied().collect();
-    for number in (0..now.len()).filter(|number| !neighbours.contains_key(number)) {
-        let from = neighbours.range(..number).next_back().map_or(0, |(_, old)| old + 1);
-        let to = neighbours.range(number..).next().map_or(last.len(), |(_, old)| *old);
-        let same = |old: &usize| !taken.contains(old) && last[*old].kind == now[number].kind && last[*old].at == now[number].at;
-        if let Some(old) = (from..to).find(same) {
-            taken.insert(old);
-            paired.insert(number, old);
+    for number in all_now.filter(|number| !neighbours.was.contains_key(number)) {
+        let found = neighbours.between(number..number + 1, last.len()).find(|old| !paired.taken.contains(old) && same_place(&last[*old], &now[number]));
+        if let Some(old) = found {
+            paired.add(number, old);
         }
     }
-    paired
+    paired.was
 }
 
-/// The objects at the same time, `shift` later. Of several at one time, the one of the same kind at the
-/// same place on the screen comes first. A circle that became a slider in its place is the same object.
-fn pairs_at(last: &[Object], now: &[Object], shift: f64) -> BTreeMap<usize, usize> {
-    let mut at: HashMap<i64, Vec<usize>> = HashMap::new();
-    for (number, object) in last.iter().enumerate() {
-        at.entry((object.time + shift).round() as i64).or_default().push(number);
+/// By how many ms most objects moved together, when none of them moved on the screen: a new offset
+/// does that.
+fn common_shift(last: &[Object], now: &[Object]) -> Option<f64> {
+    let step = now.len().div_ceil(200).max(1);
+    let mut votes: HashMap<i64, usize> = HashMap::new();
+    for new in now.iter().step_by(step) {
+        for old in last.iter().filter(|old| same_place(old, new)) {
+            *votes.entry((new.time - old.time).round() as i64).or_default() += 1;
+        }
     }
-    let mut paired = BTreeMap::new();
-    let mut taken = BTreeSet::new();
-    let alike: [fn(&Object, &Object) -> bool; 3] =
-        [|a, b| a.kind == b.kind && a.at == b.at, |a, b| a.kind == b.kind, |a, b| a.at == b.at && !a.is_spinner && !b.is_spinner];
-    for alike in alike {
-        for (number, object) in now.iter().enumerate() {
-            if paired.contains_key(&number) {
-                continue;
-            }
-            let ms = object.time.round() as i64;
+    let (shift, votes) = votes.into_iter().max_by_key(|(shift, votes)| (*votes, -shift.abs(), *shift))?;
+    (votes * step * 2 > last.len().min(now.len())).then_some(shift as f64)
+}
+
+#[derive(Clone, Default)]
+struct Pairs {
+    /// The new object, and the old one it was.
+    was: BTreeMap<usize, usize>,
+    taken: BTreeSet<usize>,
+}
+
+impl Pairs {
+    fn add(&mut self, new: usize, old: usize) {
+        self.was.insert(new, old);
+        self.taken.insert(old);
+    }
+
+    /// Pairs the objects numbered `new` with those numbered `old` that are `alike` and at the same time,
+    /// `shift` later.
+    fn at_one_time(&mut self, last: &[Object], old: Range<usize>, now: &[Object], new: Range<usize>, shift: f64, alike: Alike) {
+        let mut at: HashMap<i64, Vec<usize>> = HashMap::new();
+        for number in old {
+            at.entry((last[number].time + shift).round() as i64).or_default().push(number);
+        }
+        for number in new.filter(|number| !self.was.contains_key(number)).collect::<Vec<_>>() {
+            let ms = now[number].time.round() as i64;
             let mut found = [ms, ms - 1, ms + 1].into_iter().filter_map(|ms| at.get(&ms)).flatten().copied();
-            if let Some(old) = found.find(|old| !taken.contains(old) && alike(&last[*old], object)) {
-                taken.insert(old);
-                paired.insert(number, old);
+            if let Some(old) = found.find(|old| !self.taken.contains(old) && alike(&last[*old], &now[number])) {
+                self.add(number, old);
             }
         }
     }
-    paired
+
+    /// The old objects between the partners of the neighbours of `new`.
+    fn between(&self, new: Range<usize>, last: usize) -> Range<usize> {
+        let from = self.was.range(..new.start).next_back().map_or(0, |(_, old)| old + 1);
+        let to = self.was.range(new.end..).next().map_or(last, |(_, old)| *old);
+        from..to.max(from)
+    }
 }
 
 /// The sounds a mapper put on a hit: a whistle, finish, clap or sound file.
-fn own_sounds(moment: &Moment) -> Parts {
+fn own_sounds<'a>(lanes: impl Iterator<Item = &'a SampleIdentity>) -> Parts {
     let is_own = |lane: &&SampleIdentity| matches!(lane, SampleIdentity::File(_)) || Parts::of(lane) != Parts::NORMAL;
-    moment.hits().filter(is_own).map(Parts::of).fold(Parts::default(), Parts::with)
+    lanes.filter(is_own).map(Parts::of).fold(Parts::default(), Parts::with)
 }
 
 /// The parts of `now` that are like none of `before`.
@@ -315,7 +362,7 @@ impl OwnChanges {
             let body = bodies_after.get(&spot.0).filter(|_| spot.1 == 0);
             let was = paired.get(&spot.0).map(|was| (*was, spot.1));
             let Some((was, old)) = was.and_then(|was| Some((was, *before.get(&was)?))) else {
-                let parts = own_sounds(new);
+                let parts = own_sounds(new.hits());
                 let parts = if body.is_some_and(|body| body.whistle()) { parts.with(Parts::BODY_SOUNDS) } else { parts };
                 found.insert(spot, Change { parts, fresh: parts, new: true });
                 continue;
@@ -329,7 +376,12 @@ impl OwnChanges {
             let mut kept = carried.0.get(&was).map(|change| change.parts).unwrap_or_default();
             match (bodies_before.get(&was.0), body) {
                 (Some(old), Some(new)) => fresh = fresh.with(changed_body((&last, was.0, old), (&now, spot.0, new))),
-                _ => kept = kept.and(Parts::HIT),
+                (before, body) => {
+                    kept = kept.and(Parts::HIT);
+                    if before.is_none() && body.is_some_and(|body| body.whistle()) {
+                        fresh = fresh.with(Parts::BODY_SOUNDS);
+                    }
+                }
             }
             found.insert(spot, Change { parts: kept.with(fresh), fresh, new: false });
         }
@@ -363,7 +415,7 @@ impl OwnChanges {
                 objects[spot.0].hit_sample().is_some_and(|sample| differs(sample.index, i32::try_from(line.1).unwrap_or(0)) || differs(sample.volume, line.2));
             let own_set = moment.hits().any(|lane| matches!(lane, SampleIdentity::Standard { set, .. } if Parts::of(lane) == Parts::NORMAL && *set != line.0));
             let mut parts = Parts::default();
-            if own_line || own_set || !own_sounds(moment).is_empty() {
+            if own_line || own_set || !own_sounds(moment.hits()).is_empty() {
                 parts = Parts::HIT;
             }
             if (line.0, line.1) != (most.0, most.1) {
@@ -431,6 +483,8 @@ pub(super) struct Own {
     shown: BTreeMap<Spot, bool>,
     /// New objects that a hit lands on, with the sounds they had.
     gave_way: BTreeMap<Spot, Parts>,
+    /// The hits whose volume both sides changed to this one.
+    agreed_volumes: BTreeMap<Spot, i32>,
 }
 
 /// What a hit with a change of the mapper plays.
@@ -447,14 +501,28 @@ pub(super) struct Finished {
     /// For the next Export.
     pub(super) changes: OwnChanges,
     pub(super) kept: Vec<KeptChange>,
-    pub(super) gave_way: Vec<SongTime>,
+    pub(super) gave_way: Vec<GaveWay>,
+}
+
+/// The objects of `left_out` keep all they play, because their hit does not fit: there is nothing to
+/// choose, and a new object keeps its own sounds for the next Export too.
+pub(super) fn leave_out(changes: &mut OwnChanges, kept: &mut Vec<KeptChange>, gave_way: &mut Vec<GaveWay>, left_out: &[SaveProblem]) {
+    let is_left_out = |place: Place| left_out.iter().any(|problem| problem.place == place);
+    kept.retain(|change| !is_left_out(change.place));
+    for new in gave_way.extract_if(.., |new| is_left_out(new.place)) {
+        changes.0.insert(new.spot, Change { parts: new.parts, ..Change::default() });
+    }
 }
 
 impl Own {
     pub(super) fn new(options: &CopyOptions, index: usize, target: &OsuFile) -> Own {
         let own = options.own_changes.get(index).filter(|own| !own.is_empty() && options.copy_hitsounds && options.mode == CopyMode::OverwriteEverything);
         let (numbers, starts, changes) = own.map(|own| (numbers(target), starts(target), own.0.clone())).unwrap_or_default();
-        Own { numbers, starts, changes, shown: BTreeMap::new(), gave_way: BTreeMap::new() }
+        Own { numbers, starts, changes, shown: BTreeMap::new(), gave_way: BTreeMap::new(), agreed_volumes: BTreeMap::new() }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.changes.is_empty()
     }
 
     fn change(&self, place: Place) -> Change {
@@ -521,6 +589,9 @@ impl Own {
             equal = equal.with(Parts::VOLUME);
         }
         self.agree(place, equal);
+        if own_volume && !self.change(place).parts.has(Parts::VOLUME) {
+            self.agreed_volumes.extend(spot(&self.numbers, place).map(|spot| (spot, heard.volume)));
+        }
 
         let lanes: BTreeSet<_> = mine.iter().chain(theirs.iter().map(|(lane, _)| lane)).cloned().collect();
         let repeated = lanes.len() < mine.len() + theirs.len();
@@ -529,7 +600,7 @@ impl Own {
         } else if mine.is_empty() && !own_volume && !keep_volume && (repeated || wanted.len() > 1) {
             Merged::Mix(theirs)
         } else {
-            let one_volume = own_volume || keep_volume || wanted.len() == 1;
+            let one_volume = keep_volume || wanted.len() == 1;
             let in_a_mix = Parts::SOUNDS.iter().any(|(_, part)| lanes.iter().filter(|lane| Parts::of(lane) == *part).count() > 1);
             let fits = lanes == heard.lanes || mine.is_empty() || is_one_hit(&lanes);
             if repeated || !one_volume || !fits || (own_volume && in_a_mix) {
@@ -559,17 +630,22 @@ impl Own {
         merged
     }
 
-    /// Puts the mapper's slider bodies back after the copy.
-    pub(super) fn keep_bodies(&mut self, to: &mut Hitsounds) {
+    /// Puts the mapper's slider bodies back after the copy. `copied`: the sliders that got the slide of a
+    /// slider in the open difficulty. Nothing asks for another slide elsewhere, which agrees to nothing.
+    pub(super) fn keep_bodies(&mut self, to: &mut Hitsounds, copied: &HashSet<ObjectId>) {
         for index in 0..to.bodies().len() {
-            let place = Place::SliderNode { object: to.bodies()[index].object(), node: 0 };
+            let object = to.bodies()[index].object();
+            let place = Place::SliderNode { object, node: 0 };
             let parts = self.change(place).parts;
             if !parts.has(Parts::BODY_SOUNDS.with(Parts::BODY_VOLUME)) {
                 continue;
             }
             let (new, mine) = (to.bodies()[index].state(), to.bodies()[index].decompiled_state());
-            let equal = if sounds_of(&new) == sounds_of(&mine) { Parts::BODY_SOUNDS } else { Parts::default() };
-            let equal = if new.volume == mine.volume { equal.with(Parts::BODY_VOLUME) } else { equal };
+            let same_sounds = copied.contains(&object) && sounds_of(&new) == sounds_of(&mine);
+            let equal = if same_sounds { Parts::BODY_SOUNDS } else { Parts::default() };
+            // The slide goes with its start, also when both sides made that as loud as the other.
+            let with_start = spot(&self.numbers, place).and_then(|spot| self.agreed_volumes.get(&spot)) == Some(&mine.volume);
+            let equal = if with_start { equal.with(Parts::BODY_VOLUME) } else { equal };
             let sounds = if parts.has(Parts::BODY_SOUNDS) { &mine } else { &new };
             let volume = if parts.has(Parts::BODY_VOLUME) { mine.volume } else { new.volume };
             let kept = BodyState { volume, ..sounds.clone() };
@@ -581,8 +657,8 @@ impl Own {
         }
     }
 
-    /// `before` holds the target's hits, and `to` the planned ones.
-    pub(super) fn finish(self, before: &[Moment], to: &Hitsounds) -> Finished {
+    /// `before` holds the target's hits, and `to` the planned ones, without those in `pile_ups`.
+    pub(super) fn finish(self, before: &[Moment], to: &Hitsounds, pile_ups: &[SaveProblem]) -> Finished {
         let (mut kept, mut gave_way) = (Vec::new(), Vec::new());
         for (moment, planned) in before.iter().zip(to.moments()) {
             let Some(spot) = spot(&self.numbers, moment.place()) else { continue };
@@ -596,8 +672,13 @@ impl Own {
                     whole: *whole,
                 });
             }
-            if self.gave_way.get(&spot).is_some_and(|own| !own.and(Parts::HIT).without(own_sounds(planned)).is_empty()) {
-                gave_way.push(moment.time());
+            if let Some(&parts) = self.gave_way.get(&spot) {
+                let gets = match pile_ups.iter().find(|problem| problem.place == moment.place()).map(|problem| &problem.kind) {
+                    Some(ProblemKind::NeedsSampleMix(layers)) => own_sounds(layers.iter().map(|(lane, _)| lane)),
+                    _ => own_sounds(planned.hits()),
+                };
+                let lost = !parts.and(Parts::HIT).without(gets).is_empty();
+                gave_way.push(GaveWay { time: moment.time(), lost, place: moment.place(), spot, parts });
             }
         }
         Finished { changes: OwnChanges::from_entries(OwnChanges(self.changes).entries()), kept, gave_way }

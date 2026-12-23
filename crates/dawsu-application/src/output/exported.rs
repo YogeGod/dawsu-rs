@@ -13,6 +13,8 @@ pub struct Exported {
     pub unknown: Vec<String>,
     /// The mapper's own changes that stay in the difficulties.
     pub kept: usize,
+    /// The new objects that lost a sound of their own to a hit of the open difficulty.
+    pub gave_way: usize,
     /// The hits of all planned difficulties together, without the next number.
     pub hits: HitCounts,
     /// The hits the new hitsound difficulty has no circle for. It has no older sound to keep.
@@ -47,6 +49,7 @@ impl Exported {
             skipped: plan.skipped.iter().filter(|skipped| !skipped.unknown).count(),
             unknown: plan.skipped.iter().filter(|skipped| skipped.unknown).map(|skipped| skipped.name.clone()).collect(),
             kept: plan.own.iter().map(|own| own.kept.len()).sum(),
+            gave_way: plan.own.iter().map(|own| own.gave_way.len()).sum(),
             hits,
             not_in_base,
             default_sounds,
@@ -77,6 +80,10 @@ impl Exported {
         }
         if self.kept > 0 {
             notes.push(format!("{} of yours kept.", if self.kept == 1 { "1 change".into() } else { format!("{} changes", self.kept) }));
+        }
+        if self.gave_way > 0 {
+            let objects = if self.gave_way == 1 { "new object" } else { "new objects" };
+            notes.push(format!("{} {objects} took the sound of the open difficulty.", self.gave_way));
         }
         if self.hits.left_out > 0 {
             let keep = if self.hits.left_out == 1 { "keeps" } else { "keep" };

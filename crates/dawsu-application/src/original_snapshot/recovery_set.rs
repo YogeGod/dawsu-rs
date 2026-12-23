@@ -103,6 +103,8 @@ fn claims(records: &[Option<Vec<u8>>; 2]) -> Result<BTreeMap<String, String>, St
 #[cfg(test)]
 thread_local! {static FAIL_AFTER:std::cell::Cell<Option<usize>>=const{std::cell::Cell::new(None)};}
 type Change = (PathBuf, Option<Vec<u8>>, Option<Vec<u8>>);
+/// What a file has now, and what it gets.
+type OldAndNew = (Option<Vec<u8>>, Option<Vec<u8>>);
 fn replace(path: &Path, expected: &Option<Vec<u8>>, next: &Option<Vec<u8>>) -> Result<(), String> {
     if optional(path)? != *expected {
         return Err(format!("Changed during restore: {}", path.display()));
@@ -222,7 +224,7 @@ impl Restore<'_> {
                 }
             }
             let mut inventory = Inventory { active, ..Default::default() };
-            let mut last_exports: BTreeMap<PathBuf, (Option<Vec<u8>>, Option<Vec<u8>>)> = BTreeMap::new();
+            let mut last_exports: BTreeMap<PathBuf, OldAndNew> = BTreeMap::new();
             for path in last_export::all(data, folder)? {
                 last_exports.insert(path.clone(), (optional(&path)?, None));
             }

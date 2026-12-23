@@ -60,6 +60,11 @@ impl Row<'_> {
         self.found.is_some_and(|found| found.skipped.is_some())
     }
 
+    /// Whether Export changes the difficulty in the mapset, or in an `.osz` of it.
+    fn writes(&self) -> bool {
+        self.into_mapset && self.changes.is_none_or(|changes| !changes.is_empty())
+    }
+
     fn status(&self) -> Vec<(Tone, String)> {
         if !self.on {
             let text = if self.slider_sounds.is_some() { "off" } else { "off, keeps its own hitsounds" };
@@ -69,8 +74,7 @@ impl Row<'_> {
             Some(found) if !self.checking || found.skipped.is_some() => {
                 let mut parts = words::status(found);
                 if found.skipped.is_none() && found.failed.is_none() {
-                    let writes = self.into_mapset && self.changes.is_none_or(|changes| !changes.is_empty());
-                    parts.extend(own::status(&found.own, self.chosen, writes));
+                    parts.extend(own::status(&found.own, self.chosen, self.writes()));
                 }
                 if self.replaces {
                     parts.push((Tone::Quiet, "replaces the one made earlier".into()));
@@ -248,7 +252,7 @@ fn result(ui: &mut egui::Ui, row: &Row<'_>, found: &Found, look: &mut Look, at: 
         });
         legend(ui, found);
     }
-    asked = own::draw(ui, &found.own, row.chosen)
+    asked = own::draw(ui, &found.own, row.chosen, row.writes())
         .map(|asked| match asked {
             own::Ask::Show(ms) => Ask::Show(ms),
             asked => Ask::Own(asked),

@@ -1,7 +1,7 @@
 //! Export the rest (owner, 2026-12-22): where a hit does not fit a target, the target keeps what it
 //! plays there now and every other hit is still copied (`CopyOptions::leave_out`).
 
-use super::{CopyOptions, TargetPlan, file_time, matching, storyboard};
+use super::{CopyOptions, TargetPlan, file_time, matching, own_changes, storyboard};
 use crate::compile::{Compiled, Placement, ProblemKind, SaveProblem, compile, problem_is_mixable};
 use crate::lazer::control_points::offset_for;
 use crate::model::{BodyState, Hitsounds, MomentId, Place};
@@ -124,7 +124,7 @@ impl TargetPlan {
         self.changed = self.changed.saturating_sub(before - changed(to));
         Written { file: self.file, problems: self.problems, left_out: self.left_out, pile_ups: self.pile_ups } = written;
         matching::mark_left_out(&mut self.moments, &self.left_out);
-        self.kept_changes.retain(|change| !self.left_out.iter().any(|problem| problem.place == change.place));
+        own_changes::leave_out(&mut self.own_changes, &mut self.kept_changes, &mut self.gave_way, &self.left_out);
         true
     }
 }

@@ -677,6 +677,46 @@ fn a_replaced_difficulty_waits_for_the_first_export_again() {
     assert!(app.status().contains("Easy has hitsounds of its own."), "{}", app.status());
 }
 
+/// Nothing can be exported then, and the reason for [Easy] is the one that needs the mapper.
+#[test]
+fn beside_a_difficulty_of_another_mode_the_save_still_says_what_waits() {
+    let set = set("on-save-unknown-and-mania");
+    let own = format!("{}{}", HEAD.replace("NAME", "Easy"), CIRCLES.replace("2000,1,0", "2000,1,4"));
+    fs::write(set.path("Easy"), &own).unwrap();
+    fs::write(set.path("Hard"), format!("{}{CIRCLES}", HEAD.replace("NAME", "Hard").replace("Mode:0", "Mode:3"))).unwrap();
+    let mut app = set.opened();
+    set.draw(&mut app, 0);
+    app.save();
+    settle(&mut app);
+    assert_eq!((app.error(), set.bytes("Easy")), (None, own.into_bytes()));
+    assert!(app.status().contains("1 difficulty skipped, see Export."), "{}", app.status());
+    assert!(app.status().contains("Easy has hitsounds of its own. Open Export once to choose what stays."), "{}", app.status());
+}
+
+/// A new object follows the open difficulty. Its finish goes away, so the message says so.
+#[test]
+fn a_new_object_that_loses_its_sound_is_in_the_message() {
+    let set = set("on-save-new-object");
+    let third = "256,192,3000,1,0,0:0:0:0:\n";
+    let before = String::from_utf8(set.bytes("Easy")).unwrap().replace(third, "");
+    fs::write(set.path("Easy"), before).unwrap();
+    let mut app = set.opened();
+    set.draw(&mut app, 0);
+    app.save();
+    settle(&mut app);
+    let written = String::from_utf8(set.bytes("Easy")).unwrap();
+    fs::write(set.path("Easy"), format!("{}\n256,192,3000,1,4,0:0:0:0:\n", written.trim_end())).unwrap();
+    for told in [true, false] {
+        set.draw(&mut app, if told { 1 } else { 0 });
+        app.doc_session.document.as_mut().unwrap().composer.apply("Louder", |hits| hits.set_volume(MomentId(0), if told { 70 } else { 60 }));
+        app.save();
+        settle(&mut app);
+        assert_eq!(app.error(), None);
+        assert_eq!(app.status().contains("1 new object took the sound of the open difficulty."), told, "{}", app.status());
+    }
+    assert!(String::from_utf8(set.bytes("Easy")).unwrap().lines().any(|line| line.contains(",3000,1,0,")));
+}
+
 /// The file already is as planned, but the next Save has to know that.
 #[test]
 fn an_export_that_changes_no_file_is_remembered_too() {

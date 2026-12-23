@@ -338,7 +338,8 @@ pub(crate) fn export_report(
     let copies = match copies {
         Some(copies) if !options.base => {
             let plan = stage_copies(copies, Vec::new(), diagnostics)?;
-            if plan.files.is_empty() {
+            // On a Save the message says in which difficulty the mapper has to choose first.
+            if plan.files.is_empty() && !options.own.skip_unknown {
                 let skipped = plan.skipped.iter().map(|skipped| format!("{}: {}", display_file_name(&skipped.path), skipped.reason));
                 return Err(skipped.collect::<Vec<_>>().join("\n"));
             }

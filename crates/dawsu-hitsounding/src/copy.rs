@@ -29,7 +29,7 @@ mod storyboard;
 use matching::{Matches, match_moments};
 pub use matching::{MomentOutcome, MomentReport};
 use mute::mute_ends;
-use own_changes::{KeptChange, Merged, OwnChanges};
+use own_changes::{GaveWay, KeptChange, Merged, OwnChanges};
 
 /// What happens to target moments the source has nothing for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -325,8 +325,8 @@ pub struct TargetPlan {
     pub own_changes: OwnChanges,
     /// The hits that stay different from the source because of them, to show.
     pub kept_changes: Vec<KeptChange>,
-    /// New objects whose own sounds a source hit replaces.
-    pub gave_way: Vec<SongTime>,
+    /// New objects that get a source hit instead of their own sounds.
+    pub gave_way: Vec<GaveWay>,
 }
 
 #[derive(Debug, Clone)]
@@ -589,6 +589,29 @@ fn plan_target(
         }
     };
 
+    // What Overwrite everything gives a hit no source moment lands on.
+    let plain = |i: usize| {
+        let source_state = state_at(&source_cp, target_times[i] + source_offset + CONTROL_POINT_LENIENCY);
+        let target_state = state_at(&target_cp, target_times[i] + target_offset + CONTROL_POINT_LENIENCY);
+        let state = if options.copy_sample_sets { source_state } else { target_state };
+        (hitnormal(state.set, state.index), source_state.volume)
+    };
+    // The ends that would be muted if the mapper had changed nothing.
+    let mutes = options.slider_end_mute.enabled || options.mute_slider_ends;
+    let mut muted_ends = HashMap::new();
+    if mutes && !own.is_empty() {
+        let mut trial = to.clone();
+        for (i, _) in before.iter().enumerate().filter(|(i, m)| !matched.contains_key(i) && own.keeps_hit(m.place())) {
+            let (lane, volume) = plain(i);
+            set_moment(&mut trial, MomentId(i), &[lane], volume);
+        }
+        let taken = matched.keys().copied().collect();
+        for i in mute_ends(&mut trial, target, &target_cp, target_offset, &taken, options, &mut 0, &mut HashSet::new()).1 {
+            let end = trial.moment(MomentId(i));
+            muted_ends.insert(i, end.hits().map(|lane| (lane.clone(), end.volume())).collect::<Vec<_>>());
+        }
+    }
+
     for (i, m) in before.iter().enumerate() {
         if cancel() {
             return None;
@@ -603,18 +626,14 @@ fn plan_target(
         let mut overrides = None;
         let (lanes, volume) = match matched.get(&i) {
             found if own.has_hit(m.place(), found.is_some()) => {
-                // An end that is muted gets no fallback sound.
-                let mutes = options.slider_end_mute.enabled || options.mute_slider_ends;
-                let end = mutes && matches!(m.place(), Place::SliderNode { node: 1.., .. } | Place::SpinnerEnd(_));
-                let planned = match (found, options.fallback_sound.filter(|_| !end)) {
-                    (Some(found), _) => own_changes::layers(found.iter().map(|&s| from[s]), options, (target_state.set, target_state.index)),
-                    (None, Some(fallback)) => fallback.lanes().into_iter().map(|lane| (lane, fallback.clamped_volume())).collect(),
-                    (None, None) => {
-                        let state = if options.copy_sample_sets { &source_state } else { &target_state };
-                        vec![(hitnormal(state.set, state.index), source_state.volume)]
-                    }
+                let muted = muted_ends.get(&i);
+                let planned = match (found, muted, options.fallback_sound) {
+                    (Some(found), ..) => own_changes::layers(found.iter().map(|&s| from[s]), options, (target_state.set, target_state.index)),
+                    (None, Some(muted), _) => muted.clone(),
+                    (None, None, Some(fallback)) => fallback.lanes().into_iter().map(|lane| (lane, fallback.clamped_volume())).collect(),
+                    (None, None, None) => vec![plain(i)],
                 };
-                match own.merge(m, &planned, !options.copy_volumes || preserve_volume) {
+                match own.merge(m, &planned, (!options.copy_volumes || preserve_volume) && muted.is_none()) {
                     Merged::Stays => continue,
                     Merged::Mix(layers) => {
                         problems.push(SaveProblem { time: m.time(), place: m.place(), kind: mix_problem(&layers) });
@@ -749,7 +768,7 @@ fn plan_target(
         true,
     )
     .len();
-    let (mut muted, muted_indices) = if options.slider_end_mute.enabled || options.mute_slider_ends {
+    let (mut muted, muted_indices) = if mutes {
         mute_ends(&mut to, target, &target_cp, target_offset, &matched_indices, options, &mut changed, &mut changed_moments)
     } else {
         (0, HashSet::new())
@@ -770,11 +789,9 @@ fn plan_target(
             }
         }
     }
-    if options.copy_hitsounds {
-        copy_bodies(source, &mut to, &before, &matched, &from, options);
-    }
-    own.keep_bodies(&mut to);
-    let own_changes::Finished { changes: own_changes, kept: kept_changes, gave_way } = own.finish(&before, &to);
+    let copied = if options.copy_hitsounds { copy_bodies(source, &mut to, &before, &matched, &from, options) } else { HashSet::new() };
+    own.keep_bodies(&mut to, &copied);
+    let own_changes::Finished { changes: mut own_changes, kept: mut kept_changes, mut gave_way } = own.finish(&before, &to, &problems);
 
     let storyboard = left_out::Storyboard { source_file, target_times: &target_times, folder_files, options };
     let left_out::Written { file, problems, left_out, pile_ups } = left_out::compile_target(target, &mut to, problems, &storyboard, Vec::new(), cancel)?;
@@ -783,6 +800,7 @@ fn plan_target(
         muted -= usize::from(muted_indices.contains(&i));
         fallback_applied.remove(&i);
     }
+    own_changes::leave_out(&mut own_changes, &mut kept_changes, &mut gave_way, &left_out);
     matching::mark_left_out(&mut moments, &left_out);
     matching::mark_kept(&mut moments, &kept_changes);
     let (dropped, slider_placements, rescued) = slider::plan(dropped, &from, to.bodies(), target_offset - source_offset, options, cancel)?;
@@ -833,7 +851,16 @@ pub(crate) fn set_moment(h: &mut Hitsounds, id: MomentId, lanes: &[SampleIdentit
 /// loses its whistle and keeps the set its timing line gives. Under Copy volumes, when this copy
 /// changes the head's volume, the body follows it (ADR 0042 point 6); a body whose volume already
 /// differs from its head's keeps it while the head is untouched.
-fn copy_bodies(source: &Hitsounds, to: &mut Hitsounds, before: &[Moment], matched: &HashMap<usize, Vec<usize>>, from: &[&Moment], o: &CopyOptions) {
+/// Answers with the sliders that got the whistle and sets of a source slider.
+fn copy_bodies(
+    source: &Hitsounds,
+    to: &mut Hitsounds,
+    before: &[Moment],
+    matched: &HashMap<usize, Vec<usize>>,
+    from: &[&Moment],
+    o: &CopyOptions,
+) -> HashSet<ObjectId> {
+    let mut copied = HashSet::new();
     let head_of: HashMap<ObjectId, usize> = to
         .moments()
         .iter()
@@ -856,6 +883,7 @@ fn copy_bodies(source: &Hitsounds, to: &mut Hitsounds, before: &[Moment], matche
                 {
                     to.set_body_whistle(b, src.whistle());
                     if o.copy_sample_sets {
+                        copied.insert(object);
                         if let Some(set) = src.set()
                             && to.bodies()[b].set() != Some(set)
                         {
@@ -882,6 +910,7 @@ fn copy_bodies(source: &Hitsounds, to: &mut Hitsounds, before: &[Moment], matche
             to.set_body_volume(b, head_volume);
         }
     }
+    copied
 }
 
 #[cfg(test)]

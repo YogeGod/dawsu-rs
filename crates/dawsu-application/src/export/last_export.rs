@@ -159,6 +159,8 @@ pub(super) fn read(data: &Path, options: &mut ExportOptions, folder_files: &[Str
         own.changes.push(changes);
     }
     options.targets = targets;
+    // From here on it says whether a difficulty was left out.
+    options.own.skip_unknown = !own.skipped.is_empty();
     Ok(own)
 }
 

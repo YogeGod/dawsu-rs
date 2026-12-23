@@ -54,6 +54,15 @@ impl Easy {
 
     /// An Export of `source`, as the editor does it: what it remembers comes from the file it wrote.
     fn export(&mut self, source: &OsuFile) -> TargetPlan {
+        let plan = self.plan(source);
+        assert!(plan.problems.is_empty() && plan.left_out.is_empty(), "{:?} {:?}", plan.problems, plan.left_out);
+        verify_compiled_osu(&plan.file.to_bytes(), &plan.expected_hitsounds, &[]).unwrap();
+        self.file = OsuFile::read(plan.file.to_bytes()).file;
+        self.last = Some((self.file.clone(), plan.own_changes.clone()));
+        plan
+    }
+
+    fn plan(&self, source: &OsuFile) -> TargetPlan {
         let options = CopyOptions { own_changes: vec![self.own()], ..self.options.clone() };
         let CopyOutcome::Targets(mut outcomes) =
             copy_hitsounds(&hits(source), source, std::slice::from_ref(&self.file), &[], &options, &|| false, &mut |_, _| {})
@@ -61,10 +70,6 @@ impl Easy {
             panic!("not planned")
         };
         let TargetOutcome::Planned(plan) = outcomes.remove(0) else { panic!("not planned") };
-        assert!(plan.problems.is_empty() && plan.left_out.is_empty(), "{:?} {:?}", plan.problems, plan.left_out);
-        verify_compiled_osu(&plan.file.to_bytes(), &plan.expected_hitsounds, &[]).unwrap();
-        self.file = OsuFile::read(plan.file.to_bytes()).file;
-        self.last = Some((self.file.clone(), plan.own_changes.clone()));
         *plan
     }
 
@@ -73,6 +78,11 @@ impl Easy {
         let text = String::from_utf8(self.file.to_bytes()).unwrap();
         assert_eq!(text.matches(from).count(), 1, "{from} in\n{text}");
         self.file = OsuFile::read(text.replace(from, to).into_bytes()).file;
+    }
+
+    fn slide(&self) -> (bool, i32) {
+        let body = hits(&self.file).bodies()[0].clone();
+        (body.whistle(), body.volume())
     }
 
     fn line(&self, start: &str) -> String {
@@ -94,6 +104,10 @@ impl Easy {
 
 fn kept(plan: &TargetPlan) -> Vec<f64> {
     plan.kept_changes.iter().map(|change| change.time.ms()).collect()
+}
+
+fn gave_way(plan: &TargetPlan) -> Vec<f64> {
+    plan.gave_way.iter().filter(|new| new.lost).map(|new| new.time.ms()).collect()
 }
 
 #[test]
@@ -185,6 +199,18 @@ fn a_section_the_mapper_made_quieter_stays_quieter() {
         assert_eq!(kept(&easy.export(&map(SKIN, &CLAPS))), [2000.0, 3000.0]);
         assert_eq!([easy.at(1000.0), easy.at(2000.0)], ["Soft Normal + Soft Clap 70", "Soft Normal + Soft Clap 40"]);
     }
+}
+
+/// The slide goes with its start: made as loud on both sides, it follows again.
+#[test]
+fn a_section_that_both_sides_make_quieter_is_no_change() {
+    let mut easy = Easy::new(&[SLIDER, PLAIN[1], PLAIN[2]]);
+    let source = |volume: u32| map(&format!("0,500,4,2,0,{volume},1,0"), &["256,192,1000,2,0,L|300:100,1,140,8|0,0:0|0:0,0:0:0:0:", CLAPS[1], CLAPS[2]]);
+    easy.export(&source(70));
+    easy.edit("0,500,4,2,0,70,1,0", "0,500,4,2,0,50,1,0");
+    assert_eq!(kept(&easy.export(&source(50))), [0.0; 0]);
+    assert_eq!(kept(&easy.export(&source(40))), [0.0; 0]);
+    assert_eq!((easy.at(1000.0).as_str(), easy.slide()), ("Soft Normal + Soft Clap 40", (false, 40)));
 }
 
 #[test]
@@ -365,6 +391,33 @@ fn a_circle_that_becomes_a_slider_keeps_its_change() {
     }
 }
 
+/// osu! plays a whistle on the slide too, which no circle has.
+#[test]
+fn a_circle_that_becomes_a_slider_with_a_whistle_keeps_its_slide() {
+    let mut easy = Easy::new(&PLAIN);
+    easy.export(&map(SKIN, &[CLAPS[0]]));
+    easy.edit(&easy.line("100,100,2000,"), "100,100,2000,2,2,L|200:100,1,70,0|0,0:0|0:0,0:0:0:0:");
+    for _ in 0..2 {
+        easy.export(&map(SKIN, &[CLAPS[0]]));
+        assert_eq!((easy.at(2000.0).as_str(), easy.slide().0), ("Soft Normal 70", true));
+    }
+}
+
+/// A part of the map that moves by a whole beat lands on the times of its own old objects.
+#[test]
+fn a_part_that_moves_by_a_beat_follows_the_open_difficulty() {
+    let object = |i: usize, ms: usize, sound: u8| format!("{},100,{ms},1,{sound},0:0:0:0:", 100 + 20 * i);
+    let file = |objects: Vec<String>| map(SKIN, &objects.iter().map(String::as_str).collect::<Vec<_>>());
+    let clap = |i: usize| if i.is_multiple_of(2) { 8 } else { 0 };
+    let source = file((0..24).map(|i| object(i, 1000 + 500 * i, clap(i))).collect());
+    let mut easy = Easy { file: file((0..20).map(|i| object(i, 1000 + 500 * i, 0)).collect()), ..Easy::new(&PLAIN) };
+    easy.export(&source);
+    easy.file = file((0..20).map(|i| object(i, 1000 + 500 * i + if i >= 12 { 500 } else { 0 }, clap(i))).collect());
+    assert!(easy.own().is_empty(), "{:?}", easy.own());
+    easy.export(&source);
+    assert_eq!([easy.at(7500.0), easy.at(8000.0)], ["Soft Normal 70", "Soft Normal + Soft Clap 70"], "the claps are on their beats again");
+}
+
 /// A guest mapper sends a new version: what Export wrote says nothing about it.
 #[test]
 fn a_difficulty_with_other_objects_has_no_changes() {
@@ -385,9 +438,36 @@ fn a_new_object_keeps_its_sound_where_no_hit_lands() {
     for told in [vec![4000.0], vec![]] {
         let plan = easy.export(&source);
         assert_eq!(kept(&plan), [5000.0]);
-        assert_eq!(plan.gave_way.iter().map(|time| time.ms()).collect::<Vec<_>>(), told, "the finish at 4000 is gone, which is said once");
+        assert_eq!(gave_way(&plan), told, "the finish at 4000 is gone, which is said once");
         assert_eq!([easy.at(4000.0), easy.at(5000.0)], ["Soft Normal + Soft Clap 70", "Soft Normal + Soft Finish 70"]);
     }
+}
+
+/// The hit needs a sample file for two claps, which the object gets later.
+#[test]
+fn a_new_object_that_gets_a_mix_is_told_too() {
+    let mut easy = Easy::new(&PLAIN);
+    easy.export(&map(SKIN, &CLAPS));
+    let last = easy.line("100,100,3000,");
+    easy.edit(&last, &format!("{last}\r\n100,100,4000,1,4,0:0:0:0:\r\n100,100,5000,1,8,0:0:0:0:"));
+    let twice = |ms: u32| format!("256,192,{ms},1,8,0:0:0:0:\r\n300,192,{ms},1,8,0:0:0:0:");
+    let plan = easy.plan(&map(SKIN, &[CLAPS[0], CLAPS[1], CLAPS[2], &twice(4000), &twice(5000)]));
+    assert_eq!(plan.problems.len(), 2);
+    assert_eq!(gave_way(&plan), [4000.0], "the clap at 5000 is in the mix");
+}
+
+/// osu! reads the hit at 3000 where the line at 3005 is, so a skin sound has no place there.
+#[test]
+fn a_new_object_whose_hit_does_not_fit_keeps_its_sound_for_good() {
+    let mut easy = Easy::timed("0,500,4,2,2,70,1,0\r\n3005,-100,4,2,2,70,0,0", &PLAIN[..2]);
+    let source = map(SKIN, &CLAPS);
+    easy.export(&source);
+    let last = easy.line("100,100,2000,");
+    easy.edit(&last, &format!("{last}\r\n100,100,3000,1,4,0:0:0:0:"));
+    let plan = easy.plan(&source);
+    assert_eq!(plan.left_out.iter().map(|problem| problem.time.ms()).collect::<Vec<_>>(), [3000.0]);
+    assert_eq!((gave_way(&plan), kept(&plan)), (vec![], vec![]), "it is listed as a hit that does not fit");
+    assert_eq!(plan.own_changes.entries().collect::<Vec<_>>(), [((2, 0), Parts::FINISH)]);
 }
 
 #[test]
@@ -510,6 +590,66 @@ fn a_quieter_slide_stays_when_the_start_changes_its_volume() {
         easy.export(&map(SKIN, &["256,192,1000,1,8,0:0:0:55:"]));
         assert_eq!(easy.at(1000.0), "Soft Normal + Soft Clap 55");
         assert_eq!(hits(&easy.file).bodies()[0].volume(), 30);
+    }
+}
+
+/// An Export where nothing asks for another slide says nothing about it.
+#[test]
+fn a_changed_slide_is_not_forgotten_by_an_export_in_between() {
+    let quiet = "0,500,4,2,0,70,1,0\r\n1006,-100,4,2,0,30,0,0\r\n1400,-100,4,2,0,70,0,0";
+    for copy_volumes in [true, false] {
+        let mut easy = Easy::new(&[SLIDER]);
+        easy.export(&map(SKIN, &[CLAPS[0]]));
+        easy.edit("0,500,4,2,0,70,1,0", quiet);
+        easy.options.copy_volumes = copy_volumes;
+        easy.export(&map(SKIN, &[CLAPS[0]]));
+        easy.options.copy_volumes = true;
+        assert_eq!(kept(&easy.export(&map(SKIN, &["256,192,1000,1,8,0:0:0:55:"]))), [1000.0]);
+        assert_eq!((easy.at(1000.0).as_str(), easy.slide()), ("Soft Normal + Soft Clap 55", (false, 30)));
+    }
+    // A whistle on the slide, and the hit on its start goes away and comes back.
+    let mut easy = Easy::new(&[SLIDER, PLAIN[1]]);
+    easy.export(&map(SKIN, &CLAPS));
+    easy.edit(&easy.line("100,100,1000,"), "100,100,1000,2,2,L|300:100,1,140,8|0,0:0|0:0,0:0:0:0:");
+    for objects in [&CLAPS[..], &CLAPS[1..], &CLAPS[..]] {
+        easy.export(&map(SKIN, objects));
+        assert_eq!(easy.slide(), (true, 70));
+    }
+}
+
+/// The end was muted by Export, and the mapper takes the green line away.
+#[test]
+fn an_end_the_mapper_makes_loud_again_is_not_muted_again() {
+    let source = map(SKIN, &[CLAPS[0]]);
+    for copy_volumes in [true, false] {
+        let mut easy = Easy::new(&[SLIDER]);
+        easy.options.slider_end_mute = SliderEndMuteOptions { enabled: true, ..SliderEndMuteOptions::default() };
+        easy.export(&source);
+        assert_eq!(easy.at(1500.0), "Soft Normal 5");
+        let green: String = String::from_utf8(easy.file.to_bytes()).unwrap().lines().find(|line| line.contains(",5,0,0")).unwrap().into();
+        easy.edit(&green, &green.replace(",5,0,0", ",70,0,0"));
+        easy.options.copy_volumes = copy_volumes;
+        for _ in 0..3 {
+            assert_eq!(kept(&easy.export(&source)), [1500.0]);
+            assert_eq!(easy.at(1500.0), "Soft Normal 70");
+        }
+    }
+}
+
+/// Muting takes the last end alone, so a reverse still has the fallback sound.
+#[test]
+fn a_quieter_reverse_keeps_the_fallback_sound_beside_muted_ends() {
+    let mut easy = Easy::new(&["100,100,1000,2,0,L|300:100,2,140,0|0|0,0:0|0:0|0:0,0:0:0:0:"]);
+    easy.options.slider_end_mute = SliderEndMuteOptions { enabled: true, ..SliderEndMuteOptions::default() };
+    easy.options.fallback_sound = Some(FallbackSound::new(SampleSet::Drum, Hitsound::Normal, 60));
+    let source = map(SKIN, &[CLAPS[0]]);
+    easy.export(&source);
+    assert_eq!(easy.at(1500.0), "Drum Normal 60");
+    let green: String = String::from_utf8(easy.file.to_bytes()).unwrap().lines().find(|line| line.contains(",60,0,0")).unwrap().into();
+    easy.edit(&green, &green.replace(",60,0,0", ",45,0,0"));
+    for _ in 0..2 {
+        assert_eq!(kept(&easy.export(&source)), [1500.0]);
+        assert_eq!(easy.at(1500.0), "Drum Normal 45");
     }
 }
 

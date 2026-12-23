@@ -91,8 +91,8 @@ Export to `[Easy]`, take a clap away there in osu!'s editor or in dawsu!, and ex
 - This counts for each sound by itself. If you removed the clap of an object and the open difficulty gets a whistle there, the whistle still arrives. A volume, sample set, sample number and slider slide you changed stay too, also when you changed them with a green line.
 - One object cannot play every combination. When your change does not go together with the new sounds, the object stays as it is. Hold the pointer over the sound in the list to see that.
 - An open row lists your changes, and they are blue diamonds in the small timeline. **Use the export** gives one of them up, **Use the export instead** all of them. Both count until you close the window.
-- A new object gets the hits of the open difficulty, and the row says when it had a sound of its own. Where no hit lands, it keeps its sounds.
-- **The first export** to a difficulty with hitsounds replaces them. Click **Keep mine** in its row to keep them, also quieter parts and other sample sets made with green lines. With **Also export to my difficulties** on, Ctrl+S never replaces hitsounds dawsu! does not know: it leaves that difficulty out until you export once.
+- A new object gets the hits of the open difficulty, and the row says when it had a sound of its own. Where no hit lands, it keeps its whistle, finish, clap or sound file.
+- **The first export** to a difficulty with hitsounds replaces them. Click **Keep mine** in its row to keep them, also parts that are quieter or have another sample set than the rest of the difficulty. With **Also export to my difficulties** on, Ctrl+S leaves such a difficulty out until you export to it once. An `.osz` or a hitsound-only folder does not count as that, so dawsu! asks again after it.
 - While a volume curve is on, the curve sets the volumes and only your sounds stay.
 - **Revert mapset to original…** starts over: the next export counts as the first one. It does too after you rename a difficulty or move the mapset folder, and when a guest mapper sends a version with other objects.
 

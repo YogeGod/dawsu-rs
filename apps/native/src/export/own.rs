@@ -115,11 +115,15 @@ pub(super) fn status(own: &Own, chosen: Chosen, writes: bool) -> Option<(Tone, S
     (own.unknown > 0 && !chosen.keep_all && writes).then(|| (Tone::Warning, "replaces the hitsounds it has".into()))
 }
 
-pub(super) fn draw(ui: &mut egui::Ui, own: &Own, chosen: Chosen) -> Option<Ask> {
+/// `writes`: as for `status`.
+pub(super) fn draw(ui: &mut egui::Ui, own: &Own, chosen: Chosen, writes: bool) -> Option<Ask> {
     if chosen.drop_all {
         return line(ui, "The export replaces your changes here.", KEEP_MINE).then_some(Ask::DropAll(false));
     }
     if own.unknown > 0 && !chosen.keep_all {
+        if !writes {
+            return None;
+        }
         return line(ui, &words::unknown(own.unknown), KEEP_MINE).then_some(Ask::KeepAll(true));
     }
     let mut asked = None;
