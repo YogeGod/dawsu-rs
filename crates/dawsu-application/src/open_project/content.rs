@@ -3,7 +3,7 @@
 
 use super::Roots;
 use crate::project::{Project, SessionSettings, encode, parse};
-use crate::project_file::{keysounds_without_paths, records_of_map, records_of_mapset, session_without_paths};
+use crate::project_file::{keysounds_without_paths, last_export_path, records_of_map, records_of_mapset, session_without_paths};
 use dawsu_foundation::digest::sha256_hex;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -157,6 +157,8 @@ impl Reading {
             let keysounds = self.open_keysounds.as_ref().filter(|_| open.is_some()).unwrap_or(&bound);
             add(format!("keysounds {name}"), read(keysounds).and_then(|bytes| bytes.map(|b| keysounds_mark(&b)).transpose()));
             add(format!("generated {name}"), read(&generated).map(|bytes| bytes.map(|b| sha256_hex(&b))));
+            let last_export = last_export_path(&roots, &map).and_then(|path| read(&path));
+            add(format!("last export {name}"), last_export.map(|bytes| bytes.map(|b| sha256_hex(&b))));
         }
         for record in records_of_mapset(&roots, &self.folder) {
             add(format!("record {}", record.0), read(&record.1).map(|bytes| bytes.map(|b| sha256_hex(&b))));

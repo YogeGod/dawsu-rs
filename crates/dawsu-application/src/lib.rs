@@ -203,7 +203,7 @@ pub use dawsu_media_pool::wave::WaveLevels;
 pub use default_copies::{DefaultCopy, reason_words, sound_words};
 pub use edit_workflows::{RangeOperation, TimelineEdit, VolumeScope};
 pub use editor_meter::{EditorBarSection, EditorTimeSignature};
-pub use export::{ExportChoices, ExportOptions, ExportPreview, ExportStatus, PreviewOrigin, Stale};
+pub use export::{ExportChoices, ExportOptions, ExportPreview, ExportStatus, OwnChoices, PreviewOrigin, Stale};
 pub use export_settings::{ExportCombination, ExportSettings};
 pub use mixes::MixFormat;
 pub use original_snapshot::SnapshotPreview;

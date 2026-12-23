@@ -153,10 +153,26 @@ fn every_record_comes_back_for_the_new_folder() {
         assert_eq!(serde_json::from_slice::<Value>(&was).unwrap(), is, "{store:?}");
     }
     assert!(stores::generated_path(&there.roots(), &opened.map).is_file(), "the Generate record");
+    let last_export = std::fs::read(stores::last_export_path(&there.roots(), &opened.map).unwrap()).unwrap();
+    assert_eq!(last_export, last_export_record(), "what the last Export wrote");
     let read = |path: PathBuf| dawsu_keysounding::KeysoundProject::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
     assert_eq!(read(stores::keysounds_path(&there.roots(), &folder.join("easy.osu"))).document, keysounds.document, "of the other difficulty");
     assert_eq!(std::fs::read(there.data.join("pending-samples").join(format!("{sha256}.wav"))).unwrap(), b"RIFF kept sound");
     assert!(!opened.map.parent().unwrap().parent().unwrap().join("sounds").exists(), "no staging folder is left");
+}
+
+/// dawsu! takes a damaged record for none, so it does not stop a save either.
+#[test]
+fn a_damaged_record_of_the_last_export_is_left_out() {
+    let scratch = Scratch::new("project-file-damaged-export");
+    let here = Computer::new(&scratch, "here");
+    let map = mapset(&scratch);
+    fill_records(&here, &map);
+    let record = stores::last_export_path(&here.roots(), &map.canonicalize().unwrap()).unwrap();
+    std::fs::write(&record, b"{ not json").unwrap();
+    let file = scratch.path("Song.dawsuhs");
+    here.pack(&map, &file).unwrap();
+    assert!(entries(&file).keys().all(|name| !name.starts_with("data/last-exports/")));
 }
 
 #[test]

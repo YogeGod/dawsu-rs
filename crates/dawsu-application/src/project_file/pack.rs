@@ -4,6 +4,7 @@ use super::paths::{Cleaner, Direction};
 use super::stores::{self, MapsetStore};
 use super::working;
 use super::{DataRoots, Difficulty, EXTENSION, FORMAT, KEPT_VERSIONS, LocalPlaces, MANIFEST, MAP, Manifest, NeededFile, NeededPlugin, Origin, text};
+use crate::export::last_export;
 use crate::pending::PendingSample;
 use crate::project::Project;
 use crate::vst3::Vst3PluginInfo;
@@ -141,6 +142,14 @@ fn write_entries(
             let entry_name = format!("data/generated/{n}.json");
             writer.add_bytes(&entry_name, &bytes).map_err(text)?;
             entry.generated = Some(entry_name);
+        }
+
+        let record = stores::last_export_path(&request.roots, &path).and_then(|path| stores::read(&path));
+        // dawsu! itself takes a damaged one for none, so it is no reason to stop.
+        if let Some(Ok(bytes)) = record.map_err(|e| reading("The Export record", e))?.map(|bytes| last_export::checked(&bytes)) {
+            let entry_name = format!("data/last-exports/{n}.last");
+            writer.add_bytes(&entry_name, &bytes).map_err(text)?;
+            entry.last_export = Some(entry_name);
         }
         listed.push(entry);
     }

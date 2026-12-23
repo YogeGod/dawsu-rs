@@ -5,7 +5,7 @@
 use super::actions::failed_check;
 use super::check::Worker;
 use super::slot::Previewed;
-use super::{ExportOptions, ExportWriteMode};
+use super::{ExportOptions, ExportWriteMode, OwnChoices};
 use crate::output::{Exported, Source, difficulties};
 use crate::save_job::ThenExport;
 use crate::{Application, BeatmapSaveOutcome};
@@ -100,7 +100,8 @@ impl Application {
     pub(crate) fn start_export_on_save(&mut self, targets: Vec<PathBuf>, drawn: Hitsounds, saved: SavedMap) {
         let Some(document) = self.doc_session.document.as_ref() else { return };
         let options = document.export_choices().cloned().unwrap_or_default().options(targets);
-        let options = ExportOptions { addition_only_normal: self.addition_only_normal(options.addition_only_normal), ..options };
+        let own = OwnChoices { skip_unknown: true, ..OwnChoices::default() };
+        let options = ExportOptions { addition_only_normal: self.addition_only_normal(options.addition_only_normal), own, ..options };
         let source = Source { hits: drawn, version: saved.version, ..Source::from_document(document) };
         self.shell.status = format!("Saved [{}]. Exporting to your other difficulties…", self.version_name());
         let step = Step::Checking(self.export_check(source, &options).start());
@@ -202,13 +203,15 @@ impl Application {
         }
         crate::default_copies::put_back(&mut plan, &held, &BTreeSet::new());
         let exported = Exported::of(&plan, copies.len());
-        if exported.written == 0 && plan.mixes.iter().chain(&plan.pending).all(|file| file.is_reused()) {
+        if exported.written == 0 && plan.recorded && plan.mixes.iter().chain(&plan.pending).all(|file| file.is_reused()) {
             return Ok((exported, false));
         }
         let backups = self.backups_folder();
         let commit = self.manifest_commit(&mut plan, options, &backups)?;
         self.write_reviewed(plan, backups, Some((commit, stamp)));
-        self.shell.status = format!("Exporting to {}…", difficulties(exported.written));
+        if exported.written > 0 {
+            self.shell.status = format!("Exporting to {}…", difficulties(exported.written));
+        }
         Ok((exported, true))
     }
 

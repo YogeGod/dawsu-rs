@@ -163,3 +163,33 @@ fn the_osz_choice_is_not_kept_with_the_map() {
     set.check();
     assert_eq!(set.app.document().unwrap().export_choices().unwrap().write_mode, ExportWriteMode::Direct, "older builds cannot read another value");
 }
+
+/// What the mapper changed in Target since the last Export goes into the archive too. An .osz writes
+/// nothing into the mapset, so it is no Export into Target to remember.
+#[test]
+fn a_change_of_the_mapper_is_in_the_osz() {
+    let mut set = set("export-osz-own-change");
+    let options = ExportOptions { targets: vec![set.target.clone()], ..ExportOptions::default() };
+    let id = set.app.request_export_preview(options).unwrap();
+    wait_preview(&mut set.app);
+    set.app.run_export(id).unwrap();
+    wait_main(&mut set.app);
+    assert_eq!(set.app.error(), None);
+
+    let written = std::fs::read_to_string(&set.target).unwrap();
+    let hit = left_out_tests::line(&written, "256,192,1000,").to_owned();
+    let changed = written.replace(&hit, "256,192,1000,1,8,0:0:0:35:");
+    write_new(&set.target, changed.as_bytes()).unwrap();
+    let record = crate::export::last_export::path(&set.app.shell.data_root, &set.target).unwrap();
+    let before = std::fs::read(&record).unwrap();
+    let id = set.check();
+    assert_eq!(set.app.export_status().preview.unwrap().plan.own[0].kept.len(), 1);
+    let archive = set.scratch.path("out.osz");
+    set.app.run_export_osz(id, archive.clone()).unwrap();
+    wait_main(&mut set.app);
+    assert_eq!((set.app.error(), set.app.export_status().write_error), (None, None));
+    let packed = String::from_utf8(set.unpacked(&archive).remove("Target.osu").unwrap()).unwrap();
+    assert!(left_out_tests::line(&packed, "256,192,1000,").starts_with("256,192,1000,1,8,"), "{packed}");
+    assert!(set.app.status().contains("1 change of yours kept."), "{}", set.app.status());
+    assert_eq!(std::fs::read(&record).unwrap(), before);
+}

@@ -3,7 +3,7 @@
 
 use super::{DataRoots, MAX_DATA_BYTES};
 use crate::project::Project;
-use crate::{base_layer, export_manifest, generate_receipt, keysound_session, mapset_overview::volume_curves, original_snapshot, pending};
+use crate::{base_layer, export::last_export, export_manifest, generate_receipt, keysound_session, mapset_overview::volume_curves, original_snapshot, pending};
 use dawsu_foundation::safe_write;
 use dawsu_osu_format::check_map_path;
 use std::io::Read;
@@ -103,6 +103,7 @@ pub(super) fn records(roots: &DataRoots<'_>, folder: &Path) -> Vec<PathBuf> {
     let mut records: Vec<PathBuf> = MapsetStore::ALL.iter().map(|store| store.path(roots, folder)).collect();
     records.push(MapsetStore::CreatedSamples.path(roots, folder).with_extension("lock"));
     records.push(original_snapshot::snapshot_dir(roots.data, folder));
+    records.push(last_export::folder(roots.data, folder));
     let key = pending::mapset_key(folder);
     records.extend(["pending-names", "sessions"].map(|store| roots.data.join(store).join(&key)));
     records.extend(lock_files(roots, folder));
@@ -141,6 +142,11 @@ pub(super) fn checked_generated(bytes: &[u8]) -> Result<Vec<u8>, String> {
     // Generate names its difficulty after the song, so unlike a sample's name it can have a comma.
     receipt.names().try_for_each(|name| pending::bare_name(&name.replace(',', "_")))?;
     encode(&receipt)
+}
+
+/// The record of the last Export into `map`: without it, every hit it wrote counts as unknown.
+pub(crate) fn last_export_path(roots: &DataRoots<'_>, map: &Path) -> Result<PathBuf, String> {
+    last_export::path(roots.data, map)
 }
 
 pub(super) fn keysounds_path(roots: &DataRoots<'_>, map: &Path) -> PathBuf {

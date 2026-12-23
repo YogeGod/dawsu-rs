@@ -9,6 +9,12 @@ pub struct Exported {
     /// The difficulties that already are as planned. They are not written and get no backup.
     pub unchanged: usize,
     pub skipped: usize,
+    /// The names of the difficulties left out because the mapper has to choose first.
+    pub unknown: Vec<String>,
+    /// The mapper's own changes that stay in the difficulties.
+    pub kept: usize,
+    /// The new objects that lost a sound of their own to a hit of the open difficulty.
+    pub gave_way: usize,
     /// The hits of all planned difficulties together, without the next number.
     pub hits: HitCounts,
     /// The hits the new hitsound difficulty has no circle for. It has no older sound to keep.
@@ -33,13 +39,17 @@ impl Exported {
             let left_out = if plan.generated_file() == Some(path.as_path()) { &mut not_in_base } else { &mut hits.left_out };
             *left_out += counts.left_out;
             hits.replaced += counts.replaced;
+            hits.kept += counts.kept;
             hits.no_object += counts.no_object;
             hits.others_left_out += counts.others_left_out;
         }
         Self {
             written: plan.files.len() - unchanged,
             unchanged,
-            skipped: plan.skipped.len(),
+            skipped: plan.skipped.iter().filter(|skipped| !skipped.unknown).count(),
+            unknown: plan.skipped.iter().filter(|skipped| skipped.unknown).map(|skipped| skipped.name.clone()).collect(),
+            kept: plan.own.iter().map(|own| own.kept.len()).sum(),
+            gave_way: plan.own.iter().map(|own| own.gave_way.len()).sum(),
             hits,
             not_in_base,
             default_sounds,
@@ -68,6 +78,13 @@ impl Exported {
         if left_out > 0 {
             notes.push(format!("{} of {} hits.", self.hits.written, self.hits.written + left_out));
         }
+        if self.kept > 0 {
+            notes.push(format!("{} of yours kept.", if self.kept == 1 { "1 change".into() } else { format!("{} changes", self.kept) }));
+        }
+        if self.gave_way > 0 {
+            let objects = if self.gave_way == 1 { "new object" } else { "new objects" };
+            notes.push(format!("{} {objects} took the sound of the open difficulty.", self.gave_way));
+        }
         if self.hits.left_out > 0 {
             let keep = if self.hits.left_out == 1 { "keeps" } else { "keep" };
             notes.push(format!("{} {keep} the sound the map had.", self.hits.left_out));
@@ -81,6 +98,10 @@ impl Exported {
         }
         if self.skipped > 0 {
             notes.push(format!("{} skipped, see Export.", difficulties(self.skipped)));
+        }
+        if !self.unknown.is_empty() {
+            let has = if self.unknown.len() == 1 { "has hitsounds of its own" } else { "have hitsounds of their own" };
+            notes.push(format!("{} {has}. Open Export once to choose what stays.", self.unknown.join(" and ")));
         }
         if self.default_sounds > 0 {
             let sounds = if self.default_sounds == 1 { "default sound" } else { "default sounds" };

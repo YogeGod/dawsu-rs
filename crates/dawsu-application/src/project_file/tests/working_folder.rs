@@ -14,6 +14,7 @@ fn folder(scratch: &Scratch, computer: &Computer, n: usize, change: impl FnOnce(
         std::fs::create_dir_all(map.parent().unwrap()).unwrap();
         std::fs::write(&map, "osu file format v14\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n").unwrap();
         computer.save_session(&map, |s| s.zoom = Some(2.0));
+        stores::create(&stores::last_export_path(&computer.roots(), &map).unwrap(), &last_export_record()).unwrap();
         computer.pack(&map, &file).unwrap();
     }
     let held = WorkingFolder::reserve(&computer.data, PROJECT).unwrap();
@@ -112,6 +113,7 @@ fn the_clean_up_keeps_five_and_never_removes_unsaved_work() {
     let records = |folder: &Path| stores::records(&here.roots(), &map(folder)).into_iter().filter(|path| path.exists()).collect::<Vec<_>>();
     let removed: Vec<PathBuf> = [&unfinished, &old[0], &old[1]].into_iter().flat_map(|folder| records(folder)).collect();
     assert!(removed.len() >= 3, "each has a session: {removed:?}");
+    assert_eq!(removed.iter().filter(|path| path.is_dir()).count(), 3, "each has records of the last Export: {removed:?}");
     let source = here.session(&scratch.path("packed/hard.osu"));
 
     working::clean_up(&here.roots());
