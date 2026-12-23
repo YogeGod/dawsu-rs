@@ -122,8 +122,9 @@ impl Application {
         if doc.composer.history.steps().get(index).copied() != Some(step.label) {
             return;
         }
-        // An arrangement belongs to its own drum map. Imported maps can have the same row ids.
-        let other_map = |map: &DrumMap| map.id != step.after.preset.id && map.name != step.after.preset.name;
+        // An arrangement belongs to its own drum map. Imported maps can have the same ids, so the
+        // name tells them apart.
+        let other_map = |map: &DrumMap| map.name != step.after.preset.name;
         if step.layout_only && current.as_ref().is_some_and(other_map) {
             return;
         }

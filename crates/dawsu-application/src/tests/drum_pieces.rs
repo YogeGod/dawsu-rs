@@ -421,11 +421,10 @@ fn undoing_an_arrangement_leaves_another_kit_alone() {
     kit.undo();
     assert_eq!(kit.drums.active_map(&kit.app).unwrap().rows, other);
 
-    // The same with a map whose rows have the ids of the grouped one, as two imported files do.
+    // The same with a map that has the ids of the grouped one, as two imported files can.
     kit.act(DrumMapAction::LoadBuiltin { name: "GGD Matt Garstka".into() });
     kit.act(DrumMapAction::GroupRows { rows: vec![2, 3, 4] });
     let mut twin = kit.drums.active_map(&kit.app).unwrap().clone();
-    twin.id = "d0000009-0000-4000-8000-000000000001".into();
     twin.name = "Another file".into();
     twin.rows.iter_mut().for_each(|row| row.piece = Some("Its own".into()));
     let json = dawsu_hitsounding::drums::write_dawsudrum(&twin).unwrap();
