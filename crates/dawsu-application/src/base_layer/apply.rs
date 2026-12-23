@@ -572,6 +572,7 @@ impl Application {
                     }
                 }
                 if !output.updated_sibling_stamps.is_empty() {
+                    self.recheck_mapset_peeks();
                     self.jobs.async_jobs.shared_base_scan.sibling_cache.invalidate_paths(&output.updated_sibling_stamps);
                     if output.doc_generation == self.doc_session.document_generation {
                         let leniency = self.jobs.async_jobs.shared_base_scan.desired_leniency_ms;
@@ -604,6 +605,8 @@ impl Application {
             }
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.jobs.async_jobs.shared_base_apply_all = None;
+                // It may have written some of the difficulties.
+                self.recheck_mapset_peeks();
                 self.shell.status = "Shared Base apply worker stopped unexpectedly.".into();
                 self.jobs.async_jobs.shared_base_apply_all_result = Some(Err("Shared Base apply worker stopped unexpectedly.".into()));
                 self.bump_view_revision();

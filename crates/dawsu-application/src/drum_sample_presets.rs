@@ -148,6 +148,7 @@ pub(crate) fn save_preset(data_root: &Path, name: &str, rows: &[DrumRow], audio:
                 input_velocity: source.and_then(|r| r.input_velocity),
                 snap_divisor: source.and_then(|r| r.snap_divisor),
                 muted: false,
+                piece: source.and_then(|r| r.piece.clone()),
             }
         })
         .collect();
@@ -292,6 +293,7 @@ pub(crate) fn save_kit_as_preset(data_root: &Path, defaults: &Path, name: &str, 
             input_velocity: None,
             snap_divisor: None,
             muted: false,
+            piece: None,
         });
         audio.push(DrumAudio { lane: source.key.clone(), slot: source.key, bytes });
     }
@@ -390,6 +392,7 @@ mod tests {
             input_velocity: None,
             snap_divisor: None,
             muted: false,
+            piece: None,
             kind: dawsu_hitsounding::drums::DrumKind::from_name(name),
             color: None,
         }

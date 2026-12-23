@@ -20,7 +20,7 @@ pub use open::{OpenRequest, Opened, open_project};
 pub use pack::{Expected, PackRequest, Packed, pack_project, save_project};
 pub(crate) use pack::{Finished, check_target, pack_beside};
 pub(crate) use paths::{find_missing, is_missing_file, keep_places, keysounds_lack_files, keysounds_without_paths, session_without_paths};
-pub(crate) use stores::{records_of_map, records_of_mapset};
+pub(crate) use stores::{last_export_path, records_of_map, records_of_mapset};
 
 use crate::vst3::Vst3PluginInfo;
 use dawsu_osu_format::{ArchiveError, OszLimits, ProjectArchive};
@@ -112,6 +112,8 @@ struct Difficulty {
     keysounds: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     generated: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_export: Option<String>,
 }
 
 /// An ID as `new_id` makes it. It names folders, so nothing else is accepted from a file.

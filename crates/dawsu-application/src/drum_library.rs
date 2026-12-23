@@ -243,6 +243,7 @@ impl DrumMapLibrary {
                 input_velocity: None,
                 snap_divisor: s.snap_divisor,
                 muted: false,
+                piece: None,
             });
         }
         let mut map = DrumMap { id: map_id, name: self.unique_name("Custom Drum Map"), rows, audio: Vec::new() };
@@ -398,15 +399,21 @@ pub(crate) fn add_row(preset: &mut DrumMap, library: &mut DrumMapLibrary) -> Res
         input_velocity: None,
         snap_divisor: Some(4),
         muted: false,
+        piece: None,
     });
     preset.validate().map_err(|e| e.to_string())
 }
 
-pub(crate) fn remove_row(preset: &mut DrumMap, row_index: usize) -> Result<(), String> {
-    if row_index >= preset.rows.len() {
+pub(crate) fn remove_rows(preset: &mut DrumMap, row_indexes: &[usize]) -> Result<(), String> {
+    if row_indexes.iter().any(|&i| i >= preset.rows.len()) {
         return Err("That drum row does not exist.".into());
     }
-    preset.rows.remove(row_index);
+    let mut index = 0..;
+    preset.rows.retain(|_| index.next().is_some_and(|i| !row_indexes.contains(&i)));
+    // A drum left alone in its unfolding lane is a lane of its own again.
+    let alone = |i: &usize| preset.rows[*i].piece.as_ref().is_some_and(|piece| preset.piece_rows(piece).len() == 1);
+    let alone: Vec<usize> = (0..preset.rows.len()).filter(alone).collect();
+    alone.into_iter().for_each(|i| preset.rows[i].piece = None);
     Ok(())
 }
 
@@ -1076,6 +1083,7 @@ mod osu_target_tests {
             input_velocity: None,
             snap_divisor: None,
             muted: false,
+            piece: None,
             kind: dawsu_hitsounding::drums::DrumKind::from_name(name),
             color: None,
         };
@@ -1127,6 +1135,7 @@ mod osu_target_tests {
                 input_velocity: None,
                 snap_divisor: None,
                 muted: false,
+                piece: None,
                 kind: dawsu_hitsounding::drums::DrumKind::Kick,
                 color: None,
             }],
@@ -1172,6 +1181,7 @@ mod osu_target_tests {
             input_velocity: None,
             snap_divisor: None,
             muted: false,
+            piece: None,
             kind,
             color: None,
         };
@@ -1214,6 +1224,7 @@ mod osu_target_tests {
                 input_velocity: None,
                 snap_divisor: None,
                 muted: false,
+                piece: None,
                 kind: DrumKind::Kick,
                 color: None,
             }],
@@ -1335,6 +1346,7 @@ mod osu_target_tests {
                 input_velocity: None,
                 snap_divisor: None,
                 muted: false,
+                piece: None,
                 kind: DrumKind::Kick,
                 color: None,
             }],

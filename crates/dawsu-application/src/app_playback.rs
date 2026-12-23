@@ -217,6 +217,11 @@ impl Application {
         &self.playback.waveform
     }
 
+    /// The song's levels, to keep them past this frame.
+    pub fn song_wave_levels(&self) -> Option<std::sync::Arc<WaveLevels>> {
+        self.playback.song_wave_levels.clone()
+    }
+
     /// The min/max/RMS columns of `active_waveform` (the song, or the drum stem while it plays),
     /// or none while they are not built.
     pub fn active_wave_levels(&self) -> Option<&WaveLevels> {

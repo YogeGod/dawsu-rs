@@ -15,6 +15,7 @@
 use crate::mapset_overview::volume_curves::{Curves, Loaded, curve_key, load, storage_path};
 use crate::output::{PlannedFile, WritePlan};
 use crate::{Application, ExportOptions};
+use dawsu_hitsounding::copy::own_changes::OwnChanges;
 use dawsu_hitsounding::volume_envelope::{VolumeEnvelope, apply_envelope_to_osu};
 use dawsu_hitsounding::volume_raster::{RasterError, rasterize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -104,6 +105,13 @@ impl Envelopes {
     /// Whether a Shared Base curve scales the volumes of a difficulty.
     pub(super) fn scale(&self) -> bool {
         !self.shared.is_empty() || !self.by_diff.is_empty()
+    }
+
+    /// `own` without the volumes of the targets whose volumes a curve sets.
+    pub(super) fn leave_volumes(&self, options: &ExportOptions, own: Vec<OwnChanges>) -> Vec<OwnChanges> {
+        let scaled = |target: &PathBuf| !self.shared.is_empty() || curve_key(target).is_some_and(|key| self.by_diff.contains_key(&key));
+        let curve = |i: usize| options.copy.keep_volumes.contains(&i) || options.targets.get(i).is_some_and(scaled);
+        own.into_iter().enumerate().map(|(i, own)| if curve(i) { own.without_volumes() } else { own }).collect()
     }
 
     /// An Export refusal, saying no Level curve was written when a target has one.

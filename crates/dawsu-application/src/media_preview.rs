@@ -24,6 +24,8 @@ pub(crate) enum ListenOwner {
     None,
     MediaPreview,
     SampleEditor,
+    /// The song list's Listen (`song_listen`).
+    SongList,
 }
 
 #[derive(Clone, Debug, PartialEq)]

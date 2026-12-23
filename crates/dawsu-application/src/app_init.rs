@@ -164,6 +164,7 @@ impl Application {
                 last_endpoint_jump: None,
                 listen_owner: media_preview::ListenOwner::None,
                 media_preview: Default::default(),
+                song_listen: Default::default(),
                 #[cfg(test)]
                 started_play_count: 0,
             },

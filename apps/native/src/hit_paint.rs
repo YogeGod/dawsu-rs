@@ -19,6 +19,8 @@ pub struct Mark {
     pub selected: bool,
     pub problem: bool,
     pub merged: bool,
+    /// The hit's place in its row, for what the row knows of it.
+    pub hit: usize,
 }
 
 /// The diamonds for hits `range` of a row: one per run of hits in the same pixel column.
@@ -61,6 +63,7 @@ pub fn column_marks_with_merges(
             selected: selected.get(i).copied().unwrap_or(false),
             problem: problem(ms),
             merged: merged(ms),
+            hit: i,
         };
         match marks.last_mut() {
             Some((col, mark)) if *col == column(ms) => {
@@ -193,7 +196,11 @@ pub fn paint_row_hits(
             Some((scale, alpha)) => (radius * scale, height * scale, alpha),
             None => (radius, height, 1.0),
         };
-        let (base_colour, _) = crate::event_color::resolve_hitsound_fill(mode, row.muted, mark.volume, row.colour.as_deref(), mark.rgb);
+        // On a kit piece's row a hit has the size and shade of its sound.
+        let sound = row.piece.as_ref().and_then(|p| p.sound(mark.hit));
+        let (radius, height) = sound.map_or((radius, height), |s| (radius * s.size, height * s.size));
+        let lane_colour = sound.map_or(row.colour.as_deref(), |s| s.colour.as_deref());
+        let (base_colour, _) = crate::event_color::resolve_hitsound_fill(mode, row.muted, mark.volume, lane_colour, mark.rgb);
         let base_colour = if pop_alpha < 1.0 { base_colour.gamma_multiply(pop_alpha) } else { base_colour };
         let light = if !row.muted && mark.volume.is_some() {
             hit_light_intensity(lighting.playhead_ms, mark.ms, lighting.playing, lighting.reduced_motion)

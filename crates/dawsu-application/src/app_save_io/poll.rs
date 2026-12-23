@@ -50,6 +50,7 @@ impl Application {
         self.poll_sweep(false);
         self.check_set_versions_when_read();
         self.poll_media_preview();
+        self.poll_song_listen();
         self.poll_sample_editor();
         self.poll_mixer_write();
         self.poll_stem_separation();
@@ -146,6 +147,7 @@ impl Application {
             self.jobs.busy = self.save_export.export.cleaning_up();
             self.bump_view_revision();
             self.mapset_overview_after_job(&result);
+            self.mapset_peek_after_job(&result);
             match result {
                 JobResult::Restore(generation, path, result) => {
                     if generation == self.doc_session.document_generation {

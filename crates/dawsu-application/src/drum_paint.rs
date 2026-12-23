@@ -2,14 +2,41 @@
 //! to stay under the workspace non-test LOC cap).
 
 use crate::drum_editing::{choose_member_lane, nearest_moment};
+use crate::drum_view::DrumRowGroups;
 use dawsu_editor::tools::ToolTarget;
 use dawsu_editor_composer::{Composer, HitKey};
 use dawsu_foundation::{SampleIdentity, SongTime};
+use dawsu_hitsounding::model::DrumStrike;
 use dawsu_osu_format::OsuFile;
 use std::convert::Infallible;
 
-pub(crate) fn paint_hits_on_group(composer: &mut Composer, file: &OsuFile, member_rows: &[usize], start_ms: f64, end_ms: f64) -> usize {
-    let members: Vec<SampleIdentity> = member_rows.iter().filter_map(|&r| composer.lanes.get(r).cloned()).collect();
+/// The shown row a stroke or step lands on.
+pub(crate) struct PaintRow<'a> {
+    /// Every lane the row shows: a hit on any of them fills the step.
+    pub members: &'a [usize],
+    /// The lanes a new hit may take: those of the row's one sound, or of a folded piece's main one.
+    pub sounds: &'a [usize],
+    /// The velocity a new hit gets.
+    pub strike: Option<DrumStrike>,
+}
+
+impl<'a> PaintRow<'a> {
+    /// `row` when painting it needs more than its own lane: merged lanes, a folded piece, or a
+    /// velocity of its own.
+    pub fn of(groups: &'a DrumRowGroups, row: usize, strike: impl Fn(usize) -> Option<DrumStrike>) -> Option<Self> {
+        let members = groups.members_for_row(row)?;
+        let main = *members.first()?;
+        let strike = strike(main);
+        (members.len() > 1 || strike.is_some()).then(|| Self { members, sounds: groups.sound_members_for_row(main).unwrap_or(members), strike })
+    }
+}
+
+fn lanes_at(composer: &Composer, rows: &[usize]) -> Vec<SampleIdentity> {
+    rows.iter().filter_map(|&r| composer.lanes.get(r).cloned()).collect()
+}
+
+pub(crate) fn paint_hits_on_group(composer: &mut Composer, file: &OsuFile, row: &PaintRow, start_ms: f64, end_ms: f64) -> usize {
+    let (members, sounds) = (lanes_at(composer, row.members), lanes_at(composer, row.sounds));
     if members.is_empty() {
         return 0;
     }
@@ -33,7 +60,7 @@ pub(crate) fn paint_hits_on_group(composer: &mut Composer, file: &OsuFile, membe
         return 0;
     }
     let (inherit, fallback, default_mode) = (composer.inherit_moment_volume, composer.insert_volume, composer.default_hitsound_mode);
-    if default_mode && members.iter().all(|m| !dawsu_editor_composer::default_mode::is_default_skin_lane(composer.hitsounds(), m)) {
+    if default_mode && sounds.iter().all(|m| !dawsu_editor_composer::default_mode::is_default_skin_lane(composer.hitsounds(), m)) {
         return 0;
     }
     let mut placed = 0usize;
@@ -46,7 +73,7 @@ pub(crate) fn paint_hits_on_group(composer: &mut Composer, file: &OsuFile, membe
             {
                 continue;
             }
-            let lane = choose_member_lane(h, file, at.ms(), &members, None);
+            let lane = choose_member_lane(h, file, at.ms(), &sounds, None);
             if default_mode && !dawsu_editor_composer::default_mode::is_default_skin_lane(h, &lane) {
                 continue;
             }
@@ -56,7 +83,10 @@ pub(crate) fn paint_hits_on_group(composer: &mut Composer, file: &OsuFile, membe
                 Composer::resolve_insert_volume(h, existing, inherit, fallback)
             };
             let id = existing.unwrap_or_else(|| h.add_moment(*at, volume));
-            if dawsu_editor_composer::default_mode::place_hit(h, id, lane, volume, None, default_mode).is_some() {
+            if let Some(lane) = dawsu_editor_composer::default_mode::place_hit(h, id, lane, volume, None, default_mode) {
+                if let Some(strike) = &row.strike {
+                    h.set_strike(id, &lane, strike.clone());
+                }
                 placed += 1;
             }
         }
@@ -71,11 +101,11 @@ pub(crate) fn paint_hits_on_group(composer: &mut Composer, file: &OsuFile, membe
     placed
 }
 
-pub(crate) fn toggle_step_hit_group(composer: &mut Composer, file: &OsuFile, member_rows: &[usize], ms: f64) -> bool {
+pub(crate) fn toggle_step_hit_group(composer: &mut Composer, file: &OsuFile, row: &PaintRow, ms: f64) -> bool {
     if !ms.is_finite() || ms < 0.0 {
         return false;
     }
-    let members: Vec<SampleIdentity> = member_rows.iter().filter_map(|&r| composer.lanes.get(r).cloned()).collect();
+    let (members, sounds) = (lanes_at(composer, row.members), lanes_at(composer, row.sounds));
     if members.is_empty() {
         return false;
     }
@@ -101,7 +131,7 @@ pub(crate) fn toggle_step_hit_group(composer: &mut Composer, file: &OsuFile, mem
     let (inherit, fallback, default_mode) = (composer.inherit_moment_volume, composer.insert_volume, composer.default_hitsound_mode);
     let preview_existing = nearest_moment(composer.hitsounds(), target.ms(), 4.0).or_else(|| nearest_moment(composer.hitsounds(), ms, 4.0));
     let preview_ms = preview_existing.map_or(target.ms(), |id| composer.hitsounds().moments()[id.0].time().ms());
-    let chosen_lane = choose_member_lane(composer.hitsounds(), file, preview_ms, &members, None);
+    let chosen_lane = choose_member_lane(composer.hitsounds(), file, preview_ms, &sounds, None);
     if default_mode && !dawsu_editor_composer::default_mode::is_default_skin_lane(composer.hitsounds(), &chosen_lane) {
         return false;
     }
@@ -116,6 +146,9 @@ pub(crate) fn toggle_step_hit_group(composer: &mut Composer, file: &OsuFile, mem
         };
         let id = existing.unwrap_or_else(|| h.add_moment(target, volume));
         audition_lane = dawsu_editor_composer::default_mode::place_hit(h, id, chosen_lane.clone(), volume, None, default_mode);
+        if let (Some(lane), Some(strike)) = (&audition_lane, &row.strike) {
+            h.set_strike(id, lane, strike.clone());
+        }
         Ok::<_, Infallible>(())
     });
     if let Some(lane) = audition_lane {

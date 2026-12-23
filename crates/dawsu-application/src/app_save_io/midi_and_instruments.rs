@@ -399,7 +399,8 @@ impl Application {
             let primary = d.composer.lanes.get(primary_row)?.clone();
             let vol = d.composer.insert_volume.clamp(1, 100);
             let recorded = if armed && members.len() > 1 {
-                let member_ids: Vec<SampleIdentity> = members.iter().filter_map(|&r| d.composer.lanes.get(r).cloned()).collect();
+                let same = self.editor_view.drum_row_groups.as_ref().and_then(|g| g.sound_members_for_row(primary_row)).unwrap_or(&members);
+                let member_ids: Vec<SampleIdentity> = same.iter().filter_map(|&r| d.composer.lanes.get(r).cloned()).collect();
                 crate::drum_editing::choose_member_lane(d.composer.hitsounds(), &d.file, pos_ms, &member_ids, Some(&primary))
             } else {
                 primary.clone()

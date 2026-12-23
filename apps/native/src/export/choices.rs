@@ -1,6 +1,6 @@
 //! The choices of the Export window, and what they ask the application for.
 
-use dawsu_application::{AdditionOnlyNormal, ExportChoices, ExportOptions, ExportWriteMode, MixFormat, SingleSampleFormat, TickPolicy};
+use dawsu_application::{AdditionOnlyNormal, ExportChoices, ExportOptions, ExportWriteMode, MixFormat, OwnChoices, SingleSampleFormat, TickPolicy};
 use dawsu_hitsounding::copy::{CopyCollisionPolicy, CopyOptions, FallbackSound, SliderEndMuteOptions};
 use std::path::PathBuf;
 
@@ -27,6 +27,8 @@ pub struct Choices {
     pub auto_cleanup_stale: bool,
     pub take_over_samples: bool,
     pub apply_volume_envelope: bool,
+    /// For the next Export only.
+    pub own: OwnChoices,
 }
 
 impl Default for Choices {
@@ -51,6 +53,7 @@ impl Default for Choices {
             auto_cleanup_stale: true,
             take_over_samples: false,
             apply_volume_envelope: true,
+            own: OwnChoices::default(),
         }
     }
 }
@@ -78,6 +81,7 @@ impl From<ExportChoices> for Choices {
             auto_cleanup_stale: c.auto_cleanup_stale,
             take_over_samples: c.take_over_samples,
             apply_volume_envelope: c.apply_volume_envelope,
+            own: OwnChoices::default(),
         }
     }
 }
@@ -151,5 +155,6 @@ pub fn options(choices: &Choices, targets: &[PathBuf]) -> ExportOptions {
         auto_cleanup_stale: choices.auto_cleanup_stale,
         take_over_samples: choices.take_over_samples,
         apply_volume_envelope: choices.apply_volume_envelope,
+        own: choices.own.clone(),
     }
 }

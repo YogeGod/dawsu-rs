@@ -386,7 +386,7 @@ impl SongsIndex {
     ) -> crate::songs_filter::FilterOutcome {
         let mut outcome = self.filter(query, opts, collections, limit);
         outcome.matches.retain_mut(|entry| {
-            entry.diffs.retain(|d| Path::new(&d.path).is_file());
+            entry.diffs.retain(|d| is_on_disk(&d.path));
             entry.diffs.iter().any(|d| d.matched)
         });
         outcome
@@ -502,6 +502,20 @@ impl SongsIndex {
     pub fn find_relink_candidate(&self, missing_osu_path: &Path) -> Option<PathBuf> {
         find_relink_candidate_iter(self.mapsets.iter().map(|m| &m.entry), missing_osu_path)
     }
+}
+
+#[cfg(test)]
+pub(crate) mod file_checks {
+    thread_local! {
+        /// How many difficulties this test thread looked for on disk.
+        pub(crate) static COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+}
+
+fn is_on_disk(path: &str) -> bool {
+    #[cfg(test)]
+    file_checks::COUNT.set(file_checks::COUNT.get() + 1);
+    Path::new(path).is_file()
 }
 
 /// Locates the best candidate `.osu` path across pre-indexed mapsets.

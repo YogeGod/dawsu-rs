@@ -2,7 +2,7 @@
 
 use super::left_out::{SkippedTarget, Sounds, stage_target};
 use super::plan::{difficulty_label, display_file_name};
-use super::{PlannedFile, Source, TargetCounts, VerifyExpectation, WritePlan};
+use super::{OwnHits, PlannedFile, Source, TargetCounts, VerifyExpectation, WritePlan};
 use crate::{AdditionOnlyNormal, OutputProblem, mixes};
 use dawsu_foundation::SampleIdentity;
 use dawsu_foundation::safe_write::{self, BackupPolicy};
@@ -342,6 +342,8 @@ pub(super) fn copy_after(
         targets: Vec::new(),
         moments: Vec::new(),
         left_out: Vec::new(),
+        own: Vec::new(),
+        recorded: false,
         skipped: Vec::new(),
         starter: None,
         hs_mode_targets: Vec::new(),
@@ -427,6 +429,10 @@ pub(super) fn copy_after(
                 plan.moments.push((path.clone(), target.moments));
                 diagnostics.extend(target.left_out.iter().map(|problem| OutputProblem::new(problem, &path, &path)));
                 plan.left_out.push((path.clone(), target.left_out));
+                // One time for each object, also for a slider that lost sounds on both ends.
+                let mut objects = BTreeSet::new();
+                let gave_way = target.gave_way.iter().filter(|new| new.lost && objects.insert(new.object())).map(|new| new.time).collect();
+                plan.own.push(OwnHits { path: path.clone(), kept: target.kept_changes, unknown: 0, gave_way, changes: target.own_changes });
                 plan.details.push(format!("{}: {} matched, {} unmatched source moments", display_file_name(&path), target.matched, target.dropped.len()));
                 for collision in &target.collisions {
                     let displaced = collision.displaced_source_times.iter().map(|time| format!("{} ms", time.ms())).collect::<Vec<_>>().join(", ");
@@ -475,7 +481,10 @@ pub(super) fn copy_after(
                     Some(target_warnings),
                 ));
             }
-            other if copy_opts.leave_out => plan.skipped.push(SkippedTarget { path, reason: crate::refusals::skipped_target(&other) }),
+            other if copy_opts.leave_out => {
+                let (name, reason) = (difficulty_label(&original, &path), crate::refusals::skipped_target(&other));
+                plan.skipped.push(SkippedTarget { path, name, reason, unknown: false });
+            }
             other => return Err(format!("{}: {}", path.display(), crate::refusals::copy_target(&other))),
         }
     }

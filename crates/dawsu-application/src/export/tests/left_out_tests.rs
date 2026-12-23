@@ -7,26 +7,26 @@ use dawsu_foundation::safe_write::write_new;
 use dawsu_hitsounding::copy::MomentOutcome;
 
 /// A difficulty of `objects` under `timing`, with one beat of 500 ms as 100 osu! pixels.
-fn difficulty(mode: u8, version: &str, timing: &str, objects: &[&str]) -> String {
+pub(super) fn difficulty(mode: u8, version: &str, timing: &str, objects: &[&str]) -> String {
     format!(
         "osu file format v14\n\n[General]\nMode:{mode}\nSampleSet: Soft\n\n[Metadata]\nTitle:Title\nArtist:Artist\nCreator:Mapper\nVersion:{version}\n\n[Difficulty]\nCircleSize:4\nSliderMultiplier:1\nSliderTickRate:1\n\n[Events]\n\n[TimingPoints]\n{timing}\n\n[HitObjects]\n{}\n",
         objects.join("\n")
     )
 }
 
-const SKIN: &str = "0,500,4,2,0,70,1,0";
+pub(super) const SKIN: &str = "0,500,4,2,0,70,1,0";
 /// Skin sounds need a green line under custom index 2, and the mapper's own line at 3005 ms sits
 /// where osu! reads the hit at 3000.
 const CROWDED: &str = "0,500,4,2,2,70,1,0\n3005,-100,4,2,2,70,0,0";
 
-struct Set {
-    scratch: Scratch,
-    app: Application,
-    targets: Vec<PathBuf>,
+pub(super) struct Set {
+    pub(super) scratch: Scratch,
+    pub(super) app: Application,
+    pub(super) targets: Vec<PathBuf>,
 }
 
 /// Opens `source` beside `targets` (file stem and text), with a sound for each name in `sounds`.
-fn set(name: &str, source: &str, targets: &[(&str, String)], sounds: &[&str]) -> Set {
+pub(super) fn set(name: &str, source: &str, targets: &[(&str, String)], sounds: &[&str]) -> Set {
     let scratch = Scratch::new(name);
     let write = |file: &str, bytes: &[u8]| {
         let path = scratch.path(file);
@@ -47,21 +47,21 @@ impl Set {
         write_new(&self.scratch.path(name), b"not a sound").unwrap();
     }
 
-    fn text(&self, target: usize) -> String {
+    pub(super) fn text(&self, target: usize) -> String {
         std::fs::read_to_string(&self.targets[target]).unwrap()
     }
 
-    fn preview(&mut self) -> u64 {
+    pub(super) fn preview(&mut self) -> u64 {
         self.preview_with(ExportOptions { targets: self.targets.clone(), ..ExportOptions::default() })
     }
 
-    fn preview_with(&mut self, options: ExportOptions) -> u64 {
+    pub(super) fn preview_with(&mut self, options: ExportOptions) -> u64 {
         let id = self.app.request_export_preview(options).unwrap();
         wait_preview(&mut self.app);
         id
     }
 
-    fn plan(&self) -> &output::WritePlan {
+    pub(super) fn plan(&self) -> &output::WritePlan {
         let status = self.app.export_status();
         assert_eq!(status.error, None, "{:?}", problem_parts(status.problems));
         let plan = &status.preview.expect("a finished preview").plan;
@@ -69,7 +69,7 @@ impl Set {
         plan
     }
 
-    fn counts(&self) -> Vec<HitCounts> {
+    pub(super) fn counts(&self) -> Vec<HitCounts> {
         self.plan().hit_counts().into_iter().map(|(_, counts)| counts).collect()
     }
 
@@ -78,7 +78,7 @@ impl Set {
         self.app.export_status().problems.iter().map(|problem| problem.time).collect()
     }
 
-    fn write(&mut self, id: u64) {
+    pub(super) fn write(&mut self, id: u64) {
         self.app.run_export(id).unwrap();
         wait_main(&mut self.app);
         assert_eq!(self.app.export_status().write_error, None);
@@ -86,7 +86,7 @@ impl Set {
     }
 }
 
-fn line<'t>(text: &'t str, start: &str) -> &'t str {
+pub(super) fn line<'t>(text: &'t str, start: &str) -> &'t str {
     text.lines().find(|line| line.starts_with(start)).unwrap_or_else(|| panic!("no line {start} in {text}"))
 }
 

@@ -331,7 +331,7 @@ pub fn extended_steps(draw_key: Option<&str>) -> Vec<TourStep> {
             target: TourTarget::OverviewCanvas,
             side: CardSide::Above,
             title: "Mapset Overview Screen (F2)",
-            body: "Press F2 anytime to see every difficulty in your mapset stacked as star-rating-colored tracks with kiai section bands and volume tiers. Click a track to audition it live, or double-click any difficulty to jump straight into editing.".into(),
+            body: "Press F2 anytime to see every difficulty of your mapset under the song. Diamonds are hitsounds in the color of their volume, and each row says how many hits differ from the main difficulty. Click a row to unfold its lanes, click its speaker to hear it, or double-click it to edit.".into(),
             slug: "ext-01-mapset-overview",
             stage: TourStage::overview(),
         },

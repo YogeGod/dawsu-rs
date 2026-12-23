@@ -47,8 +47,10 @@ pub(crate) fn fingerprint(data: &Path, folder: &Path) -> Result<String, String> 
         Ok(())
     })?;
     let manifest = export_manifest::manifest_path(data, folder);
-    if let Some(b) = optional(&manifest)? {
-        files.insert(manifest, sha256_hex(&b));
+    for record in std::iter::once(manifest).chain(last_export::all(data, folder)?) {
+        if let Some(b) = optional(&record)? {
+            files.insert(record, sha256_hex(&b));
+        }
     }
     for dir in std::iter::once(folder.to_owned()).chain(original_snapshot::undo_source(data, folder)) {
         for entry in fs::read_dir(dir).map_err(err)? {
@@ -128,6 +130,10 @@ pub(crate) fn write(
     for folder in &folders {
         journal.folder(data, folder)?;
     }
+    let records = if direct.is_some() { plan.records()? } else { Vec::new() };
+    for (difficulty, _) in &records {
+        journal.track(&last_export::path(data, difficulty)?, None)?;
+    }
     let written = journal.samples(plan.ledger.as_ref(), plan.mixes.iter().chain(&plan.pending))?;
     for f in &plan.files {
         journal.track(&f.path, Some(sha256_hex(&f.file.to_bytes())))?;
@@ -150,6 +156,10 @@ pub(crate) fn write(
                 return Err("Creation cancelled.".into());
             }
             session.save((**settings).clone())?;
+        }
+        // Before the clean-up takes its stamp of the folder.
+        for (difficulty, record) in &records {
+            last_export::save(data, difficulty, record)?;
         }
         match direct {
             Some((payload, _)) => commit(data, payload),

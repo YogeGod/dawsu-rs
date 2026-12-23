@@ -11,7 +11,8 @@ fn lane(set: SampleSet, role: Hitsound) -> SampleIdentity {
 
 /// Exports one hit of `sounds` at 70 % onto the start of a slider at 40 %; a second Export changes
 /// nothing. Gives back what the difficulty plays then, and the difficulty itself: as exported, with
-/// every 70 % put back to 40 % by the mapper, and after one more Export.
+/// every 70 % put back to 40 % by the mapper, and after an Export that may replace that change.
+/// Without that choice the change stays.
 fn exported(scratch: &Scratch, sounds: &[SampleIdentity]) -> (Hitsounds, [String; 3]) {
     let header = "osu file format v14\n[General]\nMode:0\n[Metadata]\nArtist:Artist\nTitle:Title\nCreator:Mapper\nVersion:Test\n[Difficulty]\nSliderMultiplier:1\nSliderTickRate:1\n[TimingPoints]\n0,500,4,2,0,40,1,0\n[HitObjects]\n";
     let (source, target) = (scratch.path("source.osu"), scratch.path("target.osu"));
@@ -28,13 +29,14 @@ fn exported(scratch: &Scratch, sounds: &[SampleIdentity]) -> (Hitsounds, [String
     });
     let mut written: Vec<String> = Vec::new();
     let mut edited = String::new();
-    for run in 0..3 {
+    for run in 0..4 {
         if run == 2 {
             edited = written[0].replace(",70,", ",40,");
             assert_ne!(edited, written[0]);
             replace(&target, written[1].as_bytes(), edited.as_bytes(), &BackupPolicy::new(scratch.path("backups"), 1)).unwrap();
         }
-        let id = app.request_export_preview(ExportOptions { targets: vec![target.clone()], ..ExportOptions::default() }).unwrap();
+        let own = OwnChoices { drop_all: (run == 3).then(|| target.clone()).into_iter().collect(), ..OwnChoices::default() };
+        let id = app.request_export_preview(ExportOptions { targets: vec![target.clone()], own, ..ExportOptions::default() }).unwrap();
         wait_preview(&mut app);
         let status = app.export_status();
         assert_eq!(status.error, None, "{:?}", problem_parts(status.problems));
@@ -44,6 +46,7 @@ fn exported(scratch: &Scratch, sounds: &[SampleIdentity]) -> (Hitsounds, [String
         written.push(std::fs::read_to_string(&target).unwrap());
     }
     assert_eq!(written[0], written[1], "a second Export changes nothing");
+    assert_eq!(written[2], edited, "the mapper's volume stays");
     let listing = crate::pending::sample_folder(&scratch.path(""));
     let file = dawsu_osu_format::OsuFile::read(written[0].clone().into_bytes()).file;
     let Decompiled::Done(hits) = decompile(&file, &listing, &|| false, &mut |_, _| {}) else { panic!() };

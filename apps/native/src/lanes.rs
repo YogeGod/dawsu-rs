@@ -162,6 +162,9 @@ pub enum HeaderRow {
         name: String,
         index: Option<usize>,
     },
+    /// An unfolded kit piece above its sounds' lanes (an index into `Lanes::pieces`). It shows their
+    /// hits and takes none: drawing goes to the lanes under it.
+    Piece(usize),
     /// A label row with no lane: "Other lanes in this map" above the lanes with hits that default
     /// hitsound mode or the drum map does not list (build 3 findings 73, 40).
     Divider,

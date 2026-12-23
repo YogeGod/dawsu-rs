@@ -267,6 +267,14 @@ fn each_kind_of_change_is_unsaved_work_and_the_view_is_not() {
             }),
         ),
         (
+            "what the last Export wrote",
+            Box::new(|app| {
+                let easy = app.document().unwrap().path.with_file_name("easy.osu");
+                let record = crate::export::last_export::encode(&std::fs::read(&easy).unwrap(), &Default::default()).unwrap();
+                crate::export::last_export::save(&app.shell.data_root, &easy, &record).unwrap();
+            }),
+        ),
+        (
             "another difficulty's file",
             Box::new(|app| {
                 let easy = app.document().unwrap().path.with_file_name("easy.osu");

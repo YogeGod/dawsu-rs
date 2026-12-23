@@ -9,7 +9,7 @@ use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
 use dawsu_test_support::Scratch;
 use eframe::egui;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -74,6 +74,35 @@ fn the_title_names_the_project_and_marks_unsaved_work() {
     bookmark(&mut harness.state_mut().app);
     step_until(&mut harness, WAIT, |n| n.app.project_unsaved());
     assert_eq!(title(&harness.state().app), "Journey.dawsuhs • - dawsu!");
+}
+
+#[test]
+fn recent_lists_the_project_and_one_click_opens_it() {
+    let scratch = Scratch::new("kittest-project-recent");
+    let (mut harness, target) = with_project(&scratch);
+    // A worker looks whether the file is there; until then the row takes no click.
+    let listed = |n: &Harness<'_, Native>| n.query_by_label("Project: Journey").is_some_and(|row| !row.accesskit_node().is_disabled());
+    let click = |harness: &mut Harness<'_, Native>| {
+        let end = std::time::Instant::now() + WAIT;
+        while !listed(harness) && std::time::Instant::now() < end {
+            harness.step();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        harness.get_by_label("Project: Journey").click();
+        harness.run_steps(2);
+    };
+    // The open one: back to it, without reading it again.
+    harness.state_mut().start.home = true;
+    click(&mut harness);
+    assert!(!harness.state().start.home && !harness.state().app.is_busy());
+    assert_eq!(harness.state().app.project_file(), Some(target.as_path()));
+    drop(harness);
+
+    let mut later = build_harness(&scratch);
+    later.state_mut().app.update_preferences(|p| p.recent = vec![target.clone()]);
+    click(&mut later);
+    step_until(&mut later, WAIT, |n| !n.app.is_busy() && n.app.project_file().is_some());
+    assert_eq!(later.state().app.project_file(), Some(target.as_path()));
 }
 
 #[test]
