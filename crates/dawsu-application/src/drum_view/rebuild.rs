@@ -7,7 +7,7 @@
 
 use super::rebuild_parts::{Placed, arrange, new_row, restrikes};
 use super::rebuild_sources::{groups_from_articulations, groups_from_cradle, groups_from_note_names};
-use super::{BuiltKitSummary, DrumView, Kit, RebuildMode, VelocityZones, current_mapset, visible_lanes};
+use super::{BuiltKitSummary, DrumView, Kit, RebuildMode, VelocityZone, VelocityZones, current_mapset, visible_lanes};
 use crate::{Application, HsStarterMode, drum_library};
 use dawsu_hitsounding::drums::{DrumMap, DrumRow, carry_row_colors, match_instrument_kit, parse_cradle_state_b64};
 use serde::Serialize;
@@ -311,21 +311,23 @@ impl DrumView {
         let mut rows = Vec::with_capacity(selected.len());
         let mut placed = Vec::with_capacity(selected.len());
         let mut removed = HashSet::new();
-        for (group, item) in selected {
+        for (at, (group, item)) in selected.into_iter().enumerate() {
             removed.extend(item.zones.removed_rows());
             // An untouched sound is matched by its name, like any other row, unless rows are merged.
             let by_id = mode == RebuildMode::Merge || item.zones.is_edited() || item.zones.zones().len() > 1;
+            let find = |map: &Option<DrumMap>, zone: &VelocityZone| map.as_ref()?.rows.iter().find(|r| Some(&r.id) == zone.row.as_ref()).cloned();
+            let split_from = item.zones.zones().iter().find_map(|zone| find(&current, zone).or_else(|| find(&confirmed, zone)));
             for (index, zone) in item.zones.zones().iter().enumerate() {
-                let name = drum_library::truncate_utf16(if by_id { zone.name.trim() } else { item.display_name.trim() }, 128);
+                let mut name = drum_library::truncate_utf16(if by_id { zone.name.trim() } else { item.display_name.trim() }, 128);
                 if name.is_empty() {
-                    continue;
+                    name = format!("Note {} {}-{}", item.midi_note, zone.low, zone.high);
                 }
-                let find = |map: &DrumMap| map.rows.iter().find(|r| Some(&r.id) == zone.row.as_ref()).cloned();
-                let known = current.as_ref().filter(|_| by_id).and_then(find);
+                // What the map has now comes before what a remembered kit had then.
+                let known = if by_id || confirmed.is_some() { find(&current, zone) } else { None };
                 let known = match (&confirmed, known) {
                     (Some(map), None) => {
                         let same = |r: &&DrumRow| r.midi_note == Some(item.midi_note) && r.name.eq_ignore_ascii_case(&name);
-                        let row = find(map).or_else(|| map.rows.iter().find(same).cloned());
+                        let row = find(&confirmed, zone).or_else(|| map.rows.iter().find(same).cloned());
                         if row.is_none() && !item.zones.is_edited() {
                             return Err("The confirmed mapping changed. Reopen Rebuild.".into());
                         }
@@ -333,14 +335,23 @@ impl DrumView {
                     }
                     (_, known) => known,
                 };
-                let mut row = known.unwrap_or_else(|| new_row(self.library.next_guid(&used), &name, item, &preview.groups[group]));
+                let mut row = known.unwrap_or_else(|| {
+                    let mut row = new_row(self.library.next_guid(&used), &name, item, &preview.groups[group]);
+                    // A part split off is played the same way as the sound it comes from.
+                    if let Some(from) = split_from.as_ref().filter(|_| zone.row.is_none()) {
+                        (row.input_note, row.midi_channel, row.kind) = (from.input_note, from.midi_channel, from.kind);
+                        (row.choke_group, row.snap_divisor) = (from.choke_group, from.snap_divisor);
+                    }
+                    row
+                });
                 if item.zones.is_edited() {
                     row.name = name;
                     row.strength = item.zones.strength(index);
                     row.input_velocity = item.zones.input_range(index);
                 }
                 used.insert(row.id.clone());
-                placed.push(Placed { group, piece: item.piece.clone(), id: row.id.clone(), main: item.default_included && !item.is_choke && zone.first });
+                let main = item.default_included && !item.is_choke && zone.first;
+                placed.push(Placed { group, item: at, piece: item.piece.clone(), id: row.id.clone(), main });
                 rows.push(row);
             }
         }

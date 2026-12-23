@@ -226,6 +226,8 @@ pub(crate) struct EditorViewState {
     pub(crate) editor_volume_line: volume_line::EditorVolumeLineHistory,
     pub(crate) prev_volume_line_mode: Option<bool>,
     pub(crate) drum_inputs: Option<(u64, crate::midi_record::routing::Routes)>,
+    /// The lanes that are one part of a note's velocities, with the Drums view on or off.
+    pub(crate) drum_parts: (u64, HashMap<SampleIdentity, dawsu_hitsounding::model::DrumStrike>),
     pub(crate) drum_row_groups: Option<drum_view::DrumRowGroups>,
     pub(crate) drum_move_stroke: Option<drum_editing::DrumMoveStroke>,
     pub(crate) sample_editor: sample_editor::SampleEditorState,

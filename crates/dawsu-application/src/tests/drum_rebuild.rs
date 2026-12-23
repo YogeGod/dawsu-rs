@@ -409,6 +409,8 @@ fn named_starter_uses_the_preview_kit_and_leaves_the_source_alone() {
     let map = dawsu_hitsounding::drums::read_dawsudrum(app.saved_drum_map().0.expect("restored map")).unwrap();
     assert_eq!(map.rows.len(), 28);
     assert!(map.rows.iter().any(|r| r.midi_note == Some(36)));
+    let folds = &doc.lane_layout().unwrap().collapsed_families;
+    assert!(map.piece_rows("Hats").len() > 1 && folds.contains(&crate::drum_view::piece_fold_key("Hats")), "its lanes start folded");
     assert_eq!(std::fs::read(&hs).unwrap(), bytes);
 }
 

@@ -511,8 +511,8 @@ impl Application {
     /// How a drum hit on `lane` without a velocity of its own is played, when the lane is one part
     /// of a note's velocities; `None` leaves it to the hit's volume.
     pub(crate) fn part_strike(&self, lane: &SampleIdentity) -> Option<&dawsu_hitsounding::model::DrumStrike> {
-        let (generation, routes) = self.editor_view.drum_inputs.as_ref()?;
-        (*generation == self.document_generation()).then(|| routes.parts.get(lane)).flatten()
+        let (generation, parts) = &self.editor_view.drum_parts;
+        (*generation == self.document_generation()).then(|| parts.get(lane)).flatten()
     }
     pub(crate) fn audition_lane(&self, lane: &SampleIdentity, gain: f32) {
         if let Some(vst) = &self.plugins.drum_vst

@@ -215,7 +215,15 @@ impl DrumView {
 
     /// Syncs Drum VST3 routing, choke groups, and `Application::drum_row_groups` from the active kit.
     pub fn sync_app(&mut self, app: &mut Application) {
+        let generation = app.document_generation();
+        let parts = app.document().and_then(|doc| Some(crate::midi_record::routing::Routes::parts(&doc.composer, &self.kit_for(doc)?.preset)));
+        let old = std::mem::replace(&mut app.editor_view.drum_parts, (generation, parts.unwrap_or_default()));
+        let known = if old.0 == generation { old.1 } else { HashMap::new() };
         self.sync_vst(app);
+        // Hits without a velocity are scheduled at their part's.
+        if known != app.editor_view.drum_parts.1 {
+            app.sync_audio();
+        }
         self.last_folded = pieces::folded_keys(app);
         let groups = if self.active_map(app).is_some() {
             self.build_view(app, true)

@@ -207,6 +207,9 @@ fn target_peak(file: &super::PackFile, export_settings: PackExportSettings) -> O
 /// same amount, so a ghost note stays softer than the main hit. `None` when all are silent.
 pub fn piece_level<'a>(files: impl IntoIterator<Item = (&'a super::PackFile, &'a [Vec<f32>])>) -> Option<f32> {
     let level = |(file, raw_layers): (&super::PackFile, &[Vec<f32>])| {
+        if let [only] = raw_layers {
+            return clip_peak(only);
+        }
         let gains: Vec<f32> = file.layers.iter().map(|l| db_to_linear(clamp_gain_db(l.gain_db))).collect();
         clip_peak(&mix_layers(raw_layers, &gains)) / db_to_linear(loudest_layer_db(file))
     };

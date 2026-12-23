@@ -38,6 +38,7 @@ pub(super) fn checklist(map: DrumMap, plugin_name: String) -> RebuildKitPreview 
         let zones = parts.or_else(|| VelocityZones::from_rows(&row.name, vec![zone_row(row)]));
         let mut item = RebuildKitItem { id, ..RebuildKitItem::new(row.name.clone(), note) };
         item.zones = zones.unwrap_or(item.zones);
+        item.zones.set_first(&row.id);
         let name = row.piece.clone().unwrap_or_else(|| row.name.clone());
         match groups.iter_mut().find(|g| row.piece.as_ref().is_some_and(|p| same_piece(p, &g.name)) && g.one_lane) {
             Some(group) => group.items.push(item),

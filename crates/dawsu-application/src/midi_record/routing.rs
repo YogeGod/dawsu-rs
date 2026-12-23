@@ -9,9 +9,6 @@ pub(crate) type Defaults = std::sync::Arc<HashMap<SampleIdentity, DrumStrike>>;
 
 pub(crate) struct Routes {
     pub(crate) defaults: Defaults,
-    /// The lanes that are one part of a note's velocities. A hit there plays its part, never what
-    /// its volume would give, because that can be another sound.
-    pub(crate) parts: HashMap<SampleIdentity, DrumStrike>,
     pub(crate) grids: HashMap<SampleIdentity, u32>,
     fallback: HashMap<u8, SampleIdentity>,
     rows: HashMap<u8, Vec<InputRow>>,
@@ -19,13 +16,7 @@ pub(crate) struct Routes {
 
 impl Routes {
     pub(crate) fn new(composer: &Composer, map: Option<&DrumMap>) -> Self {
-        let mut routes = Self {
-            defaults: Default::default(),
-            parts: HashMap::new(),
-            grids: HashMap::new(),
-            fallback: build_pitch_to_lane_map(composer, map),
-            rows: HashMap::new(),
-        };
+        let mut routes = Self { defaults: Default::default(), grids: HashMap::new(), fallback: build_pitch_to_lane_map(composer, map), rows: HashMap::new() };
         let model = composer.hitsounds();
         let lanes = model.lanes();
         for row in map.into_iter().flat_map(|kit| &kit.rows) {
@@ -36,15 +27,23 @@ impl Routes {
             let Some(pitch) = row.input_note.or(row.midi_note) else { continue };
             routes.fallback.retain(|_, lane| lane != &lanes[i].identity);
             if let Some(velocity) = row.strength {
-                let strike = DrumStrike { velocity, row_id: Some(row.id.clone()) };
-                if row.input_velocity.is_some() {
-                    routes.parts.insert(lanes[i].identity.clone(), strike.clone());
-                }
-                std::sync::Arc::make_mut(&mut routes.defaults).insert(lanes[i].identity.clone(), strike);
+                std::sync::Arc::make_mut(&mut routes.defaults).insert(lanes[i].identity.clone(), DrumStrike { velocity, row_id: Some(row.id.clone()) });
             }
             routes.rows.entry(pitch).or_default().push((lanes[i].identity.clone(), row.id.clone(), row.midi_channel, row.input_velocity));
         }
         routes
+    }
+
+    /// The lanes that are one part of a note's velocities. A hit there plays its part, never what
+    /// its volume would give, because that can be another sound.
+    pub(crate) fn parts(composer: &Composer, map: &DrumMap) -> HashMap<SampleIdentity, DrumStrike> {
+        let model = composer.hitsounds();
+        let part = |row: &dawsu_hitsounding::drums::DrumRow| {
+            let velocity = row.strength.filter(|_| row.input_velocity.is_some() && row.midi_note.is_some())?;
+            let lane = crate::drum_view_snapshot::resolve_row_lane_index(model.lanes(), model, row.lane.as_deref()?)?;
+            Some((model.lanes()[lane].identity.clone(), DrumStrike { velocity, row_id: Some(row.id.clone()) }))
+        };
+        map.rows.iter().filter_map(part).collect()
     }
 
     pub(crate) fn has_input(&self, pitch: u8) -> bool {
@@ -81,13 +80,8 @@ impl Routes {
 fn overlapping_shared_lane_requires_distinct_ranges() {
     let lane = SampleIdentity::File("snare.wav".into());
     let row = |id: &str| (lane.clone(), id.to_owned(), None, Some([60, 90]));
-    let routes = Routes {
-        defaults: Default::default(),
-        parts: HashMap::new(),
-        grids: HashMap::new(),
-        fallback: HashMap::new(),
-        rows: [(38, vec![row("ghost"), row("accent")])].into(),
-    };
+    let routes =
+        Routes { defaults: Default::default(), grids: HashMap::new(), fallback: HashMap::new(), rows: [(38, vec![row("ghost"), row("accent")])].into() };
     let note = RecordedMidiNote { time_ms: 0., pitch: 38, velocity: 72, channel: 0, duration_ms: None };
     assert!(routes.resolve(&note, Some(&lane)).is_err());
 }

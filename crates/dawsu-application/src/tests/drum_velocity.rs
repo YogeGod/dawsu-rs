@@ -2,7 +2,7 @@
 
 use super::drum_rebuild::{SilentProcessor, open_vst_diff, separate_lanes};
 use crate::Application;
-use crate::drum_view::{DrumView, RebuildKitItem, RebuildKitPreview, RebuildMode, piece_fold_key};
+use crate::drum_view::{DrumMapAction, DrumView, RebuildKitItem, RebuildKitPreview, RebuildMode, piece_fold_key};
 use crate::drum_vst::DrumVstLiveHandle;
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, SongTime, Sound};
 use dawsu_hitsounding::drums::{DrumKind, DrumRow};
@@ -74,6 +74,11 @@ impl Kit {
     fn hits(&self) -> Vec<(i64, SampleIdentity, Option<u8>)> {
         let moments = self.app.document().unwrap().composer.hitsounds().moments();
         moments.iter().flat_map(|m| m.hits().map(move |l| (m.time().ms() as i64, l.clone(), m.strike(l).map(|s| s.velocity)))).collect()
+    }
+
+    fn act(&mut self, name: &str, action: impl FnOnce(usize) -> DrumMapAction) {
+        let row = self.rows().iter().position(|r| r.name == name).unwrap_or_else(|| panic!("no {name}"));
+        self.drums.apply_action_and_sync(&mut self.app, &self.map, action(row)).unwrap();
     }
 
     fn undo(&mut self) {
@@ -314,4 +319,154 @@ fn played_strengths_land_on_the_lane_of_their_part() {
     got.sort_by_key(|hit| hit.0);
     let [ghost, medium, hard] = lanes;
     assert_eq!(got, [(1000, ghost, Some(30)), (1500, medium, Some(80)), (2000, hard, Some(118))]);
+}
+
+/// The velocities the instrument gets when the map plays, without asking for a fresh schedule.
+fn scheduled(kit: &Kit) -> Vec<(i64, u8)> {
+    kit.app.drum_vst().unwrap().scheduled_cues().iter().map(|cue| (cue.at_ms as i64, cue.velocity)).collect()
+}
+
+#[test]
+fn playback_follows_the_parts_after_rebuild_undo_redo_and_with_the_drums_view_off() {
+    let scratch = Scratch::new("velocity-schedule");
+    let mut kit = old_kit(&scratch);
+    kit.put(1500.0, "Snare", None);
+    kit.app.sync_audio();
+    let by_volume = crate::drum_vst::gain_to_midi_velocity(0.7);
+    assert_eq!(scheduled(&kit), [(1500, by_volume)]);
+    let mut preview = kit.preview();
+    split_snare(&mut preview);
+    kit.rebuild(&preview);
+    assert_eq!(scheduled(&kit), [(1500, 118)], "the split is heard right away");
+    kit.undo();
+    assert_eq!(scheduled(&kit), [(1500, by_volume)]);
+    kit.app.redo_with_layout().unwrap();
+    kit.drums.sync_on_document_open(&mut kit.app);
+    assert_eq!((scheduled(&kit), snares(&kit).len()), (vec![(1500, 118)], 3));
+    let row = kit.rows().iter().position(|r| r.name == "Snare").unwrap();
+    kit.drums.set_row_dynamics(&mut kit.app, &kit.map, row, Some(110), Some([101, 127])).unwrap();
+    assert_eq!(scheduled(&kit), [(1500, 110)], "a velocity from Drum Map Setup too");
+    kit.drums.toggle(&kit.app, &kit.map, false).unwrap();
+    kit.drums.sync_app(&mut kit.app);
+    kit.app.sync_audio();
+    assert_eq!(scheduled(&kit), [(1500, 110)], "the Hitsounds view plays the same sound");
+}
+
+/// A kit split in three that the instrument preset remembers.
+fn remembered_split(scratch: &Scratch) -> Kit {
+    let mut kit = instrument(scratch, "GGD Matt Garstka");
+    kit.app.set_drum_vst_state_b64_for_test(Some("c3RhdGU=".into()));
+    let mut preview = kit.preview();
+    split_snare(&mut preview);
+    kit.rebuild(&preview);
+    kit.drums.remember_instrument_mapping(&kit.app).unwrap();
+    kit
+}
+
+#[test]
+fn what_the_map_has_now_comes_before_the_remembered_kit() {
+    let scratch = Scratch::new("velocity-remembered-tuned");
+    let mut kit = remembered_split(&scratch);
+    let splash = kit.row("Splash").lane;
+    kit.act("Splash", |row_index| DrumMapAction::AssignRow { row_index, lane_key: None });
+    kit.act("Snare", |row_index| DrumMapAction::AssignRow { row_index, lane_key: splash.clone() });
+    kit.act("China", |row_index| DrumMapAction::SetInputNote { row_index, note: Some(99) });
+    let mut preview = kit.preview();
+    item(&mut preview, "Snare").zones.set_velocity(0, 22);
+    kit.rebuild(&preview);
+    kit.put(1000.0, "Snare Ghost", Some(DrumStrike { velocity: 22, row_id: Some(kit.row("Snare Ghost").id) }));
+    let (rows, hits) = (kit.rows(), kit.hits());
+    assert_eq!(kit.row("Snare").lane, splash);
+    for mode in [RebuildMode::Merge, RebuildMode::Append, RebuildMode::Replace] {
+        let preview = kit.preview();
+        kit.drums.rebuild_with_mode(&mut kit.app, &kit.map, &preview, kit.plugin, false, Some(true), mode).unwrap();
+        let settings = |rows: Vec<DrumRow>| rows.into_iter().filter(|r| r.name != "Splash").collect::<Vec<_>>();
+        assert_eq!((settings(kit.rows()), kit.hits()), (settings(rows.clone()), hits.clone()), "{mode:?}");
+    }
+    // Merging two parts again is a choice as well.
+    let mut preview = kit.preview();
+    assert!(item(&mut preview, "Snare").zones.remove(1));
+    kit.rebuild(&preview);
+    let mut preview = kit.preview();
+    assert_eq!(item(&mut preview, "Snare").zones.zones().len(), 2);
+}
+
+#[test]
+fn a_remembered_split_keeps_the_plain_hit_as_the_main_sound_on_a_new_map() {
+    let scratch = Scratch::new("velocity-remembered-main");
+    let mut kit = remembered_split(&scratch);
+    kit.undo();
+    let preview = kit.preview();
+    kit.rebuild(&preview);
+    let map = kit.drums.active_map(&kit.app).unwrap();
+    assert_eq!(map.piece_rows("Snare").iter().map(|&i| map.rows[i].name.as_str()).next(), Some("Snare"));
+    assert!(kit.app.document().unwrap().lane_layout().unwrap().collapsed_families.contains(&piece_fold_key("Snare")), "it starts folded");
+}
+
+#[test]
+fn lanes_put_together_by_hand_stay_with_a_kit_remembered_before_that() {
+    let scratch = Scratch::new("velocity-remembered-hand");
+    let mut kit = instrument(&scratch, "GGD Matt Garstka");
+    kit.app.set_drum_vst_state_b64_for_test(Some("c3RhdGU=".into()));
+    let mut preview = kit.preview();
+    preview.groups.iter_mut().for_each(|group| group.one_lane = false);
+    kit.rebuild(&preview);
+    kit.drums.remember_instrument_mapping(&kit.app).unwrap();
+    let hats = kit.rows().iter().enumerate().filter(|(_, r)| r.name.starts_with("Hats")).map(|(i, _)| i).collect();
+    kit.act("Snare", |_| DrumMapAction::GroupRows { rows: hats });
+    let rows = kit.rows();
+    let preview = kit.preview();
+    kit.rebuild(&preview);
+    assert_eq!(kit.rows(), rows);
+}
+
+#[test]
+fn rebuilding_again_keeps_the_extra_sounds_and_leaves_the_unticked_ones_out() {
+    let scratch = Scratch::new("velocity-ticks");
+    let mut kit = instrument(&scratch, "GGD Matt Garstka");
+    let mut preview = kit.preview();
+    preview.set_chokes(true);
+    item(&mut preview, "Snare Cross Stick").included = true;
+    item(&mut preview, "Splash").included = false;
+    kit.rebuild(&preview);
+    kit.act("Snare Cross Stick", |row_index| DrumMapAction::RenameRow { row_index, name: "Side stick".into() });
+    let rows = kit.rows();
+    assert!(rows.iter().any(|r| r.name == "Crash Left Choke") && !rows.iter().any(|r| r.name == "Splash"));
+    let mut preview = kit.preview();
+    assert!(item(&mut preview, "Snare Cross Stick").included && !item(&mut preview, "Splash").included);
+    kit.rebuild(&preview);
+    assert_eq!(kit.rows(), rows);
+}
+
+#[test]
+fn a_part_split_off_listens_where_the_sound_listens() {
+    let scratch = Scratch::new("velocity-in-note");
+    let mut kit = old_kit(&scratch);
+    kit.act("Snare", |row_index| DrumMapAction::SetInputNote { row_index, note: Some(31) });
+    let mut preview = kit.preview();
+    split_snare(&mut preview);
+    item(&mut preview, "Snare").zones.rename(1, " ");
+    kit.rebuild(&preview);
+    let inputs: Vec<_> = kit.rows().into_iter().filter(|r| r.midi_note == Some(38)).map(|r| (r.name, r.input_note)).collect();
+    assert_eq!(inputs, [("Snare".into(), Some(31)), ("Snare Ghost".into(), Some(31)), ("Note 38 46-100".into(), Some(31))]);
+}
+
+#[test]
+fn a_new_sound_joins_its_lane_and_a_sound_taken_out_stays_out() {
+    let scratch = Scratch::new("velocity-join");
+    let mut kit = instrument(&scratch, "GGD Matt Garstka");
+    let preview = kit.preview();
+    kit.rebuild(&preview);
+    kit.act("Hats Pedal Chick", |row_index| DrumMapAction::UngroupRow { row_index });
+    let mut preview = kit.preview();
+    item(&mut preview, "Hats Open 1").split("Hats").unwrap();
+    kit.rebuild(&preview);
+    assert_eq!(kit.row("Hats Open 1 Soft").piece, kit.row("Hats Open 1").piece);
+    assert_eq!((kit.row("Hats Open 1").piece.as_deref(), kit.row("Hats Pedal Chick").piece), (Some("Hats"), None));
+    // Its own parts share a lane of their own.
+    let mut preview = kit.preview();
+    item(&mut preview, "Hats Pedal Chick").split("Hats").unwrap();
+    kit.rebuild(&preview);
+    assert_eq!(kit.row("Hats Pedal Chick Soft").piece.as_deref(), Some("Hats Pedal Chick"));
+    assert_eq!(kit.row("Hats Open 1").piece.as_deref(), Some("Hats"));
 }

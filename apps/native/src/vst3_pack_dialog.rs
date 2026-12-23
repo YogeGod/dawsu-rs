@@ -278,7 +278,9 @@ fn body_contents(ui: &mut egui::Ui, app: &mut Application, dialog: &mut PackDial
                     .suffix(" dBFS"),
             )
             .labelled_by(ceil_lbl)
-            .on_hover_text("The peak each file is brought to before your edits");
+            .on_hover_text(
+                "The peak each file is brought to before your edits. Sounds on one lane that unfolds keep their balance: the loudest gets this peak.",
+            );
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.add_enabled(!dialog.redo.is_empty(), egui::Button::new("Redo")).on_hover_text("Ctrl+Shift+Z").clicked() {

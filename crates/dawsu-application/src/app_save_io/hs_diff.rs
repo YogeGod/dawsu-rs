@@ -123,6 +123,9 @@ impl Application {
                 settings.drum_vst = Some(instrument.ok_or("Load the drum instrument before using the kit.")?);
                 settings.drum_map_json = Some(dawsu_hitsounding::drums::write_dawsudrum(&kit).map_err(|e| e.to_string())?);
                 settings.drum_view_enabled = Some(true);
+                // Lanes that unfold start folded, as after Rebuild from Instrument.
+                let pieces = kit.rows.iter().filter_map(|row| row.piece.as_deref()).map(crate::drum_view::piece_fold_key);
+                settings.lane_layout.get_or_insert_default().collapsed_families.extend(pieces);
                 plan.details.push(format!("Use {} with {} drum rows.", kit.name, kit.rows.len()));
             }
             if cancel.load(Ordering::Relaxed) {

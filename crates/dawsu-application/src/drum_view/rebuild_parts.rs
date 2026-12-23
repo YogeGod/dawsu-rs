@@ -12,6 +12,8 @@ use std::collections::HashSet;
 /// Where a rebuilt row belongs.
 pub(super) struct Placed {
     pub group: usize,
+    /// The sound it is a part of, counted over the ticked ones.
+    pub item: usize,
     pub piece: Option<String>,
     pub id: String,
     /// It can be the main sound of a new lane: a normal hit, not a choke or a part split off.
@@ -84,8 +86,8 @@ pub(super) fn new_row(id: String, name: &str, item: &RebuildKitItem, group: &Reb
 }
 
 impl DrumView {
-    /// Puts what the current map has into a detected kit: its names and velocities, and whether its
-    /// sounds share a lane. Rebuilding right away then changes nothing.
+    /// Puts what the current map has into a detected kit: its sounds, names and velocities, and
+    /// whether they share a lane. Rebuilding right away then changes nothing.
     pub(super) fn show_current_map(&self, app: &Application, preview: &mut RebuildKitPreview) {
         let Some(doc) = app.document() else { return };
         let Some(map) = self.kit_for(doc).filter(|kit| !kit.auto_detected).map(|kit| &kit.preset) else { return };
@@ -101,14 +103,22 @@ impl DrumView {
         let on_note = |note: u8| map.rows.iter().filter(move |r| r.midi_note == Some(note));
         let items = || preview.groups.iter().flat_map(|g| &g.items);
         // A note alone tells a renamed row only within the same kit.
-        let same_kit = map.name.eq_ignore_ascii_case(&preview.suggested_preset_name) || items().any(|item| on_note(item.midi_note).any(|r| named(r, item)));
+        let same_name = map.name.eq_ignore_ascii_case(&preview.suggested_preset_name);
+        let same_kit = same_name || items().any(|item| on_note(item.midi_note).any(|r| named(r, item)));
         let mut notes = [0usize; 128];
         items().for_each(|item| notes[usize::from(item.midi_note.min(127))] += 1);
         let confirmed = preview.source == RebuildKitSource::Confirmed;
         for group in &mut preview.groups {
             for item in &mut group.items {
                 let alone = same_kit && notes[usize::from(item.midi_note.min(127))] == 1;
-                if confirmed && alone && item.zones.follow(on_note(item.midi_note).map(zone_row).collect()) {
+                // A remembered split is only news to a map that has the note as one other sound.
+                if confirmed
+                    && alone
+                    && let [row] = on_note(item.midi_note).collect::<Vec<_>>()[..]
+                    && row.input_velocity.is_none()
+                    && item.zones.follow(zone_row(row))
+                {
+                    item.included = true;
                     continue;
                 }
                 let rows: Vec<&DrumRow> = on_note(item.midi_note).filter(|row| alone || named(row, item)).collect();
@@ -120,6 +130,9 @@ impl DrumView {
                 if let Some(zones) = all.or_else(one) {
                     item.zones = zones;
                 }
+                // A sound the map has is ticked. The same kit without it had it unticked.
+                let has = item.zones.zones().iter().any(|zone| map.rows.iter().any(|row| Some(&row.id) == zone.row.as_ref()));
+                item.included = has || (item.included && !same_name);
             }
             let ids: HashSet<&String> = group.items.iter().flat_map(|item| item.zones.zones()).filter_map(|zone| zone.row.as_ref()).collect();
             let rows: Vec<&DrumRow> = map.rows.iter().filter(|row| ids.contains(&row.id)).collect();
@@ -146,23 +159,27 @@ pub(super) fn arrange(preset: &mut DrumMap, before: Option<&DrumMap>, preview: &
         let sounds: Vec<&Placed> = placed.iter().filter(|p| (p.group, p.piece.as_ref()) == key).collect();
         let changed = group.one_lane_now != Some(group.one_lane);
         if !group.one_lane {
-            if changed {
+            if group.one_lane_now == Some(true) {
                 preset.rows.iter_mut().filter(|row| sounds.iter().any(|p| p.id == row.id)).for_each(|row| row.piece = None);
             }
             continue;
         }
-        if sounds.len() < 2 || !(changed || sounds.iter().any(|p| is_new(&p.id))) {
+        let name = key.1.map_or(group.name.as_str(), String::as_str);
+        let (new, old): (Vec<&Placed>, Vec<&Placed>) = sounds.iter().copied().partition(|p| is_new(&p.id));
+        if !changed && !old.is_empty() {
+            new.into_iter().for_each(|sound| join(preset, sound, &old, name, folds));
             continue;
         }
-        let at = |id: &String| preset.rows.iter().position(|r| r.id == *id);
-        let indices: Vec<usize> = sounds.iter().filter_map(|p| at(&p.id)).collect();
-        let was_piece = indices.iter().any(|&i| preset.rows[i].piece.is_some());
-        let name = key.1.map_or(group.name.as_str(), String::as_str);
+        if sounds.len() < 2 {
+            continue;
+        }
+        let indices: Vec<usize> = sounds.iter().filter_map(|p| row_of(preset, p)).collect();
+        let was_piece = !old.is_empty() && indices.iter().any(|&i| preset.rows[i].piece.is_some());
         let Ok(piece) = preset.group_rows_as(&indices, Some(name)) else { continue };
         if !was_piece {
             folds.push(piece);
         }
-        if sounds.iter().all(|p| is_new(&p.id))
+        if old.is_empty()
             && let Some(main) = sounds.iter().find(|p| p.main).and_then(|p| preset.rows.iter().position(|r| r.id == p.id))
         {
             let _ = preset.make_main_row(main);
@@ -171,6 +188,25 @@ pub(super) fn arrange(preset: &mut DrumMap, before: Option<&DrumMap>, preview: &
     // A removed sound can leave its lane with only one: an ordinary row again.
     let alone: Vec<usize> = (0..preset.rows.len()).filter(|&i| preset.rows[i].piece.as_deref().is_some_and(|p| preset.piece_rows(p).len() == 1)).collect();
     alone.into_iter().for_each(|i| preset.rows[i].piece = None);
+}
+
+fn row_of(preset: &DrumMap, sound: &Placed) -> Option<usize> {
+    preset.rows.iter().position(|r| r.id == sound.id)
+}
+
+/// Adds one new sound to the lane of the sound it was split from, else to the drum's lane. Sounds
+/// the mapper took out of that lane stay out.
+fn join(preset: &mut DrumMap, sound: &Placed, old: &[&Placed], name: &str, folds: &mut Vec<String>) {
+    let in_piece = |p: &&&Placed| row_of(preset, p).is_some_and(|i| preset.rows[i].piece.is_some());
+    let to = old.iter().find(|p| p.item == sound.item).or_else(|| old.iter().find(in_piece)).or(old.first());
+    let (Some(to), Some(at)) = (to.and_then(|p| row_of(preset, p)), row_of(preset, sound)) else { return };
+    let alone = preset.rows[to].piece.is_none();
+    let wanted = if preset.piece_rows(name).is_empty() { name.to_owned() } else { preset.rows[to].name.clone() };
+    if let Ok(piece) = preset.group_rows_as(&[to, at], Some(&wanted))
+        && alone
+    {
+        folds.push(piece);
+    }
 }
 
 /// A hit that was drawn at the velocity a row had, and the velocity it gets.

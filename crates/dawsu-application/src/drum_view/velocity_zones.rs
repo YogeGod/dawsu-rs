@@ -80,32 +80,22 @@ impl VelocityZones {
         Some(Self { zones: zones.collect(), base: base.to_owned(), edited: false, removed: Vec::new() })
     }
 
-    /// Lets these remembered parts continue the current map's `rows` of the same note: a part takes
-    /// the row with its name. `false` when a row fits no part; the map's own parts count then.
-    pub fn follow(&mut self, rows: Vec<ZoneRow>) -> bool {
-        let part_of = |row: &ZoneRow| match &self.zones[..] {
-            [_] if rows.len() == 1 => Some(0),
-            zones => zones.iter().position(|z| z.name.eq_ignore_ascii_case(&row.name)),
-        };
-        let parts: Vec<Option<usize>> = rows.iter().map(part_of).collect();
-        if parts.iter().enumerate().any(|(i, part)| part.is_none() || parts[..i].contains(part)) {
+    /// Lets these remembered parts split the one `row` that the current map has for the note: the
+    /// part with its name takes it. `false` when the map's own row counts: these are not several
+    /// parts, none has its name, or the row is one of them and the mapper merged the others.
+    pub fn follow(&mut self, row: ZoneRow) -> bool {
+        if self.zones.len() < 2 || self.zones.iter().any(|z| z.row.as_ref() == Some(&row.id)) {
             return false;
         }
-        let several = self.zones.len() > 1;
-        for (row, part) in rows.into_iter().zip(parts) {
-            let part = part.expect("checked above");
-            let (range, strength) = (self.input_range(part), self.strength(part));
-            let zone = &mut self.zones[part];
-            if several {
-                self.edited |= row.range != range || row.strength != strength;
-            } else {
-                // One sound keeps what the mapper set on its row.
-                (zone.name, zone.fixed) = (row.name, row.strength.is_some());
-                zone.velocity = row.strength.unwrap_or(DEFAULT_VELOCITY);
-            }
-            (zone.row, zone.has_hits) = (Some(row.id), row.has_hits);
-        }
+        let Some(zone) = self.zones.iter_mut().find(|z| z.name.eq_ignore_ascii_case(&row.name)) else { return false };
+        (zone.row, zone.has_hits) = (Some(row.id), row.has_hits);
+        self.edited = true;
         true
+    }
+
+    /// Makes the part on `row` the sound the note had before anyone split it.
+    pub fn set_first(&mut self, row: &str) {
+        self.zones.iter_mut().for_each(|zone| zone.first = zone.row.as_deref() == Some(row));
     }
 
     pub fn zones(&self) -> &[VelocityZone] {
@@ -318,14 +308,13 @@ mod tests {
     #[test]
     fn remembered_parts_take_the_rows_with_their_names() {
         let kit = || VelocityZones::from_rows("Snare", vec![row("Ghost", Some([1, 50]), Some(30)), row("Snare", Some([51, 127]), Some(100))]).unwrap();
-        let current = |id: &str, name: &str, range, strength| ZoneRow { name: name.into(), ..row(id, range, strength) };
+        let current = |id: &str, name: &str| ZoneRow { name: name.into(), ..row(id, None, None) };
         let mut zones = kit();
-        assert!(zones.follow(vec![current("now", "snare", None, None)]) && zones.is_edited(), "the snare gives up its soft half");
+        assert!(zones.follow(current("now", "snare")) && zones.is_edited(), "the snare gives up its soft half");
         assert_eq!(zones.zones().iter().map(|z| z.row.as_deref().unwrap()).collect::<Vec<_>>(), ["Ghost", "now"]);
-        let mut zones = kit();
-        assert!(zones.follow(vec![current("a", "Ghost", Some([1, 50]), Some(30)), current("b", "Snare", Some([51, 127]), Some(100))]));
-        assert!(!zones.is_edited(), "the map has these parts already");
-        assert!(!kit().follow(vec![current("a", "Rimshot", None, None)]));
+        assert!(!kit().follow(current("a", "Rimshot")));
+        assert!(!kit().follow(current("Snare", "Snare")), "the mapper merged the parts of this kit");
+        assert!(!VelocityZones::new("Snare").follow(current("a", "Snare")));
     }
 
     #[test]
