@@ -240,8 +240,8 @@ pub struct RestoredLinks {
 }
 
 /// Matches the project's saved link record against `file` and `hits` without mutating editor state.
-/// When osu! saved the file since the last Save here, and moved it all by `step` ms, a link comes
-/// back only where exactly one hit can be the one it was on.
+/// When osu! saved the file since the last Save here, and moved all or a later part of it by `step`
+/// ms, a link comes back only where exactly one hit can be the one it was on.
 pub fn restore_links(file: &OsuFile, hits: &Hitsounds, links: &Links, step: i64) -> RestoredLinks {
     let digest = sha256_hex(file.original_bytes());
     let same_file = links.for_digest(&digest);
@@ -270,7 +270,10 @@ pub fn restore_links(file: &OsuFile, hits: &Hitsounds, links: &Links, step: i64)
         };
         let found = applied.and_then(|applied| {
             let moment = match saved.object {
-                _ if same_file.is_none() => only_match(hits, saved, &applied, step),
+                _ if same_file.is_none() => {
+                    let stayed = saved.object.filter(|_| step != 0).and_then(|number| only_match(hits, saved, &applied, 0, Some(objects.get(number)?.line())));
+                    stayed.or_else(|| only_match(hits, saved, &applied, step, None))
+                }
                 Some(ordinal) => {
                     let line = objects.get(ordinal)?.line();
                     // A kept record's ordinal may name another object now, so the time must match too.
@@ -311,14 +314,15 @@ pub fn restore_links(file: &OsuFile, hits: &Hitsounds, links: &Links, step: i64)
     RestoredLinks { placements: Some(restored), kept, warning }
 }
 
-/// The one moment of a file that osu! saved since that `saved` can be on. A link on an object moves
-/// with the map by `step` ms; loose hits are not in the map, so they and their links stay.
-fn only_match(hits: &Hitsounds, saved: &PlacementRecord, applied: &[Applied], step: i64) -> Option<usize> {
+/// The one moment of a file that osu! saved since that `saved` can be on, only on the object at
+/// `line` when that is given. A link on an object moves with the map by `step` ms; loose hits are
+/// not in the map, so they and their links stay.
+fn only_match(hits: &Hitsounds, saved: &PlacementRecord, applied: &[Applied], step: i64, line: Option<LineId>) -> Option<usize> {
     let time = f64::from_bits(saved.time_bits) + if saved.object.is_some() { step as f64 } else { 0.0 };
     let adds = applied.iter().any(|a| a.added);
     let mut found = hits.moments().iter().enumerate().filter(|(_, m)| {
         let same_place = match location(m.place()) {
-            Some((_, node)) => saved.object.is_some() && node == saved.node,
+            Some((on, node)) => saved.object.is_some() && node == saved.node && line.is_none_or(|line| line == on),
             None => saved.object.is_none(),
         };
         same_place && (m.time().ms() - time).abs() <= 1.0 && applied.iter().any(|a| (a.added || !adds) && m.has_hit(&a.lane))
@@ -378,6 +382,8 @@ mod tests {
         assert_eq!((on(&followed), followed.kept.len(), followed.warning), (Some(vec![1]), 0, None));
         let (moved, now) = read(text.replace(",1000,", ",1006,"));
         assert_eq!(on(&restore_links(&moved, &now, &links, 6)), Some(vec![0]));
+        let (later, now) = read(format!("{text}100,100,2300,1,0,0:0:0:0:\n"));
+        assert_eq!(on(&restore_links(&later, &now, &links, 300)), Some(vec![0]), "only a later part moved");
 
         // Where it is not certain, the link stays kept and is named: another time, another sound,
         // two hits that could be it, no object any more.

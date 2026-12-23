@@ -14,7 +14,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-/// At most this many recorded points vote for how far the whole map moved.
+/// At most this many recorded points vote for how far osu! moved the map.
 const VOTERS: usize = 200;
 /// Fewer hits than this that moved alike prove nothing.
 const MIN_VOTES: usize = 3;
@@ -41,6 +41,17 @@ pub(crate) struct Point {
     pub key: Key,
 }
 
+impl Point {
+    /// The number of its object and, on a slider, the part of it.
+    fn place(&self) -> (usize, Option<usize>) {
+        (self.object, if let Key::Hit(node, _) = self.key { node } else { None })
+    }
+
+    fn is_at(&self, time: f64) -> bool {
+        (self.time - time).abs() < 1.0
+    }
+}
+
 /// The number of each object of `file`.
 pub(crate) fn numbers(file: &OsuFile) -> HashMap<LineId, usize> {
     file.hit_objects().iter().enumerate().map(|(number, object)| (object.line(), number)).collect()
@@ -56,90 +67,131 @@ pub(crate) fn hit_points(hits: &Hitsounds, numbers: &HashMap<LineId, usize>) -> 
     hits.moments().iter().filter_map(point).collect()
 }
 
-/// The recorded hits that found an alike one at the same distance.
+/// What speaks for one distance.
 #[derive(Default)]
 struct Votes {
-    count: usize,
-    /// When those of them played that found it on the object with their number.
-    by_number: Vec<f64>,
+    /// The hits with an alike one there.
+    alike: usize,
+    /// Those of them that no other hit can be taken for: the map has no more alike ones than were
+    /// recorded.
+    unique: usize,
+    /// The hits whose object, by its number, is there now, whatever it plays.
+    by_number: usize,
+    /// When those of them played at whose old time nothing plays now.
+    emptied: Vec<f64>,
 }
 
-/// By how many ms the whole map moved since the points were recorded, or 0 when that is not sure.
+/// By how many ms osu! moved the map, or a later part of it, since the points were recorded. 0
+/// when that is not sure.
 ///
-/// A rhythm repeats, so alike hits at one distance prove little: a hit that osu! changed or deleted
-/// has them, too. Only a hit whose old time is empty now votes, and more than half of all must
-/// agree. They are sure of a step to the objects with their numbers when no other step has as many
-/// votes, as one has when an object was added before them, and when they lie further apart than the
-/// step: behind a deleted part, the next one gets its numbers. They are also sure of a step so small
-/// that no other hit fits between, unless the numbers say something else as loudly.
-pub(crate) fn step(recorded: &[Point], now: &[Point]) -> i64 {
-    let mut alike = BTreeMap::<&Key, Vec<&Point>>::new();
-    for point in now {
-        alike.entry(&point.key).or_default().push(point);
-    }
-    let voters: Vec<_> = recorded.iter().step_by(recorded.len().div_ceil(VOTERS).max(1)).collect();
+/// Hits whose object, by its number, is still at its old time are left out: they stayed. So has one
+/// no vote that has an alike one at its old time. Each other hit votes for its distance to every
+/// alike one and to the object that has its number now. More than half must agree on one of the two.
+///
+/// Up to [`NEAR`] that is enough. A rhythm repeats, so a longer step must be the one of the
+/// numbers, no other may have as many alike hits, and it must leave old times empty that lie
+/// further apart than the step: behind a deleted part, the next one gets its numbers. Where a short
+/// and a long step both fit, only hits that nothing else can be taken for tell them apart.
+pub(crate) fn step<'a>(recorded: &'a [Point], now: &'a [Point]) -> i64 {
+    let places: HashMap<_, _> = now.iter().map(|now| (now.place(), now)).collect();
+    let stayed = |then: &&Point| places.get(&then.place()).is_some_and(|now| now.is_at(then.time));
+    let stayed: BTreeSet<_> = recorded.iter().filter(stayed).map(Point::place).collect();
+    let left = |points: &'a [Point]| points.iter().filter(|point| !stayed.contains(&point.place()));
+    let mut alike = BTreeMap::<&Key, (usize, Vec<&Point>)>::new();
+    left(recorded).for_each(|then| alike.entry(&then.key).or_default().0 += 1);
+    left(now).for_each(|now| alike.entry(&now.key).or_default().1.push(now));
+    let moved: Vec<_> = left(recorded).filter(|then| !alike[&then.key].1.iter().any(|now| now.is_at(then.time))).collect();
+    let voters: Vec<_> = moved.iter().step_by(moved.len().div_ceil(VOTERS).max(1)).collect();
     let enough = |votes: usize| votes >= MIN_VOTES && votes * 2 > voters.len();
     let mut votes = HashMap::<i64, Votes>::new();
     for then in &voters {
-        if now.iter().any(|now| (now.time - then.time).abs() < 1.0) {
-            continue;
-        }
-        let mut steps = BTreeMap::<i64, bool>::new();
-        for now in alike.get(&then.key).into_iter().flatten() {
-            *steps.entry((now.time - then.time).round() as i64).or_default() |= now.object == then.object;
-        }
-        for (step, by_number) in steps {
+        let step = |now: &&Point| (now.time - then.time).round() as i64;
+        let (count, alike) = &alike[&then.key];
+        for step in alike.iter().map(step).collect::<BTreeSet<_>>() {
             let votes = votes.entry(step).or_default();
-            votes.count += 1;
-            votes.by_number.extend(by_number.then_some(then.time));
+            votes.alike += 1;
+            votes.unique += usize::from(alike.len() <= *count);
+        }
+        if let Some(now_there) = places.get(&then.place()) {
+            let votes = votes.entry(step(now_there)).or_default();
+            votes.by_number += 1;
+            votes.emptied.extend((!now.iter().any(|now| now.is_at(then.time))).then_some(then.time));
         }
     }
-    let near = votes.iter().filter(|(step, votes)| step.unsigned_abs() <= NEAR && enough(votes.count));
-    let near = near.max_by_key(|(step, votes)| (votes.count, Reverse(step.unsigned_abs()), Reverse(**step)));
+    let near = votes.iter().filter(|(step, votes)| step.unsigned_abs() <= NEAR && enough(votes.alike));
+    let near = near.max_by_key(|(step, votes)| (votes.alike, Reverse(step.unsigned_abs()), Reverse(**step)));
     // Each hit finds one object with its number, so only one step can have more than half of them.
-    let Some((&step, sure)) = votes.iter().find(|(_, votes)| enough(votes.by_number.len())) else {
+    let Some((&step, sure)) = votes.iter().find(|(_, votes)| enough(votes.by_number)) else {
         return near.map_or(0, |(step, _)| *step);
     };
-    let others = votes.iter().filter(|(other, _)| **other != step).map(|(_, votes)| votes.count).max().unwrap_or(0);
-    let times = || sure.by_number.iter().copied();
-    let apart = times().fold(f64::MIN, f64::max) - times().fold(f64::MAX, f64::min);
+    if step.unsigned_abs() <= NEAR {
+        return step;
+    }
+    let others = votes.iter().filter(|(other, _)| **other != step).map(|(_, votes)| votes.alike).max().unwrap_or(0);
+    let emptied = || sure.emptied.iter().copied();
+    let apart = emptied().fold(f64::MIN, f64::max) - emptied().fold(f64::MAX, f64::min);
     match near {
-        _ if step.unsigned_abs() <= NEAR || sure.count > others && apart > step.unsigned_abs() as f64 => step,
-        Some((near, votes)) if votes.count > sure.count => *near,
+        Some((_, votes)) if !enough(votes.unique) => 0,
+        Some((near, votes)) if votes.alike > sure.alike => *near,
+        _ if sure.emptied.len() >= MIN_VOTES && sure.alike > others && apart > step.unsigned_abs() as f64 => step,
         _ => 0,
     }
 }
 
-/// Which point of `now` each recorded point is, on a map that moved by `step`. Both lists are in
-/// the order of the file. Alike points are told apart by that order, but only when there are
-/// exactly as many as were recorded.
+/// Which point of `now` each recorded point is, on a map of which osu! moved all or a later part by
+/// `step`. Both lists are in the order of the file. Alike points are told apart by that order, but
+/// only when there are exactly as many as were recorded.
 pub(crate) fn matched(recorded: &[Point], now: &[Point], step: i64) -> Vec<Option<usize>> {
     let mut by_ms = BTreeMap::<(&Key, i64), Vec<usize>>::new();
     for (index, point) in now.iter().enumerate() {
         by_ms.entry((&point.key, point.time.floor() as i64)).or_default().push(index);
     }
-    let mut wanted = BTreeMap::<Vec<usize>, Vec<usize>>::new();
-    let mut wishes = HashMap::<usize, usize>::new();
-    for (index, point) in recorded.iter().enumerate() {
-        let time = point.time + step as f64;
-        let ms = time.floor() as i64;
-        let mut found: Vec<_> = (ms.saturating_sub(1)..=ms.saturating_add(1))
-            .filter_map(|ms| by_ms.get(&(&point.key, ms)))
-            .flatten()
-            .copied()
-            .filter(|index| (now[*index].time - time).abs() <= 1.0)
-            .collect();
-        found.sort_unstable();
-        found.iter().for_each(|index| *wishes.entry(*index).or_default() += 1);
-        wanted.entry(found).or_default().push(index);
-    }
     let mut matches = vec![None; recorded.len()];
-    for (found, by) in wanted {
-        if found.len() == by.len() && found.iter().all(|index| wishes[index] == by.len()) {
-            by.into_iter().zip(found).for_each(|(recorded, now)| matches[recorded] = Some(now));
+    let mut taken = vec![false; now.len()];
+    // First those that did not move, by the number of their object: after a move by whole beats
+    // others play at the old times. A short move leaves no room for others there.
+    let tries: &[(i64, bool)] = match step.unsigned_abs() {
+        0 => &[(0, false)],
+        1..=NEAR => &[(0, true), (step, false), (0, false)],
+        _ => &[(0, true), (step, false)],
+    };
+    for (by, same_number) in tries {
+        let mut wanted = BTreeMap::<Vec<usize>, Vec<usize>>::new();
+        let mut wishes = HashMap::<usize, usize>::new();
+        for (index, then) in recorded.iter().enumerate().filter(|(index, _)| matches[*index].is_none()) {
+            let time = then.time + *by as f64;
+            let ms = time.floor() as i64;
+            let mut found: Vec<_> = (ms.saturating_sub(1)..=ms.saturating_add(1))
+                .filter_map(|ms| by_ms.get(&(&then.key, ms)))
+                .flatten()
+                .copied()
+                .filter(|index| !taken[*index] && (now[*index].time - time).abs() <= 1.0 && (!same_number || now[*index].object == then.object))
+                .collect();
+            found.sort_unstable();
+            found.iter().for_each(|index| *wishes.entry(*index).or_default() += 1);
+            wanted.entry(found).or_default().push(index);
+        }
+        for (found, wanting) in wanted {
+            if found.len() == wanting.len() && found.iter().all(|index| wishes[index] == wanting.len()) {
+                for (recorded, now) in wanting.into_iter().zip(found) {
+                    (matches[recorded], taken[now]) = (Some(now), true);
+                }
+            }
         }
     }
     matches
+}
+
+/// When each recorded point plays now. One without a match moved as the last one before it that
+/// has one.
+pub(crate) fn times_now(recorded: &[Point], now: &[Point], matches: &[Option<usize>], step: i64) -> Vec<f64> {
+    let by = |(then, found): (&Point, &Option<usize>)| found.map(|found| if now[found].is_at(then.time) { 0.0 } else { step as f64 });
+    let mut last = recorded.iter().zip(matches).find_map(by).unwrap_or(step as f64);
+    let time = |(then, found)| {
+        last = by((then, found)).unwrap_or(last);
+        then.time + last
+    };
+    recorded.iter().zip(matches).map(time).collect()
 }
 
 /// What became of the layered hits on a map that osu! saved since they were stored.
@@ -221,15 +273,17 @@ impl Revision {
             circles_by_time(file).into_values().flat_map(|lines| lines.iter().map(|line| (*line, lines.len() == 1)).collect::<Vec<_>>()).collect();
         let now = hit_points(document.composer.hitsounds(), &numbers(file));
         let recorded: Vec<_> = self.moments.iter().map(AuthoredMoment::point).collect();
+        let matches = matched(&recorded, &now, step);
+        let times = times_now(&recorded, &now, &matches, step);
         let (mut moments, mut layers, mut split) = (Vec::new(), Layers::default(), BTreeSet::new());
-        for ((saved, point), found) in self.moments.iter().zip(&recorded).zip(matched(&recorded, &now, step)) {
+        for ((saved, time), found) in self.moments.iter().zip(&times).zip(matches) {
             let followed = found.and_then(|found| {
                 let line = objects[now[found].object].line();
                 let alone = centered.get(&line).copied();
                 Some((saved.moved_to(now[found].object, now[found].time, alone, file)?, line))
             });
             let Some((moment, line)) = followed else {
-                layers.missed.push(point.time + step as f64);
+                layers.missed.push(*time);
                 continue;
             };
             if moment.authored_time_bits.is_some() {
@@ -242,7 +296,7 @@ impl Revision {
         }
         // Hits inside one ms are stored as a whole with the loose hits beside them: all or none.
         if self.moments.iter().filter(|moment| !moment.source_moments.is_empty()).count() != split.len() {
-            return (None, Layers { missed: recorded.iter().map(|point| point.time + step as f64).collect(), ..Layers::default() });
+            return (None, Layers { missed: times, ..Layers::default() });
         }
         let split_ownership = HsCircleOwnership::capture(file, file.original_bytes(), &split);
         let followed = Self { map_digest: digest, moments, split_loose: self.split_loose.clone(), split_ownership };
@@ -383,6 +437,41 @@ mod tests {
         assert_eq!(step(&recorded, &half_way), 700, "most objects have their number");
     }
 
+    /// 200 circles in the rhythm of a song: one, two, five, two and one half beats apart.
+    fn song() -> Vec<i64> {
+        let gaps = [250, 500, 1250, 500, 250].into_iter().cycle();
+        gaps.scan(1000, |next, gap| Some(std::mem::replace(next, *next + gap))).take(200).collect()
+    }
+
+    #[test]
+    fn a_later_part_that_moved_is_followed_and_the_rest_is_found_where_it_was() {
+        let recorded = circles(song());
+        // Moved by whole beats, most circles play where another one played before.
+        for (from, by) in [(0, 500), (0, -500), (40, 10), (120, 10), (120, -10), (120, 300), (120, 500), (190, 500)] {
+            let now = circles(song().into_iter().enumerate().map(|(n, time)| if n < from { time } else { time + by }));
+            assert_eq!(step(&recorded, &now), by, "from circle {from} by {by} ms");
+            assert!(matched(&recorded, &now, by).into_iter().eq((0..200).map(Some)), "from circle {from} by {by} ms");
+        }
+        // The same with one circle on every half beat, as in many hitsound difficulties.
+        let steady = |by: i64| circles((0..200).map(|n| 250 * n + if n < 120 { 0 } else { by }));
+        for by in [10, 62, 255, 300] {
+            assert_eq!(step(&steady(0), &steady(by)), by);
+            assert!(matched(&steady(0), &steady(by), by).into_iter().eq((0..200).map(Some)), "{by} ms");
+        }
+    }
+
+    #[test]
+    fn a_short_and_a_long_move_that_both_fit_are_not_told_apart_by_alike_hits() {
+        let recorded = steady([3, 5, 7, 9], 0, 0);
+        // A long one ends 6 ms behind the next slider, or a slider was added before a short one.
+        // One of the recorded hits changed as well.
+        for (by, added_before) in [(1006, 0), (6, 1)] {
+            let mut now = steady(0..14, by, added_before);
+            now[9].key = Key::Hit(Some(1), vec![("Skin|normal-hitfinish".into(), 70)]);
+            assert_eq!(step(&recorded, &now), 0, "{by} ms, {added_before} added");
+        }
+    }
+
     #[test]
     fn alike_hits_further_on_are_no_move_when_osu_changed_or_deleted_the_recorded_ones() {
         let recorded = steady([1, 3, 5], 0, 0);
@@ -421,7 +510,8 @@ mod tests {
         let recorded = [hit(1000., 70), hit(2466.67, 70)];
         assert_eq!(matched(&recorded, &[hit(1000., 70), hit(2467.3, 70)], 0), [Some(0), Some(1)], "osu! rounds a slider's length");
         assert_eq!(matched(&recorded, &[hit(1000., 71), hit(2468., 70)], 0), [None, None], "another volume, another time");
-        assert_eq!(matched(&recorded, &[hit(1006., 70), hit(1000., 70), hit(2472.67, 70)], 6), [Some(0), Some(2)]);
+        let another = Point { object: 5, ..hit(1000., 70) };
+        assert_eq!(matched(&recorded, &[hit(1006., 70), another, hit(2472.67, 70)], 6), [Some(0), Some(2)]);
         assert_eq!(matched(&recorded[..1], &[hit(1000., 70), hit(1000., 70)], 0), [None], "one recorded, two there");
         let twice = [hit(1000., 70), hit(1000., 70)];
         assert_eq!(matched(&twice, &twice, 0), [Some(0), Some(1)], "as many as were recorded, in the order of the file");

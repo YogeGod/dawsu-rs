@@ -1,6 +1,7 @@
 //! Which circles of a difficulty dawsu! made in Hitsounding mode. Only those leave the map when
 //! their last hit is erased.
 
+use crate::gain_recovery::follow::{Key, Point, matched, numbers};
 use dawsu_foundation::digest::sha256_hex;
 use dawsu_osu_format::{HitObject, LineId, ObjectKind, OsuFile};
 use serde::{Deserialize, Serialize};
@@ -37,9 +38,10 @@ impl HsCircleOwnership {
         self
     }
 
-    /// The number in the file and the time of each circle that was alone at its time.
-    pub(crate) fn times(&self) -> impl Iterator<Item = (usize, i64)> + '_ {
-        self.object_ordinals.iter().zip(self.times.iter().flatten()).filter_map(|(ordinal, time)| Some((*ordinal, (*time)?)))
+    /// Each circle that was alone at its time.
+    pub(crate) fn points(&self) -> impl Iterator<Item = Point> + '_ {
+        let circles = self.object_ordinals.iter().zip(self.times.iter().flatten());
+        circles.filter_map(|(ordinal, time)| Some(Point { time: (*time)? as f64, object: *ordinal, key: Key::Circle }))
     }
 
     pub(crate) fn verified_lines(&self, file: &OsuFile) -> BTreeSet<LineId> {
@@ -54,19 +56,15 @@ impl HsCircleOwnership {
             .unwrap_or_default()
     }
 
-    /// As [`Self::verified_lines`], also for a `file` that osu! saved since and moved by `step` ms:
-    /// the one circle that dawsu! could have made at each time.
+    /// As [`Self::verified_lines`], also for a `file` that osu! saved since, and of which it moved
+    /// all or a later part by `step` ms: the one circle that dawsu! could have made at each time.
     pub(crate) fn followed_lines(&self, file: &OsuFile, step: i64) -> BTreeSet<LineId> {
         if self.is_for(file) {
             return self.verified_lines(file);
         }
-        let circles = circles_by_time(file);
-        self.times()
-            .filter_map(|(_, time)| match circles.get(&time.saturating_add(step)).map(Vec::as_slice) {
-                Some([line]) => Some(*line),
-                _ => None,
-            })
-            .collect()
+        let (objects, now) = (file.hit_objects(), circle_points(file));
+        let recorded: Vec<_> = self.points().collect();
+        matched(&recorded, &now, step).into_iter().flatten().map(|found| objects[now[found].object].line()).collect()
     }
 
     pub(crate) fn is_for(&self, file: &OsuFile) -> bool {
@@ -77,6 +75,13 @@ impl HsCircleOwnership {
 /// Whether HS mode could have made `object`: a circle in the middle of the screen.
 fn owned_circle(object: &HitObject) -> bool {
     matches!(object.kind(), ObjectKind::Circle) && object.x() == 256.0 && object.y() == 192.0
+}
+
+/// The circles HS mode could have made, to find those among them that it did make.
+pub(crate) fn circle_points(file: &OsuFile) -> Vec<Point> {
+    let numbers = numbers(file);
+    let circles = circles_by_time(file).into_iter().flat_map(|(time, lines)| lines.into_iter().map(move |line| (time, line)));
+    circles.map(|(time, line)| Point { time: time as f64, object: numbers[&line], key: Key::Circle }).collect()
 }
 
 /// The circles HS mode could have made, by the whole ms of the song they play at.

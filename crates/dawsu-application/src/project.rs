@@ -15,7 +15,7 @@ use std::{
 mod ownership;
 mod source_backup;
 
-pub(crate) use ownership::{HsCircleOwnership, circles_by_time};
+pub(crate) use ownership::{HsCircleOwnership, circle_points, circles_by_time};
 
 const VERSION: u32 = 1;
 const SOURCE_MOMENTS_VERSION: u32 = 2;

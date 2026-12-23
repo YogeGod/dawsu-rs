@@ -3,7 +3,7 @@
 
 use super::drum_round_trip::{KICK, RIDE, SNARE, fixture, voices};
 use super::*;
-use crate::tests::{forget_circle_times, moved_in_osu};
+use crate::tests::{forget_circle_times, later_part_moved_in_osu, moved_in_osu};
 use dawsu_foundation::digest::sha256_hex;
 use std::fs;
 
@@ -236,6 +236,37 @@ fn layers_move_with_a_small_offset_also_when_osu_added_an_object_before_them() {
     let now: Voices = voices(&app).into_iter().filter(|voice| voice.0 != 506).collect();
     assert_eq!(now, expected);
     assert!(app.warnings().is_empty(), "{:?}", app.warnings());
+}
+
+#[test]
+fn layers_and_own_circles_stay_in_the_part_that_osu_did_not_move() {
+    for (from, ms) in [(2500, 10), (2500, 300), (1500, -10)] {
+        let scratch = Scratch::new("osu-later-part");
+        // The kick at 2000 needs no layers: only its time says that dawsu! made the circle.
+        let (path, expected) = saved(&scratch, &format!("{CLICKS}\n2000,Kick R,100"));
+        let own_circles = |app: &Application| app.document().unwrap().owned_hs_circles.len();
+        let made = own_circles(&cold(&scratch, &path));
+        in_osu(&path, |text| later_part_moved_in_osu(&text, from, ms));
+        let osu = fs::read(&path).unwrap();
+        let expected: Voices = expected.into_iter().map(|(time, lane, volume)| (if time < from { time } else { time + ms }, lane, volume)).collect();
+        let mut app = cold(&scratch, &path);
+        assert_eq!(voices(&app), expected, "from {from} by {ms} ms");
+        assert_eq!(own_circles(&app), made, "from {from} by {ms} ms");
+        assert!(app.warnings().is_empty(), "{:?}", app.warnings());
+        save_through_summary(&mut app, scratch.path("backups"));
+        assert_eq!(fs::read(&path).unwrap(), osu);
+        assert!(kept_pairs(&scratch, &osu).is_empty(), "nothing was lost, so nothing is kept aside");
+        assert_eq!(voices(&cold(&scratch, &path)), expected, "from {from} by {ms} ms");
+    }
+}
+
+#[test]
+fn a_changed_hit_is_named_where_it_is_when_only_a_later_part_moved() {
+    let scratch = Scratch::new("osu-later-part-changed");
+    let (path, _) = saved(&scratch, CLICKS);
+    in_osu(&path, |text| later_part_moved_in_osu(&other_volume(other_volume(text, 1000), 3000), 2500, 300));
+    let app = cold(&scratch, &path);
+    assert!(says(&app, "2 hits changed in osu!") && says(&app, ": 00:01.000, 00:03.300. All"), "{:?}", app.warnings());
 }
 
 /// Sliders a second apart. `end` is what osu! writes behind those at an even second.

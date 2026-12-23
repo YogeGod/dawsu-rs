@@ -2,7 +2,7 @@
 //! onto the changed file, and says what osu! changed. Nothing is written.
 
 use crate::gain_recovery::{self, follow};
-use crate::project::{Project, SessionSettings, circles_by_time};
+use crate::project::{Project, SessionSettings, circle_points};
 use crate::{Document, OpenNote};
 use dawsu_foundation::digest::sha256_hex;
 use std::collections::BTreeSet;
@@ -14,7 +14,7 @@ const NAMED: usize = 5;
 /// What became of the stored records of an opened map.
 #[derive(Default)]
 pub(super) struct Followed {
-    /// By how many ms osu! moved the whole map.
+    /// By how many ms osu! moved the whole map, or a later part of it.
     pub(super) step: i64,
     layers: follow::Layers,
     /// Names the left-out hits that osu! changed, when the others are put back.
@@ -57,13 +57,10 @@ fn step(document: &Document, settings: &SessionSettings) -> i64 {
     recorded.extend(settings.unwritten.iter().flat_map(|left_out| left_out.points()));
     // A circle whose hits are recorded, too, is one witness and not two.
     let hits: BTreeSet<_> = recorded.iter().map(|point| point.time.round() as i64).collect();
-    let circle = |(object, time): (usize, i64)| follow::Point { time: time as f64, object, key: follow::Key::Circle };
-    let circles = settings.hs_circle_ownership.iter().flat_map(|circles| circles.times());
-    recorded.extend(circles.filter(|(_, time)| !hits.contains(time)).map(circle));
-    let numbers = follow::numbers(&document.file);
-    let mut now = follow::hit_points(document.composer.hitsounds(), &numbers);
-    let circles = circles_by_time(&document.file).into_iter().flat_map(|(time, lines)| lines.into_iter().map(move |line| (line, time)));
-    now.extend(circles.filter_map(|(line, time)| Some(circle((*numbers.get(&line)?, time)))));
+    let circles = settings.hs_circle_ownership.iter().flat_map(|circles| circles.points());
+    recorded.extend(circles.filter(|circle| !hits.contains(&(circle.time as i64))));
+    let mut now = follow::hit_points(document.composer.hitsounds(), &follow::numbers(&document.file));
+    now.extend(circle_points(&document.file));
     follow::step(&recorded, &now)
 }
 

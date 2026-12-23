@@ -98,6 +98,11 @@ fn save_through_summary(app: &mut Application, backups: PathBuf) {
 
 /// `text` as osu! saves it after every object and timing line moved by `ms`.
 pub(crate) fn moved_in_osu(text: &str, ms: i64) -> String {
+    later_part_moved_in_osu(text, i64::MIN, ms)
+}
+
+/// The same for what plays at `from` or later. The part before it stays.
+pub(crate) fn later_part_moved_in_osu(text: &str, from: i64, ms: i64) -> String {
     let mut section = "";
     let mut out = String::new();
     for line in text.lines() {
@@ -110,7 +115,7 @@ pub(crate) fn moved_in_osu(text: &str, ms: i64) -> String {
             _ => usize::MAX,
         };
         let mut fields: Vec<_> = line.split(',').map(str::to_owned).collect();
-        if let Some(time) = fields.get(at).and_then(|field| field.parse::<i64>().ok()) {
+        if let Some(time) = fields.get(at).and_then(|field| field.parse::<i64>().ok()).filter(|time| *time >= from) {
             fields[at] = (time + ms).to_string();
         }
         out.push_str(&fields.join(","));

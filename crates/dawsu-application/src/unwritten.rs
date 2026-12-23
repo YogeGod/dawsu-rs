@@ -3,7 +3,7 @@
 //! promoted after it, and names each part by its object's ordinal in the written file.
 
 use super::Document;
-use super::gain_recovery::follow::{Key, Plays, Point, hit_points, matched, numbers};
+use super::gain_recovery::follow::{Key, Plays, Point, hit_points, matched, numbers, times_now};
 use super::project::{lane_identity, lane_key};
 use super::roll_back::{Held, LeftOut, MomentState, Part};
 use dawsu_foundation::{SampleIdentity, SampleSet, digest::sha256_hex};
@@ -138,10 +138,12 @@ impl Unwritten {
         let (known, unknown): (Vec<_>, Vec<_>) = current.moments.iter().partition(|saved| saved.plays.is_some());
         missed.moments.extend(unknown.into_iter().cloned());
         let points: Vec<_> = known.iter().filter_map(|saved| saved.point()).collect();
-        for (saved, found) in known.into_iter().zip(matched(&points, &now, step)) {
+        let matches = matched(&points, &now, step);
+        let times = times_now(&points, &now, &matches, step);
+        for ((saved, found), time) in known.into_iter().zip(matches).zip(times) {
             match found.map(|found| &now[found]) {
                 Some(found) => record.moments.push(MomentRecord { object: found.object, time_bits: found.time.to_bits(), ..saved.clone() }),
-                None => missed.moments.push(MomentRecord { time_bits: moved(saved.time_bits, step), ..saved.clone() }),
+                None => missed.moments.push(MomentRecord { time_bits: time.to_bits(), ..saved.clone() }),
             }
         }
 
@@ -188,10 +190,6 @@ fn not_put_back(records: &[&Record]) -> String {
         "The difficulty changed outside dawsu!, so the moments the last Save left out were not put back ({}). The project keeps them until the next Save.",
         named.join(", ")
     )
-}
-
-fn moved(time_bits: u64, step: i64) -> u64 {
-    (f64::from_bits(time_bits) + step as f64).to_bits()
 }
 
 fn plays_of(hits: &[HitRecord]) -> Plays {
