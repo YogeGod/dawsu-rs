@@ -302,6 +302,17 @@ test("parsePorcelainZ parses NUL-delimited entries including spaces, arrows, ren
   );
 });
 
+test("isRustAffectingPath counts every file that Rust tests read or embed next to the code", () => {
+  for (const path of [
+    "native/vst3-host/host.cpp",
+    "crates/dawsu-sound-sets/hitsound-packs/kick.wav",
+    "crates/dawsu-application/src/tests/project_workflow/drum_clicks.csv",
+    ".agents/skills/test-helper/mockup-template.html",
+  ]) {
+    assert.equal(isRustAffectingPath(path), true, path);
+  }
+});
+
 test("isRustAffectingPath counts tools/semver-pe.ps1, which dawsu-updater tests include and run", () => {
   assert.equal(isRustAffectingPath("tools/semver-pe.ps1"), true);
   assert.equal(isRustAffectingPath("tools\\semver-pe.ps1"), true);
@@ -345,6 +356,8 @@ test("affectedPackages tests everything when a change is not clearly inside one 
     "crates/dawsu-audio/Cargo.toml",
     "crates/dawsu-audio/build.rs",
     "crates/dawsu-deleted/src/lib.rs",
+    ".agents/skills/test-helper/mockup-template.html",
+    "apps/native/assets/fonts/Lato-Regular.ttf",
   ]) {
     assert.equal(affectedPackages(["apps/native/src/roll.rs", path], samplePackages), null, path);
   }
@@ -368,6 +381,7 @@ test("touchesTestHelper finds helper code by folder and by feature name", () => 
   assert.equal(touchesTestHelper(["apps/native/src/smoke_tests/test_helper_report.rs"], read), true);
   assert.equal(touchesTestHelper(["apps/native/src/menus.rs"], read), true);
   assert.equal(touchesTestHelper(["apps/native/src/roll.rs", "crates/dawsu-audio/src/lib.rs"], read), false);
+  assert.equal(touchesTestHelper(["crates/dawsu-application/src/preferences.rs"], () => "pub struct HelperPreferences {"), true);
 });
 
 test("rustSteps keeps every step in full mode and narrows only the slow ones", () => {

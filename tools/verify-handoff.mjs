@@ -46,6 +46,9 @@ export function resolveTargetDir({ envTargetDir = "", metadataTargetDir = "", re
   return join(repoDir, "target");
 }
 
+// Embedded by a dawsu-test-helper test, although it sits outside every crate.
+const MOCKUP_TEMPLATE = ".agents/skills/test-helper/mockup-template.html";
+
 export function isRustAffectingPath(filePath) {
   const normalized = String(filePath ?? "")
     .replaceAll("\\", "/")
@@ -55,24 +58,16 @@ export function isRustAffectingPath(filePath) {
   if (/(?:^|\/)(?:Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|\.?clippy\.toml)$/.test(normalized)) return true;
   if (normalized.startsWith(".cargo/")) return true;
   if (
-    normalized.startsWith("apps/native/assets/") ||
-    normalized.startsWith("apps/native/icons/") ||
-    normalized.startsWith("apps/native/src/cases/") ||
+    // Tests read or embed all kinds of files here: icons, sounds, CSV cases, the VST3 host source.
+    (/^(?:crates|apps|native)\//.test(normalized) && !normalized.endsWith(".md")) ||
+    normalized === MOCKUP_TEMPLATE ||
     normalized.startsWith("assets/osu-defaults-cc-by-nc/") ||
     normalized === "installer/dawsu.iss" ||
     normalized === "tools/semver-pe.ps1"
   ) {
     return true;
   }
-  if (
-    !normalized.endsWith(".md") &&
-    (normalized.startsWith("crates/dawsu-hitsounding/drum-map-presets/") ||
-      normalized.startsWith("tests/fixtures/") ||
-      /^(?:crates|apps)\/[^/]+\/tests\//.test(normalized))
-  ) {
-    return true;
-  }
-  return false;
+  return normalized.startsWith("tests/fixtures/") && !normalized.endsWith(".md");
 }
 
 // The builds without default features (step 4b). The workspace check alone is not enough: apps/ui-workbench
@@ -147,6 +142,8 @@ export function affectedPackages(changedPaths, packages) {
   };
   for (const changed of changedPaths) {
     const path = String(changed).replaceAll("\\", "/");
+    // Embedded by dawsu-test-helper, which does not depend on the crate or folder they sit in.
+    if (path === MOCKUP_TEMPLATE || path.startsWith("apps/native/assets/fonts/")) return null;
     const dir = path.match(/^(?:crates|apps)\/[^/]+(?=\/)/)?.[0];
     if (!dir) {
       if (path.endsWith(".md") || /^(?:docs|\.claude|\.agents|\.github)\//.test(path)) continue;
@@ -167,7 +164,7 @@ export function touchesTestHelper(changedPaths, readText) {
   return changedPaths.some(changed => {
     const path = String(changed).replaceAll("\\", "/");
     if (path.startsWith("crates/dawsu-test-helper/") || path.includes("/test_helper")) return true;
-    return path.startsWith("apps/native/") && path.endsWith(".rs") && /(?:test|beta)-helper/.test(readText(path));
+    return /^(?:apps\/native|crates\/dawsu-application)\/.*\.rs$/.test(path) && /(?:test|beta)-helper|HelperPreferences/.test(readText(path));
   });
 }
 
@@ -192,7 +189,7 @@ export function rustSteps({ affected = null, helperTouched = true, nextest = fal
       : { label: "Editor build (cargo build -p dawsu-native --locked)", args: ["build", "-p", "dawsu-native", "--locked"] },
     ...FEATURE_OFF_CHECKS,
     helperLints,
-    affected && !helperTouched ? { ...helperTests, skip: "no GUI Test Helper code changed; GitHub runs them" } : helperTests,
+    affected && !helperTouched ? { ...helperTests, skip: "no changed file names the GUI Test Helper; GitHub runs them" } : helperTests,
   ];
 }
 
@@ -610,11 +607,15 @@ function main() {
   }
 
   // Note the pass only for exactly the commit that was checked: clean before, clean and unmoved after.
+  // Never after skipped Rust checks: the next run must still look at the files this one left out.
   const endStatus = git(["status", "--porcelain"]);
   const clean = statusRes.status === 0 && dirtyLines.length === 0 && endStatus.status === 0 && endStatus.stdout.trim() === "";
   const passedFile = passedCommitsFile();
-  if (!opts.uiOnly && clean && fullHead && passedFile && git(["rev-parse", "HEAD"]).stdout?.trim() === fullHead) {
+  if (skipRustChecks || !fullHead || !passedFile) return;
+  if (clean && git(["rev-parse", "HEAD"]).stdout?.trim() === fullHead) {
     if (!readPassedCommits().has(fullHead)) appendFileSync(passedFile, `${fullHead}\n`);
+  } else {
+    console.log("NOTE: files or HEAD changed before or during this run, so the next --auto run cannot start from it.");
   }
 }
 
