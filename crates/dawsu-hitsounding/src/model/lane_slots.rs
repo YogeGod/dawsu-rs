@@ -14,6 +14,14 @@ impl Hitsounds {
         }
     }
 
+    /// Puts these bindings in place of all there are.
+    pub fn restore_lane_slots(&mut self, slots: impl IntoIterator<Item = (SampleIdentity, SampleIdentity)>) {
+        self.lane_slots.clear();
+        for (source, slot) in slots {
+            self.bind_lane_slot(source, slot);
+        }
+    }
+
     /// Moves every editable hit without changing its position or gain.
     pub fn replace_lane(&mut self, source: &SampleIdentity, replacement: SampleIdentity) {
         if source == &replacement {

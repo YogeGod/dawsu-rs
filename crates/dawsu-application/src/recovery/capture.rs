@@ -69,6 +69,7 @@ impl WorkingHits {
                 })
                 .collect(),
             lanes: hits.lanes().iter().map(|lane| Sample(lane.identity.clone())).collect(),
+            lane_slots: Some(hits.lane_slots().map(|(source, slot)| (Sample(source.clone()), Sample(slot.clone()))).collect()),
             moments: order
                 .into_iter()
                 .map(|i| {

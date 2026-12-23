@@ -194,6 +194,10 @@ struct WorkingHits {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     bodies: Vec<capture::SavedBody>,
     lanes: Vec<Sample>,
+    /// The lane each sample shows in, when it is not its own. Copies from earlier builds have
+    /// none, and then the links of the last Save count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lane_slots: Option<Vec<(Sample, Sample)>>,
     moments: Vec<WorkingMoment>,
     // Sound set links, by moment index. Copies from earlier builds have none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -481,6 +485,9 @@ impl WorkingHits {
                 base.remove_hit(MomentId(0), lane);
             }
         }
+        if let Some(slots) = &self.lane_slots {
+            base.restore_lane_slots(slots.iter().map(|(source, slot)| (source.0.clone(), slot.0.clone())));
+        }
         base.restore_placements(
             self.placements
                 .iter()
@@ -519,6 +526,16 @@ impl RecoveryCopy {
 
     pub(super) fn created_ms(&self) -> u64 {
         self.offer.created_ms
+    }
+
+    /// The session of the copy saved the difficulty before it stopped.
+    pub(super) fn has_last_save(&self) -> bool {
+        self.checkpoint.last_save.is_some()
+    }
+
+    /// It says which lane each sample shows in. A copy from an earlier build does not.
+    pub(super) fn has_lane_slots(&self) -> bool {
+        self.checkpoint.working.hits.lane_slots.is_some()
     }
 
     pub(super) fn files(&self) -> &[String] {
@@ -561,9 +578,10 @@ impl RecoveryCopy {
         Ok(())
     }
 
-    pub(super) fn apply(&mut self, document: &mut Document, loose_hits_saved_in_project: bool, cancel: &AtomicBool) -> Result<(), String> {
+    /// Puts the copy's hits in `document`, which is as last saved. `base` are the hits of the
+    /// difficulty as decoded, which the copy is matched against.
+    pub(super) fn apply(&mut self, document: &mut Document, base: &Hitsounds, loose_hits_saved_in_project: bool, cancel: &AtomicBool) -> Result<(), String> {
         let working = &self.checkpoint.working;
-        let base = document.composer.hitsounds();
         if let Some(ownership) = self.checkpoint.last_save.as_ref().and_then(|save| save.ownership.as_ref()) {
             document.owned_hs_circles = ownership.verified_lines(&document.compile_base);
             if document.owned_hs_circles.is_empty() {
@@ -647,8 +665,7 @@ impl RecoveryCopy {
                 None => hits,
             }
         } else {
-            document.written = base.clone();
-            base.clone()
+            document.composer.hitsounds().clone()
         };
         self.checkpoint.restored_ticks = crate::tick_sounds::restore(document, opened, saved_ticks, &working.ticks);
 
@@ -781,6 +798,7 @@ mod tests {
                     hits: WorkingHits {
                         bodies: save.hits.bodies.clone(),
                         lanes: save.hits.lanes.iter().map(|s| Sample(s.0.clone())).collect(),
+                        lane_slots: save.hits.lane_slots.clone(),
                         moments: save
                             .hits
                             .moments
@@ -821,6 +839,7 @@ mod tests {
                     drawn: save.drawn.as_ref().map(|d| WorkingHits {
                         bodies: d.bodies.clone(),
                         lanes: d.lanes.iter().map(|s| Sample(s.0.clone())).collect(),
+                        lane_slots: d.lane_slots.clone(),
                         moments: d
                             .moments
                             .iter()
