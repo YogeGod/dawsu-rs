@@ -199,16 +199,17 @@ fn with_two_that_fit_dawsu_asks() {
 #[test]
 fn only_real_ids_say_something() {
     let map = |id, circles: &mut dyn Iterator<Item = (i64, i64)>| read(&map_text("Hard", id, circles));
-    assert_eq!(same(&map(5, &mut hard()), &map(6, &mut hard())), Same::No, "two real IDs that differ");
-    assert_eq!(same(&map(5, &mut hard().take(3)), &map(5, &mut hard().take(4))), Same::Sure);
+    assert_eq!(same(&map(5, &mut hard()), &map(6, &mut hard()), true), Same::No, "two real IDs that differ");
+    assert_eq!(same(&map(5, &mut hard().take(3)), &map(5, &mut hard().take(4)), true), Same::Sure);
     for none in [0, -1] {
-        assert_eq!(same(&map(none, &mut hard().take(3)), &map(none, &mut hard().take(4))), Same::Maybe);
-        assert_eq!(same(&map(none, &mut hard()), &map(7, &mut hard())), Same::Sure, "uploaded since");
-        assert_eq!(same(&map(none, &mut hard()), &map(none, &mut normal())), Same::No);
+        assert_eq!(same(&map(none, &mut hard().take(3)), &map(none, &mut hard().take(4)), true), Same::Maybe);
+        assert_eq!(same(&map(none, &mut hard()), &map(7, &mut hard()), true), Same::Sure, "uploaded since");
+        assert_eq!(same(&map(none, &mut hard()), &map(none, &mut normal()), true), Same::No);
     }
-    assert_eq!(same(&map(5, &mut hard()), &map(5, &mut normal())), Same::Maybe, "mapped anew under one ID");
+    assert_eq!(same(&map(5, &mut hard()), &map(5, &mut normal()), true), Same::Maybe, "mapped anew under one ID");
+    assert_eq!(same(&map(5, &mut hard().take(3)), &map(5, &mut hard().take(4)), false), Same::Maybe, "in another folder");
     let taiko = read(&map_text("Hard", 0, hard()).replace("Mode: 0", "Mode: 1"));
-    assert_eq!(same(&map(0, &mut hard()), &taiko), Same::No);
+    assert_eq!(same(&map(0, &mut hard()), &taiko, true), Same::No);
 }
 
 #[test]
@@ -247,6 +248,58 @@ fn an_open_without_a_gone_name_reads_no_other_difficulty() {
     assert!(
         matches!(set.open("Hard"), Err(OpenFailed::Error(error)) if error.starts_with("dawsu! found earlier work") && error.ends_with("Nothing is lost. Try again."))
     );
+}
+
+/// The folder of `set` is gone, and one from the internet has a difficulty with this text.
+fn downloaded(set: &mut Set, version: &str, text: &str) {
+    set.move_to("Downloads/1 Artist - Song");
+    fs::write(set.map(version), text).unwrap();
+}
+
+#[test]
+fn a_folder_with_a_copied_id_gets_no_work_without_the_question() {
+    let some = hard().enumerate().map(|(n, (time, x))| if n % 10 < 7 { (time, x) } else { (time, 450) });
+    let few: Vec<_> = hard().take(3).collect();
+    for (n, circles) in [few, some.collect(), normal().collect()].into_iter().enumerate() {
+        let mut set = Set::new(&format!("moved-copied-id-{n}"), &[("Hard", map_text("Hard", 5, hard()), -77.)]);
+        downloaded(&mut set, "Hard", &map_text("Hard", 5, circles.into_iter()));
+        assert!(matches!(set.asks("Hard").was, Was::In(_)), "case {n}");
+    }
+
+    // The same names and nothing else.
+    let mut set = Set::new("moved-copied-name", &[("Hard", map_text("Hard", 0, hard()), -77.)]);
+    downloaded(&mut set, "Hard", &map_text("Hard", 0, normal()));
+    let records = set.records();
+    assert!(set.opens("Hard").maps.is_empty());
+    assert_eq!(set.records(), records);
+}
+
+#[test]
+fn a_difficulty_full_of_circles_is_not_every_hitsound_difficulty() {
+    let empty = map_text("Hitsounds", 0, std::iter::empty());
+    let circles = |step: usize| (1000..6000).step_by(step).map(|time| format!("256,192,{time},1,8,0:0:0:0:\r\n")).collect::<String>();
+    let mut set = Set::new("moved-full-of-circles", &[("Hitsounds", empty.clone(), -77.)]);
+    let saved = format!("{empty}{}", circles(250));
+    let file = read(&saved);
+    let made = file.hit_objects().iter().map(|object| object.line()).collect();
+    let owned = HsCircleOwnership::capture(&file, saved.as_bytes(), &made).unwrap().with_times(&file);
+    set.here.save_session(&set.map("Hitsounds"), |settings| settings.hs_circle_ownership = Some(owned));
+    downloaded(&mut set, "Hitsounds", &format!("{empty}{}", circles(2)));
+    set.asks("Hitsounds");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_huge_file_in_the_folder_is_not_read() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let text = map_text("Hard", 0, hard());
+    let set = Set::new("moved-huge", &[("Hard", text.clone(), -77.)]);
+    set.rename("Hard", "Insane", &text);
+    // Reading it would fail.
+    let huge = fs::OpenOptions::new().write(true).create_new(true).share_mode(0).open(set.map("Huge")).unwrap();
+    huge.set_len(33 * 1024 * 1024).unwrap();
+    set.open("Insane").unwrap();
+    assert_eq!(set.offset("Insane"), Some(-77.));
 }
 
 fn write_keysounds(set: &Set, version: &str, text: &str) {

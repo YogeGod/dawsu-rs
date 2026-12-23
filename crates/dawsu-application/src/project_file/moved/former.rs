@@ -1,7 +1,7 @@
 //! Finds the folder a mapset was in before it was moved or renamed. One difficulty that is surely
 //! the same proves the folder, and so does the mapper's word.
 
-use super::find::{Former, Now, Old, Plan, Same, Table, difficulties, has_work, is_difficulty, same_name};
+use super::find::{Former, Now, Old, Plan, Same, Table, difficulties, has_work, same_name};
 use super::{Answer, MovedQuestion, Search, Was, disk_is_there, text};
 use crate::osu_link::is_lazer_external_edit_path;
 use crate::project_file::{DataRoots, stores, working};
@@ -125,7 +125,7 @@ pub(super) fn add(
     // What fits in the folder itself comes first.
     for candidate in candidates.iter().filter(|candidate| candidate.said || open[opened]) {
         let snapshot = stores::snapshot(roots, &candidate.folder);
-        let read = |map: &PathBuf| Old::read(roots, &search.backups, map.clone(), &snapshot, map.is_file());
+        let read = |map: &PathBuf| Old { by_id: false, ..Old::read(roots, &search.backups, map.clone(), &snapshot, map.is_file()) };
         let table = Table::new(candidate.maps.iter().map(read).collect(), files);
         let newest = table.olds.iter().map(|old| old.written).max().unwrap_or(SystemTime::UNIX_EPOCH);
         let has = |new: usize, answer: Same| table.answers.iter().any(|answers| answers[new] == answer);

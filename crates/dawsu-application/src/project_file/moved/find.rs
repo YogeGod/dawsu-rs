@@ -16,6 +16,8 @@ use std::time::SystemTime;
 const ENOUGH: usize = 10;
 /// A folder with more difficulties than this is no mapset.
 const MAX_FILES: usize = 64;
+/// A larger file is no difficulty.
+const MAX_BYTES: u64 = 32 * 1024 * 1024;
 /// How many old names a question offers.
 const OFFERED: usize = 3;
 
@@ -27,7 +29,9 @@ pub(in crate::project_file) enum Same {
     Sure,
 }
 
-pub(in crate::project_file) fn same(old: &OsuFile, new: &OsuFile) -> Same {
+/// `by_id`: the online ID can prove it. Anyone can write the ID of another map into a file, so in
+/// another folder it cannot.
+pub(in crate::project_file) fn same(old: &OsuFile, new: &OsuFile, by_id: bool) -> Same {
     // osu! writes 0 or -1 for a map that is not online.
     let id = |file: &OsuFile| file.value("Metadata", "BeatmapID").and_then(|id| id.trim().parse::<i64>().ok()).filter(|id| *id > 0);
     let mode = |file: &OsuFile| file.general("Mode").and_then(|mode| mode.trim().parse::<u8>().ok()).unwrap_or(0);
@@ -48,16 +52,17 @@ pub(in crate::project_file) fn same(old: &OsuFile, new: &OsuFile) -> Same {
         // One ID on two maps: a difficulty that was mapped anew, or a copy of another one.
         return if same_id { Same::Maybe } else { Same::No };
     }
-    if same_id || alike >= ENOUGH && alike * 10 >= a.max(b) * 8 { Same::Sure } else { Same::Maybe }
+    if same_id && by_id || alike >= ENOUGH && alike * 10 >= a.max(b) * 8 { Same::Sure } else { Same::Maybe }
 }
 
 /// Whether nearly all circles that dawsu! made are in `new` at their times. A hitsound difficulty
-/// that was saved once has no older version with objects.
+/// that was saved once has no older version with objects. A map that is full of circles has them at
+/// every time, so most of its circles have to be these.
 fn has_circles(circles: &HsCircleOwnership, new: &OsuFile) -> bool {
     let now = circles_by_time(new);
     let recorded: Vec<i64> = circles.points().map(|circle| circle.time as i64).collect();
     let there = recorded.iter().filter(|time| now.range(**time - 1..=**time + 1).next().is_some()).count();
-    circles.is_for(new) || there >= ENOUGH && there * 10 >= recorded.len() * 8
+    circles.is_for(new) || there >= ENOUGH && there * 10 >= recorded.len().max(now.len()) * 8
 }
 
 /// A difficulty that is in the folder.
@@ -72,8 +77,10 @@ pub(super) struct Now {
 pub(super) struct Old {
     pub(super) map: PathBuf,
     /// What is known of the difficulty, the newest version first.
-    versions: Vec<OsuFile>,
-    circles: Option<HsCircleOwnership>,
+    pub(super) versions: Vec<OsuFile>,
+    pub(super) circles: Option<HsCircleOwnership>,
+    /// Whether the online ID can prove that it is another file ([`same`]).
+    pub(super) by_id: bool,
     /// When its session was written.
     pub(super) written: SystemTime,
 }
@@ -88,7 +95,7 @@ impl Old {
         let versions = versions.into_iter().flatten().filter_map(|path| std::fs::read(path).ok()).map(|bytes| OsuFile::read(bytes).file).collect();
         let settings = std::fs::read(&session).ok().and_then(|bytes| parse(&bytes).ok());
         let written = std::fs::metadata(&session).and_then(|meta| meta.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
-        Self { map, versions, circles: settings.and_then(|settings| settings.hs_circle_ownership), written }
+        Self { map, versions, circles: settings.and_then(|settings| settings.hs_circle_ownership), by_id: true, written }
     }
 
     /// Whether it is each of `news`.
@@ -96,7 +103,7 @@ impl Old {
         let news: Vec<&OsuFile> = news.collect();
         let mut best = None;
         for version in &self.versions {
-            let row = news.iter().map(|new| same(version, new));
+            let row = news.iter().map(|new| same(version, new, self.by_id));
             let row: Vec<Same> = match &best {
                 None => row.collect(),
                 Some(best) => row.zip(best).map(|(a, b): (Same, &Same)| a.max(*b)).collect(),
@@ -218,10 +225,14 @@ pub(super) fn maps_with_work(projects: &Path) -> Vec<PathBuf> {
 fn read(roots: &DataRoots<'_>, folder: &Path, names: &[String]) -> Result<Vec<Now>, String> {
     let read = |name: &String| {
         let map = folder.join(name);
-        let bytes = std::fs::read(&map).map_err(|e| format!("Reading {name}: {e}"))?;
-        Ok(Now { free: !has_work(roots, &map), file: OsuFile::read(bytes).file, map })
+        let failed = |e: std::io::Error| format!("Reading {name}: {e}");
+        if std::fs::metadata(&map).map_err(failed)?.len() > MAX_BYTES {
+            return Ok(None);
+        }
+        let bytes = std::fs::read(&map).map_err(failed)?;
+        Ok(Some(Now { free: !has_work(roots, &map), file: OsuFile::read(bytes).file, map }))
     };
-    names.iter().map(read).collect()
+    names.iter().filter_map(|name| read(name).transpose()).collect()
 }
 
 /// The names that were in `folder` and are not there now, out of `known` maps and the original
