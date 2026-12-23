@@ -3,7 +3,7 @@
 
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, Sound};
 use dawsu_hitsounding::copy::own_changes::{OwnChanges, Parts, Since};
-use dawsu_hitsounding::copy::{CopyOptions, CopyOutcome, FallbackSound, SliderEndMuteOptions, TargetOutcome, TargetPlan, copy_hitsounds};
+use dawsu_hitsounding::copy::{CopyMode, CopyOptions, CopyOutcome, FallbackSound, SliderEndMuteOptions, TargetOutcome, TargetPlan, copy_hitsounds};
 use dawsu_hitsounding::{Decompiled, Hitsounds, Place, decompile, verify_compiled_osu};
 use dawsu_osu_format::OsuFile;
 use std::collections::BTreeSet;
@@ -45,6 +45,13 @@ impl Easy {
 
     fn timed(timing: &str, objects: &[&str]) -> Easy {
         Easy { file: map(timing, objects), last: None, options: CopyOptions { leave_out: true, ..CopyOptions::default() } }
+    }
+
+    /// As Export to osu!, which leaves an object alone where the project has no hit.
+    fn defined(objects: &[&str]) -> Easy {
+        let mut easy = Easy::new(objects);
+        easy.options.mode = CopyMode::OverwriteOnlyDefined;
+        easy
     }
 
     fn own(&self) -> OwnChanges {
@@ -606,6 +613,50 @@ fn slider_ends_and_the_slide_keep_their_own_changes() {
     easy.export(&source);
     assert_eq!([easy.at(1000.0), easy.at(1500.0)], ["Soft Normal + Soft Clap 70", "Soft Normal + Soft Clap 70"]);
     // The end loses its clap and the slide gets a whistle.
+    easy.edit(&easy.line("100,100,1000,"), "100,100,1000,2,2,L|300:100,1,140,8|0,0:0|0:0,0:0:0:0:");
+    for _ in 0..3 {
+        assert_eq!(kept(&easy.export(&source)), [1000.0, 1500.0]);
+        assert_eq!([easy.at(1000.0), easy.at(1500.0)], ["Soft Normal + Soft Clap 70", "Soft Normal 70"]);
+        assert!(hits(&easy.file).bodies()[0].whistle());
+    }
+}
+
+#[test]
+fn an_export_that_leaves_other_objects_alone_keeps_changes_too() {
+    let mut easy = Easy::defined(&PLAIN);
+    let source = map(SKIN, &CLAPS);
+    easy.export(&source);
+    easy.edit("100,100,2000,1,8,", "100,100,2000,1,0,");
+    let quieter = map(SKIN, &["256,192,1000,1,8,0:0:0:40:", CLAPS[1], CLAPS[2]]);
+    for source in [&source, &quieter, &quieter] {
+        assert_eq!(kept(&easy.export(source)), [2000.0]);
+        assert_eq!(easy.at(2000.0), "Soft Normal 70");
+    }
+    assert_eq!(easy.at(1000.0), "Soft Normal + Soft Clap 40", "the rest arrives");
+}
+
+#[test]
+fn a_changed_object_where_no_hit_lands_stays_whole() {
+    let mut easy = Easy::defined(&PLAIN);
+    let source = map(SKIN, &[CLAPS[0], CLAPS[2]]);
+    easy.export(&source);
+    easy.edit("100,100,2000,1,0,0:0:0:0:", "100,100,2000,1,4,0:0:0:35:");
+    let before = easy.file.to_bytes();
+    for _ in 0..2 {
+        let plan = easy.export(&source);
+        assert_eq!(kept(&plan), [0.0; 0], "the open difficulty asks for nothing there");
+        assert_eq!(easy.file.to_bytes(), before);
+        assert_eq!(plan.own_changes.len(), 1, "it is still known to be the mapper's");
+    }
+    assert_eq!(kept(&easy.export(&map(SKIN, &CLAPS))), [2000.0]);
+    assert_eq!(easy.at(2000.0), "Soft Normal + Soft Finish + Soft Clap 35");
+}
+
+#[test]
+fn a_slider_keeps_its_changes_when_other_objects_are_left_alone() {
+    let source = map(SKIN, &["256,192,1000,2,0,L|300:100,1,140,8|8,0:0|0:0,0:0:0:0:"]);
+    let mut easy = Easy::defined(&[SLIDER]);
+    easy.export(&source);
     easy.edit(&easy.line("100,100,1000,"), "100,100,1000,2,2,L|300:100,1,140,8|0,0:0|0:0,0:0:0:0:");
     for _ in 0..3 {
         assert_eq!(kept(&easy.export(&source)), [1000.0, 1500.0]);

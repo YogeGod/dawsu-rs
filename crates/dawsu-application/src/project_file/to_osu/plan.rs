@@ -1,5 +1,6 @@
 //! What an Export would do to each difficulty and sound. Nothing is written here.
 
+use super::newer::{self, Both};
 use super::{CANCELLED, Cancel, Choices, FileWrite, Plan, Request, Row, State, copy, is_difficulty, is_storyboard, sounds};
 use crate::export::transaction::settle::{self, Clear};
 use crate::project_file::links::{self, ExportedDifficulty};
@@ -28,6 +29,15 @@ impl Folder {
     pub(super) fn read(&self, name: &str) -> Result<Vec<u8>, String> {
         let path = self.path(name);
         std::fs::read(&path).map_err(|e| format!("Reading {}: {e}", dawsu_foundation::display_path(&path)))
+    }
+
+    /// The files here and those that only `other` has.
+    fn names_with(&self, other: &Folder) -> Vec<String> {
+        let here: HashSet<String> = self.names.iter().map(|name| name.to_lowercase()).collect();
+        let mut names = self.names.clone();
+        names.extend(other.names.iter().filter(|name| !here.contains(&name.to_lowercase())).cloned());
+        names.sort();
+        names
     }
 
     fn difficulties(&self) -> Result<Vec<Difficulty>, String> {
@@ -102,6 +112,7 @@ pub(crate) fn plan(request: &Request<'_>, choices: &Choices, cancel: Cancel<'_>,
 
     let mut plan = Plan { unknown_map, agreed: choices.agreed.clone(), exported: last.clone(), ..Plan::default() };
     plan.exported.folder = folder.to_path_buf();
+    let both = project.names_with(&osu);
     let theirs = osu.difficulties()?;
     plan.stays = theirs.iter().map(|theirs| (osu.path(&theirs.name), sha256_hex(&theirs.bytes))).collect();
     let (pairs, only_in_osu) = pair(project.difficulties()?, theirs);
@@ -124,17 +135,35 @@ pub(crate) fn plan(request: &Request<'_>, choices: &Choices, cancel: Cancel<'_>,
             }
         };
         let mut row = Row::new(ours.name.clone(), ours.label, state);
-        row.chosen = choices.difficulties.get(&ours.name).copied().unwrap_or(state != State::Missing && !unknown_map);
-        if row.chosen {
-            let path = osu.path(theirs.as_ref().map_or(&ours.name, |theirs| &theirs.name));
-            let (bytes, in_osu) = theirs.map_or((None, None), |theirs| (Some(theirs.bytes), Some(theirs.file)));
-            let copied = match (&bytes, state) {
-                (Some(bytes), State::Changed) => {
-                    let last = before.map(|before| before.timed.clone()).unwrap_or_default();
-                    copy::hitsounds(&project, request.defaults, (&ours.name, &ours.file), path.clone(), bytes.clone(), &last, mixes.clone(), cancel).map(Some)
+        let choice = choices.difficulties.get(&ours.name).copied();
+        row.chosen = choice.unwrap_or(state != State::Missing && !unknown_map);
+        let path = osu.path(theirs.as_ref().map_or(&ours.name, |theirs| &theirs.name));
+        let (bytes, in_osu) = theirs.map_or((None, None), |theirs| (Some(theirs.bytes), Some(theirs.file)));
+        let copied = match (&bytes, &in_osu) {
+            (Some(bytes), Some(file)) if state == State::Changed && (row.chosen || !unknown_map) => {
+                let imported = imported.get(&ours.name.to_lowercase()).copied();
+                let changed = newer::changes(request, &Both { ours: &ours.bytes, theirs: file, last: before, imported }, &both, cancel);
+                row.unsure = changed.is_none() && !OwnChanges::all_hitsounds(file, &both, cancel).is_empty();
+                let mut own = changed.unwrap_or_default();
+                if choices.replace.contains(&ours.name) {
+                    row.replaced = !own.is_empty();
+                    own = OwnChanges::default();
                 }
-                _ => Ok(None),
-            };
+                // One that is off only has to know whether the Export would change it.
+                (row.chosen || row.unsure)
+                    .then(|| {
+                        let last = before.map(|before| before.timed.clone()).unwrap_or_default();
+                        let (from, onto) = ((ours.name.as_str(), &ours.file), path.clone());
+                        copy::hitsounds(&project, request.defaults, from, onto, bytes.clone(), &last, own, &both, mixes.clone(), cancel)
+                    })
+                    .transpose()
+            }
+            _ => Ok(None),
+        };
+        // Without a change, or with a problem, there is nothing to decide.
+        row.unsure &= matches!(&copied, Ok(Some(copied)) if bytes.as_ref() != Some(&copied.file.to_bytes()));
+        row.chosen &= !row.unsure || choice == Some(true);
+        if row.chosen {
             match copied {
                 Err(problem) => {
                     (row.chosen, row.problem) = (false, Some(problem));
@@ -142,17 +171,18 @@ pub(crate) fn plan(request: &Request<'_>, choices: &Choices, cancel: Cancel<'_>,
                 }
                 Ok(copied) => {
                     let (whole, timed) = (copied.is_none(), copy::timed(&ours.file));
-                    let (file, after) = match copied {
-                        None => (ours.file, ours.bytes),
+                    let (file, after, own) = match copied {
+                        None => (ours.file, ours.bytes, OwnChanges::default()),
                         Some(copied) => {
                             (row.no_object, row.left_out, row.timed_in_osu) = (copied.no_object, copied.left_out, copied.timed_in_osu);
+                            row.kept = copied.kept;
                             mixes = copied.mixes;
                             let after = copied.file.to_bytes();
-                            (copied.file, after)
+                            (copied.file, after, copied.own)
                         }
                     };
                     let sha256 = sha256_hex(&after);
-                    plan.exported.versions.insert(sha256.clone(), (after.clone(), OwnChanges::default()));
+                    plan.exported.versions.insert(sha256.clone(), (after.clone(), own));
                     plan.exported.difficulties.insert(ours.name.clone(), ExportedDifficulty { sha256, whole, timed });
                     if whole {
                         plan.whole.push((ours.name, path.clone()));
@@ -164,8 +194,8 @@ pub(crate) fn plan(request: &Request<'_>, choices: &Choices, cancel: Cancel<'_>,
                     written.push(Written { file, whole, in_osu });
                 }
             }
-        } else if let Some(theirs) = theirs {
-            others.push((row.name.clone(), theirs.file));
+        } else if let Some(file) = in_osu {
+            others.push((row.name.clone(), file));
         }
         plan.difficulties.push(row);
         progress(done + 1, total);

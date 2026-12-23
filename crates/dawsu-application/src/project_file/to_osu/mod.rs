@@ -2,11 +2,13 @@
 //! lists every difficulty and sound, [`write`] writes exactly that plan.
 //!
 //! A difficulty that osu! did not change is replaced by the project's file. One that changed there
-//! keeps its objects, and only takes the hitsounds. A sound is replaced only when it is still the
+//! keeps its objects, and only takes the hitsounds. Hits that changed there since the last Export
+//! stay, unless the mapper gives the project the say. A sound is replaced only when it is still the
 //! one the project came with or put there itself. Whatever else would sound different in osu! is
 //! named first, and the mapper has to agree.
 
 mod copy;
+mod newer;
 mod plan;
 mod sounds;
 mod write;
@@ -29,6 +31,9 @@ pub struct Choices {
     pub difficulties: BTreeMap<String, bool>,
     /// What the mapper agreed to, of [`Plan::to_agree`]. Anything new asks again.
     pub agreed: BTreeSet<String>,
+    /// Difficulties where the project replaces the hits that changed in osu!, by their file name in
+    /// the project.
+    pub replace: BTreeSet<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,6 +64,13 @@ pub struct Row {
     pub left_out: usize,
     /// Timed sounds that only osu! has. They stay.
     pub timed_in_osu: usize,
+    /// Hits that changed in osu! since the last Export, and stay.
+    pub kept: usize,
+    /// It has such hits, and the mapper lets the project replace them.
+    pub replaced: bool,
+    /// It has hitsounds in osu! that the project's would replace, and dawsu! does not know which are
+    /// newer. It is off until the mapper switches it on.
+    pub unsure: bool,
     /// Why it cannot be exported.
     pub problem: Option<String>,
 }
@@ -66,7 +78,20 @@ pub struct Row {
 impl Row {
     /// A difficulty that nothing happens to.
     pub fn new(file: String, name: String, state: State) -> Self {
-        Self { file, name, state, chosen: false, changes: false, no_object: 0, left_out: 0, timed_in_osu: 0, problem: None }
+        Self {
+            file,
+            name,
+            state,
+            chosen: false,
+            changes: false,
+            no_object: 0,
+            left_out: 0,
+            timed_in_osu: 0,
+            kept: 0,
+            replaced: false,
+            unsure: false,
+            problem: None,
+        }
     }
 }
 

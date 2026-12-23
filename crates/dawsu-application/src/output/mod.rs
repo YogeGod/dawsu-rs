@@ -279,9 +279,21 @@ impl WritePlan {
         pre_envelope_errors: &HashMap<PathBuf, (Option<f64>, String)>,
         is_hitsound_only: bool,
     ) -> ExportVerificationSummary {
+        self.verify_with_files(source, pre_envelope_errors, is_hitsound_only, &[])
+    }
+
+    /// The same, for a target in another folder that has the files `there`.
+    pub(crate) fn verify_with_files(
+        &mut self,
+        source: &Source,
+        pre_envelope_errors: &HashMap<PathBuf, (Option<f64>, String)>,
+        is_hitsound_only: bool,
+        there: &[String],
+    ) -> ExportVerificationSummary {
         self.pending_snapshot = Some(source.pending.clone());
-        let input =
+        let mut input =
             execute::build_verification_input(self.source.parent(), &self.files, &self.mixes, &self.pending, is_hitsound_only, true, Some(&source.pending));
+        input.after_disk_files.extend_from_slice(there);
         let summary = dawsu_export::verify::verify_planned_files(&mut self.files, pre_envelope_errors, &input);
         self.verification = summary.clone();
         summary

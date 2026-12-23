@@ -5,6 +5,7 @@ use super::{CANCELLED, Cancel};
 use crate::mixes::StagedMix;
 use crate::output::{self, CopyTarget, Source};
 use crate::tick_sounds::{put_tick_sound, tick_times};
+use dawsu_hitsounding::copy::own_changes::OwnChanges;
 use dawsu_hitsounding::copy::{CopyMode, CopyOptions};
 use dawsu_hitsounding::index_packing::AdditionOnlyNormal;
 use dawsu_hitsounding::tick_render::{TickSound, remove_tick_pair, tick_pairs_at};
@@ -19,6 +20,10 @@ pub(super) struct Copied {
     pub(super) left_out: usize,
     /// Timed sounds that only osu! has.
     pub(super) timed_in_osu: usize,
+    /// Hits changed in osu! that stay.
+    pub(super) kept: usize,
+    /// Which hits are the mapper's own in osu!, for the next Export.
+    pub(super) own: OwnChanges,
     /// The new mixed sounds of this and the earlier difficulties.
     pub(super) mixes: Vec<StagedMix>,
 }
@@ -41,7 +46,8 @@ fn read(file: &OsuFile, names: &[String], cancel: Cancel<'_>) -> Result<Hitsound
 }
 
 /// `last` are the timed sounds of the project that the last Export wrote: they go, and the
-/// project's come. Any other one is the mapper's own, and stays.
+/// project's come. Any other one is the mapper's own, and stays. So do the hits `own`. `both` are
+/// the files of both folders: a sample number can have its file only in osu!.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn hitsounds(
     project: &Folder,
@@ -50,6 +56,8 @@ pub(super) fn hitsounds(
     path: PathBuf,
     theirs: Vec<u8>,
     last: &BTreeSet<String>,
+    own: OwnChanges,
+    both: &[String],
     mixes: Vec<StagedMix>,
     cancel: Cancel<'_>,
 ) -> Result<Copied, String> {
@@ -61,7 +69,7 @@ pub(super) fn hitsounds(
         hits: read(&file, &project.names, cancel)?,
         file,
         path: project.path(name),
-        folder_files: project.names.clone(),
+        folder_files: both.to_vec(),
         version: 0,
         pending: Default::default(),
         export_index_schema: Default::default(),
@@ -76,7 +84,7 @@ pub(super) fn hitsounds(
             let _ = target.file.remove_storyboard_sample(sample.line);
         }
     }
-    let their_ticks = take_ticks(&mut target.file, &project.names, cancel)?;
+    let their_ticks = take_ticks(&mut target.file, both, cancel)?;
     // An object that the project does not know keeps its sound.
     let options = CopyOptions {
         mode: CopyMode::OverwriteOnlyDefined,
@@ -85,21 +93,31 @@ pub(super) fn hitsounds(
         ignore_hitsound_satisfied_samples: false,
         addition_only_normal: AdditionOnlyNormal::Difficulty,
         leave_out: true,
+        own_changes: vec![own],
         ..CopyOptions::default()
     };
     let mut plan = output::copy_onto(&source, defaults, target, &options, mixes, cancel)?;
     if let Some(skipped) = plan.skipped.first() {
         return Err(skipped.reason.clone());
     }
-    let checked = plan.verify_and_finalize(&source, &HashMap::new(), false);
+    let checked = plan.verify_with_files(&source, &HashMap::new(), false, both);
     if !checked.passed {
         return Err(checked.first_error.unwrap_or_else(|| "The result did not pass its check.".into()));
     }
     let counts = plan.hit_counts().first().map(|(_, counts)| *counts).unwrap_or_default();
+    let hits = plan.own.pop().unwrap_or_default();
     let mut file = plan.files.pop().ok_or("Nothing was copied.")?.file;
-    let ticks_without_object = put_ticks(&mut file, &our_ticks, &their_ticks, &project.names, cancel)?;
+    let ticks_without_object = put_ticks(&mut file, &our_ticks, &their_ticks, both, cancel)?;
     let timed_in_osu = timed(&file).difference(&our_timed).count();
-    Ok(Copied { file, no_object: counts.no_object + ticks_without_object, left_out: counts.left_out + counts.others_left_out, timed_in_osu, mixes: plan.mixes })
+    Ok(Copied {
+        file,
+        no_object: counts.no_object + ticks_without_object,
+        left_out: counts.left_out + counts.others_left_out,
+        timed_in_osu,
+        kept: hits.kept.len(),
+        own: hits.changes,
+        mixes: plan.mixes,
+    })
 }
 
 /// Every slider tick of a difficulty, and the sound dawsu! gave it.

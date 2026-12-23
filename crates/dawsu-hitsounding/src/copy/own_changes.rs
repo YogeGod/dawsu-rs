@@ -5,7 +5,7 @@
 //! A kept change is part of the file that Export writes, so the next Export cannot see it by comparing
 //! files. That is why the list goes from one Export to the next ([`OwnChanges::entries`]).
 
-use super::{CopyMode, CopyOptions, retarget, state_at};
+use super::{CopyOptions, retarget, state_at};
 use crate::compile::{ProblemKind, SaveProblem};
 use crate::decompile::{Decompiled, decompile, lane_of};
 use crate::lazer::control_points::{CONTROL_POINT_LENIENCY, ControlPoints, offset_for};
@@ -538,7 +538,7 @@ pub(super) fn leave_out(changes: &mut OwnChanges, kept: &mut Vec<KeptChange>, ga
 
 impl Own {
     pub(super) fn new(options: &CopyOptions, index: usize, target: &OsuFile) -> Own {
-        let own = options.own_changes.get(index).filter(|own| !own.is_empty() && options.copy_hitsounds && options.mode == CopyMode::OverwriteEverything);
+        let own = options.own_changes.get(index).filter(|own| !own.is_empty() && options.copy_hitsounds);
         let (numbers, starts, changes) = own.map(|own| (numbers(target), starts(target), own.0.clone())).unwrap_or_default();
         Own { numbers, starts, changes, shown: BTreeMap::new(), gave_way: BTreeMap::new() }
     }
