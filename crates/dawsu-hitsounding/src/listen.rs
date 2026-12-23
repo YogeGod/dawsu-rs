@@ -16,8 +16,9 @@ impl ClientRules {
     }
 
     /// How often one file rings at once. One more start stops the oldest.
-    pub fn rings_at_once(self) -> Option<usize> {
-        (self == Self::Stable).then_some(8)
+    pub fn rings_at_once(self) -> usize {
+        // osu!lazer's source says 6 (`SAMPLE_CONCURRENCY`), its recording with Auto 5. Its editor has no limit.
+        if self == Self::Stable { 8 } else { 5 }
     }
 }
 
@@ -73,6 +74,5 @@ mod tests {
         for sound in [Sound::Hit(Hitsound::Normal), Sound::Hit(Hitsound::Clap), Sound::Slider(SliderSound::Slide)] {
             assert_eq!([100, 50, 5, 1].map(|volume| ClientRules::Lazer.gain(&lane(sound), volume)), [1.0, 0.5, 0.05, 0.05]);
         }
-        assert_eq!(ClientRules::Lazer.rings_at_once(), None);
     }
 }

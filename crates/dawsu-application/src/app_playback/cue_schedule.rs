@@ -85,9 +85,9 @@ fn build(
         for cue in cue_list_filtered(hits, client, muted, solo, |moment, lane| is_listen_muted(moment, lane) || routed_vst_note(lane).is_some()) {
             let lane_gain = gain_of(cue.sample());
             if let Some(clip) = clip_for(cue.sample()) {
-                if let Some(limit) = client.rings_at_once().filter(|_| cue.loop_end().is_none()) {
+                if cue.loop_end().is_none() {
                     let ringing = ringing.entry(cue.sample().clone()).or_default();
-                    if ringing.len() == limit
+                    if ringing.len() == client.rings_at_once()
                         && let Some(oldest) = ringing.pop_front()
                     {
                         sounds[oldest].cut_ms = Some(cue.time().ms());
@@ -239,7 +239,7 @@ mod tests {
     const RINGING: &[u8] = b"osu file format v14\n[General]\nMode:0\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n[TimingPoints]\n0,500,4,1,0,50,1,0\n[HitObjects]\n0,192,1000,1,0,0:0:0:0:\n256,192,1100,1,4,0:0:0:0:\n512,192,1200,1,0,0:0:0:0:\n0,192,1300,2,0,L|280:192,1,280\n256,192,2400,1,0,0:0:0:0:\n256,192,2500,1,0,0:0:0:0:\n256,192,2600,1,0,0:0:0:0:\n256,192,2700,1,0,0:0:0:0:\n256,192,2800,1,0,0:0:0:0:\n256,192,2900,1,0,0:0:0:0:\n";
 
     #[test]
-    fn stable_turns_hits_down_and_stops_the_oldest_of_nine_and_lazer_does_neither() {
+    fn stable_turns_hits_down_and_keeps_eight_ringing_and_lazer_plays_them_as_set_and_keeps_five() {
         let scratch = Scratch::new("cue-schedule-stable");
         let mut app = Application::headless();
         open(&mut app, &scratch, "Map.osu", RINGING);
@@ -266,7 +266,10 @@ mod tests {
         app.set_listen_as(dawsu_hitsounding::rules::ClientRules::Lazer);
         assert!(app.preferences().listen_as_lazer);
         let sounds = cues(&app);
-        assert!(sounds.iter().all(|s| s.gain == 0.5 && s.cut_ms.is_none()), "every hit as set, and all of them ring");
+        assert!(sounds.iter().all(|s| s.gain == 0.5), "every hit as set");
+        let cuts: Vec<Option<f64>> = of(&app, &sounds, normal()).iter().map(|s| s.cut_ms).collect();
+        assert_eq!(cuts[..6], [2400.0, 2500.0, 2600.0, 2700.0, 2800.0, 2900.0].map(Some), "the sixth start stops the first");
+        assert!(cuts[6..].iter().all(Option::is_none));
     }
 
     #[test]

@@ -26,7 +26,7 @@ fn listen_as_tip(client: ClientRules) -> &'static str {
         }
         ClientRules::Lazer => {
             "Playback as in osu!lazer: every sound at the volume you set, nothing below 5%. \
-             Slider ticks stay as at the slider's start. Only what you hear changes, never the map."
+             The 6th start of a file stops its oldest one, and slider ticks stay as at the slider's start. Only what you hear changes, never the map."
         }
     }
 }
