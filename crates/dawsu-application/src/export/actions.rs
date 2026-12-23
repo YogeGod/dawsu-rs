@@ -89,6 +89,7 @@ impl Application {
             // The switch beside Save goes before the map's own choice, and never replaces it.
             let own_choice = document.export_choices.as_ref().filter(|_| silent).map(|choices| choices.addition_only_normal);
             let on_save = document.export_choices.as_ref().is_some_and(|choices| choices.on_save);
+            let mode_before = document.export_choices.as_ref().map(|choices| choices.write_mode).unwrap_or_default();
             document.export_choices = Some(ExportChoices {
                 left_out,
                 match_within: options.copy.leniency,
@@ -100,7 +101,7 @@ impl Application {
                 slider_end_mute: options.copy.slider_end_mute.clone(),
                 fallback_sound: options.copy.fallback_sound,
                 auto_fix_staged_mixes: options.auto_fix_staged_mixes,
-                write_mode: options.write_mode.kept(),
+                write_mode: options.write_mode.kept(mode_before),
                 single_format: options.single_format,
                 addition_only_normal: own_choice.unwrap_or(options.addition_only_normal),
                 tick_policy: options.tick_policy,

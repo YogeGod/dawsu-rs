@@ -28,9 +28,10 @@ pub enum ExportWriteMode {
 }
 
 impl ExportWriteMode {
-    /// What a map's `ExportChoices` keep of this choice.
-    pub fn kept(self) -> Self {
-        if self == Self::Osz { Self::Direct } else { self }
+    /// What a map's `ExportChoices` keep of this choice: `Osz` leaves the one kept `before`, so it
+    /// never turns a hitsound-only map into one that Export on Save writes into.
+    pub fn kept(self, before: Self) -> Self {
+        if self == Self::Osz { before } else { self }
     }
 }
 

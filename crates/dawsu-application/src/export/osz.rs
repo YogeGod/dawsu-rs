@@ -68,7 +68,9 @@ impl Application {
                 {
                     self.save_export.export.preview = Some(*preview);
                 }
-                if !self.save_export.export.take_write(&Err(error.clone())) {
+                // Stopped by the mapper after the window closed: the status line is enough.
+                let stopped = error == refusals::export_osz(&OszExport::Cancelled);
+                if !self.save_export.export.take_write(&Err(error.clone())) && !stopped {
                     self.shell.error = Some(error);
                 }
                 self.shell.status = "Export .osz did not complete".into();
@@ -90,11 +92,13 @@ fn pack(
     let plan = &preview.plan;
     let mapset = plan.source.parent().ok_or("Missing mapset folder.")?;
     let _guard = original_snapshot::lock(data, mapset)?;
-    // The archive takes the other files from the folder, so it must still be the one that was checked.
+    // The archive takes the other files from the folder, so its difficulties must still be the
+    // checked ones. The sample files are checked below.
     if stamp != Some(transaction::fingerprint(data, mapset)?.as_str()) {
         return Err("The mapset folder changed in the meantime. Try again.".into());
     }
     plan.verify_planned_files_for_export(false)?;
+    crate::mixes::check_for_archive(plan.mixes.iter().chain(&plan.pending))?;
     let name = |path: &Path| path.file_name().map(|name| name.to_string_lossy().into_owned()).ok_or("Invalid file name.");
     let mut changes = OszChanges::default();
     for file in &plan.files {
