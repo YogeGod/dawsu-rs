@@ -162,6 +162,20 @@ fn a_new_project_remembers_the_timed_samples_that_osu_has() {
 }
 
 #[test]
+fn a_new_project_remembers_each_difficulty_as_osu_has_it() {
+    let desk = Desk::new("open-project-to-osu-versions");
+    let app = desk.project();
+    let id = app.doc_session.project_file.as_ref().unwrap().state.origin.project_id.clone();
+    for name in ["hard.osu", "easy.osu"] {
+        let bytes = std::fs::read(desk.map.with_file_name(name)).unwrap();
+        let sha256 = dawsu_foundation::digest::sha256_hex(&bytes);
+        let (file, own) = links::known(&desk.scratch.path("data"), &id, &sha256).unwrap().expect(name);
+        assert_eq!(file.to_bytes(), bytes);
+        assert!(own.is_empty());
+    }
+}
+
+#[test]
 fn a_project_without_a_known_map_asks_for_the_folder_once() {
     let desk = Desk::new("open-project-to-osu-folder");
     let mut app = desk.project();

@@ -16,6 +16,8 @@ pub(crate) use write::write;
 
 use super::links::{Exported, ExportedDifficulty};
 use super::{DataRoots, Origin};
+use dawsu_foundation::digest::sha256_hex;
+use dawsu_hitsounding::copy::own_changes::OwnChanges;
 use dawsu_osu_format::OsuFile;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -152,15 +154,16 @@ type Cancel<'a> = &'a dyn Fn() -> bool;
 const CANCELLED: &str = "Export was cancelled.";
 
 /// What `folder` holds when its map becomes the project in `project`: the same as after an Export,
-/// so that the first one knows which timed sounds there are the project's.
+/// so that the first one knows which timed sounds there are the project's, and what changed since.
 pub(crate) fn made_from(folder: &Path, project: &Path, origin: &Origin) -> Result<Exported, String> {
-    let mut difficulties = BTreeMap::new();
+    let (mut difficulties, mut versions) = (BTreeMap::new(), BTreeMap::new());
     for (name, sha256) in origin.imported.iter().filter(|(name, _)| is_difficulty(name)) {
         let bytes = std::fs::read(project.join(name)).map_err(|e| format!("Reading {name}: {e}"))?;
-        let timed = copy::timed(&OsuFile::read(bytes).file);
+        let timed = copy::timed(&OsuFile::read(bytes.clone()).file);
+        versions.insert(sha256_hex(&bytes), (bytes, OwnChanges::default()));
         difficulties.insert(name.clone(), ExportedDifficulty { sha256: sha256.clone(), whole: true, timed });
     }
-    Ok(Exported { folder: folder.to_path_buf(), difficulties, sounds: BTreeMap::new() })
+    Ok(Exported { folder: folder.to_path_buf(), difficulties, sounds: BTreeMap::new(), versions })
 }
 
 /// The canonical `folder`, when it is there and not one that dawsu! keeps for itself. [`plan`]

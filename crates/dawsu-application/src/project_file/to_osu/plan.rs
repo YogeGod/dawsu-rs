@@ -5,6 +5,7 @@ use crate::export::transaction::settle::{self, Clear};
 use crate::project_file::links::{self, ExportedDifficulty};
 use crate::{original_snapshot, output, pending, practice};
 use dawsu_foundation::digest::sha256_hex;
+use dawsu_hitsounding::copy::own_changes::OwnChanges;
 use dawsu_osu_format::OsuFile;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -150,7 +151,9 @@ pub(crate) fn plan(request: &Request<'_>, choices: &Choices, cancel: Cancel<'_>,
                             (copied.file, after)
                         }
                     };
-                    plan.exported.difficulties.insert(ours.name.clone(), ExportedDifficulty { sha256: sha256_hex(&after), whole, timed });
+                    let sha256 = sha256_hex(&after);
+                    plan.exported.versions.insert(sha256.clone(), (after.clone(), OwnChanges::default()));
+                    plan.exported.difficulties.insert(ours.name.clone(), ExportedDifficulty { sha256, whole, timed });
                     if whole {
                         plan.whole.push((ours.name, path.clone()));
                     }

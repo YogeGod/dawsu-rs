@@ -71,7 +71,7 @@ fn split(record: &[u8]) -> Option<(Header, &[u8])> {
     Some((serde_json::from_slice(&record[..end]).ok()?, &record[end + 1..]))
 }
 
-fn decode(record: &[u8]) -> Option<(OsuFile, OwnChanges)> {
+pub(crate) fn decode(record: &[u8]) -> Option<(OsuFile, OwnChanges)> {
     let (header, written) = split(record)?;
     if header.version != VERSION || header.sha256 != sha256_hex(written) {
         return None;
