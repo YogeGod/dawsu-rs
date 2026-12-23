@@ -335,7 +335,11 @@ function startNodeTest(file) {
     const { status, error } = await done;
     closeSync(fd);
     const output = readFileSync(log, "utf8");
-    rmSync(dir, { recursive: true, force: true });
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Another program (a virus scanner) still has the file open; the temp folder may stay.
+    }
     process.stdout.write(output);
     if (error) console.error(`could not start (${error.message})`);
     const ms = Number(output.match(/duration_ms (\d+(?:\.\d+)?)\s*$/)?.[1] ?? 0);
