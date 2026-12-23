@@ -94,7 +94,7 @@ pub(super) struct List {
     /// Enter was pressed while a search ran: it is for what the search finds.
     pub(super) enter_waits: bool,
     /// Put the unfolded song's top there in this frame.
-    put: Option<f32>,
+    pub(super) put: Option<f32>,
     /// Scroll until all of the unfolded song shows.
     pub(super) reveal: bool,
     /// What the list was made of last frame.

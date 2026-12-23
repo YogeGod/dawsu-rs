@@ -462,7 +462,7 @@ fn render_guided_tour_shots() {
     std::fs::create_dir_all(&copy).expect("scratch mapset");
     let mut osu = None;
     for entry in std::fs::read_dir(&map_dir).expect("read mapset").flatten() {
-        // No artwork of a real map in the docs.
+        // The tour is about dawsu!, not about the map: without its artwork.
         let is_picture = entry.path().extension().is_some_and(|e| ["jpg", "jpeg", "png"].iter().any(|p| e.eq_ignore_ascii_case(p)));
         if is_picture || !entry.file_type().is_ok_and(|t| t.is_file()) {
             continue;

@@ -166,7 +166,7 @@ impl Native {
         if is_new && crate::start::is_open_map(&self.app, &leaving.path) {
             self.start.home = false;
             self.start.leaving = None;
-        } else if self.app.is_busy() || self.app.has_pending_open() {
+        } else if self.app.is_busy() || self.app.has_pending_open() || self.app.project_question().is_some() {
             leaving.idle = 0;
         } else {
             leaving.idle += 1;

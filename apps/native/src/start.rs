@@ -175,6 +175,25 @@ impl Start {
         self.list.view
     }
 
+    /// Only the ranked mapsets, by difficulty, for the README's picture.
+    #[cfg(test)]
+    pub(crate) fn show_ranked(&mut self) {
+        use dawsu_application::songs_filter::{GroupMode, SortMode};
+        self.filters = Filters { group: GroupMode::RankedStatus, wanted_group: "Ranked".into(), sort: SortMode::Difficulty, ..Filters::default() };
+    }
+
+    /// Scrolls the unfolded song to `y` under the top of the list, for the README's picture.
+    #[cfg(test)]
+    pub(crate) fn put_open_song(&mut self, y: f32) {
+        self.list.put = Some(y);
+    }
+
+    /// The songs are found and nothing on screen is being read, for the README's picture.
+    #[cfg(test)]
+    pub(crate) fn is_quiet(&self, app: &Application) -> bool {
+        self.library.result.is_some() && !self.library.is_searching() && !app.mapset_peeks_in_flight() && !app.listed_song().loading
+    }
+
     /// Everything on screen is read, for the pictures.
     #[cfg(test)]
     pub(crate) fn is_settled(&self, app: &Application) -> bool {
@@ -304,7 +323,7 @@ fn body(
     let area = ui.max_rect();
     ui.painter().rect_filled(area, 0.0, p.canvas);
     let key = read_key(ui.ctx(), start);
-    start.list.enter_waits &= start.takes_keys && start.intake.is_none();
+    start.list.enter_waits &= start.takes_keys && start.intake.is_none() && !egui::Popup::is_any_open(ui.ctx());
     let mut ask = None;
 
     let bar = Rect::from_min_size(area.min, vec2(area.width(), toolbar::HEIGHT));

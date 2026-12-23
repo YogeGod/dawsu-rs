@@ -124,7 +124,7 @@ Every sample in your mapset becomes a lane, grouped into **Normal**, **Soft**, a
 </table>
 
 <p align="center">
-<img src="docs/screenshots/readme/overview.png" alt="The Mapset Overview of a song: its background and title, a ruler with sections and the waveform, and six difficulties with their hitsounds as colored diamonds. Red ones are missing." width="100%">
+<img src="docs/screenshots/readme/overview.png" alt="The Mapset Overview of a song: its background and title, a ruler with sections and the waveform, and six difficulties with their hitsounds as colored diamonds. Hollow red ones are missing." width="100%">
 <br>
 <sub>Mapset Overview (<code>F2</code>): every difficulty with its hitsounds on one timeline. Hollow red diamonds are missing from that difficulty.</sub>
 </p>
@@ -243,7 +243,7 @@ Switch to **Drums** if you'd rather see *Kick*, *Snare*, and *Crash* than raw sa
 ## Install
 
 <p align="center">
-<img src="docs/screenshots/readme/start-screen.png" alt="The dawsu! start screen: a list of songs with their hitsounds on one timeline, and the last opened song unfolded into its six difficulties" width="100%">
+<img src="docs/screenshots/readme/start-screen.png" alt="The dawsu! start screen on a real Songs folder: ranked mapsets with their hitsounds on one timeline, and Gourmet Race unfolded into its nine difficulties" width="100%">
 <br>
 <sub>The start screen lists your songs with their hitsounds. Setup walks you through audio output, your Songs folder, shortcuts, and your first map.</sub>
 </p>

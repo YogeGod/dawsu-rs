@@ -39,7 +39,7 @@ cargo test -p dawsu-native --lib --locked smoke_tests::<module_name>
 
 ## 2. Retake headless README/wiki screenshots (`DAWSU_SHOTS=1`)
 
-`apps/native/src/smoke_tests/zz_screenshot_capture.rs` renders exact `1600×900` PNGs into `docs/screenshots/`: the wiki's with the bundled practice mapset, the README's song list and Overview (`readme/start-screen.png`, `readme/overview.png`) with the mockup gallery's made-up songs, and a neutral public data folder (guarded by `.dawsu-shots-harness` so it refuses to delete real user data).
+`apps/native/src/smoke_tests/zz_screenshot_capture.rs` renders exact `1600×900` PNGs into `docs/screenshots/`: the wiki's with the bundled practice mapset, the README's Overview (`readme/overview.png`) with a made-up song of the mockup gallery, and the README's song list (`readme/start-screen.png`) with the owner's real Songs folder when `DAWSU_SHOTS_SONGS` names it (read only; the owner chose this picture on 2026-12-23), and a neutral public data folder (guarded by `.dawsu-shots-harness` so it refuses to delete real user data).
 
 - Run with `cargo test` (not parallel multi-process without `gpu` serialization) so `warp_snapshot_guard()` serializes the shared neutral data folder:
   - POSIX: `DAWSU_SHOTS=1 cargo test -p dawsu-native --lib --locked zz_screenshot_capture -- --nocapture`
