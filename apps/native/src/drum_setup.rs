@@ -306,7 +306,7 @@ fn left_maps_pane(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView
                         let (rect, resp) = ui.allocate_exact_size(egui::vec2(row_w, 26.0), Sense::click());
                         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, item.active, &item.name));
                         let fill = if item.active {
-                            Color32::from_rgba_unmultiplied(90, 200, 250, 26)
+                            p.accent.gamma_multiply(0.1)
                         } else if resp.hovered() {
                             p.hover
                         } else {
@@ -408,8 +408,8 @@ pub(crate) fn sidebar_btn(ui: &mut egui::Ui, label: &str, width: f32, enabled: b
     } else {
         p.text
     };
-    let fill = if danger && enabled { Color32::from_rgba_unmultiplied(255, 69, 58, 28) } else { p.control };
-    let stroke = if danger && enabled { Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 69, 58, 120)) } else { Stroke::new(1.0, p.border) };
+    let fill = if danger && enabled { p.error.gamma_multiply(0.11) } else { p.control };
+    let stroke = if danger && enabled { Stroke::new(1.0, p.error.gamma_multiply(0.47)) } else { Stroke::new(1.0, p.border) };
     ui.add_enabled(
         enabled,
         egui::Button::new(RichText::new(label).size(11.5).color(ink)).fill(fill).stroke(stroke).corner_radius(RADIUS_SMALL).min_size(egui::vec2(width, 25.0)),

@@ -644,7 +644,7 @@ impl Panel {
     /// a change never moves the box or the buttons (the panel grows up from the mascot).
     #[cfg(feature = "test-helper")]
     fn show_status(&self, ui: &mut egui::Ui, palette: &theme::Palette) {
-        let (text, color) = if self.listening == Some(true) { (LISTENING, palette.accent) } else { (NOT_LISTENING, palette.warning) };
+        let (text, color) = if self.listening == Some(true) { (LISTENING, palette.accent_text()) } else { (NOT_LISTENING, palette.warning) };
         let height = 2.0 * ui.text_style_height(&egui::TextStyle::Small);
         let size = vec2(ui.available_width(), height);
         ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Min), |ui| {

@@ -557,7 +557,7 @@ fn render_rows(
                                 (PlaybackStart::Selection, "Selection start"),
                                 (PlaybackStart::SelectionOrLeft, "Selection, else left locator"),
                             ] {
-                                if ui.radio(checks.playback_start == mode, text).clicked() {
+                                if crate::chrome::radio(ui, checks.playback_start == mode, text).clicked() {
                                     *ask = Some(Ask::PlaybackStart(mode));
                                     ui.close();
                                 }
@@ -576,7 +576,7 @@ fn render_rows(
                             crate::theme::menu(ui);
                             let now = app.playback_speed();
                             for speed in SPEEDS {
-                                if ui.radio(now == speed, format!("{}%", (speed * 100.0) as u32)).clicked() {
+                                if crate::chrome::radio(ui, now == speed, format!("{}%", (speed * 100.0) as u32)).clicked() {
                                     app.set_speed(speed);
                                     ui.close();
                                 }
@@ -600,7 +600,7 @@ fn render_rows(
                             for map in maps {
                                 let name = map.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
                                 let version = name.rfind('[').map_or(name.clone(), |i| name[i..].to_string());
-                                if ui.radio(open.as_ref() == Some(&map), version).clicked() {
+                                if crate::chrome::radio(ui, open.as_ref() == Some(&map), version).clicked() {
                                     app.request_open(map);
                                     ui.close();
                                 }

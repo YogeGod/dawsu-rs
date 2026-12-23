@@ -1,5 +1,9 @@
 use super::*;
 
+const fn rgb(n: u32) -> Color32 {
+    Color32::from_rgb((n >> 16) as u8, (n >> 8) as u8, n as u8)
+}
+
 // Draw only the visible portion of a full-scale gradient so quiet signals stay green.
 fn gradient(p: &egui::Painter, rect: Rect, colors: &[Color32]) {
     let mut mesh = egui::Mesh::default();
@@ -17,6 +21,7 @@ fn gradient(p: &egui::Painter, rect: Rect, colors: &[Color32]) {
 }
 
 pub(super) fn stereo(p: &egui::Painter, rect: Rect, peaks: [f64; 2], horizontal: bool) {
+    let well = Look::now().well;
     for (i, peak) in peaks.into_iter().enumerate() {
         let mut r = rect;
         if horizontal {
@@ -26,7 +31,7 @@ pub(super) fn stereo(p: &egui::Painter, rect: Rect, peaks: [f64; 2], horizontal:
             r.min.x += i as f32 * (r.width() + 2.) / 2.;
             r.max.x = r.left() + (rect.width() - 2.) / 2.;
         }
-        p.rect_filled(r, crate::theme::RADIUS_MARK, rgb(0x0a0b0e));
+        p.rect_filled(r, crate::theme::RADIUS_MARK, well);
         let fill = meter_pct(peak) as f32 / 100.;
         if fill <= 0. {
             continue;
@@ -73,8 +78,10 @@ pub(super) fn fader_in_rect(
     };
     let center = point(fader_position(gain));
     let rail = Rect::from_two_pos(point(0.), point(1.)).expand(3.);
-    painter.rect(rail, crate::theme::RADIUS_MARK, rgb(0x090a0d), Stroke::new(0.7, rgb(0x363940)), egui::StrokeKind::Inside);
-    painter.line_segment([center, point(1.)], Stroke::new(2., if active { rgb(0x4caccd) } else { rgb(0x505461) }));
+    let look = Look::now();
+    let accent = look.p.accent;
+    painter.rect(rail, crate::theme::RADIUS_MARK, look.well, Stroke::new(0.7, look.p.major), egui::StrokeKind::Inside);
+    painter.line_segment([center, point(1.)], Stroke::new(2., if active { accent } else { look.p.disabled }));
     if !horizontal {
         let ticks = if travel > 180. { 20 } else { 10 };
         let (top, bottom) = fader_reach(min, max);
@@ -85,11 +92,11 @@ pub(super) fn fader_in_rect(
             painter.hline(
                 x..=x + if i % 2 == 0 { 8. } else { 4. },
                 point(fraction).y,
-                Stroke::new(0.9, if (top..=bottom).contains(&fraction) { rgb(0x575b65) } else { rgb(0x353942) }),
+                Stroke::new(0.9, if (top..=bottom).contains(&fraction) { look.p.disabled } else { look.p.major }),
             );
         }
         // The 0 dB tick follows the actual gain curve at every height.
-        painter.hline(slot.right() - 2. ..=slot.right() + 6., point(fader_position(1.)).y, Stroke::new(1.4, rgb(0xb4b8c5)));
+        painter.hline(slot.right() - 2. ..=slot.right() + 6., point(fader_position(1.)).y, Stroke::new(1.4, look.p.secondary));
         let meter = Rect::from_min_max(egui::pos2(rect.right() - if master { 18. } else { 12. }, rail.top()), egui::pos2(rect.right(), rail.bottom()));
         stereo(&painter, meter, peaks, false);
         response.clone().on_hover_ui_at_pointer(|ui| {
@@ -98,7 +105,12 @@ pub(super) fn fader_in_rect(
     }
     let cap = Rect::from_center_size(center, if horizontal { egui::vec2(12., 16.) } else { egui::vec2(26., 14.) });
     painter.rect_filled(cap.expand(1.).translate(egui::vec2(0., 1.)), crate::theme::RADIUS_MARK, Color32::from_black_alpha(155));
-    let colors = if active { [rgb(0xc2f9ff), CYAN, rgb(0x3193c5), rgb(0x71dbff)] } else { [rgb(0xe8eaf2), rgb(0xa8abb7), rgb(0x747a86), rgb(0xaeb3c1)] };
+    let shine = |much| accent.lerp_to_gamma(Color32::WHITE, much);
+    let colors = if active {
+        [shine(0.65), accent, accent.lerp_to_gamma(Color32::BLACK, 0.3), shine(0.15)]
+    } else {
+        [rgb(0xe8eaf2), rgb(0xa8abb7), rgb(0x747a86), rgb(0xaeb3c1)]
+    };
     gradient(&painter, cap, &colors);
     painter.rect_stroke(cap, crate::theme::RADIUS_MARK, Stroke::new(1., rgb(0x06070a)), egui::StrokeKind::Inside);
     let edge = Stroke::new(1., rgb(0x24252b));

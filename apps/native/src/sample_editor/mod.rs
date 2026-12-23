@@ -293,7 +293,7 @@ fn show_toolbar(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSna
             Some(name) => format!("{name} · {}", snap.target_label),
             None => snap.target_label.clone(),
         };
-        ui.label(RichText::new(title).strong().color(if current { p.accent } else { p.text }));
+        ui.label(RichText::new(title).strong().color(if current { p.accent_text() } else { p.text }));
         ui.separator();
 
         let play_label = if snap.is_playing { "Stop" } else { "Play" };

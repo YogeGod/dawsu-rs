@@ -205,9 +205,9 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
 
             // Detected source banner.
             let (source_text, source_color) = match dialog.preview.source {
-                RebuildKitSource::Confirmed => (format!("Confirmed mapping · {}", dialog.preview.source_label), p.accent),
-                RebuildKitSource::PluginNotes => (format!("Detected live from {} (VST3 note names)", dialog.preview.source_label), p.accent),
-                RebuildKitSource::CradleState => (format!("Detected live from {}", dialog.preview.source_label), p.accent),
+                RebuildKitSource::Confirmed => (format!("Confirmed mapping · {}", dialog.preview.source_label), p.accent_text()),
+                RebuildKitSource::PluginNotes => (format!("Detected live from {} (VST3 note names)", dialog.preview.source_label), p.accent_text()),
+                RebuildKitSource::CradleState => (format!("Detected live from {}", dialog.preview.source_label), p.accent_text()),
                 RebuildKitSource::Preset => {
                     (format!("Using {} preset fallback (instrument reported no live mappings)", dialog.preview.source_label), p.warning)
                 }
@@ -351,7 +351,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
                                     if total == 1 && !expanded && sounds < 2 {
                                         note_and_play(ui, app, &group.items[0], p.muted);
                                     } else {
-                                        let badge_color = if selected > 0 { p.accent } else { p.muted };
+                                        let badge_color = if selected > 0 { p.accent_text_on(p.control) } else { p.muted };
                                         egui::Frame::new()
                                             .fill(p.control)
                                             .stroke(Stroke::new(1.0, p.border))

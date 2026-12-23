@@ -84,7 +84,7 @@ pub fn cubase_section(ui: &mut egui::Ui, spec: SectionHeaderSpec<'_>, mut dock: 
     } else {
         p.chrome
     };
-    let accent = if selected { p.hit_selection_text(fill) } else { p.accent };
+    let accent = if selected { p.hit_selection_text(fill) } else { p.accent_text_on(fill) };
     let fill = if selected && !resp.hovered() { p.panel.lerp_to_gamma(accent, 0.10) } else { fill };
     // Keep the selected sound and hit count on one tinted card.
     let mut card = bar_rect;

@@ -21,6 +21,7 @@ The default colour scheme is **Obsidian** (`theme::DARK`), with 6 built-in schem
 | Controls / hover / selected | `control` / `hover` / `selected` | `#242428` / `#303036` / `#3a3a41` |
 | Hairlines / major dividers / ruler | `border` / `major` / `ruler` | `#2b2b30` / `#34343a` / `#08080a` |
 | Text hierarchy | `text` / `secondary` / `muted` / `disabled` | `#f5f5f7` / `#c7c7cc` / `#98989f` / `#6e6e75` |
+| Outline of an empty checkbox or round button | `outline` | `#6e6e75` |
 | Active accent & focus | `accent` / `accent_ink` / `focus` | `#5ac8fa` / `#08080a` / `#8ee0ff` |
 | Transport & status | `play` / `warning` / `error` | `#34c759` / `#ffd60a` / `#ff453a` |
 | Cycle & locators | `locator` / `cycle` / `reverse` | `#8e8e96` / `#ffd60a` / `#ff453a` |
@@ -34,6 +35,8 @@ Hit diamonds and volume controller bars interpolate across three stops (`theme::
 - Muted hits use neutral grey `MUTED_HIT` (`#858585`)
 
 Custom accent and focus colours automatically elevate to a **4.5:1** contrast floor when drawn as text or focus outlines (`Palette::accent_text`, `Palette::accent_text_on`, `Palette::focus_text`).
+
+Every scheme keeps error and side text at 4.5:1, and switched-off text and the outline of an empty box at 3:1 (`schemes::native_palette`). A lit button takes its fill, edge and ink from `ribbon::active_face`. The Mixer works its colors out from the palette in `mixer/look.rs`; only the Hitsounds orange, the meters and the grey fader caps are its own.
 
 ### Drum kit colors
 

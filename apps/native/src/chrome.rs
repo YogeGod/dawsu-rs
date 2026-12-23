@@ -527,6 +527,24 @@ pub fn primary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Re
     resp
 }
 
+/// A round option button. Unchosen, it has the outline of an empty checkbox.
+pub fn radio<'a>(ui: &mut egui::Ui, on: bool, label: impl egui::IntoAtoms<'a>) -> egui::Response {
+    ui.scope(|ui| {
+        let p = crate::theme::palette();
+        let line = egui::Stroke::new(1., p.outline);
+        let widgets = &mut ui.visuals_mut().widgets;
+        widgets.inactive.bg_stroke = line;
+        widgets.noninteractive.bg_stroke = line;
+        for lit in [&mut widgets.hovered, &mut widgets.active] {
+            if lit.bg_stroke.width == 0. {
+                lit.bg_stroke = egui::Stroke::new(1., p.secondary);
+            }
+        }
+        ui.radio(on, label)
+    })
+    .inner
+}
+
 /// Secondary bordered button (`#242428`, hover `#303036`, `1 px #2b2b30`, 30 px tall).
 pub fn secondary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
     let enabled = enabled && ui.is_enabled();

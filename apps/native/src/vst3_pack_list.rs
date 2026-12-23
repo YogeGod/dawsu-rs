@@ -44,7 +44,7 @@ pub(super) fn selection_bar(ui: &mut egui::Ui, dialog: &mut PackDialog) {
             dialog.select_all(all);
         }
         let count = dialog.selected.len();
-        ui.label(RichText::new(format!("{count} selected")).color(if count > 1 { p.accent } else { p.muted }));
+        ui.label(RichText::new(format!("{count} selected")).color(if count > 1 { p.accent_text() } else { p.muted }));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(4.0);
             ui.menu_button("Selection…", |ui| {

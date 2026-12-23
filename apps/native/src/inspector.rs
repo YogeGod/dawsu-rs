@@ -682,7 +682,7 @@ pub fn show_bookmarks_body(ui: &mut egui::Ui, app: &mut Application, state: &mut
                 } else if !locked && resp.hovered() {
                     ui.painter().rect_filled(rect, RADIUS_SMALL, p.hover);
                 }
-                let dot_colour = if row.current { p.accent } else { p.secondary };
+                let dot_colour = if row.current { p.accent_text_on(p.selected) } else { p.secondary };
                 ui.painter().circle_filled(egui::pos2(rect.left() + 10.0, rect.center().y), 3.0, dot_colour);
                 let time_galley = ui.painter().layout_no_wrap(row.clock.clone(), egui::FontId::monospace(11.5), if row.current { p.text } else { p.secondary });
                 let time_x = rect.right() - 8.0 - time_galley.size().x;

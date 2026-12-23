@@ -4,6 +4,7 @@
 //! Shared harness helpers live here so every journey drives the real `Native::draw_ui` loop
 //! via AccessKit queries, real keyboard shortcuts, and real pointer gestures.
 
+mod color_schemes;
 pub(crate) mod corpus_sampler;
 mod corpus_sweep;
 mod cycle_ruler;

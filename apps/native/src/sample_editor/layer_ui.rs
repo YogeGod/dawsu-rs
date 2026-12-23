@@ -33,7 +33,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
         ui.horizontal(|ui| {
             ui.label(RichText::new("Layer B Source").strong().color(p.text));
             if let Some(name) = &snap.layer_b_label {
-                ui.add(egui::Label::new(RichText::new(name).color(p.accent)).truncate()).on_hover_text(name);
+                ui.add(egui::Label::new(RichText::new(name).color(p.accent_text())).truncate()).on_hover_text(name);
             } else {
                 ui.label(RichText::new("None loaded").color(p.muted));
             }

@@ -2,6 +2,8 @@
 //! `apps/tauri/ui/src/tokens.css`, the Design C fonts (Lato, Roboto Mono), and the sound-family colours the
 //! timeline draws hits in. A test keeps the palette equal to the CSS while both apps exist.
 
+use eframe::egui::theme::{DefaultStyle, StyleProvider};
+use eframe::egui::widget_style::{CheckboxStyle, StyleArgs, WidgetState};
 use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle, Visuals};
 use std::sync::Arc;
 
@@ -40,6 +42,8 @@ pub struct Palette {
     pub secondary: Color32,
     pub muted: Color32,
     pub disabled: Color32,
+    /// The outline of an empty checkbox or an unchosen round button.
+    pub outline: Color32,
     pub accent: Color32,
     pub accent_ink: Color32,
     pub focus: Color32,
@@ -94,6 +98,7 @@ pub const DARK: Palette = Palette {
     secondary: hex(0xc7c7cc),
     muted: hex(0x98989f),
     disabled: hex(0x6e6e75),
+    outline: hex(0x6e6e75),
     accent: hex(0x5ac8fa),
     accent_ink: hex(0x08080a),
     focus: hex(0x8ee0ff),
@@ -368,7 +373,26 @@ pub fn apply(ctx: &egui::Context) {
     fonts.families.insert(semi_family(), regular);
     fonts.families.entry(FontFamily::Monospace).or_default().splice(..0, ["Roboto Mono".into(), "Inter".into()]);
     ctx.set_fonts(fonts);
+    ctx.replace_widget_theme::<CheckboxStyle>(ClearBox);
     apply_visuals(ctx);
+}
+
+/// egui frames an empty checkbox like a button: a thin faint edge, and none at all in a menu. The box
+/// gets `Palette::outline` instead; the round buttons get the same in `chrome::radio`.
+struct ClearBox;
+
+impl StyleProvider<CheckboxStyle> for ClearBox {
+    fn style(&mut self, args: &StyleArgs<'_>) -> CheckboxStyle {
+        let mut style: CheckboxStyle = DefaultStyle.style(args);
+        let line = &mut style.checkbox_frame.stroke;
+        if matches!(args.state, WidgetState::Inactive | WidgetState::Noninteractive) {
+            *line = Stroke::new(1., palette().outline);
+        } else if line.width == 0. {
+            // A menu row under the mouse is lighter.
+            *line = Stroke::new(1., palette().secondary);
+        }
+        style
+    }
 }
 
 /// Builds egui widget visuals from `p` (pure, used by `apply_visuals` and unit tests).
@@ -389,7 +413,7 @@ pub(crate) fn visuals_for(p: &Palette) -> Visuals {
     visuals.error_fg_color = p.error;
     visuals.warn_fg_color = p.warning;
     visuals.selection.bg_fill = p.selected;
-    visuals.selection.stroke = Stroke::new(1.0, p.accent);
+    visuals.selection.stroke = Stroke::new(1.0, p.accent_text_on(p.selected));
     let radius = CONTROL;
     for (w, fill) in [
         (&mut visuals.widgets.noninteractive, p.panel),
@@ -405,7 +429,7 @@ pub(crate) fn visuals_for(p: &Palette) -> Visuals {
         w.fg_stroke = Stroke::new(1.0, p.text);
     }
     visuals.widgets.inactive.bg_stroke = Stroke::new(1., p.major);
-    visuals.widgets.open.bg_stroke = Stroke::new(1., p.accent);
+    visuals.widgets.open.bg_stroke = Stroke::new(1., p.accent_text());
     visuals.widgets.active.bg_stroke = Stroke::new(1., p.focus);
     // No widget grows in any state (owner, 2026-12-13): a lit or pressed control keeps its rect.
     for w in [

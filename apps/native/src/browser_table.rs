@@ -187,7 +187,7 @@ pub fn show(
             let shown = state.visible_picks;
             ui.add_sized(
                 [name_w, 20.],
-                egui::Label::new(RichText::new(format!("{shown} selected")).font(crate::theme::semibold(12.)).color(p.accent)).halign(egui::Align::Min),
+                egui::Label::new(RichText::new(format!("{shown} selected")).font(crate::theme::semibold(12.)).color(p.accent_text())).halign(egui::Align::Min),
             );
         } else if state.is_mapset && !state.wide {
             header_cell(ui, "Name", name_w, egui::Align::LEFT, Some(SortColumn::Name), query);
@@ -483,10 +483,10 @@ fn sample_table_row(
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h), Sense::hover());
     let resp = ui.interact(rect, row_id(table_id, &entry.rel_path), Sense::click_and_drag());
     let row_rect = rect.shrink2(egui::vec2(0.0, 1.0));
+    let picked = if primary { crate::ribbon::active_face(&p).0 } else { p.panel.lerp_to_gamma(p.accent, 0.14) };
     if selected {
-        let tint = if primary { egui::Color32::from_rgb(22, 54, 68) } else { egui::Color32::from_rgb(27, 43, 53) };
-        let border = if primary { Stroke::new(1., egui::Color32::from_rgb(69, 150, 185)) } else { Stroke::NONE };
-        ui.painter().rect(row_rect, crate::theme::RADIUS_SMALL, tint, border, egui::StrokeKind::Inside);
+        let border = if primary { Stroke::new(1., p.accent.gamma_multiply(0.7)) } else { Stroke::NONE };
+        ui.painter().rect(row_rect, crate::theme::RADIUS_SMALL, picked, border, egui::StrokeKind::Inside);
         let mut mark = row_rect.shrink2(egui::vec2(1., 4.));
         mark.set_width(3.);
         ui.painter().rect_filled(mark, crate::theme::RADIUS_MARK, p.accent);
@@ -506,9 +506,9 @@ fn sample_table_row(
     let tint = if l.wide {
         role_color(role)
     } else if selected {
-        egui::Color32::from_rgb(84, 188, 232)
+        p.accent_text_on(picked)
     } else {
-        egui::Color32::from_rgb(122, 151, 168)
+        p.muted.lerp_to_gamma(p.accent, 0.25)
     };
     let file_tags = data.tags.get(&entry.rel_path);
     let mut x = rect.left() + 4.0;
@@ -601,7 +601,7 @@ fn sample_table_row(
         None => format_compact_duration(entry.duration_ms),
     };
     let len_color = if selected {
-        p.accent
+        p.accent_text_on(picked)
     } else if !l.wide && late.is_some() {
         p.muted.lerp_to_gamma(p.warning, 0.4)
     } else {

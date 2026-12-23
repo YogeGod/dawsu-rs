@@ -433,7 +433,7 @@ impl ReportView {
             ui.add(egui::Label::new(RichText::new(send_ui::NOT_SET_UP).small().color(palette.muted)).wrap());
         }
         if let Some((text, error)) = &self.status {
-            ui.add(egui::Label::new(RichText::new(text.as_str()).color(if *error { palette.warning } else { palette.accent })).wrap());
+            ui.add(egui::Label::new(RichText::new(text.as_str()).color(if *error { palette.warning } else { palette.accent_text() })).wrap());
         }
         if let Some(dir) = self.saved.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf)
             && ui.button(SHOW_FILE_LABEL).on_hover_text("Opens the reports folder in File Explorer.").clicked()

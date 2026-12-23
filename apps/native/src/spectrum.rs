@@ -179,7 +179,9 @@ impl Spectrum {
         let plot_h = (rect.height() * 0.56).floor();
         let ruler_h = 16.0;
         let plot = Rect::from_min_size(rect.min, egui::vec2(width, plot_h));
-        painter.rect_filled(plot, 0.0, Color32::from_rgb(0x0e, 0x0e, 0x11));
+        let back = Color32::from_rgb(0x0e, 0x0e, 0x11);
+        let line = crate::theme::palette().accent_text_on(back);
+        painter.rect_filled(plot, 0.0, back);
         let y_of = |db: f64| plot.top() + ((1.0 - ((db + 90.0) / 90.0).clamp(0.0, 1.0)) * f64::from(plot_h - 6.0) + 3.0) as f32;
         for db in [-12.0, -24.0, -48.0, -72.0] {
             painter.hline(plot.x_range(), y_of(db) + 0.5, Stroke::new(1.0, Color32::from_white_alpha(18)));
@@ -192,9 +194,9 @@ impl Spectrum {
             .collect();
         for pair in points.windows(2) {
             let mesh = [pair[0], pair[1], Pos2::new(pair[1].x, plot.bottom()), Pos2::new(pair[0].x, plot.bottom())];
-            painter.add(egui::Shape::convex_polygon(mesh.to_vec(), Color32::from_rgba_unmultiplied(90, 200, 250, 40), Stroke::NONE));
+            painter.add(egui::Shape::convex_polygon(mesh.to_vec(), line.gamma_multiply(0.16), Stroke::NONE));
         }
-        painter.add(egui::Shape::line(points, Stroke::new(1.4, Color32::from_rgb(0x5a, 0xc8, 0xfa))));
+        painter.add(egui::Shape::line(points, Stroke::new(1.4, line)));
         // The octave ruler: C1 to C8.
         let ruler = Rect::from_min_size(Pos2::new(rect.left(), plot.bottom()), egui::vec2(width, ruler_h));
         painter.rect_filled(ruler, 0.0, Color32::from_rgb(0x14, 0x14, 0x18));

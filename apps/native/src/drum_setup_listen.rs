@@ -26,7 +26,7 @@ pub(crate) fn audition_cell(ui: &mut egui::Ui, app: &mut Application, drums: &mu
         Stroke::new(1.0, if can_aud { p.border } else { p.grid }),
         egui::StrokeKind::Inside,
     );
-    ui.painter().text(ar.center(), Align2::CENTER_CENTER, "▶", FontId::proportional(10.5), if can_aud { p.accent } else { p.disabled });
+    ui.painter().text(ar.center(), Align2::CENTER_CENTER, "▶", FontId::proportional(10.5), if can_aud { p.accent_text_on(p.control) } else { p.disabled });
     if let Some(vst) = app.drum_vst().filter(|v| vst_live && v.is_enabled())
         && let Some(note) = row.midi_note
     {

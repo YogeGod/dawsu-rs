@@ -163,8 +163,7 @@ fn mix_hex(a: &str, b: &str, t: f64) -> String {
 }
 
 /// WCAG 2 relative luminance.
-fn luminance(hex: &str) -> f64 {
-    let (r, g, b) = hex_to_rgb(hex);
+fn luminance((r, g, b): (u8, u8, u8)) -> f64 {
     let lin = |c: u8| {
         let c = f64::from(c) / 255.0;
         if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
@@ -173,6 +172,10 @@ fn luminance(hex: &str) -> f64 {
 }
 
 fn contrast(a: &str, b: &str) -> f64 {
+    contrast_rgb(hex_to_rgb(a), hex_to_rgb(b))
+}
+
+fn contrast_rgb(a: (u8, u8, u8), b: (u8, u8, u8)) -> f64 {
     let (la, lb) = (luminance(a), luminance(b));
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
@@ -520,43 +523,45 @@ pub fn native_palette(config: &ColorConfig) -> Palette {
     };
     // A custom Accent stays the fill the user picked; its ink is black or white, whichever reads
     // better, and the hover fill moves away from that ink so the label stays readable.
-    // The Reverse Cycle row also sets the error text: keep that at 4.5:1 on the panel (the ruler
-    // keeps the picked color). Built-in schemes keep their hand-tuned colors.
     if config.rows.contains_key("accent") {
         let accent = palette.accent;
         palette.accent_ink = if contrast32(Color32::BLACK, accent) >= contrast32(Color32::WHITE, accent) { Color32::BLACK } else { Color32::WHITE };
         palette.focus = accent.lerp_to_gamma(if palette.accent_ink == Color32::BLACK { Color32::WHITE } else { Color32::BLACK }, 0.15);
     }
-    if config.rows.contains_key("rulerReverse") {
-        palette.error = swatch(&text_floor(&chrome_src["reverse"], &chrome_src["panel"]));
-    }
+    // In every scheme you can read an error and the side text, and see what is switched off or
+    // not ticked. The ruler keeps the picked red. Obsidian meets all four as it is.
+    palette.error = text_on(palette.error, palette.panel);
+    palette.muted = text_on(palette.muted, palette.chrome);
+    palette.disabled = lifted(palette.disabled, palette.control, 3.0);
+    palette.outline = lifted(palette.outline, palette.chrome, 3.0);
     palette
-}
-
-fn hex32(c: Color32) -> String {
-    format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
 }
 
 /// WCAG contrast of two opaque colors.
 pub(crate) fn contrast32(a: Color32, b: Color32) -> f64 {
-    contrast(&hex32(a), &hex32(b))
+    contrast_rgb((a.r(), a.g(), a.b()), (b.r(), b.g(), b.b()))
 }
 
 /// `fg` as text on `bg`: moved toward `bg`'s ink just far enough to read at 4.5:1.
 pub(crate) fn text_on(fg: Color32, bg: Color32) -> Color32 {
-    swatch(&text_floor(&hex32(fg), &hex32(bg)))
+    lifted(fg, bg, 4.5)
+}
+
+/// `fg` moved toward `bg`'s ink just far enough for a contrast of `least` on `bg`.
+pub(crate) fn lifted(fg: Color32, bg: Color32, least: f64) -> Color32 {
+    let (light, dark) = (Color32::from_rgb(0xf5, 0xf5, 0xf7), Color32::from_rgb(0x14, 0x14, 0x16));
+    let ink = if contrast32(light, bg) >= contrast32(dark, bg) { light } else { dark };
+    let mix = |t: f64| {
+        let part = |x: u8, y: u8| js_round(f64::from(x) + (f64::from(y) - f64::from(x)) * t) as u8;
+        Color32::from_rgb(part(fg.r(), ink.r()), part(fg.g(), ink.g()), part(fg.b(), ink.b()))
+    };
+    (0..=20).map(|step| mix(f64::from(step) / 20.0)).find(|c| contrast32(*c, bg) >= least).unwrap_or(ink)
 }
 
 /// The first of `inks` that reads at 4.5:1 on `bg`, else the one with the most contrast.
 pub(crate) fn readable_ink(bg: Color32, inks: &[Color32]) -> Color32 {
     let score = |c: Color32| contrast32(c, bg);
     inks.iter().copied().find(|c| score(*c) >= 4.5).or_else(|| inks.iter().copied().max_by(|a, b| score(*a).total_cmp(&score(*b)))).unwrap_or(bg)
-}
-
-/// `fg` moved toward the panel's ink just far enough to read at 4.5:1 on `panel`.
-fn text_floor(fg: &str, panel: &str) -> String {
-    let ink = ink_for(panel);
-    (0..=20).map(|step| mix_hex(fg, ink, f64::from(step) / 20.0)).find(|c| contrast(c, panel) >= 4.5).unwrap_or_else(|| ink.into())
 }
 
 fn sanitize_config(mut config: ColorConfig) -> ColorConfig {
@@ -885,15 +890,27 @@ mod tests {
         }
     }
 
-    /// Built-in schemes without custom rows keep their hand-tuned accent ink and error color.
+    /// Built-in schemes without custom rows keep their hand-tuned accent and its ink. Error text,
+    /// side text and what is switched off read in each of them.
     #[test]
-    fn built_in_schemes_keep_their_accent_ink_and_error() {
+    fn built_in_schemes_keep_their_accent_and_show_errors_and_what_is_off() {
         for (scheme, _, _) in SCHEMES {
             let config = ColorConfig { scheme: scheme.into(), ..ColorConfig::default() };
             let p = native_palette(&config);
             assert_eq!(p.accent_ink, DARK.accent_ink, "{scheme}");
-            assert_eq!(Some(p.error), parse_css_color(&resolve_palette(&config)["reverse"]), "{scheme}");
             assert_eq!(Some(p.accent), parse_css_color(&resolve_palette(&config)["accent"]), "{scheme}");
+            assert_eq!(Some(p.reverse), parse_css_color(&resolve_palette(&config)["reverse"]), "{scheme}: the ruler keeps its red");
+            for (what, ink, back, least) in [
+                ("error text", p.error, p.panel, 4.5),
+                ("side text", p.muted, p.panel, 4.5),
+                ("side text on a bar", p.muted, p.chrome, 4.5),
+                ("a switched-off button", p.disabled, p.control, 3.0),
+                ("the outline of an empty box", p.outline, p.panel, 3.0),
+                ("the outline of an empty box on a bar", p.outline, p.chrome, 3.0),
+            ] {
+                assert!(contrast32(ink, back) >= least, "{scheme}: {what} has {:.2}:1", contrast32(ink, back));
+            }
+            assert!(contrast32(p.disabled, p.control) < contrast32(p.muted, p.control), "{scheme}: switched off stays the weakest");
         }
     }
 
