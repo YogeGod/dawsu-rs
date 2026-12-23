@@ -70,7 +70,7 @@ impl Set {
 
     fn search(&self) -> Search {
         let roots = Roots { data: self.here.data.clone(), projects: self.here.projects.clone(), legacy: None };
-        Search { roots: Some(roots), backups: self.here.data.join("backups"), recent: self.recent.clone(), located: None, may_ask: true }
+        Search { roots: Some(roots), backups: self.here.data.join("backups"), recent: self.recent.clone(), may_ask: true, ..Search::default() }
     }
 
     fn open(&self, version: &str) -> Result<Moved, OpenFailed> {
@@ -240,9 +240,8 @@ fn a_hitsound_difficulty_that_was_saved_once_is_found_by_its_circles() {
 fn an_open_without_a_gone_name_reads_no_other_difficulty() {
     use std::os::windows::fs::OpenOptionsExt;
     let set = Set::new("moved-no-reads", &[("Hard", map_text("Hard", 0, hard()), -77.), ("Easy", map_text("Easy", 0, normal()), -5.)]);
-    // Another program holds it: reading it would fail.
-    fs::copy(set.map("Easy"), set.map("Held")).unwrap();
-    let _held = fs::OpenOptions::new().read(true).share_mode(0).open(set.map("Held")).unwrap();
+    // Another program holds the one that opens: reading it would fail, and it is read with the others.
+    let _held = fs::OpenOptions::new().read(true).share_mode(0).open(set.map("Hard")).unwrap();
     assert!(set.open("Hard").unwrap().maps.is_empty());
     fs::remove_file(set.map("Easy")).unwrap();
     assert!(
@@ -337,7 +336,9 @@ fn a_typo_and_back_shows_the_newest_work() {
     set.opens("Hrad");
     set.work("Hrad", -12.);
     set.rename("Hrad", "Hard", &text);
-    set.opens("Hard");
+    // The original files have a [Hard] too, so it could have been there all the time.
+    assert_eq!(called(&set.asks("Hard")), ["Hrad"]);
+    set.search().run(&set.map("Hard"), Some(&Answer::Was(set.map("Hrad")))).unwrap();
     assert_eq!((set.offset("Hard"), set.offset("Hrad")), (Some(-12.), None));
 }
 
@@ -513,7 +514,7 @@ fn a_whole_songs_folder_moves_and_every_mapset_is_found() {
     let recent = vec![map("Songs", 0).canonicalize().unwrap()];
     fs::rename(scratch.path("Songs"), scratch.path("Moved")).unwrap();
     let roots = Roots { data: here.data.clone(), projects: here.projects.clone(), legacy: None };
-    let search = Search { roots: Some(roots), backups: here.data.join("backups"), recent, located: None, may_ask: true };
+    let search = Search { roots: Some(roots), backups: here.data.join("backups"), recent, may_ask: true, ..Search::default() };
     for n in 0..6 {
         let moved = search.run(&map("Moved", n), None).unwrap();
         assert_eq!(moved.maps.len(), 1, "mapset {n}");
@@ -716,4 +717,205 @@ fn two_opens_at_once_end_with_one_whole_session() {
     set.opens("Hard");
     assert_eq!((set.offset("Hard"), set.offset("Easy")), (Some(-77.), Some(-5.)));
     assert!(!before.iter().any(|record| record.exists()) && moving(&set).iter().all(|record| record.exists()));
+}
+
+/// Export wrote [`text`] into a difficulty that was never opened in dawsu!.
+fn only_exported(set: &Set, version: &str, text: &str) {
+    for file in Project::files(&set.here.projects, &set.map(version)) {
+        let _ = fs::remove_file(file);
+    }
+    let record = crate::export::last_export::encode(text.as_bytes(), &OwnChanges::default()).unwrap();
+    stores::create(&stores::last_export_path(&set.here.roots(), &set.map(version)).unwrap(), &record).unwrap();
+}
+
+fn is_exported(set: &Set, version: &str) -> bool {
+    stores::last_export_path(&set.here.roots(), &set.map(version)).unwrap().exists()
+}
+
+#[test]
+fn export_still_knows_a_difficulty_that_was_never_opened() {
+    let (hard, normal) = (map_text("Hard", 0, hard()), map_text("Normal", 0, normal()));
+    let new = |name: &str| {
+        let set = Set::new(name, &[("Hard", hard.clone(), -77.), ("Normal", normal.clone(), -5.)]);
+        only_exported(&set, "Normal", &normal);
+        set
+    };
+    let mut set = new("moved-export-target");
+    let old = stores::last_exports(&set.here.roots(), &set.folder);
+    set.move_to("Elsewhere/1 Artist - Song");
+    set.opens("Hard");
+    assert!(is_exported(&set, "Normal") && !old.exists());
+
+    // Renamed in its folder, and any of the two opens first.
+    for opened in ["Hard", "Light"] {
+        let set = new("moved-export-renamed");
+        set.rename("Normal", "Light", &normal);
+        let moved = set.opens(opened);
+        assert!(is_exported(&set, "Light") && !is_exported(&set, "Normal"), "{opened} first");
+        assert!(moved.notices.is_empty(), "there were no lanes and hits: {:?}", moved.notices);
+        assert_eq!((set.offset("Hard"), set.offset("Light")), (Some(-77.), None));
+    }
+
+    // Not the same one for sure: nothing moves, and nothing is asked about work that there is not.
+    let set = new("moved-export-unsure");
+    set.rename("Normal", "Light", &half_changed("Normal", self::normal()));
+    set.opens("Light");
+    assert!(is_exported(&set, "Normal") && !is_exported(&set, "Light"));
+}
+
+/// Half of the circles are somewhere else, so it can be the same difficulty.
+fn half_changed(version: &str, circles: impl Iterator<Item = (i64, i64)>) -> String {
+    map_text(version, 0, circles.enumerate().map(|(n, (time, x))| (time, if n % 2 == 0 { x } else { 450 })))
+}
+
+#[test]
+fn a_twin_that_was_there_from_the_start_gets_no_work_without_the_question() {
+    let text = map_text("Hitsounds", 0, hard());
+    let new = |name: &str| {
+        let set = Set::new(name, &[("Hitsounds", text.clone(), -77.), ("Insane", text.replace("Version:Hitsounds", "Version:Insane"), -5.)]);
+        for file in Project::files(&set.here.projects, &set.map("Insane")) {
+            let _ = fs::remove_file(file);
+        }
+        fs::remove_file(set.map("Hitsounds")).unwrap();
+        set
+    };
+    let set = new("moved-twin");
+    assert_eq!(called(&set.asks("Insane")), ["Hitsounds"]);
+    assert_eq!((set.offset("Hitsounds"), set.offset("Insane")), (Some(-77.), None));
+
+    // As before: with two that fit, it asks about the one that really was renamed, too.
+    fs::write(set.map("HS"), text.replace("Version:Hitsounds", "Version:HS")).unwrap();
+    assert_eq!(called(&set.asks("HS")), ["Hitsounds"]);
+
+    let mut set = new("moved-twin-folder");
+    let old = set.move_to("Elsewhere/1 Artist - Song");
+    assert_eq!(set.asks("Insane").was, Was::In(old));
+}
+
+fn wants(set: &Set, version: &str, name: &str) {
+    let sample = crate::pending::PendingSample { name: name.into(), sha256: "0".repeat(64) };
+    set.here.save_session(&set.map(version), |settings| settings.pending_samples = Some(vec![sample]));
+}
+
+fn reserved(set: &Set) -> Vec<String> {
+    crate::app_save_io::recorded_pending(Some(&set.here.projects), &set.here.data, &set.folder).unwrap().into_iter().collect()
+}
+
+#[test]
+fn the_sample_numbers_of_a_difficulty_that_waits_for_the_question_stay_reserved() {
+    let new = |name: &str| {
+        let set = Set::new(name, &[("Hard", map_text("Hard", 0, hard()), -77.), ("Easy", map_text("Easy", 0, normal()), -5.)]);
+        wants(&set, "Hard", "soft-hitclap9.wav");
+        assert_eq!(reserved(&set), ["soft-hitclap9.wav"]);
+        set.rename("Hard", "Insane", &half_changed("Hard", hard()));
+        set
+    };
+    let set = new("moved-reserved");
+    assert_eq!(reserved(&set), ["soft-hitclap9.wav"]);
+
+    let mut set = new("moved-reserved-folder");
+    write_keysounds(&set, "Hard", "of hard");
+    set.move_to("Elsewhere/1 Artist - Song");
+    let moved = set.opens("Easy");
+    assert_eq!(reserved(&set), ["soft-hitclap9.wav"]);
+    assert_eq!((set.offset("Easy"), set.offset("Hard"), set.offset("Insane")), (Some(-5.), Some(-77.), None));
+    let [note] = &moved.notices[..] else { panic!("{:?}", moved.notices) };
+    assert_eq!((note.title.as_str(), note.body.as_str()), ("Found this map's earlier work", "Its folder was moved or renamed."));
+
+    // The question is about the difficulty now, and yes brings all of it.
+    assert_eq!(called(&set.asks("Insane")), ["Hard"]);
+    set.search().run(&set.map("Insane"), Some(&Answer::Was(set.map("Hard")))).unwrap();
+    assert_eq!((set.offset("Insane"), set.offset("Hard"), keysounds(&set, "Insane")), (Some(-77.), None, Some("of hard".into())));
+}
+
+#[test]
+fn that_all_difficulties_have_their_work_is_only_said_when_it_is_true() {
+    let all = "Its folder was moved or renamed. All difficulties have their lanes, hits and keysounds again.";
+    for has_base in [false, true] {
+        let mut set = full_set("moved-all");
+        set.move_to("Elsewhere/1 Artist - Song");
+        if has_base {
+            stores::create(&stores::MapsetStore::SharedBase.path(&set.here.roots(), &set.folder), b"{}").unwrap();
+        }
+        let moved = set.opens("Hard");
+        assert_eq!(moved.notices[0].body, if has_base { "Its folder was moved or renamed." } else { all });
+    }
+}
+
+#[test]
+fn a_difficulty_with_other_work_under_its_new_name_says_so() {
+    let set = Set::new("moved-remade", &[("Hard", map_text("Hard", 0, hard()), -77.), ("Hard2", map_text("Hard2", 0, normal()), -5.)]);
+    fs::remove_file(set.map("Hard")).unwrap();
+    set.rename("Hard2", "Hard", &map_text("Hard2", 0, normal()));
+    let moved = set.opens("Hard");
+    assert_eq!((set.offset("Hard"), set.offset("Hard2")), (Some(-77.), Some(-5.)));
+    let [note] = &moved.notices[..] else { panic!("{:?}", moved.notices) };
+    assert_eq!((note.title.as_str(), note.stays), ("Some difficulties already have work here", true));
+    assert_eq!(note.body, "dawsu! did not replace it. The older work for [Hard2] is still kept under its old name.");
+    let reload = Search { may_ask: false, ..set.search() };
+    assert!(reload.run(&set.map("Hard"), None).unwrap().notices.is_empty(), "not at each reload");
+}
+
+#[test]
+fn a_rename_after_a_revert_leaves_the_sample_names_trusted() {
+    let text = map_text("Hard", 0, hard());
+    let set = Set::new("moved-after-revert", &[("Hard", text.clone(), -77.)]);
+    let (data, manifest) = (&set.here.data, stores::MapsetStore::ExportManifest.path(&set.here.roots(), &set.folder));
+    let ticks = json!({"version": 1, "sliderHistory": {"tickIndices": [3], "tickTimesByDiff": {format!("{SONG} [Hard].osu"): [1500]}}});
+    stores::create(&manifest, &serde_json::to_vec(&ticks).unwrap()).unwrap();
+    let revert = json!({"backup": "", "metadata_hash": "", "records": [null, null], "maps": {}});
+    let history = snapshot_dir(data, &set.folder).join("after-revert.json");
+    stores::create(&history, &serde_json::to_vec(&revert).unwrap()).unwrap();
+    let is_trusted = || crate::pending::ownership::Ownership::read(data, &set.folder).is_ok();
+    assert!(!is_trusted());
+    crate::original_snapshot::recovery_set::update_records(data, &set.folder).unwrap();
+    assert!(is_trusted());
+    set.rename("Hard", "Insane", &text);
+    set.opens("Insane");
+    assert!(fs::read_to_string(&manifest).unwrap().contains("[Insane].osu"));
+    assert!(is_trusted());
+}
+
+#[test]
+fn a_move_that_was_cut_off_brings_the_others_too_when_the_same_one_opens() {
+    stopped_after_each(|open| {
+        let mut set = full_set("moved-cut-off-siblings");
+        set.move_to("Elsewhere/another name");
+        open(&set, "Easy");
+        set.opens("Easy");
+        assert_eq!((set.offset("Easy"), set.offset("Hard")), (Some(-5.), Some(-77.)));
+    });
+}
+
+#[cfg(windows)]
+#[test]
+fn another_file_that_cannot_be_read_does_not_stop_the_open() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let hold = |path: PathBuf| fs::OpenOptions::new().read(true).share_mode(0).open(path).unwrap();
+    let text = map_text("Hard", 0, hard());
+    let set = Set::new("moved-held", &[("Hard", text.clone(), -77.)]);
+    set.rename("Hard", "Insane", &text);
+    fs::write(set.map("Extra"), map_text("Extra", 0, normal())).unwrap();
+    let held = hold(set.map("Extra"));
+    set.open("Insane").unwrap();
+    assert_eq!(set.offset("Insane"), Some(-77.));
+    drop(held);
+
+    // In a moved folder, its name says which one it is.
+    let mut set = full_set("moved-held-folder");
+    set.move_to("Elsewhere/another name");
+    let _held = hold(set.map("Easy"));
+    set.open("Hard").unwrap();
+    assert_eq!((set.offset("Hard"), set.offset("Easy")), (Some(-77.), Some(-5.)));
+}
+
+#[test]
+fn a_cancelled_open_moves_nothing() {
+    let text = map_text("Hard", 0, hard());
+    let set = Set::new("moved-cancelled", &[("Hard", text.clone(), -77.)]);
+    set.rename("Hard", "Insane", &text);
+    let (records, search) = (set.records(), set.search());
+    search.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(matches!(search.run(&set.map("Insane"), None), Err(OpenFailed::Error(error)) if error == "Open cancelled"));
+    assert_eq!(set.records(), records);
 }

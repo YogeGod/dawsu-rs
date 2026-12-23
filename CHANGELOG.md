@@ -4,7 +4,7 @@
 
 ## Unreleased
 
-- **Rename a difficulty or move a map, and everything is still there.** Open it under its new name or from its new folder, also after **Edit externally** in osu!lazer or when the whole Songs folder moved. Lanes, layers, faders, keysounds and what Export remembers come along for every difficulty. When dawsu! is not sure, it asks first.
+- **Rename a difficulty or move a map, and everything is still there.** Open it under its new name or from its new folder, also after **Edit externally** in osu!lazer or when the whole Songs folder moved. Lanes, layers, faders, keysounds and what Export remembers come along for every difficulty, also for those you only exported to. When dawsu! is not sure, it asks first.
 - When osu! renames the open difficulty, dawsu! opens it under the new name. With unsaved hits it stays open, and a message says what to do.
 - **Locate…** brings back the work of every difficulty, not only one. It never gives the work to another difficulty any more.
 - **Save the map in osu! and your layered hits stay separate in dawsu!**, also after a new offset. Hits that Save left out, links to saved hits and the circles dawsu! made come back too. When osu! changed some of the hits, dawsu! names their times and keeps a copy of your version.

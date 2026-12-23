@@ -154,7 +154,8 @@ fn start_new_leaves_the_old_work_and_does_not_ask_again() {
     wait(&mut app);
     assert!(app.document().is_some() && app.song_offset() != -77.);
     assert!(session(&scratch, &old).exists());
-    close(app);
+    // Ended by force: nothing is saved on the way out.
+    drop(app);
     let again = cold(&scratch, &new);
     assert!(again.document().is_some() && again.moved_question().is_none());
 }

@@ -5,7 +5,7 @@ use super::{DataRoots, MAX_DATA_BYTES};
 use crate::project::Project;
 use crate::{base_layer, export::last_export, export_manifest, generate_receipt, keysound_session, mapset_overview::volume_curves, original_snapshot, pending};
 use dawsu_foundation::safe_write;
-use dawsu_osu_format::check_map_path;
+use dawsu_osu_format::{OsuFile, check_map_path};
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -177,6 +177,25 @@ pub(super) fn places_of_map(roots: &DataRoots<'_>, old: &Path, new: &Path) -> Re
     ])
 }
 
+/// The record of the last Export into a difficulty that can be gone.
+pub(super) fn export_of(roots: &DataRoots<'_>, map: &Path) -> Option<PathBuf> {
+    last_export::path_as_is(roots.data, map).ok()
+}
+
+/// The file as the last Export wrote it.
+pub(super) fn exported_file(roots: &DataRoots<'_>, map: &Path) -> Option<OsuFile> {
+    last_export::written(&read(&export_of(roots, map)?).ok()??)
+}
+
+/// The records of the last Exports into the mapset that was in `old`, without those of `pairs`. A
+/// record is named after the file name alone, which it keeps.
+pub(super) fn places_of_exports(roots: &DataRoots<'_>, old: &Path, new: &Path, pairs: &[(PathBuf, PathBuf)]) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+    let to = last_export::folder(roots.data, new);
+    let paired: Vec<PathBuf> = pairs.iter().filter_map(|(from, _)| export_of(roots, from)).collect();
+    let records = last_export::all_in(&last_exports(roots, old))?.into_iter().filter(|record| !paired.contains(record));
+    Ok(records.filter_map(|record| Some((record.clone(), to.join(record.file_name()?)))).collect())
+}
+
 /// The same for its session, which comes last: until it moved, the old name counts as the one
 /// with the work.
 pub(super) fn places_of_session(roots: &DataRoots<'_>, old: &Path, new: &Path) -> Vec<(PathBuf, PathBuf)> {
@@ -201,7 +220,12 @@ pub(super) fn rename_rows(roots: &DataRoots<'_>, folder: &Path, old: &Path, new:
         let path = store.path(roots, folder);
         // A damaged or newer record stays as it is.
         if let Some(renamed) = read(&path)?.and_then(|bytes| rename(&bytes, &old, &new)) {
+            // After a Revert, the sample names are only trusted while this file is as it was.
+            let is_trusted = store == MapsetStore::ExportManifest && pending::ownership::Ownership::read(roots.data, folder).is_ok();
             safe_write::write_new(&path, &renamed).map_err(|e| e.to_string())?;
+            if is_trusted {
+                original_snapshot::recovery_set::update_records(roots.data, folder)?;
+            }
         }
     }
     Ok(())

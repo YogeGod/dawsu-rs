@@ -54,7 +54,11 @@ fn record_name(difficulty: &Path) -> Result<String, String> {
 
 /// Every record of a mapset.
 pub(crate) fn all(data: &Path, mapset: &Path) -> Result<Vec<PathBuf>, String> {
-    let entries = match fs::read_dir(folder(data, mapset)) {
+    all_in(&folder(data, mapset))
+}
+
+pub(crate) fn all_in(folder: &Path) -> Result<Vec<PathBuf>, String> {
+    let entries = match fs::read_dir(folder) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error.to_string()),
@@ -90,6 +94,11 @@ fn decode(record: &[u8]) -> Option<(OsuFile, OwnChanges)> {
     }
     let yours = header.yours.into_iter().map(|(object, node, bits)| Some(((object, node), Parts::from_bits(bits)?)));
     Some((OsuFile::read(written.to_vec()).file, OwnChanges::from_entries(yours.collect::<Option<Vec<_>>>()?)))
+}
+
+/// The difficulty as Export wrote it.
+pub(crate) fn written(record: &[u8]) -> Option<OsuFile> {
+    decode(record).map(|(file, _)| file)
 }
 
 /// Reads a record from a project file and writes it out again, or says why it cannot be used.

@@ -10,6 +10,7 @@ use dawsu_hitsounding::copy::own_changes::alike;
 use dawsu_osu_format::OsuFile;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::time::SystemTime;
 
 /// Fewer objects than this prove nothing.
@@ -18,6 +19,8 @@ const ENOUGH: usize = 10;
 const MAX_FILES: usize = 64;
 /// A larger file is no difficulty.
 const MAX_BYTES: u64 = 32 * 1024 * 1024;
+/// All difficulties of a folder together. What is over it is not read.
+const MAX_TOTAL: u64 = 128 * 1024 * 1024;
 /// How many old names a question offers.
 const OFFERED: usize = 3;
 
@@ -68,7 +71,8 @@ fn has_circles(circles: &HsCircleOwnership, new: &OsuFile) -> bool {
 /// A difficulty that is in the folder.
 pub(super) struct Now {
     pub(super) map: PathBuf,
-    pub(super) file: OsuFile,
+    /// `None`: it cannot be read, so it can be any of them.
+    pub(super) file: Option<OsuFile>,
     /// dawsu! has no work for it.
     pub(super) free: bool,
 }
@@ -83,6 +87,8 @@ pub(super) struct Old {
     pub(super) by_id: bool,
     /// When its session was written.
     pub(super) written: SystemTime,
+    /// It has a session. Without one, only an Export into it is known.
+    pub(super) work: bool,
 }
 
 impl Old {
@@ -90,20 +96,24 @@ impl Old {
     /// place is an older version of the same difficulty.
     pub(super) fn read(roots: &DataRoots<'_>, backups: &Path, map: PathBuf, snapshot: &Path, there: bool) -> Self {
         let session = session(roots, &map);
+        let work = session.is_file();
         let original = map.file_name().map(|name| snapshot.join(name));
         let versions = [there.then(|| map.clone()), newest_backup(&map, backups), original];
-        let versions = versions.into_iter().flatten().filter_map(|path| std::fs::read(path).ok()).map(|bytes| OsuFile::read(bytes).file).collect();
+        let versions = versions.into_iter().flatten().filter_map(|path| std::fs::read(path).ok()).map(|bytes| OsuFile::read(bytes).file);
+        // Export kept the exact file that it wrote.
+        let exported = if work { None } else { stores::exported_file(roots, &map) };
+        let versions = exported.into_iter().chain(versions).collect();
         let settings = std::fs::read(&session).ok().and_then(|bytes| parse(&bytes).ok());
         let written = std::fs::metadata(&session).and_then(|meta| meta.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
-        Self { map, versions, circles: settings.and_then(|settings| settings.hs_circle_ownership), by_id: true, written }
+        Self { map, versions, circles: settings.and_then(|settings| settings.hs_circle_ownership), by_id: true, written, work }
     }
 
     /// Whether it is each of `news`.
-    pub(super) fn answers<'a>(&self, news: impl Iterator<Item = &'a OsuFile>) -> Vec<Same> {
-        let news: Vec<&OsuFile> = news.collect();
+    pub(super) fn answers<'a>(&self, news: impl Iterator<Item = &'a Now>) -> Vec<Same> {
+        let news: Vec<Option<&OsuFile>> = news.map(|now| now.file.as_ref()).collect();
         let mut best = None;
         for version in &self.versions {
-            let row = news.iter().map(|new| same(version, new, self.by_id));
+            let row = news.iter().map(|new| new.map_or(Same::Maybe, |new| same(version, new, self.by_id)));
             let row: Vec<Same> = match &best {
                 None => row.collect(),
                 Some(best) => row.zip(best).map(|(a, b): (Same, &Same)| a.max(*b)).collect(),
@@ -117,7 +127,7 @@ impl Old {
         }
         let mut best = best.unwrap_or_else(|| vec![Same::Maybe; news.len()]);
         for (answer, new) in best.iter_mut().zip(news) {
-            if *answer == Same::Maybe && self.circles.as_ref().is_some_and(|circles| has_circles(circles, new)) {
+            if *answer == Same::Maybe && self.circles.as_ref().zip(new).is_some_and(|(circles, new)| has_circles(circles, new)) {
                 *answer = Same::Sure;
             }
         }
@@ -130,12 +140,31 @@ pub(super) struct Table {
     pub(super) olds: Vec<Old>,
     /// For each old name, the answer for each difficulty.
     pub(super) answers: Vec<Vec<Same>>,
+    /// The difficulties that the original files have under the same name already, so none of the
+    /// old names became theirs.
+    stayed: Vec<Option<PathBuf>>,
 }
 
 impl Table {
-    pub(super) fn new(olds: Vec<Old>, files: &[Now]) -> Self {
-        let answers = olds.iter().map(|old| old.answers(files.iter().map(|now| &now.file))).collect();
-        Self { olds, answers }
+    /// `originals`: the folders with the original files of the mapset.
+    pub(super) fn new(olds: Vec<Old>, files: &[Now], originals: &[PathBuf]) -> Self {
+        let answers = olds.iter().map(|old| old.answers(files.iter())).collect();
+        let had_name = |now: &Now| {
+            let original = |folder: &PathBuf| Some(OsuFile::read(std::fs::read(folder.join(now.map.file_name()?)).ok()?).file);
+            now.file.as_ref().is_some_and(|file| originals.iter().filter_map(original).any(|original| same(&original, file, true) != Same::No))
+        };
+        let stayed = files.iter().map(|now| (!olds.is_empty() && had_name(now)).then(|| now.map.clone())).collect();
+        Self { olds, answers, stayed }
+    }
+
+    /// Whether `new` can have got its name after `old` lost it. Two difficulties with the same objects
+    /// can be there from the start.
+    pub(super) fn can_follow(&self, old: usize, new: usize) -> bool {
+        self.stayed[new].as_ref().is_none_or(|map| same_name(&self.olds[old].map, map))
+    }
+
+    pub(super) fn is_sure(&self, old: usize, new: usize) -> bool {
+        self.answers[old][new] == Same::Sure && self.can_follow(old, new)
     }
 
     /// The old names and difficulties that have only each other. `open`: the difficulties that work
@@ -149,7 +178,7 @@ impl Table {
         let olds = 0..self.olds.len();
         olds.clone()
             .filter_map(|old| Some((old, only(old)?)))
-            .filter(|(_, new)| open[*new] && olds.clone().filter(|old| sure(*old, *new)).count() == 1)
+            .filter(|(old, new)| open[*new] && self.can_follow(*old, *new) && olds.clone().filter(|old| sure(*old, *new)).count() == 1)
             .collect()
     }
 
@@ -157,9 +186,9 @@ impl Table {
     /// go to another difficulty.
     pub(super) fn offer(&self, new: usize, taken: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
         let mut offered: Vec<(Same, &Old)> = Vec::new();
-        for (old, answers) in self.olds.iter().zip(&self.answers) {
-            let is_another = answers[new] == Same::Maybe && answers.contains(&Same::Sure);
-            if answers[new] != Same::No && !is_another && !taken(&old.map) {
+        for (at, (old, answers)) in self.olds.iter().zip(&self.answers).enumerate() {
+            let is_another = answers[new] == Same::Maybe && (0..answers.len()).any(|new| self.is_sure(at, new));
+            if old.work && answers[new] != Same::No && !is_another && !taken(&old.map) {
                 offered.push((answers[new], old));
             }
         }
@@ -175,6 +204,11 @@ pub(super) struct Plan {
     pub(super) folder: Option<Former>,
     /// Each old name and the difficulty it is now.
     pub(super) pairs: Vec<(PathBuf, PathBuf)>,
+    /// Old names from the former folder that none of the difficulties is for sure. They wait in the
+    /// new folder under the same file name.
+    pub(super) waiting: Vec<(PathBuf, PathBuf)>,
+    /// Some old name of the former folder is none of the difficulties for sure.
+    pub(super) unclear: bool,
     /// The old names whose work stays, because the difficulty has work here already.
     pub(super) kept: Vec<PathBuf>,
     pub(super) question: Option<MovedQuestion>,
@@ -211,6 +245,11 @@ pub(super) fn has_work(roots: &DataRoots<'_>, map: &Path) -> bool {
     session(roots, map).is_file()
 }
 
+/// Whether Export remembers what it wrote into `map`.
+pub(super) fn has_export(roots: &DataRoots<'_>, map: &Path) -> bool {
+    stores::export_of(roots, map).is_some_and(|record| record.is_file())
+}
+
 /// The maps that the session files name.
 pub(super) fn maps_with_work(projects: &Path) -> Vec<PathBuf> {
     let files = std::fs::read_dir(projects).into_iter().flatten().filter_map(Result::ok).map(|entry| entry.path());
@@ -222,17 +261,28 @@ pub(super) fn maps_with_work(projects: &Path) -> Vec<PathBuf> {
     files.filter(is_session).filter_map(|file| Project::map_of(&file)).collect()
 }
 
-fn read(roots: &DataRoots<'_>, folder: &Path, names: &[String]) -> Result<Vec<Now>, String> {
-    let read = |name: &String| {
-        let map = folder.join(name);
-        let failed = |e: std::io::Error| format!("Reading {name}: {e}");
-        if std::fs::metadata(&map).map_err(failed)?.len() > MAX_BYTES {
-            return Ok(None);
+/// Only the difficulty that opens has to be readable.
+fn read(search: &Search, roots: &DataRoots<'_>, folder: &Path, names: &[String], opened: Option<&Path>) -> Result<Vec<Now>, String> {
+    let (mut files, mut total) = (Vec::new(), 0);
+    for name in names {
+        if search.cancel.load(Ordering::Relaxed) {
+            return Err("Open cancelled".into());
         }
-        let bytes = std::fs::read(&map).map_err(failed)?;
-        Ok(Some(Now { free: !has_work(roots, &map), file: OsuFile::read(bytes).file, map }))
-    };
-    names.iter().filter_map(|name| read(name).transpose()).collect()
+        let map = folder.join(name);
+        let opens = opened.is_some_and(|opened| text(opened) == text(&map));
+        let size = std::fs::metadata(&map).map_or(0, |meta| meta.len());
+        if size > MAX_BYTES {
+            continue;
+        }
+        total += size;
+        let file = match (opens || total <= MAX_TOTAL).then(|| std::fs::read(&map)) {
+            Some(Ok(bytes)) => Some(OsuFile::read(bytes).file),
+            Some(Err(e)) if opens => return Err(format!("Reading {name}: {e}")),
+            _ => None,
+        };
+        files.push(Now { free: !has_work(roots, &map), file, map });
+    }
+    Ok(files)
 }
 
 /// The names that were in `folder` and are not there now, out of `known` maps and the original
@@ -257,16 +307,16 @@ fn in_folder(search: &Search, roots: &DataRoots<'_>, folder: &Path, gone: Vec<Pa
     let mut olds: Vec<Old> = gone.iter().map(old).collect();
     let mut open: Vec<bool> = files.iter().map(|now| now.free).collect();
     // [Hard] became [Insane] and [Normal] became [Hard]: the work under [Hard] is of [Insane].
-    if !olds.is_empty() && open.contains(&true) {
+    if !olds.is_empty() {
         for (now, open) in files.iter().zip(&mut open).filter(|(now, _)| !now.free) {
             let old = old(&now.map);
-            if !old.versions.is_empty() && old.answers(std::iter::once(&now.file)) == [Same::No] {
+            if !old.versions.is_empty() && old.answers(std::iter::once(now)) == [Same::No] {
                 *open = true;
                 olds.push(old);
             }
         }
     }
-    (Table::new(olds, files), open)
+    (Table::new(olds, files, &[snapshot]), open)
 }
 
 pub(super) fn plan(search: &Search, roots: &DataRoots<'_>, map: &Path, answer: Option<&Answer>) -> Result<Plan, String> {
@@ -276,13 +326,13 @@ pub(super) fn plan(search: &Search, roots: &DataRoots<'_>, map: &Path, answer: O
     let known = search.recent.iter().cloned().chain(if is_new { maps_with_work(roots.projects) } else { Vec::new() });
     let known: Vec<PathBuf> = known.filter(|map| is_difficulty(map) && map.is_absolute()).collect();
     let mut gone = gone(roots, folder, &names, &known);
-    gone.retain(|map| has_work(roots, map));
+    gone.retain(|map| has_work(roots, map) || has_export(roots, map));
     let former = former::folders(search, roots, map, &names, &known, is_new, answer);
     if names.len() > MAX_FILES || gone.is_empty() && former.is_empty() {
         return Ok(Plan::default());
     }
 
-    let files = read(roots, folder, &names)?;
+    let files = read(search, roots, folder, &names, Some(map))?;
     let Some(opened) = files.iter().position(|now| text(&now.map) == text(map)) else { return Ok(Plan::default()) };
     let (table, open) = in_folder(search, roots, folder, gone, &files);
     let mut plan = Plan::default();
@@ -320,7 +370,7 @@ pub(super) fn new_name(search: &Search, roots: &DataRoots<'_>, old: &Path) -> Re
     if names.len() > MAX_FILES {
         return Ok(None);
     }
-    let files = read(roots, folder, &names)?;
+    let files = read(search, roots, folder, &names, None)?;
     let (table, open) = in_folder(search, roots, folder, gone, &files);
     let sure = table.certain(&open).into_iter().find(|(old, _)| *old == 0).map(|(_, new)| new);
     // The only one it can be is opened, and the open asks whether it is.

@@ -28,6 +28,7 @@ impl Application {
             recent: self.shell.preferences.recent.clone(),
             located,
             may_ask: reload.is_none() && !was_made_here && !self.doc_session.restore.reopening,
+            cancel: self.jobs.cancel.clone(),
         }
     }
 

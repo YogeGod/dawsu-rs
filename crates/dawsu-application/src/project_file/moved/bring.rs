@@ -1,7 +1,7 @@
 //! Gives the records of a map that was renamed or moved the names of its new place.
 
-use super::disk_is_there;
-use super::find::{Plan, has_work};
+use super::find::{Plan, has_export, has_work};
+use super::{Search, disk_is_there, is_same_path};
 use crate::original_snapshot::{META_FILE, acquire_for_save};
 use crate::pending::{is_open_elsewhere, ownership::try_exclusive};
 use crate::project::Project;
@@ -26,16 +26,20 @@ pub(super) struct Brought {
     pub(super) maps: Vec<(PathBuf, PathBuf)>,
     /// The old names that left something behind, because there was something at the new one.
     pub(super) kept: Vec<PathBuf>,
+    /// A record about the whole mapset stayed at the old place.
+    pub(super) mapset_stayed: bool,
 }
 
-/// Does what `plan` says for the mapset that is in `folder` now. It can stop after each record:
-/// the session of a difficulty comes last, so the next open finds the rest.
-pub(super) fn bring(roots: &DataRoots<'_>, backups: &Path, plan: &Plan, folder: &Path) -> Result<Brought, String> {
+/// Does what `plan` says for the mapset of `opened`. It can stop after each record: the session of a
+/// difficulty comes last, and `opened` after the others, so the next open finds the rest.
+pub(super) fn bring(roots: &DataRoots<'_>, search: &Search, plan: &Plan, opened: &Path) -> Result<Brought, String> {
+    let folder = opened.parent().ok_or("Missing mapset folder")?;
     let _here = acquire_for_save(roots.data, folder, true)?;
     let _there = plan.folder.as_ref().map(|old| lock_old_place(roots, &old.folder)).transpose()?;
     // On a disk that is not connected, the map can still be there.
     let copies = plan.folder.as_ref().is_some_and(|old| !disk_is_there(&old.folder));
-    let versions = BackupPolicy::new(backups, VERSIONS);
+    let versions = BackupPolicy::new(&search.backups, VERSIONS);
+    let mut brought = Brought::default();
     if let Some(old) = &plan.folder {
         // The proof stays when the original files move first and this stops.
         for (from, to) in &plan.pairs {
@@ -43,14 +47,19 @@ pub(super) fn bring(roots: &DataRoots<'_>, backups: &Path, plan: &Plan, folder: 
         }
         if old.whole {
             for (from, to) in stores::places_of_mapset(roots, &old.folder, folder) {
+                brought.mapset_stayed |= !carry(&from, &to, copies)?;
+            }
+            // Export goes to difficulties that never were opened here, too.
+            for (from, to) in stores::places_of_exports(roots, &old.folder, folder, &plan.pairs)? {
                 carry(&from, &to, copies)?;
             }
         }
     }
-    let mut brought = Brought::default();
-    let mut left: Vec<&(PathBuf, PathBuf)> = plan.pairs.iter().collect();
+    let is_ready = |from: &Path, to: &Path| !has_work(roots, to) && (has_work(roots, from) || has_export(roots, from) && !has_export(roots, to));
+    let mut left: Vec<&(PathBuf, PathBuf)> = plan.waiting.iter().chain(&plan.pairs).collect();
+    left.sort_by_key(|(_, to)| is_same_path(to, opened));
     // A name that another difficulty still has is waited for. A circle of names stays as it is.
-    while let Some(at) = left.iter().position(|(from, to)| has_work(roots, from) && !has_work(roots, to)) {
+    while let Some(at) = left.iter().position(|(from, to)| is_ready(from, to)) {
         let (from, to) = left.remove(at);
         // From now on this name is that difficulty, whatever the older versions say.
         keep_version(to, to, &versions)?;
@@ -75,6 +84,9 @@ pub(super) fn bring(roots: &DataRoots<'_>, backups: &Path, plan: &Plan, folder: 
         }
         brought.maps.push((from.clone(), to.clone()));
     }
+    // Said when the difficulty opens that has other work, and not again at each reload.
+    let taken = left.into_iter().filter(|(from, to)| search.may_ask && is_same_path(to, opened) && has_work(roots, from));
+    brought.kept.extend(taken.map(|(from, _)| from.clone()));
     Ok(brought)
 }
 
@@ -87,9 +99,10 @@ fn lock_old_place(roots: &DataRoots<'_>, folder: &Path) -> Result<fs::File, Stri
     try_exclusive(&lock).map_err(|_| "dawsu! still works on it at its old place".into())
 }
 
-/// Keeps what `now` holds as the newest version of `name`.
+/// Keeps what `now` holds as the newest version of `name`. One that waits has no file yet, and one
+/// that cannot be read has its name as the only proof.
 fn keep_version(name: &Path, now: &Path, versions: &BackupPolicy) -> Result<(), String> {
-    let bytes = fs::read(now).map_err(|e| e.to_string())?;
+    let Ok(bytes) = fs::read(now) else { return Ok(()) };
     let newest = safe_write::newest_backup(name, versions.folder()).and_then(|path| fs::read(path).ok());
     if newest.as_ref() == Some(&bytes) { Ok(()) } else { safe_write::keep_version(name, &bytes, versions).map_err(|e| e.to_string()) }
 }

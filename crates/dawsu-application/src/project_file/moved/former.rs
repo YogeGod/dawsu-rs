@@ -126,14 +126,17 @@ pub(super) fn add(
     for candidate in candidates.iter().filter(|candidate| candidate.said || open[opened]) {
         let snapshot = stores::snapshot(roots, &candidate.folder);
         let read = |map: &PathBuf| Old { by_id: false, ..Old::read(roots, &search.backups, map.clone(), &snapshot, map.is_file()) };
-        let table = Table::new(candidate.maps.iter().map(read).collect(), files);
+        // After a move that was cut off, they can be at the new place already.
+        let originals = [snapshot.clone(), stores::snapshot(roots, map.parent().unwrap_or(map))];
+        let table = Table::new(candidate.maps.iter().map(read).collect(), files, &originals);
         let newest = table.olds.iter().map(|old| old.written).max().unwrap_or(SystemTime::UNIX_EPOCH);
-        let has = |new: usize, answer: Same| table.answers.iter().any(|answers| answers[new] == answer);
-        if candidate.said || (0..files.len()).any(|new| open[new] && has(new, Same::Sure)) {
+        let is_proof = |new: usize| open[new] && (0..table.olds.len()).any(|old| table.is_sure(old, new));
+        let can_be = table.answers.iter().any(|answers| answers[opened] != Same::No);
+        if candidate.said || (0..files.len()).any(is_proof) {
             if proven.as_ref().is_none_or(|(before, ..)| newest > *before) {
                 proven = Some((newest, candidate, table));
             }
-        } else if has(opened, Same::Maybe) && possible.as_ref().is_none_or(|(before, _)| newest > *before) {
+        } else if can_be && possible.as_ref().is_none_or(|(before, _)| newest > *before) {
             possible = Some((newest, candidate));
         }
     }
@@ -171,8 +174,18 @@ pub(super) fn add(
     if candidate.said
         && let (Some(old), Some(new)) = (only(&matching.left), only(&matching.open))
         && matching.table.answers[old][new] != Same::No
+        && matching.table.can_follow(old, new)
     {
         plan.pairs.push(matching.pair(old, new));
+    }
+    plan.unclear = matching.left.contains(&true);
+    if candidate.whole {
+        for (old, _) in matching.table.olds.iter().zip(&matching.left).filter(|(_, left)| **left) {
+            let new = map.with_file_name(old.map.file_name().unwrap_or_default());
+            if matches!(new.try_exists(), Ok(false)) && !has_work(roots, &new) {
+                plan.waiting.push((old.map.clone(), new));
+            }
+        }
     }
     if asks && matching.open[opened] {
         let offer = matching.table.offer(opened, |old| plan.kept.iter().any(|kept| kept == old));

@@ -143,12 +143,12 @@ mod live_osu_reload_tests {
     /// Polls until the open file counts as gone, and what follows from that is done.
     fn wait_until_gone_is_told(app: &mut Application) {
         app.doc_session.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
-        let until = std::time::Instant::now() + Duration::from_millis(2500);
-        while std::time::Instant::now() < until {
-            app.poll();
-            std::thread::sleep(Duration::from_millis(10));
+        app.poll();
+        app.doc_session.osu_watch.was_gone_for_long();
+        // It is told once, whatever follows.
+        for _ in 0..20 {
+            wait_busy(app);
         }
-        wait_busy(app);
     }
 
     /// The map open in dawsu!, with an offset of its own, and the name osu! gives it.
