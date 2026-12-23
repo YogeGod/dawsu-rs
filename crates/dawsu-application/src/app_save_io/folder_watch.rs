@@ -44,7 +44,7 @@ impl Application {
 
     pub(crate) fn poll_osu_watch(&mut self) {
         // The watch tells about a change once, and a busy map cannot load it.
-        if self.is_mapset_busy() || self.is_stroke_open() {
+        if self.is_mapset_busy() || self.is_stroke_open() || self.doc_session.moved_question.is_some() {
             return;
         }
         let Some(document) = &self.doc_session.document else {
@@ -55,6 +55,10 @@ impl Application {
             self.doc_session.osu_watch.set_live_sync_fast(live_sync);
         }
         if !self.doc_session.osu_watch.poll(&document.path, document.file.original_bytes()) {
+            if self.doc_session.osu_watch.take_missing() {
+                let map = document.path.clone();
+                self.open_file_is_gone(map);
+            }
             return;
         }
         if live_sync {
