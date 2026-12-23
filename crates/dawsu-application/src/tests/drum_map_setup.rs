@@ -362,6 +362,8 @@ fn rows_put_on_one_hitsound_count_up_and_leave_no_empty_lanes() {
     wav(&clap_file, 8000);
     let skin = crate::drum_library::drum_osu_target(SampleSet::Drum, Hitsound::Clap, 0);
     assert_eq!(drums.assign_osu_sounds(&mut app, &map, &[0], (SampleSet::Drum, Hitsound::Clap, 0)), Ok(0));
+    let row = app.document().unwrap().composer.lanes.iter().position(|l| *l == skin).unwrap();
+    app.set_active_lane(row);
     app.replace_lane_sample(&map, &skin, &clap_file).unwrap();
     assert_eq!(drums.assign_osu_sounds(&mut app, &map, &[0], (SampleSet::Normal, Hitsound::Finish, 9)), Ok(0));
     assert!(!app.document().unwrap().composer.hitsounds().is_lane_hidden(&skin));

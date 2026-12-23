@@ -77,7 +77,8 @@ fn an_index_typed_before_a_sound_is_picked_counts() {
     let mut h = harness_with_a_drum_vst_kit(&scratch, "dawsu! - Drum Typed (Tests) [Test].osu");
     press(&mut h, Modifiers::NONE, Key::ArrowDown);
     press(&mut h, Modifiers::NONE, Key::Enter);
-    h.get_by_role(egui::accesskit::Role::SpinButton).click();
+    // The editor behind the window has number fields too; the open list is drawn last.
+    h.query_all_by_role(egui::accesskit::Role::SpinButton).last().expect("the index field").click();
     h.run_steps(3);
     press(&mut h, Modifiers::COMMAND, Key::A);
     h.event(egui::Event::Text("12".into()));
