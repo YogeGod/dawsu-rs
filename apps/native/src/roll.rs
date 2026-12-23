@@ -1161,7 +1161,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
 }
 
 /// Sticky bottom footer pinned at the bottom of the Inspector in Keysounds mode (`.insp-ks-foot`):
-/// yellow-bordered chord alert banner + 32 px split `#efc16a` Generate [Keysounds] | `#d7ae5f` ▾ CTA.
+/// yellow-bordered chord alert banner + the blue 32 px Export to Hitsounds with its ▾.
 pub fn inspector_footer(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll) {
     let p = &crate::theme::palette();
     let Some(summary) = roll.summary.clone() else { return };

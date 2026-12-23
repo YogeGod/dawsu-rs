@@ -293,7 +293,7 @@ pub fn inline_swatch_grid(
         }
         if let Some(hint) = footer_hint {
             ui.add_space(6.0);
-            ui.label(RichText::new(hint).size(10.5).color(p.muted));
+            ui.add(egui::Label::new(RichText::new(hint).size(10.5).color(p.muted)).wrap());
         }
     });
 
@@ -329,8 +329,8 @@ pub fn show_popover(
     }
     let p = crate::theme::palette();
     let screen = ctx.content_rect();
-    let pop_w = 276.0;
-    let pop_h = if keys_mode { 136.0 } else { 190.0 };
+    let pop_w = 300.0;
+    let pop_h = if keys_mode { 146.0 } else { 200.0 };
     let pos = Pos2::new(
         anchor.x.clamp(screen.left() + 8.0, (screen.right() - pop_w - 8.0).max(screen.left() + 8.0)),
         anchor.y.clamp(screen.top() + 8.0, (screen.bottom() - pop_h - 8.0).max(screen.top() + 8.0)),

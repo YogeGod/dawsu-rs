@@ -34,10 +34,15 @@ pub fn lane_h(app: &Application) -> f32 {
     app.row_height().clamp(24.0, 30.0)
 }
 
+/// Under this width a row's name needs the room: the set shrinks to its letter.
+const ROOMY: f32 = 242.0;
+/// Under this width the icon goes too, as on the lanes, and "Slide whistle" is "Whistle".
+const TIGHT: f32 = 204.0;
+
 /// The sample set pill and the on/off switch at the right of a row's header `hrect`.
 pub fn row_controls(hrect: Rect) -> (Rect, Rect) {
     let mid = hrect.center().y;
-    let compact = hrect.width() < 190.0;
+    let compact = hrect.width() < ROOMY;
     let switch = Rect::from_center_size(Pos2::new(hrect.right() - if compact { 18.0 } else { 24.0 }, mid), vec2(26.0, 16.0));
     let pill_w = if compact { 22.0 } else { 54.0 };
     let gap = if compact { 4.0 } else { 8.0 };
@@ -251,15 +256,14 @@ pub fn show(
         _ => "Click to select sliders; use Select (double-click) or Draw (Alt+click) or right-click to edit.",
     };
 
-    // In a narrow column the names stay whole: the icon goes, as on the lanes, and the set shrinks to its letter.
-    let narrow = time_left - drawer_rect.left() < 190.0;
+    let (narrow, tight) = (time_left - drawer_rect.left() < ROOMY, time_left - drawer_rect.left() < TIGHT);
     for (idx, lrect) in [slide_rect, whistle_rect, tick_rect].into_iter().enumerate() {
         let hrect = Rect::from_min_max(Pos2::new(drawer_rect.left(), lrect.top()), Pos2::new(time_left, lrect.bottom()));
         let mid = hrect.center().y;
         let (name, icon) = ROWS[idx];
-        let shown_name = if narrow && idx == 1 { "Whistle" } else { name };
+        let shown_name = if tight && idx == 1 { "Whistle" } else { name };
         let mut tile = crate::lanes::lane_tile_rect(hrect.left(), mid, lane_h, false);
-        if narrow {
+        if tight {
             tile = tile.translate(egui::vec2(hrect.left() + 12.0 - tile.right(), 0.0));
         } else {
             crate::lanes::paint_lane_tile(painter, tile, icon, p.control, p.secondary);
@@ -304,7 +308,9 @@ pub fn show(
                 (s0, rest.iter().any(|b| set_of(b) != s0))
             }
         };
-        let resp = ui.interact(pill, ui.scope_id().with(("slider-set-pill", idx)), egui::Sense::click());
+        // The small letter is drawn 22 × 18: the click area is the row's height.
+        let hit = Rect::from_center_size(pill.center(), vec2(pill.width().max(24.0), lane_h.max(24.0)));
+        let resp = ui.interact(hit, ui.scope_id().with(("slider-set-pill", idx)), egui::Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name} sample set")));
         let ink = set_color(shown_set);
         let set_text = match (mixed_pill, narrow) {

@@ -42,6 +42,12 @@ fn every_lit_toolbar_button_is_the_same_soft_blue() {
     let _palette = palette_lock();
     let scratch = Scratch::new("screens-lit");
     let mut harness = open(&scratch, WIDE);
+    let (fill, _, ink) = crate::ribbon::active_face(&theme::palette());
+    // A tool from the list behind the small arrow shows beside it.
+    harness.state_mut().app.set_tool(dawsu_editor::tools::ToolKind::Ramp);
+    harness.run_steps(4);
+    let more = harness.get_by_label("▾").rect();
+    assert_eq!(face_and_icon(&harness, more.left_center() + vec2(15.0, 0.0)), (fill, ink), "Ramp");
     harness.state_mut().open_keysounds_mode();
     harness.run_steps(3);
     let native = harness.state_mut();
@@ -55,7 +61,6 @@ fn every_lit_toolbar_button_is_the_same_soft_blue() {
             harness.run_steps(3);
         }
     }
-    let (fill, _, ink) = crate::ribbon::active_face(&theme::palette());
     for label in ["Follow", "Center", "Return on stop", "Ghosts", "Typing", "Left Inspector"] {
         assert_eq!(face(&harness, label), (fill, ink), "{label}");
     }
@@ -193,7 +198,7 @@ fn popover(harness: &Harness<'_, Native>, button: Rect) -> Rect {
     near.expect("a box near the button")
 }
 
-/// It planned 276 px and grew to 600, over the edge of a small window.
+/// It planned 276 px and grew to 600, over the edge of a small window. It is 300 px now.
 #[test]
 fn the_color_box_is_as_narrow_as_planned() {
     for size in [WIDE, SMALL] {
@@ -204,22 +209,69 @@ fn the_color_box_is_as_narrow_as_planned() {
         harness.state_mut().color_popover.open_at(&ctx, egui::pos2(size.x - 20.0, 150.0), target);
         harness.run_steps(4);
         let words = harness.get_by_label("Note colors").rect();
-        let lane = harness.get_all_by_label("Lane").map(|n| n.rect()).find(|r| r.y_range().contains(words.center().y)).unwrap();
-        assert!(lane.right() - words.left() < 256.0 && lane.right() < size.x - 16.0, "{words:?} {lane:?}");
+        let hint = harness.get_by_label("Overrides track color for selected").rect();
+        let area = harness.ctx.memory(|m| m.area_rect(egui::Id::unique("cubase-color-popover"))).unwrap();
+        assert!(area.width() < 303.0 && area.right() < size.x - 5.0 && area.contains_rect(words.union(hint)), "{area:?} {words:?} {hint:?}");
     }
 }
 
-/// "Slide" and "Whistle" are whole in the narrow column, and the set is its first letter.
+/// The names of the slider lanes are whole at every width of their column (140 to 250 px).
 #[test]
-fn the_names_of_the_slider_lanes_are_whole_in_a_small_window() {
+fn the_names_of_the_slider_lanes_are_never_cut_off() {
     let scratch = Scratch::new("screens-slide");
     let mut harness = open(&scratch, SMALL);
     harness.state_mut().app.update_preferences(|p| p.slider_samples_drawer_open = true);
-    harness.run_steps(6);
-    for name in ["Slide", "Whistle", "Tick"] {
-        let whole = shapes(&harness).any(|s| matches!(s, Shape::Text(t) if t.galley.job.text == name && !t.galley.elided));
-        assert!(whole, "{name}");
+    for width in [1024.0, 1120.0, 1180.0, 1210.0, 1230.0, 1240.0, 1280.0, 1320.0, 1366.0, 1400.0, 1616.0] {
+        harness.set_size(vec2(width, 900.0));
+        harness.run_steps(6);
+        let whole = |name: &str| shapes(&harness).any(|s| matches!(s, Shape::Text(t) if t.galley.job.text == name && !t.galley.elided));
+        assert!(whole("Slide") && whole("Tick"), "{width}");
+        assert!(whole("Slide whistle") || width < 1300.0 && whole("Whistle"), "{width}");
+        for name in ["Slide sample set", "Slide whistle sample set"] {
+            let size = harness.get_by_label(name).rect().size();
+            assert!(size.x >= 24.0 && size.y >= 24.0, "{name} at {width}: {size:?}");
+        }
     }
+}
+
+/// The lane and the selection named in the Mixer's title row stop before its buttons.
+#[test]
+fn the_names_in_the_mixer_never_run_over_its_buttons() {
+    let scratch = Scratch::new("screens-mixer");
+    let mut harness = open(&scratch, WIDE);
+    harness.state_mut().app.update_preferences(|p| {
+        p.show_browser = true;
+        p.right_zone_tab = "media".into();
+    });
+    harness.state_mut().open_mixer();
+    harness.key_press_modifiers(CTRL, egui::Key::A);
+    let mut seen = 0;
+    for width in [1024.0, 1100.0, 1280.0, 1340.0, 1400.0, 1500.0, 1616.0, 1936.0] {
+        harness.set_size(vec2(width, 916.0));
+        harness.run_steps(8);
+        let left = tab_rect(&harness, "Mixer").right();
+        let Some(button) = ["Write into sounds…", "Q-Link"].iter().find_map(|name| harness.query_by_label(name)).map(|n| n.rect()) else { continue };
+        for shape in shapes(&harness).filter(|s| matches!(s, Shape::Text(_))) {
+            let at = shape.visual_bounding_rect();
+            if button.y_range().contains(at.center().y) && at.left() > left && at.left() < button.left() {
+                seen += 1;
+                assert!(at.right() <= button.left(), "{width}: {at:?} runs over {button:?}");
+            }
+        }
+    }
+    assert!(seen > 2, "names were checked");
+}
+
+/// Below the ruler and the sections, so it covers no bar numbers and no names.
+#[test]
+fn the_flag_where_you_stopped_stands_on_the_song_row() {
+    let (band, lanes) = (Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(500., 30.)), Rect::from_min_max(egui::pos2(0., 48.), egui::pos2(500., 200.)));
+    let mut harness = Harness::builder().with_size(vec2(500., 220.)).with_context_setup(theme::apply).build_ui(move |ui| {
+        crate::overview_screen::screen::stopped_flag(ui, band, lanes, 100., &theme::palette());
+    });
+    harness.run_steps(2);
+    let words = harness.output().shapes.iter().find(|c| matches!(&c.shape, Shape::Text(t) if t.galley.job.text == crate::overview_screen::screen::STOPPED));
+    assert!(words.unwrap().shape.visual_bounding_rect().top() >= lanes.top());
 }
 
 /// Owner, 2026-12-23: a lit box around the difficulty you hear, blue for the open one, yellow for S.
@@ -272,6 +324,16 @@ fn small_buttons_are_easy_to_hit() {
 /// A step you skipped is a hint, not an error.
 #[test]
 fn a_skipped_step_is_a_yellow_hint() {
-    assert_eq!(crate::bounce::error_tone("Load a Drum VST3 instrument first."), "warning");
-    assert_eq!(crate::bounce::error_tone("The disk is full."), "error");
+    assert_eq!(crate::toasts::error_tone("Load a Drum VST3 instrument first."), "warning");
+    assert_eq!(crate::toasts::error_tone("The disk is full."), "error");
+    let _palette = palette_lock();
+    let scratch = Scratch::new("screens-hint");
+    let mut harness = open(&scratch, WIDE);
+    let p = theme::palette();
+    for (text, ink) in [("Load a Drum VST3 instrument first.", p.warning), ("The disk is full.", p.error)] {
+        harness.state_mut().app.set_error(Some(text.into()));
+        harness.run_steps(3);
+        let found = inks(&harness, text);
+        assert!(found.contains(&ink), "{text}: {found:?}");
+    }
 }

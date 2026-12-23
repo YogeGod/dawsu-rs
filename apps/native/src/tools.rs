@@ -169,6 +169,7 @@ pub fn show_compact(
                             let more_pill = crate::chrome::Pill {
                                 font: if compact { 11.0 } else { 12.0 },
                                 icon_size: 13.0,
+                                lit: true,
                                 ..crate::chrome::Pill::new(other.then(|| icon_of(tool)), "▾", other)
                             };
                             // Keep the overflow arrow visible (`pill_compact` never hides text when `icon.is_none()`,
@@ -314,10 +315,8 @@ pub fn show_compact(
                     if value_menu {
                         ui.spacing_mut().button_padding.x = 2.;
                     }
-                    // Tauri's mode pill: the accent outline and a faint accent fill when on (small radius, one radius rule).
-                    let text = egui::RichText::new(pill).size(if compact_snap { 11. } else { 13. }).family(crate::theme::semi_family()).color(p.text);
-                    let fill = if objects { p.accent.gamma_multiply(0.16) } else { p.control };
-                    let stroke = egui::Stroke::new(1.0, if objects { p.accent } else { p.border });
+                    let (fill, stroke, ink) = if objects { crate::ribbon::active_face(&p) } else { (p.control, egui::Stroke::new(1.0, p.border), p.text) };
+                    let text = egui::RichText::new(pill).size(if compact_snap { 11. } else { 13. }).family(crate::theme::semi_family()).color(ink);
                     let mode_w = if compact {
                         if keys || crate::ribbon::small_row(ui) { 40.0 } else { 46.0 }
                     } else if compact_snap {

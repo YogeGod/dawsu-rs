@@ -384,8 +384,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 let osu = app.live_sync_osu_scroll_active() || app.preferences().key_preset == "osu!";
                 let hints = if has_map && !priority { hints_for(zone, crate::tools::name(app.tool()), wheel_hints_now(app, osu)) } else { Vec::new() };
                 if hints.is_empty() {
-                    ui.add(egui::Label::new(RichText::new(&status).size(13.0).color(if app.error().is_some() { p.error } else { p.secondary })).truncate())
-                        .on_hover_text(&status);
+                    let ink = match app.error().map(crate::toasts::error_tone) {
+                        Some("warning") => p.warning,
+                        Some(_) => p.error,
+                        None => p.secondary,
+                    };
+                    ui.add(egui::Label::new(RichText::new(&status).size(13.0).color(ink)).truncate()).on_hover_text(&status);
                 } else {
                     if !warnings.is_empty() || !problems.is_empty() || app.external_osu_changed() || (selected > 0 && !(tight && needs_attention)) {
                         ui.label(RichText::new("·").small().color(p.muted));

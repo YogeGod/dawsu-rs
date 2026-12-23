@@ -371,7 +371,7 @@ pub(crate) fn stopped_flag(ui: &egui::Ui, band: Rect, lanes: Rect, x: f32, p: &P
     let text = painter.layout_no_wrap(STOPPED.to_owned(), FontId::proportional(12.0), p.accent_ink);
     let size = text.size() + vec2(12.0, 3.0);
     let left = if x + size.x <= band.right() { x } else { x - size.x };
-    let flag = Rect::from_min_size(pos2(left, band.bottom()), size);
+    let flag = Rect::from_min_size(pos2(left, lanes.top()), size);
     painter.rect_filled(flag, theme::RADIUS_MARK, p.accent);
     painter.galley(flag.min + vec2(6.0, 1.5), text, p.accent_ink);
 }

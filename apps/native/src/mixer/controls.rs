@@ -243,22 +243,25 @@ pub(super) fn header(ui: &mut egui::Ui, r: Rect, mixer: &mut Mixer, active: Opti
         return;
     }
     p.text(egui::pos2(r.right() - 43., r.center().y), Align2::RIGHT_CENTER, "Gain  /  dB", crate::theme::semibold(12.), look.p.secondary);
+    // The left edge of what stands at the right: the names stop before it.
+    let mut end = r.right() - 104.;
     if !mixer.keysounds && r.width() >= 370. {
         let ql = Rect::from_min_size(egui::pos2(r.right() - 174., r.top() + 7.), egui::vec2(54., 24.));
+        end = ql.left();
         let hint = "Q-Link (or hold Shift+Alt): move all selected lanes' faders together";
         if header_button(ui, &p, ql, "Q-Link", mixer.q_link).on_hover_text(hint).clicked() {
             mixer.q_link = !mixer.q_link;
         }
     }
-    let mut room = r.right() - tabs.right() - 133.;
     if !mixer.keysounds && r.width() >= 620. {
-        room -= WRITE_W + 8.;
         let rect = Rect::from_min_size(egui::pos2(r.right() - 182. - WRITE_W, r.top() + 7.), egui::vec2(WRITE_W, 24.));
+        end = rect.left();
         let hint = "osu! plays your sounds without the Mixer. Make new versions with the faders and effects in them.";
         if header_button(ui, &p, rect, "Write into sounds…", false).on_hover_text(hint).clicked() {
             mixer.write_asked = true;
         }
     }
+    let room = end - tabs.right() - 30.;
     if room < 60. {
         return;
     }

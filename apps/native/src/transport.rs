@@ -437,7 +437,7 @@ fn selection_cell(ui: &mut egui::Ui, stamp: &str, summary: Option<(usize, f64)>,
         Some((count, start)) => (if count == 1 { "1 hit".to_owned() } else { format!("{count} hits") }, clock(start)),
         None => ("Selection".to_owned(), parse_time(stamp).map(clock).unwrap_or_else(|| short_stamp(stamp))),
     };
-    let pink = p.hit_selection_text(p.canvas);
+    let pink = p.hit_selection_text(p.ruler);
     let title = ui.painter().layout_no_wrap(caption, crate::theme::semibold(12.), pink);
     let readout = ui.painter().layout_no_wrap(time, egui::FontId::monospace(if compact { 12. } else { 13. }), p.text);
     let width = title.size().x.max(readout.size().x).max(if compact { 66. } else { 80. });

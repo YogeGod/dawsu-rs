@@ -109,7 +109,7 @@ Picked by the owner from pictures on 2026-12-23. The shared pieces are in `apps/
 | Buttons under a window | extra buttons at the left; Cancel and the main button at the right. Blue only for the button that does something: Close and Done are grey | `m.footer` |
 | Speaker in the Overview | a lit box around the difficulty you hear, blue for the open one, yellow for the one picked with S | `overview_screen/listen.rs` |
 | Message | yellow for something you have to do first, red when something went wrong | `toasts::Input::tone` |
-| Size of a small button | the click area is at least 24 × 24 px, also when the drawing is smaller | `ui.interact` around the drawing |
+| Size of a small button | the click area is at least 24 × 24 px, also when the drawing is smaller. The rows of `Pick::SMALL` in popups are 20 px high | `ui.interact` around the drawing |
 
 ### Motion
 

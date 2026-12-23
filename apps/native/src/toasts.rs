@@ -33,6 +33,11 @@ pub struct Toast {
     pub started_at: Option<f64>,
 }
 
+/// "Load a Drum VST3 instrument first." is a step you skipped, so a hint: nothing broke.
+pub(crate) fn error_tone(error: &str) -> &'static str {
+    if error.ends_with(" first.") { "warning" } else { "error" }
+}
+
 /// `makeToast`: errors stay until the user dismisses them.
 pub fn make_toast(input: &Input, id: u64) -> Toast {
     let tone = if input.tone.is_empty() { "info" } else { input.tone };

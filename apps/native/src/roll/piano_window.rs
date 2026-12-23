@@ -113,7 +113,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
                         .name("Scale mode")
                         .tip("Click keys to customize the active scale; right-click or Shift+click sets the root"),
                 ];
-                if let Some(tab) = Pick::SMALL.show(ui, &tabs) {
+                if let Some(tab) = Pick::SMALL.height(24.0).show(ui, &tabs) {
                     roll.piano_tab = tab;
                 }
 
