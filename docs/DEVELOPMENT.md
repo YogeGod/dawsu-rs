@@ -61,7 +61,7 @@ All line endings in the repo must be LF (`\n`). Run the one-command verification
 node tools/verify-handoff.mjs --auto
 ```
 
-Pass `--nextest` when `cargo-nextest` is available. Explicit workspace commands:
+`--auto` tests only the crates your change can break; GitHub runs every step in full on the pull request. Leave out `--auto` to check everything. `cargo-nextest` is used when it is installed. Explicit workspace commands:
 
 ```sh
 cargo fmt --all -- --check

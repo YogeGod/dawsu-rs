@@ -2,7 +2,8 @@
 //! holds it. A new store must be added here: `tests/store_list.rs` fails until it is.
 
 use super::{DataRoots, MAX_DATA_BYTES};
-use crate::{base_layer, export_manifest, generate_receipt, keysound_session, mapset_overview::volume_curves, pending};
+use crate::project::Project;
+use crate::{base_layer, export::last_export, export_manifest, generate_receipt, keysound_session, mapset_overview::volume_curves, original_snapshot, pending};
 use dawsu_foundation::safe_write;
 use dawsu_osu_format::check_map_path;
 use std::io::Read;
@@ -22,6 +23,8 @@ pub(super) const NOT_PACKED: &[(&str, &str)] = &[
     ("backups", "belongs to this computer"),
     ("stems", "belongs to this computer; the project names the stem it plays"),
     ("instrument-mappings", "belongs to the user"),
+    ("open-projects", "belongs to this computer"),
+    ("project-links", "belongs to this computer"),
     ("preferences.json", "belongs to the user"),
     ("drum-maps", "belongs to the user"),
 ];
@@ -94,6 +97,41 @@ impl MapsetStore {
     }
 }
 
+/// Everything in the data folder that is named after the canonical mapset folder `folder`, packed or
+/// not. The kept copies in `pending-samples` belong to all maps, and backups stay.
+pub(super) fn records(roots: &DataRoots<'_>, folder: &Path) -> Vec<PathBuf> {
+    let mut records: Vec<PathBuf> = MapsetStore::ALL.iter().map(|store| store.path(roots, folder)).collect();
+    records.push(MapsetStore::CreatedSamples.path(roots, folder).with_extension("lock"));
+    records.push(original_snapshot::snapshot_dir(roots.data, folder));
+    records.push(last_export::folder(roots.data, folder));
+    let key = pending::mapset_key(folder);
+    records.extend(["pending-names", "sessions"].map(|store| roots.data.join(store).join(&key)));
+    records.extend(lock_files(roots, folder));
+    let files = std::fs::read_dir(folder).into_iter().flatten().filter_map(Result::ok).map(|entry| entry.path());
+    for map in files.filter(|path| path.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu"))) {
+        records.extend(Project::files(roots.projects, &map));
+        records.extend([keysounds_path(roots, &map), generated_path(roots, &map)]);
+    }
+    records
+}
+
+/// The records about the whole mapset, by their name in the project file.
+pub(crate) fn records_of_mapset(roots: &DataRoots<'_>, folder: &Path) -> Vec<(&'static str, PathBuf)> {
+    MapsetStore::ALL.iter().map(|store| (store.entry(), store.path(roots, folder))).collect()
+}
+
+/// The keysound project and the Generate record of one difficulty.
+pub(crate) fn records_of_map(roots: &DataRoots<'_>, map: &Path) -> [PathBuf; 2] {
+    [keysounds_path(roots, map), generated_path(roots, map)]
+}
+
+/// The mapset's lock, and the journal an interrupted Save leaves beside it.
+pub(super) fn lock_files(roots: &DataRoots<'_>, folder: &Path) -> [PathBuf; 2] {
+    let lock = roots.data.join("mapset-locks").join(pending::mapset_key(folder));
+    let journal = lock.with_extension("journal");
+    [lock, journal]
+}
+
 /// The record of the difficulty Generate made from `map`.
 pub(super) fn generated_path(roots: &DataRoots<'_>, map: &Path) -> PathBuf {
     generate_receipt::path(roots.projects, map)
@@ -104,6 +142,11 @@ pub(super) fn checked_generated(bytes: &[u8]) -> Result<Vec<u8>, String> {
     // Generate names its difficulty after the song, so unlike a sample's name it can have a comma.
     receipt.names().try_for_each(|name| pending::bare_name(&name.replace(',', "_")))?;
     encode(&receipt)
+}
+
+/// The record of the last Export into `map`: without it, every hit it wrote counts as unknown.
+pub(crate) fn last_export_path(roots: &DataRoots<'_>, map: &Path) -> Result<PathBuf, String> {
+    last_export::path(roots.data, map)
 }
 
 pub(super) fn keysounds_path(roots: &DataRoots<'_>, map: &Path) -> PathBuf {

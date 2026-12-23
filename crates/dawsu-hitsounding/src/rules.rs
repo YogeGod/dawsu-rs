@@ -226,6 +226,36 @@ fn applied(samples: &[LegacySample], point: Option<&SamplePointData>) -> Vec<Leg
     samples.iter().map(|s| s.apply(point)).collect()
 }
 
+/// The samples that each part of an object gets from its own line, before a timing line fills in the
+/// rest: one part for a circle and a spinner, and the start, reverses and end of a slider.
+pub(crate) fn part_samples(o: &dawsu_osu_format::HitObject, client: ClientRules) -> Vec<Vec<LegacySample>> {
+    let ObjectKind::Slider(fields) = o.kind() else {
+        let bank = SampleBankInfo::default().read(o.hit_sample(), false);
+        // Stable listening confirmed filename override for clap on circles only.
+        let named = matches!(o.kind(), ObjectKind::Circle) && client == ClientRules::Stable && bank.filename.as_ref().is_some_and(|f| !f.is_empty());
+        let flags = if named { o.hitsound() & !crate::lazer::samples::CLAP } else { o.hitsound() };
+        return vec![convert_sound_type(flags, &bank)];
+    };
+    let bank = SampleBankInfo::default().read(o.hit_sample(), true);
+    let nodes = fields.slides.saturating_sub(1).max(0) as usize + 2;
+    let mut node_banks = vec![bank; nodes];
+    if let Some(sets) = &fields.edge_sets {
+        // readCustomSampleBanks(sets[i], nodeBankInfos[i]) reads the whole entry, not only its banks.
+        for (i, set) in sets.iter().enumerate().take(nodes) {
+            if set.is_some() {
+                node_banks[i] = node_banks[i].clone().read(set.as_ref(), false);
+            }
+        }
+    }
+    let mut node_sounds = vec![o.hitsound(); nodes];
+    if let Some(sounds) = &fields.edge_sounds {
+        for (i, s) in sounds.iter().enumerate().take(nodes) {
+            node_sounds[i] = try_parse_int(s);
+        }
+    }
+    node_sounds.into_iter().zip(&node_banks).map(|(sounds, bank)| convert_sound_type(sounds, bank)).collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn object_answer(
     o: &dawsu_osu_format::HitObject,
@@ -240,16 +270,9 @@ fn object_answer(
     let start_time = o.time() + offset;
     match o.kind() {
         ObjectKind::Circle => {
-            let bank = SampleBankInfo::default().read(o.hit_sample(), false);
             let lookup_time = start_time + CONTROL_POINT_LENIENCY;
             let point = cp.sample_point_at(lookup_time);
-            // Stable listening confirmed filename override for clap on circles only.
-            let flags = if cp.client == ClientRules::Stable && bank.filename.as_ref().is_some_and(|f| !f.is_empty()) {
-                o.hitsound() & !crate::lazer::samples::CLAP
-            } else {
-                o.hitsound()
-            };
-            let samples = applied(&convert_sound_type(flags, &bank), point);
+            let samples = applied(&part_samples(o, cp.client)[0], point);
             Some(ObjectAnswer {
                 line: o.line(),
                 kind: Kind::Circle,
@@ -265,10 +288,9 @@ fn object_answer(
             // A hold in an osu! map converts to a spinner, as anything with a duration does.
             let duration = (end + offset - start_time).max(0.0);
             let end_time = start_time + duration;
-            let bank = SampleBankInfo::default().read(o.hit_sample(), false);
             let lookup_time = end_time + CONTROL_POINT_LENIENCY;
             let point = cp.sample_point_at(lookup_time);
-            let samples = applied(&convert_sound_type(o.hitsound(), &bank), point);
+            let samples = applied(&part_samples(o, cp.client)[0], point);
             Some(ObjectAnswer {
                 line: o.line(),
                 kind: Kind::Spinner,
@@ -312,23 +334,7 @@ fn slider_answer(
     let length = fields.length.map(|l| l.max(0.0)).filter(|l| *l != 0.0);
 
     let bank = SampleBankInfo::default().read(o.hit_sample(), true);
-    let nodes = repeat_count + 2;
-    let mut node_banks = vec![bank.clone(); nodes];
-    if let Some(sets) = &fields.edge_sets {
-        // readCustomSampleBanks(sets[i], nodeBankInfos[i]) reads the whole entry, not only its banks.
-        for (i, set) in sets.iter().enumerate().take(nodes) {
-            if set.is_some() {
-                node_banks[i] = node_banks[i].clone().read(set.as_ref(), false);
-            }
-        }
-    }
-    let mut node_sounds = vec![o.hitsound(); nodes];
-    if let Some(sounds) = &fields.edge_sounds {
-        for (i, s) in sounds.iter().enumerate().take(nodes) {
-            node_sounds[i] = try_parse_int(s);
-        }
-    }
-    let mut node_samples: Vec<Vec<LegacySample>> = (0..nodes).map(|i| convert_sound_type(node_sounds[i], &node_banks[i])).collect();
+    let mut node_samples = part_samples(o, cp.client);
     let own_samples = convert_sound_type(o.hitsound(), &bank);
 
     // The decoder's own slider (ConvertSlider): no Catmull optimisation, plain beat length.

@@ -467,7 +467,7 @@ fn standalone_test_files_respect_loc_cap_and_ratchet() {
             (rel_of(&p), loc)
         })
         .collect();
-    assert!(values.contains_key("crates/dawsu-application/tests/architecture.rs"));
+    assert!(values.contains_key("crates/dawsu-test-support/tests/architecture.rs"));
     let failures = ratchet_failures("standalone test file LOC (split the file)", &values, LEGACY_MAX_TEST_FILE_LOC, MAX_TEST_FILE_LOC, LEGACY_HOTFIX_MARGIN);
     assert!(failures.is_empty(), "test-file LOC cap ({MAX_TEST_FILE_LOC}) violations:\n{}", failures.join("\n"));
 }

@@ -3,6 +3,7 @@
 use super::changes::{Sections, compare_drawer};
 use super::found::{Found, Kept};
 use super::hit_timeline::{self, Asked, Fate, Look, Playing};
+use super::own::{self, Chosen};
 use super::words::{self, Tone};
 use dawsu_application::output::OsuDiffSummary;
 use eframe::egui::{self, Align, Color32, CornerRadius, Layout, RichText, Sense, Stroke, UiBuilder, pos2, vec2};
@@ -34,6 +35,10 @@ pub(super) struct Row<'a> {
     pub(super) replaces: bool,
     /// The slider option of the new hitsound difficulty. The others have none.
     pub(super) slider_sounds: Option<bool>,
+    /// What the mapper chose about the own hitsounds of this difficulty.
+    pub(super) chosen: Chosen,
+    /// Export writes the mapset itself, or an `.osz` of it, not a folder with hitsounds alone.
+    pub(super) into_mapset: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -47,6 +52,7 @@ pub(super) enum Ask {
     Show(f64),
     Command(&'static str),
     SliderSounds(bool),
+    Own(own::Ask),
 }
 
 impl Row<'_> {
@@ -62,6 +68,9 @@ impl Row<'_> {
         match self.found {
             Some(found) if !self.checking || found.skipped.is_some() => {
                 let mut parts = words::status(found);
+                if found.skipped.is_none() && found.failed.is_none() {
+                    parts.extend(own::status(&found.own, self.chosen, self.into_mapset && found.changes));
+                }
                 if self.replaces {
                     parts.push((Tone::Quiet, "replaces the one made earlier".into()));
                 }
@@ -203,7 +212,7 @@ fn body(ui: &mut egui::Ui, row: &Row<'_>, look: &mut Look, at: Playing, sections
                 if row.checking {
                     ui.set_opacity(0.5);
                 }
-                asked = result(ui, row.name, found, look, at);
+                asked = result(ui, row, found, look, at);
             });
         }
         None => {
@@ -222,7 +231,7 @@ fn body(ui: &mut egui::Ui, row: &Row<'_>, look: &mut Look, at: Playing, sections
     asked
 }
 
-fn result(ui: &mut egui::Ui, name: &str, found: &Found, look: &mut Look, at: Playing) -> Option<Ask> {
+fn result(ui: &mut egui::Ui, row: &Row<'_>, found: &Found, look: &mut Look, at: Playing) -> Option<Ask> {
     let p = crate::theme::palette();
     let mut asked = None;
     if let Some(failed) = &found.failed {
@@ -232,12 +241,18 @@ fn result(ui: &mut egui::Ui, name: &str, found: &Found, look: &mut Look, at: Pla
         });
     }
     if !found.timeline.is_empty() {
-        asked = hit_timeline::draw(ui, name, &found.timeline, look, at).map(|asked| match asked {
+        asked = hit_timeline::draw(ui, row.name, &found.timeline, look, at).map(|asked| match asked {
             Asked::Seek(ms) => Ask::Seek(ms),
             Asked::Command(command) => Ask::Command(command),
         });
         legend(ui, found);
     }
+    asked = own::draw(ui, &found.own, row.chosen, found.changes, row.into_mapset)
+        .map(|asked| match asked {
+            own::Ask::Show(ms) => Ask::Show(ms),
+            asked => Ask::Own(asked),
+        })
+        .or(asked);
     for kept in &found.kept {
         asked = kept_bar(ui, kept).map(Ask::Show).or(asked);
     }
@@ -249,7 +264,8 @@ fn result(ui: &mut egui::Ui, name: &str, found: &Found, look: &mut Look, at: Pla
 
 /// What the marks mean, for the marks this difficulty has.
 fn legend(ui: &mut egui::Ui, found: &Found) {
-    let meanings = [(Fate::Copied, "copied"), (Fate::DoesNotFit, "keeps the sound the map has now"), (Fate::NoObject, "no object here")];
+    let meanings =
+        [(Fate::Copied, "copied"), (Fate::Yours, "yours, stays"), (Fate::DoesNotFit, "keeps the sound the map has now"), (Fate::NoObject, "no object here")];
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         for (fate, text) in meanings.into_iter().filter(|(fate, _)| found.timeline.has(*fate)) {
@@ -262,7 +278,7 @@ fn legend(ui: &mut egui::Ui, found: &Found) {
 }
 
 /// A tinted band with a coloured edge on the left.
-fn bar(ui: &mut egui::Ui, ink: Color32, add: impl FnOnce(&mut egui::Ui)) {
+pub(super) fn bar(ui: &mut egui::Ui, ink: Color32, add: impl FnOnce(&mut egui::Ui)) {
     let frame = egui::Frame::new().fill(ink.gamma_multiply(0.1)).inner_margin(egui::Margin { left: 14, right: 8, top: 6, bottom: 6 });
     let rect = frame
         .show(ui, |ui| {
@@ -311,7 +327,7 @@ fn kept_bar(ui: &mut egui::Ui, kept: &Kept) -> Option<f64> {
     picked
 }
 
-fn time_button(ui: &mut egui::Ui, ms: f64) -> bool {
+pub(super) fn time_button(ui: &mut egui::Ui, ms: f64) -> bool {
     let p = crate::theme::palette();
     let at = words::time(ms);
     let button = egui::Button::new(RichText::new(format!("{at} ›")).monospace().size(11.5).color(p.focus)).min_size(vec2(96.0, 26.0));

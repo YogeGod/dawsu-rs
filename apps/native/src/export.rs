@@ -13,6 +13,7 @@ mod choices;
 pub(crate) mod default_copies;
 mod found;
 mod hit_timeline;
+mod own;
 mod rows;
 mod settings_panel;
 #[cfg(test)]
@@ -83,6 +84,8 @@ pub struct Export {
     checked: Option<(u64, Key)>,
     /// Try again: write as soon as that check is done.
     write_next: bool,
+    /// Where the next write puts the `.osz`.
+    osz_target: Option<PathBuf>,
     /// The write this window started.
     writing: Option<u64>,
     /// Why the check or the write failed, in full.
@@ -259,10 +262,35 @@ impl Export {
         }
     }
 
+    /// Whether Export packs an `.osz`, which can also be done with every difficulty switched off.
+    fn osz(&self) -> bool {
+        self.choices.write_mode == ExportWriteMode::Osz
+    }
+
+    /// Asks where the `.osz` goes. False when the mapper cancelled.
+    fn pick_osz(&mut self, app: &Application) -> bool {
+        let suggested = app.suggested_osz_filename().unwrap_or_else(|| "beatmap.osz".into());
+        self.osz_target = crate::prompts::pick_export_osz_file(&suggested);
+        self.osz_target.is_some()
+    }
+
+    /// Every difficulty is off: packs the mapset as it is saved. The message comes when it is done.
+    fn pack_saved_map(&mut self, app: &mut Application) {
+        if let Some(target) = self.osz_target.take() {
+            self.stop_listening(app);
+            app.request_export_osz(target);
+            self.open = false;
+        }
+    }
+
     fn write(&mut self, app: &mut Application, preview: u64) {
         self.write_next = false;
         self.stop_listening(app);
-        match app.run_export(preview) {
+        let started = match self.osz_target.take().filter(|_| self.osz()) {
+            Some(target) => app.run_export_osz(preview, target),
+            None => app.run_export(preview),
+        };
+        match started {
             Ok(id) => (self.writing, self.error) = (Some(id), None),
             Err(error) => self.error = Some(error),
         }
@@ -278,6 +306,8 @@ impl Export {
         (self.was_open, self.open) = (false, false);
         (self.wanted, self.checked, self.writing, self.write_next) = (None, None, None, false);
         (self.error, self.listen_error) = (None, None);
+        // Unlike the settings, a choice about the mapper's own changes counts for what was on screen.
+        self.choices.own = Default::default();
         self.look = Look::default();
         self.sections.clear();
     }
@@ -300,6 +330,7 @@ impl Export {
             }
             Ask::Command(command) => app.command(command),
             Ask::SliderSounds(on) => self.choices.slider_audio = on,
+            Ask::Own(ask) => own::choose(&mut self.choices.own, path, ask),
             Ask::Listen => {
                 let playing = self.listening.as_ref().is_some_and(|(target, _)| target == path);
                 self.stop_listening(app);
@@ -365,6 +396,8 @@ struct Asked {
     copies: default_copies::Asked,
     silent: Option<bool>,
     export: Option<u64>,
+    /// Pack the mapset as it is saved, with every difficulty off.
+    pack: bool,
     again: bool,
 }
 
@@ -401,10 +434,19 @@ fn draw(ctx: &egui::Context, app: &mut Application, export: &mut Export, key: &K
     }
     if asked.again {
         // After a failed check the mapper has not seen what Export would do, so it only checks.
-        (export.write_next, export.error, export.due) = (export.write_failed(), None, Some(Instant::now()));
+        let write = export.write_failed();
+        // Cancelling the Save dialog leaves the reason in the window.
+        if !write || !export.osz() || export.pick_osz(app) {
+            (export.write_next, export.error, export.due) = (write, None, Some(Instant::now()));
+        }
     }
-    if let Some(preview) = asked.export {
+    if let Some(preview) = asked.export
+        && (!export.osz() || export.pick_osz(app))
+    {
         export.write(app, preview);
+    }
+    if asked.pack && export.pick_osz(app) {
+        export.pack_saved_map(app);
     }
     if !open {
         export.close(app, targets);
@@ -485,6 +527,8 @@ fn list(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[Pa
             changes: planned.map(|file| file.diff_summary()),
             replaces: is_new && export.choices.write_mode == ExportWriteMode::Direct && planned.is_some_and(|file| file.expected.is_some()),
             slider_sounds: is_new.then_some(export.choices.slider_audio),
+            chosen: own::Chosen::of(&export.choices.own, path),
+            into_mapset: export.choices.write_mode != ExportWriteMode::HitsoundOnly,
         };
         if let Some(ask) = rows::draw(ui, &row, &mut export.look, at, &mut export.sections) {
             asked.row = Some((path.clone(), is_new, ask));
@@ -493,7 +537,8 @@ fn list(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[Pa
     ui.add_space(4.0);
     let folder = written::hitsound_only_folder(app.data_root(), &export.for_map.clone().unwrap_or_default(), export.choices.hitsound_only_dir.as_deref());
     let folder = crate::prompts::display_path(&folder.to_string_lossy());
-    written::save_into(ui, &mut export.choices, &folder);
+    let unsaved = app.document().filter(|_| app.has_dirty_beatmap()).map(|document| difficulty_name(&document.path));
+    written::save_as(ui, &mut export.choices, &folder, unsaved.as_deref());
     let size = map_size(ui.ctx(), app, export, preview);
     let warnings = written::warnings(preview, size);
     written::warning_line(ui, &warnings);
@@ -507,7 +552,7 @@ fn map_size(ctx: &egui::Context, app: &Application, export: &mut Export, preview
     let revision = app.document_generation().wrapping_mul(31).wrapping_add(preview.map_or(0, |preview| preview.id));
     let now = export.size.poll(ctx, export.for_map.as_deref().and_then(Path::parent), revision);
     let after = |now| match preview {
-        Some(preview) if export.choices.write_mode == ExportWriteMode::Direct => {
+        Some(preview) if export.choices.write_mode != ExportWriteMode::HitsoundOnly => {
             dawsu_application::osz_budget::projected_export_bytes(now, preview.plan.staged_new_bytes(), preview.stale_archive_bytes)
         }
         _ => now,
@@ -524,7 +569,7 @@ fn footer(ui: &mut egui::Ui, app: &Application, export: &mut Export, key: &Key, 
     let writing = export.writing.is_some();
     let blocked = words::blocked(Block {
         invalid: !valid(&export.choices),
-        none_on: key.count() == 0,
+        none_on: key.count() == 0 && !export.osz(),
         writing,
         busy: !writing && app.is_busy(),
         checking: check == Check::Busy,
@@ -541,9 +586,11 @@ fn footer(ui: &mut egui::Ui, app: &Application, export: &mut Export, key: &Key, 
         if failed {
             asked.again = crate::chrome::primary_button(ui, "Try again", !app.is_busy()).clicked();
         } else {
-            let button = crate::chrome::primary_button(ui, &words::export_label(key.count() - skipped), blocked.is_none());
-            if button.clicked() {
-                asked.export = status.preview.map(|preview| preview.id);
+            let label = if export.osz() { words::EXPORT_OSZ.into() } else { words::export_label(key.count() - skipped) };
+            if crate::chrome::primary_button(ui, &label, blocked.is_none()).clicked() {
+                // The preview still there just after the last difficulty was switched off is an old one.
+                asked.pack = export.osz() && key.count() == 0;
+                asked.export = status.preview.map(|preview| preview.id).filter(|_| !asked.pack);
             }
         }
         close = crate::chrome::secondary_button(ui, "Close", true).clicked();

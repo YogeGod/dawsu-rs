@@ -20,8 +20,14 @@ impl Application {
     pub fn has_dirty_keysounds(&self) -> bool {
         self.keysound.keysound_history.dirty
     }
-    pub fn is_dirty(&self) -> bool {
+    /// Unsaved hits or keysounds of the open difficulty.
+    pub(crate) fn has_unsaved_map(&self) -> bool {
         self.has_dirty_beatmap() || self.has_dirty_keysounds()
+    }
+    /// Anything a Save would keep. In a project file that is also the work that a normal map keeps
+    /// without a Save, such as lane names.
+    pub fn is_dirty(&self) -> bool {
+        self.has_unsaved_map() || self.project_unsaved()
     }
     pub fn live_sample_rate(&self) -> u32 {
         self.playback.audio.as_ref().map_or(44_100, |a| a.sample_rate())

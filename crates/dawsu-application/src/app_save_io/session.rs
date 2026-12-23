@@ -228,6 +228,7 @@ impl Application {
             None
         };
         self.forget_unneeded_pending(keep);
+        self.close_project();
         self.doc_session.document = None;
         self.clear_lane_selection();
         self.invalidate_shared_base();
@@ -296,6 +297,7 @@ impl Application {
         // As `close_document` does when its sweep outlives the wait: the records on disk say
         // which pending names to keep, so the unused numbers free up.
         self.forget_unneeded_pending(None);
+        self.close_project();
         self.doc_session.document = None;
         self.clear_lane_selection();
         self.invalidate_shared_base();
@@ -412,7 +414,13 @@ impl Application {
             drum_map_json: document.drum_map_json.clone(),
             drum_view_enabled: document.drum_view_enabled,
             mixer_fx: self.mixer_fx_to_save(on_disk),
-            drum_stem_path: self.playback.drum_stem_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
+            drum_stem_path: match &self.playback.drum_stem_path {
+                Some(path) => Some(path.to_string_lossy().into_owned()),
+                // A project's stem that is not on this computer keeps its name.
+                None => {
+                    self.doc_session.project.as_ref().and_then(|p| p.settings.drum_stem_path.clone()).filter(|path| crate::project_file::is_missing_file(path))
+                }
+            },
             hit_colors: crate::colors::collect_project_hit_colors(document.composer.hitsounds()),
             wave_gain: crate::wave_gain::saved(self.editor_view.wave_gain),
             lane_gains: self

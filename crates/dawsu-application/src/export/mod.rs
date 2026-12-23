@@ -3,7 +3,9 @@
 mod actions;
 mod check;
 mod hitsound_only;
+pub(crate) mod last_export;
 mod on_save;
+mod osz;
 pub(crate) mod published;
 mod slot;
 pub(crate) mod transaction;
@@ -11,7 +13,7 @@ pub(crate) mod volume_curves;
 
 #[allow(unused_imports)]
 pub use dawsu_export::SingleSampleFormat;
-pub use dawsu_export::{ExportChoices, ExportOptions, ExportWriteMode, PreviewOrigin, Stale};
+pub use dawsu_export::{ExportChoices, ExportOptions, ExportWriteMode, OwnChoices, PreviewOrigin, Stale};
 pub(crate) use on_save::{OnSave, SavedMap};
 pub use slot::{ExportPreview, ExportStatus};
 pub(crate) use slot::{PendingManifestCommit, Slot};
@@ -71,7 +73,11 @@ mod tests {
     }
 
     #[cfg(test)]
+    mod last_export_tests;
+    #[cfg(test)]
     mod left_out_tests;
+    #[cfg(test)]
+    mod osz_tests;
     #[cfg(test)]
     mod slider_start_tests;
     #[cfg(test)]

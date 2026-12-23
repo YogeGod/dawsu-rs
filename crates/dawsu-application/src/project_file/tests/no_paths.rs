@@ -77,7 +77,9 @@ fn a_packed_file_holds_no_full_path() {
     let user = std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_default().to_lowercase();
     for (name, bytes) in entries(&file).iter().filter(|(name, _)| !name.starts_with(MAP) && !name.starts_with("data/pending/")) {
         let mut found = Vec::new();
-        strings(&serde_json::from_slice(bytes).unwrap(), &mut found);
+        // The record of the last Export has one line of JSON, then a difficulty like those in the map.
+        let json = if name.ends_with(".last") { bytes.split(|b| *b == b'\n').next().unwrap() } else { bytes };
+        strings(&serde_json::from_slice(json).unwrap(), &mut found);
         for text in found {
             assert!(!has_full_path(&text), "{name}: {text}");
             assert!(user.is_empty() || !text.to_lowercase().contains(&user), "{name} names the user: {text}");

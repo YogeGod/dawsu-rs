@@ -7,10 +7,12 @@
 //! Layer 6 `dawsu-application`.
 
 use crate::MixFormat;
+use dawsu_hitsounding::copy::own_changes::Key;
 use dawsu_hitsounding::copy::{CopyCollisionPolicy, CopyOptions, FallbackSound, SliderEndMuteOptions};
 use dawsu_hitsounding::index_packing::AdditionOnlyNormal;
 use dawsu_hitsounding::tick_render::TickPolicy;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 fn default_true() -> bool {
@@ -27,6 +29,17 @@ pub enum ExportWriteMode {
     /// Write an isolated folder containing the song, generated samples, and hitsound-only `.osu`
     /// difficulties without touching the real mapset folder at all.
     HitsoundOnly,
+    /// Pack the whole mapset with the new hitsounds into one `.osz`, without touching the mapset
+    /// folder. Never kept with a map (`kept`): older builds cannot read it.
+    Osz,
+}
+
+impl ExportWriteMode {
+    /// What a map's `ExportChoices` keep of this choice: `Osz` leaves the one kept `before`, so it
+    /// never turns a hitsound-only map into one that Export on Save writes into.
+    pub fn kept(self, before: Self) -> Self {
+        if self == Self::Osz { before } else { self }
+    }
 }
 
 /// How unchanged single custom samples are written compared to newly mixed samples.
@@ -38,6 +51,21 @@ pub enum SingleSampleFormat {
     Source,
     /// Re-encode single samples using the chosen `MixFormat` (16-bit WAV, 32-bit float, or Ogg).
     MatchMixFormat,
+}
+
+/// What happens to the mapper's own hitsounds in the targets, for one Export. Never saved: what the
+/// Export wrote says it the next time. Without a choice, changes since the last Export stay, and the
+/// first Export into a difficulty replaces its hitsounds.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OwnChoices {
+    /// Difficulties that keep all their hitsounds in the first Export.
+    pub keep_all: BTreeSet<PathBuf>,
+    /// Difficulties that give up every change.
+    pub drop_all: BTreeSet<PathBuf>,
+    /// Single changes that are given up.
+    pub drop: BTreeMap<PathBuf, BTreeSet<Key>>,
+    /// Leaves out a difficulty with hitsounds that no Export is known for. A Save cannot ask.
+    pub skip_unknown: bool,
 }
 
 /// What the Export window asks to write: "Into the mapset" (Direct Copy/Generate) or an isolated
@@ -55,7 +83,7 @@ pub struct ExportOptions {
     pub auto_fix_staged_mixes: bool,
     /// Audio format for generated/copied hitsound mix files.
     pub mix_format: MixFormat,
-    /// Direct mapset write (with backups) or isolated standalone hitsound-only folder.
+    /// Direct mapset write (with backups), isolated standalone hitsound-only folder, or one `.osz`.
     pub write_mode: ExportWriteMode,
     /// Optional explicit directory for `ExportWriteMode::HitsoundOnly`.
     pub hitsound_only_dir: Option<PathBuf>,
@@ -73,6 +101,8 @@ pub struct ExportOptions {
     pub take_over_samples: bool,
     /// Apply the mapset's or difficulty's green-line-only master volume envelope during export.
     pub apply_volume_envelope: bool,
+    /// What happens to the mapper's own hitsounds in the targets.
+    pub own: OwnChoices,
 }
 
 impl Default for ExportOptions {
@@ -93,6 +123,7 @@ impl Default for ExportOptions {
             auto_cleanup_stale: true,
             take_over_samples: false,
             apply_volume_envelope: true,
+            own: OwnChoices::default(),
         }
     }
 }
@@ -181,6 +212,7 @@ impl ExportChoices {
             auto_cleanup_stale: self.auto_cleanup_stale,
             take_over_samples: self.take_over_samples,
             apply_volume_envelope: self.apply_volume_envelope,
+            own: OwnChoices::default(),
         }
     }
 }

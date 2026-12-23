@@ -48,6 +48,9 @@ pub(super) fn export_label(count: usize) -> String {
     if count == 0 { "Export".into() } else { format!("Export to {}", counted(count, "difficulty", "difficulties")) }
 }
 
+/// The button for an `.osz`, which opens the Save dialog first.
+pub(super) const EXPORT_OSZ: &str = "Export .osz…";
+
 /// What a row says after the difficulty's name.
 pub(super) fn status(found: &Found) -> Vec<(Tone, String)> {
     if found.failed.is_some() {
@@ -56,14 +59,15 @@ pub(super) fn status(found: &Found) -> Vec<(Tone, String)> {
     if let Some(why) = &found.skipped {
         return vec![(Tone::Quiet, why.clone())];
     }
-    let HitCounts { written, left_out, replaced, no_object, .. } = found.hits;
+    let HitCounts { written, left_out, kept, replaced, no_object, .. } = found.hits;
     let fit = match (written, left_out) {
+        (0, 0) if kept > 0 => return Vec::new(),
         (0, 0) if no_object + replaced == 0 => return vec![(Tone::Quiet, "no hits to copy".into())],
         (0, 0) => {
             let near = found.nearest_ms.map(|ms| format!("no hits land here, the nearest object is {ms:.0} ms away"));
             return vec![(Tone::Warning, near.unwrap_or_else(|| "this difficulty has no objects".into()))];
         }
-        (_, 0) if written > 1 && no_object + replaced == 0 => (Tone::Good, format!("✓ all {}", hits(written))),
+        (_, 0) if written > 1 && kept + no_object + replaced == 0 => (Tone::Good, format!("✓ all {}", hits(written))),
         (_, 0) => (Tone::Good, format!("✓ {}", hits(written))),
         _ => (Tone::Warning, format!("{} of {}", crate::start::grouped(written), hits(written + left_out))),
     };
@@ -76,6 +80,39 @@ pub(super) fn status(found: &Found) -> Vec<(Tone, String)> {
     }
     parts
 }
+
+/// "12 changes of yours kept"
+pub(super) fn own_kept(count: usize) -> String {
+    counted(count, "change of yours kept", "changes of yours kept")
+}
+
+/// "12 changes of yours stay"
+pub(super) fn own_stay(count: usize) -> String {
+    counted(count, "change of yours stays", "changes of yours stay")
+}
+
+/// "3 changes of yours give way to the export."
+pub(super) fn own_dropped(count: usize) -> String {
+    format!("{}.", counted(count, "change of yours gives way to the export", "changes of yours give way to the export"))
+}
+
+/// Before the first Export into a difficulty with hitsounds, or into a folder of its own.
+pub(super) fn unknown(count: usize, into_mapset: bool) -> String {
+    let has = counted(count, "object here has its own sound or volume", "objects here have their own sound or volume");
+    let them = if count == 1 { "it" } else { "them" };
+    if into_mapset { format!("{has}. This first Export replaces {them}.") } else { format!("{has}. The copy in the folder does not get {them}.") }
+}
+
+/// "2 new objects had their own sound. They get the one of the open difficulty."
+pub(super) fn gave_way(count: usize) -> String {
+    let had = counted(count, "new object had its own sound. It gets", "new objects had their own sound. They get");
+    format!("{had} the one of the open difficulty.")
+}
+
+/// Why an object with a change takes none of the new sounds.
+pub(super) const OWN_WHOLE: &str = "The new sounds do not go together with your change on one object, so it stays as it is.";
+/// A mark for a change of the mapper.
+pub(super) const OWN: &str = "You changed this object, so your sounds stay.";
 
 /// Why an object cannot hold a hit, after "2 hits don't fit: ".
 pub(super) fn reason(kind: &ProblemKind) -> String {
@@ -99,6 +136,7 @@ pub(super) fn why(outcome: &MomentOutcome) -> String {
         MomentOutcome::OutsideTolerance { distance_ms, .. } => format!("No object here. The nearest is {distance_ms:.0} ms away."),
         MomentOutcome::NoTarget => "This difficulty has no objects.".into(),
         MomentOutcome::DisplacedByLaterMoment { .. } => "A later hit on the same object goes before it.".into(),
+        MomentOutcome::KeptChange { .. } => OWN.into(),
         MomentOutcome::Matched { .. } | MomentOutcome::OnSliderBody { .. } => "Copied".into(),
     }
 }

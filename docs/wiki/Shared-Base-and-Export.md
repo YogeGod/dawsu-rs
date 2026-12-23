@@ -66,6 +66,8 @@ Each difficulty has one row. The switch on the left includes it or leaves it out
 | `✓ all 18 hits` | Every hit is copied. |
 | `✓ 200 hits · 1,300 have no object here` | Every hit with an object near it is copied. Normal for an easier difficulty. |
 | `16 of 18 hits` | 2 hits don't fit, for example because another green line is too close. Those objects keep the sound the map has now. The rest is exported. |
+| `✓ 188 hits · 12 changes of yours kept` | You changed 12 hits in this difficulty since the last export. They stay (see **Your changes stay**). |
+| `✓ all 18 hits · replaces the hitsounds it has` | dawsu! knows no export to this difficulty, and it already has hitsounds. Open the row to keep them. You also see this once after an update from an older version. |
 | `no hits land here, the nearest object is 12 ms away` | The timing is a bit off. Raise **Match hits within** in Settings. |
 | `osu!mania difficulty, not supported` | It is skipped. The others are still exported. |
 | `off, keeps its own hitsounds` | You switched it off. |
@@ -77,15 +79,28 @@ Each difficulty has one row. The switch on the left includes it or leaves it out
 
 Click a row to open it:
 
-- The small timeline has the same sounds, in the same order, as the main timeline. A green diamond is copied, a yellow one doesn't fit, and a small grey one has no object in this difficulty. Hold the pointer over a hit to see why.
+- The small timeline has the same sounds, in the same order, as the main timeline. A green diamond is copied, a blue one is a change of yours, a yellow one doesn't fit, and a small grey one has no object in this difficulty. Hold the pointer over a hit to see why.
 - Zoom and move with the same wheel keys as in the main timeline, or with the bar and the slider below it. Click a hit to move the playhead there.
 - Under it, one line for each reason, with a button for the time of each hit that doesn't fit. "and 9 more" shows the next ones.
 - **Show file changes** lists the lines of the `.osu` file that Export changes.
 
+### Your changes stay
+
+Export to `[Easy]`, take a clap away there in osu!'s editor or in dawsu!, and export again: the clap stays away. dawsu! remembers what it wrote into each difficulty, so it can tell your changes from its own hits. Everything you did not touch follows the open difficulty.
+
+- This counts for each sound by itself. If you removed the clap of an object and the open difficulty gets a whistle there, the whistle still arrives. A volume, sample set, sample number and slider slide you changed stay too, also when you changed them with a green line.
+- One object cannot play every combination. When your change does not go together with the new sounds, the object stays as it is. Hold the pointer over the sound in the list to see that.
+- An open row lists your changes, and they are blue diamonds in the small timeline. **Use the export** gives one of them up, **Use the export instead** all of them. Both count until you close the window.
+- A new object gets the hits of the open difficulty, and the row says when it had a sound of its own. Where no hit lands, it keeps its whistle, finish, clap or sound file.
+- **The first export** to a difficulty with hitsounds replaces them. Click **Keep mine** in its row to keep them, also parts that are quieter or have another sample set than the rest of the difficulty. With **Also export to my difficulties** on, Ctrl+S leaves such a difficulty out until you export to it once. An `.osz` or a hitsound-only folder does not count as that, so dawsu! asks again after it.
+- While a volume curve is on, the curve sets the volumes and only your sounds stay.
+- **Revert mapset to original…** starts over: the next export counts as the first one. It does too after you rename a difficulty or move the mapset folder, and when a guest mapper sends a version with other objects.
+
 ### Where it goes
 
-- **Save into → This mapset** changes the difficulties in your mapset folder. Each changed file is backed up first, outside the mapset.
-- **Save into → Hitsound-only folder** makes a folder of its own with the song, the samples and the difficulties. Your mapset stays as it is. A file that is already there with other contents is never overwritten: Export names it and stops.
+- **Save as → .osu files** changes the difficulties in your mapset folder. Each changed file is backed up first, outside the mapset.
+- **Save as → .osz file** packs the whole mapset with the new hitsounds into one `.osz` and asks where to put it. Your mapset stays as it is. Unsaved changes in the open difficulty are not in it, so save first. With every difficulty switched off, it packs the mapset as it is saved.
+- **Save as → Hitsound-only folder** makes a folder of its own with the song, the samples and the difficulties. Your mapset stays as it is. A file that is already there with other contents is never overwritten: Export names it and stops.
 - **What gets written** lists every new sample file, the files that are used again, the old dawsu! files that move out, and the size of the map. A sample that would hold only osu!'s default sounds is left out unless you pick **Write the copy** here.
 
 When Export is done the window closes and one message tells what it did, for example `Exported to 2 difficulties. 34 of 36 hits. 2 keep the sound the map had.` If a write fails, the window stays open with the reason and **Try again**. If the check fails, **Try again** only checks again.

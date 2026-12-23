@@ -1,7 +1,7 @@
 //! Structural guardrails for `dawsu-stems` (Layer 4 · Engines):
 //! - Allowed workspace dependencies only (`dawsu-foundation`).
 //! - No domain, format, audio-engine, editor, graph, application, or UI references in `src/`.
-//! - Non-test LOC is ratcheted centrally in `crates/dawsu-application/tests/architecture.rs`.
+//! - Non-test LOC is ratcheted centrally in `crates/dawsu-test-support/tests/architecture.rs`.
 
 use std::fs;
 use std::path::{Path, PathBuf};

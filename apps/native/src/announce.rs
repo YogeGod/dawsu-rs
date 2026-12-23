@@ -90,8 +90,10 @@ fn output_announcement(status: &str) -> Option<(&'static str, String)> {
 /// Toast tone for a write announcement: `"warning"` when an `.osz` exceeds the Bancho limit or an
 /// Export left something out, else `"success"`.
 pub fn toast_tone(title: &str, body: &str) -> &'static str {
-    let left_out = ["the sound the map had", "not in [Hitsounds]", " skipped,", "no Level curves"].iter().any(|part| body.contains(part));
-    if title == "Exported .osz" && body.contains("over limit") || title != "Saved" && title != "Exported .osz" && left_out { "warning" } else { "success" }
+    // An .osz is named after the song, so only what comes after its size counts.
+    let notes = if title == "Exported .osz" { body.rsplit_once("Bancho limit").map_or("", |(_, notes)| notes) } else { body };
+    let left_out = ["the sound the map had", "not in [Hitsounds]", " skipped,", "Open Export once", "no Level curves"].iter().any(|part| notes.contains(part));
+    if title == "Exported .osz" && notes.contains("over limit") || title != "Saved" && left_out { "warning" } else { "success" }
 }
 
 /// `/^Wrote \d+ reviewed files?\b/`.

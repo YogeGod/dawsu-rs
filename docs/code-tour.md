@@ -112,7 +112,7 @@ with [`rules.rs`](../crates/dawsu-hitsounding/src/rules.rs) answering what osu! 
 ## The crates, from the bottom up
 
 A crate may only use crates from its own layer or below.
-[`architecture.rs`](../crates/dawsu-application/tests/architecture.rs) holds the exact list for each
+[`architecture.rs`](../crates/dawsu-test-support/tests/architecture.rs) holds the exact list for each
 one and fails the tests when a crate breaks it. Rules for one crate are in the `AGENTS.md` beside it.
 
 | Layer | Crates (`dawsu-…`) |
