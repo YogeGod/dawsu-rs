@@ -79,7 +79,8 @@ fn a_newer_format_or_a_newer_record_asks_for_an_update() {
         e.insert(MANIFEST.into(), br#"{"format":2,"something":"else"}"#.to_vec());
     });
     assert_eq!(newer, NEWER);
-    let versioned = ["data/sessions/1.json", "data/keysounds/1.dawsuks", "data/generated/1.json", "data/base.json", "data/volume-curves.json", "data/export-manifest.json"];
+    let versioned =
+        ["data/sessions/1.json", "data/keysounds/1.dawsuks", "data/generated/1.json", "data/base.json", "data/volume-curves.json", "data/export-manifest.json"];
     for name in versioned {
         assert_eq!(case.refused(name, |e| edit(e, name, |v| v["version"] = json!(99))), NEWER, "{name}");
     }
@@ -161,7 +162,9 @@ fn a_file_name_in_a_record_cannot_leave_the_map_folder() {
         case.refused("saved hits", |e| edit(e, "data/saved-hits.json", |v| v["entries"][0]["files"][0]["name"] = bad.clone()));
         case.refused("kept sounds", |e| edit(e, "data/sessions/1.json", |v| v["settings"]["pending_samples"][0]["name"] = bad.clone()));
         case.refused("exported samples", |e| {
-            edit(e, "data/export-manifest.json", |v| v["ownedSamples"] = Value::Object([(bad.as_str().unwrap().to_owned(), sha256.clone())].into_iter().collect()))
+            edit(e, "data/export-manifest.json", |v| {
+                v["ownedSamples"] = Value::Object([(bad.as_str().unwrap().to_owned(), sha256.clone())].into_iter().collect())
+            })
         });
     }
     case.refused("a checksum that is a path", |e| edit(e, "data/sessions/1.json", |v| v["settings"]["pending_samples"][0]["sha256"] = json!("../../evil")));

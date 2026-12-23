@@ -142,8 +142,7 @@ impl ArchiveWriter {
         }
         let method = if stored(name) { zip::CompressionMethod::Stored } else { zip::CompressionMethod::Deflated };
         // One fixed time, so the same project packs to the same bytes.
-        let options =
-            zip::write::SimpleFileOptions::default().compression_method(method).last_modified_time(zip::DateTime::default()).unix_permissions(0o644);
+        let options = zip::write::SimpleFileOptions::default().compression_method(method).last_modified_time(zip::DateTime::default()).unix_permissions(0o644);
         let started = self.zip.as_mut().expect("the writer is open until finish").start_file(name, options);
         started.map_err(|e| self.failed(e))
     }
@@ -153,14 +152,8 @@ impl ArchiveWriter {
         let room = self.limits.max_bytes - self.bytes;
         let path = &self.path;
         let zip = self.zip.as_mut().expect("the writer is open until finish");
-        let (n, sha256) = copy_hashed(
-            from,
-            zip,
-            room,
-            cancel,
-            |e| Error::io("reading a file", source, e).into(),
-            |e| Error::io("writing the project", path, e).into(),
-        )?;
+        let (n, sha256) =
+            copy_hashed(from, zip, room, cancel, |e| Error::io("reading a file", source, e).into(), |e| Error::io("writing the project", path, e).into())?;
         self.bytes += n;
         Ok(sha256)
     }

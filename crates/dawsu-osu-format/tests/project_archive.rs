@@ -74,9 +74,10 @@ fn compressed_audio_and_pictures_are_stored_and_the_rest_is_compressed() {
 #[test]
 fn packing_and_opening_refuse_the_same_unsafe_names() {
     let s = Scratch::new("archive-names");
-    for (i, bad) in ["../evil.txt", "map/../../evil.txt", "/evil.txt", "C:/evil.txt", "map/a.osu:hidden", "map/NUL.wav", "map/a?b.wav", "map//x.wav", "map\\x.wav", ""]
-        .iter()
-        .enumerate()
+    for (i, bad) in
+        ["../evil.txt", "map/../../evil.txt", "/evil.txt", "C:/evil.txt", "map/a.osu:hidden", "map/NUL.wav", "map/a?b.wav", "map//x.wav", "map\\x.wav", ""]
+            .iter()
+            .enumerate()
     {
         let path = s.path(&format!("made{i}.dawsuhs"));
         assert!(matches!(refusal(write(&path, &[(bad, b"evil")])), ArchiveRefusal::UnsafeName(_)), "packing {bad:?}");

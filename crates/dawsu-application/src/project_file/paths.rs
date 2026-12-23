@@ -71,7 +71,8 @@ impl<'a> Cleaner<'a> {
         let shown = |label: Option<&str>| label.unwrap_or(name.trim_end_matches(".vst3")).to_owned();
         match self.direction {
             Direction::Pack(places) => {
-                let scanned = places.plugins.iter().find(|p| p.path == Path::new(path.as_str()) && uid.as_deref().is_none_or(|uid| uids_equivalent(&p.uid, uid)));
+                let scanned =
+                    places.plugins.iter().find(|p| p.path == Path::new(path.as_str()) && uid.as_deref().is_none_or(|uid| uids_equivalent(&p.uid, uid)));
                 if uid.is_none() {
                     *uid = scanned.map(|p| p.uid.clone());
                 }
@@ -108,10 +109,8 @@ impl<'a> Cleaner<'a> {
         let known = read_token(path);
         match self.direction {
             Direction::Pack(_) => {
-                let file = known.unwrap_or_else(|| NeededFile {
-                    name: file_name(path).to_owned(),
-                    size: std::fs::metadata(path.as_str()).map_or(0, |m| m.len()),
-                });
+                let file =
+                    known.unwrap_or_else(|| NeededFile { name: file_name(path).to_owned(), size: std::fs::metadata(path.as_str()).map_or(0, |m| m.len()) });
                 *path = token(&file);
                 self.needed.files.insert(file);
             }
@@ -173,18 +172,8 @@ impl<'a> Cleaner<'a> {
             self.plugin(plugin_path, plugin_uid, None);
         }
         for slot in mixer_fx.iter_mut().flat_map(|fx| fx.strips.values_mut()).flatten() {
-            let FxSlotConfig {
-                plugin_path,
-                plugin_uid,
-                name,
-                slot_id: _,
-                bypassed: _,
-                wet_dry: _,
-                active_bank: _,
-                state_a_b64: _,
-                state_b_b64: _,
-                pinned: _,
-            } = slot;
+            let FxSlotConfig { plugin_path, plugin_uid, name, slot_id: _, bypassed: _, wet_dry: _, active_bank: _, state_a_b64: _, state_b_b64: _, pinned: _ } =
+                slot;
             self.plugin(plugin_path, plugin_uid, Some(name));
         }
         if let Some(path) = drum_stem_path {
@@ -197,16 +186,8 @@ impl<'a> Cleaner<'a> {
         // The full path of the map it was made for; nothing reads it.
         song_path.clear();
         for track in &mut document.tracks {
-            let InstrumentSettings {
-                soundfont_path,
-                vst3_plugin_uid,
-                name,
-                program: _,
-                channel: _,
-                is_drum: _,
-                vst3_state_b64: _,
-                gain_db: _,
-            } = &mut track.instrument;
+            let InstrumentSettings { soundfont_path, vst3_plugin_uid, name, program: _, channel: _, is_drum: _, vst3_state_b64: _, gain_db: _ } =
+                &mut track.instrument;
             match soundfont_path {
                 Some(path) if is_plugin(path) => self.plugin(path, vst3_plugin_uid, Some(name)),
                 Some(path) => self.file(path),

@@ -175,13 +175,8 @@ fn an_old_editor_session_and_an_open_keysound_file_come_along() {
     let elsewhere = scratch.path("mine.dawsuks");
     std::fs::write(&elsewhere, keysounds.to_json().unwrap()).unwrap();
 
-    let request = PackRequest {
-        map: &map,
-        roots: DataRoots { legacy: Some(&legacy), ..here.roots() },
-        open_keysounds: Some(&elsewhere),
-        origin: None,
-        plugins: &[],
-    };
+    let request =
+        PackRequest { map: &map, roots: DataRoots { legacy: Some(&legacy), ..here.roots() }, open_keysounds: Some(&elsewhere), origin: None, plugins: &[] };
     let file = scratch.path("Song.dawsuhs");
     pack_project(&request, &file, RUN, &mut |_, _| {}).unwrap();
     let opened = there.open(&file, &scratch.path("there/one")).unwrap();

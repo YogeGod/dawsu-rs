@@ -24,7 +24,9 @@ fn use_every_path(computer: &Computer, map: &Path, soundfont: &Path, stem: &Path
         s.drum_stem_path = Some(stem.to_string_lossy().into_owned());
     });
     let mut keysounds = dawsu_keysounding::KeysoundProject::new(map.canonicalize().unwrap().to_string_lossy(), "Keysounds");
-    for (name, path, uid) in [("Synth", r"C:\Users\Someone\VST3\Synth.vst3".to_owned(), Some("SYNTH".to_owned())), ("Piano", soundfont.to_string_lossy().into_owned(), None)] {
+    for (name, path, uid) in
+        [("Synth", r"C:\Users\Someone\VST3\Synth.vst3".to_owned(), Some("SYNTH".to_owned())), ("Piano", soundfont.to_string_lossy().into_owned(), None)]
+    {
         let id = keysounds.document.add_track(name, 0, false);
         let track = keysounds.document.tracks.iter_mut().find(|t| t.id == id).unwrap();
         track.instrument.soundfont_path = Some(path);

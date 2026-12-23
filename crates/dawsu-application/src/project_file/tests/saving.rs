@@ -133,6 +133,39 @@ fn a_target_another_program_holds_keeps_the_old_file() {
     case.unchanged(&old);
 }
 
+/// Run by hand: `cargo test -p dawsu-application --lib measure_a_300_mb_project -- --ignored --nocapture`.
+/// The process's peak memory must stay far under the size of the project.
+#[test]
+#[ignore = "a measurement with 300 MB of files"]
+fn measure_a_300_mb_project() {
+    let case = Case::new("project-measure");
+    let folder = case.map.parent().unwrap();
+    // Noise: the worst case for compressing.
+    let mut state = 1u64;
+    let mut noise = |len: usize| -> Vec<u8> {
+        std::iter::repeat_with(|| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (state >> 33) as u8
+        })
+        .take(len)
+        .collect()
+    };
+    std::fs::write(folder.join("audio.mp3"), noise(100 << 20)).unwrap();
+    for i in 0..20 {
+        std::fs::write(folder.join(format!("soft-hitclap{}.wav", i + 2)), noise(10 << 20)).unwrap();
+    }
+    let there = Computer::new(&case.scratch, "there");
+    let timed = |what: &str, run: &mut dyn FnMut()| {
+        let start = std::time::Instant::now();
+        run();
+        println!("{what}: {:.1} s", start.elapsed().as_secs_f64());
+    };
+    timed("first save", &mut || drop(case.save(&Expected::Anything).unwrap()));
+    timed("save over it, with a backup", &mut || drop(case.save(&Expected::Anything).unwrap()));
+    timed("open", &mut || drop(there.open(&case.target, &case.scratch.path("there/one")).unwrap()));
+    println!("project file: {} MB", std::fs::metadata(&case.target).unwrap().len() >> 20);
+}
+
 #[test]
 fn a_target_inside_the_map_or_with_another_ending_is_refused() {
     let case = Case::new("project-save-target");
