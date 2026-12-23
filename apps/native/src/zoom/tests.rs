@@ -49,6 +49,88 @@ fn go_in(harness: &mut Harness<'_, Native>, path: &Path) {
     step_until(harness, WAIT, |n| n.zoom.is_none() && n.app.document().is_some());
 }
 
+/// A second name for a folder: a junction on Windows, which needs no rights.
+fn link(folder: &Path, at: &Path) {
+    #[cfg(windows)]
+    {
+        let plain = |path: &Path| path.to_string_lossy().replace('/', "\\");
+        let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J", &plain(at), &plain(folder)]).output().unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(folder, at).unwrap();
+}
+
+#[test]
+fn a_linked_songs_folder_opens_like_any_other() {
+    let scratch = Scratch::new("zoom-linked");
+    let (mut harness, map) = list(&scratch);
+    let linked = scratch.path("linked");
+    link(map.parent().unwrap(), &linked);
+    let map = linked.join(map.file_name().unwrap());
+    let ctx = harness.ctx.clone();
+    harness.state_mut().app.update_preferences(|p| p.recent = vec![map.clone()]);
+    harness.run_steps(5);
+    harness.state_mut().start.show_mapset(&ctx, &linked);
+    step_until(&mut harness, WAIT, |n| n.start.scene(&n.app, &map).is_some() && !n.app.mapset_peeks_in_flight() && !n.app.listed_song().loading);
+    go_in(&mut harness, &map);
+    assert!(!harness.state().start.home && harness.state().overview.screen == Screen::Overview, "the Overview, not back to the list");
+    // It knows the open map by its other name too: no question about the unsaved work.
+    harness.state_mut().app.command("selectAll");
+    harness.state_mut().app.command("delete");
+    let generation = harness.state().app.document_generation();
+    harness.state_mut().app.update_preferences(|p| p.recent = vec![map.clone()]);
+    harness.state_mut().start.home = true;
+    harness.run_steps(5);
+    harness.state_mut().start.show_mapset(&ctx, &linked);
+    step_until(&mut harness, WAIT, |n| n.start.scene(&n.app, &map).is_some() && !n.app.mapset_peeks_in_flight());
+    harness.run_steps(30);
+    harness.get_by_label(crate::start::OPEN).click();
+    harness.run_steps(3);
+    let native = harness.state();
+    assert!(!native.start.home && !native.app.has_pending_open() && native.app.is_dirty());
+    assert_eq!(native.app.document_generation(), generation);
+}
+
+/// The second mapset takes longer to open than the zoom: the picture waits for its rows, not for
+/// the ones of the mapset before.
+#[test]
+fn the_picture_waits_for_the_rows_of_the_mapset_that_opens() {
+    let scratch = Scratch::new("zoom-second");
+    let (mut harness, map) = list(&scratch);
+    let other = scratch.path("other");
+    std::fs::create_dir_all(&other).unwrap();
+    for version in ["Easy", "Normal", "Hard", "Insane"] {
+        let text = std::fs::read_to_string(&map).unwrap().replace("Version:Hitsounds", &format!("Version:{version}"));
+        std::fs::write(other.join(format!("dawsu! - Other (Tests) [{version}].osu")), text).unwrap();
+    }
+    let other = other.join("dawsu! - Other (Tests) [Hard].osu");
+    go_in(&mut harness, &map);
+    harness.state_mut().app.update_preferences(|p| p.recent.push(other.clone()));
+    let ctx = harness.ctx.clone();
+    harness.state_mut().go_to_songs(&ctx);
+    step_until(&mut harness, WAIT, |n| n.zoom.is_none());
+    harness.state_mut().start.show_mapset(&ctx, other.parent().unwrap());
+    step_until(&mut harness, WAIT, |n| n.start.scene(&n.app, &other).is_some() && !n.app.mapset_peeks_in_flight() && !n.app.listed_song().loading);
+    open(&mut harness, &other);
+    step_until(&mut harness, WAIT, |n| way(n) == "in");
+    // The zoom itself is over long before the map is there.
+    harness.state_mut().zoom.as_mut().unwrap().clock = Clock::new(true, -100.0);
+    step_until(&mut harness, WAIT, |n| way(n) == "fade");
+    let overview = harness.state().app.mapset_overview();
+    assert_eq!(overview.rows.len(), 4, "every row is there when the picture goes");
+    assert_eq!(overview.folder.file_name().unwrap(), "other");
+}
+
+#[test]
+fn a_project_beside_the_map_opens_without_a_zoom() {
+    let scratch = Scratch::new("zoom-project");
+    let (harness, map) = list(&scratch);
+    let native = harness.state();
+    assert!(native.start.scene(&native.app, &map).is_some());
+    assert!(native.start.scene(&native.app, &map.with_file_name("Mine.dawsuhs")).is_none(), "it is no difficulty of the picture");
+}
+
 #[test]
 fn a_mapset_zooms_into_its_overview_and_back() {
     let scratch = Scratch::new("zoom-in-out");
@@ -108,8 +190,10 @@ fn cancel_at_unsaved_changes_stays_in_the_list() {
     harness.run_steps(10);
     let other = map.with_file_name("dawsu! - Journey (Tests) [Hard].osu");
     open(&mut harness, &other);
-    harness.run_steps(5);
+    harness.run_steps(40);
     assert_eq!(way(harness.state()), "asked", "nothing moves before the answer");
+    let pause = harness.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    assert!(pause > Duration::from_millis(20), "it draws no frames for nothing: {pause:?}");
     harness.state_mut().app.clear_pending_open();
     harness.run_steps(8);
     assert_eq!(way(harness.state()), "none");
@@ -128,6 +212,12 @@ fn an_open_that_fails_goes_back_to_the_list() {
     harness.run_steps(3);
     assert!(harness.state().app.document().is_none());
     assert!(harness.state().app.error().is_some(), "the error shows");
+    // A map that opens another way, as Restore does, shows at once.
+    assert!(!harness.state().start.home);
+    harness.state_mut().app.request_open(map.with_file_name("dawsu! - Journey (Tests) [Hard].osu"));
+    step_until(&mut harness, WAIT, |n| n.app.document().is_some() && !n.app.is_busy());
+    harness.run_steps(3);
+    assert!(harness.query_by_label(crate::start::OPEN).is_none(), "the list is gone");
 }
 
 #[test]
@@ -157,6 +247,14 @@ fn reduced_motion_goes_straight_there() {
     let ctx = harness.ctx.clone();
     harness.state_mut().go_to_songs(&ctx);
     assert_eq!(way(harness.state()), "none");
+    // Cancel at "Save changes?" stays in the list too.
+    harness.state_mut().app.command("selectAll");
+    harness.state_mut().app.command("delete");
+    open(&mut harness, &map.with_file_name("dawsu! - Journey (Tests) [Hard].osu"));
+    assert!(harness.state().app.has_pending_open() && harness.state().start.home);
+    harness.state_mut().app.clear_pending_open();
+    harness.run_steps(8);
+    assert!(harness.state().start.home && harness.state().start.leaving.is_none());
 }
 
 #[test]
@@ -199,6 +297,24 @@ fn diamonds_arrive_where_the_editor_draws_them() {
     }
     step_until(&mut harness, WAIT, |n| n.zoom.is_none());
     assert!(harness.state().overview.is_editor());
+}
+
+#[test]
+fn a_lane_that_is_out_of_sight_in_the_editor_gets_no_diamonds() {
+    let scratch = Scratch::new("zoom-editor-low");
+    let (mut harness, map) = list(&scratch);
+    go_in(&mut harness, &map);
+    harness.run_steps(10);
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(2);
+    let native = harness.state();
+    let Some(Way::Editor { diff, row, mapping, .. }) = native.zoom.as_ref().map(|z| &z.way) else { unreachable!() };
+    let to = editor_place(&native.app, &native.view, &native.lanes, diff);
+    let hidden = to.middles.iter().filter(|middle| middle.is_none()).count();
+    assert!(hidden > 0 && hidden < to.middles.len(), "this window is too low for every lane: {:?}", to.middles);
+    let travels = scene::travels(diff, *row, mapping, &to);
+    assert!(travels.iter().any(|t| t.arrives) && travels.iter().filter(|t| !t.arrives).all(|t| t.to.y == t.from.y), "the others stay in their row");
+    step_until(&mut harness, WAIT, |n| n.zoom.is_none());
 }
 
 #[test]

@@ -2,9 +2,9 @@
 //! are made, and only their folders are read.
 
 use super::filters::Filters;
-use super::headings::{group, heading, say};
+use super::headings::{blocks, group, heading, say};
 use super::library::Library;
-use super::lines::{Block, HEADING_H, Lines, Message, OPEN_GAP, ROW_H, Section};
+use super::lines::{Block, HEADING_H, Lines, OPEN_GAP, ROW_H, Section};
 use super::open_song::{self, Sorted};
 use super::recent::{self, folder_key};
 use super::song::{self, Facts};
@@ -87,12 +87,16 @@ pub(super) struct List {
     /// How far down the list is scrolled, and where the unfolded song's top was on the screen.
     scroll: f32,
     open_y: Option<f32>,
-    /// The last click that moved the songs. A second one at the same place opens that mapset.
+    /// The last click that moved the songs, and the section it was in. A second one at the same
+    /// place opens that mapset.
     first_click: Option<FirstClick>,
+    clicked: Option<Section>,
+    /// Enter was pressed while a search ran: it is for what the search finds.
+    enter_waits: bool,
     /// Put the unfolded song's top there in this frame.
     put: Option<f32>,
     /// Scroll until all of the unfolded song shows.
-    reveal: bool,
+    pub(super) reveal: bool,
     /// What the list was made of last frame.
     made_of: Option<(u64, Filters, usize)>,
     textures: rows::State,
@@ -151,6 +155,7 @@ impl List {
         self.background = Background::default();
         self.wave = None;
         self.listen = false;
+        self.enter_waits = false;
         self.folders.clear();
     }
 
@@ -178,7 +183,7 @@ impl List {
         let open = self.open.as_ref().filter(|open| path.parent().is_some_and(|folder| folder_key(folder) == open.key))?;
         let peek = app.mapset_peek(&open.folder).filter(|p| p.progress.state != MapState::Checking && !p.rows.is_empty())?;
         self.open_rect?;
-        let unfolded = self.sorted.rows.iter().find(|row| row.path.file_name() == path.file_name()).map(|row| row.path.clone());
+        let unfolded = self.sorted.rows.iter().find(|row| row.path.file_name() == path.file_name())?.path.clone();
         let scene = Scene {
             folder: open.folder.clone(),
             song: self.title.clone(),
@@ -191,7 +196,7 @@ impl List {
             duration: self.title.length_ms,
             kiai: app.listed_song().song.map(|song| song.kiai.clone()).unwrap_or_default(),
             wave: self.wave.as_ref().map(|(_, wave)| wave.clone()),
-            unfolded,
+            unfolded: Some(unfolded),
             slot: open_song::has_slot(Some(peek)),
             ..Scene::default()
         };
@@ -263,6 +268,13 @@ impl List {
         }
         let mut open = self.find(cx, recent);
         let mut act = None;
+        if ctx.input(|i| i.smooth_scroll_delta.y != 0.0) {
+            self.reveal = false;
+        }
+        let typed = self.made_of.as_ref().is_some_and(|(_, filters, _)| filters != cx.filters);
+        let enter = key == Some(Key::Open) || (key.is_none() && self.enter_waits && !typed);
+        self.enter_waits = enter && cx.library.is_searching() && !cx.filters.is_plain();
+        let key = if enter { (!self.enter_waits).then_some(Key::Open) } else { key };
         // Enter without an unfolded song: the first one unfolds, the next Enter opens it.
         let key = if key == Some(Key::Open) && open.is_none() { Some(Key::Down) } else { key };
         match key {
@@ -291,7 +303,7 @@ impl List {
             let id = height_id(&folder_key(&song.facts.folder));
             extra = ctx.animate_value_with_time(id, whole, if cx.still { 0.0 } else { UNFOLD_S });
         }
-        let lines = Lines::new(self.blocks(cx, recent.len()), open.map(|(section, at)| (section, at, extra)));
+        let lines = Lines::new(blocks(cx, recent.len()), open.map(|(section, at)| (section, at, extra)));
         let top = open.and_then(|(section, at)| lines.song(section, at)).map(|(top, _)| top);
 
         // A new search keeps the unfolded song where it is on the screen, or starts at the top.
@@ -307,6 +319,8 @@ impl List {
         if let Some(y) = self.put.take() {
             area = area.vertical_scroll_offset(top.map_or(0.0, |top| top - y).max(0.0));
         }
+        // The song that is drawn unfolded. A click in this frame can unfold another one.
+        let shown = unfolded.as_ref().map(|(.., song)| folder_key(&song.facts.folder));
         let second = FirstClick::second(ui, &mut self.first_click);
         let taken = second.is_some();
         let mut drawn = 0;
@@ -347,13 +361,15 @@ impl List {
                 }
             }
             if self.reveal
+                && self.is_unfolded(shown.as_deref())
                 && let Some((top, h)) = open.and_then(|(section, at)| lines.song(section, at))
             {
                 ui.scroll_to_rect_animation(band(top, h - OPEN_GAP), None, egui::style::ScrollAnimation::none());
             }
         });
-        let moving = extra > 0.0 && unfolded.as_ref().is_some_and(|(.., song)| self.is_unfolding(app, song, view, names_w, extra));
-        self.reveal &= moving;
+        if self.is_unfolded(shown.as_deref()) {
+            self.reveal &= unfolded.as_ref().is_some_and(|(.., song)| self.is_unfolding(app, song, view, names_w, extra));
+        }
         self.open_y = top.map(|top| top - self.scroll).filter(|y| (-ROW_H..view.height()).contains(y));
         self.drawn = drawn;
         if key == Some(Key::Open)
@@ -374,12 +390,18 @@ impl List {
         act
     }
 
-    /// The song in `folder`, in Recent (its first `recent` songs) or in the found ones.
+    /// The song in `folder`: in the section that was clicked, else in the other one. Recent shows
+    /// its first `recent` songs.
     fn song(&self, app: &Application, cx: &Cx<'_>, recent: usize, folder: &Path) -> Option<At> {
         let key = folder_key(folder);
-        let in_recent = cx.recent[..recent].iter().position(|song| folder_key(&song.facts.folder) == key).map(|at| (Section::Recent, at));
+        let in_recent = || cx.recent[..recent].iter().position(|song| folder_key(&song.facts.folder) == key).map(|at| (Section::Recent, at));
         let found = || recent::find(cx.library.result.as_ref()?, &key).map(|at| (Section::Found, at));
-        in_recent.or_else(found).and_then(|(section, at)| song_at(app, cx, section, at))
+        let place = if self.clicked == Some(Section::Found) { found().or_else(in_recent) } else { in_recent().or_else(found) };
+        place.and_then(|(section, at)| song_at(app, cx, section, at))
+    }
+
+    fn is_unfolded(&self, key: Option<&str>) -> bool {
+        self.open.as_ref().map(|open| open.key.as_str()) == key
     }
 
     fn scroll_to_top(&mut self) {
@@ -391,39 +413,6 @@ impl List {
         let l = open_song::place(view.min, view.width(), names_w, self.sorted.rows.len(), open_song::has_slot(peek));
         let read = peek.is_some_and(|peek| peek.progress.state != MapState::Checking);
         !read || extra + 0.5 < l.area.height() + OPEN_GAP - ROW_H
-    }
-
-    /// What stands in the list, from top to bottom.
-    fn blocks(&self, cx: &Cx<'_>, recent: usize) -> Vec<Block> {
-        let mut blocks = Vec::new();
-        if cx.recovery_error.is_some() {
-            blocks.push(Block::Message(Message::RecoveryError));
-        }
-        if recent == 0 && cx.songs_folder.is_none() {
-            blocks.push(Block::Message(Message::Welcome));
-            return blocks;
-        }
-        if recent > 0 {
-            blocks.extend([Block::Heading(Section::Recent), Block::Songs { section: Section::Recent, count: recent }]);
-        }
-        blocks.push(Block::Heading(Section::Found));
-        let message = |message| [Block::Message(message)];
-        match &cx.library.result {
-            _ if cx.songs_folder.is_none() => blocks.extend(message(Message::NoFolder)),
-            _ if cx.library.error.is_some() => blocks.extend(message(Message::FolderError)),
-            None => blocks.extend(message(Message::Reading)),
-            Some(list) if list.is_empty() && list.groups.is_empty() => blocks.extend(message(Message::Nothing)),
-            Some(list) if list.groups.is_empty() => blocks.push(Block::Songs { section: Section::Found, count: list.len() }),
-            Some(list) => {
-                for (i, group) in list.groups.iter().enumerate() {
-                    blocks.push(Block::Group(i));
-                    if list.open_group.as_ref() == Some(&group.title) {
-                        blocks.push(Block::Songs { section: Section::Found, count: list.len() });
-                    }
-                }
-            }
-        }
-        blocks
     }
 
     #[expect(clippy::too_many_arguments, reason = "one row of one frame")]
@@ -460,6 +449,7 @@ impl List {
                 // A double-click on Listen listens; it opens nothing.
                 let opens = if click == song_row::Click::Listen { PathBuf::new() } else { song.facts.folder.clone() };
                 self.first_click = at.map(|at| FirstClick::new(ui, opens, at, None));
+                self.clicked = Some(section);
                 self.choose(ui.ctx(), section, song.facts.folder.clone(), Some(y));
                 self.listen = click == song_row::Click::Listen;
                 None
@@ -522,6 +512,7 @@ impl List {
             open_song::Click::Close => {
                 let at = ui.input(|i| i.pointer.interact_pos());
                 self.first_click = at.map(|at| FirstClick::new(ui, folder, at, None));
+                self.clicked = self.open.as_ref().map(|open| open.section);
                 self.fold();
             }
         }

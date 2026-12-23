@@ -1,7 +1,7 @@
 //! The headings of the song list, the group titles, and what it says in place of songs.
 
 use super::filters::{grouped_label, skipped_keywords_note, songs_count_label};
-use super::lines::{Message, Section};
+use super::lines::{Block, Message, Section};
 use super::list::{Act, Cx};
 use super::songs_empty;
 use crate::overview_screen::button::Button;
@@ -63,6 +63,39 @@ pub(super) fn group(ui: &egui::Ui, rect: Rect, at: usize, cx: &Cx<'_>, p: &Palet
     painter.text(pos2(rect.left() + 36.0, rect.center().y), Align2::LEFT_CENTER, &group.title, theme::semibold(13.0), p.text);
     painter.text(pos2(rect.right() - 16.0, rect.center().y), Align2::RIGHT_CENTER, grouped_label(group.count), FontId::proportional(12.0), p.muted);
     response.clicked().then(|| Act::Group(group.title.clone()))
+}
+
+/// What stands in the list, from top to bottom.
+pub(super) fn blocks(cx: &Cx<'_>, recent: usize) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    if cx.recovery_error.is_some() {
+        blocks.push(Block::Message(Message::RecoveryError));
+    }
+    if recent == 0 && cx.songs_folder.is_none() {
+        blocks.push(Block::Message(Message::Welcome));
+        return blocks;
+    }
+    if recent > 0 {
+        blocks.extend([Block::Heading(Section::Recent), Block::Songs { section: Section::Recent, count: recent }]);
+    }
+    blocks.push(Block::Heading(Section::Found));
+    let message = |message| [Block::Message(message)];
+    match &cx.library.result {
+        _ if cx.songs_folder.is_none() => blocks.extend(message(Message::NoFolder)),
+        _ if cx.library.error.is_some() => blocks.extend(message(Message::FolderError)),
+        None => blocks.extend(message(Message::Reading)),
+        Some(list) if list.is_empty() && list.groups.is_empty() => blocks.extend(message(Message::Nothing)),
+        Some(list) if list.groups.is_empty() => blocks.push(Block::Songs { section: Section::Found, count: list.len() }),
+        Some(list) => {
+            for (i, group) in list.groups.iter().enumerate() {
+                blocks.push(Block::Group(i));
+                if list.open_group.as_ref() == Some(&group.title) {
+                    blocks.push(Block::Songs { section: Section::Found, count: list.len() });
+                }
+            }
+        }
+    }
+    blocks
 }
 
 pub(super) fn say(ui: &mut egui::Ui, rect: Rect, message: Message, cx: &Cx<'_>, p: &Palette) -> Option<Act> {

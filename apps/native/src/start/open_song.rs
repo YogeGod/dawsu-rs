@@ -193,7 +193,7 @@ fn picture(ui: &egui::Ui, l: &Layout, song: &Open<'_>, p: &Palette) -> Option<Cl
     let mut x = l.picture.left() + INSET;
     let mut place = |id: &str, button: Button<'_>, tip: &str| {
         let response = button.show(ui, egui::Id::unique(("open-song-action", id)), pos2(x, y), p);
-        x = response.rect.right() + 8.0;
+        x = response.rect.right() + GAP;
         response.on_hover_text(tip).clicked()
     };
     let enabled = !song.busy;
@@ -213,17 +213,67 @@ fn picture(ui: &egui::Ui, l: &Layout, song: &Open<'_>, p: &Palette) -> Option<Cl
     if read && !has_slot(song.peek) && place("create", Button { enabled, ..Button::new(CREATE) }, "Starts another [Hitsounds] difficulty for this mapset") {
         click = Some(Click::CreateDialog);
     }
-    for offer in song.recovery {
-        let restore = format!("Restore [{}]", offer.difficulty);
+    // The unsaved copies, each a pair of buttons: they go on under the first line where it ends.
+    let names = copy_names(song.recovery, super::now_ms());
+    let pairs: Vec<(Button<'_>, Button<'_>)> = names
+        .iter()
+        .map(|(restore, discard)| (Button { enabled, ..Button::new(restore) }, Button { enabled, label: Some(discard), ..Button::new("Discard") }))
+        .collect();
+    let widths: Vec<f32> = pairs.iter().map(|(restore, discard)| restore.width(ui) + GAP + discard.width(ui)).collect();
+    let left = l.picture.left() + INSET;
+    let (places, hidden) = in_two_lines(&widths, x, left, l.picture.right() - INSET);
+    for ((offer, (restore, discard)), (x, line)) in song.recovery.iter().zip(&pairs).zip(places) {
+        let at = pos2(x, y + line as f32 * (theme::BUTTON_H + GAP));
         let tip = format!("dawsu! closed with unsaved changes. This copy is from {}.", super::created_text(offer.created_ms));
-        if place(&format!("restore-{}", offer.id), Button { enabled, ..Button::new(&restore) }, &tip) {
+        let response = restore.show(ui, egui::Id::unique(("open-song-restore", &offer.id)), at, p);
+        let next = response.rect.right_top() + vec2(GAP, 0.0);
+        if response.on_hover_text(tip).clicked() {
             click = Some(Click::Restore(offer.id.clone()));
         }
-        if place(&format!("discard-{}", offer.id), Button { enabled, ..Button::new("Discard") }, "Moves this copy to the recovery archive folder") {
+        let response = discard.show(ui, egui::Id::unique(("open-song-discard", &offer.id)), next, p);
+        if response.on_hover_text("Moves this copy to the recovery archive folder").clicked() {
             click = Some(Click::Discard(offer.id.clone()));
         }
     }
+    if hidden > 0 {
+        let at = l.picture.right_bottom() - vec2(INSET, 8.0);
+        painter.text(at, Align2::RIGHT_BOTTOM, format!("{hidden} more unsaved copies"), FontId::proportional(12.0), p.text);
+    }
     click
+}
+
+/// The space between two buttons.
+const GAP: f32 = 8.0;
+
+/// "Restore [Hard]" and what a screen reader calls its Discard. Two copies of one difficulty get
+/// their age too.
+fn copy_names(copies: &[RecoveryOffer], now_ms: u64) -> Vec<(String, String)> {
+    let name = |copy: &RecoveryOffer| {
+        let twice = copies.iter().filter(|other| other.difficulty == copy.difficulty).count() > 1;
+        let age = if twice { format!(", {}", super::recent::ago(copy.created_ms, now_ms)) } else { String::new() };
+        let discard = if copies.len() > 1 { format!("Discard [{}]{age}", copy.difficulty) } else { "Discard".into() };
+        (format!("Restore [{}]{age}", copy.difficulty), discard)
+    };
+    copies.iter().map(name).collect()
+}
+
+/// Where parts of these widths go: from `first` to `right`, then on a second line from `left`.
+/// Returns the left edge and the line of each one that fits, and how many do not.
+fn in_two_lines(widths: &[f32], first: f32, left: f32, right: f32) -> (Vec<(f32, usize)>, usize) {
+    let (mut x, mut line) = (first, 0);
+    let mut out = Vec::new();
+    for w in widths {
+        if x + w > right && line == 0 {
+            (x, line) = (left, 1);
+        }
+        if x + w > right {
+            break;
+        }
+        out.push((x, line));
+        x += w + GAP;
+    }
+    let hidden = widths.len() - out.len();
+    (out, hidden)
 }
 
 /// The main button.
@@ -337,4 +387,37 @@ fn slot(ui: &mut egui::Ui, rect: Rect, song: &Open<'_>, sorted: &Sorted, timing:
         });
     }
     click
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unsaved_copies_go_on_in_a_second_line_and_the_rest_is_counted() {
+        let widths = [200.0; 6];
+        let (places, hidden) = in_two_lines(&widths, 390.0, 20.0, 1004.0);
+        assert_eq!(places, [(390.0, 0), (598.0, 0), (20.0, 1), (228.0, 1), (436.0, 1), (644.0, 1)]);
+        assert_eq!(hidden, 0);
+        let (places, hidden) = in_two_lines(&widths, 390.0, 20.0, 600.0);
+        assert_eq!((places, hidden), (vec![(390.0, 0), (20.0, 1), (228.0, 1)], 3));
+        assert_eq!(in_two_lines(&[], 390.0, 20.0, 600.0), (vec![], 0));
+    }
+
+    #[test]
+    fn copies_of_one_difficulty_say_how_old_they_are() {
+        let copy = |difficulty: &str, created_ms: u64| RecoveryOffer {
+            id: format!("copy-{created_ms}"),
+            mapset: "Song".into(),
+            difficulty: difficulty.into(),
+            created_ms,
+            source: "C:/Songs/A/map.osu".into(),
+        };
+        let now = 10_000_000;
+        assert_eq!(copy_names(&[copy("Hard", now)], now), [("Restore [Hard]".to_string(), "Discard".to_string())]);
+        let names = copy_names(&[copy("Hard", now - 120_000), copy("Easy", now), copy("Hard", now - 7_200_000)], now);
+        let restore: Vec<&str> = names.iter().map(|(restore, _)| restore.as_str()).collect();
+        assert_eq!(restore, ["Restore [Hard], 2 minutes ago", "Restore [Easy]", "Restore [Hard], 2 hours ago"]);
+        assert_eq!(names[2].1, "Discard [Hard], 2 hours ago");
+    }
 }

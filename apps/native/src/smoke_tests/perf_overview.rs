@@ -126,11 +126,18 @@ fn perf_overview_8_difficulties_5min() {
             h.step();
             let shapes = h.output().shapes.clone();
             let _ = h.ctx.tessellate(shapes, h.ctx.pixels_per_point());
-            times.push(t.elapsed());
+            times.push((t.elapsed(), i));
         }
         times.sort();
-        let (Some(last), n) = (times.last(), times.len()) else { panic!("{label}: no frames") };
-        eprintln!("perf_overview [{label}] frames={n} middle={:.2?} slowest={last:.2?} corners={}", times[n / 2], corners(h));
+        assert!(!times.is_empty(), "{label}: no frames");
+        let slowest: Vec<String> = times.iter().rev().take(3).map(|(took, i)| format!("{took:.2?} (frame {i})")).collect();
+        eprintln!(
+            "perf_overview [{label}] frames={} middle={:.2?} slowest={} corners={}",
+            times.len(),
+            times[times.len() / 2].0,
+            slowest.join(", "),
+            corners(h)
+        );
     };
     measure(&mut h, "list", 120, &mut |_, _| true);
     open(&mut h, &map);

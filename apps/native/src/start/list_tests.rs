@@ -194,6 +194,77 @@ fn a_double_click_opens_the_song_it_started_on() {
     }
 }
 
+/// Recent has the difficulty you had open, the Songs folder the one with the hitsounds.
+#[test]
+fn a_double_click_in_the_songs_folder_opens_what_that_row_opens() {
+    let scratch = Scratch::new("list-double-section");
+    let songs = three(&scratch);
+    let hard = |song: &str| songs.join(song).join(format!("Tester - {song} (Kettlefish) [Hard].osu"));
+    // Bravo comes first and is unfolded, so Alpha has a row in both.
+    let recent = vec![hard("Bravo"), hard("Alpha")];
+    let mut harness = list(&scratch, songs, recent);
+    let rows: Vec<Rect> = harness.query_all_by_label("Song: Alpha").map(|n| n.rect()).collect();
+    assert_eq!(rows.len(), 2);
+    let below = rows.iter().max_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
+    let at = below.left_center() + vec2(140.0, 0.0);
+    harness.event(egui::Event::PointerMoved(at));
+    harness.step();
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+            harness.step();
+        }
+        harness.run_steps(4);
+    }
+    step_until(&mut harness, WAIT, |n| n.app.document().is_some() && !n.app.is_busy());
+    let path = harness.state().app.document().unwrap().path.clone();
+    assert!(path.to_string_lossy().contains("[Hitsounds]"), "{path:?}");
+}
+
+#[test]
+fn a_song_low_in_the_window_scrolls_into_sight_as_it_unfolds() {
+    for motion in [0.0, 0.1] {
+        let scratch = Scratch::new("list-low");
+        let songs = crate::smoke_tests::start_songs_height::songs_folder(&scratch, 60);
+        let mut harness = list(&scratch, songs, vec![]);
+        harness.ctx.all_styles_mut(|style| style.animation_time = motion);
+        harness.run_steps(3);
+        let view = harness.state().start.list.view.unwrap();
+        let rows = harness.query_all_by_label_contains("Song: ").map(|n| n.rect()).filter(|r| r.bottom() <= view.bottom());
+        let lowest = rows.max_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
+        assert!(view.bottom() - lowest.bottom() < lines::ROW_H, "{lowest:?} in {view:?}");
+        let at = lowest.left_center() + vec2(140.0, 0.0);
+        harness.event(egui::Event::PointerMoved(at));
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+            harness.step();
+        }
+        settle(&mut harness);
+        harness.run_steps(30);
+        let shown = harness.state().start.list.open_rect.unwrap();
+        assert!(shown.bottom() <= view.bottom() + 0.5 && shown.top() >= view.top() - 0.5, "motion {motion}: {shown:?} in {view:?}");
+        // The wheel is free again.
+        assert!(!harness.state().start.list.reveal);
+    }
+}
+
+#[test]
+fn enter_waits_for_the_songs_a_search_finds() {
+    let scratch = Scratch::new("list-search-enter");
+    let songs = three(&scratch);
+    let recent = vec![songs.join("Alpha").join("Tester - Alpha (Kettlefish) [Hitsounds].osu")];
+    let mut harness = list(&scratch, songs, recent);
+    assert_eq!(open(&harness).as_deref(), Some("Alpha"));
+    // The search starts in the frame that has the key, so its result cannot be there.
+    harness.state_mut().start.filters.query = "bravo".into();
+    harness.step();
+    harness.key_press(egui::Key::Enter);
+    settle(&mut harness);
+    harness.run_steps(5);
+    assert!(harness.state().app.document().is_none() && !harness.state().app.is_busy(), "not the song from before the search");
+    assert_eq!(open(&harness).as_deref(), Some("Bravo"), "the first song it found");
+}
+
 #[test]
 fn arrows_go_through_the_songs_and_enter_opens_one() {
     let scratch = Scratch::new("list-keys");

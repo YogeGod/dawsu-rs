@@ -129,6 +129,8 @@ pub struct Start {
     reference: Option<String>,
     /// The list takes keys: no window or menu is over it.
     pub(crate) takes_keys: bool,
+    /// A map that opens without a zoom: the list goes away once it is there.
+    pub(crate) leaving: Option<crate::zoom::Leaving>,
 }
 
 struct Disk {
@@ -227,9 +229,12 @@ pub enum Ask {
     Open(PathBuf),
 }
 
+/// `path` is the open map or project, also when a linked Songs folder or a short name spells it
+/// another way. It asks the disk: only for a click.
 fn is_open_map(app: &Application, path: &Path) -> bool {
     let open = [app.project_file(), app.document().map(|open| open.path.as_path())];
-    open.into_iter().flatten().any(|open| recent::folder_key(open) == recent::folder_key(path))
+    let names = [Some(recent::folder_key(path)), path.canonicalize().ok().map(|real| recent::folder_key(&real))];
+    open.into_iter().flatten().any(|open| names.contains(&Some(recent::folder_key(open))))
 }
 
 fn now_ms() -> u64 {
@@ -265,7 +270,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
         start.library.update(&ctx, &root, folder, &start.filters);
     }
     let offers: Vec<RecoveryOffer> = start.disk.iter().filter_map(|d| d.recovery.as_ref().ok()).flatten().cloned().collect();
-    start.recent.update(&offers, &start.library, start.filters.is_plain());
+    start.recent.update(&offers, &start.library, start.filters.is_plain(), songs_folder.as_deref());
     if app.mapset_peeks_in_flight() || start.library.is_searching() || app.listed_song().loading {
         ctx.request_repaint_after(std::time::Duration::from_millis(50));
     }
@@ -372,7 +377,7 @@ fn body(
         Some(Act::CreateDialog(folder)) => start.intake = known_mapset(app, &folder),
         Some(Act::Restore(id)) => copy_done(app, start, |app| app.restore_recovery(&id)),
         Some(Act::Discard(id)) => copy_done(app, start, |app| app.discard_recovery(&id)),
-        Some(Act::Locate(map)) => locate(app, start, &map),
+        Some(Act::Locate(map)) => ask = locate(app, &map).map(Ask::Open),
         Some(Act::Group(title)) => start.filters.wanted_group = title,
         Some(Act::ClearFilters) => start.filters.clear(),
         Some(Act::ChooseFolder) => songs_empty::choose_songs_folder(app),
@@ -390,19 +395,21 @@ fn copy_done(app: &mut Application, start: &mut Start, run: impl FnOnce(&mut App
     }
 }
 
-fn locate(app: &mut Application, start: &mut Start, map: &Path) {
+/// Asks where a recent map or project moved to. Returns what to open.
+fn locate(app: &mut Application, map: &Path) -> Option<PathBuf> {
     if is_project_file(map) {
         let dialog = rfd::FileDialog::new().set_title("Find the moved project").add_filter("dawsu! project", &["dawsuhs"]);
-        if let Some(file) = dialog.pick_file() {
-            app.update_preferences(|p| p.recent.retain(|known| known != map));
-            start.open(app, file);
-        }
-        return;
+        let file = dialog.pick_file()?;
+        app.update_preferences(|p| p.recent.retain(|known| known != map));
+        return Some(file);
     }
-    let Some(folder) = rfd::FileDialog::new().set_title("Find the moved mapset folder").pick_folder() else { return };
+    let folder = rfd::FileDialog::new().set_title("Find the moved mapset folder").pick_folder()?;
     match app.relink_moved_mapset(map, Some(&folder)) {
-        Ok(relinked) => start.open(app, PathBuf::from(relinked.new_path)),
-        Err(error) => app.set_error(Some(error)),
+        Ok(relinked) => Some(PathBuf::from(relinked.new_path)),
+        Err(error) => {
+            app.set_error(Some(error));
+            None
+        }
     }
 }
 

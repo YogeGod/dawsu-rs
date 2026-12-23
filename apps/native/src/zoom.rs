@@ -25,8 +25,18 @@ use std::path::{Path, PathBuf};
 const FADE_S: f64 = 0.14;
 /// How long the picture waits for the Overview's rows after the map is open, in seconds.
 const ROWS_WAIT_S: f64 = 1.5;
+/// How often it looks again while nothing moves.
+const WAIT: std::time::Duration = std::time::Duration::from_millis(50);
 /// Frames without anything under way before an open counts as cancelled or failed.
 const IDLE_FRAMES: u8 = 3;
+
+/// An open from the song list without a zoom: the list stays until the map is there, also when it
+/// never comes.
+pub(crate) struct Leaving {
+    /// The document generation before it.
+    generation: u64,
+    idle: u8,
+}
 
 pub(crate) struct Zoom {
     scene: Scene,
@@ -85,7 +95,16 @@ impl Native {
     /// A map was picked in the song list. Zooms into it when that song is unfolded and read, and
     /// mapsets open in the Overview; else it opens as any other.
     pub(crate) fn open_from_list(&mut self, ctx: &egui::Context, path: PathBuf) {
-        if self.app.is_busy() {
+        let zooms = !self.is_still(ctx) && !self.keys_mode && self.app.preferences().open_mapset_in_overview;
+        let scene = if zooms { self.start.scene(&self.app, &path) } else { None };
+        let generation = self.app.document_generation();
+        // The open map's path is the real one. A linked Songs folder gives another.
+        let path = path.canonicalize().map_or(path, |real| dawsu_foundation::path::plain_os_path(&real));
+        let busy = self.app.is_busy();
+        if !busy {
+            self.app.request_open(path.clone());
+        }
+        if busy || !(self.app.is_busy() || self.app.has_pending_open()) {
             crate::toasts::show(crate::toasts::Input {
                 tone: "warning",
                 title: "Busy".into(),
@@ -94,12 +113,7 @@ impl Native {
             });
             return;
         }
-        let zooms = !self.is_still(ctx) && !self.keys_mode && self.app.preferences().open_mapset_in_overview;
-        let scene = if zooms { self.start.scene(&self.app, &path) } else { None };
-        let generation = self.app.document_generation();
-        self.app.request_open(path.clone());
-        let under_way = self.app.is_busy() || self.app.has_pending_open();
-        match scene.filter(|_| under_way) {
+        match scene {
             Some(scene) => {
                 // The list stays until the picture has grown over it.
                 self.start.home = true;
@@ -107,7 +121,7 @@ impl Native {
                 let way = Way::In { path, generation, began: false, idle: 0, landed: None };
                 self.zoom = Some(Zoom { scene, clock: Clock::new(true, now(ctx)), way, window });
             }
-            None => self.start.home = false,
+            None => self.start.leaving = Some(Leaving { generation, idle: 0 }),
         }
     }
 
@@ -139,8 +153,25 @@ impl Native {
         self.zoom = Some(Zoom { scene: Scene::default(), clock: Clock::new(true, now(ctx)), way, window });
     }
 
+    fn follow_open(&mut self, ctx: &egui::Context) {
+        let Some(leaving) = &mut self.start.leaving else { return };
+        if self.app.document_generation() != leaving.generation {
+            self.start.home = false;
+            self.start.leaving = None;
+        } else if self.app.is_busy() || self.app.has_pending_open() {
+            leaving.idle = 0;
+        } else {
+            leaving.idle += 1;
+            if leaving.idle >= IDLE_FRAMES {
+                self.start.leaving = None;
+            }
+            ctx.request_repaint();
+        }
+    }
+
     /// Once per frame, before the screens: follows the open that is under way and ends the zoom.
     pub(crate) fn zoom_frame(&mut self, ctx: &egui::Context) {
+        self.follow_open(ctx);
         let Some(mut zoom) = self.zoom.take() else { return };
         if self.keys_mode && !zoom.covers_list() {
             return;
@@ -158,7 +189,9 @@ impl Native {
                 }
                 if is_open {
                     let since = *landed.get_or_insert(at);
-                    let read = !self.app.mapset_overview().rows.is_empty() && !self.app.mapset_overview_in_flight();
+                    // In its first frame the rows are still the last mapset's.
+                    let overview = self.app.mapset_overview();
+                    let read = at > since && !overview.rows.is_empty() && !self.app.mapset_overview_in_flight();
                     if zoom.clock.is_done(at) && (read || at - since > ROWS_WAIT_S) {
                         self.start.home = false;
                         self.overview.length_hint = Some(zoom.scene.duration);
@@ -182,8 +215,16 @@ impl Native {
             Way::Editor { .. } => !zoom.clock.is_done(at) && self.overview.is_editor() && !self.start.home,
         };
         if on {
-            ctx.request_repaint();
+            match &zoom.way {
+                // "Save changes?" waits for an answer, or the map is still being read.
+                Way::In { began: false, idle: 0, .. } => ctx.request_repaint_after(WAIT),
+                Way::In { began: true, landed: None, idle: 0, .. } if zoom.clock.is_done(at) => ctx.request_repaint_after(WAIT),
+                _ => ctx.request_repaint(),
+            }
             self.zoom = Some(zoom);
+        } else {
+            // Without an open map the list shows anyway, and the next map that opens takes its place.
+            self.start.home &= self.app.document().is_some();
         }
     }
 

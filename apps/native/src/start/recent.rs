@@ -9,7 +9,8 @@ use eframe::egui;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
-/// The most recent mapsets shown.
+/// The most recent mapsets of the Songs folder shown; the list below has all of them. Maps and
+/// projects from elsewhere have no other place, so all of those show.
 const MAX: usize = 6;
 
 /// A map of the Recent list.
@@ -103,13 +104,13 @@ impl Recent {
     }
 
     /// Makes the songs again when the maps, the copies or what the library knows of them changed.
-    pub(super) fn update(&mut self, offers: &[RecoveryOffer], library: &Library, plain: bool) {
+    pub(super) fn update(&mut self, offers: &[RecoveryOffer], library: &Library, plain: bool, songs_folder: Option<&Path>) {
         // A search or a filter leaves mapsets out, and Recent is hidden then: keep what is known.
         let known = library.result.as_ref().filter(|_| plain && !library.is_searching()).map(|_| library.revision);
         if !self.changed && (known.is_none() || known == self.known) {
             return;
         }
-        let mut songs = songs(&self.rows, offers);
+        let mut songs = songs(&self.rows, offers, songs_folder);
         for song in &mut songs {
             let key = folder_key(&song.facts.folder);
             let found = library.result.as_ref().filter(|_| known.is_some()).and_then(|list| list.row(find(list, &key)?));
@@ -137,7 +138,9 @@ pub(super) fn find(list: &dawsu_application::songs_list::SongsList, key: &str) -
 
 /// One song for each mapset and each project: the ones with an unsaved copy first, then the last
 /// opened. A mapset is missing when none of its recent maps is there.
-fn songs(rows: &[Row], offers: &[RecoveryOffer]) -> Vec<Song> {
+fn songs(rows: &[Row], offers: &[RecoveryOffer], songs_folder: Option<&Path>) -> Vec<Song> {
+    let library = songs_folder.map(folder_key);
+    let in_library = |facts: &Facts| !facts.is_project() && library.is_some() && facts.folder.parent().map(folder_key) == library;
     let mut songs: Vec<Song> = Vec::new();
     let mut keys: Vec<String> = Vec::new();
     let sources: Vec<&Path> = offers.iter().map(|offer| offer.source.as_path()).collect();
@@ -152,10 +155,10 @@ fn songs(rows: &[Row], offers: &[RecoveryOffer]) -> Vec<Song> {
             continue;
         }
         let unsaved = offers.iter().filter(|o| o.source.parent().is_some_and(|f| folder_key(f) == key)).map(|o| o.created_ms).max();
-        if unsaved.is_none() && songs.iter().filter(|s| s.unsaved.is_none()).count() >= MAX {
+        let facts = Facts::from_path(&row.path);
+        if unsaved.is_none() && in_library(&facts) && songs.iter().filter(|s| s.unsaved.is_none() && in_library(&s.facts)).count() >= MAX {
             continue;
         }
-        let facts = Facts::from_path(&row.path);
         songs.push(Song { facts, map: row.path.clone(), missing: row.missing, checking: row.checking, unsaved });
         keys.push(key);
     }
@@ -195,7 +198,7 @@ mod tests {
             row("C:/Songs/C/C - Three (Me) [Hard].osu", true),
         ];
         let offers = [offer("C:/Songs/C/C - Three (Me) [Hard].osu", 5), offer("C:/Songs/C/C - Three (Me) [Easy].osu", 9)];
-        let songs = songs(&rows, &offers);
+        let songs = songs(&rows, &offers, None);
         let shown: Vec<_> = songs.iter().map(|s| (s.facts.title.as_str(), s.missing, s.unsaved, s.is_open())).collect();
         assert_eq!(shown, [("Three", true, Some(9), true), ("One", false, None, true), ("Two", false, None, true)]);
         assert_eq!(songs[1].map, PathBuf::from("c:\\songs\\a\\A - One (Me) [Easy].osu"), "the recent map that is still there");
@@ -203,16 +206,21 @@ mod tests {
 
     #[test]
     fn only_the_last_mapsets_show_but_every_unsaved_copy_does() {
-        let rows: Vec<Row> = (0..12).map(|i| row(&format!("C:/Songs/{i}/map.osu"), false)).collect();
-        assert_eq!(songs(&rows, &[]).len(), MAX);
+        let folder = Some(Path::new("c:\\songs\\"));
+        let mut rows: Vec<Row> = (0..12).map(|i| row(&format!("C:/Songs/{i}/map.osu"), false)).collect();
+        assert_eq!(songs(&rows, &[], folder).len(), MAX);
         let offers: Vec<_> = (4..12).map(|i| offer(&format!("C:/Songs/{i}/map.osu"), i)).collect();
-        assert_eq!(songs(&rows, &offers).iter().filter(|s| s.unsaved.is_some()).count(), 8);
+        assert_eq!(songs(&rows, &offers, folder).iter().filter(|s| s.unsaved.is_some()).count(), 8);
+        // What the Songs folder does not have shows nowhere else: imported mapsets and projects.
+        rows.extend((0..7).map(|i| row(&format!("D:/Imports/{i}/map.osu"), false)));
+        rows.extend((0..7).map(|i| row(&format!("C:/Songs/{i}.dawsuhs"), false)));
+        assert_eq!(songs(&rows, &[], folder).len(), MAX + 14);
     }
 
     #[test]
     fn every_project_is_a_row_that_opens_and_does_not_unfold() {
         let rows = [row("D:/Work/One.dawsuhs", false), row("D:/Work/A - Song (Me) [Hard].osu", false), row("D:/Work/Two.DAWSUHS", true)];
-        let songs = songs(&rows, &[]);
+        let songs = songs(&rows, &[], None);
         let shown: Vec<_> = songs.iter().map(|s| (s.facts.title.as_str(), s.facts.is_project(), s.is_open())).collect();
         assert_eq!(shown, [("One", true, false), ("Song", false, true), ("Two", true, false)]);
         assert_eq!(songs[0].facts.folder, songs[0].map, "two projects in one folder stay apart");
