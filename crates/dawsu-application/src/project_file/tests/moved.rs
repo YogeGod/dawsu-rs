@@ -711,7 +711,7 @@ fn two_opens_at_once_end_with_one_whole_session() {
     let (search, map) = (set.search(), set.map("Hard"));
     std::thread::scope(|scope| {
         let opens = [scope.spawn(|| search.run(&map, None).is_ok()), scope.spawn(|| search.run(&map, None).is_ok())];
-        assert!(opens.into_iter().map(|open| open.join().unwrap()).any(|opened| opened));
+        assert!(opens.into_iter().any(|open| open.join().unwrap()));
     });
     set.opens("Hard");
     assert_eq!((set.offset("Hard"), set.offset("Easy")), (Some(-77.), Some(-5.)));

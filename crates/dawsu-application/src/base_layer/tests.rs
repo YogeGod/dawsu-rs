@@ -1122,7 +1122,7 @@ fn locate_brings_back_everything() {
         got.push((version, app.song_offset(), app.keysound.keysounds.document.tracks.len()));
     }
     assert_eq!(got, [("Hard", -77.0, 1), ("Normal", -77.0, 1)]);
-    let recent: Vec<String> = app.preferences().recent.iter().map(|row| dawsu_foundation::display_path(row)).collect();
+    let recent: Vec<String> = app.preferences().recent.iter().map(dawsu_foundation::display_path).collect();
     assert!(recent.len() == 2 && recent.iter().all(|row| row.contains("1 A - T (Moved)")), "{recent:?}");
 }
 
