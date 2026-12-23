@@ -5,7 +5,7 @@
 //! reads the bytes from this file, so change the scans together with them.
 //!
 //! The scans look for the bytes, never for the feature name: release paths must not name it
-//! (`crates/dawsu-application/tests/architecture.rs`).
+//! (`crates/dawsu-test-support/tests/architecture.rs`).
 
 /// The marker bytes. `#[used]` keeps them in the object file; [`keep`] keeps them through the
 /// linker, which may drop an unreferenced static.

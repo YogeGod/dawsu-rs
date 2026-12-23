@@ -17,22 +17,23 @@
 //       builds only; the steps above never build it)
 //      Steps 2-4d are skipped with --ui-only, or with --auto when no Rust/Cargo file changed.
 //      With --auto and changes inside crates/ and apps/ only, the slow steps shrink to what the change
-//      can break: step 3 tests the changed crates, every crate that uses them, and dawsu-application
-//      (its tests scan the whole workspace); step 4 is a cargo check; the 4d tests run only when
-//      helper code changed. GitHub's checks.yml always runs every step in full, and so does this
-//      script without --auto (use that for a release).
+//      can break: step 3 tests the changed crates, every crate that uses them, and dawsu-test-support
+//      (its tests scan the whole workspace); step 4 is left out (Clippy and 4b already type-check the
+//      editor); the 4d tests run only when helper code changed. GitHub's checks.yml always runs every
+//      step in full, and so does this script without --auto (use that for a release).
 //      A green run on a clean tree is noted in the shared .git folder. The next --auto run on a later
 //      commit of the branch checks only what changed since then.
 //   4c. node --test tools/verify-handoff.test.mjs and node --test tools/mv-oracle/oracle.test.mjs
+//       (they run next to the cargo steps)
 //       (skipped with --ui-only only: the first file runs this script with --ui-only)
 //   5. --with-everyday: reports SKIP (headless UI smoke runs via egui_kittest inside cargo test;
 //      real OS window/audio/picker flows use the manual checklist on a copied map).
 //   6. git diff --stat origin/main...HEAD with risk flags for Cargo.toml / Cargo.lock edits
 //      and an informational reminder when crates/ count changes.
 
-import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { spawn, spawnSync } from "node:child_process";
+import { appendFileSync, closeSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -103,6 +104,8 @@ export const FMT_CHECK = {
   args: ["fmt", "--all", "--", "--check"],
 };
 
+const EDITOR_BUILD = { label: "Editor build (cargo build -p dawsu-native --locked)", args: ["build", "-p", "dawsu-native", "--locked"] };
+
 // The tool tests (step 4c), run with `node --test <file>` from the repo root.
 export const NODE_TEST_FILES = ["tools/verify-handoff.test.mjs", "tools/mv-oracle/oracle.test.mjs"];
 
@@ -155,7 +158,7 @@ export function affectedPackages(changedPaths, packages) {
     else addWithUsers(name);
   }
   if (affected.size === 0) return null;
-  affected.add("dawsu-application"); // its tests read the source of every other crate
+  affected.add("dawsu-test-support"); // its tests read the source of every other crate
   return [...affected].sort();
 }
 
@@ -185,8 +188,8 @@ export function rustSteps({ affected = null, helperTouched = true, nextest = fal
     },
     { label: `Rust tests (cargo ${testArgs.join(" ")})`, args: testArgs },
     affected
-      ? { label: "Editor check (cargo check -p dawsu-native --locked)", args: ["check", "-p", "dawsu-native", "--locked"] }
-      : { label: "Editor build (cargo build -p dawsu-native --locked)", args: ["build", "-p", "dawsu-native", "--locked"] },
+      ? { ...EDITOR_BUILD, skip: "Clippy and the checks below type-check the editor; GitHub builds it" }
+      : EDITOR_BUILD,
     ...FEATURE_OFF_CHECKS,
     helperLints,
     affected && !helperTouched ? { ...helperTests, skip: "no changed file names the GUI Test Helper; GitHub runs them" } : helperTests,
@@ -315,6 +318,38 @@ function runCommand(label, command, args, options = {}) {
   return { label, status: ok ? "PASS" : "FAIL", seconds };
 }
 
+// Starts a node test file next to the cargo steps. Its output goes to a file, because the cargo steps
+// block this process; call the returned function to wait for the result and print it.
+function startNodeTest(file) {
+  const label = nodeTestLabel(file);
+  const dir = mkdtempSync(join(tmpdir(), "dawsu-gate-"));
+  const log = join(dir, "output.txt");
+  const fd = openSync(log, "w");
+  const child = spawn(process.execPath, ["--test", file], { cwd: repo, stdio: ["ignore", fd, fd] });
+  const done = new Promise(resolveDone => {
+    child.on("error", error => resolveDone({ status: null, error }));
+    child.on("close", status => resolveDone({ status }));
+  });
+  return async () => {
+    section(label);
+    const { status, error } = await done;
+    closeSync(fd);
+    const output = readFileSync(log, "utf8");
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Another program (a virus scanner) still has the file open; the temp folder may stay.
+    }
+    process.stdout.write(output);
+    if (error) console.error(`could not start (${error.message})`);
+    const ms = Number(output.match(/duration_ms (\d+(?:\.\d+)?)\s*$/)?.[1] ?? 0);
+    const seconds = (ms / 1000).toFixed(1);
+    const result = status === 0 ? "PASS" : "FAIL";
+    console.log(`${result}: ${label} (${seconds}s next to the other steps, exit ${status ?? "signal"})`);
+    return { label, status: result, seconds };
+  };
+}
+
 function workspacePackages() {
   const res = spawnSync("cargo", ["metadata", "--no-deps", "--format-version", "1", "--locked"], {
     cwd: repo,
@@ -377,7 +412,7 @@ function classifySensitivePath(filePath) {
   return reasons;
 }
 
-function main() {
+async function main() {
   let opts;
   try {
     opts = parseCliArgs(process.argv.slice(2));
@@ -469,6 +504,7 @@ function main() {
     }
   }
 
+  const alreadyPassed = passedBase !== null && changedPaths.length === 0;
   let skipRustChecks = false;
   let skipReason = "";
   let affected = null;
@@ -476,7 +512,7 @@ function main() {
     skipRustChecks = true;
     skipReason = "--ui-only passed";
   } else if (opts.auto && baseRef && diffOk && statusOk) {
-    if (passedBase && changedPaths.length === 0) {
+    if (alreadyPassed) {
       skipRustChecks = true;
       skipReason = "this commit already passed";
     } else if (autoSkipsRustChecks(changedPaths)) {
@@ -498,6 +534,12 @@ function main() {
   } else {
     results.push(runCommand(FMT_CHECK.label, "cargo", FMT_CHECK.args, { env: rustEnv }));
   }
+
+  // 4c. The tool tests start here and run next to the cargo steps; their results come after them.
+  // Never with --ui-only: tools/verify-handoff.test.mjs runs this script with --ui-only, so running
+  // them there would start this script again without end.
+  const nodeSkip = opts.uiOnly ? "--ui-only passed" : alreadyPassed ? "this commit already passed" : "";
+  const nodeTests = nodeSkip ? [] : NODE_TEST_FILES.map(startNodeTest);
 
   // 2-4. Rust Clippy, workspace tests and the editor build
   let sccacheStarted = false;
@@ -522,16 +564,12 @@ function main() {
     }
   }
 
-  // 4c. The tool tests. Never with --ui-only: tools/verify-handoff.test.mjs runs this script with
-  // --ui-only, so running them there would start this script again without end.
-  for (const file of NODE_TEST_FILES) {
-    const label = nodeTestLabel(file);
-    if (opts.uiOnly) {
+  for (const finish of nodeTests) results.push(await finish());
+  if (nodeSkip) {
+    for (const label of NODE_TEST_FILES.map(nodeTestLabel)) {
       section(label);
-      console.log(`SKIP: ${label} (--ui-only passed)`);
+      console.log(`SKIP: ${label} (${nodeSkip})`);
       results.push({ label, status: "SKIP", seconds: "0.0" });
-    } else {
-      results.push(runCommand(label, process.execPath, ["--test", file]));
     }
   }
 
@@ -625,5 +663,5 @@ const isEntry = process.platform === "win32"
   ? entryFile.toLowerCase() === thisFile.toLowerCase()
   : entryFile === thisFile;
 if (isEntry) {
-  main();
+  await main();
 }

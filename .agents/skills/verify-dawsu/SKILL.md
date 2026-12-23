@@ -19,7 +19,7 @@ Run from the Rust checkout root with the toolchain in `rust-toolchain.toml`. Use
 Run `node tools/verify-handoff.mjs --auto` (`--nextest` uses `cargo-nextest`; see gitignored `AGENTS.local.md` if present for machine-local build cache and CI notes).
 
 - **Local gate required:** Run it whenever Rust, Cargo, asset, or config files change.
-- **What `--auto` leaves out:** For changes inside `crates/` and `apps/`, it tests the changed crates, the crates that use them, and `dawsu-application`. It type-checks the editor instead of building it, and runs the GUI Test Helper tests only when helper code changed. It starts from the last commit of the branch that passed. GitHub runs every step in full. Without `--auto`, the script checks everything; use that for a release.
+- **What `--auto` leaves out:** For changes inside `crates/` and `apps/`, it tests the changed crates, the crates that use them, and `dawsu-test-support` (its tests scan every crate). It leaves out the editor build, and runs the GUI Test Helper tests only when helper code changed. It starts from the last commit of the branch that passed. GitHub runs every step in full. Without `--auto`, the script checks everything; use that for a release.
 - **Single gate owner:** Implementer runs targeted tests during TDD plus the gate once before handoff; `/ready-review` runs only touched tests unless editing code; orchestrator skips re-running an unchanged green gate.
 
 Individual commands (what `verify-handoff.mjs` wraps without `--auto`):
