@@ -175,7 +175,7 @@ fn the_filter_buttons_of_the_equalizer_fit_in_a_small_window() {
     assert!(harness.query_all_by_label("12").count() + harness.query_all_by_label("24").count() == 2);
 }
 
-/// Two messages at once: each X closes its own.
+/// Two messages at once: the upper X closes the upper one.
 #[test]
 fn every_message_has_its_own_x() {
     let scratch = Scratch::new("one-look-messages");
@@ -185,12 +185,12 @@ fn every_message_has_its_own_x() {
     }
     harness.run_steps(3);
     assert_eq!(id_clashes(&harness), [""; 0]);
-    let lower = harness.get_all_by_label("Dismiss").map(|x| x.rect()).reduce(|a, b| if a.top() > b.top() { a } else { b }).unwrap();
-    let hard_is_upper = harness.get_by_label("Saved [Hard]").rect().center().y < lower.top();
-    super::overview_screen::click_at(&mut harness, lower.center(), 1);
+    let upper = harness.get_all_by_label("Dismiss").map(|x| x.rect()).reduce(|a, b| if a.top() < b.top() { a } else { b }).unwrap();
+    let hard_is_upper = harness.get_by_label("Saved [Hard]").rect().center().y < upper.bottom();
+    super::overview_screen::click_at(&mut harness, upper.center(), 1);
     harness.run_steps(3);
-    assert_eq!(harness.query_by_label("Saved [Hard]").is_some(), hard_is_upper);
-    assert_eq!(harness.query_by_label("Saved [Insane]").is_some(), !hard_is_upper);
+    assert_eq!(harness.query_by_label("Saved [Hard]").is_some(), !hard_is_upper);
+    assert_eq!(harness.query_by_label("Saved [Insane]").is_some(), hard_is_upper);
 }
 
 #[test]
