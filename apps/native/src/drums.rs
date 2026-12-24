@@ -21,32 +21,39 @@ mod gm {
     pub const PERCUSSION: u8 = 39;
 }
 
-/// The General MIDI note for the words of a drum name. The first line whose words are all in the name wins.
+/// The General MIDI note for a drum name. The first line with a match wins. Every text of a match must be
+/// in the name, in any order; the words inside one text ("bass drum") must follow each other.
 const NOTE_BY_WORDS: &[(u8, &[&[&str]])] = &[
-    (gm::RIM, &[&["rim"], &["rimshot"], &["cross", "stick"], &["crossstick"], &["side", "stick"], &["sidestick"]]),
+    (gm::RIM, &[&["rim"], &["rimshot"], &["cross stick"], &["crossstick"], &["side stick"], &["sidestick"]]),
     (gm::CLAP, &[&["clap"]]),
-    (gm::KICK, &[&["kick"], &["bd"], &["bass", "drum"], &["bassdrum"]]),
-    (gm::SNARE, &[&["snare"], &["sd"]]),
+    (gm::KICK, &[&["kick"], &["bd"], &["bass drum"], &["bassdrum"]]),
+    (gm::SNARE, &[&["snare"]]),
     (gm::PEDAL_HI_HAT, &[&["pedal", "hat"], &["pedal", "hihat"], &["pedal", "hh"]]),
     (gm::OPEN_HI_HAT, &[&["open", "hat"], &["open", "hihat"], &["open", "hh"], &["ohh"]]),
     (gm::CLOSED_HI_HAT, &[&["hat"], &["hihat"], &["hh"], &["chh"]]),
     (gm::HIGH_TOM, &[&["high", "tom"], &["hi", "tom"]]),
     (gm::LOW_TOM, &[&["low", "tom"], &["floor", "tom"]]),
-    (gm::HIGH_TOM, &[&["tom", "1"]]),
-    (gm::LOW_TOM, &[&["tom", "3"]]),
+    (gm::MID_TOM, &[&["mid", "tom"]]),
+    (gm::HIGH_TOM, &[&["tom 1"]]),
+    (gm::LOW_TOM, &[&["tom 3"]]),
     (gm::MID_TOM, &[&["tom"]]),
     (gm::CRASH, &[&["crash"], &["china"], &["splash"]]),
     (gm::RIDE, &[&["ride"], &["bell"]]),
+    // Last, because "SD3 Crash" is a crash of Superior Drummer 3.
+    (gm::SNARE, &[&["sd"]]),
 ];
 
-/// The words and numbers of `name` in lower case: "Kick2" is "kick" and "2".
-fn name_words(name: &str) -> Vec<String> {
-    let chars: Vec<char> = name.to_lowercase().chars().collect();
-    chars
-        .chunk_by(|a, b| a.is_alphanumeric() && b.is_alphanumeric() && a.is_numeric() == b.is_numeric())
-        .filter(|word| word[0].is_alphanumeric())
-        .map(|word| word.iter().collect())
-        .collect()
+/// The words and numbers of `name` in lower case, with a space around each: "Kick2" is " kick 2 ".
+fn name_words(name: &str) -> String {
+    let name = name.to_lowercase();
+    let mut words = String::from(" ");
+    for part in name.as_bytes().chunk_by(|a, b| a.is_ascii_digit() == b.is_ascii_digit() && a.is_ascii_alphanumeric() == b.is_ascii_alphanumeric()) {
+        if part[0].is_ascii_alphanumeric() {
+            words.extend(part.iter().map(|&b| char::from(b)));
+            words.push(' ');
+        }
+    }
+    words
 }
 
 /// `drumRowToMidiNote`: the row's own note, else the General MIDI note its name suggests (Kick 36,
@@ -56,7 +63,7 @@ pub fn drum_row_to_midi_note(name: &str, midi_note: Option<u8>) -> u8 {
         return note;
     }
     let words = name_words(name);
-    let has_all = |wanted: &&[&str]| wanted.iter().all(|w| words.iter().any(|word| word == w));
+    let has_all = |wanted: &&[&str]| wanted.iter().all(|w| words.contains(&format!(" {w} ")));
     NOTE_BY_WORDS.iter().find(|(_, names)| names.iter().any(has_all)).map_or(gm::PERCUSSION, |(note, _)| *note)
 }
 
@@ -918,9 +925,10 @@ mod tests {
     }
 
     // Recorded from the originals (lib/drumVst3.js, lib/drumMapEditor.js) run in Node, 2026-11-30. The
-    // note guess differs on purpose since 2026-12-24: a number may touch the word ("Kick2").
+    // note guess differs on purpose since 2026-12-24: it reads
+    // words and numbers apart ("Kick2"), takes any separator, and lets low, mid and floor win over a tom's number.
     // A 128 note stays out of the Rust cases: a drum row's note is a u8 that the backend caps at 127.
-    const NOTES: [(&str, u8); 107] = [
+    const NOTES: [(&str, u8); 116] = [
         ("Kick", 36),
         ("kick 2", 36),
         ("BD", 36),
@@ -1004,6 +1012,15 @@ mod tests {
         ("Floor Tom 1", 45),
         ("HiHat Open", 46),
         ("Bride", 39),
+        ("SD3 Crash", 49),
+        ("SD3 Tom 1", 50),
+        ("Tom 3 v1", 45),
+        ("Kit 1 Tom 3", 45),
+        ("Mid Tom 1", 47),
+        ("tom.mp3", 47),
+        ("\u{30c9}\u{30e9}\u{30e0}kick", 36),
+        ("Drum & Bass Snare", 38),
+        ("Snare Stick Side", 38),
         ("ride cymbal", 51),
         ("crash cymbal", 49),
         ("hi-hat open", 46),
