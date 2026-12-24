@@ -87,8 +87,8 @@ jobs:
           if ($Matches[1] -ceq 'beta') { $channel.BetaHelper = $true }
           ./tools/package-release.ps1 -Version $ver -RequireVst3Host -SkipInstaller @channel
 
-  # Nothing is published here: the package waits in the run for the owner's release.
   package-linux:
+    # Nothing is published here: the package waits in the run for the owner's release.
     name: Build Linux package
     # The oldest Ubuntu GitHub offers. A program built on a newer one asks for a newer glibc and
     # does not start on the Linux systems most people have.

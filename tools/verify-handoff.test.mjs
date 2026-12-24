@@ -207,11 +207,11 @@ test("the full gate lints and tests the GUI Test Helper with its feature on", ()
   }
 });
 
-test("Windows is the only active build and release target during the platform pause", () => {
+test("Windows and Linux are the active test targets while macOS is paused", () => {
   const workflow = name => readFileSync(join(repoRoot, ".github", "workflows", name), "utf8");
   const checks = workflow("checks.yml");
   assert.match(checks, /^      - name: Format check\r?\n(?:        if: .+\r?\n)?        run: cargo fmt --all -- --check$/m);
-  assert.deepEqual(checks.match(/^\s*-?\s*os: .+$/gm)?.map(line => line.trim()), ["- os: windows-latest"]);
+  assert.deepEqual(checks.match(/^\s*-?\s*os: .+$/gm)?.map(line => line.trim()), ["- os: windows-latest", "- os: ubuntu-22.04"]);
   assert.deepEqual(checks.match(/runs-on: .+/g), ["runs-on: ${{ matrix.os }}"]);
   assert.doesNotMatch(checks.slice(checks.indexOf("- name: Format check")), /ubuntu-|macos-/);
 });
@@ -232,14 +232,30 @@ test("every file the code tour links to exists", () => {
   assert.deepEqual(links.filter(link => !/^https?:/.test(link) && !existsSync(join(dirname(tour), link))), []);
 });
 
+const releaseYaml = readFileSync(join(repoRoot, ".github/workflows/release.yml"), "utf8").replace(/\r/g, "");
+const [windowsRelease, linuxRelease] = releaseYaml.split("\njobs:\n")[1].split(/^(?=  package-linux:$)/m);
+
+test("the release workflow builds for Windows and Linux and publishes nothing", () => {
+  assert.deepEqual(releaseYaml.split("\njobs:\n")[1].match(/^  [\w-]+:$/gm), ["  package-windows:", "  package-linux:"]);
+  assert.match(releaseYaml, /^  contents: read$/m);
+  assert.doesNotMatch(releaseYaml, /continue-on-error|always\(|gh release|: write/i);
+});
+
 test("Windows release validates portable only and propagates build failures", () => {
-  const yaml = readFileSync(join(repoRoot, ".github/workflows/release.yml"), "utf8").replace(/\r/g, "");
-  assert.deepEqual(yaml.split("\njobs:\n")[1].match(/^  [\w-]+:$/gm), ["  package-windows:"]);
-  assert.match(yaml, /^    runs-on: windows-latest$/m);
-  assert.match(yaml, /^  contents: read$/m);
-  assert.doesNotMatch(yaml, /continue-on-error|always\(|upload|publish|gh release|contents: write|approved.?packs|innosetup|SkipBuild|cargo build/i);
-  assert.deepEqual(yaml.match(/^.*tools\/package-.*$/gm)?.map(line => line.trim()),
+  assert.match(windowsRelease, /^    runs-on: windows-latest$/m);
+  assert.doesNotMatch(windowsRelease, /upload|publish|approved.?packs|innosetup|SkipBuild|cargo build/i);
+  assert.deepEqual(windowsRelease.match(/^.*tools\/package-.*$/gm)?.map(line => line.trim()),
     ["./tools/package-release.ps1 -Version $ver -RequireVst3Host -SkipInstaller @channel"]);
+});
+
+test("Linux release is built where the Linux tests run, and started before it is kept", () => {
+  const checks = readFileSync(join(repoRoot, ".github", "workflows", "checks.yml"), "utf8");
+  const system = linuxRelease.match(/^    runs-on: (ubuntu-\d+\.\d+)$/m)?.[1];
+  assert.ok(system, "a fixed Ubuntu: a newer one makes a program that older systems cannot start");
+  assert.match(checks, new RegExp(`^          - os: ${system}\\r?$`, "m"));
+  const steps = ["cargo build --release", "bash tools/package-linux.sh", "./try/dawsu", "uses: actions/upload-artifact@"];
+  assert.deepEqual(steps.map(step => linuxRelease.split(step).length - 1), [1, 1, 1, 1]);
+  assert.deepEqual([...steps].sort((a, b) => linuxRelease.indexOf(a) - linuxRelease.indexOf(b)), steps);
 });
 
 const packDigest = "dbe67c56fddee7536b3ec5060d99581d73e22609c9bacad201eb3ce9bef91de4";
@@ -867,6 +883,35 @@ for (const script of ["package-linux.sh", "package-macos.sh"]) {
     }
   });
 }
+
+test("Linux release selects public feedback only for a beta", { skip: !bash && "needs bash" }, () => {
+  const step = linuxRelease.match(/^          ver="\$INPUT_VERSION"\n[\s\S]*?^          bash tools\/package-linux\.sh .*$/m)?.[0];
+  assert.ok(step);
+  const dir = mkdtempSync(join(tmpdir(), "dawsu-linux-channel-"));
+  try {
+    mkdirSync(join(dir, "tools"));
+    writeFileSync(join(dir, "tools", "package-linux.sh"), 'echo "pack $*"\n');
+    const stubs = 'git() { echo abc123; }; cargo() { echo "cargo $* at $DAWSU_BUILD_COMMIT"; [ -z "$FAIL_BUILD" ]; }\n';
+    for (const [input, refType, refName, version, beta, fail] of [
+      ["2.5.0-beta.1", "branch", "main", "2.5.0-beta.1", true],
+      ["v2.5.0-beta.1", "branch", "main", "2.5.0-beta.1", true],
+      ["", "tag", "v2.5.0-beta.2", "2.5.0-beta.2", true],
+      ["", "tag", "v2.5.0", "2.5.0", false],
+      ["2.5.0-alpha.1", "branch", "main", "2.5.0-alpha.1", false],
+      ["2.5.0", "branch", "main", "2.5.0", false, true],
+    ]) {
+      const run = spawnSync(bash, ["--noprofile", "--norc", "-eo", "pipefail", "-c", stubs + step], {
+        cwd: dir, encoding: "utf8",
+        env: { ...process.env, INPUT_VERSION: input, REF_TYPE: refType, REF_NAME: refName, FAIL_BUILD: fail ? "1" : "" },
+      });
+      const build = `cargo build --release -p dawsu-native --locked${beta ? " --features beta-helper" : ""} at abc123`;
+      assert.deepEqual(run.stdout.trim().split(/\r?\n/), fail ? [build] : [build, `pack --version ${version} --arch x64`], run.stderr);
+      assert.equal(run.status === 0, !fail, run.stderr);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("make-test-build.ps1 stops before the copy when the app has no test-build marker", { skip: !hasPwsh && "needs Windows and pwsh" }, () => {
   const plain = makeTestBuild([], undefined, { nativeExe: fakeExe(false) });

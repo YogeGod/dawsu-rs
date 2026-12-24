@@ -4,7 +4,7 @@
 
 ## Platform
 
-Pure-Rust desktop application built with `eframe`/`egui` (`0.37.0`, `wgpu`) over an 18-crate Rust workspace (`crates/`, plus `apps/native` and `apps/ui-workbench`) and a native C++17 VST3 host sidecar (`native/vst3-host` on Windows). Windows (x64) is built, packaged (per-user setup installer and portable ZIP), and verified via automated Rust and headless UI checks plus manual copied-map checks; GitHub Actions CI and release workflows also build and package macOS (`arm64`/`x64` `.app`) and Linux (`x64`) release bundles (without third-party VST3 hosting), with physical macOS/Linux runtime verification open.
+Pure-Rust desktop application built with `eframe`/`egui` (`0.37.0`, `wgpu`) over an 18-crate Rust workspace (`crates/`, plus `apps/native` and `apps/ui-workbench`) and a native C++17 VST3 host sidecar (`native/vst3-host` on Windows). Windows (x64) is built, packaged (per-user setup installer and portable ZIP), and verified via automated Rust and headless UI checks plus manual copied-map checks; GitHub Actions also tests and packages Linux (`x64`, without third-party VST3 hosting). macOS builds are paused; the last ones are in 2.1. Checks on real Linux and macOS computers are open.
 
 ## Users
 
