@@ -3,7 +3,7 @@
 
 use super::Roots;
 use crate::Application;
-use crate::project_file::to_osu::{self, Choices, Plan, Request, hits_that_stay};
+use crate::project_file::to_osu::{self, Choices, Plan, Request, State, hits_that_stay};
 use crate::project_file::{Origin, links};
 use dawsu_foundation::display_path;
 use std::path::{Path, PathBuf};
@@ -141,7 +141,16 @@ impl Application {
     /// Switches a difficulty on or off, by its file name in the project.
     pub fn choose_for_osu(&mut self, difficulty: &str, on: bool) {
         self.change_to_osu(|window| {
-            window.choices.difficulties.insert(difficulty.to_owned(), on);
+            // One that is on by itself needs no choice. As a choice it would also count for hitsounds
+            // that come to osu! later, and that dawsu! cannot judge.
+            let by_itself = window.plan.as_ref().is_some_and(|plan| {
+                !plan.unknown_map && plan.difficulties.iter().any(|row| row.file == difficulty && row.state != State::Missing && !row.unsure)
+            });
+            if on && by_itself {
+                window.choices.difficulties.remove(difficulty);
+            } else {
+                window.choices.difficulties.insert(difficulty.to_owned(), on);
+            }
         });
     }
 
@@ -278,6 +287,8 @@ impl Application {
         let (refused, folder) = (result.clone().err(), window.folder.clone());
         self.shell.status = match result {
             Ok(()) => {
+                // Those are in osu! now, and on by themselves.
+                window.choices.difficulties.retain(|_, on| !*on);
                 window.done = Some(std::mem::take(&mut window.writes));
                 window.done.clone().unwrap_or_default()
             }

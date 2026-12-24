@@ -177,6 +177,43 @@ fn a_difficulty_that_dawsu_cannot_judge_is_named_after_the_export() {
     assert!(hard(&app).chosen && !hard(&app).unsure, "dawsu! knows it now");
 }
 
+/// Switching a difficulty off and on again is no answer to a question that comes later.
+#[test]
+fn a_switch_from_before_does_not_replace_hitsounds_that_dawsu_cannot_judge() {
+    let desk = Desk::new("open-project-to-osu-switch");
+    let mut app = desk.project();
+    app.open_to_osu();
+    check(&mut app);
+    for on in [false, true] {
+        app.choose_for_osu("hard.osu", on);
+        app.poll();
+        check(&mut app);
+        assert_eq!(hard(&app).chosen, on);
+    }
+    add_clap(&mut app);
+    save(&mut app);
+    let ours = std::fs::read_to_string(&desk.map).unwrap();
+    // Other circles, near enough for the project's hits.
+    let guest = |late: u32| {
+        let (head, _) = ours.split_once("[HitObjects]").unwrap();
+        let circles: String = [1000, 1500, 1800].map(|time| format!("{},40,{},1,8,0:0:0:0:\n", time / 50, time + late)).concat();
+        std::fs::write(&desk.map, format!("{head}[HitObjects]\n{circles}")).unwrap();
+    };
+    guest(3);
+    check_again(&mut app);
+    assert!(hard(&app).unsure && !hard(&app).chosen);
+
+    // Nor is adding it, once it is in osu!.
+    std::fs::remove_file(&desk.map).unwrap();
+    check_again(&mut app);
+    app.choose_for_osu("hard.osu", true);
+    app.poll();
+    export(&mut app);
+    guest(4);
+    check_again(&mut app);
+    assert!(hard(&app).unsure && !hard(&app).chosen);
+}
+
 #[test]
 fn agreeing_to_replace_a_sound_counts_for_one_export() {
     let desk = Desk::new("open-project-to-osu-agree");

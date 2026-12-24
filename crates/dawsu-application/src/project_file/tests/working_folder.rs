@@ -196,6 +196,19 @@ fn a_version_comes_back_by_its_hash_and_a_damaged_one_counts_as_none() {
     }
 }
 
+/// Else the next Export takes the mapper's hits for the project's, and replaces them.
+#[test]
+fn no_record_names_a_version_with_hits_of_the_mapper_that_could_not_be_kept() {
+    let scratch = Scratch::new("project-versions-error");
+    let data = scratch.path("data");
+    let export = exported(0..1);
+    let folder = data.join("project-links").join(PROJECT);
+    let in_the_way = folder.join(format!("{}.last", export.versions.keys().next().unwrap()));
+    std::fs::create_dir_all(in_the_way).unwrap();
+    assert!(links::remember_export(&data, PROJECT, export).is_err());
+    assert!(links::read(&data, PROJECT).unwrap().exported.is_none());
+}
+
 #[test]
 fn the_versions_of_the_last_export_and_forty_older_ones_stay() {
     let scratch = Scratch::new("project-versions-tidy");

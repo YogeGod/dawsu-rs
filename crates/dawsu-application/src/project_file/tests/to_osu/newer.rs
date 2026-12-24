@@ -59,8 +59,37 @@ fn both_sides_keep_their_changes_over_several_exports() {
     assert_eq!(desk.claps("hard.osu"), [true, true]);
     // Another change in osu! joins it.
     desk.edit(&desk.osu("hard.osu"), "192,1000,1,8,", "192,1000,1,0,");
+    // The file is now byte for byte what an earlier Export wrote. The clap was still taken away.
     assert_eq!(hard(&desk.export()).kept, 2);
     assert_eq!(desk.claps("hard.osu"), [false, true]);
+}
+
+#[test]
+fn after_the_map_moved_the_hits_of_the_project_never_count_as_changed_in_osu() {
+    let mut desk = Desk::new("newer-moved");
+    desk.edit(&desk.project("hard.osu"), PLAIN, OSU_CLAP);
+    desk.export();
+    std::fs::rename(desk.scratch.path("osu"), desk.scratch.path("moved")).unwrap();
+    desk.target = "moved";
+    desk.edit(&desk.project("hard.osu"), OSU_CLAP, PLAIN);
+    // osu! still has what dawsu! wrote.
+    let plan = desk.plan(&Choices::default());
+    assert_eq!((hard(&plan).chosen, hard(&plan).unsure, hard(&plan).kept, hard(&plan).changes), (true, false, 0, true));
+    // With a change there, the last version of the other folder is not one of this folder.
+    desk.edit(&desk.osu("hard.osu"), CLAP, NO_CLAP);
+    let plan = desk.plan(&Choices::default());
+    assert_eq!((hard(&plan).chosen, hard(&plan).unsure, hard(&plan).kept), (false, true, 0));
+}
+
+#[test]
+fn a_choice_for_the_project_says_nothing_when_osu_has_the_same_already() {
+    let desk = Desk::new("newer-same");
+    desk.edit(&desk.osu("hard.osu"), PLAIN, OSU_CLAP);
+    desk.edit(&desk.project("hard.osu"), PLAIN, OSU_CLAP);
+    let ours = format!("{}100,100,2000,1,0,0:0:0:0:\n", text(&desk.osu("hard.osu")));
+    std::fs::write(desk.osu("hard.osu"), ours).unwrap();
+    let plan = desk.plan(&replace());
+    assert_eq!((hard(&plan).state, hard(&plan).changes, hard(&plan).replaced), (State::Changed, false, false));
 }
 
 #[test]

@@ -104,16 +104,17 @@ pub(crate) fn remember(data: &Path, project_id: &str, places: &BTreeMap<NeededFi
 pub(crate) fn remember_export(data: &Path, project_id: &str, mut exported: Exported) -> Result<(), String> {
     let versions = std::mem::take(&mut exported.versions);
     let current: BTreeSet<String> = exported.difficulties.values().map(|difficulty| format!("{}.last", difficulty.sha256)).collect();
-    change(data, project_id, |links| {
-        links.map_folder = Some(exported.folder.clone());
-        links.exported = Some(exported);
-    })?;
     let folder = versions_folder(data, project_id)?;
+    // The versions come first: a record that names one without its file says that no hit is the mapper's.
     for (sha256, (content, own)) in &versions {
         // Without its file, a version counts as one without hits of the mapper. That must not happen
         // to one that has some.
         keep_version(&folder.join(format!("{sha256}.last")), content, own).or_else(|error| if own.is_empty() { Ok(()) } else { Err(error) })?;
     }
+    change(data, project_id, |links| {
+        links.map_folder = Some(exported.folder.clone());
+        links.exported = Some(exported);
+    })?;
     tidy(&folder, &current);
     Ok(())
 }

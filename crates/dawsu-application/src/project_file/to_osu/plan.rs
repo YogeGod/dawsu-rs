@@ -97,7 +97,10 @@ pub(crate) fn plan(request: &Request<'_>, choices: &Choices, cancel: Cancel<'_>,
     settle::look(roots.data, folder, Clear::All)?;
     let _lock = original_snapshot::lock(roots.data, folder)?;
     let last = links::read(roots.data, &origin.project_id)?.exported;
-    let last = last.filter(|last| practice::same_normalized_path(&last.folder, folder));
+    let (last, elsewhere) = match last {
+        Some(last) if practice::same_normalized_path(&last.folder, folder) => (Some(last), None),
+        elsewhere => (None, elsewhere),
+    };
     let known_folder = last.is_some();
     let last = last.unwrap_or_default();
     let (project, osu) = (Folder::list(request.project)?, Folder::list(folder)?);
@@ -141,7 +144,8 @@ pub(crate) fn plan(request: &Request<'_>, choices: &Choices, cancel: Cancel<'_>,
         let (bytes, in_osu) = theirs.map_or((None, None), |theirs| (Some(theirs.bytes), Some(theirs.file)));
         let copied = match (&bytes, &in_osu) {
             (Some(bytes), Some(file)) if state == State::Changed && (row.chosen || !unknown_map) => {
-                let imported = imported.get(&ours.name.to_lowercase()).copied();
+                let there = elsewhere.as_ref().and_then(|exported| exported.difficulties.get(&ours.name));
+                let imported = imported.get(&ours.name.to_lowercase()).copied().filter(|imported| there.is_none_or(|there| there.sha256 == **imported));
                 let changed = newer::changes(request, &Both { ours: &ours.bytes, theirs: file, last: before, imported }, &both, cancel);
                 row.unsure = changed.is_none() && !OwnChanges::all_hitsounds(file, &both, cancel).is_empty();
                 let mut own = changed.unwrap_or_default();
@@ -188,6 +192,8 @@ pub(crate) fn plan(request: &Request<'_>, choices: &Choices, cancel: Cancel<'_>,
                         plan.whole.push((ours.name, path.clone()));
                     }
                     row.changes = bytes.as_ref() != Some(&after);
+                    // osu! can have become the same as the project after the click.
+                    row.replaced &= row.changes;
                     if row.changes {
                         writes.push(FileWrite { path, before: bytes, after });
                     }
