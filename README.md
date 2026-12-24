@@ -44,7 +44,7 @@ Put your samples on a real timeline, right under your circles and waveform. Draw
 <br>
 
 > [!NOTE]
-> **2.5 Beta (`v2.5.0-beta.1`) — Windows (x64) and Linux (x64), osu!standard and osu!catch diffs** (osu!mania diffs can be imported as keysounds). VST3 plugins work on Windows only. macOS is paused; its last build is in [`v2.1.0-beta.1`](https://github.com/YogeGod/dawsu-rs/releases/tag/v2.1.0-beta.1). Test on the built-in practice mapset or a copy of your map first, and [report anything odd](docs/wiki/Reporting-Bugs.md).
+> **2.5 Beta (`v2.5.0-beta.2`) — Windows (x64) and Linux (x64), osu!standard and osu!catch diffs** (osu!mania diffs can be imported as keysounds). VST3 plugins work on Windows only. macOS is paused; its last build is in [`v2.1.0-beta.1`](https://github.com/YogeGod/dawsu-rs/releases/tag/v2.1.0-beta.1). Test on the built-in practice mapset or a copy of your map first, and [report anything odd](docs/wiki/Reporting-Bugs.md).
 
 ---
 

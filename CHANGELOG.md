@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+Nothing yet.
+
+## 2.5.0-beta.2 (2026-12-24)
+
 - **Write into sounds…** in the Mixer waits until every effect is ready. Before, an effect that restarts itself or still loads in the background could cut off the start of a sound, or leave the whole sound silent. When an effect gives no sound at all, the window names it and dawsu! writes nothing for that sound. The Sample Editor waits for the effects of a lane too. If you wrote sounds with effects in 2.5.0-beta.1, listen to them again.
 - **An echo that comes up to a second after a sound is in the written sound too**, from the Mixer and from the Sample Editor. Before, an echo later than a quarter of a second was cut off.
 
