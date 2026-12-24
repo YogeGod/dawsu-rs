@@ -75,6 +75,8 @@ One exception: **Practice mapset** unpacks the built-in practice mapset into a `
 
 dawsu! keeps a working copy of an open project, and the last five versions of the file, in the data folder.
 
+**File → Save keysounds as…** makes a `.dawsuks` file with the keysound tracks of one difficulty. It also says where each plug-in and SoundFont you use is on your computer, with the full folder. That can show your Windows user name, for example with one of the **Free SoundFonts**. Plug-in settings are in it as they are, as in a project file. Think of this before you share one.
+
 ---
 
 ## How to delete your data

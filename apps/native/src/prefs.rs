@@ -243,7 +243,7 @@ impl Prefs {
             if silent {
                 if let Ok(info) = res {
                     if info.update_available {
-                        toast("info", &format!("Update available: v{}", info.latest_version), "Open Preferences › Updates to download and install.".into());
+                        toast("info", &format!("Update available: v{}", info.latest_version), "Open Preferences › Updates to get it.".into());
                     }
                     self.update_check = Some(Ok(info));
                 }
@@ -499,7 +499,8 @@ fn updates(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs, update_s
     let p = crate::theme::palette();
     ui.label(RichText::new(format!("dawsu! v{}", crate::updater::CURRENT_VERSION)).strong());
     let install_kind = if crate::updater::is_installed_copy() { "Installed copy" } else { "Portable build" };
-    caption(ui, &format!("{install_kind} · Updates are downloaded from GitHub Releases and verified with SHA-256."));
+    let source = if cfg!(windows) { "Updates are downloaded from GitHub Releases and verified with SHA-256." } else { "New versions are on GitHub Releases." };
+    caption(ui, &format!("{install_kind} · {source}"));
     ui.add_space(6.0);
     let mut auto = app.preferences().auto_check_updates;
     let was = auto;
@@ -541,12 +542,13 @@ fn updates(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs, update_s
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if crate::controls::add_enabled(
-                        ui,
-                        !downloading && !state.update_armed,
-                        egui::Button::new(if downloading { "Downloading & verifying…" } else { "Download & verify update" }),
-                    )
-                    .clicked()
+                    if cfg!(windows)
+                        && crate::controls::add_enabled(
+                            ui,
+                            !downloading && !state.update_armed,
+                            egui::Button::new(if downloading { "Downloading & verifying…" } else { "Download & verify update" }),
+                        )
+                        .clicked()
                         && let Some(release) = update_state.last_release()
                     {
                         let (tx, rx) = std::sync::mpsc::channel();
@@ -1204,6 +1206,29 @@ mod tests {
             assert!(harness.query_by_label("Privacy note").is_some(), "the privacy link sits under the update switch");
             assert!(harness.query_by_label_contains("No telemetry").is_some(), "the one-line privacy summary");
             assert!(super::super::PRIVACY_URL.ends_with("/PRIVACY.md"));
+        }
+
+        #[test]
+        fn only_windows_offers_to_download_an_update() {
+            let _palette = palette_lock();
+            let scratch = Scratch::new("prefs-update-button");
+            let mut harness = build_harness(&scratch);
+            harness.state_mut().prefs.show_tab("updates");
+            harness.state_mut().prefs.update_check = Some(Ok(crate::updater::UpdateCheckResult {
+                current_version: "2.5.0-beta.1".into(),
+                latest_version: "9.0.0".into(),
+                update_available: true,
+                is_installed: false,
+                release_url: "https://github.com/YogeGod/dawsu-rs/releases/tag/v9.0.0".into(),
+                notes: String::new(),
+                installer_url: None,
+                installer_name: None,
+                portable_url: None,
+                sha256sums_url: None,
+            }));
+            harness.run_steps(3);
+            assert!(harness.query_by_label("Open release page").is_some());
+            assert_eq!(harness.query_by_label("Download & verify update").is_some(), cfg!(windows));
         }
 
         #[test]

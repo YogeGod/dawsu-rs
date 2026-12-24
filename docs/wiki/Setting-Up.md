@@ -36,7 +36,7 @@ On the start screen, **Setup** at the bottom left lists four quick steps:
 <sub>The start screen at the first launch: the ways to open a map at the top and Setup at the bottom. Your songs come in the middle.</sub>
 </p>
 
-1. **Audio:** Click **Audio** (or **Playback → Audio output…**, or the speaker button in the bottom-right status bar) to pick your output backend (**WASAPI**, **DirectSound**, or **MME**), audio device, and buffer size (up to `500` ms; minimum `2` ms on WASAPI and `10` ms on DirectSound and MME).
+1. **Audio:** Click **Audio** (or **Playback → Audio output…**, or the speaker button in the bottom-right status bar) to pick your output backend (**WASAPI**, **DirectSound**, or **MME** on Windows, **System** on Linux), audio device, and buffer size (up to `500` ms; minimum `2` ms on WASAPI and `10` ms on DirectSound and MME).
    - Lower buffers feel tighter when auditioning or tapping hits live; increase the buffer if you hear clicks or dropouts on a busy project.
    - Stop playback before applying a new output device.
 2. **Songs folder:** Click **Songs folder** (or **Folders…** on the Start screen) and point dawsu! to your osu! `Songs` directory.

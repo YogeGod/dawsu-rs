@@ -259,6 +259,12 @@ dawsu! does not include these files. **Playback → Separate drums (AI)…** dow
 - **ONNX Runtime 1.22.0** (Microsoft, MIT Licence), from the official `Microsoft.ML.OnnxRuntime` NuGet package.
 - **HT-Demucs ONNX model** `htdemucs_fp16weights.onnx`, from the Hugging Face repository `StemSplitio/htdemucs-onnx` at revision `d54ed9eb60e258ea82131c6ee14578628816456a`. That repository is marked MIT. It converts Meta's Demucs (facebookresearch/demucs, MIT code), whose README says the licence of the trained weights is not clear.
 
+## Downloaded only when the user picks a free SoundFont (not shipped)
+
+dawsu! does not include these files either. **Free SoundFonts** in the Keysounds instrument menu downloads them into dawsu!'s app data folder, and `crates/dawsu-application/src/free_soundfonts.rs` refuses any file whose SHA-256 differs from the pinned one.
+
+- Four instruments of the [FreePats project](https://github.com/freepats), all public domain ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)): **Upright Piano KW**, **Glass**, **Spanish Classical Guitar** and **Synthesizer Percussion**.
+
 ## osu! default sounds (ppy/osu-resources, optional `bundle-osu-defaults` feature)
 
 When compiled with the default `bundle-osu-defaults` Cargo feature, dawsu! bundles 21 of osu!'s default sounds, unchanged: hitnormal, hitwhistle, hitfinish, hitclap, sliderslide, slidertick and sliderwhistle for the normal, soft and drum sets. They are isolated in [assets/osu-defaults-cc-by-nc/](assets/osu-defaults-cc-by-nc/), copied from [`osu.Game.Resources/Skins/Legacy/`](https://github.com/ppy/osu-resources/tree/46d344264e5938e168cfbbd2c8fab5f572ebeda4/osu.Game.Resources/Skins/Legacy) at tag `2026.1021.0` (commit `46d344264e5938e168cfbbd2c8fab5f572ebeda4`).

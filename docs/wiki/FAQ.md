@@ -100,7 +100,7 @@ Yes — open **Preferences → General** (or **Preferences → Shortcuts**) to s
 
 ### Does dawsu! run on Linux or macOS?
 
-**Linux (x64):** yes, on Ubuntu 22.04, Debian 12, Fedora 36 and newer systems. Some things work on Windows only: third-party VST3 plugins, everything that talks to osu!stable (opening a map from its editor, reloading it after a Save, Live Sync's play and seek), and updates that install by themselves. On Linux, dawsu! opens the Releases page for an update.
+**Linux (x64):** yes, on Ubuntu 22.04, Debian 12, Fedora 36 and newer systems. Some things work on Windows only: third-party VST3 plugins, everything that talks to osu!stable (opening a map from its editor, reloading it after a Save, Live Sync's play and seek), and updates that install by themselves. On Linux, dawsu! tells you about a new version, and **Open release page** in **Preferences → Updates** takes you to the new package.
 
 **macOS:** not right now. The last macOS build is in [`v2.1.0-beta.1`](https://github.com/YogeGod/dawsu-rs/releases/tag/v2.1.0-beta.1).
 
