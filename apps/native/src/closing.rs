@@ -83,11 +83,10 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
         return false;
     }
     let what = match app.project_name() {
-        _ if app.take_waits() => crate::prompts::NOTE_WAITS.to_owned(),
         Some(project) => format!("Save or discard your changes to {project} before quitting."),
-        None if app.has_dirty_beatmap() => "Save or discard the current difficulty before quitting.".to_owned(),
+        None if app.has_dirty_beatmap() || app.take_waits() => "Save or discard the current difficulty before quitting.".to_owned(),
         None => "Save or discard unsaved Keysound changes before quitting.".to_owned(),
-    };
+    } + crate::prompts::recording_waits(app);
     let mut answer = None;
     let spec = crate::chrome::ModalSpec::new("closing", "Quit with unsaved changes?", 460.);
     let mut open = true;

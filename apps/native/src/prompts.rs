@@ -421,8 +421,13 @@ pub struct PromptCache {
     first_launch: crate::workspace_preset::FirstLaunchState,
 }
 
-/// In place of "unsaved changes" in a question, because Save cannot place the note.
-pub const NOTE_WAITS: &str = "A note you recorded still needs a drum row. To keep it, press Cancel and select the row.";
+/// The end of a question about unsaved work while a recording waits: Save cannot place it.
+pub fn recording_waits(app: &Application) -> &'static str {
+    if !app.take_waits() {
+        return "";
+    }
+    " Your last recording is not in it yet, because a note needs a drum row. To keep it, press Cancel and select the row."
+}
 
 /// Shows the question the editor is waiting on, if any. True while one is open (the timeline's
 /// keys wait, as Tauri's open modal holds them).
@@ -564,10 +569,9 @@ pub fn show(ctx: &egui::Context, app: &mut Application, cache: &mut PromptCache)
     // While a project is being saved, what opens next waits for it without a question.
     if app.has_pending_open() && !app.is_saving_project() {
         let what = match app.project_name() {
-            _ if app.take_waits() => NOTE_WAITS.to_owned(),
             Some(project) => format!("{project} has unsaved changes."),
             None => "The open difficulty has unsaved changes.".to_owned(),
-        };
+        } + recording_waits(app);
         match modal(
             ctx,
             "Save changes before opening?",
