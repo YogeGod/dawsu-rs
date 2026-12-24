@@ -19,6 +19,8 @@ pub(crate) struct SiblingCacheEntry {
     pub index: ObjectTimeIndex,
     pub guide_objects: Arc<[GuideObject]>,
     pub is_hs: bool,
+    /// When the last object ends, for the upload limit. 0 without objects.
+    pub last_object_ms: f64,
 }
 
 #[derive(Debug, Default)]
@@ -316,7 +318,10 @@ fn scan_siblings_worker(
             dawsu_hitsounding::Decompiled::Done(h) => (ObjectTimeIndex::from_hitsounds(&h), extract_guide_objects(&h)),
             _ => (ObjectTimeIndex::default(), Arc::from([])),
         };
-        updated_entries.push(SiblingCacheEntry { path: path.clone(), file_len, modified, version, index, guide_objects, is_hs });
+        // Only osu!standard has an index. In the other modes a slider counts from its start.
+        let last_object_ms =
+            index.last_ms().unwrap_or_else(|| parsed.hit_objects().iter().map(|o| o.spinner_end().or(o.hold_end()).unwrap_or(o.time())).fold(0.0, f64::max));
+        updated_entries.push(SiblingCacheEntry { path: path.clone(), file_len, modified, version, index, guide_objects, is_hs, last_object_ms });
     }
 
     let discovered_hs_difficulties = discovered_difficulties.iter().filter(|p| crate::desktop_services::is_osu_hs_diff(p)).cloned().collect();

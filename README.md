@@ -196,7 +196,7 @@ Switch to **Keysounds** and the lanes turn into a piano roll aligned to your hit
 
 - Play notes through the built-in `.sf2` / `.sfz` sampler with no extra plugins, or load any VST3 instrument (Windows).
 - Draw and edit in the Key Editor: Pencil (<kbd>3</kbd>), Scissor split (<kbd>2</kbd>, <kbd>Alt</kbd>-click repeated cuts), sustained held typing notes (<kbd>Alt</kbd>+<kbd>K</kbd>), live Tap Recording, MIDI controller recording, `.mid` import/export (velocity and sustain pedal CC64 included), or pull keysounds straight out of an osu!mania diff.
-- Identical notes merge into shared samples when you bounce (or export straight into Hitsounds lanes), next to a live Bancho `.osz` budget gauge (`5 MB + 10 MB/min`, up to `100 MB`) so you don't blow upload size.
+- Identical notes merge into shared samples when you bounce (or export straight into Hitsounds lanes), next to a live Bancho `.osz` budget gauge (`5 MB + 10 MB/min`, up to `200 MB` as in osu!lazer) so you don't blow upload size.
 - Flags notes 1–2 ms off snap and duplicate chord sounds. Chords on a single osu!standard object flatten into one sample or reduce to the top note — no `.osb` Ghost Feedback (SB-HS) hacks needed.
 
 ### Drum kits
