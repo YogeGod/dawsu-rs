@@ -277,15 +277,17 @@ fn a_difficulty_that_cannot_be_written_leaves_the_save_in_place() {
     let before = [set.bytes("Easy"), set.bytes("Hard")];
     save_only(&mut app);
     checked(&app);
-    let mut read_only = fs::metadata(set.path("Hard")).unwrap().permissions();
+    // Only Windows refuses to replace a read-only file. Elsewhere the folder has to refuse.
+    let (locked, named) = if cfg!(windows) { (set.path("Hard"), "test [Hard].osu") } else { (set.dir.clone(), "/map/") };
+    let mut read_only = fs::metadata(&locked).unwrap().permissions();
     read_only.set_readonly(true);
-    fs::set_permissions(set.path("Hard"), read_only.clone()).unwrap();
+    fs::set_permissions(&locked, read_only.clone()).unwrap();
     settle(&mut app);
     #[allow(clippy::permissions_set_readonly_false)]
     read_only.set_readonly(false);
-    fs::set_permissions(set.path("Hard"), read_only).unwrap();
+    fs::set_permissions(&locked, read_only).unwrap();
     let error = app.error().unwrap();
-    assert!(error.starts_with("Saved [HS]. Export did not finish: ") && error.contains("test [Hard].osu"), "{error}");
+    assert!(error.starts_with("Saved [HS]. Export did not finish: ") && error.contains(named), "{error}");
     assert!(matches!(app.beatmap_save_outcome(), Some(BeatmapSaveOutcome::Warning(text)) if text == error));
     assert_eq!((set.claps("HS"), [set.bytes("Easy"), set.bytes("Hard")]), (vec![1000], before), "all or nothing for the other difficulties");
 }
