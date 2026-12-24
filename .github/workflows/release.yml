@@ -86,3 +86,84 @@ jobs:
           $channel = @{}
           if ($Matches[1] -ceq 'beta') { $channel.BetaHelper = $true }
           ./tools/package-release.ps1 -Version $ver -RequireVst3Host -SkipInstaller @channel
+
+  # Nothing is published here: the package waits in the run for the owner's release.
+  package-linux:
+    name: Build Linux package
+    # The oldest Ubuntu GitHub offers. A program built on a newer one asks for a newer glibc and
+    # does not start on the Linux systems most people have.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Install Linux system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libasound2-dev \
+            libfontconfig1-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libxkbcommon-dev \
+            libxrandr-dev \
+            libclang-dev \
+            clang \
+            cmake \
+            imagemagick \
+            libxkbcommon-x11-0 \
+            mesa-vulkan-drivers \
+            xvfb
+
+      # Installs the version in rust-toolchain.toml.
+      - name: Rust toolchain
+        run: rustup toolchain install --profile minimal
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      # package-linux.sh refuses a version that is not the one in Cargo.toml, and a test build.
+      - name: Build and pack
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          ver="$INPUT_VERSION"
+          if [ "$REF_TYPE" = tag ]; then ver="$REF_NAME"; fi
+          ver="${ver#v}"
+          channel=()
+          case "$ver" in *-beta.*) channel=(--features beta-helper) ;; esac
+          DAWSU_BUILD_COMMIT="$(git rev-parse --short HEAD)" cargo build --release -p dawsu-native --locked "${channel[@]}"
+          bash tools/package-linux.sh --version "$ver" --arch x64
+
+      # On a screen that exists only in memory, with a graphics card made of software.
+      - name: Start the packed program
+        shell: bash
+        run: |
+          mkdir -p try
+          tar -xzf dist/release/dawsu-v*-linux-x64.tar.gz -C try --strip-components=1
+          ldd try/dawsu
+          Xvfb :99 -screen 0 1600x900x24 &
+          export DISPLAY=:99
+          sleep 2
+          HOME="$PWD/try/home" ./try/dawsu > try/output.txt 2>&1 &
+          app=$!
+          sleep 20
+          import -window root dist/dawsu-linux-start.png
+          cat try/output.txt
+          kill -0 "$app" || { echo "dawsu! closed by itself" >&2; exit 1; }
+          colours="$(identify -format %k dist/dawsu-linux-start.png)"
+          echo "$colours colours on the screen"
+          [ "$colours" -gt 100 ] || { echo "dawsu! shows no window" >&2; exit 1; }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dawsu-linux-x64
+          path: |
+            dist/release/dawsu-v*-linux-x64.tar.gz
+            dist/dawsu-linux-start.png
+          if-no-files-found: error
