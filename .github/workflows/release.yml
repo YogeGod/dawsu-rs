@@ -94,6 +94,9 @@ jobs:
     # does not start on the Linux systems most people have.
     runs-on: ubuntu-22.04
     timeout-minutes: 90
+    env:
+      # On Linux the line numbers for a debugger sit inside the program: 213 of its 295 MB.
+      CARGO_PROFILE_RELEASE_STRIP: debuginfo
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
