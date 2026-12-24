@@ -1,9 +1,11 @@
 //! Working hits and lanes that can be reopened without compiling or writing the difficulty.
 
 mod capture;
+mod keysounds;
 mod listed;
 mod write;
 
+pub(super) use keysounds::{SavedKeysounds, UnsavedKeysounds};
 pub(super) use listed::{archive_copies, copies_play, mapset_copies, restorable_copies};
 
 use super::{Document, compile_snapshot};
@@ -25,6 +27,7 @@ use std::{
 };
 
 const VERSION: u32 = 1;
+const HAS_MOVED: &str = "The difficulty has moved. Put it back at its original path and retry. Use Discard to remove this card.";
 static NEXT_COPY: AtomicU64 = AtomicU64::new(0);
 
 /// Seconds between timed recovery copies of a dirty difficulty, unless the mapper picks another.
@@ -52,8 +55,9 @@ pub fn autosave_due(last: Option<Instant>, now: Instant, interval_secs: u32) -> 
     last.is_none_or(|last| now.saturating_duration_since(last) >= Duration::from_secs(u64::from(interval_secs)))
 }
 
-/// What a recovery copy holds: the edit, the pending files and the HS mode it was taken at.
-pub(super) type AutosaveKey = (u64, u64, bool);
+/// What a recovery copy holds: the edit, the pending files and the HS mode it was taken at, and the
+/// revision of the keysounds while they are unsaved.
+pub(super) type AutosaveKey = ((u64, u64, bool), Option<u64>);
 
 /// A timed recovery copy being written on its own thread.
 pub(super) struct AutosaveJob {
@@ -130,6 +134,9 @@ pub(super) struct CheckpointData {
     pending: Vec<crate::pending::PendingSample>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     replacements: std::collections::BTreeMap<String, Option<String>>,
+    /// Unsaved keysounds. Older builds ignore them; copies from earlier builds have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    keysounds: Option<SavedKeysounds>,
 }
 
 pub(crate) type DiskOrder = Arc<std::collections::HashMap<dawsu_hitsounding::Place, usize>>;
@@ -397,7 +404,7 @@ impl Checkpoint {
         self
     }
 
-    pub(super) fn autosave_key(&self) -> AutosaveKey {
+    pub(super) fn autosave_key(&self) -> (u64, u64, bool) {
         (self.revision, self.pending_revision, self.working.hs_mode)
     }
 }
@@ -567,9 +574,9 @@ impl RecoveryCopy {
 
     pub(super) fn verify_source(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
         if path != self.source() {
-            return Err("The difficulty has moved. Put it back at its original path and retry. Use Discard to remove this card.".into());
+            return Err(HAS_MOVED.into());
         }
-        if sha256_hex(bytes) != self.checkpoint.digest {
+        if !self.only_keysounds() && sha256_hex(bytes) != self.checkpoint.digest {
             return Err("The difficulty changed on disk. The recovery copy was kept. Use Discard to remove this card.".into());
         }
         Ok(())
@@ -678,10 +685,14 @@ impl RecoveryCopy {
     }
 
     pub(super) fn resume(self, checkpoint: &mut Checkpoint, log: &mut crate::slider_body::TickOverrideUndoLog, opens: u64) -> String {
+        let as_saved = self.only_keysounds();
         if self.checkpoint.working.dirty {
             log.restore_ticks(opens, self.checkpoint.restored_ticks);
         }
-        checkpoint.last_save = self.checkpoint.last_save.map(Arc::new);
+        // A difficulty that opened as usual has its last save on disk.
+        if !as_saved {
+            checkpoint.last_save = self.checkpoint.last_save.map(Arc::new);
+        }
         self.offer.id
     }
 }
@@ -894,6 +905,7 @@ mod tests {
                 },
                 pending: pending_list(document),
                 replacements: Default::default(),
+                keysounds: None,
             },
         };
         serde_json::to_vec(&eager).unwrap()

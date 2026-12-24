@@ -88,6 +88,8 @@ pub fn compile(file: &OsuFile, hitsounds: &Hitsounds, placement: Placement, canc
     let mut groups: BTreeMap<ObjectId, (Vec<&Moment>, Option<&SliderBody>)> = BTreeMap::new();
     for m in hitsounds.moments().iter().filter(|m| m.is_changed()) {
         match m.place() {
+            // An erased one has nothing to write.
+            Place::NoObject if m.hits().next().is_none() => {}
             Place::NoObject => problems.push(SaveProblem { time: m.time(), place: m.place(), kind: ProblemKind::NoObject }),
             Place::Circle(id) | Place::SpinnerEnd(id) | Place::SliderNode { object: id, .. } => groups.entry(id).or_default().0.push(m),
         }

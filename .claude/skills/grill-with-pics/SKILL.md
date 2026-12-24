@@ -22,12 +22,12 @@ Work the tree in **rounds**. Keep each round focused (1–3 visual questions, 2�
 1. **Isolate one design axis per question.** Options `A`, `B`, `C` (and `D` if needed) vary deliberately along one clear dimension (layout structure, navigation model, visual density, surface mood, or component ergonomics) while holding unrelated details steady.
 2. **Produce labeled visual options in parallel.**
    - Use **fast HTML/CSS/SVG → PNG** (or `html_preview`) for structural layouts, chrome density, and exact typography/proportions.
-   - Use **image generation** (`image-generator` subagent) for mood, art direction, lighting, or creative exploration.
+   - Use **image generation**, when the host has it, for mood, art direction, lighting, or creative exploration.
    - Stamp a bold, high-contrast corner badge (`A`, `B`, `C`) and short title on every option image, or assemble a single side-by-side contact sheet at equal scale so differences jump out at a glance.
    - Store round images in the conversation scratch directory (or the user's requested mockup folder) using absolute paths.
 3. **Show pictures in the turn itself so the user sees them while choosing.**
    - Output the labeled option images directly in your visible reply (`![Round N — Options A, B, C](/abs/path/roundN.png)`) above the concise lettered choices (`A`, `B`, `C`, with `➡️ Recommended` first), then end your turn so the pictures render fully before the user picks (e.g., `A`, `B`, `C`, or a mix like `A + C`).
-   - Reserve blocking popup pickers (`ask_question`) strictly for hosts that render images inside the picker itself, or for follow-up questions about pictures already visible from an earlier completed turn — a blocking popup called in the same turn hides newly generated images until after the user answers.
+   - Ask with the host's popup question tool once the pictures are visible: sent mid-turn (`send_to_user`), shown inside the picker itself, or shown in an earlier completed turn. Without one of these, let the user pick in chat: a popup in the same turn as new pictures hides them until after the user answers.
 4. **Recompute the frontier.** Each pick locks a branch and unlocks downstream visual questions (macro shell → screen layout → component ergonomics → micro-states). Push dependent questions to later rounds.
 
 ## Completion criterion

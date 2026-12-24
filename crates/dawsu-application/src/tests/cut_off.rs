@@ -293,6 +293,47 @@ fn a_new_sound_stays_listed_when_no_difficulty_was_written() {
 }
 
 #[test]
+fn one_of_two_new_sounds_without_a_difficulty_is_cleared() {
+    let desk = Desk::new("cut-off-sounds-only");
+    desk.arm(&[(desk.file("a-new.wav"), b"new a"), (desk.file("b-new.wav"), b"new b")]);
+    fs::write(desk.file("a-new.wav"), b"new a").unwrap();
+    assert_eq!(desk.look(Clear::All), UNSTARTED);
+}
+
+#[test]
+fn the_mappers_own_sound_never_gets_on_the_list() {
+    let mine = |desk: &Desk| fs::read(desk.file("own.wav")).unwrap();
+    // An entry from an earlier sound with that name, which can even be the one that is written now.
+    for (listed, written) in [("earlier", false), ("earlier", true), ("new sound", false)] {
+        let desk = Desk::new("cut-off-own-sound");
+        desk.list("own.wav", listed.as_bytes());
+        let mut manifest = crate::ExportOwnershipManifest::default();
+        manifest.owned_samples.insert("own.wav".into(), sha256_hex(listed.as_bytes()));
+        crate::export_manifest::save_manifest(&desk.data, &desk.folder, &manifest).unwrap();
+        desk.arm(&[(desk.file("own.wav"), b"new sound"), (desk.file("a.osu"), b"new map")]);
+        if written {
+            fs::write(desk.file("own.wav"), b"new sound").unwrap();
+            fs::write(desk.file("a.osu"), b"new map").unwrap();
+        }
+        assert_eq!(desk.look(Clear::OnOpen), if written { COMPLETE } else { UNSTARTED });
+        assert_eq!(desk.listed(), [], "{listed}, written: {written}");
+        assert!(transaction::strict(&desk.data, &desk.folder).unwrap().owned_samples.is_empty(), "{listed}, written: {written}");
+    }
+    // One that dawsu! had made is listed again as it was.
+    let desk = Desk::new("cut-off-made-sound");
+    let old = mine(&desk);
+    desk.list("own.wav", &old);
+    let mut journal = Journal::new(&desk.data).unwrap();
+    journal.folder(&desk.data, &desk.folder).unwrap();
+    journal.ledger(crate::pending::Pending::for_mapset(&desk.data, &desk.folder).ledger().as_ref()).unwrap();
+    journal.track(&desk.file("own.wav"), Some(sha256_hex(b"new sound"))).unwrap();
+    journal.arm().unwrap();
+    desk.list("own.wav", b"new sound");
+    assert_eq!(desk.look(Clear::OnOpen), "cleared: The last write to this map was cut off before it changed a difficulty. Save or export again.");
+    assert_eq!(desk.listed()[0].sha256, sha256_hex(&old));
+}
+
+#[test]
 fn a_replaced_sound_with_the_old_difficulty_asks() {
     let desk = Desk::new("cut-off-replaced-sound");
     desk.arm(&[(desk.file("own.wav"), b"new sound"), (desk.file("a.osu"), b"new map")]);
@@ -343,7 +384,7 @@ fn a_write_that_is_still_running_is_left_alone() {
 }
 
 #[test]
-fn a_marker_for_two_mapsets_counts_only_while_both_have_it() {
+fn a_marker_for_two_mapsets_asks_also_when_one_of_them_lost_it() {
     let desk = Desk::new("cut-off-two-mapsets");
     let other = desk.scratch.path("other");
     fs::create_dir(&other).unwrap();
@@ -355,12 +396,12 @@ fn a_marker_for_two_mapsets_counts_only_while_both_have_it() {
         fs::write(desk.file("a.osu"), b"new").unwrap();
         assert_eq!(markers(&desk.data).len(), 2);
         assert_eq!(desk.look(Clear::OnOpen), r#"Half new ["a.osu"] old ["d.osu"] changed []"#);
-        if both {
-            fs::write(other.join("d.osu"), b"new").unwrap();
-        } else {
+        if !both {
             let key = crate::pending::mapset_key(&other);
             fs::remove_file(desk.data.join("mapset-locks").join(key).with_extension("journal")).unwrap();
+            assert_eq!(desk.look(Clear::OnOpen), r#"Half new ["a.osu"] old ["d.osu"] changed []"#, "it asks without the other marker, too");
         }
+        fs::write(other.join("d.osu"), b"new").unwrap();
         assert_eq!(desk.look(Clear::OnOpen), COMPLETE, "both: {both}");
         assert!(markers(&desk.data).is_empty(), "both: {both}");
         fs::write(desk.file("a.osu"), b"old").unwrap();
@@ -586,6 +627,57 @@ fn nothing_is_put_back_over_a_change_or_from_a_damaged_copy() {
 }
 
 #[test]
+fn keep_names_a_replaced_sound_and_its_older_copy() {
+    let desk = Desk::new("keep-replaced-sound");
+    let old = fs::read(desk.file("own.wav")).unwrap();
+    desk.arm(&[(desk.file("own.wav"), b"new sound"), (desk.file("b.osu"), b"new b")]);
+    fs::write(desk.file("own.wav"), b"new sound").unwrap();
+    fs::write(desk.file("b.osu"), b"osu! saved this").unwrap();
+    let mut app = desk.app();
+    let card = app.cut_off().unwrap().clone();
+    assert_eq!(card.kind, CutOffKind::Changed);
+    answer(&mut app, false);
+    assert_eq!(app.shell.status, "The files stay as they are.");
+    let text = app.shell.error.clone().unwrap();
+    let copy = Frozen::of(card.copies.as_ref().unwrap()).files.into_iter().find(|(_, bytes)| *bytes == old).unwrap().0;
+    assert!(text.contains(&format!("own.wav (older copy: {})", copy.file_name().unwrap().to_str().unwrap())), "{text}");
+    assert!(text.contains(&dawsu_foundation::display_path(copy.parent().unwrap())), "{text}");
+    assert!(markers(&desk.data).is_empty());
+}
+
+#[test]
+fn putting_back_takes_the_open_difficulty_away_but_no_unsaved_edits() {
+    for unsaved in [false, true] {
+        let desk = Desk::new("put-back-open-made");
+        let made = desk.file("made.osu");
+        let bytes = fs::read_to_string(desk.file("a.osu")).unwrap().replace("Version:a", "Version:made");
+        desk.arm(&[(made.clone(), bytes.as_bytes()), (desk.file("b.osu"), b"new b")]);
+        fs::write(&made, &bytes).unwrap();
+        let mut app = Application::headless_with_projects(desk.data.clone());
+        open(&mut app, made.clone());
+        if unsaved {
+            whistle(&mut app);
+        }
+        answer(&mut app, true);
+        assert!(!made.exists());
+        let text = app.shell.error.clone().unwrap();
+        assert!(text.contains("made.osu was made by the write that was cut off"), "{text}");
+        let copies = Frozen::of(&desk.data.join("mapset-locks")).files;
+        let copy = copies.into_iter().find(|(_, copy)| copy == bytes.as_bytes()).unwrap().0;
+        assert!(text.contains(&dawsu_foundation::display_path(&copy)), "{text}");
+        assert_eq!(app.document().is_some(), unsaved, "back to Start only without unsaved edits");
+        if unsaved {
+            assert!(app.is_dirty());
+            // As the message says.
+            fs::copy(&copy, &made).unwrap();
+            app.clear_error();
+            save_through_summary(&mut app, desk.scratch.path("backups"));
+            assert_ne!(fs::read_to_string(&made).unwrap(), bytes);
+        }
+    }
+}
+
+#[test]
 fn a_refused_save_brings_the_card_back_after_cancel() {
     let desk = Desk::new("cut-off-refused");
     desk.arm(&[(desk.file("own.wav"), b"new sound"), (desk.file("b.osu"), b"new b")]);
@@ -627,4 +719,32 @@ fn putting_the_open_difficulty_back_keeps_unsaved_hits_and_says_it_changed() {
     save_through_summary(&mut app, desk.scratch.path("backups"));
     let saved = fs::read_to_string(desk.file("a.osu")).unwrap();
     assert!(saved.contains("100,100,1000,1,10,") && !saved.contains("200,200"), "{saved}");
+}
+
+/// The difficulty opens as usual, so a cut-off write asks, and both answers keep the keysounds.
+#[test]
+fn a_recovery_copy_with_only_keysounds_opens_with_the_question() {
+    for back in [true, false] {
+        let desk = Desk::new("cut-off-keysound-copy");
+        let mut app = desk.app();
+        app.keysounds_action(&serde_json::json!({ "kind": "add_track", "name": "Lead" })).unwrap();
+        app.autosave_recovery_now();
+        drop(app);
+        let old = fs::read(desk.file("a.osu")).unwrap();
+        let new = String::from_utf8(old.clone()).unwrap().replace("100,100", "200,200");
+        desk.arm(&[(desk.file("a.osu"), new.as_bytes()), (desk.file("b.osu"), b"new b")]);
+        fs::write(desk.file("a.osu"), &new).unwrap();
+
+        let mut app = Application::headless_with_projects(desk.data.clone());
+        let offer = app.recovery_offers().unwrap().remove(0);
+        app.restore_recovery(&offer.id).unwrap();
+        wait(&mut app);
+        assert!(app.shell.error.is_none() && app.cut_off().is_some(), "{:?}", app.shell.error);
+        answer(&mut app, back);
+        assert_eq!(fs::read(desk.file("a.osu")).unwrap() == old, back);
+        assert!(app.has_dirty_keysounds() && app.keysound.keysounds.document.tracks.len() == 1, "{:?}", app.shell.error);
+        app.save();
+        wait(&mut app);
+        assert!(!app.is_dirty() && app.recovery_offers().unwrap().is_empty(), "{:?}", app.shell.error);
+    }
 }

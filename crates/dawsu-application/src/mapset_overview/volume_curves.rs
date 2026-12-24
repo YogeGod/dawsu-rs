@@ -10,6 +10,7 @@
 
 use super::RowStatus;
 use crate::Application;
+use crate::project_file::rename_row;
 use dawsu_hitsounding::volume_envelope::{LEVEL_MIN_VOLUME, VolumeEnvelope};
 use dawsu_hitsounding::volume_group::{CurveEdit, GroupMode, apply_group};
 use serde::{Deserialize, Serialize};
@@ -245,6 +246,27 @@ impl VolumeCurvesState {
         };
     }
 
+    /// Difficulties of `folder` got other file names, and the file on disk has them already. Also
+    /// written again, since a write that runs now still has the old names.
+    pub(crate) fn follow_names(&mut self, folder: &Path, names: &[(PathBuf, PathBuf)]) {
+        if self.folder != folder {
+            return;
+        }
+        if self.load.is_some() {
+            self.reset(folder);
+            return;
+        }
+        let mut renamed = false;
+        for (old, new) in names.iter().filter_map(|(old, new)| Some((curve_key(old)?, curve_key(new)?))) {
+            for curves in std::iter::once(&mut self.curves).chain(&mut self.history).chain(&mut self.redo) {
+                renamed |= rename_row(curves, &old, &new);
+            }
+        }
+        if renamed {
+            self.revision += 1;
+        }
+    }
+
     fn start_load(&mut self, projects_root: PathBuf) {
         let folder = self.folder.clone();
         let earlier = std::mem::take(&mut self.pending);
@@ -308,9 +330,18 @@ pub fn curve_key(diff: &Path) -> Option<String> {
 /// `<projects root>/volume-curves-<hash>.json`, with the hash Shared Base uses for the
 /// canonical mapset folder. Canonicalizes, so call it off the UI thread.
 pub(crate) fn storage_path(projects_root: &Path, folder: &Path) -> PathBuf {
-    let canonical = folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf());
-    let hash = crate::project::path_digest(&canonical);
-    projects_root.join(format!("volume-curves-{hash}.json"))
+    path_as_is(projects_root, &folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf()))
+}
+
+/// [`storage_path`] of a folder that is canonical, or gone.
+pub(crate) fn path_as_is(projects_root: &Path, folder: &Path) -> PathBuf {
+    projects_root.join(format!("volume-curves-{}.json", crate::project::path_digest(folder)))
+}
+
+/// The file `bytes` with the curve of one difficulty under its new file name. `None` when it has none.
+pub(crate) fn rename_difficulty(bytes: &[u8], old: &str, new: &str) -> Option<Vec<u8>> {
+    let Loaded::Curves(mut curves) = parse(bytes) else { return None };
+    if rename_row(&mut curves, &old.to_lowercase(), &new.to_lowercase()) { encode(&curves).ok() } else { None }
 }
 
 #[derive(Serialize)]

@@ -210,6 +210,8 @@ pub struct MidiRecordStatus {
     pub port_name: Option<String>,
     pub buffered_notes: usize,
     pub committed_notes: usize,
+    /// Recorded in Keysounds: the count is notes in the track, not hits on lanes.
+    pub keysounds: bool,
 }
 
 /// Manages live MIDI input capture (plus continuous unarmed retrospective capture).
@@ -221,6 +223,8 @@ pub struct MidiRecorder {
     pub retrospective: RetrospectiveRing,
     recorded: Vec<RecordedMidiNote>,
     pub(crate) lanes: Vec<Option<SampleIdentity>>,
+    /// So many of the first notes were played over the lanes, which could not take them yet.
+    for_lanes: usize,
     last_clock: Option<(Instant, f64, bool, f64)>,
 }
 
@@ -240,6 +244,7 @@ impl MidiRecorder {
             retrospective: RetrospectiveRing::default(),
             recorded: Vec::new(),
             lanes: Vec::new(),
+            for_lanes: 0,
             last_clock: None,
         }
     }
@@ -260,6 +265,19 @@ impl MidiRecorder {
         self.armed = true;
     }
 
+    /// The notes recorded so far, with the rows they are pinned to. Recording goes on. When they are
+    /// for the keysound track, the ones that wait for a lane stay.
+    pub(crate) fn take_so_far(&mut self, for_track: bool) -> (Vec<RecordedMidiNote>, Vec<Option<SampleIdentity>>) {
+        self.for_lanes = if for_track { self.for_lanes.min(self.recorded.len()) } else { 0 };
+        let lanes = self.lanes.split_off(self.for_lanes.min(self.lanes.len()));
+        (self.recorded.split_off(self.for_lanes), lanes)
+    }
+
+    /// The lanes could not take the notes recorded so far: they wait until the lanes show again.
+    pub(crate) fn wait_for_lanes(&mut self) {
+        self.for_lanes = self.recorded.len();
+    }
+
     /// Selects a persistent hardware MIDI port without arming recording.
     pub fn select_port(&mut self, port_index: Option<usize>) -> Result<Option<String>, String> {
         let name = self.listener.select_port(port_index)?;
@@ -272,6 +290,7 @@ impl MidiRecorder {
     pub fn arm(&mut self, port_index: Option<usize>) -> Result<Option<String>, String> {
         self.recorded.clear();
         self.lanes.clear();
+        self.for_lanes = 0;
         self.last_clock = None;
         let name = if port_index.is_some() || !self.listener.is_connected() { self.listener.select_port(port_index)? } else { self.listener.port_name.clone() };
         self.port_index = self.listener.port_index;

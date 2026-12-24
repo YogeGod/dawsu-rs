@@ -69,7 +69,10 @@ impl Seen {
 
 fn output_announcement(status: &str) -> Option<(&'static str, String)> {
     // Sound sets and drum maps already announce in their own dialogs.
-    let title = if ["Saved Keysound project", "Saved edited WAV to ", "Saved master volume curve "].iter().any(|prefix| status.starts_with(prefix)) {
+    let title = if ["Saved Keysound project", "Saved a copy of the keysounds: ", "Saved edited WAV to ", "Saved master volume curve "]
+        .iter()
+        .any(|prefix| status.starts_with(prefix))
+    {
         "Saved"
     } else if wrote_reviewed(status) {
         "Files written"
@@ -140,6 +143,10 @@ pub(crate) fn poll(app: &mut Application, home: &mut bool, toasts: &mut crate::t
             crate::toasts::show(crate::toasts::Input { tone: "warning", title, body, sticky: true, about_map: true, ..Default::default() });
         }
     }
+    for note in app.take_notices() {
+        let (tone, title, body) = (if note.stays { "warning" } else { "success" }, note.title, note.body);
+        crate::toasts::show(crate::toasts::Input { tone, title, body, sticky: note.stays, about_map: true, ..Default::default() });
+    }
 }
 
 #[cfg(test)]
@@ -160,7 +167,13 @@ mod tests {
     fn t9_keysound_save_does_not_prompt_reload() {
         let mut seen = Seen::default();
         seen.observe(view(0));
-        for status in ["Saved Keysound project.", "Saved Keysound project (x.dawsuks).", "Saved edited WAV to x.wav", "Saved master volume curve (2 points)."] {
+        for status in [
+            "Saved Keysound project.",
+            "Saved Keysound project (x.dawsuks).",
+            "Saved a copy of the keysounds: x.dawsuks",
+            "Saved edited WAV to x.wav",
+            "Saved master volume curve (2 points).",
+        ] {
             let after = View { status: status.into(), lazer: true, ..view(0) };
             assert_eq!(seen.observe(after.clone()), Some(("Saved", status.into())));
             assert_eq!(seen.observe(after), None);

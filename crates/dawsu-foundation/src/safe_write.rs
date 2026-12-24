@@ -184,6 +184,24 @@ pub fn replace(target: &Path, read_bytes: &[u8], new_bytes: &[u8], backups: &Bac
     Ok(WriteOutcome::Saved { warnings })
 }
 
+/// The newest backup of `target` that [`replace`] keeps under `root`. The file itself can be gone.
+pub fn newest_backup(target: &Path, root: &Path) -> Option<PathBuf> {
+    backups(target, root).pop()
+}
+
+/// All backups of `target` that [`replace`] keeps under `root`, the newest last.
+pub fn backups(target: &Path, root: &Path) -> Vec<PathBuf> {
+    existing_backups(&backup_folder_for(target, root), &file_name(target)).into_iter().map(|(_, path)| path).collect()
+}
+
+/// Keeps `bytes` as the newest backup of `target`, as [`replace`] keeps the version it replaces.
+pub fn keep_version(target: &Path, bytes: &[u8], backups: &BackupPolicy) -> Result<(), Error> {
+    let (dir, name) = (backup_folder_for(target, backups.folder()), file_name(target));
+    keep_backup(&dir, &name, bytes)?;
+    prune(&dir, &name, backups.keep());
+    Ok(())
+}
+
 /// Puts the finished file `temp`, written beside `target`, in place: check, backup, check again,
 /// replace, prune, as [`replace`] does, but without holding either file in memory. `is_current`
 /// says whether `target` is still the file the caller means to replace (or is still absent).

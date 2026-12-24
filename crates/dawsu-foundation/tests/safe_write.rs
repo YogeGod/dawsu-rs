@@ -456,6 +456,21 @@ fn publish_gives_up_cleanly_when_the_target_stays_held() {
     assert_eq!(files_in(&s.0), vec!["Song.dawsuhs", "backups"], "no temporary file is left");
 }
 
+#[test]
+fn a_kept_version_is_the_newest_backup_and_the_oldest_go() {
+    let s = Scratch::new("keep-version");
+    let (target, root) = (s.path("Song [Hard].osu"), s.path("backups"));
+    assert_eq!(safe_write::newest_backup(&target, &root), None);
+    for version in [b"one", b"two", b"six"] {
+        safe_write::keep_version(&target, version, &BackupPolicy::new(root.clone(), 2)).unwrap();
+        assert_eq!(fs::read(safe_write::newest_backup(&target, &root).unwrap()).unwrap(), version);
+    }
+    let folder = safe_write::newest_backup(&target, &root).unwrap().parent().unwrap().to_path_buf();
+    assert_eq!(fs::read_dir(folder).unwrap().count(), 2);
+    assert!(!target.exists());
+    assert_eq!(safe_write::newest_backup(&s.path("Song [Easy].osu"), &root), None);
+}
+
 // ---------------------------------------------------------------- hashing without holding a file
 
 #[test]

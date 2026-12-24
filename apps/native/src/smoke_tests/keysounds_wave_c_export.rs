@@ -379,6 +379,27 @@ fn export_to_hitsounds_cta_stages_singular_lanes_and_hits_in_hitsounds_tab() {
     assert!(moments.iter().any(|m| (m.time().ms() - 2000.0).abs() <= 1.0 && ks_lanes.iter().filter(|l| m.has_hit(l)).count() == 1));
 }
 
+/// The roll shows a cached copy, so a recording has to tell it to read again. The selected note
+/// keeps its place although the new notes change its number.
+#[test]
+fn notes_recorded_in_keysounds_show_in_the_roll_at_once() {
+    let scratch = Scratch::new("keysounds-recorded-notes-show");
+    let (mut harness, tid) = open_keysounds_with_track(&scratch);
+    roll_send(&mut harness, serde_json::json!({ "kind": "add_note", "trackId": tid, "startMs": 1500.0, "endMs": 1700.0, "pitch": 72, "velocity": 90 }));
+    harness.state_mut().roll.set_single_selection(Some(0));
+    harness.run_steps(2);
+    let app = &mut harness.state_mut().app;
+    app.toggle_midi_recording(None, None, None).unwrap();
+    app.record_midi_note_for_test(1000.0, 60);
+    app.record_midi_note_for_test(2000.0, 64);
+    assert_eq!(app.toggle_midi_recording(None, None, None).unwrap().committed_notes, 2);
+    harness.run_steps(2);
+    let roll = &harness.state().roll;
+    let notes: Vec<_> = roll.summary.as_deref().unwrap().active().unwrap().notes.iter().map(|n| (n.start_ms, n.pitch)).collect();
+    assert_eq!(notes, [(1000.0, 60), (1500.0, 72), (2000.0, 64)]);
+    assert_eq!(roll.selected_indices(), [1], "the same note is selected");
+}
+
 #[test]
 fn typing_keyup_when_blocked_and_piano_window_toggle_off_release_live_holds() {
     let scratch = Scratch::new("keysounds-stuck-hold-release");

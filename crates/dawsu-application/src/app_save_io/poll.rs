@@ -1,3 +1,4 @@
+use crate::project_file::moved::is_same_path;
 use crate::{Application, DEFAULT_SONG_OFFSET_MS, JobResult, MIN_ZOOM, keysound_session, recovery, sample_watch, sweep};
 use dawsu_foundation::SampleIdentity;
 use std::collections::HashSet;
@@ -162,9 +163,11 @@ impl Application {
                                 if self.is_mapset_busy() {
                                     self.shell.status = format!("Created {}. Open it after the current operation finishes.", path.display());
                                 } else {
+                                    // Before the open, which does not ask about a map that was just made.
+                                    self.doc_session.restore.created_path = Some(path.clone());
                                     self.request_open(path.clone());
-                                    if self.jobs.jobs.is_some() || self.shell.pending_open.as_ref() == Some(&path) {
-                                        self.doc_session.restore.created_path = Some(path);
+                                    if self.jobs.jobs.is_none() && self.shell.pending_open.as_ref() != Some(&path) {
+                                        self.doc_session.restore.created_path = None;
                                     }
                                 }
                             }
@@ -176,7 +179,11 @@ impl Application {
                     }
                 }
                 JobResult::Open(outgoing, keep_settings, preserve, Ok(loaded)) => {
-                    let loaded = *loaded;
+                    let mut loaded = *loaded;
+                    let moved = std::mem::take(&mut loaded.moved);
+                    // The session of the open difficulty can have moved along: written again, it would
+                    // come back under the old name.
+                    let session_moved = self.records_moved(&loaded.document.path, &moved);
                     if self.doc_session.document.as_ref().map(|d| d.composer.history.version()) != outgoing {
                         self.jobs.sweep_after_open = false;
                         if preserve.as_ref().is_some_and(|p| !p.forced) {
@@ -189,7 +196,10 @@ impl Application {
                         self.put_off_open(loaded);
                         return;
                     }
-                    if keep_settings && let Err(error) = self.save_session() {
+                    if keep_settings
+                        && !session_moved
+                        && let Err(error) = self.save_session()
+                    {
                         self.jobs.sweep_after_open = false;
                         if !self.give_up_open(loaded, &error) {
                             self.shell.error = Some(error);
@@ -197,6 +207,8 @@ impl Application {
                         return;
                     }
                     let path = loaded.document.path.clone();
+                    // Another difficulty has this name now, with its own lanes and keysounds.
+                    let preserve = preserve.filter(|_| !moved.maps.iter().any(|(_, new)| is_same_path(new, &path)));
                     let is_practice = crate::practice::is_practice_mapset_path(&path);
                     self.doc_session.has_original_snapshot = loaded.snapshot_ready;
                     self.doc_session.created_difficulty = self.doc_session.restore.created_path.as_ref() == Some(&path);
@@ -211,7 +223,8 @@ impl Application {
                     self.forget_unneeded_pending(keep);
                     self.enter_project(loaded.belongs);
                     let mut checkpoint = (!is_practice || loaded.recovery.is_some()).then(|| recovery::Checkpoint::new(&loaded.document));
-                    let restored_id = match (loaded.recovery, checkpoint.as_mut()) {
+                    let unsaved_keysounds = loaded.recovery.as_ref().and_then(recovery::RecoveryCopy::unsaved_keysounds);
+                    let mut restored_id = match (loaded.recovery, checkpoint.as_mut()) {
                         (Some(copy), Some(checkpoint)) => Some(copy.resume(checkpoint, &mut self.editor_view.tick_overrides, self.doc_session.opens + 1)),
                         _ => None,
                     };
@@ -294,7 +307,11 @@ impl Application {
                     }
                     self.playback.samples = loaded.samples;
                     self.shell.warnings = loaded.warnings;
+                    if unsaved_keysounds.is_some_and(|saved| !keysound_session::restore_unsaved_keysounds(self, &saved)) {
+                        restored_id = None;
+                    }
                     self.shell.opened = Some(loaded.note);
+                    self.shell.notices = moved.notices;
                     if let Some(error) = preserve.as_ref().and_then(|p| p.unsaved_session.as_ref()) {
                         self.shell.warnings.push(format!("The session could not be saved before the reload: {error}"));
                     }
@@ -434,14 +451,23 @@ impl Application {
                         self.save_preferences();
                     }
                     self.recovery.checkpoint = checkpoint;
-                    self.recovery.restored_recovery = restored_id;
                     // The restored copy already holds this state: no timed copy until an edit.
-                    if self.recovery.restored_recovery.is_some() {
-                        self.recovery.autosaved_key = self.recovery.checkpoint.as_ref().map(recovery::Checkpoint::autosave_key);
+                    if restored_id.is_some() {
+                        self.recovery.autosaved_key = self.autosave_key();
+                    }
+                    // A reload keeps the restored keysounds, so their copy still goes away at Save.
+                    if preserve.as_ref().is_none_or(|p| p.forced && !self.has_dirty_keysounds()) {
+                        self.recovery.restored_recovery = restored_id;
                     }
                     self.project_difficulty_opened();
                     self.cut_off_on_open(loaded.cut_off);
                     self.ask_about_set_versions();
+                    // Its session is the answer: with one, the next open does not ask again.
+                    if moved.starts_new
+                        && let Err(error) = self.save_session()
+                    {
+                        self.shell.warnings.push(error);
+                    }
                     if std::mem::take(&mut self.jobs.sweep_after_open) {
                         self.start_sweep(false);
                     }

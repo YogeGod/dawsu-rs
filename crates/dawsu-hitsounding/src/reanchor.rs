@@ -78,10 +78,19 @@ fn index_moments(moments: &[Moment]) -> HashMap<PlaceKind, TimeIndex> {
     by_kind.into_iter().map(|(kind, times)| (kind, TimeIndex::new(times.into_iter()))).collect()
 }
 
-fn match_indexed(source: &[Moment], index: &HashMap<PlaceKind, TimeIndex>, mut taken: Vec<bool>) -> Vec<Option<usize>> {
+/// `known` answers for the moments that need no search.
+fn match_indexed(
+    source: &[Moment],
+    index: &HashMap<PlaceKind, TimeIndex>,
+    mut taken: Vec<bool>,
+    known: impl Fn(&Moment) -> Option<Option<usize>>,
+) -> Vec<Option<usize>> {
     source
         .iter()
         .map(|moment| {
+            if let Some(found) = known(moment) {
+                return found;
+            }
             let found = index.get(&place_kind(moment.place))?.nearest(moment.time.ms(), &taken)?;
             taken[found] = true;
             Some(found)
@@ -98,7 +107,7 @@ pub fn match_moments(source: &[Moment], target: &[Moment]) -> Vec<Option<usize>>
 /// As [`match_moments`], but nothing finds the moments of `target` in `except`.
 pub fn match_moments_except(source: &[Moment], target: &[Moment], except: &BTreeSet<usize>) -> Vec<Option<usize>> {
     let taken = (0..target.len()).map(|index| except.contains(&index)).collect();
-    match_indexed(source, &index_moments(target), taken)
+    match_indexed(source, &index_moments(target), taken, |_| None)
 }
 
 /// Summary returned by [`Hitsounds::reanchor_to_disk`].
@@ -129,6 +138,9 @@ pub struct OwnCircle {
     pub moment: usize,
     /// By how many ms osu! moved it.
     pub step: i64,
+    /// The circle here that it is, when that one is empty beside the loose hits. In another Undo
+    /// step a hit can sit on it.
+    pub stands_for: Option<Place>,
 }
 
 /// Which hits go with their object when it is gone ([`Reanchor::dropping`]).
@@ -146,6 +158,8 @@ pub struct Reanchor<'a> {
     offset: f64,
     /// By the file time of the loose hits each one was made for.
     own: BTreeMap<i64, OwnCircle>,
+    /// The own circle that a circle here is ([`OwnCircle::stands_for`]).
+    same: HashMap<Place, usize>,
     /// The own circles without their hits, by their number.
     emptied: HashMap<usize, Moment>,
     drops: Option<Drops>,
@@ -161,6 +175,7 @@ impl<'a> Reanchor<'a> {
             body_lanes,
             offset: 0.0,
             own: BTreeMap::new(),
+            same: HashMap::new(),
             emptied: HashMap::new(),
             drops: None,
             last: None,
@@ -177,6 +192,7 @@ impl<'a> Reanchor<'a> {
             clear(&mut moment);
             self.emptied.insert(circle.moment, moment);
         }
+        self.same = circles.values().filter_map(|circle| Some((circle.stands_for?, circle.moment))).collect();
         self.own = circles;
         self
     }
@@ -202,7 +218,12 @@ impl<'a> Reanchor<'a> {
 
     fn partners(&self, moments: &[Moment]) -> Vec<Option<usize>> {
         let taken = (0..self.incoming.moments.len()).map(|index| self.emptied.contains_key(&index)).collect();
-        match_indexed(moments, &self.index, taken)
+        match_indexed(moments, &self.index, taken, |moment| self.on_own(moment))
+    }
+
+    /// A hit on a circle that is an own one stays on it. The empty circle takes no other.
+    fn on_own(&self, moment: &Moment) -> Option<Option<usize>> {
+        self.same.get(&moment.place).map(|circle| (!moment.hits.is_empty()).then_some(*circle))
     }
 
     /// Finds the own circle of each loose hit, and how far it moved.
@@ -210,6 +231,14 @@ impl<'a> Reanchor<'a> {
         let mut steps = vec![0; moments.len()];
         if self.own.is_empty() {
             return steps;
+        }
+        // The partners can come from another step.
+        let mut held = BTreeSet::new();
+        for (moment, partner) in moments.iter().zip(partners.iter_mut()) {
+            if let Some(circle) = self.on_own(moment) {
+                *partner = circle;
+                held.extend(circle);
+            }
         }
         let mut groups = BTreeMap::<i64, Vec<usize>>::new();
         for (index, moment) in moments.iter().enumerate().filter(|(_, m)| m.place == Place::NoObject && !m.hits.is_empty()) {
@@ -223,7 +252,9 @@ impl<'a> Reanchor<'a> {
             for index in &members {
                 steps[*index] = circle.step;
             }
-            if let [only] = members[..] {
+            if let [only] = members[..]
+                && !held.contains(&circle.moment)
+            {
                 partners[only] = Some(circle.moment);
             }
         }
@@ -378,6 +409,16 @@ impl<'a> Reanchor<'a> {
             }
         }
         next
+    }
+}
+
+impl Hitsounds {
+    /// The objects at `places` are not in the map any more: hits there have none.
+    pub fn take_off(&mut self, places: &HashSet<Place>) {
+        for moment in self.moments.iter_mut().filter(|moment| places.contains(&moment.place)) {
+            moment.place = Place::NoObject;
+            moment.baseline = None;
+        }
     }
 }
 
@@ -624,7 +665,7 @@ mod tests {
         }
         let file = make_file(&format!("100,192,1000,1,0,0:0:0:0:\r\n256,192,{},1,8,0:0:0:0:\r\n", 3000 + step));
         let incoming = dec(&file);
-        let own = BTreeMap::from([(3000, OwnCircle { moment: 1, step })]);
+        let own = BTreeMap::from([(3000, OwnCircle { moment: 1, step, stands_for: None })]);
         Reanchor::new(&incoming).with_own_circles(&file, own).apply(&mut hits);
         hits
     }

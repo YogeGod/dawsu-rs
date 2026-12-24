@@ -149,6 +149,23 @@ impl roll::Roll {
         self.drag.is_some() || self.velocity.is_some() || self.vel_paint.is_some() || self.ramp.is_some() || self.vel_handles.is_active()
     }
 
+    /// The keysounds changed without the roll, as a recording does. A drag ends first.
+    pub fn is_stale(&self, app: &Application) -> bool {
+        !self.has_active_stroke() && self.summary.as_deref().is_some_and(|shown| shown.revision != app.keysounds_revision())
+    }
+
+    /// Reads the notes again. New ones can change the numbers of the others, so the selected notes
+    /// are found by their time and pitch.
+    pub fn read_again(&mut self, app: &mut Application) {
+        let (track, picked) = (self.last_track_id, self.selected_indices());
+        let notes = self.summary.as_deref().and_then(keysounds::Summary::active).map_or(&[][..], |track| track.notes.as_slice());
+        let selected: Vec<(f64, u8)> = notes.iter().filter(|n| picked.contains(&n.index)).map(|n| (n.start_ms, n.pitch)).collect();
+        self.refresh(app);
+        if !selected.is_empty() && self.last_track_id == track {
+            select_matching_notes(self, &selected);
+        }
+    }
+
     /// Cancels any active roll/velocity gesture without clearing note selection (C2).
     pub fn cancel_active_stroke(&mut self) -> bool {
         let had = self.has_active_stroke();

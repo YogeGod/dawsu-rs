@@ -223,9 +223,11 @@ impl Application {
     }
 
     /// Puts the recovery copy that the open difficulty came from away.
-    fn archive_restored_copy(&self) {
-        if let Some(id) = &self.recovery.restored_recovery {
-            let _ = recovery::archive(&self.shell.data_root, id);
+    pub(crate) fn archive_restored_copy(&mut self) {
+        if let Some(id) = &self.recovery.restored_recovery
+            && recovery::archive(&self.shell.data_root, id).is_ok()
+        {
+            self.recovery.restored_recovery = None;
         }
     }
 
@@ -248,6 +250,11 @@ impl Application {
             OpenFailed::Ask(question) => {
                 self.shell.status = "This project has unsaved work.".into();
                 self.doc_session.project_question = Some(question);
+                None
+            }
+            OpenFailed::AskMoved(question) => {
+                self.shell.status = question.title().into();
+                self.doc_session.moved_question = Some(question);
                 None
             }
         }
@@ -339,9 +346,13 @@ impl Application {
         Some((settings, keysounds, missing))
     }
 
-    /// After a plug-in scan: loads the plug-ins that the open project lacked and that are there now.
+    /// After a plug-in scan: loads the plug-ins that the open map or project lacked and that are there now.
     pub(crate) fn find_project_plugins(&mut self) {
         if self.doc_session.project_file.is_none() {
+            // Only opened keysounds can lack a plug-in there.
+            if self.find_keysound_plugins() {
+                self.spawn_keysound_vst3_restore();
+            }
             return;
         }
         // The effects that are there load again too, and must not lose what was set in their windows.

@@ -477,7 +477,7 @@ impl Roll {
                     let path = || payload["path"].as_str().unwrap_or_default().to_string();
                     let told = match payload["kind"].as_str() {
                         Some("load_soundfont") => Some(("SoundFont loaded", path())),
-                        Some("load_dawsuks") => Some(("Opened Keysound project", path())),
+                        Some("load_dawsuks") => Some(("Keysound tracks opened", app.status().to_string())),
                         Some("sync_to_objects") => {
                             self.summary.as_ref().and_then(|s| s.sync_result.as_ref()).map(|r| ("Synced to beatmap objects", sync_text(r)))
                         }
@@ -1143,16 +1143,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
         });
 
         ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            if crate::inspector::button(ui, true, if summary.dirty { "Save keysound project •" } else { "Save keysound project" }).clicked() {
-                asks.push(Ask::Send(json!({ "kind": "save_dawsuks" })));
-            }
-            if crate::inspector::button(ui, true, "Open…").clicked()
-                && let Some(path) = rfd::FileDialog::new().set_title("Open Keysound project").add_filter("dawsu! Keysound project", &["dawsuks"]).pick_file()
-            {
-                asks.push(Ask::Send(json!({ "kind": "load_dawsuks", "path": path.to_string_lossy() })));
-            }
-        });
+        ui.horizontal_wrapped(|ui| crate::keysound_files::inspector_buttons(ui, app, summary.dirty, &mut asks));
     });
     crate::inspector::static_grip(ui, top);
     for ask in asks {

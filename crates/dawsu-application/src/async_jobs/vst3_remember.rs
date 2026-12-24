@@ -9,6 +9,8 @@
 use crate::Application;
 use crate::keysound_session;
 use crate::preferences::LastVst3Instrument;
+use crate::project::SessionSettings;
+use crate::project_file::{LocalPlaces, find_missing};
 use crate::vst3::{PluginRole, PluginWarningQueue};
 use dawsu_audio_instruments::host::{HostSession, ProcessTransport, Vst3HostConfig};
 use std::collections::HashMap;
@@ -208,9 +210,32 @@ impl Application {
         Some(Err("Keysounds VST3 load was cancelled.".into()))
     }
 
+    /// Puts the plug-ins that were scanned here in the keysound tracks that only name one, because it
+    /// was not here when they came out of a file. This is no change of the mapper: a Save keeps it,
+    /// and until then each open finds them again. True when there was one.
+    pub(crate) fn find_keysound_plugins(&mut self) -> bool {
+        let is_name = |path: &str| is_vst3_path(path) && !std::path::Path::new(path).is_absolute();
+        let mut tracks = self.keysound.keysounds.document.tracks.iter();
+        if !tracks.any(|track| track.instrument.soundfont_path.as_deref().is_some_and(is_name)) {
+            return false;
+        }
+        let here = LocalPlaces { plugins: self.plugins.vst3.scanned_plugins(), files: None };
+        let mut found = self.keysound.keysounds.clone();
+        find_missing(&mut SessionSettings::default(), &mut found, here);
+        if found == self.keysound.keysounds {
+            return false;
+        }
+        self.keysound.keysounds = found;
+        let history = &mut self.keysound.keysound_history;
+        history.revision = history.revision.saturating_add(1);
+        self.bump_view_revision();
+        true
+    }
+
     /// Loads the saved VST3 instrument of every keysound track again, in the background and
     /// without a library scan. Replaces any restore still running for an earlier map.
     pub(crate) fn spawn_keysound_vst3_restore(&mut self) {
+        self.find_keysound_plugins();
         let jobs = &mut self.jobs.async_jobs.keysound_vst3_restore;
         jobs.cancel.store(true, Ordering::Relaxed);
         jobs.rx = None;

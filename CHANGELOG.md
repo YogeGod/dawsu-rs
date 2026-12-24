@@ -4,12 +4,21 @@
 
 ## Unreleased
 
+- **Rename a difficulty or move a map, and everything is still there.** Open it under its new name or from its new folder, also after **Edit externally** in osu!lazer or when the whole Songs folder moved. Lanes, layers, faders, keysounds and what Export remembers come along for every difficulty, also for those you only exported to. When dawsu! is not sure about your lanes and hits, it asks first.
+- When osu! renames the open difficulty, dawsu! opens it under the new name. With unsaved hits it stays open, and a message says what to do.
+- **Locate…** brings back the work of every difficulty, not only one. It never gives the work to another difficulty any more.
 - **Save the map in osu! and your layered hits stay separate in dawsu!**, also after a new offset. Hits that Save left out, links to saved hits and the circles dawsu! made come back too. When osu! changed some of the hits, dawsu! names their times and keeps a copy of your version.
 - **A Save that was cut off no longer blocks the map.** After a crash you open the map and save again. When some files are new and others still old, dawsu! asks once whether to put the old files back. The same counts for Export and **Revert mapset to original**. An antivirus program that holds a file for a moment no longer makes a Save fail.
 - **Export to osu! keeps newer hitsounds.** Add or change hitsounds in osu! after an export, and the next export from your project leaves them alone and brings the rest. The window counts them, and **Use the project's instead** gives the project the say. When dawsu! cannot tell which side is newer, the difficulty stays as it is until you switch it on.
 - **The Hitsound-only folder has every sound.** **Export…** now also puts the samples in it that were already in your mapset, so the folder sounds the same as your map. Export again into an older folder to add the sounds it misses.
 - **Keep my edits** works. When you save the map in osu! while you have unsaved hits in dawsu!, it puts them on the new version, and **Ctrl+S** works after it. Before, every Save was refused. dawsu! says how many of your hits have no object any more, and asks before the sound of a slider that moved is dropped.
-- With Live Sync, a hitsound difficulty no longer gets a second circle at a time where you drew a hit.
+- With Live Sync, a hitsound difficulty no longer gets a second circle at a time where you drew a hit, or a hitnormal that you did not draw.
+- **Save** works after you erase two hits that played in the same millisecond.
+- What you record with a MIDI keyboard lands only in the view you play in: in Keysounds in the track, in Hitsounds and Drums on the lanes. Before, a melody for a keysound track also left hits on lanes that were not on the screen.
+- **Open keysound project…** copies the tracks of a `.dawsuks` file into the difficulty. They stay with it after Save, a switch or a restart, also in a project. **Ctrl+S** no longer writes into the file you opened, and one Ctrl+Z brings back the tracks that were there.
+- **Save keysounds as…** in the File menu, the instrument menu and the Inspector makes a `.dawsuks` file to share or to open in another difficulty.
+- A `.dawsuks` file from somebody else starts only plug-ins that dawsu! scanned on your computer, and opens no SoundFont from the network. dawsu! names what is missing and keeps its settings.
+- After a crash, unsaved keysounds come back too, also when you changed nothing else and inside a project. Before, the recovery copy had only the hits.
 - Time signatures, bookmarks and the song offset stay when dawsu! reloads a map that you saved in osu!. Before, changes since the last Save went back.
 - **Save your project as one file.** **File > Save project as…** makes a `.dawsuhs` file with the whole mapset, the song, your samples, lanes, effects, kit, Shared Base, volume curves and keysounds. Open it on any computer and go on where you were. Plug-ins, SoundFonts and videos are not in it: dawsu! names the ones that are missing and keeps their settings.
 - While a project is open, **Ctrl+S** saves into the file and the map in osu! stays as it is. dawsu! keeps the last five versions.

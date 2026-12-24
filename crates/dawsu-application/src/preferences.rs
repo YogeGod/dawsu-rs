@@ -517,10 +517,26 @@ fn default_songs_candidates() -> Vec<PathBuf> {
     candidates
 }
 
-/// How two Recent entries are compared: the `\\?\` prefix stripped, case folded only on Windows.
-fn recent_key(path: &Path) -> String {
+/// How two paths are compared: the `\\?\` prefix stripped, case folded only on Windows.
+pub(crate) fn recent_key(path: &Path) -> String {
     let shown = dawsu_foundation::display_path(path);
     if cfg!(windows) { shown.to_lowercase() } else { shown }
+}
+
+/// The rows of maps that moved get the new path, `(old, new)`. True when there was one.
+pub(crate) fn follow_recent(recent: &mut Vec<PathBuf>, moved: &[(PathBuf, PathBuf)]) -> bool {
+    let mut changed = false;
+    for row in recent.iter_mut() {
+        if let Some((_, new)) = moved.iter().find(|(old, _)| recent_key(old) == recent_key(row)) {
+            row.clone_from(new);
+            changed = true;
+        }
+    }
+    if changed {
+        let mut seen = std::collections::BTreeSet::new();
+        recent.retain(|row| seen.insert(recent_key(row)));
+    }
+    changed
 }
 
 /// Puts `path` first in Recent, dropping any other spelling of the same file, and keeps 20.

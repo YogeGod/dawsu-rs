@@ -454,3 +454,25 @@ fn an_emptied_circle_is_left_out_and_comes_back_empty_on_reopen() {
     assert_eq!(reopened.document().unwrap().composer.hitsounds().moment(dawsu_hitsounding::MomentId(0)).hits().count(), 0);
     assert_eq!(reopened.output_problems().len(), 1);
 }
+
+#[test]
+fn a_renamed_difficulty_keeps_its_loose_hits() {
+    let scratch = Scratch::new("renamed-loose-hit");
+    let folder = scratch.path("mapset");
+    std::fs::create_dir(&folder).unwrap();
+    let map = folder.join("a.osu");
+    let more: String = (1..12).map(|n| format!("{},192,{},1,0,0:0:0:0:\r\n", 20 * n, 1000 + 150 * n)).collect();
+    std::fs::write(&map, [LEFT_OUT_INDEXED_MAP, more.as_bytes()].concat()).unwrap();
+    wav(&folder.join("voice.wav"), 8192);
+    let mut app = Application::headless();
+    app.doc_session.project_root = Some(scratch.path("projects"));
+    open(&mut app, map.clone());
+    app.doc_session.document.as_mut().unwrap().composer.add(3000.0, SampleIdentity::File("voice.wav".into()), 80, 0.0);
+    save_through_summary(&mut app, scratch.path("backups"));
+    let has = |app: &Application| app.document().unwrap().composer.hitsounds().moments().iter().any(|m| m.time().ms() == 3000.0);
+    assert!(has(&reopen(&app, &map)), "nothing was renamed yet");
+    let renamed = folder.join("b.osu");
+    std::fs::rename(&map, &renamed).unwrap();
+    let app = reopen(&app, &renamed);
+    assert!(has(&app), "status={} warnings={:?}", app.shell.status, app.warnings());
+}

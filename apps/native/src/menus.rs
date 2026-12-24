@@ -22,7 +22,7 @@ pub enum Ask {
 }
 
 /// The menu rows (by id) the native app answers itself (a window, a file pick) instead of running a catalogue command.
-pub const WINDOWS: [&str; 39] = [
+pub const WINDOWS: [&str; 40] = [
     "sampleBrowser",
     "separateDrumsAi",
     "attachDrumStem",
@@ -54,6 +54,7 @@ pub const WINDOWS: [&str; 39] = [
     "deleteActiveLane",
     "openKeysoundProject",
     "saveKeysoundProject",
+    "saveKeysoundsAs",
     "exportMidi",
     "importManiaHitsounds",
     "reloadInOsu",
@@ -82,13 +83,14 @@ const WITHOUT_MAP: [&str; 13] = [
 ];
 
 /// Rows whose Tauri `enabled` rule is `"document"` (need a map and no running job; stay on in Keysounds mode and mid-stroke).
-const DOCUMENT_ROWS: [&str; 14] = [
+const DOCUMENT_ROWS: [&str; 15] = [
     "importMidi",
     "importManiaHitsounds",
     "exportOsz",
     "exportMidi",
     "openKeysoundProject",
     "saveKeysoundProject",
+    "saveKeysoundsAs",
     "reloadInOsu",
     "export",
     "exportToDifficulties",

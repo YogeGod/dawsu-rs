@@ -1,4 +1,4 @@
-use super::recorded_pending;
+use super::load::pending_in;
 use crate::{Application, ExportSettings, OpenSource, RecoveryOffer, keysound_session, project, recovery};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -9,7 +9,8 @@ impl Application {
     /// Writes the last completed state, even if the live editor was interrupted mid-edit. Once
     /// it is on disk, this session's timed copy is removed, so one card is left.
     pub fn write_recovery_copy(&mut self) -> Result<Option<RecoveryOffer>, String> {
-        let result = self.recovery.checkpoint.as_ref().map(|copy| copy.write(&self.shell.data_root)).transpose();
+        let keysounds = recovery::UnsavedKeysounds::of(self);
+        let result = self.recovery.checkpoint.as_ref().map(|copy| copy.write_with(&self.shell.data_root, keysounds, || Ok(()))).transpose();
         if let Ok(Some(_)) = &result {
             self.drop_autosave();
         }
@@ -21,7 +22,7 @@ impl Application {
     #[doc(hidden)]
     pub fn autosave_recovery(&mut self, now: std::time::Instant) {
         self.finish_autosave(false);
-        if !self.has_unsaved_edits() {
+        if !self.needs_recovery_copy() {
             if self.recovery.autosave_id.is_some() || self.recovery.autosave_job.is_some() {
                 self.drop_autosave();
             }
@@ -44,18 +45,24 @@ impl Application {
         if !self.is_stroke_open() {
             self.refresh_recovery_edit();
         }
-        if self.has_unsaved_edits() && !self.jobs.busy && !self.is_stroke_open() {
+        if self.needs_recovery_copy() && !self.jobs.busy && !self.is_stroke_open() {
             self.start_autosave(std::time::Instant::now());
             self.finish_autosave(true);
         }
     }
 
+    /// What a recovery copy made now would hold.
+    pub(crate) fn autosave_key(&self) -> Option<recovery::AutosaveKey> {
+        let keysounds = self.has_dirty_keysounds().then_some(self.keysound.keysound_history.revision);
+        self.recovery.checkpoint.as_ref().map(|copy| (copy.autosave_key(), keysounds))
+    }
+
     fn start_autosave(&mut self, now: std::time::Instant) {
-        let Some(checkpoint) = &self.recovery.checkpoint else { return };
-        let key = checkpoint.autosave_key();
+        let (Some(checkpoint), Some(key)) = (&self.recovery.checkpoint, self.autosave_key()) else { return };
         if self.recovery.autosaved_key == Some(key) {
             return;
         }
+        let keysounds = recovery::UnsavedKeysounds::of(self);
         // A failed write is tried again at the next interval, not on the next poll.
         self.recovery.autosave_last = Some(now);
         let snapshot = checkpoint.clone();
@@ -66,7 +73,7 @@ impl Application {
         let hold = self.recovery.autosave_write_hold.clone();
         let (send, rx) = mpsc::channel();
         let handle = std::thread::spawn(move || {
-            let result = snapshot.write_with(&root, || {
+            let result = snapshot.write_with(&root, keysounds, || {
                 if worker_cancel.load(Ordering::Relaxed) {
                     return Err("The recovery copy was cancelled.".into());
                 }
@@ -319,7 +326,9 @@ impl Application {
         let Some(document) = self.doc_session.document.as_mut() else { return };
         let Some(mapset) = document.path.parent().map(Path::to_path_buf) else { return };
         // A recovery copy that can't be read may list any of them: none is forgotten.
-        let Some(keep) = keep.or_else(|| recorded_pending(project_root.as_deref(), &self.shell.data_root, &mapset)) else { return };
+        // The difficulty counts also when its file is gone.
+        let read = || pending_in(project_root.as_deref(), &self.shell.data_root, &mapset, vec![document.path.clone()]);
+        let Some(keep) = keep.or_else(read) else { return };
         document.pending.forget_all_but(&keep);
     }
 

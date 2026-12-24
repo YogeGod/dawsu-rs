@@ -37,6 +37,11 @@ pub(crate) fn load(
     mut recovery: Option<recovery::RecoveryCopy>,
 ) -> Result<Loaded, String> {
     let mut document = Document::read_matching(path, recovery.as_ref())?;
+    // Unsaved keysounds alone wait until the difficulty is open, which then opens as usual.
+    let only_keysounds = recovery.take_if(|copy| copy.only_keysounds());
+    if let Some(copy) = &only_keysounds {
+        copy.check_name(data_root, &document)?;
+    }
     let mapset = document.path.parent().ok_or("Missing mapset folder")?.to_path_buf();
     document.pending = pending::Pending::for_mapset(data_root, &mapset);
     document.presence = Some(
@@ -62,7 +67,7 @@ pub(crate) fn load(
         }
     }
     // After a stopped cleanup is back under its names, so that no sound counts as gone.
-    let cut_off = settle::look(data_root, &mapset, settle::Clear::OnOpen);
+    let cut_off = settle::look(data_root, &mapset, if recovery.is_some() { settle::Clear::Restoring } else { settle::Clear::OnOpen });
     let mut warnings = dawsu_hitsounding::rules::compatibility_warnings(&document.file);
     // A recovery copy's pending files come back first, so every hit it restores finds its sound.
     if let Some(copy) = &recovery {
@@ -383,22 +388,29 @@ pub(crate) fn load(
         samples,
         warnings,
         note,
-        recovery,
+        recovery: recovery.or(only_keysounds),
         outgoing_keep: None,
         extra_imported: Vec::new(),
         belongs: crate::open_project::Belongs::Map,
         cut_off,
+        moved: Default::default(),
     })
 }
 
 /// The pending files a record still lists for this mapset: the project of any of its
 /// difficulties, or a recovery copy not yet restored. Lowercased names. `None` when a recovery
-/// copy can't be read: it could list any name.
+/// copy can't be read: it could list any name. A difficulty that osu! renamed counts under its old name.
 pub(crate) fn recorded_pending(project_root: Option<&Path>, data_root: &Path, mapset: &Path) -> Option<BTreeSet<String>> {
+    let gone = project_root.map(|root| crate::project_file::moved::gone_difficulties(root, data_root, mapset));
+    pending_in(project_root, data_root, mapset, gone.unwrap_or_default())
+}
+
+/// [`recorded_pending`] with only these of the difficulties that are gone.
+pub(super) fn pending_in(project_root: Option<&Path>, data_root: &Path, mapset: &Path, gone: Vec<PathBuf>) -> Option<BTreeSet<String>> {
     let mut names = BTreeSet::new();
     let entries = std::fs::read_dir(mapset).map(|entries| entries.filter_map(Result::ok).map(|e| e.path()).collect::<Vec<_>>()).unwrap_or_default();
     if let Some(root) = project_root {
-        for map in entries.iter().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu"))) {
+        for map in entries.iter().chain(&gone).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu"))) {
             if let Ok(project) = project::Project::load(root, None, map) {
                 names.extend(project.settings.pending_samples.iter().flatten().map(|file| file.name.to_ascii_lowercase()));
             }

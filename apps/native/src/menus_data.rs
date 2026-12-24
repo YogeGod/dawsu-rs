@@ -71,6 +71,7 @@ pub const MENUS: [(&str, &[Row]); 6] = [
             Row::Item { id: "save", label: "Save", command: Some("save") },
             Row::Item { id: "saveProjectAs", label: "Save project as…", command: None },
             Row::Item { id: "saveKeysoundProject", label: "Save keysound project", command: None },
+            Row::Item { id: "saveKeysoundsAs", label: "Save keysounds as…", command: None },
             Row::Item { id: "reloadInOsu", label: "Reload in osu!", command: None },
             Row::Item { id: "export", label: "Export…", command: None },
             Row::Submenu {

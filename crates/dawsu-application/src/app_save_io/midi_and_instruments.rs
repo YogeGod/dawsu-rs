@@ -2,6 +2,11 @@ use crate::{Application, ManiaImportReport, MidiImportOptions, MidiImportOutcome
 use dawsu_foundation::{SampleIdentity, SongTime};
 use std::path::{Path, PathBuf};
 
+/// `12 notes` for a take in the keysound track, `12 hits` for one on the lanes.
+fn recorded_count(count: usize, keysounds: bool) -> String {
+    format!("{count} {}{}", if keysounds { "note" } else { "hit" }, if count == 1 { "" } else { "s" })
+}
+
 impl Application {
     /// Imports selected MIDI tracks into the active document as one undo step.
     pub fn apply_midi_import(
@@ -115,6 +120,7 @@ impl Application {
         midi_import::export_midi_file(path, &document.composer, bpm, ks)
     }
 
+    /// Places a take in the view it was played in: in Keysounds in the track, else on the lanes.
     fn commit_captured_midi_and_taps(
         &mut self,
         notes: Vec<midi_record::RecordedMidiNote>,
@@ -124,6 +130,15 @@ impl Application {
         retrospective: bool,
         mut lanes: Vec<Option<dawsu_foundation::SampleIdentity>>,
     ) -> Result<midi_record::RetrospectiveCaptureStatus, String> {
+        if self.keysound.keysounds_playback {
+            // Taps are for lanes, so they wait until the lanes show again.
+            if retrospective {
+                taps.into_iter().for_each(|tap| self.keysound.midi_recorder.retrospective.push_tap(tap));
+            } else {
+                self.keysound.tap_recorded_hits.extend(taps);
+            }
+            return Ok(midi_record::RetrospectiveCaptureStatus { committed_hits: 0, committed_keysounds: self.record_into_track(&notes) });
+        }
         let routes = self
             .editor_view
             .drum_inputs
@@ -145,7 +160,6 @@ impl Application {
             }
         }
         let mut committed_hits = 0usize;
-        let mut committed_keysounds = 0usize;
         if retrospective {
             if (!notes.is_empty() || !taps.is_empty())
                 && let Some(doc) = self.doc_session.document.as_mut()
@@ -211,25 +225,69 @@ impl Application {
             self.sync_audio();
         }
 
-        if !notes.is_empty() {
-            let target_tid = self
-                .keysound
-                .keysound_history
-                .active_track_id
-                .filter(|id| self.keysound.keysounds.document.tracks.iter().any(|t| t.id == *id))
-                .or_else(|| self.keysound.keysounds.document.tracks.first().map(|t| t.id));
-            if let Some(tid) = target_tid {
-                let before = self.keysound.keysounds.document.clone();
-                let ks_added = midi_record::commit_to_keysounds(&notes, &mut self.keysound.keysounds, tid, 200.0);
-                if ks_added > 0 {
-                    self.keysound.keysound_history.record(before);
-                    self.keysound.keysound_history.active_track_id = Some(tid);
-                    committed_keysounds = ks_added;
-                }
+        Ok(midi_record::RetrospectiveCaptureStatus { committed_hits, committed_keysounds: 0 })
+    }
+
+    /// Adds recorded notes to the active keysound track, or to a new one, in one Undo step.
+    fn record_into_track(&mut self, notes: &[midi_record::RecordedMidiNote]) -> usize {
+        if notes.is_empty() {
+            return 0;
+        }
+        let before = self.keysound.keysounds.document.clone();
+        let active = self.keysound.keysound_history.active_track_id.filter(|id| before.tracks.iter().any(|t| t.id == *id));
+        let track = active.or_else(|| before.tracks.first().map(|t| t.id)).unwrap_or_else(|| self.keysounds_add_track("Keysound Track", None));
+        let added = midi_record::commit_to_keysounds(notes, &mut self.keysound.keysounds, track, 200.0);
+        if added == 0 {
+            self.keysound.keysounds.document = before;
+            return 0;
+        }
+        self.keysound.keysound_history.record(before);
+        self.keysound.keysound_history.active_track_id = Some(track);
+        crate::keysound_ops::on_document_changed(self, false);
+        self.bump_view_revision();
+        added
+    }
+
+    /// The view is about to change while recording: what was played so far lands in the view it was
+    /// played in. Recording goes on.
+    pub(crate) fn commit_take_so_far(&mut self) {
+        if !self.tap_recording_armed() {
+            return;
+        }
+        let for_track = self.keysound.keysounds_playback;
+        let (notes, lanes) = self.keysound.midi_recorder.take_so_far(for_track);
+        let taps = if for_track { Vec::new() } else { std::mem::take(&mut self.keysound.tap_recorded_hits) };
+        self.place_take(notes, taps, lanes, " Still recording.");
+    }
+
+    /// Taps whose recording ended in Keysounds go to their lanes once these show again.
+    pub(crate) fn place_waiting_taps(&mut self) {
+        if !self.tap_recording_armed() {
+            let taps = std::mem::take(&mut self.keysound.tap_recorded_hits);
+            self.place_take(Vec::new(), taps, Vec::new(), "");
+        }
+    }
+
+    fn place_take(&mut self, notes: Vec<midi_record::RecordedMidiNote>, taps: Vec<midi_record::RecordedTap>, lanes: Vec<Option<SampleIdentity>>, after: &str) {
+        if notes.is_empty() && taps.is_empty() {
+            return;
+        }
+        let divisor = self.document().map(|d| d.composer.spacing.divisions());
+        match self.commit_captured_midi_and_taps(notes, taps, None, divisor, false, lanes) {
+            Ok(summary) => {
+                let count = summary.committed_hits.max(summary.committed_keysounds);
+                self.shell.status = if count > 0 {
+                    format!("Recorded {}.{after}", recorded_count(count, self.keysound.keysounds_playback))
+                } else {
+                    format!("No notes were recorded.{after}")
+                };
+            }
+            Err(error) => {
+                self.keysound.midi_recorder.wait_for_lanes();
+                self.shell.error = Some(error);
             }
         }
-
-        Ok(midi_record::RetrospectiveCaptureStatus { committed_hits, committed_keysounds })
+        self.bump_view_revision();
     }
 
     pub(super) fn monitor_live_midi_event(&mut self, ev: &dawsu_audio_instruments::MidiInputEvent) {
@@ -296,8 +354,8 @@ impl Application {
         Ok(name)
     }
 
-    /// Captures buffered unarmed MIDI notes and keyboard taps into the active difficulty /
-    /// keysound track in one Undo step.
+    /// Captures buffered unarmed MIDI notes and keyboard taps in one Undo step: on the lanes, or in
+    /// the keysound track while Keysounds shows.
     pub fn capture_retrospective(
         &mut self,
         drum_map: Option<&dawsu_hitsounding::drums::DrumMap>,
@@ -348,19 +406,27 @@ impl Application {
             let lanes = std::mem::take(&mut self.keysound.midi_recorder.lanes);
             let summary = self.commit_captured_midi_and_taps(notes, taps, drum_map, snap_divisor, false, lanes)?;
             let committed = summary.committed_hits.max(summary.committed_keysounds);
-            self.shell.status = if committed > 0 { format!("Recorded {committed} hits.") } else { "Recording stopped.".into() };
+            let keysounds = self.keysound.keysounds_playback;
+            self.shell.status = if committed > 0 { format!("Recorded {}.", recorded_count(committed, keysounds)) } else { "Recording stopped.".into() };
             self.bump_view_revision();
-            return Ok(midi_record::MidiRecordStatus { armed: false, port_name, buffered_notes: 0, committed_notes: committed });
+            return Ok(midi_record::MidiRecordStatus { armed: false, port_name, buffered_notes: 0, committed_notes: committed, keysounds });
         }
         let port_name = self.keysound.midi_recorder.arm(port_index)?;
         self.keysound.tap_recording_armed = true;
-        self.keysound.tap_recorded_hits.clear();
+        self.forget_earlier_taps();
         self.shell.status = match &port_name {
             Some(name) => format!("MIDI recording armed ({name}). Press Space to play and record."),
             None => "Tap recording armed. Press Space and tap AÃ¢â‚¬â€œ; (Esc or Stop to finish).".into(),
         };
         self.bump_view_revision();
-        Ok(midi_record::MidiRecordStatus { armed: true, port_name, buffered_notes: 0, committed_notes: 0 })
+        Ok(midi_record::MidiRecordStatus { armed: true, port_name, buffered_notes: 0, committed_notes: 0, keysounds: self.keysound.keysounds_playback })
+    }
+
+    /// A new recording starts without old taps. Those that wait for the lanes to show stay.
+    fn forget_earlier_taps(&mut self) {
+        if !self.keysound.keysounds_playback {
+            self.keysound.tap_recorded_hits.clear();
+        }
     }
 
     /// True while live keyboard tap-recording (or MIDI recording) is armed.
@@ -434,7 +500,8 @@ impl Application {
     /// Ends a keyboard tap-record pass, as stopping playback does: its taps land on the timeline as
     /// one Undo step and recording stays armed for the next pass. Armed MIDI keeps committing on disarm.
     pub fn commit_tap_take(&mut self) {
-        if !self.keysound.tap_recording_armed || self.keysound.midi_recorder.armed || self.keysound.tap_recorded_hits.is_empty() {
+        let waiting = self.keysound.keysounds_playback;
+        if !self.keysound.tap_recording_armed || self.keysound.midi_recorder.armed || self.keysound.tap_recorded_hits.is_empty() || waiting {
             return;
         }
         let taps = std::mem::take(&mut self.keysound.tap_recorded_hits);
@@ -464,7 +531,9 @@ impl Application {
             let lanes = std::mem::take(&mut self.keysound.midi_recorder.lanes);
             let summary = self.commit_captured_midi_and_taps(notes, taps, None, None, false, lanes)?;
             let committed = summary.committed_hits.max(summary.committed_keysounds);
-            self.shell.status = if committed > 0 {
+            self.shell.status = if committed > 0 && self.keysound.keysounds_playback {
+                format!("Recorded {}. Press Ctrl+Z to undo.", recorded_count(committed, true))
+            } else if committed > 0 {
                 format!("Recorded {committed} tap{}. Press Ctrl+Z to undo.", if committed == 1 { "" } else { "s" })
             } else {
                 "Tap recording stopped.".into()
@@ -473,7 +542,7 @@ impl Application {
             return Ok(midi_record::TapRecordStatus { armed: false, buffered_taps: 0, committed_taps: committed });
         }
         self.keysound.tap_recording_armed = true;
-        self.keysound.tap_recorded_hits.clear();
+        self.forget_earlier_taps();
         self.shell.status = "Tap recording armed. Press Space and tap AÃ¢â‚¬â€œ; (Esc or Stop to finish).".into();
         self.bump_view_revision();
         Ok(midi_record::TapRecordStatus { armed: true, buffered_taps: 0, committed_taps: 0 })

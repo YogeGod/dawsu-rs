@@ -6,12 +6,13 @@ Windows Rust + egui 0.37 osu! hitsounding & keysounding DAW (GitHub `YogeGod/daw
 Model policy: Opus 5.6 (`opus`) for all slices and subagents (`medium` default effort; `high` on complex DSP/rendering slices; `low` on `crate-scout`). Plan and PR reviews: Opus 5.6 at `xhigh` in a fresh session (owner, 2026-12-22).
 
 ## Build & Verify Commands (Prefer Targeted Crate Scope)
+On the owner's PC, run these through the build line (see Owner rules). Leave out the two check commands when the tests compile the same crates.
 - Fast check: `cargo check -p <crate> --message-format=short`
 - Workspace check: `cargo check --workspace --tests --message-format=short`
 - Crate tests: `cargo nextest run -p <crate>` (or `cargo test -p <crate> --quiet`)
 - Headless UI gate: `cargo nextest run -p dawsu-native` (GPU group serialized in `.config/nextest.toml`)
 - Lint: `cargo clippy --workspace --all-targets -- -D warnings`
-- Feature-gate check: `cargo check --workspace --no-default-features`
+- Feature-gate check: `cargo check -p dawsu-native --no-default-features` (a `--workspace` check still builds the editor with osu!'s default sounds)
 
 ## Non-Negotiable Guardrails
 1. **ADR 0024 Crate Boundaries**: `dawsu-audio` and `dawsu-osu-format` must NEVER depend on the UI app `dawsu-native`. Keep presentation in `apps/native`, orchestration/snapshots/undo in `dawsu-application`, rules/matching/diagnostics in `dawsu-hitsounding`, keysound domain in `dawsu-keysounding`, DSP/clock in `dawsu-audio`, VST3/SF2/SFZ in `dawsu-audio-instruments`, `.osu` AST/round-trip in `dawsu-osu-format`.
@@ -21,11 +22,12 @@ Model policy: Opus 5.6 (`opus`) for all slices and subagents (`medium` default e
 5. **No Weakened Tests / No `cargo clean`**: Never delete or weaken tests to pass gates. Never run `cargo clean`.
 
 ## Compact Instructions
-When compacting, preserve: active slice ID from `roadmap-tasks.json`, modified file list, exact test/clippy failures, and any open ADR/RC constraints.
+When compacting, preserve: the current task and its plan file, the branch, the modified file list, exact test/clippy failures, and any open ADR/RC constraints.
 
 ## Owner rules
 - **PR branches may be pushed.** Every change merges into `main` through a GitHub PR, except rule and docs changes (next line). Use the T3 Code pull request tools. Never force push.
 - **Rule and docs changes skip the PR (owner, 2026-12-23).** When a change touches only Markdown files, commit it on current `origin/main` and push it straight to `main`, with no PR, full gate or review. Run `git diff --check` first. Anything else in the same change, such as code, scripts, settings or CI, needs the PR.
+- **PR text in plain English (owner, 2026-12-23).** Gemini Helium at medium effort (`antigravity` / `gemini-helium`, `thought_level: "medium"`) rewrites the title and description of every pull request in plain English. Give it the facts, with every limit and everything that was not tried, and compare its text with them before posting. The review comment of the merge gate keeps its form.
 - **One thread builds at a time (owner, 2026-12-23).** When several threads work on this repo, one builds and tests. Another may write code meanwhile, without cargo builds or tests. The owner, or the thread they put in charge, sets the order. A paused thread commits its work, stops its own background tasks and waits for GO.
 - **Builds on the owner's PC** go through the build line of the `dawsu-parallel-builds` skill: one queued command per work folder, and no separate compile check when the tests compile the same crates. Never download, unpack or run internet files in `E:\dev-caches`: the antivirus skips that folder.
 - **One full check per merge, not per step (owner, 2026-12-23).** Small steps that build on each other share a PR when they are finished close together. Until the step below is settled, run only the tests of what you changed.

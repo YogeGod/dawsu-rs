@@ -147,7 +147,7 @@ pub fn find_unused_sounds(request: UnusedSoundsRequest) -> Result<UnusedSounds, 
             *name = name.replace('\\', "/");
         }
     }
-    let mut projects = project_texts(project_root.as_deref(), &root, Some(&found.map));
+    let mut projects = project_texts(project_root.as_deref(), &data_root, &root, Some(&found.map));
     projects.push(keysounds);
     let rules = KeepRules { used: &used, other_mode_indexes: &other_mode_indexes, projects: &projects, own_project: None, copies: &copies };
     for name in listing.into_iter().filter(|name| is_audio(name)) {

@@ -96,7 +96,7 @@ Export to `[Easy]`, take a clap away there in osu!'s editor or in dawsu!, and ex
 - A new object gets the hits of the open difficulty, and the row says when it had a sound of its own. Where no hit lands, it keeps its whistle, finish, clap or sound file.
 - **The first export** to a difficulty with hitsounds replaces them. Click **Keep mine** in its row to keep them, also parts that are quieter or have another sample set than the rest of the difficulty. With **Also export to my difficulties** on, Ctrl+S leaves such a difficulty out until you export to it once. An `.osz` or a hitsound-only folder does not count as that, so dawsu! asks again after it.
 - While a volume curve is on, the curve sets the volumes and only your sounds stay.
-- **Revert mapset to original…** starts over: the next export counts as the first one. It does too after you rename a difficulty or move the mapset folder, and when a guest mapper sends a version with other objects.
+- **Revert mapset to original…** starts over: the next export counts as the first one. It does too when a guest mapper sends a version with other objects. After you rename a difficulty or move the mapset folder, dawsu! still knows your changes, unless you also changed much of it in osu!.
 
 ### Where it goes
 
