@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+
+dawsu_path=~/.local/share/dawsu/dawsu.bin
+#pipewire=PIPEWIRE_LATENCY=32/48000
+
+#export $pipewire
+
+exec $dawsu_path
