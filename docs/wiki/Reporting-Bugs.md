@@ -15,7 +15,7 @@ Found a bug, crash, audio glitch, or export issue in **dawsu!**? Clear reports h
 
 ## 2. Grab Your Crash Logs (If dawsu! Crashed or Panicked)
 
-When dawsu! encounters an unexpected error, it writes a timestamped report (with version, thread, message, and backtrace) to `crash.log` (rotating to `crash.log.1` at `512 KiB`) inside `%LOCALAPPDATA%\dawsu-rs`.
+When dawsu! encounters an unexpected error, it writes a timestamped report (with version, thread, message, and backtrace) to `crash.log` (rotating to `crash.log.1` at `512 KiB`) inside `%LOCALAPPDATA%\dawsu-rs`, on Linux inside `~/.local/share/dawsu`.
 
 1. Reopen dawsu! and click **Help → Open crash log folder** (available right from the Start screen menu bar without loading a map — or **Preferences → Updates → Open crash logs folder**).
 2. Open `crash.log` in Notepad or any text editor and copy the newest `=== dawsu! crash report ===` entry at the bottom.
@@ -29,11 +29,11 @@ When dawsu! encounters an unexpected error, it writes a timestamped report (with
 
 | Item | What helps most |
 | :--- | :--- |
-| **dawsu! version** | Found in **Preferences → Updates** or the installer/ZIP filename (for example `v2.4.0-beta.1`). |
+| **dawsu! version** | Found in **Preferences → Updates** or the installer/ZIP filename (for example `v2.5.0-beta.1`). |
 | **Install method & OS** | Windows Setup installer, Portable ZIP or Linux package, your Windows or Linux version (on Linux also your graphics card), and osu! client (**osu!stable**, **osu!lazer**, or both). |
 | **Steps to reproduce** | Numbered steps from opening dawsu!. Note whether it also happens on **Practice mapset** — that makes reproducing it instant. |
 | **Expected vs. actual** | What you expected vs. what happened (include the exact text from any error popup, status bar notice, or **Read-back check failed** message). |
-| **Audio / VST3 / MIDI** | Selected **Backend** (`WASAPI`, `DirectSound`, `MME`), **Device**, and **Buffer (ms)** from **Preferences → Audio output**, plus the exact VST3 plugin or MIDI controller model. |
+| **Audio / VST3 / MIDI** | Selected **Backend** (`WASAPI`, `DirectSound` or `MME`; `System` on Linux), **Device**, and **Buffer (ms)** from **Preferences → Audio output**, plus the exact VST3 plugin or MIDI controller model. |
 | **Screenshots / `.osu`** | Dragging in a screenshot or pasting the affected `[TimingPoints]` / `[HitObjects]` lines helps tremendously. |
 
 > [!NOTE]

@@ -92,15 +92,17 @@ Beta builds are not commercially code-signed yet. Always download directly from 
 
 ### How do updates work?
 
-By default, dawsu! checks GitHub Releases quietly when it launches (you can toggle **Check for updates automatically** in **Preferences → Updates**). Both the Setup installer and Portable ZIP are always verified against `SHA256SUMS.txt` before installing on close. See [PRIVACY.md](../../PRIVACY.md) for what the update check sends.
+By default, dawsu! checks GitHub Releases quietly when it launches (you can toggle **Check for updates automatically** in **Preferences → Updates**). On Windows, dawsu! can install the new version for you when you close it. It checks the Setup installer or Portable ZIP against `SHA256SUMS.txt` first. See [PRIVACY.md](../../PRIVACY.md) for what the update check sends.
 
 ### Can I switch between osu! editor shortcuts and DAW shortcuts?
 
 Yes — open **Preferences → General** (or **Preferences → Shortcuts**) to switch between **osu! editor controls** and **DAW-like keys** anytime, rebind individual commands, or press <kbd>Ctrl</kbd>+<kbd>K</kbd> (**View → Command palette…**) to run any action from the command palette.
 
-### Is macOS or Linux supported yet?
+### Does dawsu! run on Linux or macOS?
 
-Yes — Beta builds are published for **Windows 10/11 (x64)**, **macOS (ARM64 & Intel)**, and **Linux (x64)**. Third-party VST3 plugin hosting is Windows-only for now, while macOS and Linux run the built-in synth, SoundFonts, Sample Editor, and all core beatmap workflows natively.
+**Linux (x64):** yes, on Ubuntu 22.04, Debian 12, Fedora 36 and newer systems. Some things work on Windows only: third-party VST3 plugins, everything that talks to osu!stable (opening a map from its editor, reloading it after a Save, Live Sync's play and seek), and updates that install by themselves. On Linux, dawsu! tells you about a new version, and **Open release page** in **Preferences → Updates** takes you to the new package.
+
+**macOS:** not right now. The last macOS build is in [`v2.1.0-beta.1`](https://github.com/YogeGod/dawsu-rs/releases/tag/v2.1.0-beta.1).
 
 ---
 

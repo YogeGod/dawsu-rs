@@ -21,7 +21,7 @@ pub(crate) const TEXT_LABEL: &str = "Your report";
 pub(crate) const SHOT_LABEL: &str = "Screenshot of the window";
 pub(crate) const SHARE_SHOT_LABEL: &str = "Upload my screenshot publicly (it may show private info)";
 pub(crate) const VERSION_LABEL: &str = "App version";
-pub(crate) const SYSTEM_LABEL: &str = "Windows version";
+pub(crate) const SYSTEM_LABEL: &str = if cfg!(windows) { "Windows version" } else { "System version" };
 pub(crate) const LOG_LABEL: &str = "Crash log";
 pub(crate) const PREVIEW_LABEL: &str = "Show what goes in";
 pub(crate) const SAVE_LABEL: &str = "Save report";
@@ -387,7 +387,7 @@ impl ReportView {
         let has_log = matches!(self.log, LogState::Read(Some(_)));
         ui.add_enabled(has_log, egui::Checkbox::new(&mut self.keep_log, LOG_LABEL)).on_hover_text(&log_tip).on_disabled_hover_text(&log_tip);
         let preview =
-            ui.add(egui::Button::selectable(self.preview, PREVIEW_LABEL)).on_hover_text("The exact text of the report, with your Windows user name taken out.");
+            ui.add(egui::Button::selectable(self.preview, PREVIEW_LABEL)).on_hover_text("The exact text of the report, with your user name taken out.");
         if preview.clicked() {
             self.preview = !self.preview;
         }
@@ -436,7 +436,7 @@ impl ReportView {
             ui.add(egui::Label::new(RichText::new(text.as_str()).color(if *error { palette.warning } else { palette.accent })).wrap());
         }
         if let Some(dir) = self.saved.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf)
-            && ui.button(SHOW_FILE_LABEL).on_hover_text("Opens the reports folder in File Explorer.").clicked()
+            && ui.button(SHOW_FILE_LABEL).on_hover_text("Opens the reports folder.").clicked()
             && let Err(e) = (self.open)(Open::Folder(&dir))
         {
             self.status = Some((format!("The folder did not open: {e}"), true));

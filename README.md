@@ -44,7 +44,7 @@ Put your samples on a real timeline, right under your circles and waveform. Draw
 <br>
 
 > [!NOTE]
-> **2.4 Beta (`v2.4.0-beta.1`) — Windows (x64), osu!standard and osu!catch diffs** (Map Preview is osu!standard-only; osu!mania diffs can be imported as keysounds). New builds are Windows-only for now; the last macOS and Linux builds are in [`v2.1.0-beta.1`](https://github.com/YogeGod/dawsu-rs/releases/tag/v2.1.0-beta.1). Test on the built-in practice mapset or a copy of your map first, and [report anything odd](docs/wiki/Reporting-Bugs.md).
+> **2.5 Beta (`v2.5.0-beta.1`) — Windows (x64) and Linux (x64), osu!standard and osu!catch diffs** (osu!mania diffs can be imported as keysounds). VST3 plugins work on Windows only. macOS is paused; its last build is in [`v2.1.0-beta.1`](https://github.com/YogeGod/dawsu-rs/releases/tag/v2.1.0-beta.1). Test on the built-in practice mapset or a copy of your map first, and [report anything odd](docs/wiki/Reporting-Bugs.md).
 
 ---
 
@@ -248,14 +248,14 @@ Switch to **Drums** if you'd rather see *Kick*, *Snare*, and *Crash* than raw sa
 <sub>The start screen lists your songs with their hitsounds. Setup walks you through audio output, your Songs folder, shortcuts, and your first map.</sub>
 </p>
 
-Grab the latest **Windows** build from the [**Releases page**](https://github.com/YogeGod/dawsu-rs/releases). The macOS and Linux files below are from the older [`v2.1.0-beta.1`](https://github.com/YogeGod/dawsu-rs/releases/tag/v2.1.0-beta.1) release, without third-party VST3 plugins:
+Grab the latest **Windows** or **Linux** build from the [**Releases page**](https://github.com/YogeGod/dawsu-rs/releases). The macOS files below are from the older [`v2.1.0-beta.1`](https://github.com/YogeGod/dawsu-rs/releases/tag/v2.1.0-beta.1) release. Third-party VST3 plugins work on Windows only:
 
 | Platform / Package | File | Best for |
 | :--- | :--- | :--- |
 | **Windows Setup installer** *(recommended)* | `*-windows-x64-setup.exe` | Most Windows mappers — per-user install, optional desktop shortcut and `.osu`/`.osz` associations |
 | **Windows Portable ZIP** | `*-windows-x64-portable.zip` | Unzip anywhere and run `dawsu.exe` with no install |
 | **macOS `.app` bundle** *(ARM64 & Intel, 2.1 only)* | `*-macos-arm64.tar.gz`, `*-macos-x64.tar.gz` | Extract `dawsu!.app` into `/Applications` |
-| **Linux bundle** *(x64, 2.1 only)* | `*-linux-x64.tar.gz` | Extract and run `dawsu` (desktop entry included) |
+| **Linux bundle** *(x64)* | `*-linux-x64.tar.gz` | Ubuntu 22.04, Debian 12, Fedora 36 or newer. Extract and run `dawsu`, or run `install-desktop.sh` to add it to your app menu |
 
 1. **Run it.** Beta builds aren't code-signed yet — check `SHA256SUMS.txt` on the Releases page if you want to verify the download first. On Windows SmartScreen, click **More info → Run anyway**; on macOS Gatekeeper, allow it in **System Settings → Privacy & Security** (or clear quarantine with `xattr -cr dawsu!.app`).
 2. **Work through Setup.** Pick your audio output, osu! Songs folder, and shortcut style at the bottom of the start screen.

@@ -8,16 +8,19 @@ This page walks you through installing **dawsu!**, configuring audio and your os
 
 ## 1. Download & Install
 
-Download the latest Beta build for **Windows (x64)**, **macOS (ARM64 & Intel)**, or **Linux (x64)** from the [GitHub Releases page](https://github.com/YogeGod/dawsu-rs/releases). Packages are published alongside `SHA256SUMS.txt`:
+Download the latest Beta build for **Windows (x64)** or **Linux (x64)** from the [GitHub Releases page](https://github.com/YogeGod/dawsu-rs/releases). macOS is paused; its last build is in [`v2.1.0-beta.1`](https://github.com/YogeGod/dawsu-rs/releases/tag/v2.1.0-beta.1). Packages are published alongside `SHA256SUMS.txt`:
 
 | Package | File | Details |
 | :--- | :--- | :--- |
 | **Windows Setup installer** *(recommended)* | `dawsu-v…-windows-x64-setup.exe` | Installs per-user into `%LOCALAPPDATA%\Programs\dawsu` (no admin rights required). Optionally creates a Desktop shortcut, installs sample packs, and associates `.osu` and `.osz` files with dawsu!. |
 | **Windows Portable ZIP** | `dawsu-v…-windows-x64-portable.zip` | Extract anywhere and run `dawsu.exe`. Keeps a `portable.marker` file in its folder so in-app updates stay portable. |
-| **macOS / Linux bundles** | `dawsu-v…-macos-*.tar.gz` / `linux-x64.tar.gz` | Native `.app` and Linux bundles (third-party VST3 hosting is Windows-only for now; built-in synth, SoundFonts, samples, and all core beatmap workflows run natively). |
+| **Linux bundle** | `dawsu-v…-linux-x64.tar.gz` | For Ubuntu 22.04, Debian 12, Fedora 36 and newer. Extract it and run `dawsu`, or run `install-desktop.sh` once to add dawsu! to your app menu. It draws with Vulkan, or with OpenGL when your graphics card has no Vulkan. Third-party VST3 plugins work on Windows only. |
 
 > [!NOTE]
 > **Windows SmartScreen:** Beta builds are not code-signed yet, so Windows may show a *"Windows protected your PC"* prompt on first launch. You can verify the download's SHA-256 checksum against `SHA256SUMS.txt` on the Releases page before clicking **More info → Run anyway**.
+
+> [!TIP]
+> **Linux:** If dawsu! does not open, start it from a terminal with `WGPU_BACKEND=vulkan ./dawsu` or `WGPU_BACKEND=gl ./dawsu`. The windows for picking files need `xdg-desktop-portal`, which most desktops have, or `zenity`. On Wayland you can't drop files on the window: use **Open file…**.
 
 ---
 
@@ -33,7 +36,7 @@ On the start screen, **Setup** at the bottom left lists four quick steps:
 <sub>The start screen at the first launch: the ways to open a map at the top and Setup at the bottom. Your songs come in the middle.</sub>
 </p>
 
-1. **Audio:** Click **Audio** (or **Playback → Audio output…**, or the speaker button in the bottom-right status bar) to pick your output backend (**WASAPI**, **DirectSound**, or **MME**), audio device, and buffer size (up to `500` ms; minimum `2` ms on WASAPI and `10` ms on DirectSound and MME).
+1. **Audio:** Click **Audio** (or **Playback → Audio output…**, or the speaker button in the bottom-right status bar) to pick your output backend (**WASAPI**, **DirectSound**, or **MME** on Windows, **System** on Linux), audio device, and buffer size (up to `500` ms; minimum `2` ms on WASAPI and `10` ms on DirectSound and MME).
    - Lower buffers feel tighter when auditioning or tapping hits live; increase the buffer if you hear clicks or dropouts on a busy project.
    - Stop playback before applying a new output device.
 2. **Songs folder:** Click **Songs folder** (or **Folders…** on the Start screen) and point dawsu! to your osu! `Songs` directory.
@@ -64,7 +67,7 @@ dawsu! works alongside both **osu!stable** (including un!stable / Mapping Tools 
 
 - **Interface scale:** Adjust from `90%` to `200%` in **Preferences → General** or press <kbd>Ctrl</kbd>+<kbd>=</kbd> / <kbd>Ctrl</kbd>+<kbd>-</kbd> (<kbd>Ctrl</kbd>+<kbd>0</kbd> resets to `100%`).
 - **Colors:** Choose a preset color scheme or customize grid, ruler, and editor colors live in **Preferences → Colors**.
-- **Updates & privacy:** In **Preferences → Updates**, keep **Check for updates automatically** enabled or click **Check for updates** manually (you can also open the **Privacy note** link to [PRIVACY.md](../../PRIVACY.md) or **Open crash logs folder** from the same tab). Downloads are always verified against `SHA256SUMS.txt` before installing when you close dawsu!.
+- **Updates & privacy:** In **Preferences → Updates**, keep **Check for updates automatically** enabled or click **Check for updates** manually (you can also open the **Privacy note** link to [PRIVACY.md](../../PRIVACY.md) or **Open crash logs folder** from the same tab). On Windows, dawsu! can install a new version when you close it, and checks the download against `SHA256SUMS.txt` first.
 - **Default osu! sounds:** Standard builds enable `bundle-osu-defaults` to include osu!'s 21 default hit and slider samples (`Normal`, `Soft`, `Drum`) unchanged from `ppy/osu-resources` (CC BY-NC 4.0, isolated in `assets/osu-defaults-cc-by-nc/`; `--no-default-features` builds use synthesized fallbacks). If you configure a custom default samples folder, your custom samples take priority and the built-in sounds fill in anything missing.
 
 ---

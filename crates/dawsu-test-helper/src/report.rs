@@ -193,7 +193,7 @@ pub fn tail(text: &str, lines: usize) -> String {
 }
 
 /// Takes the user name out of text. Three nets:
-/// 1. `USERNAME` and the last folder of `USERPROFILE` (they can differ), in `Users\<name>` paths
+/// 1. The user name and the name of the home folder (they can differ), in `Users\<name>` paths
 ///    and as a whole word when it has 3 or more letters (a shorter one would hit ordinary words).
 /// 2. Any folder name right after `Users\`, `Documents and Settings\` or `home/` (any slash, any
 ///    case), as the report relay does: another account's path, or a renamed profile folder.
@@ -223,11 +223,11 @@ impl Redactor {
         Redactor { names: out }
     }
 
-    /// The user running the app: `USERNAME` and the last folder of `USERPROFILE`.
+    /// The user running the app: `USERNAME` and the last folder of `USERPROFILE`, on Linux `USER` and `HOME`.
     pub fn from_env() -> Redactor {
-        let user = std::env::var("USERNAME").unwrap_or_default();
-        let profile = std::env::var("USERPROFILE").unwrap_or_default();
-        Redactor::with_names(&[&user, last_folder(&profile)])
+        let (user, home) = if cfg!(windows) { ("USERNAME", "USERPROFILE") } else { ("USER", "HOME") };
+        let read = |name| std::env::var(name).unwrap_or_default();
+        Redactor::with_names(&[&read(user), last_folder(&read(home))])
     }
 
     pub fn apply(&self, text: &str) -> String {
