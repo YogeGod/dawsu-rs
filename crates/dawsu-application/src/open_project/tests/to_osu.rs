@@ -153,6 +153,23 @@ fn using_the_projects_hits_counts_for_one_export() {
 }
 
 #[test]
+fn a_timed_sample_that_stays_away_is_named_after_the_export() {
+    let desk = Desk::new("open-project-to-osu-timed-away");
+    let sample = "Sample,1200,0,\"soft-hitclap2.wav\",70\r\n";
+    let map = MAP.replace("[TimingPoints]", &format!("[Events]\r\n{sample}\r\n[TimingPoints]"));
+    std::fs::write(&desk.map, &map).unwrap();
+    let mut app = desk.project();
+    std::fs::write(&desk.map, map.replace(sample, "")).unwrap();
+    export(&mut app);
+    assert_eq!(app.status(), "Nothing was written to osu!. 1 timed sample that is gone in osu! stays away.");
+    app.replace_in_osu("hard.osu", true);
+    app.poll();
+    export(&mut app);
+    assert!(app.status().starts_with("Exported 1 difficulty to "), "{}", app.status());
+    assert!(std::fs::read_to_string(&desk.map).unwrap().contains(sample));
+}
+
+#[test]
 fn a_difficulty_that_dawsu_cannot_judge_is_named_after_the_export() {
     let desk = Desk::new("open-project-to-osu-unsure");
     let mut app = desk.project();

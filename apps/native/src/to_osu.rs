@@ -286,6 +286,11 @@ fn difficulty(ui: &mut egui::Ui, row: &Row, busy: Option<&str>, idle: bool) -> O
     clicked
 }
 
+/// Whether hits or timed samples that changed in osu! stay as they are there.
+fn keeps_changes(row: &Row) -> bool {
+    row.kept + row.timed_deleted > 0
+}
+
 /// What the Export does to one difficulty.
 fn what_happens(row: &Row) -> (Tone, String) {
     let (tone, text) = match (row.state, row.chosen, row.changes) {
@@ -294,8 +299,8 @@ fn what_happens(row: &Row) -> (Tone, String) {
         (State::Missing, false, _) => (Tone::Quiet, "not in osu!"),
         (State::Changed, false, _) if row.unsure => (Tone::Warning, "changed in osu!, stays as it is"),
         (_, false, _) => (Tone::Quiet, "stays as it is"),
-        (State::Changed, true, false) if row.kept > 0 => (Tone::Quiet, "hitsounds changed in osu!, stays as it is"),
-        (State::Changed, true, true) if row.kept > 0 => (Tone::Good, "changed in osu!, gets the other hitsounds"),
+        (State::Changed, true, false) if keeps_changes(row) => (Tone::Quiet, "hitsounds changed in osu!, stays as it is"),
+        (State::Changed, true, true) if keeps_changes(row) => (Tone::Good, "changed in osu!, gets the other hitsounds"),
         (State::Changed, true, false) => (Tone::Quiet, "changed in osu!, has these hitsounds already"),
         (State::Same, true, false) => (Tone::Quiet, "osu! has it already"),
         (State::Same, true, true) => (Tone::Good, "will be replaced"),
@@ -309,18 +314,18 @@ fn theirs(row: &Row) -> Option<(Tone, String)> {
     let (tone, text) = match (row.unsure, row.chosen) {
         (true, false) => (Tone::Warning, "dawsu! cannot tell which hitsounds in osu! are newer. Switch this on to use the project's.".into()),
         (true, true) => (Tone::Warning, "Its hitsounds in osu! will be replaced. dawsu! keeps a backup.".into()),
-        (false, true) if row.replaced => (Tone::Warning, "The hits changed in osu! will be replaced. dawsu! keeps a backup.".into()),
+        (false, true) if row.replaced => (Tone::Warning, "The hitsounds changed in osu! will be replaced. dawsu! keeps a backup.".into()),
         (false, true) if row.kept > 0 => (Tone::Quiet, hits_that_stay(row.kept)),
         _ => return None,
     };
     Some((tone, text))
 }
 
-/// The button under that line, and whether the project's hits come after a click.
+/// The button under these lines, and whether the project's hitsounds come after a click.
 fn button(row: &Row) -> Option<(&'static str, bool)> {
     match (row.chosen, row.replaced) {
         (true, true) => Some((KEEP_THEM, false)),
-        (true, false) if row.kept > 0 => Some((USE_PROJECT, true)),
+        (true, false) if keeps_changes(row) => Some((USE_PROJECT, true)),
         _ => None,
     }
 }
@@ -401,7 +406,7 @@ mod tests {
         assert_eq!(says(&row(State::Missing, false, false)), "not in osu!");
         assert_eq!(details(&row(State::Same, true, true)), None);
         let changed = Row { no_object: 1, left_out: 2, timed_in_osu: 1, timed_deleted: 1, ..row(State::Changed, true, true) };
-        assert_eq!(what_happens(&changed), (Tone::Good, "changed in osu!, gets only the hitsounds".into()));
+        assert_eq!(what_happens(&changed), (Tone::Good, "changed in osu!, gets the other hitsounds".into()));
         let all = "1 hit without an object there · 2 hits not fitting there · 1 timed sample that is only in osu! stays · 1 timed sample that is gone in osu! stays away";
         assert_eq!(details(&changed).as_deref(), Some(all));
         assert_eq!(says(&row(State::Changed, false, false)), "stays as it is");
@@ -420,8 +425,10 @@ mod tests {
             says(&only_osu),
             ("hitsounds changed in osu!, stays as it is".into(), line("1 hit changed in osu! stays."), Some("Use the project's instead"))
         );
+        let timed = Row { timed_deleted: 1, ..row(true, false) };
+        assert_eq!(says(&timed), ("hitsounds changed in osu!, stays as it is".into(), None, Some("Use the project's instead")));
         let replaced = Row { replaced: true, ..row(true, true) };
-        let lost = "The hits changed in osu! will be replaced. dawsu! keeps a backup.";
+        let lost = "The hitsounds changed in osu! will be replaced. dawsu! keeps a backup.";
         assert_eq!(says(&replaced), ("changed in osu!, gets only the hitsounds".into(), line(lost), Some("Keep them")));
         assert_eq!(says(&Row { replaced: true, ..row(false, false) }), ("stays as it is".into(), None, None));
 

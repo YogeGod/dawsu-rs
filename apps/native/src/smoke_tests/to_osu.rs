@@ -64,7 +64,7 @@ fn export_in_a_project_lists_every_difficulty_and_writes_them() {
     harness.get_by_role_and_label(Role::Button, USE_PROJECT).click();
     harness.run_steps(2);
     checked(&mut harness);
-    assert!(says(&harness, "The hits changed in osu! will be replaced.") && says(&harness, "Keep them"));
+    assert!(says(&harness, "The hitsounds changed in osu! will be replaced.") && says(&harness, "Keep them"));
     assert!(says(&harness, "gets only the hitsounds") && says(&harness, "1 hit without an object there"));
     assert!(says(&harness, "only in osu!, stays as it is"));
     assert!(says(&harness, "different in osu!") && says(&harness, "drum-hitfinish.wav"));

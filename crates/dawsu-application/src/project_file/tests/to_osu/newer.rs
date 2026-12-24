@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 
 const NO_CLAP: &str = "256,192,1000,1,0,2:2:2:0:\n";
 const OSU_CLAP: &str = "256,192,1500,1,8,0:0:0:0:\n";
+const TICK: &str = "Sample,1250,0,\"tick.wav\",70\n";
 
 impl Desk {
     /// Whether each object of the difficulty in osu! claps.
@@ -299,6 +300,77 @@ fn an_object_that_is_new_in_osu_without_a_sound_gets_the_projects() {
     assert!(text(&desk.osu("hard.osu")).contains(",70,8|0,"), "{}", text(&desk.osu("hard.osu")));
 }
 
+/// The [Hard] has `objects` in the last Export, and `theirs` in osu! since.
+fn remapped(name: &str, objects: &str, theirs: &str) -> Desk {
+    let desk = Desk::new(name);
+    for path in [desk.project("hard.osu"), desk.osu("hard.osu")] {
+        std::fs::write(path, format!("{HEAD}{objects}")).unwrap();
+    }
+    desk.export();
+    desk.edit(&desk.osu("hard.osu"), objects, theirs);
+    desk
+}
+
+#[test]
+fn an_object_that_is_new_in_osu_plays_only_its_clap_over_a_whistle() {
+    let slider = "100,100,1500,2,0,L|240:100,1,140,8|0,0:0|0:0,0:0:0:0:\n";
+    let desk = remapped("newer-slider-whistle", "256,192,1000,1,0,0:0:0:0:\n256,192,1500,1,2,0:0:0:0:\n", &format!("256,192,1000,1,0,0:0:0:0:\n{slider}"));
+    let theirs = text(&desk.osu("hard.osu"));
+    for _ in 0..2 {
+        assert_eq!(hard(&desk.export()).kept, 1);
+        assert_eq!(text(&desk.osu("hard.osu")), theirs);
+    }
+}
+
+/// Its end is a new hit there, and the mapper changed no sound.
+#[test]
+fn a_slider_or_spinner_drawn_over_the_next_object_gets_its_clap() {
+    let long = "256,192,1000,2,0,L|396:192,1,140,0|0,0:0|0:0,0:0:0:0:\n";
+    for (name, objects, theirs, now) in [
+        ("longer", "256,192,1000,2,0,L|326:192,1,70,0|0,0:0|0:0,0:0:0:0:\n256,192,1500,1,8,0:0:0:0:\n", long, ",140,0|8,"),
+        ("repeat", "256,192,1000,2,0,L|326:192,2,70,0|0|8,0:0|0:0|0:0,0:0:0:0:\n", long, ",140,0|8,"),
+        ("spinner", "256,192,1000,12,0,1250,0:0:0:0:\n256,192,1500,1,8,0:0:0:0:\n", "256,192,1000,12,0,1500,0:0:0:0:\n", ",1000,12,8,1500,"),
+    ] {
+        let desk = remapped(&format!("newer-{name}"), objects, theirs);
+        let plan = desk.export();
+        assert_eq!((hard(&plan).kept, hard(&plan).no_object), (0, 1), "{name}: only the old end has no object");
+        assert!(text(&desk.osu("hard.osu")).contains(now), "{name}: {}", text(&desk.osu("hard.osu")));
+        assert_eq!(desk.export().changed_difficulties(), 0, "{name}");
+    }
+}
+
+#[test]
+fn a_slider_drawn_over_the_next_circle_keeps_the_clap_on_its_end() {
+    let objects = "256,192,1000,2,0,L|326:192,1,70,0|8,0:0|0:0,0:0:0:0:\n256,192,1500,1,2,0:0:0:0:\n";
+    let desk = remapped("newer-longer-clap", objects, "256,192,1000,2,0,L|396:192,1,140,0|8,0:0|0:0,0:0:0:0:\n");
+    let theirs = text(&desk.osu("hard.osu"));
+    for _ in 0..2 {
+        assert_eq!(hard(&desk.export()).kept, 1);
+        assert_eq!(text(&desk.osu("hard.osu")), theirs);
+    }
+}
+
+#[test]
+fn a_slider_that_starts_later_and_ends_at_the_same_time_has_the_same_end() {
+    let end = |set: &str| format!("256,192,1000,2,0,L|396:192,1,140,0|8,0:0|{set},0:0:0:0:\n");
+    let desk = remapped("newer-later-start", &end("3:0"), "256,192,1250,2,0,L|326:192,1,70,0|8,0:0|3:0,0:0:0:0:\n");
+    desk.edit(&desk.project("hard.osu"), &end("3:0"), &end("1:0"));
+    assert_eq!(hard(&desk.export()).kept, 0);
+    assert!(text(&desk.osu("hard.osu")).contains(",70,0|8,0:0|1:0,"), "{}", text(&desk.osu("hard.osu")));
+}
+
+#[test]
+fn an_object_that_is_new_in_osu_follows_a_new_volume_of_the_project() {
+    let slider = "100,100,1500,2,0,L|240:100,1,140,8|0,0:0|0:0,0:0:0:0:\n";
+    let desk = remapped("newer-slider-volume", "256,192,1000,1,0,0:0:0:0:\n256,192,1500,1,2,0:0:0:0:\n", &format!("256,192,1000,1,0,0:0:0:0:\n{slider}"));
+    desk.edit(&desk.project("hard.osu"), "192,1500,1,2,0:0:0:0:", "192,1500,1,2,0:0:0:40:");
+    assert_eq!(hard(&desk.export()).kept, 1);
+    let file = OsuFile::read(std::fs::read(desk.osu("hard.osu")).unwrap()).file;
+    let dawsu_hitsounding::Decompiled::Done(hits) = dawsu_hitsounding::decompile(&file, &[], RUN, &mut |_, _| {}) else { panic!("{file:?}") };
+    let start = hits.moments().iter().find(|moment| moment.time().ms() == 1500.0).unwrap();
+    assert_eq!((start.volume(), start.hits().count()), (40, 2), "a hitnormal and the clap");
+}
+
 /// Two circles at one time, in the project and in osu!.
 fn stack(name: &str) -> (Desk, &'static str) {
     let (desk, second) = (Desk::new(name), "300,192,1000,1,2,2:2:2:0:\n");
@@ -374,7 +446,6 @@ fn a_new_offset_in_osu_is_no_change_of_a_sound() {
 
 #[test]
 fn a_timed_sample_deleted_or_changed_in_osu_does_not_come_back() {
-    const TICK: &str = "Sample,1250,0,\"tick.wav\",70\n";
     for theirs in ["", "Sample,1250,0,\"tick.wav\",40\n", "Sample,1300,0,\"tick.wav\",70\n"] {
         let desk = Desk::new("newer-timed");
         desk.edit(&desk.osu("hard.osu"), TICK, theirs);
@@ -391,4 +462,42 @@ fn a_timed_sample_deleted_or_changed_in_osu_does_not_come_back() {
             assert_eq!(events, expected);
         }
     }
+}
+
+#[test]
+fn the_project_can_have_the_say_for_a_timed_sample() {
+    let desk = Desk::new("newer-timed-replace");
+    desk.edit(&desk.osu("hard.osu"), TICK, "");
+    let plan = desk.plan(&replace());
+    assert_eq!((hard(&plan).replaced, hard(&plan).timed_deleted, hard(&plan).changes), (true, 0, true));
+    desk.write(&plan, RUN).unwrap();
+    assert!(text(&desk.osu("hard.osu")).contains(TICK));
+    assert_eq!((hard(&desk.export()).changes, hard(&desk.export()).timed_deleted), (false, 0));
+}
+
+#[test]
+fn a_difficulty_that_dawsu_cannot_judge_gets_every_timed_sample() {
+    let desk = Desk::new("newer-timed-unsure");
+    desk.forget_versions();
+    desk.edit(&desk.osu("hard.osu"), TICK, "");
+    desk.edit(&desk.osu("hard.osu"), PLAIN, OSU_CLAP);
+    desk.edit(&desk.project("hard.osu"), CLAP, NO_CLAP);
+    let plan = desk.plan(&on("hard.osu"));
+    assert_eq!((hard(&plan).unsure, hard(&plan).timed_deleted), (true, 0));
+    desk.write(&plan, RUN).unwrap();
+    assert!(text(&desk.osu("hard.osu")).contains(TICK));
+}
+
+#[test]
+fn after_the_map_moved_a_changed_timed_sample_plays_once() {
+    let mut desk = Desk::new("newer-timed-moved");
+    desk.edit(&desk.project("hard.osu"), PLAIN, OSU_CLAP);
+    desk.export();
+    std::fs::rename(desk.scratch.path("osu"), desk.scratch.path("moved")).unwrap();
+    desk.target = "moved";
+    let later = "Sample,1300,0,\"tick.wav\",70\n";
+    desk.edit(&desk.project("hard.osu"), TICK, later);
+    assert_eq!(hard(&desk.export()).timed_in_osu, 0);
+    let there = text(&desk.osu("hard.osu"));
+    assert!(there.contains(later) && !there.contains(TICK), "{there}");
 }

@@ -154,14 +154,15 @@ pub(crate) fn plan(request: &Request<'_>, choices: &Choices, cancel: Cancel<'_>,
                     .filter(|imported| there.is_none_or(|there| there.is_some_and(|there| there.sha256 == **imported)));
                 let changed = newer::changes(request, &Both { ours: &ours.bytes, theirs: file, last: before, imported }, &both, cancel);
                 row.unsure = changed.is_none() && !OwnChanges::all_hitsounds(file, &both, cancel).is_empty();
+                // What dawsu! wrote into another folder is known, too, while osu! has exactly that.
+                let wrote = before.or_else(|| there.flatten().filter(|there| there.sha256 == sha256_hex(bytes)));
+                let last = wrote.map(|wrote| wrote.timed.clone()).unwrap_or_default();
+                let mut deleted = if changed.is_some() { copy::deleted(&last, file, &ours.file) } else { Default::default() };
                 let mut own = changed.unwrap_or_default();
-                let last = before.map(|before| before.timed.clone()).unwrap_or_default();
-                let mut deleted = copy::deleted(&last, file, &ours.file);
                 if choices.replace.contains(&ours.name) {
-                    row.replaced = !own.is_empty();
+                    row.replaced = !own.is_empty() || !deleted.is_empty();
                     (own, deleted) = Default::default();
                 }
-                row.timed_deleted = deleted.len();
                 // One that is off only has to know whether the Export would change it.
                 (row.chosen || row.unsure)
                     .then(|| {
@@ -186,7 +187,8 @@ pub(crate) fn plan(request: &Request<'_>, choices: &Choices, cancel: Cancel<'_>,
                     let (file, after, own) = match copied {
                         None => (ours.file, ours.bytes, OwnChanges::default()),
                         Some(copied) => {
-                            (row.no_object, row.left_out, row.timed_in_osu) = (copied.no_object, copied.left_out, copied.timed_in_osu);
+                            (row.no_object, row.left_out) = (copied.no_object, copied.left_out);
+                            (row.timed_in_osu, row.timed_deleted) = (copied.timed_in_osu, copied.timed_deleted);
                             row.kept = copied.kept;
                             mixes = copied.mixes;
                             let after = copied.file.to_bytes();

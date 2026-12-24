@@ -40,6 +40,8 @@ impl Parts {
         [(Hitsound::Normal, Self::NORMAL), (Hitsound::Whistle, Self::WHISTLE), (Hitsound::Finish, Self::FINISH), (Hitsound::Clap, Self::CLAP)];
     /// Everything a hit plays, without the slide.
     const HIT: Parts = Parts(31);
+    /// Whistle, finish and clap.
+    const ADDITIONS: Parts = Parts(14);
 
     pub fn bits(self) -> u8 {
         self.0
@@ -383,8 +385,8 @@ impl OwnChanges {
         Self::compare(last, carried, now, folder_files, false, cancel)
     }
 
-    /// The same when the hits come from another version of this difficulty: a new object keeps the
-    /// sounds it has, and so do objects where a hit would land that belongs to another one.
+    /// The same when the hits come from another version of this difficulty: a new object with a sound of
+    /// its own gets no other one, and objects where a hit would land that belongs to another one stay whole.
     pub fn since_in_one_map(last: &OsuFile, carried: &OwnChanges, now: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> bool) -> Since {
         Self::compare(last, carried, now, folder_files, true, cancel)
     }
@@ -430,7 +432,7 @@ impl OwnChanges {
             found.insert(spot, Change { parts: kept.with(fresh), fresh, new: false });
         }
         if one_map {
-            one_map::keep_sounds(&mut found, &last, (&before, &after), &paired);
+            one_map::keep_sounds(&mut found, (&last, &now), (&before, &after), &paired);
         }
         found.retain(|_, change| !change.parts.is_empty());
         Since::Changes(OwnChanges(found))

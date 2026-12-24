@@ -20,6 +20,8 @@ pub(super) struct Copied {
     pub(super) left_out: usize,
     /// Timed sounds that only osu! has.
     pub(super) timed_in_osu: usize,
+    /// Timed sounds of the project that stay away.
+    pub(super) timed_deleted: usize,
     /// Hits changed in osu! that stay.
     pub(super) kept: usize,
     /// Which hits are the mapper's own in osu!, for the next Export.
@@ -124,6 +126,7 @@ pub(super) fn hitsounds(
         no_object: counts.no_object + ticks_without_object,
         left_out: counts.left_out + counts.others_left_out,
         timed_in_osu,
+        timed_deleted: deleted.len(),
         kept: hits.kept.len(),
         own: hits.changes,
         mixes: plan.mixes,

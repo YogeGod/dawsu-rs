@@ -325,9 +325,12 @@ impl Application {
     }
 }
 
+fn count(n: usize, one: &str, more: &str) -> Option<String> {
+    (n > 0).then(|| format!("{n} {}", if n == 1 { one } else { more }))
+}
+
 /// What the mapper reads after the Export.
 fn said(plan: &Plan, folder: &Path) -> String {
-    let count = |n: usize, one: &str, more: &str| (n > 0).then(|| format!("{n} {}", if n == 1 { one } else { more }));
     let replaced = plan.replaced.len() + plan.conflicts.len();
     let parts: Vec<String> = [
         count(plan.changed_difficulties(), "difficulty", "difficulties"),
@@ -349,11 +352,13 @@ fn said(plan: &Plan, folder: &Path) -> String {
 /// Hitsounds in osu! that the Export leaves alone, because they are newer or can be.
 fn what_stays(plan: &Plan) -> Vec<String> {
     let kept: usize = plan.difficulties.iter().map(|row| row.kept).sum();
+    let deleted: usize = plan.difficulties.iter().map(|row| row.timed_deleted).sum();
+    let deleted = count(deleted, "timed sample that is gone in osu! stays away.", "timed samples that are gone in osu! stay away.");
     let unsure: Vec<&str> = plan.difficulties.iter().filter(|row| row.unsure && !row.chosen).map(|row| row.name.as_str()).collect();
     let names = match unsure.as_slice() {
         [] => None,
         [one] => Some(format!("{one} stays as it is.")),
         more => Some(format!("{} stay as they are.", more.join(", "))),
     };
-    (kept > 0).then(|| hits_that_stay(kept)).into_iter().chain(names).collect()
+    (kept > 0).then(|| hits_that_stay(kept)).into_iter().chain(deleted).chain(names).collect()
 }

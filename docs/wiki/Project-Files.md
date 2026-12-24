@@ -47,7 +47,8 @@ The first time on another computer, dawsu! asks for the map's folder in osu!'s S
 
 - A yellow line under a difficulty counts the hits that don't arrive, for example `2 hits without an object there`.
 - **Hits you changed in osu! stay**, and the row counts them. They do not come into the project. **Use the project's instead** counts for one export.
-- **Slider tick sounds are not protected.** When you change one in osu!, the next export can bring the project's back. A timed sample that you delete or change in osu! does not come back.
+- **An object you add in osu!** keeps its whistle, finish, clap or sound file, and the project adds none to it. Without one it gets the project's sounds. The same goes for the end of a slider that you make longer or shorter.
+- **Slider tick sounds are not protected.** When you change one in osu!, the next export can bring the project's back. A timed sample that you delete or change in osu! does not come back, as long as the map stays in the same folder.
 - **A sound that is different in osu!** and does not come from this project is never replaced without asking. The window names it, and also each difficulty that would sound different. Turn on **Export these sounds anyway** to go on. That counts for one export.
 - Sounds the project does not use any more are listed and stay in the folder.
 - Is the map open in osu!'s editor? Reload it there with <kbd>Ctrl</kbd>+<kbd>L</kbd> after the export.

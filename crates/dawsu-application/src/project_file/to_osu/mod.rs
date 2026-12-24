@@ -31,8 +31,8 @@ pub struct Choices {
     pub difficulties: BTreeMap<String, bool>,
     /// What the mapper agreed to, of [`Plan::to_agree`]. Anything new asks again.
     pub agreed: BTreeSet<String>,
-    /// Difficulties where the project replaces the hits that changed in osu!, by their file name in
-    /// the project.
+    /// Difficulties where the project replaces the hits and timed sounds that changed in osu!, by their
+    /// file name in the project.
     pub replace: BTreeSet<String>,
 }
 
@@ -68,7 +68,7 @@ pub struct Row {
     pub timed_deleted: usize,
     /// Hits that changed in osu! since the last Export, and stay.
     pub kept: usize,
-    /// It has such hits, and the mapper lets the project replace them.
+    /// It has such hits or timed sounds, and the mapper lets the project replace them.
     pub replaced: bool,
     /// It has hitsounds in osu! that the project's would replace, and dawsu! does not know which are
     /// newer. It is off until the mapper switches it on.

@@ -2,7 +2,7 @@
 //! by their time alone, so after a change in the map one can land on an object that it was never for.
 
 use super::super::{hitnormal, state_at};
-use super::{Change, Parts, Read, Spot};
+use super::{Change, Parts, Read, Spot, own_sounds};
 use crate::lazer::control_points::CONTROL_POINT_LENIENCY;
 use crate::model::Moment;
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,8 +14,19 @@ type Moments<'a> = BTreeMap<Spot, &'a Moment>;
 
 /// Adds to `found` what new objects play, and all of the objects at a time where other ones were
 /// before: one of two circles at one time was deleted or added, or a pattern moved there.
-pub(super) fn keep_sounds(found: &mut BTreeMap<Spot, Change>, last: &Read, (before, after): (&Moments, &Moments), paired: &BTreeMap<usize, usize>) {
-    let partner = |spot: Spot| paired.get(&spot.0).map(|was| (*was, spot.1)).filter(|was| before.contains_key(was));
+pub(super) fn keep_sounds(
+    found: &mut BTreeMap<Spot, Change>,
+    (last, now): (&Read, &Read),
+    (before, after): (&Moments, &Moments),
+    paired: &BTreeMap<usize, usize>,
+) {
+    // The end of a slider or spinner that got longer or shorter is a new hit, unless its time is the same.
+    let partner = |spot: Spot| {
+        let was = (*paired.get(&spot.0)?, spot.1);
+        let moved = after.get(&spot)?.time().ms() - before.get(&was)?.time().ms();
+        let object_moved = now.objects.get(spot.0)?.time - last.objects.get(was.0)?.time;
+        (moved.abs() <= LANDS || (moved - object_moved).abs() <= LANDS).then_some(was)
+    };
     let (times_before, times_after) = (by_time(before), by_time(after));
     for (&spot, &moment) in after {
         let ms = moment.time().ms();
@@ -27,7 +38,10 @@ pub(super) fn keep_sounds(found: &mut BTreeMap<Spot, Change>, last: &Read, (befo
             // Not fresh: that the project plays one of these sounds too does not make the hit its own.
             found.insert(spot, Change { parts, ..Change::default() });
         } else if partner(spot).is_none() {
-            let sounds = found.get(&spot).map(|change| change.parts).unwrap_or_default();
+            // With a sound of its own the mapper chose all of them, so none of the project's joins it.
+            let own = own_sounds(moment.hits());
+            let own = if own.is_empty() { own } else { own.with(Parts::ADDITIONS) };
+            let sounds = found.get(&spot).map(|change| change.parts).unwrap_or_default().with(own);
             let parts = sounds.with(unlike_the_line(last, spot, moment));
             found.insert(spot, Change { parts, fresh: parts, new: false });
         }
