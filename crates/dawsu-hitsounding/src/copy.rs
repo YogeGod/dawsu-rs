@@ -627,7 +627,7 @@ fn plan_target(
         let preserve_volume = options.copy_volumes && options.always_preserve_5_volume && m.volume() == MINIMUM_PLAYED_VOLUME;
         let mut overrides = None;
         let (lanes, volume) = match matched.get(&i) {
-            found if own.has_hit(m.place(), found.is_some()) => {
+            found if (found.is_some() || options.mode == CopyMode::OverwriteEverything) && own.has_hit(m.place(), found.is_some()) => {
                 let muted = muted_ends.get(&i);
                 let planned = match (found, muted, options.fallback_sound) {
                     (Some(found), ..) => own_changes::layers(found.iter().map(|&s| from[s]), options, (target_state.set, target_state.index)),

@@ -10,6 +10,8 @@ struct ExportFixture {
     scratch: Scratch,
     difficulties: [(String, Vec<u8>); 1],
     samples: [(String, Vec<u8>); 1],
+    /// Files of the mapset that come along.
+    kept: Vec<String>,
 }
 
 impl ExportFixture {
@@ -21,6 +23,7 @@ impl ExportFixture {
             scratch,
             difficulties: [(DIFFICULTY.into(), format!("osu file format v14\r\n\r\n[General]\r\nAudioFilename: {SONG}\r\nMode: 0\r\n",).into_bytes())],
             samples: [(SAMPLE.into(), b"RIFF".to_vec())],
+            kept: Vec::new(),
         }
     }
 
@@ -33,7 +36,7 @@ impl ExportFixture {
     }
 
     fn export(&self, cancelled: &dyn Fn() -> bool) -> Result<HitsoundOnlyExportResult, String> {
-        write_hitsound_only_directory(&self.mapset(), &self.destination(), &self.difficulties, &self.samples, cancelled)
+        write_hitsound_only_directory(&self.mapset(), &self.destination(), &self.difficulties, &self.samples, &self.kept, cancelled)
     }
 }
 
@@ -106,7 +109,7 @@ fn refuses_the_mapset_or_a_new_folder_inside_it() {
     let mapset = fixture.mapset();
     let nested = mapset.join("new").join("export");
     for destination in [&mapset, &nested] {
-        let error = write_hitsound_only_directory(&mapset, destination, &fixture.difficulties, &fixture.samples, &|| false).unwrap_err();
+        let error = write_hitsound_only_directory(&mapset, destination, &fixture.difficulties, &fixture.samples, &[], &|| false).unwrap_err();
         assert!(error.contains("outside the mapset"), "{error}");
     }
     assert!(!mapset.join("new").exists());
@@ -120,6 +123,58 @@ fn a_planned_filename_collision_stops_before_creating_the_destination() {
     let error = fixture.export(&|| false).unwrap_err();
     assert!(error.contains(&fixture.samples[0].0), "{error}");
     assert!(!fixture.destination().exists());
+}
+
+#[test]
+fn kept_files_come_along_and_a_second_run_accepts_them() {
+    let mut fixture = ExportFixture::new();
+    fs::create_dir_all(fixture.mapset().join("sb")).unwrap();
+    for (name, bytes) in [("Drum-HitClap5.WAV", "clap"), ("sb/boom.ogg", "boom"), ("story.osb", "[Events]"), ("unused.wav", "no")] {
+        fs::write(fixture.mapset().join(name), bytes).unwrap();
+    }
+    fixture.kept = ["Drum-HitClap5.WAV", "sb/boom.ogg", "story.osb"].map(str::to_owned).to_vec();
+    let first = fixture.export(&|| false).unwrap();
+    assert_eq!(first.sample_files, [SAMPLE, "Drum-HitClap5.WAV", "sb/boom.ogg"]);
+    assert_eq!(first.storyboard_files, ["story.osb"], "a storyboard is no sample");
+    for name in &fixture.kept {
+        assert_eq!(fs::read(fixture.destination().join(name)).unwrap(), fs::read(fixture.mapset().join(name)).unwrap(), "{name}");
+    }
+    assert!(!fixture.destination().join("unused.wav").exists());
+    assert_eq!(fixture.export(&|| false).unwrap(), first);
+}
+
+#[test]
+fn another_file_under_a_kept_name_stops_the_export_before_it_writes() {
+    let mut fixture = ExportFixture::new();
+    fs::write(fixture.mapset().join("clap.wav"), b"clap").unwrap();
+    fixture.kept = vec!["clap.wav".into()];
+    fs::create_dir_all(fixture.destination()).unwrap();
+    fs::write(fixture.destination().join("clap.wav"), b"user file").unwrap();
+    let error = fixture.export(&|| false).unwrap_err();
+    assert!(error.contains("conflicts with clap.wav"), "{error}");
+    assert_eq!(fs::read(fixture.destination().join("clap.wav")).unwrap(), b"user file");
+    assert!(!fixture.destination().join(DIFFICULTY).exists());
+}
+
+#[test]
+fn a_kept_file_that_is_gone_is_named() {
+    let mut fixture = ExportFixture::new();
+    fixture.kept = vec!["sb/gone.wav".into()];
+    let error = fixture.export(&|| false).unwrap_err();
+    assert_eq!(error, "sb/gone.wav is not in the mapset folder any more.");
+    assert!(!fixture.destination().exists());
+}
+
+#[test]
+fn each_difficulty_gets_its_own_song() {
+    let fixture = ExportFixture::new();
+    fs::write(fixture.mapset().join("slow.mp3"), b"slow").unwrap();
+    let difficulty = |song: &str| format!("osu file format v14\r\n\r\n[General]\r\nAudioFilename: {song}\r\nMode: 0\r\n").into_bytes();
+    let difficulties = [("a.osu".to_owned(), difficulty(SONG)), ("b.osu".to_owned(), difficulty("slow.mp3")), ("c.osu".to_owned(), difficulty("Slow.mp3"))];
+    let done = write_hitsound_only_directory(&fixture.mapset(), &fixture.destination(), &difficulties, &[], &[], &|| false).unwrap();
+    assert_eq!(done.copied_song.as_deref(), Some(SONG));
+    assert_eq!(fs::read(fixture.destination().join(SONG)).unwrap(), b"fake-mp3");
+    assert_eq!(fs::read(fixture.destination().join("slow.mp3")).unwrap(), b"slow");
 }
 
 #[cfg(unix)]

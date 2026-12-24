@@ -102,6 +102,135 @@ fn a_choice_starts_a_new_check() {
     assert!(!app.can_export_to_osu(), "nothing is chosen");
 }
 
+/// Checks again after something changed in osu!.
+fn check_again(app: &mut Application) {
+    app.check_to_osu_again();
+    app.poll();
+    check(app);
+}
+
+fn hard(app: &Application) -> &crate::project_file::to_osu::Row {
+    app.to_osu().unwrap().plan().unwrap().difficulties.iter().find(|row| row.file == "hard.osu").unwrap()
+}
+
+#[test]
+fn using_the_projects_hits_counts_for_one_export() {
+    let desk = Desk::new("open-project-to-osu-replace");
+    let mut app = desk.project();
+    add_clap(&mut app);
+    save(&mut app);
+    export(&mut app);
+    let ours = std::fs::read_to_string(&desk.map).unwrap();
+    let clapped = ours.replace("256,192,1500,1,0,", "256,192,1500,1,8,");
+    assert_ne!(clapped, ours);
+    std::fs::write(&desk.map, &clapped).unwrap();
+    check_again(&mut app);
+    assert_eq!((hard(&app).kept, hard(&app).changes), (1, false));
+    export(&mut app);
+    assert_eq!(app.status(), "Nothing was written to osu!. 1 hit changed in osu! stays.");
+    assert_eq!(std::fs::read_to_string(&desk.map).unwrap(), clapped);
+
+    app.replace_in_osu("hard.osu", true);
+    app.poll();
+    check(&mut app);
+    assert!(hard(&app).replaced && hard(&app).changes);
+    app.replace_in_osu("hard.osu", false);
+    app.poll();
+    check(&mut app);
+    assert!(!hard(&app).replaced && hard(&app).kept == 1, "the mapper can take it back");
+    app.replace_in_osu("hard.osu", true);
+    app.poll();
+    export(&mut app);
+    assert!(app.status().starts_with("Exported 1 difficulty to ") && !app.status().contains("stay"), "{}", app.status());
+    assert!(std::fs::read_to_string(&desk.map).unwrap().contains("256,192,1500,1,0,"));
+
+    let again = std::fs::read_to_string(&desk.map).unwrap().replace("256,192,1500,1,0,", "256,192,1500,1,8,");
+    std::fs::write(&desk.map, &again).unwrap();
+    check_again(&mut app);
+    assert!(!hard(&app).replaced && hard(&app).kept == 1, "what changes afterwards stays again");
+    export(&mut app);
+    assert_eq!(std::fs::read_to_string(&desk.map).unwrap(), again);
+}
+
+#[test]
+fn a_timed_sample_that_stays_away_is_named_after_the_export() {
+    let desk = Desk::new("open-project-to-osu-timed-away");
+    let sample = "Sample,1200,0,\"soft-hitclap2.wav\",70\r\n";
+    let map = MAP.replace("[TimingPoints]", &format!("[Events]\r\n{sample}\r\n[TimingPoints]"));
+    std::fs::write(&desk.map, &map).unwrap();
+    let mut app = desk.project();
+    std::fs::write(&desk.map, map.replace(sample, "")).unwrap();
+    export(&mut app);
+    assert_eq!(app.status(), "Nothing was written to osu!. 1 timed sample that is gone in osu! stays away.");
+    app.replace_in_osu("hard.osu", true);
+    app.poll();
+    export(&mut app);
+    assert!(app.status().starts_with("Exported 1 difficulty to "), "{}", app.status());
+    assert!(std::fs::read_to_string(&desk.map).unwrap().contains(sample));
+}
+
+#[test]
+fn a_difficulty_that_dawsu_cannot_judge_is_named_after_the_export() {
+    let desk = Desk::new("open-project-to-osu-unsure");
+    let mut app = desk.project();
+    let id = app.doc_session.project_file.as_ref().unwrap().state.origin.project_id.clone();
+    std::fs::remove_dir_all(desk.scratch.path("data/project-links").join(id)).unwrap();
+    add_clap(&mut app);
+    save(&mut app);
+    let theirs = std::fs::read_to_string(&desk.map).unwrap().replace("256,192,1500,1,0,", "256,192,1500,1,8,");
+    std::fs::write(&desk.map, &theirs).unwrap();
+    app.open_to_osu();
+    check(&mut app);
+    assert!(hard(&app).unsure && !hard(&app).chosen);
+    export(&mut app);
+    assert_eq!(app.status(), "Nothing was written to osu!. Hard stays as it is.");
+    assert_eq!(std::fs::read_to_string(&desk.map).unwrap(), theirs);
+
+    app.choose_for_osu("hard.osu", true);
+    app.poll();
+    export(&mut app);
+    assert!(!std::fs::read_to_string(&desk.map).unwrap().contains("256,192,1500,1,8,"));
+    assert!(app.to_osu().unwrap().choices.difficulties.is_empty(), "the choice was for that Export");
+    assert!(hard(&app).chosen && !hard(&app).unsure, "dawsu! knows it now");
+}
+
+/// Switching a difficulty off and on again is no answer to a question that comes later.
+#[test]
+fn a_switch_from_before_does_not_replace_hitsounds_that_dawsu_cannot_judge() {
+    let desk = Desk::new("open-project-to-osu-switch");
+    let mut app = desk.project();
+    app.open_to_osu();
+    check(&mut app);
+    for on in [false, true] {
+        app.choose_for_osu("hard.osu", on);
+        app.poll();
+        check(&mut app);
+        assert_eq!(hard(&app).chosen, on);
+    }
+    add_clap(&mut app);
+    save(&mut app);
+    let ours = std::fs::read_to_string(&desk.map).unwrap();
+    // Other circles, near enough for the project's hits.
+    let guest = |late: u32| {
+        let (head, _) = ours.split_once("[HitObjects]").unwrap();
+        let circles: String = [1000, 1500, 1800].map(|time| format!("{},40,{},1,8,0:0:0:0:\n", time / 50, time + late)).concat();
+        std::fs::write(&desk.map, format!("{head}[HitObjects]\n{circles}")).unwrap();
+    };
+    guest(3);
+    check_again(&mut app);
+    assert!(hard(&app).unsure && !hard(&app).chosen);
+
+    // Nor is adding it, once it is in osu!.
+    std::fs::remove_file(&desk.map).unwrap();
+    check_again(&mut app);
+    app.choose_for_osu("hard.osu", true);
+    app.poll();
+    export(&mut app);
+    guest(4);
+    check_again(&mut app);
+    assert!(hard(&app).unsure && !hard(&app).chosen);
+}
+
 #[test]
 fn agreeing_to_replace_a_sound_counts_for_one_export() {
     let desk = Desk::new("open-project-to-osu-agree");
@@ -159,6 +288,20 @@ fn a_new_project_remembers_the_timed_samples_that_osu_has() {
     let exported = links::read(&desk.scratch.path("data"), &id).unwrap().exported.unwrap();
     assert_eq!(exported.difficulties["hard.osu"].timed.len(), 1);
     assert!(exported.difficulties["easy.osu"].timed.is_empty());
+}
+
+#[test]
+fn a_new_project_remembers_each_difficulty_as_osu_has_it() {
+    let desk = Desk::new("open-project-to-osu-versions");
+    let app = desk.project();
+    let id = app.doc_session.project_file.as_ref().unwrap().state.origin.project_id.clone();
+    for name in ["hard.osu", "easy.osu"] {
+        let bytes = std::fs::read(desk.map.with_file_name(name)).unwrap();
+        let sha256 = dawsu_foundation::digest::sha256_hex(&bytes);
+        let (file, own) = links::known(&desk.scratch.path("data"), &id, &sha256).unwrap().expect(name);
+        assert_eq!(file.to_bytes(), bytes);
+        assert!(own.is_empty());
+    }
 }
 
 #[test]

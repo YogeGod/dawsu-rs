@@ -1,10 +1,12 @@
 //! What an Export would do to each difficulty and sound. Nothing is written here.
 
+use super::newer::{self, Both};
 use super::{CANCELLED, Cancel, Choices, FileWrite, Plan, Request, Row, State, copy, is_difficulty, is_storyboard, sounds};
 use crate::export::transaction::settle::{self, Clear};
 use crate::project_file::links::{self, ExportedDifficulty};
 use crate::{original_snapshot, output, pending, practice};
 use dawsu_foundation::digest::sha256_hex;
+use dawsu_hitsounding::copy::own_changes::OwnChanges;
 use dawsu_osu_format::OsuFile;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -27,6 +29,15 @@ impl Folder {
     pub(super) fn read(&self, name: &str) -> Result<Vec<u8>, String> {
         let path = self.path(name);
         std::fs::read(&path).map_err(|e| format!("Reading {}: {e}", dawsu_foundation::display_path(&path)))
+    }
+
+    /// The files here and those that only `other` has.
+    fn names_with(&self, other: &Folder) -> Vec<String> {
+        let here: HashSet<String> = self.names.iter().map(|name| name.to_lowercase()).collect();
+        let mut names = self.names.clone();
+        names.extend(other.names.iter().filter(|name| !here.contains(&name.to_lowercase())).cloned());
+        names.sort();
+        names
     }
 
     fn difficulties(&self) -> Result<Vec<Difficulty>, String> {
@@ -86,7 +97,10 @@ pub(crate) fn plan(request: &Request<'_>, choices: &Choices, cancel: Cancel<'_>,
     settle::look(roots.data, folder, Clear::All)?;
     let _lock = original_snapshot::lock(roots.data, folder)?;
     let last = links::read(roots.data, &origin.project_id)?.exported;
-    let last = last.filter(|last| practice::same_normalized_path(&last.folder, folder));
+    let (last, elsewhere) = match last {
+        Some(last) if practice::same_normalized_path(&last.folder, folder) => (Some(last), None),
+        elsewhere => (None, elsewhere),
+    };
     let known_folder = last.is_some();
     let last = last.unwrap_or_default();
     let (project, osu) = (Folder::list(request.project)?, Folder::list(folder)?);
@@ -101,6 +115,7 @@ pub(crate) fn plan(request: &Request<'_>, choices: &Choices, cancel: Cancel<'_>,
 
     let mut plan = Plan { unknown_map, agreed: choices.agreed.clone(), exported: last.clone(), ..Plan::default() };
     plan.exported.folder = folder.to_path_buf();
+    let both = project.names_with(&osu);
     let theirs = osu.difficulties()?;
     plan.stays = theirs.iter().map(|theirs| (osu.path(&theirs.name), sha256_hex(&theirs.bytes))).collect();
     let (pairs, only_in_osu) = pair(project.difficulties()?, theirs);
@@ -117,23 +132,51 @@ pub(crate) fn plan(request: &Request<'_>, choices: &Choices, cancel: Cancel<'_>,
             Some(theirs) if theirs.bytes == ours.bytes => State::Same,
             Some(theirs) => {
                 let is = sha256_hex(&theirs.bytes);
-                let untouched = is_imported(&ours.name, &is) || before.is_some_and(|before| before.sha256 == is);
+                // After an Export only that one counts: the first version back in osu! is a change of the mapper.
+                let untouched = before.map_or_else(|| is_imported(&ours.name, &is), |before| before.sha256 == is);
                 // After an Export of only the hitsounds, osu! has objects that the project does not.
                 if untouched && before.is_none_or(|before| before.whole) { State::Same } else { State::Changed }
             }
         };
         let mut row = Row::new(ours.name.clone(), ours.label, state);
-        row.chosen = choices.difficulties.get(&ours.name).copied().unwrap_or(state != State::Missing && !unknown_map);
-        if row.chosen {
-            let path = osu.path(theirs.as_ref().map_or(&ours.name, |theirs| &theirs.name));
-            let (bytes, in_osu) = theirs.map_or((None, None), |theirs| (Some(theirs.bytes), Some(theirs.file)));
-            let copied = match (&bytes, state) {
-                (Some(bytes), State::Changed) => {
-                    let last = before.map(|before| before.timed.clone()).unwrap_or_default();
-                    copy::hitsounds(&project, request.defaults, (&ours.name, &ours.file), path.clone(), bytes.clone(), &last, mixes.clone(), cancel).map(Some)
+        let choice = choices.difficulties.get(&ours.name).copied();
+        row.chosen = choice.unwrap_or(state != State::Missing && !unknown_map);
+        let path = osu.path(theirs.as_ref().map_or(&ours.name, |theirs| &theirs.name));
+        let (bytes, in_osu) = theirs.map_or((None, None), |theirs| (Some(theirs.bytes), Some(theirs.file)));
+        let copied = match (&bytes, &in_osu) {
+            (Some(bytes), Some(file)) if state == State::Changed && (row.chosen || !unknown_map) => {
+                // A record without the difficulty does not say that dawsu! never wrote it: it can have sat out.
+                let record = if known_folder { Some(&last) } else { elsewhere.as_ref() };
+                let there = record.map(|record| record.difficulties.get(&ours.name));
+                let imported = imported
+                    .get(&ours.name.to_lowercase())
+                    .copied()
+                    .filter(|imported| there.is_none_or(|there| there.is_some_and(|there| there.sha256 == **imported)));
+                let changed = newer::changes(request, &Both { ours: &ours.bytes, theirs: file, last: before, imported }, &both, cancel);
+                row.unsure = changed.is_none() && !OwnChanges::all_hitsounds(file, &both, cancel).is_empty();
+                // What dawsu! wrote into another folder is known, too, while osu! has exactly that.
+                let wrote = before.or_else(|| there.flatten().filter(|there| there.sha256 == sha256_hex(bytes)));
+                let last = wrote.map(|wrote| wrote.timed.clone()).unwrap_or_default();
+                let mut deleted = if changed.is_some() { copy::deleted(&last, file, &ours.file) } else { Default::default() };
+                let mut own = changed.unwrap_or_default();
+                if choices.replace.contains(&ours.name) {
+                    row.replaced = !own.is_empty() || !deleted.is_empty();
+                    (own, deleted) = Default::default();
                 }
-                _ => Ok(None),
-            };
+                // One that is off only has to know whether the Export would change it.
+                (row.chosen || row.unsure)
+                    .then(|| {
+                        let (from, onto) = ((ours.name.as_str(), &ours.file), path.clone());
+                        copy::hitsounds(&project, request.defaults, from, onto, bytes.clone(), (&last, &deleted), own, &both, mixes.clone(), cancel)
+                    })
+                    .transpose()
+            }
+            _ => Ok(None),
+        };
+        // Without a change, or with a problem, there is nothing to decide.
+        row.unsure &= matches!(&copied, Ok(Some(copied)) if bytes.as_ref() != Some(&copied.file.to_bytes()));
+        row.chosen &= !row.unsure || choice == Some(true);
+        if row.chosen {
             match copied {
                 Err(problem) => {
                     (row.chosen, row.problem) = (false, Some(problem));
@@ -141,28 +184,34 @@ pub(crate) fn plan(request: &Request<'_>, choices: &Choices, cancel: Cancel<'_>,
                 }
                 Ok(copied) => {
                     let (whole, timed) = (copied.is_none(), copy::timed(&ours.file));
-                    let (file, after) = match copied {
-                        None => (ours.file, ours.bytes),
+                    let (file, after, own) = match copied {
+                        None => (ours.file, ours.bytes, OwnChanges::default()),
                         Some(copied) => {
-                            (row.no_object, row.left_out, row.timed_in_osu) = (copied.no_object, copied.left_out, copied.timed_in_osu);
+                            (row.no_object, row.left_out) = (copied.no_object, copied.left_out);
+                            (row.timed_in_osu, row.timed_deleted) = (copied.timed_in_osu, copied.timed_deleted);
+                            row.kept = copied.kept;
                             mixes = copied.mixes;
                             let after = copied.file.to_bytes();
-                            (copied.file, after)
+                            (copied.file, after, copied.own)
                         }
                     };
-                    plan.exported.difficulties.insert(ours.name.clone(), ExportedDifficulty { sha256: sha256_hex(&after), whole, timed });
+                    let sha256 = sha256_hex(&after);
+                    plan.exported.versions.insert(sha256.clone(), (after.clone(), own));
+                    plan.exported.difficulties.insert(ours.name.clone(), ExportedDifficulty { sha256, whole, timed });
                     if whole {
                         plan.whole.push((ours.name, path.clone()));
                     }
                     row.changes = bytes.as_ref() != Some(&after);
+                    // osu! can have become the same as the project after the click.
+                    row.replaced &= row.changes;
                     if row.changes {
                         writes.push(FileWrite { path, before: bytes, after });
                     }
                     written.push(Written { file, whole, in_osu });
                 }
             }
-        } else if let Some(theirs) = theirs {
-            others.push((row.name.clone(), theirs.file));
+        } else if let Some(file) = in_osu {
+            others.push((row.name.clone(), file));
         }
         plan.difficulties.push(row);
         progress(done + 1, total);

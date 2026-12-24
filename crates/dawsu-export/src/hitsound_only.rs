@@ -1,7 +1,7 @@
 use dawsu_foundation::safe_write;
 use dawsu_osu_format::{OsuFile, check_map_path};
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, ErrorKind};
 use std::path::{Component, Path, PathBuf};
@@ -12,27 +12,31 @@ use std::path::{Component, Path, PathBuf};
 pub struct HitsoundOnlyExportResult {
     pub output_dir: PathBuf,
     pub osu_files: Vec<String>,
+    /// The samples dawsu! made, then those of the mapset.
     pub sample_files: Vec<String>,
+    /// The storyboards (`.osb`) of the mapset.
+    pub storyboard_files: Vec<String>,
     pub copied_song: Option<String>,
 }
 
 enum Contents<'a> {
     Bytes(&'a [u8]),
-    Song(PathBuf),
+    /// A file of the mapset.
+    Copy(PathBuf),
 }
 
 impl Contents<'_> {
     fn reader(&self) -> io::Result<Box<dyn BufRead + '_>> {
         Ok(match self {
             Self::Bytes(bytes) => Box::new(*bytes),
-            Self::Song(path) => Box::new(BufReader::new(File::open(path)?)),
+            Self::Copy(path) => Box::new(BufReader::new(File::open(path)?)),
         })
     }
 
     fn publish(&self, destination: &Path) -> Result<(), dawsu_foundation::Error> {
         match self {
             Self::Bytes(bytes) => safe_write::create(destination, bytes),
-            Self::Song(source) => safe_write::copy_new(source, destination),
+            Self::Copy(source) => safe_write::copy_new(source, destination),
         }
     }
 }
@@ -42,13 +46,15 @@ struct ExportFile<'a> {
     contents: Contents<'a>,
 }
 
-/// Writes planned difficulties and samples, plus the first referenced song if present.
+/// Writes planned difficulties and samples, the files `kept` of the mapset, and the songs that are
+/// there. A file of `kept` that is gone is an error.
 /// Preflights every destination before creating any files. Completed files can be reused on retry.
 pub fn write_hitsound_only_directory(
     mapset_root: &Path,
     output_dir: &Path,
     osu_files: &[(String, Vec<u8>)],
     samples: &[(String, Vec<u8>)],
+    kept: &[String],
     cancelled: &dyn Fn() -> bool,
 ) -> Result<HitsoundOnlyExportResult, String> {
     let mapset = mapset_root.canonicalize().map_err(|error| format!("Could not open mapset folder {}: {error}", mapset_root.display()))?;
@@ -57,7 +63,7 @@ pub fn write_hitsound_only_directory(
         return Err("Hitsound-only export directory must be outside the mapset folder.".into());
     }
 
-    let mut files = Vec::with_capacity(osu_files.len() + samples.len() + 1);
+    let mut files = Vec::with_capacity(osu_files.len() + samples.len() + kept.len() + 1);
     for (name, bytes) in osu_files.iter().chain(samples) {
         if name.contains(['/', '\\']) || normalized_relative(name).is_none() {
             return Err(format!("Unsafe Hitsound-only output filename: {name}"));
@@ -65,27 +71,23 @@ pub fn write_hitsound_only_directory(
         files.push(ExportFile { relative: PathBuf::from(name), contents: Contents::Bytes(bytes) });
     }
 
-    let song = osu_files.iter().find_map(|(_, bytes)| {
-        let parsed = OsuFile::read(bytes.clone()).file;
-        let filename = parsed.general("AudioFilename")?;
-        let name = filename.trim().trim_matches('"');
-        normalized_relative(name).map(|path| (name.to_owned(), path))
-    });
+    let mut from_mapset = BTreeSet::new();
+    for name in kept {
+        let relative = normalized_relative(name).ok_or_else(|| format!("Unsafe Hitsound-only output filename: {name}"))?;
+        from_mapset.insert(relative.as_os_str().to_ascii_lowercase());
+        files.push(copy_of(&mapset, relative)?.ok_or_else(|| format!("{name} is not in the mapset folder any more."))?);
+    }
     let mut copied_song = None;
-    if let Some((name, relative)) = song {
-        let source = mapset.join(&relative);
-        match fs::metadata(&source) {
-            Ok(metadata) if metadata.is_file() => {
-                let source = source.canonicalize().map_err(|error| file_error("check source song for", &relative, error))?;
-                if !within(&source, &mapset) {
-                    return Err(format!("Song audio {name} must be inside the mapset folder."));
-                }
-                files.push(ExportFile { relative, contents: Contents::Song(source) });
-                copied_song = Some(name);
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("Could not read song audio {name}: {error}")),
+    for (_, bytes) in osu_files {
+        let Some(filename) = OsuFile::read(bytes.clone()).file.general("AudioFilename") else { continue };
+        let name = filename.trim().trim_matches('"');
+        let Some(relative) = normalized_relative(name) else { continue };
+        let key = relative.as_os_str().to_ascii_lowercase();
+        let Some(song) = copy_of(&mapset, relative)? else { continue };
+        copied_song.get_or_insert_with(|| name.to_owned());
+        // Most difficulties have the same song.
+        if from_mapset.insert(key) {
+            files.push(song);
         }
     }
 
@@ -112,7 +114,7 @@ pub fn write_hitsound_only_directory(
 
     check_cancelled(cancelled)?;
     fs::create_dir_all(&root).map_err(|error| format!("Could not create export directory {}: {error}", root.display()))?;
-    // Keep difficulty, sample, and song write order so a retry can reuse completed files.
+    // Keep difficulty, sample, mapset file and song write order so a retry can reuse completed files.
     for file in &files {
         check_cancelled(cancelled)?;
         let destination = checked_destination(&root, &mapset, &file.relative)?;
@@ -129,12 +131,31 @@ pub fn write_hitsound_only_directory(
         }
     }
 
+    let (storyboards, kept): (Vec<_>, Vec<_>) = kept.iter().cloned().partition(|name| name.to_ascii_lowercase().ends_with(".osb"));
     Ok(HitsoundOnlyExportResult {
         output_dir: output_dir.to_path_buf(),
         osu_files: osu_files.iter().map(|(name, _)| name.clone()).collect(),
-        sample_files: samples.iter().map(|(name, _)| name.clone()).collect(),
+        sample_files: samples.iter().map(|(name, _)| name.clone()).chain(kept).collect(),
+        storyboard_files: storyboards,
         copied_song,
     })
+}
+
+/// The file `relative` of the mapset, or `None` when it is not there.
+fn copy_of(mapset: &Path, relative: PathBuf) -> Result<Option<ExportFile<'static>>, String> {
+    let source = mapset.join(&relative);
+    match fs::metadata(&source) {
+        Ok(metadata) if metadata.is_file() => {
+            let source = source.canonicalize().map_err(|error| file_error("check the source of", &relative, error))?;
+            if !within(&source, mapset) {
+                return Err(format!("{} must be inside the mapset folder.", relative.display()));
+            }
+            Ok(Some(ExportFile { relative, contents: Contents::Copy(source) }))
+        }
+        Ok(_) => Ok(None),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("Could not read {}: {error}", relative.display())),
+    }
 }
 
 fn normalized_relative(name: &str) -> Option<PathBuf> {

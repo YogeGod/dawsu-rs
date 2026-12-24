@@ -4,53 +4,10 @@
 use super::plan::{Folder, Written};
 use super::{Affected, FileWrite, Plan};
 use crate::mixes::StagedMix;
-use crate::{layers, pending};
-use dawsu_foundation::SampleIdentity;
+use crate::played::{is_sound, played};
 use dawsu_foundation::digest::sha256_hex;
-use dawsu_hitsounding::rules::read_sample_file_name;
-use dawsu_osu_format::{OsuFile, Read, find_case_insensitive};
+use dawsu_osu_format::{OsuFile, find_case_insensitive};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-
-const ENDINGS: [&str; 3] = ["wav", "ogg", "mp3"];
-
-fn is_sound(name: &str) -> bool {
-    Path::new(name).extension().is_some_and(|e| ENDINGS.iter().any(|sound| e.eq_ignore_ascii_case(sound)))
-}
-
-/// A sound's name without its ending: osu! also finds a sound that has another one.
-fn stem(name: &str) -> String {
-    let name = name.replace('\\', "/").to_lowercase();
-    match name.rsplit_once('.') {
-        Some((stem, ending)) if ENDINGS.contains(&ending) => stem.to_owned(),
-        _ => name,
-    }
-}
-
-/// The files of `names` that `file` plays, with its timed sounds. dawsu! does not follow the hits
-/// of taiko and mania: there it is every sound with an index or a name that the difficulty uses.
-pub(super) fn played(file: &OsuFile, names: &[String]) -> BTreeSet<String> {
-    let mut sounds = pending::played_names(file, names);
-    let mode = file.general("Mode").and_then(|mode| mode.trim().parse::<i32>().ok()).unwrap_or(0);
-    if !matches!(mode, 0 | 2)
-        && let Ok((indexes, used)) = layers::reservations_in([("difficulty.osu", &Read { file: file.clone(), warnings: Vec::new() })])
-    {
-        let used: BTreeSet<String> = used.iter().map(|name| stem(name)).collect();
-        let can_play = |name: &str| {
-            let name = name.to_lowercase();
-            let standard = read_sample_file_name(name.strip_prefix("taiko-").unwrap_or(&name));
-            // `used` has no folders.
-            used.contains(&stem(name.rsplit('/').next().unwrap_or(&name)))
-                || matches!(standard, Some(SampleIdentity::Standard { index, .. }) if indexes.contains(&index.get()))
-        };
-        sounds.extend(names.iter().filter(|name| is_sound(name) && can_play(name)).cloned());
-    }
-    for sample in file.storyboard_samples() {
-        let found = find_case_insensitive(names, &sample.path).map(str::to_owned);
-        sounds.extend(found.or_else(|| names.iter().find(|name| is_sound(name) && stem(name) == stem(&sample.path)).cloned()));
-    }
-    sounds
-}
 
 /// Adds the sounds of `difficulties` to the plan. `others` are the difficulties in osu! that stay
 /// as they are, by name. `ours` says whether a content is one the project came with or put there.
@@ -122,30 +79,4 @@ pub(super) fn plan(
     }
     plan.still_play = still_play.into_iter().collect();
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_sound_is_found_by_its_name_with_any_ending() {
-        let names = ["SB/Boom.ogg".to_owned(), "soft-hitclap2.wav".to_owned(), "boom.txt".to_owned()];
-        let map = "osu file format v14\n\n[Events]\nSample,1000,0,\"sb\\boom.wav\",80\nSample,1500,0,\"gone.wav\",80\n";
-        let file = OsuFile::read(map.as_bytes().to_vec()).file;
-        assert_eq!(played(&file, &names), BTreeSet::from(["SB/Boom.ogg".to_owned()]));
-        assert_eq!(stem("a.b/soft-hitclap2"), "a.b/soft-hitclap2");
-    }
-
-    #[test]
-    fn taiko_and_mania_play_every_sound_with_an_index_or_name_they_use() {
-        let names = ["other.wav", "soft-hitclap2.wav", "soft-hitclap3.wav", "sounds/Key.ogg", "taiko-drum-hitnormal2.wav"].map(str::to_owned);
-        for mode in [1, 3] {
-            let map = format!(
-                "osu file format v14\n\n[General]\nMode: {mode}\n\n[TimingPoints]\n0,500,4,2,2,70,1,0\n\n[HitObjects]\n64,192,1000,1,0,0:0:0:0:sounds/key.wav\n"
-            );
-            let sounds = played(&OsuFile::read(map.into_bytes()).file, &names);
-            assert_eq!(sounds, BTreeSet::from(["soft-hitclap2.wav", "sounds/Key.ogg", "taiko-drum-hitnormal2.wav"].map(str::to_owned)), "mode {mode}");
-        }
-    }
 }

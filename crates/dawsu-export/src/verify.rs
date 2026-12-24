@@ -435,7 +435,7 @@ pub fn verify_single_planned_file(
                         let existing_custom_count = played.iter().filter(|n| !input.planned_write_lower.contains(&n.to_ascii_lowercase())).count();
                         if existing_custom_count > 0 {
                             format!(
-                                "Checked {} staged sample(s) for isolated hitsound-only export ({existing_custom_count} existing mapset sample(s) stay in original folder).",
+                                "Checked {} staged sample(s) for isolated hitsound-only export ({existing_custom_count} existing mapset sample(s) are copied along).",
                                 input.planned_write_names.len()
                             )
                         } else {

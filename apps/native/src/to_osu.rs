@@ -3,7 +3,7 @@
 
 use crate::Native;
 use crate::export::{rows, words::Tone};
-use dawsu_application::project_file::to_osu::{Plan, Row, State};
+use dawsu_application::project_file::to_osu::{Plan, Row, State, hits_that_stay};
 use dawsu_application::{Application, ToOsu};
 use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, UiBuilder, vec2};
 use std::path::{Path, PathBuf};
@@ -16,6 +16,8 @@ const AGREE_H: f32 = 28.0;
 /// More names than this end in "and 12 more".
 const NAMES: usize = 8;
 pub(crate) const AGREE: &str = "Export these sounds anyway. dawsu! keeps a backup of every sound it replaces.";
+pub(crate) const USE_PROJECT: &str = "Use the project's instead";
+const KEEP_THEM: &str = "Keep them";
 
 impl Native {
     /// Export… goes to osu! while a project is open. Else it copies to the other difficulties.
@@ -73,6 +75,8 @@ fn pick_folder() -> Option<PathBuf> {
 struct Asked {
     folder: bool,
     choose: Option<(String, bool)>,
+    /// The project replaces the hits that changed in osu!, or they stay.
+    replace: Option<(String, bool)>,
     agree: Option<bool>,
     save: bool,
     export: bool,
@@ -109,6 +113,9 @@ fn show(ctx: &egui::Context, app: &mut Application) -> bool {
     }
     if let Some((difficulty, on)) = asked.choose {
         app.choose_for_osu(&difficulty, on);
+    }
+    if let Some((difficulty, on)) = asked.replace {
+        app.replace_in_osu(&difficulty, on);
     }
     if let Some(on) = asked.agree {
         app.agree_in_osu(on);
@@ -195,9 +202,13 @@ fn list(ui: &mut egui::Ui, folder: &Path, plan: Option<&Plan>, busy: Option<&str
             small(ui, busy, p.muted);
         }
         for row in &mut difficulties {
-            if difficulty(ui, row, busy, idle) {
-                row.chosen = !row.chosen;
-                asked.choose = Some((row.file.clone(), row.chosen));
+            match difficulty(ui, row, busy, idle) {
+                Some(Click::Switch) => {
+                    row.chosen = !row.chosen;
+                    asked.choose = Some((row.file.clone(), row.chosen));
+                }
+                Some(Click::Replace(on)) => asked.replace = Some((row.file.clone(), on)),
+                None => {}
             }
         }
         if let Some(plan) = plan {
@@ -227,8 +238,14 @@ fn without_videos(videos: &[String]) -> Option<String> {
     (!videos.is_empty()).then(|| format!("A project has no video, so an .osz of it does not have {}.", some_of(videos)))
 }
 
-/// One card, as in the Export window. Answers whether its switch was clicked.
-fn difficulty(ui: &mut egui::Ui, row: &Row, busy: Option<&str>, idle: bool) -> bool {
+enum Click {
+    Switch,
+    /// Whether the project replaces the hits that changed in osu!.
+    Replace(bool),
+}
+
+/// One card, as in the Export window.
+fn difficulty(ui: &mut egui::Ui, row: &Row, busy: Option<&str>, idle: bool) -> Option<Click> {
     let p = crate::theme::palette();
     let can_switch = row.state != State::OnlyInOsu && row.problem.is_none();
     let status = match busy {
@@ -236,24 +253,42 @@ fn difficulty(ui: &mut egui::Ui, row: &Row, busy: Option<&str>, idle: bool) -> b
         _ => what_happens(row),
     };
     let edge = if row.problem.is_some() { p.error } else { p.border };
-    let mut clicked = false;
+    let mut clicked = None;
     ui.push_id(&row.file, |ui| {
         rows::card(row.chosen, edge).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), rows::HEAD_H), Sense::hover());
             let head = UiBuilder::new().max_rect(rect.shrink2(vec2(12.0, 0.0))).layout(Layout::left_to_right(Align::Center));
-            clicked = rows::switch_name_status(&mut ui.new_child(head), &row.name, &row.file, row.chosen, can_switch && idle, vec![status]);
-            let below = row.problem.clone().map(|problem| (Tone::Error, problem)).or_else(|| Some((Tone::Warning, details(row)?)));
-            if let Some((tone, text)) = below.filter(|_| busy.is_none()) {
+            if rows::switch_name_status(&mut ui.new_child(head), &row.name, &row.file, row.chosen, can_switch && idle, vec![status]) {
+                clicked = Some(Click::Switch);
+            }
+            let lines = match &row.problem {
+                Some(problem) => vec![(Tone::Error, problem.clone())],
+                None => theirs(row).into_iter().chain(details(row).map(|text| (Tone::Warning, text))).collect(),
+            };
+            if busy.is_none() && !lines.is_empty() {
                 // Under the name.
                 egui::Frame::NONE.inner_margin(egui::Margin { left: 52, right: 12, top: 0, bottom: 12 }).show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    small(ui, text, tone.ink());
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    for (tone, text) in lines {
+                        small(ui, text, tone.ink());
+                    }
+                    if let Some((label, on)) = button(row)
+                        && crate::controls::enabled_ui(ui, idle, |ui| rows::small_button(ui, label, false, 0.0)).inner.clicked()
+                    {
+                        clicked = Some(Click::Replace(on));
+                    }
                 });
             }
         });
     });
     clicked
+}
+
+/// Whether hits or timed samples that changed in osu! stay as they are there.
+fn keeps_changes(row: &Row) -> bool {
+    row.kept + row.timed_deleted > 0
 }
 
 /// What the Export does to one difficulty.
@@ -262,13 +297,37 @@ fn what_happens(row: &Row) -> (Tone, String) {
         (State::OnlyInOsu, ..) => (Tone::Quiet, "only in osu!, stays as it is"),
         (State::Missing, true, _) => (Tone::Good, "will be added"),
         (State::Missing, false, _) => (Tone::Quiet, "not in osu!"),
+        (State::Changed, false, _) if row.unsure => (Tone::Warning, "changed in osu!, stays as it is"),
         (_, false, _) => (Tone::Quiet, "stays as it is"),
+        (State::Changed, true, false) if keeps_changes(row) => (Tone::Quiet, "hitsounds changed in osu!, stays as it is"),
+        (State::Changed, true, true) if keeps_changes(row) => (Tone::Good, "changed in osu!, gets the other hitsounds"),
         (State::Changed, true, false) => (Tone::Quiet, "changed in osu!, has these hitsounds already"),
         (State::Same, true, false) => (Tone::Quiet, "osu! has it already"),
         (State::Same, true, true) => (Tone::Good, "will be replaced"),
         (State::Changed, true, true) => (Tone::Good, "changed in osu!, gets only the hitsounds"),
     };
     (tone, text.to_owned())
+}
+
+/// What happens to the hitsounds that changed in osu!.
+fn theirs(row: &Row) -> Option<(Tone, String)> {
+    let (tone, text) = match (row.unsure, row.chosen) {
+        (true, false) => (Tone::Warning, "dawsu! cannot tell which hitsounds in osu! are newer. Switch this on to use the project's.".into()),
+        (true, true) => (Tone::Warning, "Its hitsounds in osu! will be replaced. dawsu! keeps a backup.".into()),
+        (false, true) if row.replaced => (Tone::Warning, "The hitsounds changed in osu! will be replaced. dawsu! keeps a backup.".into()),
+        (false, true) if row.kept > 0 => (Tone::Quiet, hits_that_stay(row.kept)),
+        _ => return None,
+    };
+    Some((tone, text))
+}
+
+/// The button under these lines, and whether the project's hitsounds come after a click.
+fn button(row: &Row) -> Option<(&'static str, bool)> {
+    match (row.chosen, row.replaced) {
+        (true, true) => Some((KEEP_THEM, false)),
+        (true, false) if keeps_changes(row) => Some((USE_PROJECT, true)),
+        _ => None,
+    }
 }
 
 /// Where osu! will not have the same hitsounds as the project.
@@ -278,6 +337,7 @@ fn details(row: &Row) -> Option<String> {
         count(row.no_object, "hit without an object there", "hits without an object there"),
         count(row.left_out, "hit not fitting there", "hits not fitting there"),
         count(row.timed_in_osu, "timed sample that is only in osu! stays", "timed samples that are only in osu! stay"),
+        count(row.timed_deleted, "timed sample that is gone in osu! stays away", "timed samples that are gone in osu! stay away"),
     ]
     .into_iter()
     .flatten()
@@ -345,11 +405,39 @@ mod tests {
         assert_eq!(says(&row(State::Same, true, false)), "osu! has it already");
         assert_eq!(says(&row(State::Missing, false, false)), "not in osu!");
         assert_eq!(details(&row(State::Same, true, true)), None);
-        let changed = Row { no_object: 1, left_out: 2, timed_in_osu: 1, ..row(State::Changed, true, true) };
-        assert_eq!(what_happens(&changed), (Tone::Good, "changed in osu!, gets only the hitsounds".into()));
-        let all = "1 hit without an object there · 2 hits not fitting there · 1 timed sample that is only in osu! stays";
+        let changed = Row { no_object: 1, left_out: 2, timed_in_osu: 1, timed_deleted: 1, ..row(State::Changed, true, true) };
+        assert_eq!(what_happens(&changed), (Tone::Good, "changed in osu!, gets the other hitsounds".into()));
+        let all = "1 hit without an object there · 2 hits not fitting there · 1 timed sample that is only in osu! stays · 1 timed sample that is gone in osu! stays away";
         assert_eq!(details(&changed).as_deref(), Some(all));
         assert_eq!(says(&row(State::Changed, false, false)), "stays as it is");
+    }
+
+    #[test]
+    fn a_row_says_which_side_wins() {
+        let row = |chosen, changes| Row { chosen, changes, ..Row::new("hard.osu".into(), "Hard".into(), State::Changed) };
+        let says = |row: &Row| (what_happens(row).1, theirs(row).map(|(_, text)| text), button(row).map(|(label, _)| label));
+        let line = |text: &str| Some(text.to_owned());
+        assert_eq!(says(&row(true, true)), ("changed in osu!, gets only the hitsounds".into(), None, None));
+        let both = Row { kept: 12, ..row(true, true) };
+        assert_eq!(says(&both), ("changed in osu!, gets the other hitsounds".into(), line("12 hits changed in osu! stay."), Some("Use the project's instead")));
+        let only_osu = Row { kept: 1, ..row(true, false) };
+        assert_eq!(
+            says(&only_osu),
+            ("hitsounds changed in osu!, stays as it is".into(), line("1 hit changed in osu! stays."), Some("Use the project's instead"))
+        );
+        let timed = Row { timed_deleted: 1, ..row(true, false) };
+        assert_eq!(says(&timed), ("hitsounds changed in osu!, stays as it is".into(), None, Some("Use the project's instead")));
+        let replaced = Row { replaced: true, ..row(true, true) };
+        let lost = "The hitsounds changed in osu! will be replaced. dawsu! keeps a backup.";
+        assert_eq!(says(&replaced), ("changed in osu!, gets only the hitsounds".into(), line(lost), Some("Keep them")));
+        assert_eq!(says(&Row { replaced: true, ..row(false, false) }), ("stays as it is".into(), None, None));
+
+        let unsure = |chosen| Row { unsure: true, ..row(chosen, chosen) };
+        assert_eq!(what_happens(&unsure(false)).0, Tone::Warning);
+        let cannot_tell = "dawsu! cannot tell which hitsounds in osu! are newer. Switch this on to use the project's.";
+        assert_eq!(says(&unsure(false)), ("changed in osu!, stays as it is".into(), line(cannot_tell), None));
+        let lost = "Its hitsounds in osu! will be replaced. dawsu! keeps a backup.";
+        assert_eq!(says(&unsure(true)), ("changed in osu!, gets only the hitsounds".into(), line(lost), None));
     }
 
     #[test]

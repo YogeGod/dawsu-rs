@@ -2,6 +2,7 @@
 
 use super::working::{self, Earlier, State, WorkingFolder};
 use super::*;
+use dawsu_foundation::digest::sha256_hex;
 use std::process::Command;
 
 const PROJECT: &str = "01234567-89ab-4cde-8f01-23456789abcd";
@@ -152,4 +153,89 @@ fn the_links_remember_the_map_and_the_files_of_this_computer() {
     assert_eq!(read.map_folder, Some(scratch.path("Songs/1 Thrash")));
     assert_eq!(read.places(), BTreeMap::from([(file("Piano.sf2"), piano)]), "a file that is gone is not offered");
     assert!(links::read(&data, "../../elsewhere").is_err(), "an ID from a file never names a path");
+}
+
+/// An Export of `difficulties`, each with a text of its own and one hit of the mapper.
+fn exported(difficulties: std::ops::Range<usize>) -> links::Exported {
+    let mut exported = links::Exported::default();
+    for n in difficulties {
+        let content = MAP_TEXT.replace("Version:Hard", &format!("Version:{n}")).into_bytes();
+        let sha256 = sha256_hex(&content);
+        exported.versions.insert(sha256.clone(), (content, OwnChanges::from_entries([((0, 0), Parts::CLAP)])));
+        exported.difficulties.insert(format!("{n}.osu"), links::ExportedDifficulty { sha256, whole: true, timed: Default::default() });
+    }
+    exported
+}
+
+#[test]
+fn a_version_comes_back_by_its_hash_and_a_damaged_one_counts_as_none() {
+    let scratch = Scratch::new("project-versions");
+    let data = scratch.path("data");
+    let export = exported(0..1);
+    let (sha256, (content, own)) = export.versions.first_key_value().map(|(sha256, version)| (sha256.clone(), version.clone())).unwrap();
+    links::remember_export(&data, PROJECT, export.clone()).unwrap();
+    let known = || links::known(&data, PROJECT, &sha256);
+    let (file, there) = known().unwrap().expect("it is kept");
+    assert_eq!((file.to_bytes(), there), (content, own.clone()));
+    assert!(links::known(&data, PROJECT, &sha256_hex(b"another one")).unwrap().is_none());
+    assert!(links::known(&data, PROJECT, "../01234567-89ab-4cde-8f01-23456789abcd").unwrap().is_none(), "a hash from a file never names a path");
+
+    let path = data.join("project-links").join(PROJECT).join(format!("{sha256}.last"));
+    let mut record = std::fs::read(&path).unwrap();
+    record.pop();
+    std::fs::write(&path, &record).unwrap();
+    assert!(known().is_err());
+    // The JSON file stays as it is, and the version comes back all the same.
+    for damage in [false, true] {
+        if damage {
+            std::fs::remove_file(&path).unwrap();
+            assert!(known().unwrap().is_none());
+        }
+        links::remember_export(&data, PROJECT, export.clone()).unwrap();
+        assert_eq!(known().unwrap().expect("it is back").1, own);
+    }
+}
+
+/// Else the next Export takes the mapper's hits for the project's, and replaces them.
+#[test]
+fn no_record_names_a_version_with_hits_of_the_mapper_that_could_not_be_kept() {
+    let scratch = Scratch::new("project-versions-error");
+    let data = scratch.path("data");
+    let export = exported(0..1);
+    let folder = data.join("project-links").join(PROJECT);
+    let in_the_way = folder.join(format!("{}.last", export.versions.keys().next().unwrap()));
+    std::fs::create_dir_all(in_the_way).unwrap();
+    assert!(links::remember_export(&data, PROJECT, export).is_err());
+    assert!(links::read(&data, PROJECT).unwrap().exported.is_none());
+}
+
+#[test]
+fn the_versions_of_the_last_export_and_forty_older_ones_stay() {
+    let scratch = Scratch::new("project-versions-tidy");
+    let data = scratch.path("data");
+    let count = |export: &links::Exported| export.versions.keys().filter(|sha256| links::known(&data, PROJECT, sha256).unwrap().is_some()).count();
+    // Two writes in a row can have one time.
+    let pause = || std::thread::sleep(std::time::Duration::from_millis(30));
+    let [first, second, third] = [exported(0..45), exported(45..90), exported(90..91)];
+    links::remember_export(&data, PROJECT, first.clone()).unwrap();
+    assert_eq!(count(&first), 45, "also with more than forty difficulties");
+    pause();
+    links::remember_export(&data, PROJECT, second.clone()).unwrap();
+    assert_eq!((count(&first), count(&second)), (40, 45));
+    pause();
+    links::remember_export(&data, PROJECT, third.clone()).unwrap();
+    assert_eq!((count(&first), count(&second), count(&third)), (0, 40, 1), "the oldest go first");
+}
+
+#[test]
+fn an_older_links_file_reads_and_the_file_has_no_new_field() {
+    let scratch = Scratch::new("project-versions-json");
+    let data = scratch.path("data");
+    let older = json!({"version": 1, "map_folder": "Songs", "exported": {"folder": "Songs", "difficulties": {"hard.osu": {"sha256": "ab", "whole": false}}, "sounds": {}}, "files": []});
+    let path = links::path(&data, PROJECT).unwrap();
+    stores::create(&path, &serde_json::to_vec(&older).unwrap()).unwrap();
+    assert!(!links::read(&data, PROJECT).unwrap().exported.unwrap().difficulties["hard.osu"].whole);
+    links::remember_export(&data, PROJECT, exported(0..1)).unwrap();
+    let written: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(written["exported"].as_object().unwrap().keys().collect::<Vec<_>>(), ["difficulties", "folder", "sounds"]);
 }

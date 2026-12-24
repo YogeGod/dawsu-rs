@@ -2,11 +2,13 @@
 //! lists every difficulty and sound, [`write`] writes exactly that plan.
 //!
 //! A difficulty that osu! did not change is replaced by the project's file. One that changed there
-//! keeps its objects, and only takes the hitsounds. A sound is replaced only when it is still the
+//! keeps its objects, and only takes the hitsounds. Hits that changed there since the last Export
+//! stay, unless the mapper gives the project the say. A sound is replaced only when it is still the
 //! one the project came with or put there itself. Whatever else would sound different in osu! is
 //! named first, and the mapper has to agree.
 
 mod copy;
+mod newer;
 mod plan;
 mod sounds;
 mod write;
@@ -16,6 +18,8 @@ pub(crate) use write::write;
 
 use super::links::{Exported, ExportedDifficulty};
 use super::{DataRoots, Origin};
+use dawsu_foundation::digest::sha256_hex;
+use dawsu_hitsounding::copy::own_changes::OwnChanges;
 use dawsu_osu_format::OsuFile;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -27,6 +31,9 @@ pub struct Choices {
     pub difficulties: BTreeMap<String, bool>,
     /// What the mapper agreed to, of [`Plan::to_agree`]. Anything new asks again.
     pub agreed: BTreeSet<String>,
+    /// Difficulties where the project replaces the hits and timed sounds that changed in osu!, by their
+    /// file name in the project.
+    pub replace: BTreeSet<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +64,15 @@ pub struct Row {
     pub left_out: usize,
     /// Timed sounds that only osu! has. They stay.
     pub timed_in_osu: usize,
+    /// Timed sounds of the project that the mapper took away in osu!. They stay away.
+    pub timed_deleted: usize,
+    /// Hits that changed in osu! since the last Export, and stay.
+    pub kept: usize,
+    /// It has such hits or timed sounds, and the mapper lets the project replace them.
+    pub replaced: bool,
+    /// It has hitsounds in osu! that the project's would replace, and dawsu! does not know which are
+    /// newer. It is off until the mapper switches it on.
+    pub unsure: bool,
     /// Why it cannot be exported.
     pub problem: Option<String>,
 }
@@ -64,8 +80,27 @@ pub struct Row {
 impl Row {
     /// A difficulty that nothing happens to.
     pub fn new(file: String, name: String, state: State) -> Self {
-        Self { file, name, state, chosen: false, changes: false, no_object: 0, left_out: 0, timed_in_osu: 0, problem: None }
+        Self {
+            file,
+            name,
+            state,
+            chosen: false,
+            changes: false,
+            no_object: 0,
+            left_out: 0,
+            timed_in_osu: 0,
+            timed_deleted: 0,
+            kept: 0,
+            replaced: false,
+            unsure: false,
+            problem: None,
+        }
     }
+}
+
+/// "12 hits changed in osu! stay."
+pub fn hits_that_stay(count: usize) -> String {
+    if count == 1 { "1 hit changed in osu! stays.".into() } else { format!("{count} hits changed in osu! stay.") }
 }
 
 /// A difficulty or storyboard that is not exported, but plays a sound that is.
@@ -152,15 +187,16 @@ type Cancel<'a> = &'a dyn Fn() -> bool;
 const CANCELLED: &str = "Export was cancelled.";
 
 /// What `folder` holds when its map becomes the project in `project`: the same as after an Export,
-/// so that the first one knows which timed sounds there are the project's.
+/// so that the first one knows which timed sounds there are the project's, and what changed since.
 pub(crate) fn made_from(folder: &Path, project: &Path, origin: &Origin) -> Result<Exported, String> {
-    let mut difficulties = BTreeMap::new();
+    let (mut difficulties, mut versions) = (BTreeMap::new(), BTreeMap::new());
     for (name, sha256) in origin.imported.iter().filter(|(name, _)| is_difficulty(name)) {
         let bytes = std::fs::read(project.join(name)).map_err(|e| format!("Reading {name}: {e}"))?;
-        let timed = copy::timed(&OsuFile::read(bytes).file);
+        let timed = copy::timed(&OsuFile::read(bytes.clone()).file);
+        versions.insert(sha256_hex(&bytes), (bytes, OwnChanges::default()));
         difficulties.insert(name.clone(), ExportedDifficulty { sha256: sha256.clone(), whole: true, timed });
     }
-    Ok(Exported { folder: folder.to_path_buf(), difficulties, sounds: BTreeMap::new() })
+    Ok(Exported { folder: folder.to_path_buf(), difficulties, sounds: BTreeMap::new(), versions })
 }
 
 /// The canonical `folder`, when it is there and not one that dawsu! keeps for itself. [`plan`]

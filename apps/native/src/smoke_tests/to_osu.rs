@@ -3,7 +3,7 @@
 use super::project_file::{WAIT, bookmark, shoot, with_project};
 use super::{build_harness, copy_synthetic_multi_diff, open_copied_map, step_until};
 use crate::Native;
-use crate::to_osu::{AGREE, PICK_FOR_TEST};
+use crate::to_osu::{AGREE, PICK_FOR_TEST, USE_PROJECT};
 use dawsu_test_support::Scratch;
 use eframe::egui::accesskit::Role;
 use egui_kittest::Harness;
@@ -58,6 +58,13 @@ fn export_in_a_project_lists_every_difficulty_and_writes_them() {
     std::fs::write(osu.join("drum-hitfinish.wav"), wave(200)).unwrap();
     harness.state_mut().app.check_to_osu_again();
     checked(&mut harness);
+    // The missing clap is a change of the mapper, which stays until the project gets the say.
+    assert!(says(&harness, "hitsounds changed in osu!, stays as it is") && says(&harness, "1 hit changed in osu! stays."));
+    shoot(&mut harness, "to-osu-newer");
+    harness.get_by_role_and_label(Role::Button, USE_PROJECT).click();
+    harness.run_steps(2);
+    checked(&mut harness);
+    assert!(says(&harness, "The hitsounds changed in osu! will be replaced.") && says(&harness, "Keep them"));
     assert!(says(&harness, "gets only the hitsounds") && says(&harness, "1 hit without an object there"));
     assert!(says(&harness, "only in osu!, stays as it is"));
     assert!(says(&harness, "different in osu!") && says(&harness, "drum-hitfinish.wav"));

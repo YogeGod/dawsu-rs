@@ -73,6 +73,8 @@ mod tests {
     }
 
     #[cfg(test)]
+    mod hitsound_only_tests;
+    #[cfg(test)]
     mod last_export_tests;
     #[cfg(test)]
     mod left_out_tests;

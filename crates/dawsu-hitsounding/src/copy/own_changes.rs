@@ -6,10 +6,11 @@
 //! files. That is why the list goes from one Export to the next ([`OwnChanges::entries`]).
 
 mod alike;
+mod one_map;
 
 pub use alike::alike;
 
-use super::{CopyMode, CopyOptions, retarget, state_at};
+use super::{CopyOptions, retarget, state_at};
 use crate::compile::{ProblemKind, SaveProblem};
 use crate::decompile::{Decompiled, decompile, lane_of};
 use crate::lazer::control_points::{CONTROL_POINT_LENIENCY, ControlPoints, offset_for};
@@ -39,6 +40,8 @@ impl Parts {
         [(Hitsound::Normal, Self::NORMAL), (Hitsound::Whistle, Self::WHISTLE), (Hitsound::Finish, Self::FINISH), (Hitsound::Clap, Self::CLAP)];
     /// Everything a hit plays, without the slide.
     const HIT: Parts = Parts(31);
+    /// Whistle, finish and clap.
+    const ADDITIONS: Parts = Parts(14);
 
     pub fn bits(self) -> u8 {
         self.0
@@ -379,6 +382,16 @@ impl OwnChanges {
     /// What differs in `now` from `last`, with the changes `carried` from the Exports before, which
     /// name their objects by their number in `last`.
     pub fn since(last: &OsuFile, carried: &OwnChanges, now: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> bool) -> Since {
+        Self::compare(last, carried, now, folder_files, false, cancel)
+    }
+
+    /// The same when the hits come from another version of this difficulty: a new object with a sound of
+    /// its own gets no other one, and objects where a hit would land that belongs to another one stay whole.
+    pub fn since_in_one_map(last: &OsuFile, carried: &OwnChanges, now: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> bool) -> Since {
+        Self::compare(last, carried, now, folder_files, true, cancel)
+    }
+
+    fn compare(last: &OsuFile, carried: &OwnChanges, now: &OsuFile, folder_files: &[String], one_map: bool, cancel: &dyn Fn() -> bool) -> Since {
         if last.to_bytes() == now.to_bytes() {
             return Since::Changes(carried.clone());
         }
@@ -391,7 +404,7 @@ impl OwnChanges {
             return Since::OtherObjects;
         }
         let mut found = BTreeMap::new();
-        for (spot, new) in after {
+        for (&spot, &new) in &after {
             let body = bodies_after.get(&spot.0).filter(|_| spot.1 == 0);
             let was = paired.get(&spot.0).map(|was| (*was, spot.1));
             let Some((was, old)) = was.and_then(|was| Some((was, *before.get(&was)?))) else {
@@ -417,6 +430,9 @@ impl OwnChanges {
                 }
             }
             found.insert(spot, Change { parts: kept.with(fresh), fresh, new: false });
+        }
+        if one_map {
+            one_map::keep_sounds(&mut found, (&last, &now), (&before, &after), &paired);
         }
         found.retain(|_, change| !change.parts.is_empty());
         Since::Changes(OwnChanges(found))
@@ -547,7 +563,7 @@ pub(super) fn leave_out(changes: &mut OwnChanges, kept: &mut Vec<KeptChange>, ga
 
 impl Own {
     pub(super) fn new(options: &CopyOptions, index: usize, target: &OsuFile) -> Own {
-        let own = options.own_changes.get(index).filter(|own| !own.is_empty() && options.copy_hitsounds && options.mode == CopyMode::OverwriteEverything);
+        let own = options.own_changes.get(index).filter(|own| !own.is_empty() && options.copy_hitsounds);
         let (numbers, starts, changes) = own.map(|own| (numbers(target), starts(target), own.0.clone())).unwrap_or_default();
         Own { numbers, starts, changes, shown: BTreeMap::new(), gave_way: BTreeMap::new() }
     }

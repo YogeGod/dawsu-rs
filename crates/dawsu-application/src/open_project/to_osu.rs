@@ -3,7 +3,7 @@
 
 use super::Roots;
 use crate::Application;
-use crate::project_file::to_osu::{self, Choices, Plan, Request};
+use crate::project_file::to_osu::{self, Choices, Plan, Request, State, hits_that_stay};
 use crate::project_file::{Origin, links};
 use dawsu_foundation::display_path;
 use std::path::{Path, PathBuf};
@@ -14,7 +14,7 @@ use std::sync::{Arc, mpsc};
 #[derive(Default)]
 pub struct ToOsu {
     folder: Option<PathBuf>,
-    choices: Choices,
+    pub(super) choices: Choices,
     /// What the running or last check was of.
     checked: Option<Key>,
     check: Option<Check>,
@@ -141,7 +141,28 @@ impl Application {
     /// Switches a difficulty on or off, by its file name in the project.
     pub fn choose_for_osu(&mut self, difficulty: &str, on: bool) {
         self.change_to_osu(|window| {
-            window.choices.difficulties.insert(difficulty.to_owned(), on);
+            // One that is on by itself needs no choice. As a choice it would also count for hitsounds
+            // that come to osu! later, and that dawsu! cannot judge.
+            let by_itself = window.plan.as_ref().is_some_and(|plan| {
+                !plan.unknown_map && plan.difficulties.iter().any(|row| row.file == difficulty && row.state != State::Missing && !row.unsure)
+            });
+            if on && by_itself {
+                window.choices.difficulties.remove(difficulty);
+            } else {
+                window.choices.difficulties.insert(difficulty.to_owned(), on);
+            }
+        });
+    }
+
+    /// The project replaces the hits that changed in osu!, in one difficulty by its file name in the
+    /// project, or they stay again. It counts for one Export.
+    pub fn replace_in_osu(&mut self, difficulty: &str, on: bool) {
+        self.change_to_osu(|window| {
+            if on {
+                window.choices.replace.insert(difficulty.to_owned());
+            } else {
+                window.choices.replace.remove(difficulty);
+            }
         });
     }
 
@@ -180,6 +201,7 @@ impl Application {
         let Some(job) = self.to_osu_job() else { return };
         let Some(plan) = self.doc_session.project_to_osu.as_mut().and_then(|window| window.plan.take()) else { return };
         let writes = said(&plan, &job.folder);
+        let unsure: Vec<String> = plan.difficulties.iter().filter(|row| row.unsure).map(|row| row.file.clone()).collect();
         let backups = self.shell.data_root.join("backups");
         let progress = self.track_progress_with_unit("Exporting to osu!…", "files");
         let cancel = Arc::new(AtomicBool::new(false));
@@ -192,6 +214,8 @@ impl Application {
         });
         if let Some(window) = &mut self.doc_session.project_to_osu {
             (window.write, window.writes, window.error, window.done) = (Some(receive), writes, None, None);
+            // Replacing hitsounds that dawsu! does not know counts for this Export.
+            window.choices.difficulties.retain(|difficulty, _| !unsure.contains(difficulty));
         }
         self.bump_view_revision();
     }
@@ -259,9 +283,12 @@ impl Application {
         // Checked again: the window then shows what is left to do, and the next Export asks again.
         window.checked = None;
         window.choices.agreed.clear();
+        window.choices.replace.clear();
         let (refused, folder) = (result.clone().err(), window.folder.clone());
         self.shell.status = match result {
             Ok(()) => {
+                // Those are in osu! now, and on by themselves.
+                window.choices.difficulties.retain(|_, on| !*on);
                 window.done = Some(std::mem::take(&mut window.writes));
                 window.done.clone().unwrap_or_default()
             }
@@ -298,9 +325,12 @@ impl Application {
     }
 }
 
+fn count(n: usize, one: &str, more: &str) -> Option<String> {
+    (n > 0).then(|| format!("{n} {}", if n == 1 { one } else { more }))
+}
+
 /// What the mapper reads after the Export.
 fn said(plan: &Plan, folder: &Path) -> String {
-    let count = |n: usize, one: &str, more: &str| (n > 0).then(|| format!("{n} {}", if n == 1 { one } else { more }));
     let replaced = plan.replaced.len() + plan.conflicts.len();
     let parts: Vec<String> = [
         count(plan.changed_difficulties(), "difficulty", "difficulties"),
@@ -310,8 +340,25 @@ fn said(plan: &Plan, folder: &Path) -> String {
     .into_iter()
     .flatten()
     .collect();
-    if parts.is_empty() {
-        return "osu! already has everything.".into();
-    }
-    format!("Exported {} to {}. If osu! has the map open, reload it there with Ctrl+L.", parts.join(", "), display_path(folder))
+    let stay = what_stays(plan);
+    let done = match (parts.is_empty(), stay.is_empty()) {
+        (true, true) => "osu! already has everything.".into(),
+        (true, false) => "Nothing was written to osu!.".into(),
+        _ => format!("Exported {} to {}. If osu! has the map open, reload it there with Ctrl+L.", parts.join(", "), display_path(folder)),
+    };
+    std::iter::once(done).chain(stay).collect::<Vec<_>>().join(" ")
+}
+
+/// Hitsounds in osu! that the Export leaves alone, because they are newer or can be.
+fn what_stays(plan: &Plan) -> Vec<String> {
+    let kept: usize = plan.difficulties.iter().map(|row| row.kept).sum();
+    let deleted: usize = plan.difficulties.iter().map(|row| row.timed_deleted).sum();
+    let deleted = count(deleted, "timed sample that is gone in osu! stays away.", "timed samples that are gone in osu! stay away.");
+    let unsure: Vec<&str> = plan.difficulties.iter().filter(|row| row.unsure && !row.chosen).map(|row| row.name.as_str()).collect();
+    let names = match unsure.as_slice() {
+        [] => None,
+        [one] => Some(format!("{one} stays as it is.")),
+        more => Some(format!("{} stay as they are.", more.join(", "))),
+    };
+    (kept > 0).then(|| hits_that_stay(kept)).into_iter().chain(deleted).chain(names).collect()
 }
