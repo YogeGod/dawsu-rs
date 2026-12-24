@@ -9,6 +9,7 @@ use crate::effect_copies::{EffectCopies, LoadEffect};
 use crate::lane_edit::StagedSample;
 use crate::mixer_fx::{FxSlotConfig, lane_strip};
 use crate::sample_checks::{encode_pcm16_wav, silent_wav_44};
+use crate::sample_editor_vst_chain::SILENT;
 use crate::{Application, SampleIdentity};
 use dawsu_audio::AudioClip;
 use std::collections::BTreeSet;
@@ -19,8 +20,6 @@ use std::sync::{Arc, mpsc};
 const UNDO_LABEL: &str = "Write Mixer into sounds";
 /// The loudest a 16-bit file can hold, just under full scale.
 const LOUDEST: f32 = 0.999;
-/// Quieter than this is written as silence (-90 dBFS).
-const SILENT: f32 = 3.2e-5;
 
 /// One sound that the Mixer changes.
 pub struct MixerWriteSound {
@@ -67,17 +66,36 @@ impl Drop for MixerWrite {
     }
 }
 
+fn loudest(clip: &AudioClip) -> f32 {
+    clip.samples.iter().fold(0.0_f32, |peak, sample| peak.max(sample.abs()))
+}
+
+/// `clip` through the `effects`. Now and then an effect loads wrong and stays silent. So when one
+/// gives no sound, the effects are loaded once more.
+fn through_effects(clip: AudioClip, effects: &[FxSlotConfig], copies: &mut EffectCopies, cancel: &AtomicBool) -> Result<AudioClip, String> {
+    let mut silent = "";
+    for _ in 0..2 {
+        let (heard, reports) = copies.run(clip.clone(), effects, cancel).ok_or("Stopped.")?;
+        if let Some(error) = reports.iter().find_map(|report| report.error.clone()) {
+            return Err(error);
+        }
+        let Some(effect) = effects.iter().find(|effect| reports.iter().any(|report| report.silent && report.slot_id == effect.slot_id)) else {
+            return Ok(heard);
+        };
+        silent = &effect.name;
+        copies.unload();
+    }
+    Err(format!("{silent} makes this sound silent."))
+}
+
 /// `clip` as the Mixer plays it: at the fader's `volume`, then through the `effects`.
 fn render(clip: &AudioClip, volume: f32, effects: &[FxSlotConfig], copies: &mut EffectCopies, cancel: &AtomicBool) -> Result<Rendered, String> {
     let mut clip = clip.clone();
     for sample in &mut clip.samples {
         *sample = if sample.is_finite() { *sample * volume } else { 0.0 };
     }
-    let (mut clip, reports) = copies.run(clip, effects, cancel).ok_or("Stopped.")?;
-    if let Some(error) = reports.into_iter().find_map(|report| report.error) {
-        return Err(error);
-    }
-    let peak = clip.samples.iter().fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+    let mut clip = through_effects(clip, effects, copies, cancel)?;
+    let peak = loudest(&clip);
     if peak < SILENT {
         let bytes = silent_wav_44(clip.sample_rate, clip.channels);
         clip.samples.clear();
@@ -536,5 +554,23 @@ mod tests {
 
         let mut missing = EffectCopies::new(Box::new(|_, _| Err("the file is gone".into())));
         assert_eq!(render(&clip, 1.0, &[effect()], &mut missing, &cancel).err().unwrap(), "Double could not be loaded: the file is gone");
+    }
+
+    #[test]
+    fn an_effect_that_makes_a_sound_silent_is_loaded_once_more_and_no_silence_is_written() {
+        let clip = AudioClip { samples: vec![0.5; 2000], channels: 1, sample_rate: 44_100 };
+        let cancel = AtomicBool::new(false);
+        // At a mix of 50 %, half of the sound goes past the effect. That does not hide its silence.
+        for wet_dry in [1.0, 0.5] {
+            let effects = [FxSlotConfig { wet_dry, ..effect() }];
+            let mut volumes = [0.0, 1.0].into_iter();
+            let mut wrong_once = EffectCopies::new(Box::new(move |_, _| Ok((Box::new(Louder(volumes.next().unwrap())) as Box<dyn SampleFxProcessor>, None))));
+            let written = render(&clip, 1.0, &effects, &mut wrong_once, &cancel).unwrap();
+            assert!(written.sample.clip.samples == [0.5; 4000], "at a mix of {wet_dry}");
+
+            let mut silent = EffectCopies::new(Box::new(|_, _| Ok((Box::new(Louder(0.0)) as Box<dyn SampleFxProcessor>, None))));
+            assert_eq!(render(&clip, 1.0, &effects, &mut silent, &cancel).err().unwrap(), "Double makes this sound silent.");
+            assert_eq!(render(&clip, 0.0, &effects, &mut silent, &cancel).unwrap().sample.bytes.len(), 44, "a closed fader still gives silence");
+        }
     }
 }

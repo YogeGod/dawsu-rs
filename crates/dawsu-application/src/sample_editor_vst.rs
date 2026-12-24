@@ -614,13 +614,13 @@ mod tests {
 
     #[test]
     fn high_latency_alignment_and_unbounded_latency_cap() {
-        // 10 ms impulse at 48 kHz with 20,000-sample latency (> 0.25 s early-stop window).
+        // 10 ms impulse at 48 kHz with 60,000-sample latency (> 1 s early-stop window).
         let sr = 48_000u32;
         let mut samples = vec![0.0_f32; 480 * 2];
         samples[0] = 0.8;
         samples[1] = 0.8;
         let clip = AudioClip { samples, channels: 2, sample_rate: sr };
-        let proc: Box<dyn SampleFxProcessor> = Box::new(DelayAndTailMock::new(20_000, 1.0));
+        let proc: Box<dyn SampleFxProcessor> = Box::new(DelayAndTailMock::new(60_000, 1.0));
         let slot = ActiveVstJobSlot { slot_id: "s1".into(), name: "LinPhase".into(), wet_dry: 1.0, processor: Arc::new(Mutex::new(proc)) };
         let cancel = AtomicBool::new(false);
         let (out, reports) = process_clip_through_vst3_chain(clip.clone(), &[slot], &cancel).unwrap();
@@ -633,6 +633,24 @@ mod tests {
         let (out2, reports2) = process_clip_through_vst3_chain(clip, &[slot2], &cancel).unwrap();
         assert!(reports2[0].error.is_none());
         assert!(out2.samples.iter().all(|s| s.is_finite()));
+    }
+
+    #[test]
+    fn an_echo_long_after_the_sound_is_in_it_and_not_in_the_next_one() {
+        let clip = AudioClip { samples: vec![0.5; 480 * 2], channels: 2, sample_rate: 48_000 };
+        // It gives the sound back 0.8 seconds later. It does not report that, so it is an echo.
+        let echo_at = 38_400;
+        let mut echo = DelayAndTailMock::new(0, 1.0);
+        echo.ring_l = VecDeque::from(vec![0.0; echo_at]);
+        echo.ring_r = echo.ring_l.clone();
+        let slot = ActiveVstJobSlot { slot_id: "echo".into(), name: "Echo".into(), wet_dry: 0.5, processor: Arc::new(Mutex::new(Box::new(echo))) };
+        for sound in ["first", "next"] {
+            let (out, _) = process_clip_through_vst3_chain(clip.clone(), std::slice::from_ref(&slot), &AtomicBool::new(false)).unwrap();
+            assert_eq!(out.samples.len() / 2, echo_at + 480, "the {sound} sound ends with its echo");
+            for (i, sample) in out.samples.iter().step_by(2).enumerate().take(echo_at + 1) {
+                assert_eq!(*sample, if i < 480 || i == echo_at { 0.25 } else { 0.0 }, "sample {i} of the {sound} sound");
+            }
+        }
     }
 
     #[test]

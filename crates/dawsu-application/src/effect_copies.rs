@@ -3,7 +3,7 @@
 
 use crate::Application;
 use crate::mixer_fx::{FxSlotConfig, SpawnEffectParams, spawn_effect_session};
-use crate::sample_editor_vst_chain::{ActiveVstJobSlot, SampleFxProcessor, ShmSampleFxProcessor, VstSlotRunReport, process_clip_through_vst3_chain};
+use crate::sample_editor_vst_chain::{ActiveVstJobSlot, SampleFxProcessor, ShmSampleFxProcessor, VstSlotRunReport, process_clip_through_vst3_chain, warm_up};
 use dawsu_audio::AudioClip;
 use dawsu_audio_instruments::HostSession;
 use std::path::PathBuf;
@@ -18,6 +18,8 @@ pub(crate) type LoadEffect = Box<dyn FnMut(&FxSlotConfig, u32) -> Result<LoadedE
 struct EffectCopy {
     effect: FxSlotConfig,
     sample_rate: u32,
+    /// Whether it was just loaded, or got other settings, and had no time to get ready yet.
+    fresh: bool,
     /// Why it did not load, or what runs it.
     slot: Result<ActiveVstJobSlot, String>,
     program: Option<HostSession>,
@@ -31,6 +33,11 @@ pub(crate) struct EffectCopies {
 impl EffectCopies {
     pub(crate) fn new(load: LoadEffect) -> Self {
         Self { load, copies: Vec::new() }
+    }
+
+    /// Closes every copy, so the next run loads them anew.
+    pub(crate) fn unload(&mut self) {
+        self.copies.clear();
     }
 
     /// Lets the next run try the effects again that did not load.
@@ -52,11 +59,14 @@ impl EffectCopies {
             self.copies.push(copy);
         }
         drop(before);
+        let fresh: Vec<_> = self.copies.iter().filter(|copy| copy.fresh).filter_map(|copy| copy.slot.as_ref().ok().cloned()).collect();
+        warm_up(&fresh, clip.sample_rate, cancel)?;
+        self.copies.iter_mut().for_each(|copy| copy.fresh = false);
         let slots: Vec<_> = self.copies.iter().filter_map(|copy| copy.slot.as_ref().ok().cloned()).collect();
         let (clip, mut reports) = process_clip_through_vst3_chain(clip, &slots, cancel)?;
         reports.extend(self.copies.iter().filter_map(|copy| {
             let error = copy.slot.as_ref().err().cloned()?;
-            Some(VstSlotRunReport { slot_id: copy.effect.slot_id.clone(), error: Some(error), latency_samples: 0 })
+            Some(VstSlotRunReport { slot_id: copy.effect.slot_id.clone(), error: Some(error), silent: false, latency_samples: 0 })
         }));
         Some((clip, reports))
     }
@@ -69,7 +79,7 @@ impl EffectCopies {
             }
             Err(why) => (Err(format!("{} could not be loaded: {why}", effect.name)), None),
         };
-        EffectCopy { effect: effect.clone(), sample_rate, slot, program }
+        EffectCopy { effect: effect.clone(), sample_rate, fresh: true, slot, program }
     }
 }
 
@@ -81,6 +91,7 @@ fn set_like(mut copy: EffectCopy, effect: &FxSlotConfig, sample_rate: u32) -> Op
     }
     if copy.effect.active_state() != effect.active_state() {
         copy.program.as_mut()?.set_state(effect.active_state()?).ok()?;
+        copy.fresh = true;
     }
     if let Ok(slot) = &mut copy.slot {
         slot.wet_dry = effect.wet_dry;
@@ -112,5 +123,65 @@ impl Application {
             let audio = program.take_shm().ok_or("it has no audio channel")?;
             Ok((Box::new(ShmSampleFxProcessor(audio)) as Box<dyn SampleFxProcessor>, Some(program)))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sample_editor_vst_chain::WARM_UP;
+    use dawsu_audio_instruments::host::ShmProcessContext;
+    use std::time::Instant;
+
+    /// Loads its cabinet in the background: it is silent until then, and does not say so. Its
+    /// first block stops the run.
+    struct Cabinet {
+        ready_at: Instant,
+        stop: Arc<AtomicBool>,
+    }
+
+    impl SampleFxProcessor for Cabinet {
+        fn latency_samples(&self) -> u32 {
+            0
+        }
+        fn take_restart_flags(&mut self) -> u32 {
+            0
+        }
+        fn set_timeout_override_ms(&mut self, _: Option<u32>) {}
+        fn process_audio_block(
+            &mut self,
+            _: f64,
+            _: Option<&ShmProcessContext>,
+            in_l: &[f32],
+            in_r: &[f32],
+            out_l: &mut [f32],
+            out_r: &mut [f32],
+            _: bool,
+        ) -> bool {
+            self.stop.store(true, Ordering::Release);
+            let volume = if Instant::now() < self.ready_at { 0.0 } else { 1.0 };
+            for (out, input) in [(out_l, in_l), (out_r, in_r)] {
+                for (o, i) in out.iter_mut().zip(input) {
+                    *o = i * volume;
+                }
+            }
+            true
+        }
+    }
+
+    #[test]
+    fn an_effect_gets_time_to_load_before_its_first_sound_also_after_a_stopped_run() {
+        let effects: [FxSlotConfig; 1] = [serde_json::from_value(serde_json::json!({ "slot_id": "fx-1", "plugin_path": "cab.vst3", "name": "Cab" })).unwrap()];
+        let clip = AudioClip { samples: vec![0.5; 2000], channels: 1, sample_rate: 44_100 };
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
+        let mut copies = EffectCopies::new(Box::new(move |_, _| {
+            let cabinet = Cabinet { ready_at: Instant::now() + WARM_UP / 2, stop: Arc::clone(&stopped) };
+            Ok((Box::new(cabinet) as Box<dyn SampleFxProcessor>, None))
+        }));
+        assert!(copies.run(clip.clone(), &effects, &stop).is_none(), "stopped while it still loads");
+        let (heard, reports) = copies.run(clip, &effects, &AtomicBool::new(false)).unwrap();
+        assert!(reports[0].error.is_none());
+        assert!(heard.samples.iter().all(|s| *s == 0.5), "the sound starts with {:?}", &heard.samples[..4]);
     }
 }

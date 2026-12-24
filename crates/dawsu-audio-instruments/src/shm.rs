@@ -5,7 +5,7 @@
 
 use crate::host::{HostError, ShmEvent, ShmProcessContext};
 #[cfg(windows)]
-use crate::host::{MAX_EVENTS, MAX_FRAMES, PROTOCOL_MAGIC, PROTOCOL_VERSION, SHM_FLAG_BYPASSED, SHM_FLAG_HAS_AUDIO_IN, ShmBlock};
+use crate::host::{MAX_EVENTS, MAX_FRAMES, PROTOCOL_MAGIC, PROTOCOL_VERSION, SHM_FLAG_BYPASSED, SHM_FLAG_HAS_AUDIO_IN, STATUS_RESTARTING, ShmBlock};
 
 #[cfg(windows)]
 mod imp {
@@ -139,6 +139,12 @@ mod imp {
 
         pub fn take_restart_flags(&self) -> u32 {
             unsafe { (*self.block).restart_flags.swap(0, Ordering::AcqRel) }
+        }
+
+        /// Whether the last block was not rendered because the plug-in is restarting itself.
+        pub fn is_restarting(&self) -> bool {
+            let p = self.block;
+            unsafe { (*p).done_seq.load(Ordering::Acquire) == self.in_flight_seq && (*p).status.load(Ordering::Acquire) == STATUS_RESTARTING }
         }
 
         /// Processes one stereo instrument block through the live VST3 sidecar.
@@ -339,6 +345,9 @@ mod imp {
         pub fn take_restart_flags(&self) -> u32 {
             0
         }
+        pub fn is_restarting(&self) -> bool {
+            false
+        }
 
         pub fn process_block(&mut self, _sample_rate: f64, _events: &[ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
             left.fill(0.0);
@@ -433,7 +442,7 @@ mod tests {
                     shm.latency_samples.store(256, Ordering::Release);
                     shm.tail_samples.store(1024, Ordering::Release);
                     shm.restart_flags.fetch_or(RESTART_LATENCY_CHANGED, Ordering::AcqRel);
-                    shm.status.store(0, Ordering::Release);
+                    shm.status.store(if req_seq == 2 { STATUS_RESTARTING } else { 0 }, Ordering::Release);
                     shm.done_seq.store(req_seq, Ordering::Release);
                     SetEvent(done);
                 }
@@ -452,10 +461,18 @@ mod tests {
 
         ready_rx.recv().unwrap();
         let ok = channel.process_audio_block(48_000.0, Some(&ctx), &[], Some(&in_l), Some(&in_r), &mut out_l, &mut out_r, false);
+        // The plug-in restarts itself with the second block, and is back with the third.
+        let mut next = || {
+            let (mut l, mut r) = ([1.0_f32; 64], [1.0_f32; 64]);
+            let ok = channel.process_audio_block(48_000.0, Some(&ctx), &[], Some(&in_l), Some(&in_r), &mut l, &mut r, false);
+            (ok, channel.is_restarting(), l[0])
+        };
+        let (gone, back) = (next(), next());
         stop.store(true, Ordering::Relaxed);
         worker.join().unwrap();
 
         assert!(ok);
+        assert_eq!((gone, back), ((false, true, 0.0), (true, false, 0.4)));
         assert!((out_l[0] - 0.4).abs() < 1e-6);
         assert!((out_r[0] - 0.1).abs() < 1e-6);
         assert_eq!(channel.latency_samples(), 256);
