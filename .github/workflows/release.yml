@@ -135,9 +135,11 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
         run: |
-          ver="$INPUT_VERSION"
-          if [ "$REF_TYPE" = tag ]; then ver="$REF_NAME"; fi
-          ver="${ver#v}"
+          ver="${INPUT_VERSION#v}"
+          if [ "$REF_TYPE" = tag ]; then
+            if [ -n "$ver" ] && [ "$ver" != "${REF_NAME#v}" ]; then echo "Conflicting release versions" >&2; exit 1; fi
+            ver="${REF_NAME#v}"
+          fi
           channel=()
           case "$ver" in *-beta.*) channel=(--features beta-helper) ;; esac
           DAWSU_BUILD_COMMIT="$(git rev-parse --short HEAD)" cargo build --release -p dawsu-native --locked "${channel[@]}"

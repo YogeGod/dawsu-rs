@@ -25,6 +25,7 @@ body:
       options:
         - Windows Setup Installer (`-setup.exe`)
         - Windows Portable ZIP (`-portable.zip`)
+        - Linux package (`-linux-x64.tar.gz`)
         - Built from source
     validations:
       required: true
@@ -50,7 +51,7 @@ body:
     id: environment
     attributes:
       label: OS and osu! client
-      description: Include your Windows version and whether you use osu!stable, osu!lazer, or both.
+      description: Include your Windows or Linux version (on Linux also your graphics card) and whether you use osu!stable, osu!lazer, or both.
       placeholder: "Windows 11 24H2, osu!lazer + osu!stable"
     validations:
       required: true
@@ -81,7 +82,7 @@ body:
     attributes:
       label: Crash log or error message (if any)
       description: |
-        Open **Help → Open crash log folder** and paste the most recent `=== dawsu! crash report ===` block from `crash.log`, or any exact error text from a toast/dialog. Feel free to redact your Windows username in file paths.
+        Open **Help → Open crash log folder** and paste the most recent `=== dawsu! crash report ===` block from `crash.log`, or any exact error text from a toast/dialog. Feel free to redact your username in file paths.
       render: text
 
   - type: textarea

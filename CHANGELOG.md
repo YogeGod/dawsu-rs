@@ -4,7 +4,8 @@
 
 ## Unreleased
 
-- **dawsu! for Linux is back** (x64), for Ubuntu 22.04, Debian 12, Fedora 36 and newer systems. Third-party VST3 plug-ins still work on Windows only. macOS stays paused.
+- **dawsu! for Linux is back** (x64), for Ubuntu 22.04, Debian 12, Fedora 36 and newer systems. It draws with Vulkan, or with OpenGL when the graphics card has no Vulkan. Some things work on Windows only: VST3 plug-ins from other makers, opening a map from osu!stable's editor, reloading osu! after a Save, and installing an update inside dawsu!. macOS stays paused.
+- On Linux, a song also plays when the map writes its file name with other capitals. A read-only map is not replaced any more, as on Windows.
 - **Rename a difficulty or move a map, and everything is still there.** Open it under its new name or from its new folder, also after **Edit externally** in osu!lazer or when the whole Songs folder moved. Lanes, layers, faders, keysounds and what Export remembers come along for every difficulty, also for those you only exported to. When dawsu! is not sure about your lanes and hits, it asks first.
 - When osu! renames the open difficulty, dawsu! opens it under the new name. With unsaved hits it stays open, and a message says what to do.
 - **Locate…** brings back the work of every difficulty, not only one. It never gives the work to another difficulty any more.

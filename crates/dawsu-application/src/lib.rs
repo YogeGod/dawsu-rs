@@ -327,9 +327,23 @@ pub fn lane_name(identity: &SampleIdentity) -> String {
 pub(crate) fn safe_child(root: &Path, name: &str) -> Result<PathBuf, String> {
     check_map_path(name).map_err(|e| refusals::file_name(&e))?;
     let root = root.canonicalize().map_err(|e| e.to_string())?;
-    let child = root.join(name.replace('\\', "/")).canonicalize().map_err(|e| e.to_string())?;
+    let name = name.replace('\\', "/");
+    let child = root.join(&name).canonicalize().or_else(|e| in_other_capitals(&root, &name).ok_or(e)).map_err(|e| e.to_string())?;
     if !child.starts_with(&root) {
         return Err("A sample path leaves its folder".into());
     }
     Ok(child)
+}
+
+/// osu! and Windows find `Audio.mp3` when a map says `audio.mp3`. Linux knows only the exact name.
+fn in_other_capitals(root: &Path, name: &str) -> Option<PathBuf> {
+    if cfg!(windows) {
+        return None;
+    }
+    let mut found = root.to_path_buf();
+    for part in name.split('/').filter(|part| !matches!(*part, "" | ".")) {
+        let wanted = part.to_lowercase();
+        found = std::fs::read_dir(&found).ok()?.flatten().find(|entry| entry.file_name().to_string_lossy().to_lowercase() == wanted)?.path();
+    }
+    found.canonicalize().ok()
 }

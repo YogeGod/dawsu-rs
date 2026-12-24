@@ -89,7 +89,12 @@ pub fn find_open_osu_map(songs_folder: Option<&Path>) -> Result<PathBuf, String>
         return match_window_title_in_songs(&title, &candidates).ok_or_else(|| running_osu::window_map_not_found(&title, &candidates));
     }
 
-    Err("No open osu! map found. Open a map in un!stable or osu!stable's editor, or use File → Edit externally in osu!lazer.".into())
+    Err(if cfg!(windows) {
+        "No open osu! map found. Open a map in un!stable or osu!stable's editor, or use File → Edit externally in osu!lazer."
+    } else {
+        "No open osu! map found. In osu!lazer's editor, use File → Edit externally."
+    }
+    .into())
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]

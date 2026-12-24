@@ -177,6 +177,23 @@ fn reopen(app: &Application, map: &Path) -> Application {
 }
 
 #[test]
+fn a_file_is_found_in_other_capitals_as_osu_finds_it() {
+    let scratch = Scratch::new("other-capitals");
+    let root = scratch.path("mapset");
+    std::fs::create_dir_all(root.join("SB")).unwrap();
+    std::fs::write(root.join("Audio.mp3"), b"song").unwrap();
+    std::fs::write(root.join("SB/Kick.WAV"), b"kick").unwrap();
+    let read = |name: &str| safe_child(&root, name).map(|path| std::fs::read(path).unwrap());
+    assert_eq!(read("audio.mp3"), Ok(b"song".to_vec()));
+    assert_eq!(read("sb\\kick.wav"), Ok(b"kick".to_vec()));
+    assert!(read("gone.mp3").is_err() && read("../mapset/audio.mp3").is_err());
+    if cfg!(target_os = "linux") {
+        std::fs::write(root.join("audio.mp3"), b"the exact one").unwrap();
+        assert_eq!(read("audio.mp3"), Ok(b"the exact one".to_vec()));
+    }
+}
+
+#[test]
 fn asio_audio_output_without_a_driver_is_refused_and_keeps_the_old_engine() {
     let mut app = Application::headless();
     let before = app.shell.preferences.clone();

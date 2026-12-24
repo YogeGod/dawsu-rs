@@ -256,6 +256,9 @@ test("Linux release is built where the Linux tests run, and started before it is
   const steps = ["cargo build --release", "bash tools/package-linux.sh", "./try/dawsu", "uses: actions/upload-artifact@"];
   assert.deepEqual(steps.map(step => linuxRelease.split(step).length - 1), [1, 1, 1, 1]);
   assert.deepEqual([...steps].sort((a, b) => linuxRelease.indexOf(a) - linuxRelease.indexOf(b)), steps);
+  // The whole lines: a package that closes by itself or shows nothing must stop the job.
+  for (const stop of ['kill -0 "$app" || { echo "dawsu! closed by itself" >&2; exit 1; }', '[ "$colours" -gt 100 ] || { echo "dawsu! shows no window" >&2; exit 1; }'])
+    assert.ok(linuxRelease.includes(`\n          ${stop}\n`), stop);
 });
 
 const packDigest = "dbe67c56fddee7536b3ec5060d99581d73e22609c9bacad201eb3ce9bef91de4";
@@ -885,7 +888,7 @@ for (const script of ["package-linux.sh", "package-macos.sh"]) {
 }
 
 test("Linux release selects public feedback only for a beta", { skip: !bash && "needs bash" }, () => {
-  const step = linuxRelease.match(/^          ver="\$INPUT_VERSION"\n[\s\S]*?^          bash tools\/package-linux\.sh .*$/m)?.[0];
+  const step = linuxRelease.match(/^          ver="\$\{INPUT_VERSION#v\}"\n[\s\S]*?^          bash tools\/package-linux\.sh .*$/m)?.[0];
   assert.ok(step);
   const dir = mkdtempSync(join(tmpdir(), "dawsu-linux-channel-"));
   try {
@@ -897,6 +900,7 @@ test("Linux release selects public feedback only for a beta", { skip: !bash && "
       ["v2.5.0-beta.1", "branch", "main", "2.5.0-beta.1", true],
       ["", "tag", "v2.5.0-beta.2", "2.5.0-beta.2", true],
       ["", "tag", "v2.5.0", "2.5.0", false],
+      ["2.5.0", "tag", "v2.5.0", "2.5.0", false],
       ["2.5.0-alpha.1", "branch", "main", "2.5.0-alpha.1", false],
       ["2.5.0", "branch", "main", "2.5.0", false, true],
     ]) {
@@ -908,6 +912,10 @@ test("Linux release selects public feedback only for a beta", { skip: !bash && "
       assert.deepEqual(run.stdout.trim().split(/\r?\n/), fail ? [build] : [build, `pack --version ${version} --arch x64`], run.stderr);
       assert.equal(run.status === 0, !fail, run.stderr);
     }
+    const conflict = spawnSync(bash, ["--noprofile", "--norc", "-eo", "pipefail", "-c", stubs + step], {
+      cwd: dir, encoding: "utf8", env: { ...process.env, INPUT_VERSION: "2.4.0", REF_TYPE: "tag", REF_NAME: "v2.5.0" },
+    });
+    assert.deepEqual([conflict.status, conflict.stdout], [1, ""], "a tag and another typed version");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
