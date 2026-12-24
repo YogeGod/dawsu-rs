@@ -151,11 +151,11 @@ jobs:
         run: |
           mkdir -p try
           tar -xzf dist/release/dawsu-v*-linux-x64.tar.gz -C try --strip-components=1
-          ldd try/bin/dawsu.bin
+          ldd try/dawsu
           Xvfb :99 -screen 0 1600x900x24 &
           export DISPLAY=:99
           sleep 2
-          HOME="$PWD/try/home" ./try/bin/dawsu.bin > try/output.txt 2>&1 &
+          HOME="$PWD/try/home" ./try/dawsu > try/output.txt 2>&1 &
           app=$!
           sleep 20
           import -window root dist/dawsu-linux-start.png
