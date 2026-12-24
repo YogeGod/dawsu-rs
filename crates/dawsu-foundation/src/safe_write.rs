@@ -50,6 +50,7 @@ pub enum WriteOutcome {
 
 /// Writes a file that is new or that only dawsu! writes: temporary file first, then rename.
 pub fn write_new(target: &Path, bytes: &[u8]) -> Result<(), Error> {
+    refuse_read_only(target)?;
     let temp = write_temporary(target, bytes)?;
     let mut waits = REPLACE_WAITS.iter();
     loop {

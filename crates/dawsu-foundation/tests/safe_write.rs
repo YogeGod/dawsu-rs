@@ -200,8 +200,6 @@ fn a_failed_prune_still_counts_as_saved_with_a_warning() {
     assert_eq!(fs::read(&target).unwrap(), b"v2");
 }
 
-/// Opens `path` for reading the way a virus scanner, the search indexer or a cloud-sync client
-/// can: other programs may read and write it, but not rename or delete it.
 /// Windows refuses this by itself.
 #[cfg(not(windows))]
 #[test]
@@ -218,9 +216,12 @@ fn a_read_only_file_is_not_replaced() {
     let error = safe_write::replace(&target, b"old", b"new", &policy).unwrap_err().to_string();
     assert!(error.contains("map.osu") && error.contains("permission denied"), "{error}");
     assert!(safe_write::publish(&temp, &target, &|| Ok(true), &policy).is_err());
+    assert!(safe_write::write_new(&target, b"new").is_err());
     assert_eq!((fs::read(&target).unwrap(), files_in(&s.0)), (b"old".to_vec(), vec!["map.osu".to_string()]), "no backup, nothing left over");
 }
 
+/// Opens `path` for reading the way a virus scanner, the search indexer or a cloud-sync client
+/// can: other programs may read and write it, but not rename or delete it.
 #[cfg(windows)]
 fn hold_without_delete_sharing(path: &Path) -> fs::File {
     use std::os::windows::fs::OpenOptionsExt;

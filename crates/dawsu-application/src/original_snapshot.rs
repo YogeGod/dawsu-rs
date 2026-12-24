@@ -596,11 +596,11 @@ mod tests {
         let ledger = pending::Pending::for_mapset(&data, &folder).ledger().unwrap();
         let manifest = crate::export_manifest::manifest_path(&data, &folder);
         let write = |bytes: &[u8]| {
-            std::fs::write(folder.join("mix.wav"), bytes).unwrap();
-            let sample = pending::PendingSample { name: "mix.wav".into(), sha256: sha256_hex(bytes) };
+            std::fs::write(folder.join("Mix.wav"), bytes).unwrap();
+            let sample = pending::PendingSample { name: "Mix.wav".into(), sha256: sha256_hex(bytes) };
             ledger.update(|list| *list = vec![sample]).unwrap();
             let mut direct = crate::ExportOwnershipManifest::default();
-            direct.owned_samples.insert("mix.wav".into(), sha256_hex(bytes));
+            direct.owned_samples.insert("Mix.wav".into(), sha256_hex(bytes));
             crate::export_manifest::save_manifest(&data, &folder, &direct).unwrap();
         };
         write(b"first");
@@ -611,7 +611,7 @@ mod tests {
         recovery_set::update_records(&data, &folder).unwrap();
         let current_manifest = std::fs::read(&manifest).unwrap();
         let current_ledger = ledger.scoped(|p| Ok(std::fs::read(p).unwrap())).unwrap();
-        let mix = folder.join("mix.wav");
+        let mix = folder.join("Mix.wav");
         std::fs::write(&mix, b"outside edit").unwrap();
         assert!(undo_revert(&data, &folder).unwrap_err().contains("External sample change"));
         assert_eq!(std::fs::read(&mix).unwrap(), b"outside edit");
@@ -623,7 +623,7 @@ mod tests {
         undo_revert(&data, &folder).unwrap();
         assert!(!has_pre_revert_backup(&data, &folder));
         assert_eq!(std::fs::read(path).unwrap(), b"edited");
-        assert_eq!(std::fs::read(folder.join("mix.wav")).unwrap(), b"first");
+        assert_eq!(std::fs::read(&mix).unwrap(), b"first");
         assert_eq!(std::fs::read(manifest).unwrap(), before);
         assert_eq!(ledger.scoped(|p| Ok(std::fs::read(p).unwrap())).unwrap(), pending_before);
     }

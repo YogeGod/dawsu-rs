@@ -177,6 +177,15 @@ fn each_difficulty_gets_its_own_song() {
     assert_eq!(fs::read(fixture.destination().join("slow.mp3")).unwrap(), b"slow");
 }
 
+#[test]
+fn a_song_in_other_capitals_comes_along_too() {
+    let mut fixture = ExportFixture::new();
+    fixture.difficulties[0].1 = b"osu file format v14\r\n\r\n[General]\r\nAudioFilename: Music/SONG.mp3\r\nMode: 0\r\n".to_vec();
+    let done = fixture.export(&|| false).unwrap();
+    assert_eq!(done.copied_song.as_deref(), Some("Music/SONG.mp3"));
+    assert_eq!(fs::read(fixture.destination().join("Music/SONG.mp3")).unwrap(), b"fake-mp3");
+}
+
 #[cfg(unix)]
 #[test]
 fn refuses_links_in_the_destination_that_point_into_the_mapset() {

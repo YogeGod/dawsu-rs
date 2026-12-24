@@ -5,7 +5,7 @@
 use crate::Error;
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Every file under `dir`, as paths relative to it with `/`, sorted.
 pub fn list_folder(dir: &Path) -> Result<Vec<String>, Error> {
@@ -57,6 +57,27 @@ impl<'a> FolderIndex<'a> {
     pub fn find(&self, name: &str) -> Option<&'a str> {
         self.by_lower.get(&name.replace('\\', "/").to_lowercase()).copied()
     }
+}
+
+/// The file that a map calls `name`, in the folder `root`. osu! and Windows find `Audio.mp3` when
+/// the map says `audio.mp3`, but Linux opens only the exact name. A file that is not there gets the
+/// path the map gives it. Check the name with [`check_map_path`] first.
+pub fn path_on_disk(root: &Path, name: &str) -> PathBuf {
+    let name = name.replace('\\', "/");
+    let exact = root.join(&name);
+    if cfg!(windows) || exact.exists() {
+        return exact;
+    }
+    in_other_capitals(root, &name).unwrap_or(exact)
+}
+
+fn in_other_capitals(root: &Path, name: &str) -> Option<PathBuf> {
+    let mut found = root.to_path_buf();
+    for part in name.split('/').filter(|part| !matches!(*part, "" | ".")) {
+        let wanted = part.to_lowercase();
+        found = fs::read_dir(&found).ok()?.flatten().find(|entry| entry.file_name().to_string_lossy().to_lowercase() == wanted)?.path();
+    }
+    Some(found)
 }
 
 /// A path from a map that is refused: a normal answer, not an error.

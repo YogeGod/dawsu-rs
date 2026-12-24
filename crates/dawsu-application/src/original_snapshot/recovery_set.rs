@@ -47,6 +47,10 @@ fn child(root: &Path, name: &str) -> Result<PathBuf, String> {
     }
     Ok(root.join(name))
 }
+/// A sound of dawsu! in the mapset. The records have its name in small letters, the folder may have `Kick.wav`.
+fn sample(folder: &Path, name: &str) -> Result<PathBuf, String> {
+    child(folder, name).map(|_| crate::path_on_disk(folder, name))
+}
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Inventory {
     maps: BTreeMap<String, String>,
@@ -249,7 +253,7 @@ impl Restore<'_> {
                     if !Path::new(&name).extension().is_some_and(|ext| ["wav", "ogg", "mp3"].iter().any(|e| ext.eq_ignore_ascii_case(e))) {
                         return Err("Invalid owned sample extension".into());
                     }
-                    let bytes = verified(&child(folder, &name)?, &hash)?;
+                    let bytes = verified(&sample(folder, &name)?, &hash)?;
                     inventory.samples.insert(name.clone(), copy(&child(&backup.join("samples"), &name)?, &bytes)?);
                 }
                 fs::create_dir(backup.join("last-exports")).map_err(err)?;
@@ -299,7 +303,7 @@ impl Restore<'_> {
                             if used.contains(name) || indexed {
                                 continue;
                             }
-                            let path = child(folder, name)?;
+                            let path = sample(folder, name)?;
                             if let Some(b) = optional(&path)? {
                                 if sha256_hex(&b) != *hash {
                                     return Err(format!("External sample change: {name}"));
@@ -309,7 +313,7 @@ impl Restore<'_> {
                         }
                     }
                     for (name, hash) in saved.samples {
-                        let dest = child(folder, &name)?;
+                        let dest = sample(folder, &name)?;
                         let bytes = verified(&child(&source.join("samples"), &name)?, &hash)?;
                         let old = optional(&dest)?;
                         if let Some(b) = &old
@@ -415,7 +419,7 @@ mod tests {
         fs::write(&extra, event("extra.wav")).unwrap();
         record_map(&data, &extra, true).unwrap();
         let mut manifest = crate::ExportOwnershipManifest::default();
-        for name in ["gone.wav", "extra.wav", "restored.wav", "story.wav", "normal-hitclap2.wav", "normal-hitclap3.wav"] {
+        for name in ["gone.wav", "extra.wav", "Kick.wav", "restored.wav", "story.wav", "normal-hitclap2.wav", "normal-hitclap3.wav"] {
             fs::write(folder.join(name), name).unwrap();
             manifest.owned_samples.insert(name.into(), sha256_hex(name.as_bytes()));
         }
@@ -430,7 +434,7 @@ mod tests {
         for name in ["restored.wav", "story.wav", "normal-hitclap2.wav"] {
             assert_eq!(fs::read(folder.join(name)).unwrap(), name.as_bytes());
         }
-        for name in ["gone.wav", "extra.wav", "normal-hitclap3.wav"] {
+        for name in ["gone.wav", "extra.wav", "Kick.wav", "normal-hitclap3.wav"] {
             assert!(!folder.join(name).exists(), "{name}");
         }
         assert!(!snapshot_dir(&data, &folder).join("created.json").exists());

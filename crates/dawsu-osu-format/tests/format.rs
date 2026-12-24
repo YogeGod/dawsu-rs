@@ -2,7 +2,8 @@
 
 use dawsu_foundation::safe_write::BackupPolicy;
 use dawsu_osu_format::{
-    FolderIndex, LineEnding, OsuFile, PathRefusal, Refusal, SaveOutcome, SetOutcome, check_map_path, find_case_insensitive, list_folder, round_trip_check,
+    FolderIndex, LineEnding, OsuFile, PathRefusal, Refusal, SaveOutcome, SetOutcome, check_map_path, find_case_insensitive, list_folder, path_on_disk,
+    round_trip_check,
 };
 use dawsu_test_support::{Scratch, save_pack_bytes, save_pack_files};
 use std::fs;
@@ -293,6 +294,17 @@ fn a_folder_is_listed_and_found_case_insensitively() {
     assert_eq!(find_case_insensitive(&listing, "soft-hitclap2.wav"), Some("Soft-HitClap2.wav"));
     assert_eq!(find_case_insensitive(&listing, "SB/A.PNG"), Some("sb/a.png"));
     assert_eq!(find_case_insensitive(&listing, "missing.wav"), None);
+}
+
+#[test]
+fn a_file_opens_in_other_capitals_as_in_osu() {
+    let s = Scratch::new("other-capitals");
+    fs::create_dir_all(s.path("SB")).unwrap();
+    fs::write(s.path("SB/Kick.WAV"), b"kick").unwrap();
+    for name in ["SB/Kick.WAV", "sb/kick.wav", r"Sb\KICK.wav", "./sb/kick.wav"] {
+        assert_eq!(fs::read(path_on_disk(s.dir(), name)).unwrap(), b"kick", "{name}");
+    }
+    assert_eq!(path_on_disk(s.dir(), "sb/gone.wav"), s.dir().join("sb/gone.wav"), "a file that is not there keeps the name of the map");
 }
 
 #[test]
