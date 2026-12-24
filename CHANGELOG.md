@@ -4,7 +4,7 @@
 
 ## Unreleased
 
-- **Write into sounds…** in the Mixer waits until every effect is ready. Before, an effect that restarts itself or still loads in the background could cut off the start of a sound, or leave the whole sound silent. The Sample Editor waits for the effects of a lane too. If you wrote sounds with effects in 2.5.0-beta.1, listen to them again.
+- **Write into sounds…** in the Mixer waits until every effect is ready. Before, an effect that restarts itself or still loads in the background could cut off the start of a sound, or leave the whole sound silent. The Sample Editor waits for the effects of a lane too. When effects make a sound silent, the window says so and dawsu! writes nothing for it. If you wrote sounds with effects in 2.5.0-beta.1, listen to them again.
 
 ## 2.5.0-beta.1 (2026-12-24)
 

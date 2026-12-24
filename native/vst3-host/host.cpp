@@ -1083,17 +1083,18 @@ void AudioThread(Shm* shm, HANDLE req, HANDLE done, HANDLE parent)
         bool needRateChange = std::fabs(requestedRate - currentRate) > 0.5
             && !(rejectedRate > 0.0 && std::fabs(requestedRate - rejectedRate) <= 0.5);
         bool needLatencyReactivate = pendingLatencyReactivate.load(std::memory_order_acquire);
+        bool restarting = false; // this block asked for the restart, which can be over already below
         if (needRateChange || needLatencyReactivate)
         {
             if (needRateChange) pendingSampleRate.store(requestedRate, std::memory_order_release);
             if (commandWindow && !reconfigPending.exchange(true, std::memory_order_acq_rel))
             {
-                if (!PostMessageW(commandWindow, WM_RECONFIG_AUDIO, 0, 0))
-                    reconfigPending.store(false, std::memory_order_release);
+                restarting = PostMessageW(commandWindow, WM_RECONFIG_AUDIO, 0, 0) != 0;
+                if (!restarting) reconfigPending.store(false, std::memory_order_release);
             }
         }
 
-        if (reconfigPending.load(std::memory_order_acquire) || !componentActive.load(std::memory_order_acquire))
+        if (restarting || reconfigPending.load(std::memory_order_acquire) || !componentActive.load(std::memory_order_acquire))
         {
             if (frames > 0)
             {

@@ -35,6 +35,11 @@ impl EffectCopies {
         Self { load, copies: Vec::new() }
     }
 
+    /// Closes every copy, so the next run loads them anew.
+    pub(crate) fn unload(&mut self) {
+        self.copies.clear();
+    }
+
     /// Lets the next run try the effects again that did not load.
     pub(crate) fn retry(&mut self) {
         self.copies.retain(|copy| copy.slot.is_ok());
@@ -124,8 +129,9 @@ impl Application {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sample_editor_vst_chain::WARM_UP;
     use dawsu_audio_instruments::host::ShmProcessContext;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     /// Loads its cabinet in the background: it is silent until then, and does not say so. Its
     /// first block stops the run.
@@ -170,7 +176,7 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
         let mut copies = EffectCopies::new(Box::new(move |_, _| {
-            let cabinet = Cabinet { ready_at: Instant::now() + Duration::from_millis(100), stop: Arc::clone(&stopped) };
+            let cabinet = Cabinet { ready_at: Instant::now() + WARM_UP / 2, stop: Arc::clone(&stopped) };
             Ok((Box::new(cabinet) as Box<dyn SampleFxProcessor>, None))
         }));
         assert!(copies.run(clip.clone(), &effects, &stop).is_none(), "stopped while it still loads");
