@@ -609,6 +609,31 @@ fn work_goes_on_after_a_crash_right_after_the_file_was_written() {
 }
 
 #[test]
+fn a_recording_goes_on_in_the_project_that_the_map_is_saved_as() {
+    let desk = Desk::new("open-project-save-as-recording");
+    let mut app = desk.open(&desk.map);
+    app.toggle_tap_recording().unwrap();
+    assert!(app.tap_lane(0));
+    app.save_project_as(desk.target.clone());
+    settle(&mut app);
+    assert_eq!(app.project_file(), Some(desk.target.as_path()));
+    assert_eq!(app.toggle_tap_recording().unwrap().committed_taps, 1, "in the same difficulty");
+}
+
+#[test]
+fn another_difficulty_of_the_project_waits_for_what_was_recorded() {
+    let desk = Desk::new("open-project-recording-asks");
+    let mut app = desk.project();
+    app.toggle_tap_recording().unwrap();
+    assert!(app.tap_lane(0));
+    let easy = app.document().unwrap().path.with_file_name("easy.osu");
+    app.request_open(easy);
+    settle(&mut app);
+    assert!(app.has_pending_open() && app.has_unsaved_map(), "{:?}", app.error());
+    assert_eq!(app.toggle_tap_recording().unwrap().committed_taps, 0, "it is in the open difficulty already");
+}
+
+#[test]
 fn a_save_as_that_fails_leaves_the_file_that_was_there() {
     let desk = Desk::new("open-project-save-as-fails");
     let nothing_left = |app: &Application| {

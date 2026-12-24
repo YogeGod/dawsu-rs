@@ -1,7 +1,7 @@
 //! Other tracks in the place of the open ones, in one Undo step: those of an opened keysound file,
 //! or the unsaved ones of a recovery copy.
 
-use super::persistence::{default_dawsuks_path, unload_instruments};
+use super::persistence::{default_dawsuks_path, unload_instrument, unload_instruments};
 use crate::Application;
 use crate::recovery::SavedKeysounds;
 use dawsu_foundation::digest::sha256_hex;
@@ -50,16 +50,32 @@ pub(crate) fn restore_unsaved_keysounds(app: &mut Application, saved: &SavedKeys
     true
 }
 
-/// Undo or Redo. A step that replaced all tracks also starts the plug-ins again.
+/// Undo or Redo. The plug-ins that the step changes start again, with the sounds that it brings back.
 pub(super) fn step(app: &mut Application, undo: bool) -> bool {
+    if undo && app.stop_picked_vst3() {
+        return false;
+    }
     let whole = app.keysound.keysound_history.next_is_whole(undo);
-    if whole {
+    let changed = app.keysound.keysound_history.next_plug_ins(undo, &app.keysound.keysounds.document);
+    if whole || !changed.is_empty() {
         app.remember_vst3_instruments();
     }
     let (history, document) = (&mut app.keysound.keysound_history, &mut app.keysound.keysounds.document);
+    // What is picked inside a plug-in is no step. One that runs has it, and for one that still loads its track has it.
+    let loading = document.tracks.iter().filter(|t| !whole && !changed.contains(&t.id) && !history.track_instances.contains_key(&t.id));
+    let sounds: Vec<_> = loading.map(|t| (t.id, t.instrument.vst3_state_b64.clone())).collect();
     let done = if undo { history.undo(document) } else { history.redo(document) };
+    for (id, sound) in sounds {
+        if let Some(track) = document.tracks.iter_mut().find(|t| t.id == id && t.instrument.vst3_state_b64 != sound) {
+            track.instrument.vst3_state_b64 = sound;
+            history.has_other_sound();
+        }
+    }
     if done && whole {
         restart_instruments(app);
+    } else if done && !changed.is_empty() {
+        changed.into_iter().for_each(|track| unload_instrument(app, track));
+        app.spawn_keysound_vst3_restore();
     } else if done {
         // A step from before a scan only names the plug-in that the scan found.
         app.find_keysound_plugins();

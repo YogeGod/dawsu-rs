@@ -276,6 +276,10 @@ impl MidiRecorder {
         (self.recorded.split_off(self.for_lanes), lanes)
     }
 
+    pub(crate) fn has_notes(&self) -> bool {
+        !self.recorded.is_empty()
+    }
+
     /// The lanes could not take the notes recorded so far: they wait until the lanes show again.
     pub(crate) fn wait_for_lanes(&mut self) {
         self.for_lanes = self.recorded.len();

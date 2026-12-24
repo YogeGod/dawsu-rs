@@ -10,6 +10,7 @@ use crate::Application;
 use crate::keysound_session;
 use crate::preferences::LastVst3Instrument;
 use crate::project::SessionSettings;
+use crate::project_file::moved::Notice;
 use crate::project_file::{LocalPlaces, find_missing};
 use crate::vst3::{PluginRole, PluginWarningQueue};
 use dawsu_audio_instruments::host::{HostSession, ProcessTransport, Vst3HostConfig};
@@ -208,6 +209,24 @@ impl Application {
             return None;
         }
         Some(Err("Keysounds VST3 load was cancelled.".into()))
+    }
+
+    /// Undo while a picked plug-in loads: the pick was the last thing the mapper did, so it does not
+    /// come any more. False when nothing loads, or when they did something else since.
+    pub(crate) fn stop_picked_vst3(&mut self) -> bool {
+        let jobs = &mut self.jobs.async_jobs;
+        if jobs.keysounds_vst3_load.is_none() || self.keysound.keysound_history.cursor > jobs.keysounds_vst3_pick.1 {
+            return false;
+        }
+        jobs.keysounds_vst3_load = None;
+        // Nothing else on the screen changes, and the status line can show hints.
+        let body = format!("Stopped loading {}.", jobs.keysounds_vst3_pick.0);
+        self.shell.notices.push(Notice { title: "Undo".into(), body, stays: false });
+        // Whoever waits for the plug-in gets the tracks as they are, and no error.
+        let tracks = keysound_session::summary(self);
+        self.jobs.async_jobs.keysounds_vst3_load_result = Some(Ok(tracks));
+        self.bump_view_revision();
+        true
     }
 
     /// Puts the plug-ins that were scanned here in the keysound tracks that only name one, because it
@@ -477,6 +496,7 @@ impl Application {
         let (send, recv) = mpsc::channel();
         self.jobs.async_jobs.keysounds_vst3_load = Some(recv);
         self.jobs.async_jobs.keysounds_vst3_load_result = None;
+        self.jobs.async_jobs.keysounds_vst3_pick = (plugin_name.clone(), self.keysound.keysound_history.cursor);
         self.bump_view_revision();
 
         std::thread::spawn(move || {

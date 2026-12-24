@@ -117,6 +117,14 @@ pub(super) fn unload_instruments(app: &mut Application) {
     app.jobs.async_jobs.drop_keysounds_vst3_load();
 }
 
+/// Stops the plug-in of one keysound track.
+pub(super) fn unload_instrument(app: &mut Application, track: u64) {
+    app.detach_keysound_vst_track(track);
+    if let Some(instance) = app.keysound.keysound_history.track_instances.remove(&track) {
+        let _ = app.plugins.vst3.unload_plugin(&instance);
+    }
+}
+
 /// Resets Keysound state when switching or closing maps, unloading any Keysounds VST3 instances
 /// and automatically loading a previously saved bound `.dawsuks` project for `map_path` if present.
 pub(crate) fn reset_for_map(app: &mut Application, map_path: Option<&Path>) {
@@ -124,10 +132,6 @@ pub(crate) fn reset_for_map(app: &mut Application, map_path: Option<&Path>) {
     let audio_hint = map_path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     app.keysound.keysounds = KeysoundProject::new(audio_hint, "Keysounds");
     app.keysound.keysound_history = KeysoundUndoHistory::default();
-    if !app.tap_recording_armed() {
-        // Taps that waited for the lanes of the map before.
-        app.keysound.tap_recorded_hits.clear();
-    }
 
     if let Some(path) = map_path {
         let bound = default_dawsuks_path_for(&app.shell.data_root, path);

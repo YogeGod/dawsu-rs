@@ -245,7 +245,7 @@ impl Application {
         self.doc_session.external_osu_changed = false;
         self.plugins.live_sync.on_document_changed(&self.shell.preferences, None);
         self.keysound.tap_recording_armed = false;
-        self.keysound.tap_recorded_hits.clear();
+        self.drop_take();
         self.editor_view.selection_volume_scope = crate::SelectionVolumeScope::SelectedHits;
         keysound_session::reset_for_map(self, None);
         self.bump_view_revision();
@@ -314,7 +314,7 @@ impl Application {
         self.doc_session.external_osu_changed = false;
         self.plugins.live_sync.on_document_changed(&self.shell.preferences, None);
         self.keysound.tap_recording_armed = false;
-        self.keysound.tap_recorded_hits.clear();
+        self.drop_take();
         self.editor_view.selection_volume_scope = crate::SelectionVolumeScope::SelectedHits;
         keysound_session::reset_for_map(self, None);
         self.bump_view_revision();

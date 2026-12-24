@@ -172,7 +172,8 @@ impl Application {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let copy = copy.map(dawsu_foundation::display_path);
         let mut text = format!("The old files are back. {name} was made by the write that was cut off, so it is not in the map folder any more.");
-        if self.has_unsaved_map() {
+        self.place_take_before_leaving();
+        if self.has_unsaved_map() || self.take_waits() {
             text.push_str(" It stays open here because it has unsaved edits.");
             if let Some(copy) = copy {
                 text.push_str(&format!(" To save them, first copy {copy} into the map folder as {name}."));

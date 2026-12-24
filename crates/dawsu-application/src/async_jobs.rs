@@ -97,6 +97,8 @@ pub(crate) struct AsyncJobsState {
     drum_vst_bounce_result: Option<Result<DrumVstBounceOutcome, String>>,
     keysounds_vst3_load: Option<mpsc::Receiver<KeysoundsVst3WorkerOutput>>,
     keysounds_vst3_load_result: Option<Result<Value, String>>,
+    /// The name of the plug-in that loads there, and the Undo step at which it was picked.
+    keysounds_vst3_pick: (String, i64),
     keysound_write: Option<Arc<(u64, PathBuf)>>,
     pub(crate) keysounds_bounce: Option<mpsc::Receiver<KeysoundsBounceWorkerOutput>>,
     pub(crate) keysounds_bounce_result: Option<Result<Value, String>>,
@@ -456,6 +458,10 @@ impl Application {
                             Err("Keysound track changed before VST3 finished loading.".into())
                         }
                         Ok((session, state)) => {
+                            if self.keysound.keysound_history.track_instances.contains_key(&done.track_id) {
+                                // Undo starts the plug-in before again with the sound it has now.
+                                self.remember_vst3_instruments();
+                            }
                             let before = self.keysound.keysounds.document.clone();
                             let loaded = self.plugins.vst3.insert_loaded_session(&done.plugin_path, done.plugin_uid.clone(), PluginRole::Instrument, session);
                             if let Some(prev_inst) = self.keysound.keysound_history.track_instances.insert(done.track_id, loaded.id.clone()) {
@@ -472,7 +478,7 @@ impl Application {
                             self.keysound.keysound_history.active_track_id = Some(done.track_id);
                             self.remember_last_vst3_instrument(done.track_id, Some(&done.plugin_name));
                             if self.keysound.keysounds.document != before {
-                                self.keysound.keysound_history.record_loaded(before);
+                                self.keysound.keysound_history.record_loaded(before, done.track_id);
                             } else {
                                 self.keysound.keysound_history.revision = self.keysound.keysound_history.revision.saturating_add(1);
                             }

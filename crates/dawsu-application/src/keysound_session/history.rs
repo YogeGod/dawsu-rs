@@ -1,9 +1,11 @@
 //! Bounded Undo/Redo history and per-session instrument tracking for Keysounding.
 
+use crate::async_jobs::vst3_remember::is_vst3_path;
 use dawsu_audio_instruments::SampleInstrument;
+use dawsu_audio_instruments::scanner::uids_equivalent;
 use dawsu_keysounding::model::KeysoundDocument;
-use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub(crate) const MAX_KEYSOUND_UNDO: usize = 100;
@@ -11,8 +13,26 @@ pub(crate) const MAX_KEYSOUND_UNDO: usize = 100;
 /// The keysounds before or after one Undo step.
 struct Step {
     document: KeysoundDocument,
-    /// All tracks were replaced, so the plug-ins start again. Other steps leave them running.
+    /// All tracks were replaced, so the plug-ins start again.
     whole: bool,
+    /// A plug-in was loaded on this track, also when it is the same one that starts anew.
+    loaded: Option<u64>,
+}
+
+/// The file and the ID of the plug-in on a track.
+fn plug_in(document: &KeysoundDocument, track: u64) -> Option<(&Path, Option<&str>)> {
+    let instrument = &document.tracks.iter().find(|t| t.id == track)?.instrument;
+    let path = instrument.soundfont_path.as_deref().filter(|path| is_vst3_path(path))?;
+    Some((Path::new(path), instrument.vst3_plugin_uid.as_deref()))
+}
+
+/// A step from before a scan has only the file name of a plug-in that the scan found.
+fn is_same_plug_in(a: Option<(&Path, Option<&str>)>, b: Option<(&Path, Option<&str>)>) -> bool {
+    match (a, b) {
+        (Some((_, Some(a))), Some((_, Some(b)))) => uids_equivalent(a, b),
+        (Some((a, None)), Some((b, None))) => a.file_name() == b.file_name(),
+        (a, b) => a.is_none() && b.is_none(),
+    }
 }
 
 /// Bounded Undo/Redo, revision counter, dirty guard, and active-track scope for Keysounding.
@@ -24,7 +44,7 @@ pub struct KeysoundUndoHistory {
     pub(crate) edits: u64,
     /// Monotonic edit cursor relative to the last save/load (`Some(0)` means clean).
     saved_cursor: Option<i64>,
-    cursor: i64,
+    pub(crate) cursor: i64,
     pub dirty: bool,
     pub active_track_id: Option<u64>,
     pub project_path: Option<PathBuf>,
@@ -61,18 +81,18 @@ impl KeysoundUndoHistory {
     }
 
     pub fn record(&mut self, before: KeysoundDocument) {
-        self.push(Step { document: before, whole: false });
+        self.push(Step { document: before, whole: false, loaded: None });
     }
 
     /// As [`Self::record`], for a step that replaced all tracks.
     pub(super) fn record_replace(&mut self, before: KeysoundDocument) {
-        self.push(Step { document: before, whole: true });
+        self.push(Step { document: before, whole: true, loaded: None });
     }
 
-    /// As [`Self::record`], for a plug-in that has loaded.
-    pub(crate) fn record_loaded(&mut self, before: KeysoundDocument) {
+    /// As [`Self::record`], for a plug-in that has loaded on `track`.
+    pub(crate) fn record_loaded(&mut self, before: KeysoundDocument, track: u64) {
         let edits = self.edits;
-        self.record(before);
+        self.push(Step { document: before, whole: false, loaded: Some(track) });
         self.edits = edits;
     }
 
@@ -99,7 +119,7 @@ impl KeysoundUndoHistory {
             return false;
         };
         let now = std::mem::replace(current, prev.document);
-        self.redo_stack.push(Step { document: now, whole: prev.whole });
+        self.redo_stack.push(Step { document: now, ..prev });
         self.cursor -= 1;
         self.edits += 1;
         self.revision = self.revision.saturating_add(1);
@@ -112,7 +132,7 @@ impl KeysoundUndoHistory {
             return false;
         };
         let now = std::mem::replace(current, next.document);
-        self.undo_stack.push_back(Step { document: now, whole: next.whole });
+        self.undo_stack.push_back(Step { document: now, ..next });
         self.cursor += 1;
         self.edits += 1;
         self.revision = self.revision.saturating_add(1);
@@ -128,10 +148,28 @@ impl KeysoundUndoHistory {
         self.revision = self.revision.saturating_add(1);
     }
 
+    /// A step can lead back to the saved keysounds, but with another sound than the file has.
+    pub(super) fn has_other_sound(&mut self) {
+        if !self.dirty {
+            self.saved_cursor = None;
+            self.dirty = true;
+        }
+    }
+
+    fn next_step(&self, undo: bool) -> Option<&Step> {
+        if undo { self.undo_stack.back() } else { self.redo_stack.last() }
+    }
+
     /// Whether the next Undo (or Redo) replaces all tracks.
     pub(super) fn next_is_whole(&self, undo: bool) -> bool {
-        let step = if undo { self.undo_stack.back() } else { self.redo_stack.last() };
-        step.is_some_and(|step| step.whole)
+        self.next_step(undo).is_some_and(|step| step.whole)
+    }
+
+    /// The tracks whose plug-in the next Undo (or Redo) of the open keysounds changes, starts or stops.
+    pub(super) fn next_plug_ins(&self, undo: bool, open: &KeysoundDocument) -> BTreeSet<u64> {
+        let Some(step) = self.next_step(undo) else { return BTreeSet::new() };
+        let tracks = open.tracks.iter().chain(&step.document.tracks).map(|track| track.id);
+        tracks.filter(|id| step.loaded == Some(*id) || !is_same_plug_in(plug_in(open, *id), plug_in(&step.document, *id))).collect()
     }
 
     pub fn can_undo(&self) -> bool {
