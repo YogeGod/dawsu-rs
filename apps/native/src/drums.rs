@@ -21,46 +21,32 @@ mod gm {
     pub const PERCUSSION: u8 = 39;
 }
 
-/// JS `\w` without the `u` flag: ASCII letters, digits and `_`.
-fn word_char(c: Option<char>) -> bool {
-    c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-}
+/// The General MIDI note for the words of a drum name. The first line whose words are all in the name wins.
+const NOTE_BY_WORDS: &[(u8, &[&[&str]])] = &[
+    (gm::RIM, &[&["rim"], &["rimshot"], &["cross", "stick"], &["crossstick"], &["side", "stick"], &["sidestick"]]),
+    (gm::CLAP, &[&["clap"]]),
+    (gm::KICK, &[&["kick"], &["bd"], &["bass", "drum"], &["bassdrum"]]),
+    (gm::SNARE, &[&["snare"], &["sd"]]),
+    (gm::PEDAL_HI_HAT, &[&["pedal", "hat"], &["pedal", "hihat"], &["pedal", "hh"]]),
+    (gm::OPEN_HI_HAT, &[&["open", "hat"], &["open", "hihat"], &["open", "hh"], &["ohh"]]),
+    (gm::CLOSED_HI_HAT, &[&["hat"], &["hihat"], &["hh"], &["chh"]]),
+    (gm::HIGH_TOM, &[&["high", "tom"], &["hi", "tom"]]),
+    (gm::LOW_TOM, &[&["low", "tom"], &["floor", "tom"]]),
+    (gm::HIGH_TOM, &[&["tom", "1"]]),
+    (gm::LOW_TOM, &[&["tom", "3"]]),
+    (gm::MID_TOM, &[&["tom"]]),
+    (gm::CRASH, &[&["crash"], &["china"], &["splash"]]),
+    (gm::RIDE, &[&["ride"], &["bell"]]),
+];
 
-/// Where `parts` (joined by `[\s-]*`, as in `hi[\s-]*hat`) match at `at`: the end of the match.
-fn phrase_at(text: &str, at: usize, parts: &[&str]) -> Option<usize> {
-    let mut i = at;
-    for (n, part) in parts.iter().enumerate() {
-        if n > 0 {
-            i += text[i..].chars().take_while(|c| c.is_whitespace() || *c == '-').map(char::len_utf8).sum::<usize>();
-        }
-        if !text[i..].starts_with(part) {
-            return None;
-        }
-        i += part.len();
-    }
-    Some(i)
-}
-
-/// The end of a `\b(alt|alt…)\b` match starting at `at`.
-fn match_at(text: &str, at: usize, alts: &[&[&str]]) -> Option<usize> {
-    if word_char(text[..at].chars().next_back()) {
-        return None;
-    }
-    alts.iter().filter_map(|parts| phrase_at(text, at, parts)).find(|&end| !word_char(text[end..].chars().next()))
-}
-
-/// `\b(alt|alt…)\b` matches somewhere in `text`.
-fn bounded(text: &str, alts: &[&[&str]]) -> bool {
-    text.char_indices().any(|(i, _)| match_at(text, i, alts).is_some())
-}
-
-/// `\bA\b.*\bB\b`: B after A on the same line (JS `.` matches no line break).
-fn ordered(text: &str, a: &[&[&str]], b: &[&[&str]]) -> bool {
-    text.char_indices().filter_map(|(i, _)| match_at(text, i, a)).any(|end| {
-        let stop = text[end..].find(['\n', '\r', '\u{2028}', '\u{2029}']).map_or(text.len(), |n| end + n);
-        let line = &text[..stop];
-        line.char_indices().any(|(j, _)| j >= end && match_at(line, j, b).is_some())
-    })
+/// The words and numbers of `name` in lower case: "Kick2" is "kick" and "2".
+fn name_words(name: &str) -> Vec<String> {
+    let chars: Vec<char> = name.to_lowercase().chars().collect();
+    chars
+        .chunk_by(|a, b| a.is_alphanumeric() && b.is_alphanumeric() && a.is_numeric() == b.is_numeric())
+        .filter(|word| word[0].is_alphanumeric())
+        .map(|word| word.iter().collect())
+        .collect()
 }
 
 /// `drumRowToMidiNote`: the row's own note, else the General MIDI note its name suggests (Kick 36,
@@ -69,53 +55,9 @@ pub fn drum_row_to_midi_note(name: &str, midi_note: Option<u8>) -> u8 {
     if let Some(note) = midi_note.filter(|n| *n <= 127) {
         return note;
     }
-    // String(x).trim().toLowerCase().replace(/[_/]+/g, " "): each run of `_` and `/` is one space.
-    let mut text = String::new();
-    let mut in_run = false;
-    for c in name.trim().to_lowercase().chars() {
-        let separator = c == '_' || c == '/';
-        if !separator {
-            text.push(c);
-        } else if !in_run {
-            text.push(' ');
-        }
-        in_run = separator;
-    }
-    if text.is_empty() {
-        return gm::PERCUSSION;
-    }
-    let text = text.as_str();
-    let has = |alts: &[&[&str]]| bounded(text, alts);
-    let then = |a: &[&[&str]], b: &[&[&str]]| ordered(text, a, b);
-    let hat: &[&[&str]] = &[&["hat"], &["hh"]];
-    let tom: &[&[&str]] = &[&["tom"]];
-    if has(&[&["rim"], &["rimshot"], &["cross", "stick"], &["side", "stick"]]) {
-        gm::RIM
-    } else if has(&[&["clap"]]) {
-        gm::CLAP
-    } else if has(&[&["kick"], &["bd"], &["bass", "drum"]]) {
-        gm::KICK
-    } else if has(&[&["snare"], &["sd"]]) {
-        gm::SNARE
-    } else if then(&[&["pedal"]], hat) || then(hat, &[&["pedal"]]) {
-        gm::PEDAL_HI_HAT
-    } else if then(&[&["open"]], hat) || then(hat, &[&["open"]]) || has(&[&["ohh"]]) {
-        gm::OPEN_HI_HAT
-    } else if then(&[&["closed"]], hat) || has(&[&["hi", "hat"], &["hh"], &["chh"], &["hat"]]) {
-        gm::CLOSED_HI_HAT
-    } else if then(&[&["high"], &["hi"]], tom) || then(tom, &[&["high"], &["hi"], &["1"]]) {
-        gm::HIGH_TOM
-    } else if then(&[&["low"], &["floor"]], tom) || then(tom, &[&["low"], &["floor"], &["3"]]) {
-        gm::LOW_TOM
-    } else if has(tom) {
-        gm::MID_TOM
-    } else if has(&[&["crash"], &["china"], &["splash"]]) {
-        gm::CRASH
-    } else if has(&[&["ride"], &["bell"]]) {
-        gm::RIDE
-    } else {
-        gm::PERCUSSION
-    }
+    let words = name_words(name);
+    let has_all = |wanted: &&[&str]| wanted.iter().all(|w| words.iter().any(|word| word == w));
+    NOTE_BY_WORDS.iter().find(|(_, names)| names.iter().any(has_all)).map_or(gm::PERCUSSION, |(note, _)| *note)
 }
 
 /// `formatHostLatency`: one audio block's length ("10.7 ms" for 512 frames at 48 kHz).
@@ -975,9 +917,10 @@ mod tests {
         assert!(!plain_has(&app));
     }
 
-    // Recorded from the originals (lib/drumVst3.js, lib/drumMapEditor.js) run in Node, 2026-11-30.
+    // Recorded from the originals (lib/drumVst3.js, lib/drumMapEditor.js) run in Node, 2026-11-30. The
+    // note guess differs on purpose since 2026-12-24: a number may touch the word ("Kick2").
     // A 128 note stays out of the Rust cases: a drum row's note is a u8 that the backend caps at 127.
-    const NOTES: [(&str, u8); 101] = [
+    const NOTES: [(&str, u8); 107] = [
         ("Kick", 36),
         ("kick 2", 36),
         ("BD", 36),
@@ -993,7 +936,7 @@ mod tests {
         ("Cross Stick", 37),
         ("cross-stick", 37),
         ("crossstick", 37),
-        ("cross.stick", 39),
+        ("cross.stick", 37),
         ("side stick", 37),
         ("Side-Stick", 37),
         ("Clap", 39),
@@ -1021,7 +964,7 @@ mod tests {
         ("High Tom", 50),
         ("Hi Tom", 50),
         ("Tom 1", 50),
-        ("tom1", 39),
+        ("tom1", 50),
         ("Tom Hi", 50),
         ("Mid Tom", 47),
         ("Tom", 47),
@@ -1053,8 +996,14 @@ mod tests {
         ("floor_tom", 45),
         ("kickdrum", 39),
         ("kick-drum", 36),
-        ("BD2", 39),
-        ("sd1", 39),
+        ("BD2", 36),
+        ("sd1", 38),
+        ("Kick2", 36),
+        ("808Kick", 36),
+        ("Tom3", 45),
+        ("Floor Tom 1", 45),
+        ("HiHat Open", 46),
+        ("Bride", 39),
         ("ride cymbal", 51),
         ("crash cymbal", 49),
         ("hi-hat open", 46),
