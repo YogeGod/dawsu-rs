@@ -5,4 +5,4 @@ dawsu_path=~/.local/share/dawsu/dawsu.bin
 
 #export $pipewire
 
-exec $dawsu_path
+exec "${dawsu_path}" "${@}"
