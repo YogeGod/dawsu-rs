@@ -269,6 +269,32 @@ impl Application {
         }
     }
 
+    /// The open difficulty is about to go: what was played for it lands in it first, on the lanes also
+    /// while Keysounds shows. Recording goes on. A note that still needs a drum row stays
+    /// ([`Self::take_waits`]), and the error says so.
+    pub(crate) fn place_take_before_leaving(&mut self) {
+        self.commit_take_so_far();
+        if self.keysound.keysounds_playback && self.take_waits() {
+            self.keysound.keysounds_playback = false;
+            self.commit_take_so_far();
+            self.place_waiting_taps();
+            self.keysound.keysounds_playback = true;
+            self.sync_audio();
+        }
+    }
+
+    /// Something that was recorded is not in the difficulty yet.
+    pub(crate) fn take_waits(&self) -> bool {
+        self.keysound.midi_recorder.has_notes() || !self.keysound.tap_recorded_hits.is_empty()
+    }
+
+    /// Forgets what was played and is not in the difficulty. Recording goes on.
+    pub(crate) fn drop_take(&mut self) {
+        self.keysound.midi_recorder.take_so_far(false);
+        self.keysound.midi_recorder.retrospective.clear();
+        self.keysound.tap_recorded_hits.clear();
+    }
+
     fn place_take(&mut self, notes: Vec<midi_record::RecordedMidiNote>, taps: Vec<midi_record::RecordedTap>, lanes: Vec<Option<SampleIdentity>>, after: &str) {
         if notes.is_empty() && taps.is_empty() {
             return;

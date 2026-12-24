@@ -282,7 +282,8 @@ impl OpcodeScope {
 
 fn resolve_sfz_sample_path(base_dir: &Path, relative: &str) -> PathBuf {
     let candidate = base_dir.join(relative);
-    if candidate.is_file() {
+    // Anyone can have made this file, and Windows signs in to the computer that a network path names.
+    if !relative.starts_with("//") && candidate.is_file() {
         return candidate;
     }
     // Case-insensitive lookup for cross-platform SFZ banks authored on Windows.
@@ -883,6 +884,34 @@ lokey=c4 hikey=c5 pitch_keycenter=a4
             unchoked.samples.len()
         );
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Windows signs in to the computer that a path names, and anyone can have made an `.sfz`.
+    #[cfg(windows)]
+    #[test]
+    fn a_sample_in_the_network_is_not_looked_up() {
+        let dir = make_temp_dir("network");
+        fs::write(dir.join("far.wav"), b"far").unwrap();
+        // On this computer, but it starts like every path into the network, so it shows whether anyone looks there.
+        let far = format!(r"\\.\{}", dir.join("far.wav").display());
+        assert!(Path::new(&far).is_file());
+        let kit = dir.join("kit");
+        let sample = |text: &str| SfzInstrument::parse(text, &kit, "Kit").unwrap().regions.remove(0).sample_path;
+        let (folder, name) = far.rsplit_once('\\').unwrap();
+        for text in [
+            format!("<region> sample={far}"),
+            format!("<control> default_path={folder}\n<region> sample={name}"),
+            format!("<control> default_path={folder}\\\n<region> sample={name}"),
+            format!("<control> default_path=\\\n<region> sample={}", &far[1..]),
+        ] {
+            let found = sample(&text);
+            assert!(!found.to_string_lossy().replace('\\', "/").starts_with("//"), "{text}: {}", found.display());
+        }
+        let found = sample(r"<region> sample=\\dawsu-no-such-server\share\far.wav");
+        assert_eq!(found, kit.join("dawsu-no-such-server").join("share").join("far.wav"));
+        // A full path on a drive still plays.
+        assert!(sample(&format!("<region> sample={}", dir.join("far.wav").display())).is_file());
         let _ = fs::remove_dir_all(&dir);
     }
 

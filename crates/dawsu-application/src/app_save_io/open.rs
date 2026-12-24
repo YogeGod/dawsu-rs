@@ -36,10 +36,8 @@ impl Application {
         if self.is_mapset_busy() {
             return;
         }
-        self.check_project_now();
-        if self.is_dirty() {
-            self.shell.error = Some("Save or discard your changes before importing multiple maps.".into());
-            self.bump_view_revision();
+        if self.would_lose_work() {
+            self.save_first("Save or discard your changes before importing multiple maps.");
             return;
         }
         self.remember_vst3_instruments();
@@ -52,15 +50,22 @@ impl Application {
         if self.is_mapset_busy() || self.is_stroke_open() {
             return;
         }
-        self.check_project_now();
-        if self.is_dirty() {
-            self.shell.error = Some("Save or discard your changes before opening the practice mapset.".into());
-            self.bump_view_revision();
+        if self.would_lose_work() {
+            self.save_first("Save or discard your changes before opening the practice mapset.");
             return;
         }
         self.remember_vst3_instruments();
         self.start_open(OpenSource::Practice, true);
     }
+
+    /// A recorded note that needs a drum row has its own error, which says what to do.
+    fn save_first(&mut self, error: &str) {
+        if !self.take_waits() {
+            self.shell.error = Some(error.into());
+        }
+        self.bump_view_revision();
+    }
+
     pub fn confirm_revert(&mut self) {
         if self.is_mapset_busy() || !std::mem::take(&mut self.doc_session.revert_requested) {
             return;
@@ -95,6 +100,7 @@ impl Application {
         if let Some(path) = self.shell.pending_open.take() {
             self.bump_view_revision();
             self.drop_project_work();
+            self.drop_take();
             self.open_now(OpenSource::Map(path));
         }
     }

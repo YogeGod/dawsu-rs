@@ -151,8 +151,15 @@ impl Application {
     /// Whether opening `path` would lose work, so that dawsu! asks first. Another difficulty of
     /// the same project keeps everything but the unsaved hits and keysounds.
     pub(crate) fn asks_before_opening(&mut self, path: &Path) -> bool {
+        self.would_lose_work() && (self.has_unsaved_map() || self.take_waits() || !self.stays_in_project(path))
+    }
+
+    /// Before the open difficulty goes: what was recorded lands in it, and its project is compared with
+    /// its file. True when there is unsaved work.
+    pub fn would_lose_work(&mut self) -> bool {
+        self.place_take_before_leaving();
         self.check_project_now();
-        self.has_unsaved_map() || self.project_unsaved() && !self.stays_in_project(path)
+        self.is_dirty() || self.take_waits()
     }
 
     /// The mapper drops the unsaved work: the next close, or open of something else, leaves it.

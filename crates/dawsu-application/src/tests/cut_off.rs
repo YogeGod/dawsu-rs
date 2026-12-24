@@ -647,7 +647,8 @@ fn keep_names_a_replaced_sound_and_its_older_copy() {
 
 #[test]
 fn putting_back_takes_the_open_difficulty_away_but_no_unsaved_edits() {
-    for unsaved in [false, true] {
+    for work in ["none", "a hit", "a recorded tap"] {
+        let unsaved = work != "none";
         let desk = Desk::new("put-back-open-made");
         let made = desk.file("made.osu");
         let bytes = fs::read_to_string(desk.file("a.osu")).unwrap().replace("Version:a", "Version:made");
@@ -655,8 +656,13 @@ fn putting_back_takes_the_open_difficulty_away_but_no_unsaved_edits() {
         fs::write(&made, &bytes).unwrap();
         let mut app = Application::headless_with_projects(desk.data.clone());
         open(&mut app, made.clone());
-        if unsaved {
-            whistle(&mut app);
+        match work {
+            "a hit" => whistle(&mut app),
+            "a recorded tap" => {
+                app.toggle_tap_recording().unwrap();
+                assert!(app.tap_lane(0), "it is not on its lane yet");
+            }
+            _ => {}
         }
         answer(&mut app, true);
         assert!(!made.exists());
@@ -665,14 +671,14 @@ fn putting_back_takes_the_open_difficulty_away_but_no_unsaved_edits() {
         let copies = Frozen::of(&desk.data.join("mapset-locks")).files;
         let copy = copies.into_iter().find(|(_, copy)| copy == bytes.as_bytes()).unwrap().0;
         assert!(text.contains(&dawsu_foundation::display_path(&copy)), "{text}");
-        assert_eq!(app.document().is_some(), unsaved, "back to Start only without unsaved edits");
+        assert_eq!(app.document().is_some(), unsaved, "back to Start only without unsaved edits: {work}");
         if unsaved {
             assert!(app.is_dirty());
             // As the message says.
             fs::copy(&copy, &made).unwrap();
             app.clear_error();
             save_through_summary(&mut app, desk.scratch.path("backups"));
-            assert_ne!(fs::read_to_string(&made).unwrap(), bytes);
+            assert_eq!(fs::read_to_string(&made).unwrap() != bytes, work == "a hit", "a tap without an object stays in dawsu!");
         }
     }
 }

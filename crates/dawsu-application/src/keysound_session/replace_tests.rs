@@ -461,7 +461,7 @@ fn a_plug_in_that_loaded_or_a_note_taken_back_does_not_stop_the_switch() {
     app.request_open(hard);
     let before = app.keysound.keysounds.document.clone();
     give_plugin(&mut app.keysound.keysounds.document, "QQ==");
-    app.keysound.keysound_history.record_loaded(before);
+    app.keysound.keysound_history.record_loaded(before, 1);
     assert!(app.has_dirty_keysounds());
     wait(&mut app);
     assert!(!app.has_pending_open() && map(&app).ends_with("hard2.osu"));

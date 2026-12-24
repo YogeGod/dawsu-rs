@@ -2,6 +2,7 @@
 //! worker, the question when dawsu! is not sure, and an open difficulty whose file went away.
 
 use crate::app_state::ReloadPreserve;
+use crate::open_project::ProjectSave;
 use crate::osu_link::is_lazer_external_edit_path;
 use crate::project_file::moved::{Answer, Moved, MovedQuestion, Notice, Search, difficulty_name, is_same_path};
 use crate::{Application, OpenSource};
@@ -51,6 +52,17 @@ impl Application {
             self.stop();
         }
         moved.maps.iter().any(|(old, _)| is_same_path(old, &open))
+    }
+
+    /// Whether the map that opens is the open difficulty again, also under a new name or in the project
+    /// that it was just saved as.
+    pub(super) fn is_open_difficulty(&self, opened: &Path, moved: &Moved) -> bool {
+        if matches!(self.doc_session.project_save, Some(ProjectSave::Opening)) {
+            return true;
+        }
+        let Some(open) = self.document().map(|document| document.path.as_path()) else { return false };
+        let before = moved.maps.iter().find(|(_, new)| is_same_path(new, opened)).map_or(opened, |(old, _)| old);
+        is_same_path(before, open)
     }
 
     /// Once for each map that opens or goes away: where its work is.

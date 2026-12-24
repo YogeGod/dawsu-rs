@@ -186,9 +186,15 @@ impl Application {
                     let session_moved = self.records_moved(&loaded.document.path, &moved);
                     // A reload keeps the keysounds, unless another difficulty has this name now.
                     let name_taken = moved.maps.iter().any(|(_, new)| is_same_path(new, &loaded.document.path));
+                    let same = self.is_open_difficulty(&loaded.document.path, &moved);
+                    if !same {
+                        // Played since dawsu! asked, or while this one loaded.
+                        self.place_take_before_leaving();
+                    }
                     let now = self.outgoing_edits();
                     let drew_notes = now.map(|e| e.keysounds) != outgoing.map(|e| e.keysounds) && self.has_dirty_keysounds();
-                    if now.map(|e| e.hits) != outgoing.map(|e| e.hits) || drew_notes && (preserve.is_none() || name_taken) {
+                    let drew_hits = now.map(|e| e.hits) != outgoing.map(|e| e.hits);
+                    if drew_hits || drew_notes && (preserve.is_none() || name_taken) || !same && self.take_waits() {
                         self.jobs.sweep_after_open = false;
                         if preserve.as_ref().is_some_and(|p| !p.forced) {
                             // The mapper started editing while an automatic reload was in flight.
@@ -305,6 +311,9 @@ impl Application {
                         self.jobs.async_jobs.drum_vst_load_result = None;
                         self.plugins.drum_vst_saved = None;
                         self.clear_live_drum_vst();
+                    }
+                    if !same {
+                        self.drop_take();
                     }
                     if preserve.is_none() {
                         keysound_session::reset_for_map(self, Some(&path));

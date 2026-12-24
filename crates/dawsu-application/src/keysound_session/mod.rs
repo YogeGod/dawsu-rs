@@ -188,6 +188,12 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 | "set_soundfont_preset"
                 | "clear_instrument"
         );
+    let stops_a_plug_in = matches!(kind, "load_vst3" | "load_soundfont" | "clear_instrument" | "delete_track")
+        && track_id.is_some_and(|id| app.keysound.keysound_history.track_instances.contains_key(&id));
+    if stops_a_plug_in {
+        // Undo starts it again with the sound it has now.
+        app.remember_vst3_instruments();
+    }
     let snapshot_before = mutating.then(|| app.keysound.keysounds.document.clone());
     let mut sync_result_json: Option<Value> = None;
 
@@ -284,7 +290,7 @@ mod tests {
     use dawsu_test_support::Scratch;
     use std::fs;
 
-    fn poll_until_idle(app: &mut Application) {
+    pub(super) fn poll_until_idle(app: &mut Application) {
         while app.jobs.busy {
             app.poll();
             std::thread::sleep(std::time::Duration::from_millis(2));

@@ -6,11 +6,15 @@ use crate::vst3::{Vst3Manager, Vst3PluginInfo, Vst3ScanReport};
 use dawsu_keysounding::KeysoundProject;
 use dawsu_keysounding::generate::SampleManifestEntry;
 use dawsu_test_support::Scratch;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 const ID: &str = "00112233445566778899AABBCCDDEEFF";
 /// The sound of the file, and the one that a plug-in starts with (`REVG`).
 const SOUND: &str = "Qg==";
+/// The ID of another plug-in, and a sound that is only in the plug-in's own window yet.
+const OTHER: &str = "FFEEDDCCBBAA99887766554433221100";
+const KNOB: &str = "S05PQg==";
 
 /// Says what it is started with in `host.log`, waits for the file `go`, and keeps the sound it gets.
 const HOST: &str = "@echo off
@@ -47,6 +51,11 @@ impl Desk {
         let host = scratch.path("host.cmd");
         std::fs::write(&host, HOST.replace('\n', "\r\n")).unwrap();
         app.plugins.vst3 = Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(host);
+        // The tests beside this one can run in the same process, where two plug-ins never share a number.
+        static DESKS: AtomicUsize = AtomicUsize::new(0);
+        for _ in 0..DESKS.fetch_add(1, Ordering::Relaxed) * 20 {
+            app.plugins.vst3.next_shm_name();
+        }
         Self { scratch, app }
     }
 
@@ -94,6 +103,37 @@ impl Desk {
             assert!(Instant::now() < deadline, "{what}: {} {:?}", self.app.status(), self.app.error());
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// The plug-in of the first track, in dawsu!'s list of those that run.
+    fn instance(&self) -> Option<String> {
+        self.app.keysound.keysound_history.track_instances.get(&1).cloned()
+    }
+
+    /// Picks this plug-in for the first track by hand.
+    fn pick(&mut self, file: &str, id: &str) {
+        let before = self.instance();
+        self.app.spawn_keysounds_load_vst3(1, self.scratch.path(file), Some(id.into()), file.into()).unwrap();
+        self.until(file, |app| app.keysound.keysound_history.track_instances.get(&1).is_some_and(|now| Some(now) != before.as_ref()));
+    }
+
+    /// The mapper turns a knob in the window of the first track's plug-in.
+    fn turn_knob(&mut self, sound: &str) {
+        let instance = self.instance().unwrap();
+        self.app.plugins.vst3.set_plugin_state(&instance, sound).unwrap();
+    }
+
+    /// The plug-in that plays the first track, with its sound.
+    fn plays(&mut self) -> (String, String) {
+        self.until("the plug-in", |app| running(app) == 1);
+        let instance = self.instance().unwrap();
+        let (path, _) = self.app.plugins.vst3.instance_info(&instance).unwrap();
+        (path.file_name().unwrap().to_string_lossy().into_owned(), self.app.plugins.vst3.get_plugin_state(&instance).unwrap())
+    }
+
+    /// A step of the first track: a click in the menu, Undo or Redo.
+    fn act(&mut self, kind: &str) {
+        handle(&mut self.app, &json!({ "kind": kind, "trackId": 1 })).unwrap();
     }
 
     fn sounds(&self) -> Vec<&str> {
@@ -188,5 +228,89 @@ fn a_slow_plug_in_survives_a_save_and_a_reload() {
         assert_eq!(running(&desk.app), 0, "it still loads");
         desk.go();
         desk.until("the plug-in", |app| running(app) == 1);
+    }
+}
+
+fn is(file: &str, sound: &str) -> (String, String) {
+    (file.into(), sound.into())
+}
+
+#[test]
+fn undo_of_a_wrong_pick_brings_back_the_plug_in_before_with_its_sound() {
+    // Also when it is the same plug-in, which starts anew.
+    for (file, id) in [("Serum.vst3", OTHER), ("Vital.vst3", ID)] {
+        let mut desk = Desk::new("plug-in-undo-pick");
+        desk.go();
+        desk.list_plug_in();
+        desk.open_file(1);
+        assert_eq!(desk.plays(), is("Vital.vst3", SOUND));
+        desk.turn_knob(KNOB);
+        desk.pick(file, id);
+        assert_eq!(desk.plays(), is(file, "REVG"));
+        desk.turn_knob("TkVX");
+
+        desk.act("undo");
+        // As a Save does, before the plug-in is back.
+        desk.app.remember_vst3_instruments();
+        assert_eq!(desk.sounds(), [KNOB], "{file}");
+        assert_eq!(desk.plays(), is("Vital.vst3", KNOB));
+        desk.app.remember_vst3_instruments();
+        assert_eq!(desk.sounds(), [KNOB], "{file}");
+
+        desk.act("redo");
+        assert_eq!(desk.plays(), is(file, "TkVX"));
+    }
+}
+
+#[test]
+fn after_a_wrong_pick_and_undo_the_right_plug_in_still_gets_the_sound_of_the_file() {
+    let mut desk = Desk::new("plug-in-undo-missing");
+    desk.go();
+    desk.open_file(1);
+    desk.pick("Serum.vst3", OTHER);
+    desk.act("undo");
+    assert_eq!(running(&desk.app), 0, "the one that is missing does not start");
+    desk.pick("Vital.vst3", ID);
+    assert_eq!(desk.plays(), is("Vital.vst3", SOUND));
+}
+
+#[test]
+fn undo_of_clear_or_delete_starts_the_plug_in_again_and_redo_stops_it() {
+    for kind in ["clear_instrument", "delete_track"] {
+        let mut desk = Desk::new("plug-in-undo-clear");
+        desk.go();
+        desk.list_plug_in();
+        desk.open_file(1);
+        assert_eq!(desk.plays(), is("Vital.vst3", SOUND));
+        desk.turn_knob(KNOB);
+        desk.act(kind);
+        assert_eq!(running(&desk.app), 0, "{kind}");
+        desk.act("undo");
+        assert_eq!(desk.plays(), is("Vital.vst3", KNOB), "{kind}");
+        desk.act("redo");
+        assert_eq!(running(&desk.app), 0, "{kind}");
+        desk.app.remember_vst3_instruments();
+        assert!(desk.sounds().is_empty(), "{kind}");
+    }
+}
+
+/// The step before the scan only has the plug-in's name, but it is the same plug-in.
+#[test]
+fn undo_of_a_note_from_before_the_scan_leaves_the_plug_in_running() {
+    let mut desk = Desk::new("plug-in-undo-scan");
+    desk.go();
+    desk.open_file(1);
+    handle(&mut desk.app, &json!({ "kind": "add_note", "trackId": 1, "startMs": 1000.0, "endMs": 1200.0, "pitch": 60, "velocity": 100 })).unwrap();
+    desk.list_plug_in();
+    desk.app.find_project_plugins();
+    assert_eq!(desk.plays(), is("Vital.vst3", SOUND));
+    desk.turn_knob(KNOB);
+    let instance = desk.instance();
+    for kind in ["undo", "redo"] {
+        desk.act(kind);
+        assert_eq!(desk.instance(), instance, "{kind}");
+        assert_eq!(desk.plays(), is("Vital.vst3", KNOB), "{kind}");
+        let path = desk.app.keysound.keysounds.document.tracks[0].instrument.soundfont_path.clone();
+        assert_eq!(path.as_deref(), Some(&*desk.plug_in().to_string_lossy()), "{kind}");
     }
 }

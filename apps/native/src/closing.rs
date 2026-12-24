@@ -42,10 +42,10 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
         } else if app.is_busy() || app.has_disk_write_in_flight() {
             // Wait for the async save and any file-writing job to finish.
         } else {
-            // What changed while it saved is not in the project's file yet.
-            app.check_project_now();
+            // What changed while it saved is not in the file yet.
+            let unsaved = app.would_lose_work();
             state.pending_close_after_save = false;
-            if !app.is_dirty() && app.error().is_none() {
+            if !unsaved && app.error().is_none() {
                 tidy(app);
                 state.allowed = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -60,9 +60,7 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
         }
     }
     if ctx.input(|i| i.viewport().close_requested()) && !state.allowed {
-        if !app.is_busy() {
-            app.check_project_now();
-        }
+        let unsaved = !app.is_busy() && app.would_lose_work();
         // A bounce or sound set save still writes files: `is_busy` does not count them.
         if app.exports_after_save() || app.is_saving_project() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -73,7 +71,7 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
             update_state.clear();
             *update_armed = false;
             app.set_error(Some("Wait for the current job to finish.".into()));
-        } else if app.is_dirty() {
+        } else if unsaved {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             state.asking = true;
         } else {
@@ -284,5 +282,24 @@ mod tests {
         assert!(!state.asking);
         frame_after_the_export(&ctx, &mut app, &mut state);
         assert!(state.asking && !state.allowed && app.error().is_none(), "{:?}", app.error());
+    }
+
+    /// What was recorded and is not on its lanes yet is unsaved work, too.
+    #[test]
+    fn close_asks_about_a_take_that_is_not_placed_yet() {
+        let scratch = Scratch::new("closing-take");
+        let map = scratch.path("Normal.osu");
+        std::fs::write(&map, MAP).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(map);
+        poll_until(&mut app, |a| a.document().is_some() && !a.is_busy());
+        app.toggle_tap_recording().unwrap();
+        assert!(app.tap_lane(0));
+        assert!(!app.is_dirty());
+        let ctx = egui::Context::default();
+        let mut state = Closing::default();
+        request_close(&ctx, &mut app, &mut state);
+        assert!(state.asking && !state.allowed, "{:?}", app.error());
+        assert!(app.is_dirty() && app.tap_recorded_count() == 0, "it is on its lane now");
     }
 }

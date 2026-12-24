@@ -177,6 +177,22 @@ mod live_osu_reload_tests {
     }
 
     #[test]
+    fn a_recording_goes_on_when_osu_renames_the_difficulty() {
+        let scratch = Scratch::new("live-osu-renamed-recording");
+        let (mut app, path, new) = renamed_map(&scratch);
+        let pitch = *crate::midi_record::build_pitch_to_lane_map(&app.document().unwrap().composer, None).keys().min().unwrap();
+        app.toggle_midi_recording(None, None, None).unwrap();
+        let note = dawsu_audio_instruments::MidiInputEvent::NoteOn { channel: 0, pitch, velocity: 100 };
+        app.keysound.midi_recorder.record_event(1125.0, note);
+        std::fs::rename(&path, &new).unwrap();
+        wait_until_gone_is_told(&mut app);
+        assert_eq!(app.document().unwrap().path, new.canonicalize().unwrap());
+        assert!(!app.has_pending_open() && !app.is_dirty(), "{:?}", app.error());
+        assert_eq!(app.toggle_midi_recording(None, None, None).unwrap().committed_notes, 1, "in the same difficulty");
+        assert_eq!(app.document().unwrap().composer.hitsounds().moments().len(), 2);
+    }
+
+    #[test]
     fn unsaved_hits_stay_open_when_osu_renames_the_difficulty() {
         let scratch = Scratch::new("live-osu-renamed-dirty");
         let (mut app, path, new) = renamed_map(&scratch);

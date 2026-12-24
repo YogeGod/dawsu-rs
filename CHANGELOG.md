@@ -15,6 +15,9 @@
 - With Live Sync, a hitsound difficulty no longer gets a second circle at a time where you drew a hit, or a hitnormal that you did not draw.
 - **Save** works after you erase two hits that played in the same millisecond.
 - What you record with a MIDI keyboard lands only in the view you play in: in Keysounds in the track, in Hitsounds and Drums on the lanes. Before, a melody for a keysound track also left hits on lanes that were not on the screen.
+- **A recording stays in the difficulty you played it for.** Open another difficulty or close dawsu! while the recording is still on: dawsu! puts your notes in first and asks whether to save. Before, they could land in the next difficulty or get lost.
+- **Ctrl+Z brings a keysound track's plug-in back with its sound**, after you picked another one, removed it or deleted the track. Before, the wrong plug-in could go on playing, and Save could store its sound.
+- An `.sfz` instrument can no longer make dawsu! look for its samples in the network. Samples beside the file or on a drive play as before.
 - **Open keysound project…** copies the tracks of a `.dawsuks` file into the difficulty. They stay with it after Save, a switch or a restart, also in a project. **Ctrl+S** no longer writes into the file you opened, and one Ctrl+Z brings back the tracks that were there.
 - **Save keysounds as…** in the File menu, the instrument menu and the Inspector makes a `.dawsuks` file to share or to open in another difficulty.
 - A `.dawsuks` file from somebody else starts only plug-ins that dawsu! scanned on your computer, and opens no SoundFont from the network. dawsu! names what it did not find and keeps its settings.
