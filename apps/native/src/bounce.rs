@@ -45,7 +45,7 @@ pub fn dedup_percent(source_notes: f64, unique: f64) -> i64 {
 }
 
 /// The .osz size estimate and its bar (`OszBudgetGauge`), scaled to Bancho's length-based limit
-/// (`5 MB + 10 MB/min`, cap `100 MB`) with an optional secondary 10 MB target for bounced drum kits.
+/// (`5 MB + 10 MB/min`, cap `200 MB`) with an optional secondary 10 MB target for bounced drum kits.
 fn gauge(ui: &mut egui::Ui, base: f64, bounced: f64, bancho_limit_bytes: u64, show_drum_target: bool) {
     let total_bytes = (base + bounced).max(0.0).round() as u64;
     let secondary = show_drum_target.then(|| {

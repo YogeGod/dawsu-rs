@@ -6,6 +6,7 @@
 
 - **Drum Map Setup understands names like `Kick2`, `SD1` and `Tom3`.** A drum without a note of its own shows the note that fits its name. Before, a number right behind the name gave every such drum the same note.
 - **On Linux, install dawsu! before you start it.** Extract the download and run `dawsu-install.sh`. It replaces `install-desktop.sh`, and dawsu! no longer starts straight from the extracted folder.
+- **The upload limit is the one of osu!lazer.** It counts to the end of the last object in your longest difficulty, not to the end of the song, and long maps can go up to 200 MB instead of 100 MB. dawsu! shows that as 190.7 MB, because it counts 1024 KB as 1 MB, like osu!. osu!stable may still refuse more than 100 MB.
 
 ## 2.5.0-beta.2 (2026-12-24)
 

@@ -8,7 +8,7 @@ use dawsu_application::{ExportPreview, ExportWriteMode, output::WritePlan};
 use eframe::egui::{self, RichText, vec2};
 use std::path::{Path, PathBuf};
 
-/// The size of the map after Export, once it is known, and what osu! takes.
+/// The size of the map after Export, once it is known, and what osu!lazer takes.
 #[derive(Clone, Copy)]
 pub(super) struct Size {
     pub(super) bytes: Option<u64>,
@@ -73,7 +73,7 @@ pub(super) fn warnings(preview: Option<&ExportPreview>, size: Size) -> Vec<Strin
     let near = |bytes: u64| size.limit == 0 || bytes as f64 >= size.limit as f64 * 0.85;
     if let Some(bytes) = size.bytes.filter(|bytes| near(*bytes)) {
         let (now, most) = (format_mb(bytes), format_mb(size.limit));
-        lines.push(format!("The map will be {now}. osu! takes {most} at most."));
+        lines.push(format!("The map will be {now}. osu!lazer takes {most} at most."));
     }
     lines
 }
@@ -194,7 +194,7 @@ mod tests {
         let at = |bytes| warnings(None, Size { bytes, limit: mb(100) });
         assert!(at(None).is_empty() && at(Some(mb(80))).is_empty());
         let near = at(Some(mb(90)));
-        assert!(near.len() == 1 && near[0].starts_with("The map will be 90") && near[0].contains("osu! takes 100"), "{near:?}");
+        assert!(near.len() == 1 && near[0].starts_with("The map will be 90") && near[0].contains("osu!lazer takes 100"), "{near:?}");
         assert_eq!(at(Some(mb(120))).len(), 1);
     }
 

@@ -1,31 +1,36 @@
 //! Unified Bancho `.osz` upload-size budget helper (Wave 2 Task 4).
 //!
-//! Formula: `5 MB + 10 MB * (longest_difficulty_ms / 60_000.0)`, capped at `100 MB`.
+//! The limit is osu!lazer's: `checkPackageSize` in ppy/osu-server-beatmap-submission
+//! (`BeatmapSubmissionController.cs`), and `ABSOLUTE_REQUEST_SIZE_LIMIT_BYTES` in its `Program.cs`
+//! as the most at any length. osu!stable's wiki page names 100 MB as the most.
+//!
 //! Directory byte scans mirror `dawsu_osu_format::osz::collect` exclusions (symlinks and
 //! dawsu! temporary/staging/backup files & folders) and always read live sizes via
 //! `entry.file_type()` + `std::fs::metadata(&path)` (never `DirEntry::metadata()`).
 
 use crate::Application;
+use dawsu_hitsounding::{Moment, Place};
 use std::fs;
 use std::path::Path;
 
 /// Bancho base upload allowance (5 MiB).
 pub const BANCHO_BASE_BYTES: u64 = 5 * 1024 * 1024;
-/// Additional Bancho allowance per minute of longest difficulty length (10 MiB / min).
-pub const BANCHO_PER_MIN_BYTES: u64 = 10 * 1024 * 1024;
-/// Hard Bancho upload cap (100 MiB).
-pub const BANCHO_MAX_BYTES: u64 = 100 * 1024 * 1024;
+/// Additional Bancho allowance per second, up to the end of the last object (10 MB / min).
+pub const BANCHO_BYTES_PER_SEC: u64 = 166_667;
+/// The largest upload the osu!lazer submission server takes at any length (200 MB).
+pub const BANCHO_MAX_BYTES: u64 = 200_000_000;
 /// Conservative secondary target for bounced VST3 drum kits alone (10 MiB).
 pub const DRUM_KIT_CEILING_BYTES: u64 = 10 * 1024 * 1024;
 
-/// Computes Bancho's length-scaled `.osz` upload limit: `5 MB + 10 MB/min`, capped at `100 MB`.
-pub fn bancho_osz_limit_bytes(longest_diff_ms: f64) -> u64 {
-    if !longest_diff_ms.is_finite() || longest_diff_ms <= 0.0 {
+/// osu!lazer's `.osz` upload limit for a mapset whose last object, over all difficulties, ends at
+/// `last_object_ms`.
+pub fn bancho_osz_limit_bytes(last_object_ms: f64) -> u64 {
+    if !last_object_ms.is_finite() || last_object_ms <= 0.0 {
         return BANCHO_BASE_BYTES;
     }
-    let minutes = longest_diff_ms / 60_000.0;
-    let scaled = BANCHO_BASE_BYTES as f64 + (BANCHO_PER_MIN_BYTES as f64) * minutes;
-    if !scaled.is_finite() || scaled >= BANCHO_MAX_BYTES as f64 { BANCHO_MAX_BYTES } else { (scaled.round() as u64).clamp(BANCHO_BASE_BYTES, BANCHO_MAX_BYTES) }
+    // Float to integer drops the fraction, as the server's cast does, and saturates.
+    let for_length = (last_object_ms / 1000.0 * BANCHO_BYTES_PER_SEC as f64) as u64;
+    BANCHO_BASE_BYTES.saturating_add(for_length).min(BANCHO_MAX_BYTES)
 }
 
 /// Mirrors `dawsu_osu_format::osz::is_internal_staging` so budget scans count the exact same
@@ -99,18 +104,25 @@ pub fn format_mb(bytes: u64) -> String {
 }
 
 impl Application {
-    /// Best in-memory estimate of the mapset's longest difficulty length in milliseconds
-    /// (zero disk I/O — safe to call on the 60 Hz UI thread).
-    pub fn longest_difficulty_ms(&self) -> f64 {
-        let open_last_ms =
-            self.doc_session.document.as_ref().map(|d| d.composer.hitsounds().moments().iter().map(|m| m.time().ms()).fold(0.0f64, f64::max)).unwrap_or(0.0);
-        let song_ms = self.playback.song.as_ref().map(|s| s.duration_ms()).unwrap_or(0.0);
-        open_last_ms.max(song_ms).max(0.0)
+    /// Where the last object of the mapset ends, over all difficulties. The open one comes from
+    /// memory, the others from the background scan, so nothing is read from disk here.
+    pub fn last_object_end_ms(&self) -> f64 {
+        let Some(document) = self.doc_session.document.as_ref() else {
+            return 0.0;
+        };
+        // Save gives loose hits a circle in a hitsound difficulty.
+        let on_object = |m: &&Moment| m.place() != Place::NoObject || (document.hs_mode && m.hits().next().is_some());
+        let open = document.composer.hitsounds().moments().iter().filter(on_object).map(|m| m.time().ms());
+        // The list can still be of the mapset before, until its scan ends.
+        let scanned = &self.jobs.async_jobs.shared_base_scan.sibling_cache;
+        let of_this_mapset = scanned.mapset_root.as_deref() == document.path.parent();
+        let others = scanned.entries.values().filter(|_| of_this_mapset).map(|entry| entry.last_object_ms);
+        open.chain(others).fold(0.0, f64::max)
     }
 
-    /// Length-scaled Bancho `.osz` size limit (`5 MB + 10 MB/min`, cap `100 MB`) for the open mapset.
+    /// The `.osz` upload limit of osu!lazer for the open mapset.
     pub fn bancho_osz_limit_bytes(&self) -> u64 {
-        bancho_osz_limit_bytes(self.longest_difficulty_ms())
+        bancho_osz_limit_bytes(self.last_object_end_ms())
     }
 }
 
@@ -122,15 +134,16 @@ mod tests {
     const MB: u64 = 1024 * 1024;
 
     #[test]
-    fn bancho_osz_limit_scales_with_length_and_clamps_5_to_100_mb() {
-        assert_eq!(bancho_osz_limit_bytes(0.0), 5 * MB);
-        assert_eq!(bancho_osz_limit_bytes(-5000.0), 5 * MB);
-        assert_eq!(bancho_osz_limit_bytes(f64::NAN), 5 * MB);
-        assert_eq!(bancho_osz_limit_bytes(60_000.0), 15 * MB);
-        assert_eq!(bancho_osz_limit_bytes(90_000.0), 20 * MB);
-        assert_eq!(bancho_osz_limit_bytes(570_000.0), 100 * MB);
-        assert_eq!(bancho_osz_limit_bytes(600_000.0), 100 * MB);
-        assert_eq!(bancho_osz_limit_bytes(f64::INFINITY), 5 * MB);
+    fn bancho_osz_limit_matches_the_submission_server() {
+        for no_length in [0.0, -5000.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(bancho_osz_limit_bytes(no_length), 5 * MB);
+        }
+        assert_eq!(bancho_osz_limit_bytes(60_000.0), 5 * MB + 10_000_020);
+        assert_eq!(bancho_osz_limit_bytes(90_000.0), 5 * MB + 15_000_030);
+        // Past the 100 MB that osu!stable's wiki page names.
+        assert_eq!(bancho_osz_limit_bytes(720_000.0), 5 * MB + 120_000_240);
+        assert_eq!(bancho_osz_limit_bytes(1_200_000.0), 200_000_000);
+        assert_eq!(bancho_osz_limit_bytes(f64::MAX), 200_000_000);
     }
 
     #[test]

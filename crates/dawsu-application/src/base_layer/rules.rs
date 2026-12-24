@@ -74,6 +74,11 @@ impl ObjectTimeIndex {
         self.entries.len()
     }
 
+    /// When the last object ends.
+    pub(crate) fn last_ms(&self) -> Option<f64> {
+        self.entries.last().map(|&(time, _)| time)
+    }
+
     pub(crate) fn find_nearest(&self, time_ms: i64, leniency_ms: f64) -> Option<(MomentId, i64)> {
         if !leniency_ms.is_finite() || leniency_ms < 0.0 || self.entries.is_empty() {
             return None;
