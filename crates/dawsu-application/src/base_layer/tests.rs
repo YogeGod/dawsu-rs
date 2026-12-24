@@ -1163,7 +1163,17 @@ fn the_upload_limit_counts_to_the_last_object_of_every_difficulty() {
     };
     settle(&mut app);
     assert_eq!(app.last_object_end_ms().round(), 31_000.0);
-    assert_eq!(app.bancho_osz_limit_bytes(), crate::osz_budget::bancho_osz_limit_bytes(app.last_object_end_ms()));
+    // The list of another mapset does not count.
+    let root = app.jobs.async_jobs.shared_base_scan.sibling_cache.mapset_root.replace(scratch.path("other"));
+    assert_eq!(app.last_object_end_ms(), 1000.0);
+    app.jobs.async_jobs.shared_base_scan.sibling_cache.mapset_root = root;
+
+    // A loose hit counts only in a hitsound difficulty, where Save gives it a circle.
+    assert!(app.toggle_step_hit(0, 35_000.0));
+    app.set_hs_mode(false);
+    assert_eq!(app.last_object_end_ms().round(), 31_000.0);
+    app.set_hs_mode(true);
+    assert_eq!(app.last_object_end_ms().round(), 35_000.0);
 
     // A mania difficulty counts too, up to the end of its hold.
     let mania = sample_osu("Mania", &["64,192,40000,128,0,45000:0:0:0:0:"]).replace("Mode: 0", "Mode: 3");

@@ -9,7 +9,7 @@
 //! `entry.file_type()` + `std::fs::metadata(&path)` (never `DirEntry::metadata()`).
 
 use crate::Application;
-use dawsu_hitsounding::Place;
+use dawsu_hitsounding::{Moment, Place};
 use std::fs;
 use std::path::Path;
 
@@ -110,8 +110,13 @@ impl Application {
         let Some(document) = self.doc_session.document.as_ref() else {
             return 0.0;
         };
-        let open = document.composer.hitsounds().moments().iter().filter(|m| !matches!(m.place(), Place::NoObject)).map(|m| m.time().ms());
-        let others = self.jobs.async_jobs.shared_base_scan.sibling_cache.entries.values().map(|entry| entry.last_object_ms);
+        // Save gives loose hits a circle in a hitsound difficulty.
+        let on_object = |m: &&Moment| m.place() != Place::NoObject || (document.hs_mode && m.hits().next().is_some());
+        let open = document.composer.hitsounds().moments().iter().filter(on_object).map(|m| m.time().ms());
+        // The list can still be of the mapset before, until its scan ends.
+        let scanned = &self.jobs.async_jobs.shared_base_scan.sibling_cache;
+        let of_this_mapset = scanned.mapset_root.as_deref() == document.path.parent();
+        let others = scanned.entries.values().filter(|_| of_this_mapset).map(|entry| entry.last_object_ms);
         open.chain(others).fold(0.0, f64::max)
     }
 
