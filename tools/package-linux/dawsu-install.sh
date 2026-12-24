@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+cd "${0%/*}"
 
 local_dir=~/.local
 share_dir=${local_dir}/share
