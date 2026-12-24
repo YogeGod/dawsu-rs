@@ -439,7 +439,7 @@ impl RtBenchHarness {
     }
 
     pub fn gains(&mut self, song: f32, master: f32) {
-        let _ = self.handles.cmd_tx.try_push(Command::Gains(song.clamp(0.0, 1.0), master.clamp(0.2, 1.0)));
+        let _ = self.handles.cmd_tx.try_push(Command::Gains(song.clamp(0.0, 1.0), master.clamp(0.0, 1.0)));
     }
 
     pub fn position_ms(&self) -> f64 {

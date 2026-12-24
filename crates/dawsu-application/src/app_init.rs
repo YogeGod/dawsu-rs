@@ -30,7 +30,7 @@ impl Application {
         let legacy = data_folder::legacy_editor_folder().map(|base| base.join("preferences.json"));
         let (mut preferences, first_launch) = preferences::load(&file, legacy.as_deref());
         preferences::detect_songs_folder_if_empty(&mut preferences);
-        preferences.master_gain = preferences.master_gain.clamp(0.2, 1.0);
+        preferences.master_gain = preferences.master_gain.clamp(0.0, 1.0);
         preferences.autosave_interval_secs = normalize_autosave_interval_secs(preferences.autosave_interval_secs);
         preferences.custom_media_folders = media_pool::normalize_custom_folders(preferences.custom_media_folders);
         let output = open_preferred_audio(&preferences, preferences.audio_buffer_ms);

@@ -500,10 +500,10 @@ pub(super) fn master(ui: &mut egui::Ui, r: Rect, app: &mut Application, mixer: &
         label(ui, area(w - 46., 3., 46., 21.), &peak_text(peak), "Peak", 10.);
         (area(15., 26., 63., h - 79.), area(36., h - 50., w - 40., 20.))
     };
-    let (next, commit) = fader_in_rect(ui, fader, ("master", "Master"), gain, (0.2, 1.), peaks, false);
-    let typed = volume::readout(ui, level, ui.scope_id().with("master-db"), "Master", gain, (0.2, 1.), if wide { 12. } else { 10. });
+    let (next, commit) = fader_in_rect(ui, fader, ("master", "Master"), gain, (0., 1.), peaks, false);
+    let typed = volume::readout(ui, level, ui.scope_id().with("master-db"), "Master", gain, (0., 1.), if wide { 12. } else { 10. });
     if let Some(g) = typed.or(next) {
-        app.update_preferences(|prefs| prefs.master_gain = g.clamp(0.2, 1.) as f32);
+        app.update_preferences(|prefs| prefs.master_gain = g.clamp(0., 1.) as f32);
         app.gains_changed();
     }
     if commit || typed.is_some() {

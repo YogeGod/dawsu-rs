@@ -70,6 +70,36 @@ fn typed_db_value_sets_the_strip_volume() {
     assert_eq!(song_gain(&harness), 0.0, "-inf must set the fader's minimum");
 }
 
+/// It stopped at 20 % (-13.98 dB) before.
+#[test]
+fn the_master_fader_goes_down_to_silence_and_stays_there_after_a_restart() {
+    let scratch = Scratch::new("mixer-master-silence");
+    let data = scratch.path("data");
+    let app = dawsu_application::Application::headless_persistent(data.clone());
+    assert!((app.preferences().master_gain - 0.2).abs() < 1e-6, "a new install starts at 20 %");
+    let mut harness = Harness::builder().with_size(egui::vec2(1428.0, 460.0)).allow_missing_glyphs().with_context_setup(crate::theme::apply).build_ui_state(
+        |ui, (app, mixer): &mut (_, crate::mixer::Mixer)| {
+            crate::mixer::show(ui, app, None, &Default::default(), mixer);
+        },
+        (app, crate::mixer::Mixer::default()),
+    );
+    harness.run_steps(3);
+    for (text, want) in [("-30", 10f64.powf(-30.0 / 20.0)), ("-inf", 0.0)] {
+        harness.get_by_role_and_label(Role::Button, "Master volume").click();
+        harness.run_steps(2);
+        harness.key_press_modifiers(super::CTRL, egui::Key::A);
+        harness.step();
+        harness.event(egui::Event::Text(text.into()));
+        harness.step();
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(2);
+        let gain = f64::from(harness.state().0.preferences().master_gain);
+        assert!((gain - want).abs() < 1e-4, "{text}: {gain}");
+    }
+    let restarted = dawsu_application::Application::headless_persistent(data);
+    assert_eq!(restarted.preferences().master_gain, 0.0);
+}
+
 #[test]
 fn shift_click_on_fader_resets_to_zero_db() {
     let (_s, mut harness) = mixer_open("mixer-shift-fader");
