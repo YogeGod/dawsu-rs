@@ -24,7 +24,7 @@ impl Default for Filters {
         Self {
             query: String::new(),
             hide_offline: false,
-            sort: SortMode::Artist,
+            sort: SortMode::DateAdded,
             mode: None,
             converts: true,
             group: GroupMode::None,
