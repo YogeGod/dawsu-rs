@@ -255,7 +255,7 @@ Grab the latest **Windows** or **Linux** build from the [**Releases page**](http
 | **Windows Setup installer** *(recommended)* | `*-windows-x64-setup.exe` | Most Windows mappers — per-user install, optional desktop shortcut and `.osu`/`.osz` associations |
 | **Windows Portable ZIP** | `*-windows-x64-portable.zip` | Unzip anywhere and run `dawsu.exe` with no install |
 | **macOS `.app` bundle** *(ARM64 & Intel, 2.1 only)* | `*-macos-arm64.tar.gz`, `*-macos-x64.tar.gz` | Extract `dawsu!.app` into `/Applications` |
-| **Linux bundle** *(x64)* | `*-linux-x64.tar.gz` | Ubuntu 22.04, Debian 12, Fedora 36 or newer. Extract and run `dawsu`, or run `install-desktop.sh` to add it to your app menu |
+| **Linux bundle** *(x64)* | `*-linux-x64.tar.gz` | Ubuntu 22.04, Debian 12, Fedora 36 or newer. Extract it and run `dawsu-install.sh`, then open dawsu! from your app menu |
 
 1. **Run it.** Beta builds aren't code-signed yet — check `SHA256SUMS.txt` on the Releases page if you want to verify the download first. On Windows SmartScreen, click **More info → Run anyway**; on macOS Gatekeeper, allow it in **System Settings → Privacy & Security** (or clear quarantine with `xattr -cr dawsu!.app`).
 2. **Work through Setup.** Pick your audio output, osu! Songs folder, and shortcut style at the bottom of the start screen.

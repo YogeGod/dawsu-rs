@@ -89,7 +89,7 @@ Headless UI smoke tests (`egui_kittest`) run inside `cargo test` (`apps/native/s
 - **Local ASIO build on Windows:** pass `--features asio-local` on `dawsu-audio` / `dawsu-native` with `CPAL_ASIO_DIR` set to the Steinberg ASIO SDK inside an MSVC x64 environment (never used in public releases without matching licence compliance).
 - **Windows release packaging (`tools/package-release.ps1`):** stages `dawsu-native.exe` as `dawsu.exe`, optional `dawsu_vst3_host.exe`, `LICENSE`, and docs in one flat folder, then produces `-portable.zip`, `-setup.exe` (via Inno Setup), and `SHA256SUMS.txt` under `dist/release/`.
 - **macOS release packaging (`tools/package-macos.sh`):** stages `dawsu!.app` (`Contents/MacOS/dawsu`, `Info.plist`, `AppIcon.icns` generated from `apps/native/icons/icon.png` via `sips` + `iconutil`, ad-hoc `codesign`) and docs into `dawsu-v<version>-macos-<arch>.tar.gz`. Distributed `.app` bundles are currently unnotarized, and in-app updates open the GitHub Releases page rather than self-replacing `.app`.
-- **Linux release packaging (`tools/package-linux.sh`):** stages `dawsu`, `dawsu.png`, `dawsu.desktop`, `install-desktop.sh`, and docs into `dawsu-v<version>-linux-<arch>.tar.gz`. In-app updates open the GitHub Releases page.
+- **Linux release packaging (`tools/package-linux.sh`):** stages `bin/dawsu.bin`, `dawsu.png`, the scripts in `tools/package-linux/` (`dawsu`, `dawsu-install.sh`, `dawsu-create-desktop.sh`), and docs into `dawsu-v<version>-linux-<arch>.tar.gz`. In-app updates open the GitHub Releases page.
 
 ## Developer Tools & CI Workflows
 

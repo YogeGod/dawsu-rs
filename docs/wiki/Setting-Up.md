@@ -14,7 +14,7 @@ Download the latest Beta build for **Windows (x64)** or **Linux (x64)** from the
 | :--- | :--- | :--- |
 | **Windows Setup installer** *(recommended)* | `dawsu-v…-windows-x64-setup.exe` | Installs per-user into `%LOCALAPPDATA%\Programs\dawsu` (no admin rights required). Optionally creates a Desktop shortcut, installs sample packs, and associates `.osu` and `.osz` files with dawsu!. |
 | **Windows Portable ZIP** | `dawsu-v…-windows-x64-portable.zip` | Extract anywhere and run `dawsu.exe`. Keeps a `portable.marker` file in its folder so in-app updates stay portable. |
-| **Linux bundle** | `dawsu-v…-linux-x64.tar.gz` | For Ubuntu 22.04, Debian 12, Fedora 36 and newer. Extract it and run `dawsu`, or run `install-desktop.sh` once to add dawsu! to your app menu. It draws with Vulkan, or with OpenGL when your graphics card has no Vulkan. Third-party VST3 plugins work on Windows only. |
+| **Linux bundle** | `dawsu-v…-linux-x64.tar.gz` | For Ubuntu 22.04, Debian 12, Fedora 36 and newer. Extract it and run `dawsu-install.sh`, then open dawsu! from your app menu. The script needs the package `desktop-file-utils`. It draws with Vulkan, or with OpenGL when your graphics card has no Vulkan. Third-party VST3 plugins work on Windows only. |
 
 > [!NOTE]
 > **Windows SmartScreen:** Beta builds are not code-signed yet, so Windows may show a *"Windows protected your PC"* prompt on first launch. You can verify the download's SHA-256 checksum against `SHA256SUMS.txt` on the Releases page before clicking **More info → Run anyway**.
