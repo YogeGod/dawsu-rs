@@ -41,7 +41,7 @@ pub(super) fn changes(request: &Request<'_>, both: &Both<'_>, names: &[String], 
             None => (both.imported == Some(&is)).then(OwnChanges::default),
         };
     };
-    match OwnChanges::since(&version, &carried, both.theirs, names, cancel) {
+    match OwnChanges::since_in_one_map(&version, &carried, both.theirs, names, cancel) {
         Since::Changes(own) => Some(own),
         Since::OtherObjects | Since::NotRead => None,
     }

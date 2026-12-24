@@ -37,6 +37,13 @@ fn timed_key(sample: &StoryboardSample) -> String {
     format!("{:.3},{},{},{:.3}", sample.time, sample.layer, sample.path.to_lowercase(), sample.volume)
 }
 
+/// The timed sounds of `last` that the project still has and the mapper took away in osu!. One that
+/// changed there is gone, too, and the changed one is the mapper's.
+pub(super) fn deleted(last: &BTreeSet<String>, theirs: &OsuFile, ours: &OsuFile) -> BTreeSet<String> {
+    let (theirs, ours) = (timed(theirs), timed(ours));
+    last.iter().filter(|sample| ours.contains(*sample) && !theirs.contains(*sample)).cloned().collect()
+}
+
 fn read(file: &OsuFile, names: &[String], cancel: Cancel<'_>) -> Result<Hitsounds, String> {
     match decompile(file, names, cancel, &mut |_, _| {}) {
         Decompiled::Done(hits) => Ok(hits),
@@ -46,7 +53,7 @@ fn read(file: &OsuFile, names: &[String], cancel: Cancel<'_>) -> Result<Hitsound
 }
 
 /// `last` are the timed sounds of the project that the last Export wrote: they go, and the
-/// project's come. Any other one is the mapper's own, and stays. So do the hits `own`. `both` are
+/// project's come, without those `deleted` in osu!. Any other one is the mapper's own, and stays. So do the hits `own`. `both` are
 /// the files of both folders: a sample number can have its file only in osu!.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn hitsounds(
@@ -55,7 +62,7 @@ pub(super) fn hitsounds(
     (name, ours): (&str, &OsuFile),
     path: PathBuf,
     theirs: Vec<u8>,
-    last: &BTreeSet<String>,
+    (last, deleted): (&BTreeSet<String>, &BTreeSet<String>),
     own: OwnChanges,
     both: &[String],
     mixes: Vec<StagedMix>,
@@ -64,6 +71,9 @@ pub(super) fn hitsounds(
     // The sounds of slider ticks are green lines of their own, which Copy does not know. They go
     // back in afterwards.
     let mut file = ours.clone();
+    for sample in file.storyboard_samples().iter().filter(|sample| deleted.contains(&timed_key(sample))) {
+        let _ = file.remove_storyboard_sample(sample.line);
+    }
     let our_ticks = take_ticks(&mut file, &project.names, cancel)?;
     let source = Source {
         hits: read(&file, &project.names, cancel)?,

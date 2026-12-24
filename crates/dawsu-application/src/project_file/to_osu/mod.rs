@@ -64,6 +64,8 @@ pub struct Row {
     pub left_out: usize,
     /// Timed sounds that only osu! has. They stay.
     pub timed_in_osu: usize,
+    /// Timed sounds of the project that the mapper took away in osu!. They stay away.
+    pub timed_deleted: usize,
     /// Hits that changed in osu! since the last Export, and stay.
     pub kept: usize,
     /// It has such hits, and the mapper lets the project replace them.
@@ -87,6 +89,7 @@ impl Row {
             no_object: 0,
             left_out: 0,
             timed_in_osu: 0,
+            timed_deleted: 0,
             kept: 0,
             replaced: false,
             unsure: false,

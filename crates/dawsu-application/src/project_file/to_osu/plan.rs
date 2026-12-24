@@ -132,7 +132,8 @@ pub(crate) fn plan(request: &Request<'_>, choices: &Choices, cancel: Cancel<'_>,
             Some(theirs) if theirs.bytes == ours.bytes => State::Same,
             Some(theirs) => {
                 let is = sha256_hex(&theirs.bytes);
-                let untouched = is_imported(&ours.name, &is) || before.is_some_and(|before| before.sha256 == is);
+                // After an Export only that one counts: the first version back in osu! is a change of the mapper.
+                let untouched = before.map_or_else(|| is_imported(&ours.name, &is), |before| before.sha256 == is);
                 // After an Export of only the hitsounds, osu! has objects that the project does not.
                 if untouched && before.is_none_or(|before| before.whole) { State::Same } else { State::Changed }
             }
@@ -144,21 +145,28 @@ pub(crate) fn plan(request: &Request<'_>, choices: &Choices, cancel: Cancel<'_>,
         let (bytes, in_osu) = theirs.map_or((None, None), |theirs| (Some(theirs.bytes), Some(theirs.file)));
         let copied = match (&bytes, &in_osu) {
             (Some(bytes), Some(file)) if state == State::Changed && (row.chosen || !unknown_map) => {
-                let there = elsewhere.as_ref().and_then(|exported| exported.difficulties.get(&ours.name));
-                let imported = imported.get(&ours.name.to_lowercase()).copied().filter(|imported| there.is_none_or(|there| there.sha256 == **imported));
+                // A record without the difficulty does not say that dawsu! never wrote it: it can have sat out.
+                let record = if known_folder { Some(&last) } else { elsewhere.as_ref() };
+                let there = record.map(|record| record.difficulties.get(&ours.name));
+                let imported = imported
+                    .get(&ours.name.to_lowercase())
+                    .copied()
+                    .filter(|imported| there.is_none_or(|there| there.is_some_and(|there| there.sha256 == **imported)));
                 let changed = newer::changes(request, &Both { ours: &ours.bytes, theirs: file, last: before, imported }, &both, cancel);
                 row.unsure = changed.is_none() && !OwnChanges::all_hitsounds(file, &both, cancel).is_empty();
                 let mut own = changed.unwrap_or_default();
+                let last = before.map(|before| before.timed.clone()).unwrap_or_default();
+                let mut deleted = copy::deleted(&last, file, &ours.file);
                 if choices.replace.contains(&ours.name) {
                     row.replaced = !own.is_empty();
-                    own = OwnChanges::default();
+                    (own, deleted) = Default::default();
                 }
+                row.timed_deleted = deleted.len();
                 // One that is off only has to know whether the Export would change it.
                 (row.chosen || row.unsure)
                     .then(|| {
-                        let last = before.map(|before| before.timed.clone()).unwrap_or_default();
                         let (from, onto) = ((ours.name.as_str(), &ours.file), path.clone());
-                        copy::hitsounds(&project, request.defaults, from, onto, bytes.clone(), &last, own, &both, mixes.clone(), cancel)
+                        copy::hitsounds(&project, request.defaults, from, onto, bytes.clone(), (&last, &deleted), own, &both, mixes.clone(), cancel)
                     })
                     .transpose()
             }

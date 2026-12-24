@@ -39,14 +39,15 @@ The first time on another computer, dawsu! asks for the map's folder in osu!'s S
 | `will be replaced` | osu! still has the version dawsu! knows, so it gets the one from the project. |
 | `changed in osu!, gets only the hitsounds` | You or somebody else edited it in osu!. The circles, sliders and timing from osu! stay. |
 | `changed in osu!, gets the other hitsounds` | Hitsounds changed in osu! and in the project. Those from osu! stay and the rest of the project arrives. **Use the project's instead** replaces them. |
-| `hitsounds changed in osu!, stays as it is` | Only the hitsounds in osu! changed, so nothing is written. **Use the project's instead** is there too. |
-| `changed in osu!, stays as it is` | dawsu! cannot tell which hitsounds are newer, for example in a project from another computer. Switch it on to use the project's. After one export dawsu! knows. |
+| `hitsounds changed in osu!, stays as it is` | Hitsounds changed in osu!. Nothing else from the project is new for it, so nothing is written. **Use the project's instead** is there too. |
+| `changed in osu!, stays as it is` | dawsu! cannot tell which hitsounds are newer, for example in a project from another computer. Switch it on to use the project's. After one export into the same folder dawsu! knows. osu!lazer makes a new folder each time. |
 | `osu! has it already` | Nothing to do. |
 | `not in osu!` | It is not in the folder. Switch it on to add it. |
 | `only in osu!, stays as it is` | The project does not have this difficulty, for example a new guest difficulty. |
 
 - A yellow line under a difficulty counts the hits that don't arrive, for example `2 hits without an object there`.
 - **Hits you changed in osu! stay**, and the row counts them. They do not come into the project. **Use the project's instead** counts for one export.
+- **Slider tick sounds are not protected.** When you change one in osu!, the next export can bring the project's back. A timed sample that you delete or change in osu! does not come back.
 - **A sound that is different in osu!** and does not come from this project is never replaced without asking. The window names it, and also each difficulty that would sound different. Turn on **Export these sounds anyway** to go on. That counts for one export.
 - Sounds the project does not use any more are listed and stay in the folder.
 - Is the map open in osu!'s editor? Reload it there with <kbd>Ctrl</kbd>+<kbd>L</kbd> after the export.

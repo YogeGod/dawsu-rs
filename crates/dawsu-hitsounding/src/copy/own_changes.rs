@@ -6,6 +6,7 @@
 //! files. That is why the list goes from one Export to the next ([`OwnChanges::entries`]).
 
 mod alike;
+mod one_map;
 
 pub use alike::alike;
 
@@ -379,6 +380,16 @@ impl OwnChanges {
     /// What differs in `now` from `last`, with the changes `carried` from the Exports before, which
     /// name their objects by their number in `last`.
     pub fn since(last: &OsuFile, carried: &OwnChanges, now: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> bool) -> Since {
+        Self::compare(last, carried, now, folder_files, false, cancel)
+    }
+
+    /// The same when the hits come from another version of this difficulty: a new object keeps the
+    /// sounds it has, and so do objects where a hit would land that belongs to another one.
+    pub fn since_in_one_map(last: &OsuFile, carried: &OwnChanges, now: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> bool) -> Since {
+        Self::compare(last, carried, now, folder_files, true, cancel)
+    }
+
+    fn compare(last: &OsuFile, carried: &OwnChanges, now: &OsuFile, folder_files: &[String], one_map: bool, cancel: &dyn Fn() -> bool) -> Since {
         if last.to_bytes() == now.to_bytes() {
             return Since::Changes(carried.clone());
         }
@@ -391,7 +402,7 @@ impl OwnChanges {
             return Since::OtherObjects;
         }
         let mut found = BTreeMap::new();
-        for (spot, new) in after {
+        for (&spot, &new) in &after {
             let body = bodies_after.get(&spot.0).filter(|_| spot.1 == 0);
             let was = paired.get(&spot.0).map(|was| (*was, spot.1));
             let Some((was, old)) = was.and_then(|was| Some((was, *before.get(&was)?))) else {
@@ -417,6 +428,9 @@ impl OwnChanges {
                 }
             }
             found.insert(spot, Change { parts: kept.with(fresh), fresh, new: false });
+        }
+        if one_map {
+            one_map::keep_sounds(&mut found, &last, (&before, &after), &paired);
         }
         found.retain(|_, change| !change.parts.is_empty());
         Since::Changes(OwnChanges(found))

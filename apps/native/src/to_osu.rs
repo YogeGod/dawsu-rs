@@ -332,6 +332,7 @@ fn details(row: &Row) -> Option<String> {
         count(row.no_object, "hit without an object there", "hits without an object there"),
         count(row.left_out, "hit not fitting there", "hits not fitting there"),
         count(row.timed_in_osu, "timed sample that is only in osu! stays", "timed samples that are only in osu! stay"),
+        count(row.timed_deleted, "timed sample that is gone in osu! stays away", "timed samples that are gone in osu! stay away"),
     ]
     .into_iter()
     .flatten()
@@ -399,9 +400,9 @@ mod tests {
         assert_eq!(says(&row(State::Same, true, false)), "osu! has it already");
         assert_eq!(says(&row(State::Missing, false, false)), "not in osu!");
         assert_eq!(details(&row(State::Same, true, true)), None);
-        let changed = Row { no_object: 1, left_out: 2, timed_in_osu: 1, ..row(State::Changed, true, true) };
+        let changed = Row { no_object: 1, left_out: 2, timed_in_osu: 1, timed_deleted: 1, ..row(State::Changed, true, true) };
         assert_eq!(what_happens(&changed), (Tone::Good, "changed in osu!, gets only the hitsounds".into()));
-        let all = "1 hit without an object there · 2 hits not fitting there · 1 timed sample that is only in osu! stays";
+        let all = "1 hit without an object there · 2 hits not fitting there · 1 timed sample that is only in osu! stays · 1 timed sample that is gone in osu! stays away";
         assert_eq!(details(&changed).as_deref(), Some(all));
         assert_eq!(says(&row(State::Changed, false, false)), "stays as it is");
     }
