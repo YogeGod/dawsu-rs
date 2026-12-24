@@ -142,8 +142,11 @@ fn random_edits_come_through_every_version_from_osu() {
             }
         }
     };
+    // Each worker saves all the time and waits for the disk. Too many of them on a small computer slow
+    // down the tests beside this one until those give up.
+    let workers = std::thread::available_parallelism().map_or(1, |cores| (cores.get() / 4).clamp(1, 8));
     let bad: Vec<_> = std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..8).map(|_| scope.spawn(work)).collect();
+        let workers: Vec<_> = (0..workers).map(|_| scope.spawn(work)).collect();
         workers.into_iter().flat_map(|worker| worker.join().unwrap()).collect()
     });
     assert!(bad.is_empty(), "{} of {cases} cases failed.\n{}", bad.len(), bad.join("\n\n"));
