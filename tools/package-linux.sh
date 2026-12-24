@@ -127,7 +127,7 @@ chmod 755 "$STAGE_DIR/bin/dawsu.bin"
 cp "$ICON_PNG" "$STAGE_DIR/dawsu.png"
 chmod 644 "$STAGE_DIR/dawsu.png"
 
-cp -r "package-linux/." "$STAGE_DIR/"
+cp -r "$REPO_ROOT/tools/package-linux/." "$STAGE_DIR/"
 chmod 755 "$STAGE_DIR/dawsu-install.sh"
 chmod 755 "$STAGE_DIR/dawsu"
 chmod 755 "$STAGE_DIR/dawsu-create-desktop.sh"
