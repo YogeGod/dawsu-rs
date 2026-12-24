@@ -1,4 +1,4 @@
-use super::{DIFFICULTY_CHANGED, Document, PrepareSaveInput, SaveReport, prepare_save};
+use super::{DIFFICULTY_CHANGED, Document, PrepareSaveInput, SaveReport, prepare_save, read_before_save};
 use crate::{gain_recovery, mixes, pending, project, roll_back, sound_sets, unwritten};
 use dawsu_foundation::safe_write::BackupPolicy;
 use dawsu_hitsounding::Hitsounds;
@@ -127,7 +127,7 @@ pub(crate) struct PreparedSave {
 
 impl PreparedSave {
     pub(crate) fn check_current(&self, project: Option<&project::Project>, cancel: &dyn Fn() -> bool) -> Result<(), String> {
-        if std::fs::read(&self.path).map_err(|error| error.to_string())? != self.expected {
+        if read_before_save(&self.path)? != self.expected {
             return Err(DIFFICULTY_CHANGED.into());
         }
         if let Some(project) = project {

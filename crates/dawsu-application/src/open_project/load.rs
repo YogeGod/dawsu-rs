@@ -3,6 +3,7 @@
 
 use super::content::Reading;
 use super::{OpenProject, Roots};
+use crate::project_file::moved::MovedQuestion;
 use crate::project_file::working::{self, Earlier, State, WorkingFolder};
 use crate::project_file::{self, Expected, Finished, LocalPlaces, NeededFile, OpenRequest, Opened, Origin, PackRequest, links, records_of_map, to_osu};
 use crate::recovery;
@@ -39,6 +40,7 @@ pub(crate) enum Choice {
 pub(crate) enum OpenFailed {
     Error(String),
     Ask(ProjectQuestion),
+    AskMoved(MovedQuestion),
 }
 
 impl From<String> for OpenFailed {

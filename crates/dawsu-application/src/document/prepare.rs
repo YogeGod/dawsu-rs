@@ -1,4 +1,4 @@
-use super::{DIFFICULTY_CHANGED, Document, PreparedSave, build_verify_expected, sample_digest};
+use super::{DIFFICULTY_CHANGED, Document, PreparedSave, build_verify_expected, read_before_save, sample_digest};
 use crate::app_save_io::{left_out_problem, problem_description};
 use crate::{OutputProblem, gain_recovery, mixes, pending, project, refusals, roll_back, sample_path, sound_sets, unwritten};
 use dawsu_foundation::{SampleIdentity, Sound};
@@ -156,6 +156,10 @@ pub(crate) fn prepare_save(
         beat_divisor_override,
     } = input;
     let root = path.parent().ok_or("Missing mapset folder")?;
+    if matches!(path.try_exists(), Ok(false)) {
+        // Said before anything else that the folder lacks.
+        read_before_save(path)?;
+    }
     let followed = crate::silent_switch::follow(hits, &file, root, pending, silent_hitnormals, cancel)?;
     let hits = followed.as_ref().unwrap_or(hits);
     let inputs = if review {
@@ -207,7 +211,7 @@ pub(crate) fn prepare_save(
             }
             // Check before touching the mapset. The format writer checks again before replacement.
             if !checked {
-                if std::fs::read(path).map_err(|error| error.to_string())? != expected {
+                if read_before_save(path)? != expected {
                     return Err(DIFFICULTY_CHANGED.into());
                 }
                 checked = true;

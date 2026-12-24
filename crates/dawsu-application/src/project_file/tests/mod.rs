@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 
 mod bad_files;
+mod moved;
 mod no_paths;
 mod other_defaults;
 mod round_trip;

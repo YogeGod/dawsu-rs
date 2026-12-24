@@ -5,7 +5,8 @@ use super::{DataRoots, MAX_DATA_BYTES};
 use crate::project::Project;
 use crate::{base_layer, export::last_export, export_manifest, generate_receipt, keysound_session, mapset_overview::volume_curves, original_snapshot, pending};
 use dawsu_foundation::safe_write;
-use dawsu_osu_format::check_map_path;
+use dawsu_osu_format::{OsuFile, check_map_path};
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -68,6 +69,15 @@ impl MapsetStore {
         }
     }
 
+    /// As [`Self::path`], for a folder that is gone: nothing can tell its spelling any more.
+    fn old_path(self, roots: &DataRoots<'_>, folder: &Path) -> PathBuf {
+        match self {
+            Self::VolumeCurves => volume_curves::path_as_is(roots.projects, folder),
+            Self::ExportManifest => export_manifest::path_as_is(roots.data, folder),
+            _ => self.path(roots, folder),
+        }
+    }
+
     /// Reads the record as dawsu! itself does and writes it out again, so a field this dawsu!
     /// does not know is dropped. Refuses a damaged or newer record, and a file name in it that
     /// could leave the mapset folder.
@@ -113,6 +123,122 @@ pub(super) fn records(roots: &DataRoots<'_>, folder: &Path) -> Vec<PathBuf> {
         records.extend([keysounds_path(roots, &map), generated_path(roots, &map)]);
     }
     records
+}
+
+/// How the path of a map or folder that is gone can have been written when a record was named after
+/// it. Some names count upper and lower case and the prefix of a long path, others do not.
+fn spellings(path: &Path) -> Vec<PathBuf> {
+    let plain = dawsu_foundation::path::plain_os_path(path);
+    let mut all = vec![path.to_path_buf()];
+    if cfg!(windows) {
+        let text = plain.to_string_lossy().into_owned();
+        // `\\server\share` is `\\?\UNC\server\share`.
+        all.push(if text.starts_with(r"\\") { format!(r"\\?\UNC\{}", text.trim_start_matches('\\')) } else { format!(r"\\?\{text}") }.into());
+        all.push(plain);
+    }
+    all
+}
+
+/// Where the record of a map or folder that is gone is, by how it is named.
+fn old_place(path: &Path, named: impl Fn(&Path) -> PathBuf) -> PathBuf {
+    spellings(path).iter().map(|path| named(path)).find(|record| record.exists()).unwrap_or_else(|| named(path))
+}
+
+/// The original files of a mapset that can be gone.
+pub(super) fn snapshot(roots: &DataRoots<'_>, folder: &Path) -> PathBuf {
+    old_place(folder, |folder| roots.data.join("original-snapshots").join(pending::mapset_key(folder)))
+}
+
+/// Where the windows that have a mapset open, which can be gone, leave their mark.
+pub(super) fn open_marks(roots: &DataRoots<'_>, folder: &Path) -> Vec<PathBuf> {
+    spellings(folder).iter().map(|folder| roots.data.join("sessions").join(pending::mapset_key(folder))).collect()
+}
+
+/// The records of the last Exports into a mapset that is gone.
+pub(super) fn last_exports(roots: &DataRoots<'_>, folder: &Path) -> PathBuf {
+    last_export::folder_as_is(roots.data, folder)
+}
+
+/// Where the records of the mapset that was in `old` are, and where they belong now that it is in
+/// `new`. Locks and the journal of a cut-off write stay: they are about files that were there.
+pub(super) fn places_of_mapset(roots: &DataRoots<'_>, old: &Path, new: &Path) -> Vec<(PathBuf, PathBuf)> {
+    let names = |folder: &Path| roots.data.join("pending-names").join(pending::mapset_key(folder));
+    let mut places = vec![(snapshot(roots, old), original_snapshot::snapshot_dir(roots.data, new)), (old_place(old, names), names(new))];
+    places.extend(MapsetStore::ALL.map(|store| (old_place(old, |folder| store.old_path(roots, folder)), store.path(roots, new))));
+    places
+}
+
+/// The same for one difficulty, without its session.
+pub(super) fn places_of_map(roots: &DataRoots<'_>, old: &Path, new: &Path) -> Result<[(PathBuf, PathBuf); 3], String> {
+    Ok([
+        (old_place(old, |map| keysounds_path(roots, map)), keysounds_path(roots, new)),
+        (generated_path(roots, old), generated_path(roots, new)),
+        (last_export::path_as_is(roots.data, old)?, last_export_path(roots, new)?),
+    ])
+}
+
+/// The record of the last Export into a difficulty that can be gone.
+pub(super) fn export_of(roots: &DataRoots<'_>, map: &Path) -> Option<PathBuf> {
+    last_export::path_as_is(roots.data, map).ok()
+}
+
+/// The file as the last Export wrote it.
+pub(super) fn exported_file(roots: &DataRoots<'_>, map: &Path) -> Option<OsuFile> {
+    last_export::written(&read(&export_of(roots, map)?).ok()??)
+}
+
+/// The records of the last Exports into the mapset that was in `old`, without those of `pairs`. A
+/// record is named after the file name alone, which it keeps.
+pub(super) fn places_of_exports(roots: &DataRoots<'_>, old: &Path, new: &Path, pairs: &[(PathBuf, PathBuf)]) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+    let to = last_export::folder(roots.data, new);
+    let paired: Vec<PathBuf> = pairs.iter().filter_map(|(from, _)| export_of(roots, from)).collect();
+    let records = last_export::all_in(&last_exports(roots, old))?.into_iter().filter(|record| !paired.contains(record));
+    Ok(records.filter_map(|record| Some((record.clone(), to.join(record.file_name()?)))).collect())
+}
+
+/// The same for its session, which comes last: until it moved, the old name counts as the one
+/// with the work.
+pub(super) fn places_of_session(roots: &DataRoots<'_>, old: &Path, new: &Path) -> Vec<(PathBuf, PathBuf)> {
+    let [old, new] = [old, new].map(|map| Project::files(roots.projects, map));
+    old.into_iter().zip(new).rev().collect()
+}
+
+/// Gives the rows of one difficulty in the records of its mapset its new file name.
+pub(super) fn rename_rows(roots: &DataRoots<'_>, folder: &Path, old: &Path, new: &Path) -> Result<(), String> {
+    let name = |map: &Path| map.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let (old, new) = (name(old), name(new));
+    if old.to_lowercase() == new.to_lowercase() {
+        return Ok(());
+    }
+    type Rename = fn(&[u8], &str, &str) -> Option<Vec<u8>>;
+    let stores: [(MapsetStore, Rename); 3] = [
+        (MapsetStore::SharedBase, base_layer::rename_difficulty),
+        (MapsetStore::VolumeCurves, volume_curves::rename_difficulty),
+        (MapsetStore::ExportManifest, export_manifest::rename_difficulty),
+    ];
+    for (store, rename) in stores {
+        let path = store.path(roots, folder);
+        // A damaged or newer record stays as it is.
+        if let Some(renamed) = read(&path)?.and_then(|bytes| rename(&bytes, &old, &new)) {
+            // After a Revert, the sample names are only trusted while this file is as it was.
+            let is_trusted = store == MapsetStore::ExportManifest && pending::ownership::Ownership::read(roots.data, folder).is_ok();
+            safe_write::write_new(&path, &renamed).map_err(|e| e.to_string())?;
+            if is_trusted {
+                original_snapshot::recovery_set::update_records(roots.data, folder)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Gives a row another name, never over one that is there. True when there was one to rename.
+pub(crate) fn rename_row<T>(rows: &mut BTreeMap<String, T>, old: &str, new: &str) -> bool {
+    if rows.contains_key(new) {
+        return false;
+    }
+    let Some(row) = rows.remove(old) else { return false };
+    rows.insert(new.to_owned(), row);
+    true
 }
 
 /// The records about the whole mapset, by their name in the project file.

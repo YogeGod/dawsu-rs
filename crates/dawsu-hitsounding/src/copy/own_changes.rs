@@ -5,6 +5,10 @@
 //! A kept change is part of the file that Export writes, so the next Export cannot see it by comparing
 //! files. That is why the list goes from one Export to the next ([`OwnChanges::entries`]).
 
+mod alike;
+
+pub use alike::alike;
+
 use super::{CopyMode, CopyOptions, retarget, state_at};
 use crate::compile::{ProblemKind, SaveProblem};
 use crate::decompile::{Decompiled, decompile, lane_of};
@@ -148,16 +152,8 @@ struct Object {
 impl Read {
     fn new(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> bool) -> Option<Read> {
         let Decompiled::Done(hits) = decompile(file, folder_files, cancel, &mut |_, _| {}) else { return None };
-        let (offset, lines) = (offset_for(file.format_version()), ControlPoints::from_file(file));
-        let object = |object: HitObject| Object {
-            time: object.time() + offset,
-            kind: std::mem::discriminant(object.kind()),
-            is_spinner: matches!(object.kind(), ObjectKind::Spinner { .. } | ObjectKind::Hold { .. }),
-            at: (object.x(), object.y()),
-            parts: part_samples(&object, lines.client),
-            slide: (object.hitsound(), object.hit_sample().cloned()),
-        };
-        Some(Read { objects: file.hit_objects().into_iter().map(object).collect(), hits, lines })
+        let lines = ControlPoints::from_file(file);
+        Some(Read { objects: objects(file, &lines), hits, lines })
     }
 
     fn moments(&self, numbers: &HashMap<ObjectId, usize>) -> BTreeMap<Spot, &Moment> {
@@ -174,6 +170,19 @@ impl Read {
         let samples: Vec<_> = self.objects.get(spot.0)?.parts.get(spot.1)?.iter().map(|sample| sample.apply(point)).collect();
         Some(Heard { volume: samples.first()?.volume, lanes: samples.iter().map(lane_of).collect() })
     }
+}
+
+fn objects(file: &OsuFile, lines: &ControlPoints) -> Vec<Object> {
+    let offset = offset_for(file.format_version());
+    let object = |object: HitObject| Object {
+        time: object.time() + offset,
+        kind: std::mem::discriminant(object.kind()),
+        is_spinner: matches!(object.kind(), ObjectKind::Spinner { .. } | ObjectKind::Hold { .. }),
+        at: (object.x(), object.y()),
+        parts: part_samples(&object, lines.client),
+        slide: (object.hitsound(), object.hit_sample().cloned()),
+    };
+    file.hit_objects().into_iter().map(object).collect()
 }
 
 /// What a hit plays.

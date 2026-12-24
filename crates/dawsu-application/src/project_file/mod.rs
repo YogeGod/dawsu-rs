@@ -7,6 +7,7 @@
 //! opening), and [`stores`] is the one list of what goes in.
 
 pub(crate) mod links;
+pub(crate) mod moved;
 mod open;
 mod pack;
 mod paths;
@@ -20,7 +21,7 @@ pub use open::{OpenRequest, Opened, open_project};
 pub use pack::{Expected, PackRequest, Packed, pack_project, save_project};
 pub(crate) use pack::{Finished, check_target, pack_beside};
 pub(crate) use paths::{find_missing, is_missing_file, keep_places, keysounds_lack_files, keysounds_without_paths, session_without_paths};
-pub(crate) use stores::{last_export_path, records_of_map, records_of_mapset};
+pub(crate) use stores::{last_export_path, records_of_map, records_of_mapset, rename_row};
 
 use crate::vst3::Vst3PluginInfo;
 use dawsu_osu_format::{ArchiveError, OszLimits, ProjectArchive};

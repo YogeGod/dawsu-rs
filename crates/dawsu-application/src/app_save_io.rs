@@ -9,6 +9,7 @@
 //! - `hs_diff`: creating a Hitsounds difficulty.
 //! - `cut_off`: the question about a write that was cut off.
 //! - `folder_watch`: mapset sample folder and `.osu` watch, sample registration.
+//! - `moved`: a map that was renamed or moved, and an open one whose file is gone.
 //! - `load`: the open worker that reads a difficulty and restores its project.
 
 pub(crate) mod cut_off;
@@ -19,6 +20,7 @@ mod keep_edits;
 pub(crate) use keep_edits::{KeepEdits, LostSliders, Merged};
 mod load;
 mod midi_and_instruments;
+mod moved;
 mod open;
 pub(crate) mod osz_export;
 mod poll;
@@ -31,3 +33,4 @@ pub use load::problem_description;
 #[cfg(test)]
 pub(crate) use load::restore_project_hits;
 pub(crate) use load::{left_out_problem, load, project_hits, recorded_pending};
+pub use moved::MovedAnswer;

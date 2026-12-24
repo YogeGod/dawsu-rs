@@ -482,7 +482,6 @@ impl Project {
 
     /// The map a session file belongs to, read from its first lines. None for a file of an older
     /// build, and for one that does not have the name of the map it gives.
-    #[cfg_attr(not(test), expect(dead_code, reason = "finding a renamed map (plan of 2026-12-23, round 4) reads it"))]
     pub(crate) fn map_of(file: &Path) -> Option<PathBuf> {
         let mut head = Vec::new();
         File::open(file).ok()?.take(4096).read_to_end(&mut head).ok()?;
@@ -491,6 +490,20 @@ impl Project {
         let map = serde_json::Deserializer::from_str(map).into_iter::<String>().next()?.ok()?;
         let map = PathBuf::from(map);
         (!before.contains("\"settings\"") && file.file_stem()?.to_str()? == path_digest(&map)).then_some(map)
+    }
+
+    /// After the session of a renamed map got the name of `map`: writes down which map it is for now.
+    /// Everything else in the file stays as it is, also what only a newer dawsu! knows.
+    pub(crate) fn set_map(root: &Path, map: &Path) -> Result<(), String> {
+        let file = Self::files(root, map).swap_remove(0);
+        let Some(text) = read_bounded(&file, MAX_PROJECT_BYTES)?.and_then(|bytes| String::from_utf8(bytes).ok()) else { return Ok(()) };
+        // A file of an older build has none and gets it with its next save.
+        let Some((before, rest)) = text.split_once("\"map\":").filter(|(before, _)| !before.contains("\"settings\"")) else { return Ok(()) };
+        let mut values = serde_json::Deserializer::from_str(rest).into_iter::<String>();
+        let (Some(Ok(_)), Some(name)) = (values.next(), map.to_str()) else { return Ok(()) };
+        let Some(after) = rest.get(values.byte_offset()..) else { return Ok(()) };
+        let name = serde_json::to_string(name).map_err(|e| e.to_string())?;
+        safe_write::write_new(&file, format!("{before}\"map\": {name}{after}").as_bytes()).map_err(|e| e.to_string())
     }
 
     /// A file that is gone is current: it holds nothing to protect, and `save` makes it again.

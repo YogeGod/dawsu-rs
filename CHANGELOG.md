@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- **Rename a difficulty or move a map, and everything is still there.** Open it under its new name or from its new folder, also after **Edit externally** in osu!lazer or when the whole Songs folder moved. Lanes, layers, faders, keysounds and what Export remembers come along for every difficulty, also for those you only exported to. When dawsu! is not sure about your lanes and hits, it asks first.
+- When osu! renames the open difficulty, dawsu! opens it under the new name. With unsaved hits it stays open, and a message says what to do.
+- **Locate…** brings back the work of every difficulty, not only one. It never gives the work to another difficulty any more.
 - **Save the map in osu! and your layered hits stay separate in dawsu!**, also after a new offset. Hits that Save left out, links to saved hits and the circles dawsu! made come back too. When osu! changed some of the hits, dawsu! names their times and keeps a copy of your version.
 - **A Save that was cut off no longer blocks the map.** After a crash you open the map and save again. When some files are new and others still old, dawsu! asks once whether to put the old files back. The same counts for Export and **Revert mapset to original**. An antivirus program that holds a file for a moment no longer makes a Save fail.
 - **Keep my edits** works. When you save the map in osu! while you have unsaved hits in dawsu!, it puts them on the new version, and **Ctrl+S** works after it. Before, every Save was refused. dawsu! says how many of your hits have no object any more, and asks before the sound of a slider that moved is dropped.

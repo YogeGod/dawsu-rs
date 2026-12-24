@@ -69,7 +69,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const META_FILE: &str = "snapshot-meta.json";
+/// The list of the original files, written last: without it a snapshot counts as not there.
+pub(crate) const META_FILE: &str = "snapshot-meta.json";
 const PRE_REVERT_META_FILE: &str = "pre-revert-meta.json";
 const PRE_REVERT_PREFIX: &str = "pre-revert-";
 
