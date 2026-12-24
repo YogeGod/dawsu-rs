@@ -91,9 +91,14 @@ impl Application {
             let text = if closed { "osu!lazer closed this map. Use Edit externally again to go on." } else { "This map's folder was moved or removed." };
             self.shell.status = text.into();
         } else if self.has_unsaved_map() {
+            let help = if self.has_dirty_beatmap() {
+                "Your unsaved hits are still open here, but Save cannot write them. Use Export to copy them into the renamed difficulty."
+            } else {
+                "Your unsaved keysounds are still open here. Save them, then open the renamed difficulty."
+            };
             self.shell.notices.push(Notice {
                 title: format!("[{}] is gone", difficulty_name(&map)),
-                body: "osu! renamed or deleted it. Your unsaved hits are still open here, but Save cannot write them. Use Export to copy them into the renamed difficulty.".into(),
+                body: format!("osu! renamed or deleted it. {help}"),
                 stays: true,
             });
         } else {

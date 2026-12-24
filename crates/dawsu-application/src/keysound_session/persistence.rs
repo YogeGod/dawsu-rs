@@ -1,6 +1,6 @@
 //! `.dawsuks` persistence, map-switch reset/auto-restore, and SoundFont inspection/audition.
 
-use super::replace::replace_document;
+use super::replace::{replace_document, save_over_damaged_file};
 use super::{KEYSOUND_RENDER_RATE, KeysoundUndoHistory};
 use crate::Application;
 use crate::practice::same_normalized_path;
@@ -167,7 +167,7 @@ fn write_first_session(app: &mut Application) {
     let (Some(root), Some(document)) = (&app.doc_session.project_root, &app.doc_session.document) else { return };
     let has_one = crate::project::Project::files(root, &document.path).first().is_some_and(|session| session.is_file());
     if !has_one && let Err(error) = app.save_session() {
-        app.shell.warnings.push(format!("The keysounds are saved, but the session is not: {error}"));
+        app.shell.warnings.push(format!("The keysounds are saved, but the lanes and view of this difficulty are not: {error}"));
     }
 }
 
@@ -193,6 +193,9 @@ pub(crate) fn save_dawsuks_to(app: &mut Application, explicit_path: Option<PathB
     app.capture_keysound_vst3_states();
     let json_text = app.keysound.keysounds.to_json().map_err(|e| e.to_string())?;
     let json_bytes = json_text.into_bytes();
+    if default_dawsuks_path(app).as_ref() == Some(&path) {
+        save_over_damaged_file(app);
+    }
     if path.exists() {
         let expected = if app.keysound.keysound_history.project_path.as_deref() == Some(path.as_path()) {
             app.keysound.keysound_history.saved_bytes.clone()
@@ -274,11 +277,12 @@ pub(crate) fn load_dawsuks_from(app: &mut Application, path: PathBuf) -> Result<
         unload_instruments(app);
         let first_id = loaded.document.tracks.first().map(|t| t.id);
         // The revision only goes up, so nobody takes these keysounds for the ones before.
-        let revision = app.keysound.keysound_history.revision;
+        let (revision, edits) = (app.keysound.keysound_history.revision, app.keysound.keysound_history.edits);
         app.keysound.keysounds = loaded;
         let message = format!("Opened Keysound project ({}).", dawsu_foundation::display_path(&own));
         app.keysound.keysound_history = KeysoundUndoHistory::for_loaded(own, raw_bytes, first_id);
         app.keysound.keysound_history.revision = revision;
+        app.keysound.keysound_history.edits = edits;
         app.spawn_keysound_vst3_restore();
         return Ok(message);
     }
@@ -298,7 +302,7 @@ pub(crate) fn load_dawsuks_from(app: &mut Application, path: PathBuf) -> Result<
     }
     if !(plugins.is_empty() && soundfonts.is_empty()) {
         let names = [&plugins[..], &soundfonts[..]].concat().join(", ");
-        message.push_str(&format!(" Not on this computer: {names}. Their settings stay on the tracks."));
+        message.push_str(&format!(" dawsu! did not find: {names}. Their settings stay on the tracks."));
     }
     if !plugins.is_empty() {
         message.push_str(" Scan VST3 in the instrument menu looks for plug-ins again.");

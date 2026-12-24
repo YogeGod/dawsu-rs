@@ -1,3 +1,4 @@
+use crate::project_file::moved::Notice;
 use crate::{Application, ManiaImportReport, MidiImportOptions, MidiImportOutcome, keysound_session, midi_import, midi_record, vst3};
 use dawsu_foundation::{SampleIdentity, SongTime};
 use std::path::{Path, PathBuf};
@@ -276,11 +277,11 @@ impl Application {
         match self.commit_captured_midi_and_taps(notes, taps, None, divisor, false, lanes) {
             Ok(summary) => {
                 let count = summary.committed_hits.max(summary.committed_keysounds);
-                self.shell.status = if count > 0 {
+                self.tell_recorded(if count > 0 {
                     format!("Recorded {}.{after}", recorded_count(count, self.keysound.keysounds_playback))
                 } else {
                     format!("No notes were recorded.{after}")
-                };
+                });
             }
             Err(error) => {
                 self.keysound.midi_recorder.wait_for_lanes();
@@ -288,6 +289,13 @@ impl Application {
             }
         }
         self.bump_view_revision();
+    }
+
+    /// Nobody pressed a button that answers, and the status line can show hints instead.
+    fn tell_recorded(&mut self, text: String) {
+        let title = if text.starts_with("Recorded") { "Recorded" } else { midi_record::NOTHING_RECORDED };
+        self.shell.notices.push(Notice { title: title.into(), body: text.clone(), stays: false });
+        self.shell.status = text;
     }
 
     pub(super) fn monitor_live_midi_event(&mut self, ev: &dawsu_audio_instruments::MidiInputEvent) {
@@ -416,7 +424,7 @@ impl Application {
         self.forget_earlier_taps();
         self.shell.status = match &port_name {
             Some(name) => format!("MIDI recording armed ({name}). Press Space to play and record."),
-            None => "Tap recording armed. Press Space and tap AÃ¢â‚¬â€œ; (Esc or Stop to finish).".into(),
+            None => "Tap recording armed. Press Space and tap A–; (Esc or Stop to finish).".into(),
         };
         self.bump_view_revision();
         Ok(midi_record::MidiRecordStatus { armed: true, port_name, buffered_notes: 0, committed_notes: 0, keysounds: self.keysound.keysounds_playback })
@@ -531,19 +539,19 @@ impl Application {
             let lanes = std::mem::take(&mut self.keysound.midi_recorder.lanes);
             let summary = self.commit_captured_midi_and_taps(notes, taps, None, None, false, lanes)?;
             let committed = summary.committed_hits.max(summary.committed_keysounds);
-            self.shell.status = if committed > 0 && self.keysound.keysounds_playback {
-                format!("Recorded {}. Press Ctrl+Z to undo.", recorded_count(committed, true))
+            if committed > 0 && self.keysound.keysounds_playback {
+                self.tell_recorded(format!("Recorded {}. Press Ctrl+Z to undo.", recorded_count(committed, true)));
             } else if committed > 0 {
-                format!("Recorded {committed} tap{}. Press Ctrl+Z to undo.", if committed == 1 { "" } else { "s" })
+                self.shell.status = format!("Recorded {committed} tap{}. Press Ctrl+Z to undo.", if committed == 1 { "" } else { "s" });
             } else {
-                "Tap recording stopped.".into()
-            };
+                self.shell.status = "Tap recording stopped.".into();
+            }
             self.bump_view_revision();
             return Ok(midi_record::TapRecordStatus { armed: false, buffered_taps: 0, committed_taps: committed });
         }
         self.keysound.tap_recording_armed = true;
         self.forget_earlier_taps();
-        self.shell.status = "Tap recording armed. Press Space and tap AÃ¢â‚¬â€œ; (Esc or Stop to finish).".into();
+        self.shell.status = "Tap recording armed. Press Space and tap A–; (Esc or Stop to finish).".into();
         self.bump_view_revision();
         Ok(midi_record::TapRecordStatus { armed: true, buffered_taps: 0, committed_taps: 0 })
     }

@@ -52,7 +52,6 @@ enum DrumVstBounceWorkerDone {
 }
 
 struct KeysoundsVst3WorkerOutput {
-    generation: u64,
     track_id: u64,
     plugin_path: PathBuf,
     plugin_uid: Option<String>,
@@ -238,7 +237,8 @@ impl Application {
     }
 
     pub fn spawn_keysounds_load_vst3(&mut self, track_id: u64, plugin_path: PathBuf, plugin_uid: Option<String>, plugin_name: String) -> Result<(), String> {
-        self.spawn_keysounds_vst3_load_with_state(track_id, plugin_path, plugin_uid, plugin_name, None)
+        let sound = self.waiting_vst3_sound(track_id, plugin_uid.as_deref());
+        self.spawn_keysounds_vst3_load_with_state(track_id, plugin_path, plugin_uid, plugin_name, sound)
     }
 
     /// Finished Drum VST3 load result for `generation`, or `None` while the background load runs.
@@ -448,8 +448,8 @@ impl Application {
         if let Some(msg) = try_take_channel(&mut self.jobs.async_jobs.keysounds_vst3_load) {
             self.jobs.async_jobs.keysounds_vst3_load_result = Some(match msg {
                 Ok(done) => {
-                    let stale = done.generation != self.doc_session.document_generation
-                        || !self.keysound.keysounds.document.tracks.iter().any(|t| t.id == done.track_id);
+                    // Another map, or other tracks, drop the load itself.
+                    let stale = !self.keysound.keysounds.document.tracks.iter().any(|t| t.id == done.track_id);
                     match done.result {
                         Ok((mut session, _state)) if stale => {
                             let _ = session.quit();
@@ -472,9 +472,13 @@ impl Application {
                             self.keysound.keysound_history.active_track_id = Some(done.track_id);
                             self.remember_last_vst3_instrument(done.track_id, Some(&done.plugin_name));
                             if self.keysound.keysounds.document != before {
-                                self.keysound.keysound_history.record(before);
+                                self.keysound.keysound_history.record_loaded(before);
                             } else {
                                 self.keysound.keysound_history.revision = self.keysound.keysound_history.revision.saturating_add(1);
+                            }
+                            // Other tracks can have waited for the plug-in that was picked.
+                            if self.find_keysound_plugins() {
+                                self.spawn_keysound_vst3_restore();
                             }
                             Ok(keysounds_summary_json(self))
                         }

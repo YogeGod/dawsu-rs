@@ -197,7 +197,7 @@ impl Application {
         let (send, receive) = mpsc::channel();
         self.jobs.jobs = Some(receive);
         self.jobs.busy = true;
-        let outgoing = self.doc_session.document.as_ref().map(|d| d.composer.history.version());
+        let outgoing = self.outgoing_edits();
         let outgoing_mapset = self.doc_session.document.as_ref().and_then(|d| d.path.parent().map(Path::to_path_buf));
         let outgoing_had_autosave = self.recovery.autosave_id.is_some() || self.recovery.autosave_job.is_some();
         self.shell.status = "Opening map and decoding audio…".into();

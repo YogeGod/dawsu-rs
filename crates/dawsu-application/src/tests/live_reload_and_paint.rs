@@ -193,6 +193,24 @@ mod live_osu_reload_tests {
     }
 
     #[test]
+    fn unsaved_keysounds_alone_get_their_own_help_and_come_along() {
+        let scratch = Scratch::new("live-osu-renamed-keysounds");
+        let (mut app, path, new) = renamed_map(&scratch);
+        app.keysounds_action(&serde_json::json!({ "kind": "add_track", "name": "Lead" })).unwrap();
+        std::fs::rename(&path, &new).unwrap();
+        wait_until_gone_is_told(&mut app);
+        let notices = app.take_notices();
+        let body = "osu! renamed or deleted it. Your unsaved keysounds are still open here. Save them, then open the renamed difficulty.";
+        assert_eq!(notices.iter().map(|n| n.body.as_str()).collect::<Vec<_>>(), [body]);
+        app.save();
+        wait_busy(&mut app);
+        assert!(app.error().is_none() && !app.has_dirty_keysounds(), "{:?}", app.error());
+        app.request_open(new);
+        wait_busy(&mut app);
+        assert_eq!(app.keysound.keysounds.document.tracks.len(), 1, "the help is true");
+    }
+
+    #[test]
     fn a_folder_that_is_gone_gives_no_error_and_no_search() {
         let scratch = Scratch::new("live-osu-folder-gone");
         let (mut app, path, _) = renamed_map(&scratch);

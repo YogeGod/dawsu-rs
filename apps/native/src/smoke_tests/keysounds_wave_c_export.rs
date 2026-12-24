@@ -437,3 +437,29 @@ fn typing_keyup_when_blocked_and_piano_window_toggle_off_release_live_holds() {
     assert!(!harness.state().roll.typing.enabled);
     assert!(!harness.state().roll.is_pitch_held(60), "toggling Alt+K off while holding PianoWindow mouse key must release live hold");
 }
+
+/// The status line shows the mouse hints, so what a view switch did to a recording is a message.
+#[test]
+fn a_switch_while_recording_says_what_it_placed() {
+    let scratch = Scratch::new("keysounds-switch-message");
+    let (mut harness, _) = open_keysounds_with_track(&scratch);
+    harness.state_mut().app.toggle_midi_recording(None, None, None).unwrap();
+    harness.state_mut().app.record_midi_note_for_test(1000.0, 60);
+    harness.state_mut().keys_mode = false;
+    harness.run_steps(3);
+    assert!(harness.query_by_label_contains("Recorded 1 note. Still recording.").is_some());
+
+    // No lane plays this one.
+    harness.state_mut().app.record_midi_note_for_test(1500.0, 3);
+    harness.state_mut().keys_mode = true;
+    harness.run_steps(3);
+    assert!(harness.query_by_label_contains("Nothing recorded").is_some());
+    assert!(harness.query_by_label_contains("No notes were recorded. Still recording.").is_some());
+
+    // Escape and the button in the status bar end a recording without the record button.
+    harness.state_mut().app.record_midi_note_for_test(2000.0, 64);
+    crate::status::disarm_recording(&mut harness.state_mut().app).unwrap();
+    harness.run_steps(3);
+    let told = ["Recorded 1 note. Press Ctrl+Z to undo.", "Added 1 note. Press Ctrl+Z to undo."];
+    assert!(told.iter().any(|text| harness.query_by_label_contains(text).is_some()));
+}

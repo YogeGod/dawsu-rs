@@ -184,7 +184,11 @@ impl Application {
                     // The session of the open difficulty can have moved along: written again, it would
                     // come back under the old name.
                     let session_moved = self.records_moved(&loaded.document.path, &moved);
-                    if self.doc_session.document.as_ref().map(|d| d.composer.history.version()) != outgoing {
+                    // A reload keeps the keysounds, unless another difficulty has this name now.
+                    let name_taken = moved.maps.iter().any(|(_, new)| is_same_path(new, &loaded.document.path));
+                    let now = self.outgoing_edits();
+                    let drew_notes = now.map(|e| e.keysounds) != outgoing.map(|e| e.keysounds) && self.has_dirty_keysounds();
+                    if now.map(|e| e.hits) != outgoing.map(|e| e.hits) || drew_notes && (preserve.is_none() || name_taken) {
                         self.jobs.sweep_after_open = false;
                         if preserve.as_ref().is_some_and(|p| !p.forced) {
                             // The mapper started editing while an automatic reload was in flight.
@@ -208,7 +212,7 @@ impl Application {
                     }
                     let path = loaded.document.path.clone();
                     // Another difficulty has this name now, with its own lanes and keysounds.
-                    let preserve = preserve.filter(|_| !moved.maps.iter().any(|(_, new)| is_same_path(new, &path)));
+                    let preserve = preserve.filter(|_| !name_taken);
                     let is_practice = crate::practice::is_practice_mapset_path(&path);
                     self.doc_session.has_original_snapshot = loaded.snapshot_ready;
                     self.doc_session.created_difficulty = self.doc_session.restore.created_path.as_ref() == Some(&path);

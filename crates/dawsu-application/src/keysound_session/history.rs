@@ -20,6 +20,8 @@ pub struct KeysoundUndoHistory {
     undo_stack: VecDeque<Step>,
     redo_stack: Vec<Step>,
     pub revision: u64,
+    /// Goes up with every edit of the mapper, and not when a plug-in has loaded.
+    pub(crate) edits: u64,
     /// Monotonic edit cursor relative to the last save/load (`Some(0)` means clean).
     saved_cursor: Option<i64>,
     cursor: i64,
@@ -40,6 +42,7 @@ impl Default for KeysoundUndoHistory {
             undo_stack: VecDeque::new(),
             redo_stack: Vec::new(),
             revision: 0,
+            edits: 0,
             saved_cursor: Some(0),
             cursor: 0,
             dirty: false,
@@ -66,6 +69,13 @@ impl KeysoundUndoHistory {
         self.push(Step { document: before, whole: true });
     }
 
+    /// As [`Self::record`], for a plug-in that has loaded.
+    pub(crate) fn record_loaded(&mut self, before: KeysoundDocument) {
+        let edits = self.edits;
+        self.record(before);
+        self.edits = edits;
+    }
+
     fn push(&mut self, step: Step) {
         if let Some(saved) = self.saved_cursor
             && saved > self.cursor
@@ -79,6 +89,7 @@ impl KeysoundUndoHistory {
         self.undo_stack.push_back(step);
         self.redo_stack.clear();
         self.cursor += 1;
+        self.edits += 1;
         self.revision = self.revision.saturating_add(1);
         self.dirty = self.saved_cursor != Some(self.cursor);
     }
@@ -90,6 +101,7 @@ impl KeysoundUndoHistory {
         let now = std::mem::replace(current, prev.document);
         self.redo_stack.push(Step { document: now, whole: prev.whole });
         self.cursor -= 1;
+        self.edits += 1;
         self.revision = self.revision.saturating_add(1);
         self.dirty = self.saved_cursor != Some(self.cursor);
         true
@@ -102,6 +114,7 @@ impl KeysoundUndoHistory {
         let now = std::mem::replace(current, next.document);
         self.undo_stack.push_back(Step { document: now, whole: next.whole });
         self.cursor += 1;
+        self.edits += 1;
         self.revision = self.revision.saturating_add(1);
         self.dirty = self.saved_cursor != Some(self.cursor);
         true

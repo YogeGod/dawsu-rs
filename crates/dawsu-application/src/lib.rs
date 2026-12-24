@@ -167,7 +167,7 @@ pub struct ManiaImportReport {
     pub matched_moments: usize,
     pub created_moments: usize,
 }
-pub use midi_record::{MidiRecordStatus, RecordedTap, TapRecordStatus};
+pub use midi_record::{MidiRecordStatus, NOTHING_RECORDED, RecordedTap, TapRecordStatus};
 pub use mixer_fx::{
     AbBank, AvailableEffectView, FxSlotConfig, FxSlotView, MAX_INSERTS_PER_STRIP, MixerFxManager, MixerFxSession, MixerFxSnapshot, normalize_strip_key,
 };

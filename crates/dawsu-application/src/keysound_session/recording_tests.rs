@@ -94,6 +94,11 @@ fn switching_the_view_while_recording_splits_the_take() {
     press(&mut app, 1125.0, pitch);
     app.set_keysounds_playback(true);
     assert_eq!(app.status(), "Recorded 1 hit. Still recording.");
+    let notices = app.take_notices();
+    assert_eq!(
+        notices.iter().map(|n| (n.title.as_str(), n.body.as_str(), n.stays)).collect::<Vec<_>>(),
+        [("Recorded", "Recorded 1 hit. Still recording.", false)]
+    );
     assert_eq!((hits(&app), notes(&app).len()), (before + 1, 0));
     assert!(app.tap_recording_armed());
     press(&mut app, 2000.0, 60);
@@ -191,4 +196,15 @@ fn stopping_in_keysounds_puts_the_notes_in_the_track_and_the_taps_on_their_lanes
     app.set_keysounds_playback(false);
     assert_eq!((hits(&app), app.tap_recorded_count()), (before + 1, 0));
     assert_eq!(app.status(), "Recorded 1 hit.");
+}
+
+#[test]
+fn the_help_for_tap_recording_names_the_keys() {
+    let (_scratch, mut app) = fixture("record-help");
+    app.toggle_tap_recording().unwrap();
+    assert_eq!(app.status(), "Tap recording armed. Press Space and tap A–; (Esc or Stop to finish).");
+    app.toggle_tap_recording().unwrap();
+    if record_button(&mut app).port_name.is_none() {
+        assert_eq!(app.status(), "Tap recording armed. Press Space and tap A–; (Esc or Stop to finish).");
+    }
 }

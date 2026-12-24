@@ -423,3 +423,30 @@ fn a_copy_with_only_keysounds_stays_out_of_another_difficulty_with_its_name() {
         assert_eq!(notes(&desk.open()), [5000.0], "and the new [Hard] has those of [Normal]");
     }
 }
+
+/// dawsu! reloads by itself and finds another difficulty under this name, with keysounds of its own.
+#[test]
+fn a_note_drawn_during_a_reload_that_finds_another_difficulty_is_kept() {
+    let mut desk = Desk::new("keysound-reload-name-taken");
+    let [hard, insane, normal] = ["Hard", "Insane", "Normal"].map(|name| desk.map.with_file_name(format!("song [{name}].osu")));
+    std::fs::remove_file(&desk.map).unwrap();
+    std::fs::write(&hard, long_map("Hard", 250)).unwrap();
+    std::fs::write(&normal, long_map("Normal", 370)).unwrap();
+    desk.map = normal.clone();
+    let mut app = desk.open();
+    note(&mut app, 5000.0);
+    save(&mut app);
+    drop(app);
+    desk.map = hard.clone();
+    let mut app = desk.open();
+    note(&mut app, 1000.0);
+    save(&mut app);
+    std::fs::remove_file(&normal).unwrap();
+    std::fs::write(&insane, long_map("Insane", 250)).unwrap();
+    std::fs::write(&hard, long_map("Hard", 370)).unwrap();
+    app.start_reload_from_disk("Reloaded changes from disk", false);
+    note(&mut app, 2000.0);
+    wait(&mut app);
+    assert_eq!(notes(&app), [1000.0, 2000.0]);
+    assert!(app.has_dirty_keysounds() && app.external_osu_changed(), "{}", app.status());
+}
