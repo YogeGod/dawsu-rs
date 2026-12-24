@@ -66,7 +66,7 @@ impl EffectCopies {
         let (clip, mut reports) = process_clip_through_vst3_chain(clip, &slots, cancel)?;
         reports.extend(self.copies.iter().filter_map(|copy| {
             let error = copy.slot.as_ref().err().cloned()?;
-            Some(VstSlotRunReport { slot_id: copy.effect.slot_id.clone(), error: Some(error), latency_samples: 0 })
+            Some(VstSlotRunReport { slot_id: copy.effect.slot_id.clone(), error: Some(error), silent: false, latency_samples: 0 })
         }));
         Some((clip, reports))
     }

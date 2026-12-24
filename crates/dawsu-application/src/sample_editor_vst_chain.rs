@@ -16,10 +16,13 @@ const MAX_SETTLE_SECS: f64 = 2.0;
 const SETTLE_QUIET_BLOCKS: usize = 2;
 const SETTLE_SILENCE_LINEAR: f32 = 0.0001; // -80 dBFS
 const MAX_TAIL_SECS: f64 = 4.0;
-const TAIL_QUIET_SECS: f64 = 0.25;
+/// How long after a sound an echo can come.
+const TAIL_QUIET_SECS: f64 = 1.0;
 const TAIL_SILENCE_LINEAR: f32 = 0.001; // -60 dBFS
 const TAIL_FADE_MS: f64 = 3.0;
-/// How long an effect that restarts itself can hold up a sound.
+/// Quieter than this is silence (-90 dBFS).
+pub(crate) const SILENT: f32 = 3.2e-5;
+/// How long a sound waits for an effect, from the first time on that it restarts itself.
 const MAX_RESTART: Duration = Duration::from_millis(if cfg!(test) { 1_500 } else { 5_000 });
 /// How long an effect plays silence after it was loaded or restarted itself. Some load a part in
 /// the background, like the cabinet of a guitar amp, and do not say when they are done.
@@ -92,6 +95,8 @@ pub(crate) struct ActiveVstJobSlot {
 pub(crate) struct VstSlotRunReport {
     pub(crate) slot_id: String,
     pub(crate) error: Option<String>,
+    /// It got a sound and gave back silence: it loaded wrong, or its settings do that.
+    pub(crate) silent: bool,
     pub(crate) latency_samples: u32,
 }
 
@@ -116,7 +121,8 @@ struct Player<'a> {
     name: &'a str,
     ctx: ShmProcessContext,
     cancel: &'a AtomicBool,
-    give_up: Instant,
+    /// When it restarted itself in this sound, the first and the last time.
+    restarts: Option<(Instant, Instant)>,
     out_l: [f32; BLOCK_FRAMES],
     out_r: [f32; BLOCK_FRAMES],
 }
@@ -133,10 +139,21 @@ impl Player<'_> {
             return Ok(());
         }
         Err(if self.effect.is_restarting() {
-            NotPlayed::Restarted
+            self.restarted()
         } else {
             NotPlayed::Failed(format!("{} timed out or stopped responding (using dry audio).", self.name))
         })
+    }
+
+    /// Notes that the effect restarted itself, and says whether the sound still waits for it.
+    fn restarted(&mut self) -> NotPlayed {
+        let now = Instant::now();
+        let first = self.restarts.map_or(now, |(first, _)| first);
+        self.restarts = Some((first, now));
+        if now - first < MAX_RESTART {
+            return NotPlayed::Restarted;
+        }
+        NotPlayed::Failed(format!("{} restarted itself and was not ready again (using dry audio).", self.name))
     }
 
     /// Plays silence until the effect is quiet: drains the tail of the sound before and settles
@@ -144,21 +161,17 @@ impl Player<'_> {
     /// get ready again.
     fn settle(&mut self) -> Result<(), NotPlayed> {
         let max_blocks = ((MAX_SETTLE_SECS * self.ctx.sample_rate) / BLOCK_FRAMES as f64).ceil() as usize;
-        let mut restarted: Option<Instant> = None;
         let (mut blocks, mut quiet) = (0, 0);
-        while (blocks < max_blocks && quiet < SETTLE_QUIET_BLOCKS) || restarted.is_some_and(|at| at.elapsed() < WARM_UP) {
+        while (blocks < max_blocks && quiet < SETTLE_QUIET_BLOCKS) || self.restarts.is_some_and(|(_, last)| last.elapsed() < WARM_UP) {
             match self.block(&[0.0; BLOCK_FRAMES], &[0.0; BLOCK_FRAMES]) {
-                Err(NotPlayed::Restarted) if Instant::now() < self.give_up => {
-                    restarted = Some(Instant::now());
-                    quiet = 0;
-                }
+                Err(NotPlayed::Restarted) => quiet = 0,
                 Err(why) => return Err(why),
                 Ok(()) => {
                     blocks += 1;
                     quiet = if block_peak(&self.out_l, &self.out_r) < SETTLE_SILENCE_LINEAR { quiet + 1 } else { 0 };
                 }
             }
-            if restarted.is_some() {
+            if self.restarts.is_some() {
                 std::thread::sleep(Duration::from_millis(5));
             }
         }
@@ -166,17 +179,9 @@ impl Player<'_> {
     }
 }
 
-/// Plays the sound `l` and `r` through `effect`, from a quiet start to the end of its tail.
-fn play(effect: &mut dyn SampleFxProcessor, name: &str, sr: u32, l: &[f32], r: &[f32], cancel: &AtomicBool, give_up: Instant) -> Result<Wet, NotPlayed> {
-    let ctx = ShmProcessContext {
-        state_flags: CTX_FLAG_PLAYING | CTX_FLAG_TEMPO_VALID | CTX_FLAG_TIME_SIG_VALID,
-        sample_rate: f64::from(sr),
-        tempo: 120.0,
-        project_time_samples: 0,
-        ..ShmProcessContext::default()
-    };
-    let mut player = Player { effect, name, ctx, cancel, give_up, out_l: [0.0; BLOCK_FRAMES], out_r: [0.0; BLOCK_FRAMES] };
-
+/// Plays the sound `l` and `r`, from a quiet start to the end of its tail.
+fn play(player: &mut Player<'_>, sr: u32, l: &[f32], r: &[f32]) -> Result<Wet, NotPlayed> {
+    player.ctx.project_time_samples = 0;
     // 1. Silence settle/flush pass.
     player.settle()?;
 
@@ -213,7 +218,7 @@ fn play(effect: &mut dyn SampleFxProcessor, name: &str, sr: u32, l: &[f32], r: &
         pos += n;
     }
 
-    // 4. Capture reverb/delay tail up to MAX_TAIL_SECS, stopping early after 0.25 s < -60 dBFS.
+    // 4. Capture reverb/delay tail up to MAX_TAIL_SECS, stopping early after TAIL_QUIET_SECS < -60 dBFS.
     let mut tail_fed = 0usize;
     let mut quiet_run = 0usize;
     while tail_fed < max_tail_frames && quiet_run < quiet_target_frames {
@@ -234,7 +239,7 @@ fn play(effect: &mut dyn SampleFxProcessor, name: &str, sr: u32, l: &[f32], r: &
     }
     // With another delay than at the start, the sound would be early or late.
     if player.effect.latency_samples() != raw_latency {
-        return Err(NotPlayed::Restarted);
+        return Err(player.restarted());
     }
     Ok(Wet { l: wet_l, r: wet_r, latency })
 }
@@ -292,25 +297,28 @@ pub(crate) fn process_clip_through_vst3_chain(clip: AudioClip, slots: &[ActiveVs
     for slot in slots {
         let mut effect = slot.processor.lock().unwrap_or_else(|e| e.into_inner());
         effect.set_timeout_override_ms(Some(OFFLINE_TIMEOUT_MS));
-        let give_up = Instant::now() + MAX_RESTART;
+        let ctx = ShmProcessContext {
+            state_flags: CTX_FLAG_PLAYING | CTX_FLAG_TEMPO_VALID | CTX_FLAG_TIME_SIG_VALID,
+            sample_rate: f64::from(sr),
+            tempo: 120.0,
+            ..ShmProcessContext::default()
+        };
+        let silence = [0.0; BLOCK_FRAMES];
+        let mut player = Player { effect: effect.as_mut(), name: &slot.name, ctx, cancel, restarts: None, out_l: silence, out_r: silence };
         let played = loop {
-            match play(effect.as_mut(), &slot.name, sr, &cur_l, &cur_r, cancel, give_up) {
-                Err(NotPlayed::Restarted) if Instant::now() < give_up => {}
+            match play(&mut player, sr, &cur_l, &cur_r) {
+                Err(NotPlayed::Restarted) => {}
                 played => break played,
             }
         };
         let raw_latency = effect.latency_samples();
         let Wet { l: wet_l, r: wet_r, latency } = match played {
             Ok(wet) => wet,
-            Err(NotPlayed::Cancelled) => return None,
-            Err(why) => {
-                let error = match why {
-                    NotPlayed::Failed(error) => error,
-                    _ => format!("{} restarted itself and was not ready again (using dry audio).", slot.name),
-                };
-                reports.push(VstSlotRunReport { slot_id: slot.slot_id.clone(), error: Some(error), latency_samples: raw_latency });
+            Err(NotPlayed::Failed(error)) => {
+                reports.push(VstSlotRunReport { slot_id: slot.slot_id.clone(), error: Some(error), silent: false, latency_samples: raw_latency });
                 continue;
             }
+            Err(NotPlayed::Cancelled | NotPlayed::Restarted) => return None,
         };
         let src_frames = cur_l.len();
 
@@ -355,9 +363,11 @@ pub(crate) fn process_clip_through_vst3_chain(clip: AudioClip, slots: &[ActiveVs
             }
         }
 
+        let is_silent = |l: &[f32], r: &[f32]| block_peak(l, r) < SILENT;
+        let silent = wet_mix > 0.0 && !is_silent(&cur_l, &cur_r) && (is_silent(aligned_l, aligned_r) || is_silent(&next_l, &next_r));
         cur_l = next_l;
         cur_r = next_r;
-        reports.push(VstSlotRunReport { slot_id: slot.slot_id.clone(), error: None, latency_samples: raw_latency });
+        reports.push(VstSlotRunReport { slot_id: slot.slot_id.clone(), error: None, silent, latency_samples: raw_latency });
     }
 
     let mut interleaved = Vec::with_capacity(cur_l.len() * 2);
@@ -387,12 +397,18 @@ mod tests {
     use std::collections::VecDeque;
 
     /// Restarts itself when it gets one of these blocks. It then plays nothing for `away`, and
-    /// comes back with 100 samples more delay and nothing in it.
+    /// comes back with 100 samples more delay and nothing in it. After that it is silent for the
+    /// time it `loads`, and does not say so.
+    #[derive(Default)]
     struct Restarting {
         blocks: Vec<usize>,
         away: Duration,
+        loads: Duration,
+        /// How long its fourth block takes.
+        slow: Duration,
         block: usize,
         back_at: Option<Instant>,
+        loaded_at: Option<Instant>,
         delay: VecDeque<f32>,
     }
 
@@ -419,6 +435,9 @@ mod tests {
         ) -> bool {
             if self.back_at.is_none() {
                 self.block += 1;
+                if self.block == 4 {
+                    std::thread::sleep(self.slow);
+                }
                 self.back_at = self.blocks.contains(&self.block).then(|| Instant::now() + self.away);
             }
             if let Some(back_at) = self.back_at {
@@ -428,10 +447,12 @@ mod tests {
                     return false;
                 }
                 self.back_at = None;
+                self.loaded_at = Some(Instant::now() + self.loads);
                 self.delay = VecDeque::from(vec![0.0; self.delay.len() + 100]);
             }
+            let volume = if self.loaded_at.is_some_and(|at| Instant::now() < at) { 0.0 } else { 1.0 };
             for ((l, r), input) in out_l.iter_mut().zip(out_r).zip(in_l) {
-                self.delay.push_back(*input);
+                self.delay.push_back(*input * volume);
                 *l = self.delay.pop_front().unwrap();
                 *r = *l;
             }
@@ -444,8 +465,7 @@ mod tests {
     }
 
     /// The left side of the sound after an effect that restarts itself, and what went wrong.
-    fn run(blocks: &[usize], away: Duration) -> (Vec<f32>, Option<String>) {
-        let effect = Restarting { blocks: blocks.to_vec(), away, block: 0, back_at: None, delay: VecDeque::new() };
+    fn run(effect: Restarting) -> (Vec<f32>, Option<String>) {
         let slot = ActiveVstJobSlot { slot_id: "fx".into(), name: "Drive".into(), wet_dry: 1.0, processor: Arc::new(Mutex::new(Box::new(effect))) };
         let (clip, mut reports) = process_clip_through_vst3_chain(sound(), &[slot], &AtomicBool::new(false)).unwrap();
         (clip.samples.iter().step_by(2).copied().collect(), reports.remove(0).error)
@@ -454,20 +474,29 @@ mod tests {
     #[test]
     fn a_sound_stays_whole_when_the_effect_restarts_itself() {
         let away = Duration::from_millis(20);
-        // With the first block, as after it got its settings. In the sound, once and twice. And
-        // back at once, so that only its delay changes.
-        for (blocks, away) in [(&[1][..], away), (&[2], away), (&[5], away), (&[5, 12], away), (&[5], Duration::ZERO)] {
-            let (heard, error) = run(blocks, away);
-            assert_eq!(error, None, "{blocks:?}");
-            assert!(heard == sound().samples, "{blocks:?} {away:?}: {} samples, the first {:?}", heard.len(), &heard[..3]);
+        let effects = [
+            // With the first block, as after it got its settings. In the sound, once and twice.
+            Restarting { blocks: vec![1], away, ..Default::default() },
+            Restarting { blocks: vec![2], away, ..Default::default() },
+            Restarting { blocks: vec![5], away, ..Default::default() },
+            Restarting { blocks: vec![5, 30], away, ..Default::default() },
+            // Back at once, so that only its delay changes, and then it loads a part.
+            Restarting { blocks: vec![5], loads: WARM_UP / 2, ..Default::default() },
+            // Late in a sound that takes long.
+            Restarting { blocks: vec![5], away, slow: MAX_RESTART, ..Default::default() },
+        ];
+        for (i, effect) in effects.into_iter().enumerate() {
+            let (heard, error) = run(effect);
+            assert_eq!(error, None, "effect {i}");
+            assert!(heard == sound().samples, "effect {i}: {} samples, the first {:?}", heard.len(), &heard[..3]);
         }
     }
 
     #[test]
     fn an_effect_that_does_not_stop_restarting_is_named_and_the_sound_stays_dry() {
         let often: Vec<usize> = (1..100).map(|i| i * 5).collect();
-        for (blocks, away) in [(&[1][..], Duration::from_secs(60)), (&often, Duration::from_millis(1))] {
-            let (heard, error) = run(blocks, away);
+        for (blocks, away) in [(vec![1], Duration::from_secs(60)), (often, Duration::from_millis(1))] {
+            let (heard, error) = run(Restarting { blocks, away, ..Default::default() });
             assert!(error.as_ref().is_some_and(|error| error.starts_with("Drive restarted itself")), "{error:?}");
             assert!(heard == sound().samples);
         }
