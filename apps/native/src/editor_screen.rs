@@ -234,6 +234,8 @@ impl Native {
             let snap = self.scene.as_ref().map(keysounds::SnapScene::of).unwrap_or_default();
             let draw_key = self.keys_mode.then(|| "3".to_string());
             self.app.set_keysounds_playback(self.keys_mode);
+            // A switch while recording tells what it placed.
+            crate::announce::show_notices(&mut self.app);
             self.roll.object_lines = self.app.preferences().object_lines;
             let keys = self.keys_mode.then_some(timeline::Keys { roll: &mut self.roll, snap: &snap, draw_key: draw_key.as_deref() });
             let area = ui.available_rect_before_wrap();

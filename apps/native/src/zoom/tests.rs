@@ -43,6 +43,12 @@ fn open(harness: &mut Harness<'_, Native>, path: &Path) {
     harness.step();
 }
 
+/// The open map can have another spelling in Recent now, and a worker looks whether it is there.
+/// Until it answers, the song does not unfold.
+fn wait_for_rows(harness: &mut Harness<'_, Native>, map: &Path) {
+    step_until(harness, WAIT, |n| n.start.scene(&n.app, map).is_some() && !n.app.mapset_peeks_in_flight());
+}
+
 /// Into the Overview, to the end.
 fn go_in(harness: &mut Harness<'_, Native>, path: &Path) {
     open(harness, path);
@@ -152,6 +158,7 @@ fn a_mapset_zooms_into_its_overview_and_back() {
     assert_eq!(way(harness.state()), "out");
     assert!(harness.state().start.home);
     step_until(&mut harness, WAIT, |n| n.zoom.is_none());
+    wait_for_rows(&mut harness, &map);
     harness.run_steps(3);
     assert!(harness.query_by_label(crate::start::OPEN).is_some(), "the song is unfolded in the list");
 }
@@ -187,6 +194,7 @@ fn cancel_at_unsaved_changes_stays_in_the_list() {
     let ctx = harness.ctx.clone();
     harness.state_mut().go_to_songs(&ctx);
     step_until(&mut harness, WAIT, |n| n.zoom.is_none());
+    wait_for_rows(&mut harness, &map);
     harness.run_steps(10);
     let other = map.with_file_name("dawsu! - Journey (Tests) [Hard].osu");
     open(&mut harness, &other);

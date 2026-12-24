@@ -202,6 +202,9 @@ pub struct TapRecordStatus {
     pub committed_taps: usize,
 }
 
+/// The title of the message that a take had nothing in it.
+pub const NOTHING_RECORDED: &str = "Nothing recorded";
+
 /// Summary returned to the UI when toggling or querying MIDI recording.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

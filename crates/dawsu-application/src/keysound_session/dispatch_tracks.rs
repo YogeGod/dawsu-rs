@@ -3,6 +3,7 @@
 use super::persistence::{load_cached_soundfont, render_soundfont_chord};
 use super::render::{chord_midi_events, synth_note_clip};
 use super::{KEYSOUND_RENDER_RATE, is_track_audible};
+use crate::async_jobs::vst3_remember::is_vst3_path;
 use crate::{Application, MidiPreviewNote};
 use dawsu_audio::AudioClip;
 use dawsu_audio_instruments::SampleInstrument;
@@ -181,7 +182,7 @@ fn preview_note(app: &mut Application, track_id: Option<u64>, payload: &Value) -
     let vst3_info = live_id.as_deref().and_then(|id| app.plugins.vst3.instance_info(id)).or_else(|| {
         track_meta.as_ref().and_then(|(_, path, uid, _, _)| {
             let raw = path.as_deref()?;
-            if raw.to_ascii_lowercase().ends_with(".vst3") || Path::new(raw).exists() { Some((PathBuf::from(raw), uid.clone())) } else { None }
+            if is_vst3_path(raw) { Some((PathBuf::from(raw), uid.clone())) } else { None }
         })
     });
     if let Some((plugin_path, plugin_uid)) = vst3_info

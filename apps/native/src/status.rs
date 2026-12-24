@@ -176,7 +176,10 @@ pub fn tap_record_pill_label(midi_port: Option<&str>) -> String {
 pub(crate) fn disarm_recording(app: &mut Application) -> Result<(), String> {
     if app.midi_recording_port_name().is_some() {
         let divisor = app.document().map(|d| d.composer.spacing.divisions());
-        app.toggle_midi_recording(None, None, divisor).map(|_| ())
+        app.toggle_midi_recording(None, None, divisor).map(|status| {
+            let (tone, title, body) = crate::transport::record_toast(&status);
+            crate::toasts::show(crate::toasts::Input { tone, title: title.into(), body, ..Default::default() });
+        })
     } else {
         app.toggle_tap_recording().map(|_| ())
     }

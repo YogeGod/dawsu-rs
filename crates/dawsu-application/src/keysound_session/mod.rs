@@ -9,6 +9,8 @@ mod generation_tests;
 mod history;
 mod persistence;
 #[cfg(test)]
+mod plug_in_tests;
+#[cfg(test)]
 mod recording_tests;
 mod render;
 mod replace;

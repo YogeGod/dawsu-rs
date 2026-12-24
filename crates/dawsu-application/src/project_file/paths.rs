@@ -9,6 +9,7 @@
 use super::local_file::is_local_file;
 use super::{LocalPlaces, NeededFile, NeededPlugin};
 use crate::project::{DrumVstSession, SessionSettings};
+use dawsu_audio_instruments::SampleInstrument;
 use dawsu_audio_instruments::scanner::uids_equivalent;
 use dawsu_keysounding::{InstrumentSettings, KeysoundProject};
 use dawsu_vst3::FxSlotConfig;
@@ -32,6 +33,11 @@ fn token(file: &NeededFile) -> String {
 fn read_token(text: &str) -> Option<NeededFile> {
     let (size, name) = text.strip_prefix(TOKEN)?.split_once('/')?;
     (!name.is_empty() && file_name(name) == name).then(|| NeededFile { name: name.to_owned(), size: size.parse().unwrap_or(0) })
+}
+
+/// A keysound track keeps the name of a plug-in with a number of dawsu!'s own: `Vital (vst3-3)`.
+fn without_number(label: &str) -> &str {
+    label.rfind(" (vst3-").filter(|_| label.ends_with(')')).map_or(label, |at| &label[..at])
 }
 
 /// Whether a saved keysound instrument path names a plug-in, not a SoundFont.
@@ -82,7 +88,7 @@ impl<'a> Cleaner<'a> {
             return;
         }
         let name = file_name(path).to_owned();
-        let shown = |label: Option<&str>| label.unwrap_or(name.trim_end_matches(".vst3")).to_owned();
+        let shown = |label: Option<&str>| label.map_or(name.trim_end_matches(".vst3"), without_number).to_owned();
         match self.direction {
             Direction::Pack(places) => {
                 let scanned =
@@ -116,7 +122,9 @@ impl<'a> Cleaner<'a> {
     }
 
     fn file(&mut self, path: &mut String) {
-        if self.is_done(path) || matches!(self.direction, Direction::Keysounds(_)) && is_local_file(Path::new(path.as_str())) {
+        // Any other file that is here could be a plug-in in disguise.
+        let stays = |path: &Path| SampleInstrument::is_soundfont_path(path) && is_local_file(path);
+        if self.is_done(path) || matches!(self.direction, Direction::Keysounds(_)) && stays(Path::new(path.as_str())) {
             return;
         }
         let known = read_token(path);

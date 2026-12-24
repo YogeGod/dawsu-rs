@@ -47,7 +47,7 @@ fn file_with_paths(scratch: &Scratch, paths: &[(&str, Option<&str>)]) -> PathBuf
     for (path, uid) in paths {
         project.document.add_track("Elsewhere", 0, false);
         let instrument = &mut project.document.tracks.last_mut().unwrap().instrument;
-        instrument.name = path.rsplit(['/', '\\']).next().unwrap().into();
+        instrument.name = format!("{} (vst3-3)", path.rsplit(['/', '\\']).next().unwrap());
         instrument.soundfont_path = Some((*path).into());
         instrument.vst3_plugin_uid = uid.map(Into::into);
         instrument.vst3_state_b64 = Some("Qg==".into());
@@ -316,7 +316,7 @@ fn a_file_from_somebody_else_starts_only_plug_ins_that_were_scanned_here() {
     // A plug-in host refuses a name without a folder.
     let starts: Vec<_> = restore_plan(&app).into_iter().map(|track| track.plugin_path).filter(|path| path.is_absolute()).collect();
     assert_eq!(starts, [PathBuf::from(&here)]);
-    let end = " Not on this computer: Evil.vst3, Evil2.vst3. Their settings stay on the tracks. Scan VST3 in the instrument menu looks for plug-ins again.";
+    let end = " dawsu! did not find: Evil.vst3, Evil2.vst3. Their settings stay on the tracks. Scan VST3 in the instrument menu looks for plug-ins again.";
     assert!(app.status().ends_with(end), "{}", app.status());
     let kept = &app.keysound.keysounds.document.tracks[1].instrument;
     assert_eq!((kept.vst3_plugin_uid.as_deref(), kept.vst3_state_b64.as_deref()), (Some("EVIL"), Some("Qg==")));
@@ -367,7 +367,7 @@ fn a_soundfont_of_an_opened_file_plays_only_from_a_drive_of_this_computer() {
     let file = file_with_paths(&scratch, &[(&own, None), (r"\\server\share\Evil.sf2", None), (&gone, None)]);
     open_file(&mut app, &file).unwrap();
     assert_eq!(paths(&app), [&own, "dawsuhs:0/Evil.sf2", "dawsuhs:0/Gone.sf2"]);
-    assert!(app.status().ends_with(" Not on this computer: Evil.sf2, Gone.sf2. Their settings stay on the tracks."), "{}", app.status());
+    assert!(app.status().ends_with(" dawsu! did not find: Evil.sf2, Gone.sf2. Their settings stay on the tracks."), "{}", app.status());
 }
 
 #[test]
@@ -384,4 +384,85 @@ fn a_shared_copy_does_not_say_where_the_map_is() {
         assert_eq!(copy.document.tracks[0].instrument.soundfont_path.as_deref(), Some(PLUGIN), "an older dawsu! needs it");
     }
     assert!(!app.keysound.keysounds.song_path.is_empty(), "nothing changes here");
+}
+
+/// Only a SoundFont keeps its place. Any other file that is there could be a plug-in in disguise.
+#[test]
+fn an_opened_file_never_names_another_file_of_this_computer() {
+    let (scratch, mut app) = fixture("keysounds-foreign-file");
+    // Windows drops a dot at the end, so the last one names Evil.vst3.
+    for (name, spelled) in [("bg.png", "bg.png"), ("Evil.dll", "Evil.dll"), ("Evil.vst3", "Evil.vst3.")] {
+        std::fs::write(scratch.path(name), b"x").unwrap();
+        let path = scratch.path(spelled).to_string_lossy().into_owned();
+        open_file(&mut app, &file_with_paths(&scratch, &[(&path, None)])).unwrap();
+        assert!(!Path::new(paths(&app)[0]).is_absolute(), "{path}");
+        assert!(app.status().contains("dawsu! did not find"), "{}", app.status());
+    }
+}
+
+#[test]
+fn save_gets_past_a_damaged_file_of_the_difficulty() {
+    let (scratch, app) = fixture("keysounds-damaged-save");
+    let (map, own) = (map(&app), own_file(&app));
+    drop(app);
+    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+    std::fs::write(&own, b"{ damaged").unwrap();
+    let mut app = window(&scratch, map.clone());
+    handle(&mut app, &json!({ "kind": "add_track", "name": "Drawn" })).unwrap();
+    save(&mut app);
+    assert!(app.error().is_none() && !app.has_dirty_keysounds(), "{:?}", app.error());
+    assert!(backups(&scratch.path("data/backups")).iter().any(|bytes| bytes == b"{ damaged"));
+    drop(app);
+    assert_eq!(tracks(&window(&scratch, map)), ["Drawn"]);
+}
+
+/// Another difficulty in the folder, on its way to be opened.
+fn switch_begins(app: &mut Application) -> PathBuf {
+    let easy = map(app).with_file_name("easy.osu");
+    std::fs::copy(map(app), &easy).unwrap();
+    app.request_open(easy.clone());
+    assert!(app.jobs.busy);
+    easy
+}
+
+#[test]
+fn a_note_drawn_while_another_difficulty_loads_is_asked_about() {
+    let (_scratch, mut app) = fixture("keysounds-drawn-while-loading");
+    handle(&mut app, &json!({ "kind": "add_track", "name": "Here" })).unwrap();
+    save(&mut app);
+    let hard = map(&app);
+    let easy = switch_begins(&mut app);
+    handle(&mut app, &json!({ "kind": "add_note", "trackId": 1, "startMs": 1000.0, "endMs": 1200.0, "pitch": 60, "velocity": 100 })).unwrap();
+    wait(&mut app);
+    assert!(app.has_pending_open() && map(&app) == hard, "it asks first");
+    assert_eq!(app.keysound.keysounds.document.tracks[0].notes.len(), 1);
+    save(&mut app);
+    assert!(map(&app).ends_with("easy.osu") && !app.has_pending_open(), "{:?} {easy:?}", app.error());
+    app.request_open(hard);
+    wait(&mut app);
+    assert_eq!(app.keysound.keysounds.document.tracks[0].notes.len(), 1, "it was saved");
+}
+
+#[test]
+fn a_plug_in_that_loaded_or_a_note_taken_back_does_not_stop_the_switch() {
+    let (_scratch, mut app) = fixture("keysounds-loaded-while-loading");
+    handle(&mut app, &json!({ "kind": "add_track", "name": "Here" })).unwrap();
+    save(&mut app);
+    switch_begins(&mut app);
+    handle(&mut app, &json!({ "kind": "add_note", "trackId": 1, "startMs": 1000.0, "endMs": 1200.0, "pitch": 60, "velocity": 100 })).unwrap();
+    act(&mut app, "undo");
+    wait(&mut app);
+    assert!(!app.has_pending_open() && map(&app).ends_with("easy.osu"), "nothing is unsaved");
+
+    handle(&mut app, &json!({ "kind": "add_track", "name": "Here" })).unwrap();
+    save(&mut app);
+    let hard = map(&app).with_file_name("hard2.osu");
+    std::fs::copy(map(&app), &hard).unwrap();
+    app.request_open(hard);
+    let before = app.keysound.keysounds.document.clone();
+    give_plugin(&mut app.keysound.keysounds.document, "QQ==");
+    app.keysound.keysound_history.record_loaded(before);
+    assert!(app.has_dirty_keysounds());
+    wait(&mut app);
+    assert!(!app.has_pending_open() && map(&app).ends_with("hard2.osu"));
 }

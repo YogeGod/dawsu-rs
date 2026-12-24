@@ -74,7 +74,7 @@ fn restart_instruments(app: &mut Application) {
 
 /// A damaged file in the difficulty's own place was not loaded, and Save would refuse to write over
 /// it. From now on it may, with a backup. A file that can be read is of another window and stays.
-fn save_over_damaged_file(app: &mut Application) -> bool {
+pub(super) fn save_over_damaged_file(app: &mut Application) -> bool {
     if app.keysound.keysound_history.project_path.is_some() {
         return false;
     }
