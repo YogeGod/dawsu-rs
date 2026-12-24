@@ -292,6 +292,7 @@ impl Application {
             return;
         }
         self.shell.pending_open = Some(next);
+        self.doc_session.restore.reopening = false;
         self.shell.status = "The outgoing difficulty changed. Review your edits before switching.".into();
     }
 

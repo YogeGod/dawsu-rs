@@ -284,7 +284,7 @@ impl Application {
     }
 
     /// Something that was recorded is not in the difficulty yet.
-    pub(crate) fn take_waits(&self) -> bool {
+    pub fn take_waits(&self) -> bool {
         self.keysound.midi_recorder.has_notes() || !self.keysound.tap_recorded_hits.is_empty()
     }
 

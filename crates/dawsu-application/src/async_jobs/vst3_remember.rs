@@ -210,6 +210,22 @@ impl Application {
         Some(Err("Keysounds VST3 load was cancelled.".into()))
     }
 
+    /// Undo while a picked plug-in loads: the pick was the last thing the mapper did, so it does not
+    /// come any more. False when nothing loads, or when they did something else since.
+    pub(crate) fn stop_picked_vst3(&mut self) -> bool {
+        let jobs = &mut self.jobs.async_jobs;
+        if jobs.keysounds_vst3_load.is_none() || self.keysound.keysound_history.cursor > jobs.keysounds_vst3_pick.1 {
+            return false;
+        }
+        jobs.keysounds_vst3_load = None;
+        self.shell.status = format!("Stopped loading {}.", jobs.keysounds_vst3_pick.0);
+        // Whoever waits for the plug-in gets the tracks as they are, and no error.
+        let tracks = keysound_session::summary(self);
+        self.jobs.async_jobs.keysounds_vst3_load_result = Some(Ok(tracks));
+        self.bump_view_revision();
+        true
+    }
+
     /// Puts the plug-ins that were scanned here in the keysound tracks that only name one, because it
     /// was not here when they came out of a file. This is no change of the mapper: a Save keeps it,
     /// and until then each open finds them again. True when there was one.
@@ -477,6 +493,7 @@ impl Application {
         let (send, recv) = mpsc::channel();
         self.jobs.async_jobs.keysounds_vst3_load = Some(recv);
         self.jobs.async_jobs.keysounds_vst3_load_result = None;
+        self.jobs.async_jobs.keysounds_vst3_pick = (plugin_name.clone(), self.keysound.keysound_history.cursor);
         self.bump_view_revision();
 
         std::thread::spawn(move || {

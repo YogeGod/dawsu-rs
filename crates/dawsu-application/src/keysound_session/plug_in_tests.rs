@@ -17,6 +17,7 @@ const OTHER: &str = "FFEEDDCCBBAA99887766554433221100";
 const KNOB: &str = "S05PQg==";
 
 /// Says what it is started with in `host.log`, waits for the file `go`, and keeps the sound it gets.
+/// A message and its line end can come one after the other, so only many empty lines are the end.
 const HOST: &str = "@echo off
 setlocal enabledelayedexpansion
 echo %*>>\"%~dp0host.log\"
@@ -27,10 +28,16 @@ ping -n 1 127.0.0.1 >nul
 goto gate
 )
 echo READY\tFake\t4
+set \"empty=0\"
 :next
 set \"line=\"
 set /p line=
-if not defined line exit
+if not defined line (
+set /a empty+=1
+if !empty! gtr 20 exit
+goto next
+)
+set \"empty=0\"
 for /f \"tokens=1,2,3 delims=\t\" %%i in (\"!line!\") do (
 if \"%%j\"==\"QUIT\" exit
 if \"%%j\"==\"SETSTATE\" set \"sound=%%k\"
@@ -133,7 +140,17 @@ impl Desk {
 
     /// A step of the first track: a click in the menu, Undo or Redo.
     fn act(&mut self, kind: &str) {
-        handle(&mut self.app, &json!({ "kind": kind, "trackId": 1 })).unwrap();
+        let path = self.scratch.path("kit.sfz");
+        handle(&mut self.app, &json!({ "kind": kind, "trackId": 1, "path": path.to_string_lossy() })).unwrap();
+    }
+
+    fn draw_note(&mut self, start_ms: f64) {
+        let note = json!({ "kind": "add_note", "trackId": 1, "startMs": start_ms, "endMs": start_ms + 200.0, "pitch": 60, "velocity": 100 });
+        handle(&mut self.app, &note).unwrap();
+    }
+
+    fn notes(&self) -> usize {
+        self.app.keysound.keysounds.document.tracks[0].notes.len()
     }
 
     fn sounds(&self) -> Vec<&str> {
@@ -276,8 +293,9 @@ fn after_a_wrong_pick_and_undo_the_right_plug_in_still_gets_the_sound_of_the_fil
 
 #[test]
 fn undo_of_clear_or_delete_starts_the_plug_in_again_and_redo_stops_it() {
-    for kind in ["clear_instrument", "delete_track"] {
+    for kind in ["clear_instrument", "load_soundfont", "delete_track"] {
         let mut desk = Desk::new("plug-in-undo-clear");
+        std::fs::write(desk.scratch.path("kit.sfz"), "<region> sample=a.wav").unwrap();
         desk.go();
         desk.list_plug_in();
         desk.open_file(1);
@@ -313,4 +331,70 @@ fn undo_of_a_note_from_before_the_scan_leaves_the_plug_in_running() {
         let path = desk.app.keysound.keysounds.document.tracks[0].instrument.soundfont_path.clone();
         assert_eq!(path.as_deref(), Some(&*desk.plug_in().to_string_lossy()), "{kind}");
     }
+}
+
+/// A big plug-in takes seconds to come. Ctrl+Z right after the wrong pick means the pick.
+#[test]
+fn undo_while_a_picked_plug_in_loads_takes_back_the_pick_and_not_a_note() {
+    let mut desk = Desk::new("plug-in-undo-loading");
+    handle(&mut desk.app, &json!({ "kind": "add_track", "name": "Lead" })).unwrap();
+    desk.draw_note(1000.0);
+    let path = desk.plug_in();
+    desk.app.spawn_keysounds_load_vst3(1, path, Some(ID.into()), "Vital".into()).unwrap();
+    desk.draw_note(2000.0);
+    desk.act("undo");
+    assert_eq!((desk.notes(), desk.app.poll_keysounds_vst3_load()), (1, None), "drawn after the pick, so it goes first");
+    desk.act("undo");
+    assert_eq!((desk.notes(), desk.app.status()), (1, "Stopped loading Vital."));
+    assert!(matches!(desk.app.poll_keysounds_vst3_load(), Some(Ok(_))), "whoever waits for it hears no error");
+    assert!(desk.app.poll_keysounds_vst3_load().is_some(), "nothing loads any more");
+
+    desk.act("undo");
+    desk.act("redo");
+    assert_eq!(desk.notes(), 1, "Redo still has the note");
+}
+
+/// What is picked inside a plug-in is no step: Undo of a note leaves it alone, also while the plug-in is not back yet.
+#[test]
+fn undo_of_a_note_keeps_the_sound_of_a_plug_in_that_still_loads() {
+    let mut desk = Desk::new("plug-in-undo-sound");
+    desk.go();
+    desk.list_plug_in();
+    desk.open_file(1);
+    assert_eq!(desk.plays(), is("Vital.vst3", SOUND));
+    handle(&mut desk.app, &json!({ "kind": "save_dawsuks" })).unwrap();
+    desk.draw_note(1000.0);
+    desk.turn_knob(KNOB);
+    desk.act("delete_track");
+    std::fs::remove_file(desk.scratch.path("go")).unwrap();
+    desk.act("undo");
+    assert_eq!((running(&desk.app), desk.sounds()), (0, vec![KNOB]));
+    desk.act("undo");
+    assert_eq!((desk.notes(), desk.sounds()), (0, vec![KNOB]));
+    assert!(desk.app.has_dirty_keysounds(), "the saved file has the sound from before");
+    desk.act("redo");
+    desk.act("undo");
+    assert!(desk.app.has_dirty_keysounds(), "the second time, too");
+    desk.go();
+    assert_eq!(desk.plays(), is("Vital.vst3", KNOB));
+}
+
+#[test]
+fn a_track_that_comes_back_leaves_the_sound_of_one_that_still_loads() {
+    let mut desk = Desk::new("plug-in-undo-two");
+    desk.go();
+    desk.list_plug_in();
+    desk.open_file(2);
+    desk.until("both tracks", |app| running(app) == 2);
+    desk.act("delete_track");
+    let second = desk.app.keysound.keysound_history.track_instances[&2].clone();
+    desk.app.plugins.vst3.set_plugin_state(&second, KNOB).unwrap();
+    handle(&mut desk.app, &json!({ "kind": "delete_track", "trackId": 2 })).unwrap();
+    std::fs::remove_file(desk.scratch.path("go")).unwrap();
+    desk.act("undo");
+    desk.act("undo");
+    desk.go();
+    desk.until("both tracks again", |app| running(app) == 2);
+    desk.app.remember_vst3_instruments();
+    assert_eq!(desk.sounds(), [SOUND, KNOB]);
 }

@@ -351,3 +351,38 @@ fn a_reload_of_the_open_difficulty_leaves_the_take_alone() {
     assert_eq!(record_button(&mut app).committed_notes, 1);
     assert_eq!(hits(&app), before + 1);
 }
+
+#[test]
+fn live_sync_does_not_switch_by_itself_while_a_note_waits_for_its_row() {
+    let (_scratch, mut app) = fixture("record-row-live-sync");
+    shared_drum_note(&mut app);
+    let (active_osu_path, before) = (other_difficulty(&app), hits(&app));
+    app.set_live_sync_auto_switch_diff(true);
+    app.plugins.live_sync.status = crate::LiveSyncStatus::MapMismatch { active_osu_path, display_name: "Insane".into() };
+    record_button(&mut app);
+    press(&mut app, 1125.0, 36);
+    app.commit_take_so_far();
+    assert!(app.take_error().is_some());
+    app.maybe_auto_switch_live_sync_diff();
+    assert!(!app.has_pending_open() && !app.is_busy(), "no question while you play");
+    app.drop_take();
+    app.maybe_auto_switch_live_sync_diff();
+    assert_eq!((opened(&mut app).as_str(), hits(&app)), ("Insane", before));
+}
+
+/// After a restore, a failed open closes the map. That ends when the mapper stays with the open one.
+#[test]
+fn a_restore_that_was_put_off_for_a_take_does_not_close_the_map_later() {
+    let (_scratch, mut app) = fixture("record-restore");
+    let other = other_difficulty(&app);
+    record_button(&mut app);
+    tap(&mut app, 1125.0);
+    app.doc_session.restore.reopening = true;
+    app.start_open(crate::OpenSource::Map(other.clone()), false);
+    assert_eq!(opened(&mut app), "Hard");
+    assert!(app.has_pending_open());
+    app.clear_pending_open();
+    std::fs::remove_file(&other).unwrap();
+    app.start_open(crate::OpenSource::Map(other), false);
+    assert_eq!(opened(&mut app), "Hard", "{:?}", app.error());
+}

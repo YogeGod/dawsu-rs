@@ -44,7 +44,7 @@ pub struct KeysoundUndoHistory {
     pub(crate) edits: u64,
     /// Monotonic edit cursor relative to the last save/load (`Some(0)` means clean).
     saved_cursor: Option<i64>,
-    cursor: i64,
+    pub(crate) cursor: i64,
     pub dirty: bool,
     pub active_track_id: Option<u64>,
     pub project_path: Option<PathBuf>,
@@ -146,6 +146,14 @@ impl KeysoundUndoHistory {
         self.saved_cursor = Some(self.cursor);
         self.dirty = false;
         self.revision = self.revision.saturating_add(1);
+    }
+
+    /// A step can lead back to the saved keysounds, but with another sound than the file has.
+    pub(super) fn has_other_sound(&mut self) {
+        if !self.dirty {
+            self.saved_cursor = None;
+            self.dirty = true;
+        }
     }
 
     fn next_step(&self, undo: bool) -> Option<&Step> {

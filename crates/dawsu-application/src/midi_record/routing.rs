@@ -66,9 +66,9 @@ impl Routes {
             first
         } else {
             let mut selected_rows = rows.iter().filter(matches).filter(|r| selected == Some(&r.0));
-            let row = selected_rows.next().ok_or_else(|| format!("Select a drum row for shared MIDI note {} before recording.", note.pitch))?;
+            let row = selected_rows.next().ok_or_else(|| format!("Select a drum row for shared MIDI note {}.", note.pitch))?;
             if selected_rows.next().is_some() {
-                return Err(format!("Separate the overlapping velocity ranges for MIDI note {} before recording.", note.pitch));
+                return Err(format!("Separate the overlapping velocity ranges for MIDI note {}.", note.pitch));
             }
             row
         };

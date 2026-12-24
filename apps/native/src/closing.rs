@@ -83,6 +83,7 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
         return false;
     }
     let what = match app.project_name() {
+        _ if app.take_waits() => crate::prompts::NOTE_WAITS.to_owned(),
         Some(project) => format!("Save or discard your changes to {project} before quitting."),
         None if app.has_dirty_beatmap() => "Save or discard the current difficulty before quitting.".to_owned(),
         None => "Save or discard unsaved Keysound changes before quitting.".to_owned(),

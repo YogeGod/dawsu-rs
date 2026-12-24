@@ -97,6 +97,8 @@ pub(crate) struct AsyncJobsState {
     drum_vst_bounce_result: Option<Result<DrumVstBounceOutcome, String>>,
     keysounds_vst3_load: Option<mpsc::Receiver<KeysoundsVst3WorkerOutput>>,
     keysounds_vst3_load_result: Option<Result<Value, String>>,
+    /// The name of the plug-in that loads there, and the Undo step at which it was picked.
+    keysounds_vst3_pick: (String, i64),
     keysound_write: Option<Arc<(u64, PathBuf)>>,
     pub(crate) keysounds_bounce: Option<mpsc::Receiver<KeysoundsBounceWorkerOutput>>,
     pub(crate) keysounds_bounce_result: Option<Result<Value, String>>,
