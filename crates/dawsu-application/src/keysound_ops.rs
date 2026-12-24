@@ -1034,6 +1034,7 @@ mod tests {
 
     #[test]
     fn clear_instrument_resets_track_to_builtin_synth_and_supports_undo() {
+        let plugin = if cfg!(windows) { "C:/VST3/Vital.vst3" } else { "/vst3/Vital.vst3" };
         let scratch = Scratch::new("keysound-ops-clear-instrument");
         let mut app = Application::headless_with_projects(scratch.path("data"));
         let r = app.keysounds_action(&json!({ "kind": "add_track", "name": "Lead" })).unwrap();
@@ -1042,7 +1043,7 @@ mod tests {
         {
             let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == tid).unwrap();
             track.instrument.name = "Vital (vst3-1)".to_string();
-            track.instrument.soundfont_path = Some("C:/VST3/Vital.vst3".to_string());
+            track.instrument.soundfont_path = Some(plugin.to_string());
             track.instrument.program = Some(3);
             track.instrument.vst3_plugin_uid = Some("uid-vital".to_string());
             track.instrument.vst3_state_b64 = Some("AQID".to_string());
@@ -1062,7 +1063,7 @@ mod tests {
         app.keysounds_action(&json!({ "kind": "undo" })).unwrap();
         let restored = &app.keysound.keysounds.document.tracks[0];
         assert_eq!(restored.instrument.name, "Vital (vst3-1)");
-        assert_eq!(restored.instrument.soundfont_path.as_deref(), Some("C:/VST3/Vital.vst3"));
+        assert_eq!(restored.instrument.soundfont_path.as_deref(), Some(plugin));
         assert_eq!(restored.instrument.vst3_plugin_uid.as_deref(), Some("uid-vital"));
 
         // Unknown track ID returns an error.

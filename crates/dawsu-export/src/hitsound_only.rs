@@ -1,5 +1,5 @@
 use dawsu_foundation::safe_write;
-use dawsu_osu_format::{OsuFile, check_map_path};
+use dawsu_osu_format::{OsuFile, check_map_path, path_on_disk};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -143,7 +143,7 @@ pub fn write_hitsound_only_directory(
 
 /// The file `relative` of the mapset, or `None` when it is not there.
 fn copy_of(mapset: &Path, relative: PathBuf) -> Result<Option<ExportFile<'static>>, String> {
-    let source = mapset.join(&relative);
+    let source = path_on_disk(mapset, &relative.to_string_lossy());
     match fs::metadata(&source) {
         Ok(metadata) if metadata.is_file() => {
             let source = source.canonicalize().map_err(|error| file_error("check the source of", &relative, error))?;

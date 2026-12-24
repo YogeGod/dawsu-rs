@@ -191,9 +191,11 @@ mod tests {
 
     #[test]
     fn one_song_for_each_mapset_and_unsaved_copies_first() {
+        // The same folder with other capitals, and on Windows with other slashes.
+        let easy = if cfg!(windows) { "c:\\songs\\a\\A - One (Me) [Easy].osu" } else { "c:/songs/a/A - One (Me) [Easy].osu" };
         let rows = [
             row("C:/Songs/A/A - One (Me) [Hard].osu", true),
-            row("c:\\songs\\a\\A - One (Me) [Easy].osu", false),
+            row(easy, false),
             row("C:/Songs/B/B - Two (Me) [Hard].osu", false),
             row("C:/Songs/C/C - Three (Me) [Hard].osu", true),
         ];
@@ -201,7 +203,7 @@ mod tests {
         let songs = songs(&rows, &offers, None);
         let shown: Vec<_> = songs.iter().map(|s| (s.facts.title.as_str(), s.missing, s.unsaved, s.is_open())).collect();
         assert_eq!(shown, [("Three", true, Some(9), true), ("One", false, None, true), ("Two", false, None, true)]);
-        assert_eq!(songs[1].map, PathBuf::from("c:\\songs\\a\\A - One (Me) [Easy].osu"), "the recent map that is still there");
+        assert_eq!(songs[1].map, PathBuf::from(easy), "the recent map that is still there");
     }
 
     #[test]

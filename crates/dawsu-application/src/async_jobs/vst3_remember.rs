@@ -593,6 +593,11 @@ mod tests {
     use super::*;
     use dawsu_test_support::Scratch;
 
+    /// A full path on the computer that runs the test.
+    fn full(path: &str) -> String {
+        format!("{}{path}", if cfg!(windows) { "C:/" } else { "/" })
+    }
+
     fn app_with_tracks(scratch: &Scratch) -> Application {
         let mut app = Application::headless_with_projects(scratch.path("data"));
         let a = app.keysound.keysounds.document.add_track("Piano", 0, false);
@@ -600,13 +605,13 @@ mod tests {
         let c = app.keysound.keysounds.document.add_track("Strings", 2, false);
         for t in &mut app.keysound.keysounds.document.tracks {
             if t.id == a {
-                t.instrument.soundfont_path = Some("C:/VST3/Kontakt 7.vst3".into());
+                t.instrument.soundfont_path = Some(full("VST3/Kontakt 7.vst3"));
                 t.instrument.vst3_plugin_uid = Some("UID-K7".into());
                 t.instrument.vst3_state_b64 = Some("S0FUQ0g=".into());
             } else if t.id == b {
-                t.instrument.soundfont_path = Some("C:/sf/pad.sf2".into());
+                t.instrument.soundfont_path = Some(full("sf/pad.sf2"));
             } else if t.id == c {
-                t.instrument.soundfont_path = Some("C:/VST3/Synth.VST3/".into());
+                t.instrument.soundfont_path = Some(full("VST3/Synth.VST3/"));
             }
         }
         app
@@ -620,7 +625,7 @@ mod tests {
         let plan = restore_plan(&app);
         assert_eq!(plan.len(), 2, "{plan:?}");
         assert_eq!(plan[0].track_id, ids[0]);
-        assert_eq!(plan[0].plugin_path, PathBuf::from("C:/VST3/Kontakt 7.vst3"));
+        assert_eq!(plan[0].plugin_path, PathBuf::from(full("VST3/Kontakt 7.vst3")));
         assert_eq!(plan[0].plugin_uid.as_deref(), Some("UID-K7"));
         assert_eq!(plan[0].state_b64.as_deref(), Some("S0FUQ0g="));
         assert_eq!(plan[1].track_id, ids[2]);
@@ -759,7 +764,7 @@ mod tests {
 
     fn kontakt() -> LastVst3Instrument {
         LastVst3Instrument {
-            plugin_path: PathBuf::from("C:/VST3/Kontakt 7.vst3"),
+            plugin_path: PathBuf::from(full("VST3/Kontakt 7.vst3")),
             plugin_uid: Some("UID-K7".into()),
             plugin_name: "Kontakt 7".into(),
             state_b64: Some("S0FUQ0g=".into()),

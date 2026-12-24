@@ -50,6 +50,7 @@ pub enum WriteOutcome {
 
 /// Writes a file that is new or that only dawsu! writes: temporary file first, then rename.
 pub fn write_new(target: &Path, bytes: &[u8]) -> Result<(), Error> {
+    refuse_read_only(target)?;
     let temp = write_temporary(target, bytes)?;
     let mut waits = REPLACE_WAITS.iter();
     loop {
@@ -143,6 +144,7 @@ pub fn replace(target: &Path, read_bytes: &[u8], new_bytes: &[u8], backups: &Bac
     if !unchanged(target, read_bytes)? {
         return Ok(WriteOutcome::ChangedOnDisk);
     }
+    refuse_read_only(target)?;
 
     // 2. Keep the backup, never over an existing one. If this fails, nothing is written.
     let backup_dir = backup_folder_for(target, backups.folder());
@@ -219,6 +221,7 @@ fn publish_checked(temp: &Path, target: &Path, is_current: &dyn Fn() -> std::io:
     if !current()? {
         return Ok(WriteOutcome::ChangedOnDisk);
     }
+    refuse_read_only(target)?;
     let backup_dir = backup_folder_for(target, backups.folder());
     let name = file_name(target);
     let kept = match File::open(target) {
@@ -245,6 +248,14 @@ fn publish_checked(temp: &Path, target: &Path, is_current: &dyn Fn() -> std::io:
         }
     }
     Ok(WriteOutcome::Saved { warnings: prune(&backup_dir, &name, backups.keep()) })
+}
+
+/// Windows itself does not replace a read-only file. Linux and macOS look only at the folder.
+fn refuse_read_only(target: &Path) -> Result<(), Error> {
+    if cfg!(not(windows)) && fs::metadata(target).is_ok_and(|file| file.permissions().readonly()) {
+        return Err(Error::io("replacing the target", target, ErrorKind::PermissionDenied.into()));
+    }
+    Ok(())
 }
 
 /// How long `replace` and `write_new` wait before each retry of a replace that another program blocked:

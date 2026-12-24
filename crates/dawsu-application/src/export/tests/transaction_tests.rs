@@ -6,6 +6,7 @@ fn corrupt_tracking(app: &Application, set: &Mapset) {
     dawsu_foundation::safe_write::write_new(&crate::original_snapshot::snapshot_dir(&app.shell.data_root, folder).join("created.json"), b"{").unwrap();
 }
 
+#[cfg(windows)]
 fn marker(app: &Application, set: &Mapset) -> PathBuf {
     app.shell.data_root.join("mapset-locks").join(crate::pending::mapset_key(set.source.parent().unwrap())).with_extension("journal")
 }

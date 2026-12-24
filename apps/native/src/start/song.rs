@@ -196,8 +196,10 @@ mod tests {
         MapsetPeek { folder: PathBuf::from("C:/Songs/Set"), progress: map_progress(&rows), rows: Arc::new(rows), revision: 1 }
     }
 
+    /// As the index can spell it: other capitals, and on Windows other slashes.
     fn known(version: &str, mode: u8, stars: f64) -> Known {
-        Known { path: PathBuf::from(format!("c:\\songs\\set\\{version}.OSU")), version: version.into(), mode, stars }
+        let folder = if cfg!(windows) { "c:\\songs\\set\\" } else { "c:/songs/set/" };
+        Known { path: PathBuf::from(format!("{folder}{version}.OSU")), version: version.into(), mode, stars }
     }
 
     fn facts(difficulties: Vec<Known>) -> Facts {

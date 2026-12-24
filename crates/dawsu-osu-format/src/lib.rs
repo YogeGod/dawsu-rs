@@ -16,7 +16,7 @@ pub use file::{
     ChangeSummary, LineEnding, LineSnapshot, LineView, OsuFile, Read, ReadWarning, Refusal, RoundTripReport, SaveOutcome, SetOutcome, StoryboardSample,
     round_trip_check,
 };
-pub use folder::{FolderIndex, PathRefusal, check_map_path, find_case_insensitive, list_folder};
+pub use folder::{FolderIndex, PathRefusal, check_map_path, find_case_insensitive, list_folder, path_on_disk};
 pub use osz::{OszChanges, OszExport, OszImport, OszLimits, export_osz, export_osz_with, import_osz};
 pub use project_archive::{ArchiveError, ArchiveRefusal, ArchiveWriter, ProjectArchive, mapset_files};
 pub use records::{HitObject, HitSample, ObjectKind, SliderFields, TimingPoint};

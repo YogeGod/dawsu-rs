@@ -7,13 +7,18 @@ use eframe::wgpu;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-/// eframe's defaults with DX12/Vulkan only (owner decision 6.2), `HighPerformance` (6.1) and
+/// The graphics systems dawsu! may pick from: DX12/Vulkan only (owner decision 6.2). On Linux also
+/// OpenGL: wgpu takes Vulkan when the graphics card has it, and a card without Vulkan would
+/// otherwise be drawn by the processor (Mesa's software Vulkan) or not start at all.
+const BACKENDS: wgpu::Backends = if cfg!(target_os = "linux") { wgpu::Backends::PRIMARY.union(wgpu::Backends::GL) } else { wgpu::Backends::PRIMARY };
+
+/// eframe's defaults with [`BACKENDS`], `HighPerformance` (owner decision 6.1) and
 /// `MemoryHints::MemoryUsage` (8 MB / 4 MB blocks instead of 128 MB / 64 MB).
 /// `WGPU_BACKEND` and `WGPU_POWER_PREF` still override.
 pub fn wgpu_options() -> WgpuConfiguration {
     let mut options = eframe::NativeOptions::default().wgpu_options;
     if let WgpuSetup::CreateNew(create) = &mut options.wgpu_setup {
-        create.instance_descriptor.backends = wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY);
+        create.instance_descriptor.backends = wgpu::Backends::from_env().unwrap_or(BACKENDS);
         create.power_preference = wgpu::PowerPreference::from_env().unwrap_or(wgpu::PowerPreference::HighPerformance);
         let base = Arc::clone(&create.device_descriptor);
         create.device_descriptor = Arc::new(move |adapter| with_memory_usage(base(adapter)));
@@ -84,9 +89,12 @@ mod tests {
         assert_eq!(options.surface.present_mode, base.surface.present_mode);
         assert_eq!(options.surface.desired_maximum_frame_latency, base.surface.desired_maximum_frame_latency);
         let WgpuSetup::CreateNew(create) = &options.wgpu_setup else { panic!("expected CreateNew") };
-        let expected = wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY);
-        assert_eq!(create.instance_descriptor.backends, expected);
-        assert!(std::env::var_os("WGPU_BACKEND").is_some() || !expected.contains(wgpu::Backends::GL), "GL is off by default");
+        let backends = create.instance_descriptor.backends;
+        assert_eq!(backends, wgpu::Backends::from_env().unwrap_or(BACKENDS));
+        if std::env::var_os("WGPU_BACKEND").is_none() {
+            assert!(backends.contains(wgpu::Backends::VULKAN));
+            assert_eq!(backends.contains(wgpu::Backends::GL), cfg!(target_os = "linux"), "GL is off by default, except on Linux");
+        }
         let desc = with_memory_usage(wgpu::DeviceDescriptor {
             required_limits: wgpu::Limits { max_texture_dimension_2d: 8192, ..wgpu::Limits::default() },
             ..Default::default()

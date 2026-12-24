@@ -200,6 +200,26 @@ fn a_failed_prune_still_counts_as_saved_with_a_warning() {
     assert_eq!(fs::read(&target).unwrap(), b"v2");
 }
 
+/// Windows refuses this by itself.
+#[cfg(not(windows))]
+#[test]
+fn a_read_only_file_is_not_replaced() {
+    let s = Scratch::new("read-only");
+    let target = s.path("map.osu");
+    fs::write(&target, b"old").unwrap();
+    let temp = finished(&s, b"new");
+    let mut permissions = fs::metadata(&target).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&target, permissions).unwrap();
+    let policy = BackupPolicy::new(s.path("backups"), 5);
+
+    let error = safe_write::replace(&target, b"old", b"new", &policy).unwrap_err().to_string();
+    assert!(error.contains("map.osu") && error.contains("permission denied"), "{error}");
+    assert!(safe_write::publish(&temp, &target, &|| Ok(true), &policy).is_err());
+    assert!(safe_write::write_new(&target, b"new").is_err());
+    assert_eq!((fs::read(&target).unwrap(), files_in(&s.0)), (b"old".to_vec(), vec!["map.osu".to_string()]), "no backup, nothing left over");
+}
+
 /// Opens `path` for reading the way a virus scanner, the search indexer or a cloud-sync client
 /// can: other programs may read and write it, but not rename or delete it.
 #[cfg(windows)]

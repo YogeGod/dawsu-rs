@@ -237,7 +237,7 @@ use dawsu_hitsounding::{Decompiled, Hitsounds, decompile};
 use dawsu_hitsounding::{Lane, LaneSource};
 #[cfg(test)]
 use dawsu_osu_format::OsuFile;
-use dawsu_osu_format::{check_map_path, find_case_insensitive};
+use dawsu_osu_format::{check_map_path, find_case_insensitive, path_on_disk};
 use std::collections::BTreeSet;
 #[cfg(test)]
 use std::collections::HashMap;
@@ -327,7 +327,7 @@ pub fn lane_name(identity: &SampleIdentity) -> String {
 pub(crate) fn safe_child(root: &Path, name: &str) -> Result<PathBuf, String> {
     check_map_path(name).map_err(|e| refusals::file_name(&e))?;
     let root = root.canonicalize().map_err(|e| e.to_string())?;
-    let child = root.join(name.replace('\\', "/")).canonicalize().map_err(|e| e.to_string())?;
+    let child = path_on_disk(&root, name).canonicalize().map_err(|e| e.to_string())?;
     if !child.starts_with(&root) {
         return Err("A sample path leaves its folder".into());
     }
