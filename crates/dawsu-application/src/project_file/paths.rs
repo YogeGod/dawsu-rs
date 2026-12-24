@@ -6,8 +6,10 @@
 //! The structures are taken apart field by field on purpose: a new field does not compile until
 //! someone decides whether it can hold a path.
 
+use super::local_file::is_local_file;
 use super::{LocalPlaces, NeededFile, NeededPlugin};
 use crate::project::{DrumVstSession, SessionSettings};
+use dawsu_audio_instruments::SampleInstrument;
 use dawsu_audio_instruments::scanner::uids_equivalent;
 use dawsu_keysounding::{InstrumentSettings, KeysoundProject};
 use dawsu_vst3::FxSlotConfig;
@@ -33,6 +35,11 @@ fn read_token(text: &str) -> Option<NeededFile> {
     (!name.is_empty() && file_name(name) == name).then(|| NeededFile { name: name.to_owned(), size: size.parse().unwrap_or(0) })
 }
 
+/// A keysound track keeps the name of a plug-in with a number of dawsu!'s own: `Vital (vst3-3)`.
+fn without_number(label: &str) -> &str {
+    label.rfind(" (vst3-").filter(|_| label.ends_with(')')).map_or(label, |at| &label[..at])
+}
+
 /// Whether a saved keysound instrument path names a plug-in, not a SoundFont.
 fn is_plugin(path: &str) -> bool {
     file_name(path).to_ascii_lowercase().ends_with(".vst3")
@@ -47,12 +54,14 @@ pub(super) struct Needed {
     pub places: BTreeMap<NeededFile, PathBuf>,
 }
 
-/// The two directions: out of this computer into the file, and out of the file into this computer.
+/// Out of this computer into the file, or out of a file into this computer.
 pub(super) enum Direction<'a> {
     Pack(LocalPlaces<'a>),
     Open(LocalPlaces<'a>),
     /// In a project that is open: only what has no place yet. A full path is the mapper's own choice.
     Find(LocalPlaces<'a>),
+    /// Out of a `.dawsuks` file, which has full paths: as `Open`, but a SoundFont that is there stays.
+    Keysounds(LocalPlaces<'a>),
 }
 
 pub(super) struct Cleaner<'a> {
@@ -79,7 +88,7 @@ impl<'a> Cleaner<'a> {
             return;
         }
         let name = file_name(path).to_owned();
-        let shown = |label: Option<&str>| label.unwrap_or(name.trim_end_matches(".vst3")).to_owned();
+        let shown = |label: Option<&str>| label.map_or(name.trim_end_matches(".vst3"), without_number).to_owned();
         match self.direction {
             Direction::Pack(places) => {
                 let scanned =
@@ -91,7 +100,7 @@ impl<'a> Cleaner<'a> {
                 self.needed.plugins.insert(NeededPlugin { uid: uid.clone(), name: shown });
                 *path = name;
             }
-            Direction::Open(places) | Direction::Find(places) => {
+            Direction::Open(places) | Direction::Find(places) | Direction::Keysounds(places) => {
                 let same_file = |p: &&crate::vst3::Vst3PluginInfo| p.path.file_name().is_some_and(|f| f.to_string_lossy().eq_ignore_ascii_case(&name));
                 let found = match uid.as_deref() {
                     // One file can hold several plug-ins, and one plug-in can be installed twice.
@@ -113,7 +122,9 @@ impl<'a> Cleaner<'a> {
     }
 
     fn file(&mut self, path: &mut String) {
-        if self.is_done(path) {
+        // Any other file that is here could be a plug-in in disguise.
+        let stays = |path: &Path| SampleInstrument::is_soundfont_path(path) && is_local_file(path);
+        if self.is_done(path) || matches!(self.direction, Direction::Keysounds(_)) && stays(Path::new(path.as_str())) {
             return;
         }
         let known = read_token(path);
@@ -127,7 +138,7 @@ impl<'a> Cleaner<'a> {
                 *path = token(&file);
                 self.needed.files.insert(file);
             }
-            Direction::Open(places) | Direction::Find(places) => {
+            Direction::Open(places) | Direction::Find(places) | Direction::Keysounds(places) => {
                 let file = known.unwrap_or_else(|| NeededFile { name: file_name(path).to_owned(), size: 0 });
                 match places.files.and_then(|files| files.get(&file)).filter(|p| p.is_absolute()) {
                     Some(here) => *path = here.to_string_lossy().into_owned(),
@@ -240,6 +251,16 @@ pub(crate) fn find_missing(settings: &mut SessionSettings, keysounds: &mut Keyso
     keysounds.song_path = song_path;
     let Needed { plugins, files, places: _ } = cleaner.needed;
     plugins.into_iter().map(|plugin| plugin.name).chain(files.into_iter().map(|file| file.name)).collect()
+}
+
+/// Before the tracks of a `.dawsuks` file, which anyone can have made, come into a difficulty: no
+/// path in it starts a plug-in that was not scanned here, or reaches into the network. Returns the
+/// names of the plug-ins and of the SoundFonts that are not here; they keep their settings.
+pub(crate) fn clean_opened_keysounds(keysounds: &mut KeysoundProject, plugins: &[crate::vst3::Vst3PluginInfo]) -> [Vec<String>; 2] {
+    let mut cleaner = Cleaner::new(Direction::Keysounds(LocalPlaces { plugins, files: None }));
+    cleaner.keysounds(keysounds);
+    let Needed { plugins, files, places: _ } = cleaner.needed;
+    [plugins.into_iter().map(|plugin| plugin.name).collect(), files.into_iter().map(|file| file.name).collect()]
 }
 
 /// Before `settings` take the place of `there`: a plug-in or stem that they only name, because it

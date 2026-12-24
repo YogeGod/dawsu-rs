@@ -87,10 +87,18 @@ pub(crate) struct ReloadPreserve {
 pub(crate) type DrumVstSource = (usize, SampleIdentity, i32);
 pub(crate) type OutputJobResult = (usize, Option<String>, Vec<String>, Option<std::collections::BTreeMap<String, u32>>, Option<export_manifest::CommitCleanup>);
 
+/// What tells whether the mapper went on with the outgoing difficulty while the next one loaded.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OutgoingEdits {
+    pub(crate) hits: u64,
+    pub(crate) keysounds: u64,
+}
+
 pub(crate) enum JobResult {
     Restore(u64, PathBuf, Box<Result<original_snapshot::Completion, String>>),
     Created(u64, Arc<AtomicBool>, Result<PathBuf, String>),
-    Open(Option<u64>, bool, Option<ReloadPreserve>, Result<Box<Loaded>, open_project::OpenFailed>),
+    /// First the edits of the outgoing difficulty when the open began.
+    Open(Option<OutgoingEdits>, bool, Option<ReloadPreserve>, Result<Box<Loaded>, open_project::OpenFailed>),
     SongReady {
         generation: u64,
         song: Option<Arc<AudioClip>>,

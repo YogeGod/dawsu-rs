@@ -720,3 +720,31 @@ fn putting_the_open_difficulty_back_keeps_unsaved_hits_and_says_it_changed() {
     let saved = fs::read_to_string(desk.file("a.osu")).unwrap();
     assert!(saved.contains("100,100,1000,1,10,") && !saved.contains("200,200"), "{saved}");
 }
+
+/// The difficulty opens as usual, so a cut-off write asks, and both answers keep the keysounds.
+#[test]
+fn a_recovery_copy_with_only_keysounds_opens_with_the_question() {
+    for back in [true, false] {
+        let desk = Desk::new("cut-off-keysound-copy");
+        let mut app = desk.app();
+        app.keysounds_action(&serde_json::json!({ "kind": "add_track", "name": "Lead" })).unwrap();
+        app.autosave_recovery_now();
+        drop(app);
+        let old = fs::read(desk.file("a.osu")).unwrap();
+        let new = String::from_utf8(old.clone()).unwrap().replace("100,100", "200,200");
+        desk.arm(&[(desk.file("a.osu"), new.as_bytes()), (desk.file("b.osu"), b"new b")]);
+        fs::write(desk.file("a.osu"), &new).unwrap();
+
+        let mut app = Application::headless_with_projects(desk.data.clone());
+        let offer = app.recovery_offers().unwrap().remove(0);
+        app.restore_recovery(&offer.id).unwrap();
+        wait(&mut app);
+        assert!(app.shell.error.is_none() && app.cut_off().is_some(), "{:?}", app.shell.error);
+        answer(&mut app, back);
+        assert_eq!(fs::read(desk.file("a.osu")).unwrap() == old, back);
+        assert!(app.has_dirty_keysounds() && app.keysound.keysounds.document.tracks.len() == 1, "{:?}", app.shell.error);
+        app.save();
+        wait(&mut app);
+        assert!(!app.is_dirty() && app.recovery_offers().unwrap().is_empty(), "{:?}", app.shell.error);
+    }
+}

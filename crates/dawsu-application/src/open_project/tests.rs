@@ -987,3 +987,57 @@ fn live_sync_rests_while_a_project_is_open() {
     settle(&mut app);
     assert!(!app.live_sync_view().paused);
 }
+
+#[test]
+fn unsaved_keysounds_after_a_crash_come_back_inside_the_project() {
+    let desk = Desk::new("open-project-crash-keysounds");
+    let mut app = desk.project();
+    app.keysounds_action(&serde_json::json!({ "kind": "add_track", "name": "Lead" })).unwrap();
+    app.autosave_recovery_now();
+    let mut app = crash_and_continue(&desk, app);
+    assert_eq!(app.keysound.keysounds.document.tracks.len(), 1);
+    assert!(app.has_dirty_keysounds() && !app.has_dirty_beatmap() && app.is_dirty());
+    app.save();
+    settle(&mut app);
+    assert!(!app.is_dirty() && app.recovery_offers().unwrap().is_empty(), "{}", app.status());
+    drop(app);
+    assert_eq!(desk.open(&desk.target).keysound.keysounds.document.tracks.len(), 1);
+}
+
+/// Another difficulty is saved in between, so the project packs the tracks from their own place.
+#[test]
+fn keysounds_opened_from_a_file_stay_with_their_difficulty_in_the_project() {
+    let desk = Desk::new("open-project-opened-keysounds");
+    let mut app = desk.project();
+    let mut keysounds = dawsu_keysounding::KeysoundProject::new("", "Mine");
+    keysounds.document.add_track("Elsewhere", 0, false);
+    let elsewhere = desk.scratch.path("mine.dawsuks");
+    std::fs::write(&elsewhere, keysounds.to_json().unwrap()).unwrap();
+    app.keysounds_action(&serde_json::json!({"kind": "load_dawsuks", "path": elsewhere.to_string_lossy()})).unwrap();
+    app.save();
+    settle(&mut app);
+    let hard = app.document().unwrap().path.clone();
+    app.request_open(hard.with_file_name("easy.osu"));
+    settle(&mut app);
+    assert_eq!(app.document().unwrap().version(), "Easy");
+    app.check_project_now();
+    assert!(!app.is_dirty(), "the switch alone changes nothing");
+    draw(&mut app, 1000.0);
+    app.save();
+    settle(&mut app);
+    app.request_open(hard);
+    settle(&mut app);
+    assert_eq!(app.document().unwrap().version(), "Hard");
+    assert_eq!(app.keysound.keysounds.document.tracks.len(), 1, "{}", app.status());
+    drop(app);
+
+    // The file alone has them, on a computer that never saw mine.dawsuks.
+    std::fs::remove_file(elsewhere).unwrap();
+    let mut there = Application::headless_with_projects(desk.scratch.path("other-computer"));
+    there.request_open(desk.target.clone());
+    settle(&mut there);
+    let hard = there.document().unwrap().path.with_file_name("hard.osu");
+    there.request_open(hard);
+    settle(&mut there);
+    assert_eq!(there.keysound.keysounds.document.tracks.len(), 1);
+}

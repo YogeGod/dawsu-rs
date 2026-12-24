@@ -1,7 +1,10 @@
 //! `.dawsuks` persistence, map-switch reset/auto-restore, and SoundFont inspection/audition.
 
+use super::replace::{replace_document, save_over_damaged_file};
 use super::{KEYSOUND_RENDER_RATE, KeysoundUndoHistory};
 use crate::Application;
+use crate::practice::same_normalized_path;
+use crate::project_file::clean_opened_keysounds;
 use dawsu_audio::AudioClip;
 use dawsu_audio_instruments::{SampleInstrument, SamplerClip, SamplerNote};
 use dawsu_foundation::digest::sha256_hex;
@@ -11,6 +14,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const MAX_DAWSUKS_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Another window saved the keysounds of this difficulty since they were read here.
+const CHANGED: &str = "These keysounds changed on disk since you opened them. Use Save keysounds as… to keep yours, then open the difficulty again.";
+
+fn is_dawsuks(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("dawsuks"))
+}
 
 fn validate_dawsuks_path(path: &Path) -> Result<(), String> {
     if path.as_os_str().is_empty() {
@@ -22,8 +32,7 @@ fn validate_dawsuks_path(path: &Path) -> Result<(), String> {
     if path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
         return Err("Project path may not contain parent directory segments (..).".to_string());
     }
-    let is_dawsuks = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("dawsuks"));
-    if !is_dawsuks {
+    if !is_dawsuks(path) {
         return Err("Keysound projects must use the .dawsuks file extension.".to_string());
     }
     Ok(())
@@ -34,7 +43,7 @@ pub(crate) fn default_dawsuks_path_for(data_root: &Path, map_path: &Path) -> Pat
     data_root.join("keysounds-projects").join(format!("{}.dawsuks", &key[..16]))
 }
 
-fn default_dawsuks_path(app: &Application) -> Option<PathBuf> {
+pub(super) fn default_dawsuks_path(app: &Application) -> Option<PathBuf> {
     let doc = app.doc_session.document.as_ref()?;
     let path = default_dawsuks_path_for(&app.shell.data_root, &doc.path);
     if let Some(dir) = path.parent() {
@@ -99,17 +108,26 @@ pub(crate) fn audition_soundfont_note(
     Ok(())
 }
 
+/// Stops the plug-ins of all keysound tracks, also one that is still loading.
+pub(super) fn unload_instruments(app: &mut Application) {
+    app.detach_all_keysound_vst_tracks();
+    for instance in std::mem::take(&mut app.keysound.keysound_history.track_instances).into_values() {
+        let _ = app.plugins.vst3.unload_plugin(&instance);
+    }
+    app.jobs.async_jobs.drop_keysounds_vst3_load();
+}
+
 /// Resets Keysound state when switching or closing maps, unloading any Keysounds VST3 instances
 /// and automatically loading a previously saved bound `.dawsuks` project for `map_path` if present.
 pub(crate) fn reset_for_map(app: &mut Application, map_path: Option<&Path>) {
-    app.detach_all_keysound_vst_tracks();
-    let old_instances: Vec<String> = app.keysound.keysound_history.track_instances.values().cloned().collect();
-    for inst_id in old_instances {
-        let _ = app.plugins.vst3.unload_plugin(&inst_id);
-    }
+    unload_instruments(app);
     let audio_hint = map_path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     app.keysound.keysounds = KeysoundProject::new(audio_hint, "Keysounds");
     app.keysound.keysound_history = KeysoundUndoHistory::default();
+    if !app.tap_recording_armed() {
+        // Taps that waited for the lanes of the map before.
+        app.keysound.tap_recorded_hits.clear();
+    }
 
     if let Some(path) = map_path {
         let bound = default_dawsuks_path_for(&app.shell.data_root, path);
@@ -126,6 +144,31 @@ pub(crate) fn reset_for_map(app: &mut Application, map_path: Option<&Path>) {
         }
     }
     app.spawn_keysound_vst3_restore();
+}
+
+/// The keysounds are on disk. Unless hits still wait for a Save, no recovery copy is needed any more:
+/// not the timed one, and not the one that was restored.
+fn keysounds_saved(app: &mut Application, path: PathBuf, bytes: Vec<u8>) -> PathBuf {
+    let own = default_dawsuks_path(app).as_ref() == Some(&path);
+    app.keysound.keysound_history.mark_saved(path.clone(), bytes);
+    if own && !app.has_unsaved_edits() {
+        app.drop_autosave();
+        app.archive_restored_copy();
+    }
+    if own {
+        write_first_session(app);
+    }
+    path
+}
+
+/// After a rename or a move, a difficulty is found again by its session ([`crate::project_file::moved`]).
+/// One that only ever had its keysounds saved has none until it closes, so a crash would lose them.
+fn write_first_session(app: &mut Application) {
+    let (Some(root), Some(document)) = (&app.doc_session.project_root, &app.doc_session.document) else { return };
+    let has_one = crate::project::Project::files(root, &document.path).first().is_some_and(|session| session.is_file());
+    if !has_one && let Err(error) = app.save_session() {
+        app.shell.warnings.push(format!("The keysounds are saved, but the lanes and view of this difficulty are not: {error}"));
+    }
 }
 
 /// Saves the open Keysound project safely using optimistic concurrency against `saved_bytes`.
@@ -150,6 +193,9 @@ pub(crate) fn save_dawsuks_to(app: &mut Application, explicit_path: Option<PathB
     app.capture_keysound_vst3_states();
     let json_text = app.keysound.keysounds.to_json().map_err(|e| e.to_string())?;
     let json_bytes = json_text.into_bytes();
+    if default_dawsuks_path(app).as_ref() == Some(&path) {
+        save_over_damaged_file(app);
+    }
     if path.exists() {
         let expected = if app.keysound.keysound_history.project_path.as_deref() == Some(path.as_path()) {
             app.keysound.keysound_history.saved_bytes.clone()
@@ -159,26 +205,63 @@ pub(crate) fn save_dawsuks_to(app: &mut Application, explicit_path: Option<PathB
             None
         };
         let Some(expected_bytes) = expected else {
+            if default_dawsuks_path(app).as_ref() == Some(&path) {
+                return Err(CHANGED.into());
+            }
             return Err("A .dawsuks project already exists on disk and was not loaded into this session. Open it first or choose another path.".into());
         };
         let policy = BackupPolicy::new(app.shell.data_root.join("backups"), 10);
         match replace(&path, &expected_bytes, &json_bytes, &policy).map_err(|e| e.to_string())? {
-            WriteOutcome::Saved { .. } => {
-                app.keysound.keysound_history.mark_saved(path.clone(), json_bytes);
-                Ok(path)
-            }
-            WriteOutcome::ChangedOnDisk => Err("Keysound project changed on disk since it was loaded. Reopen it or save under another name.".into()),
+            WriteOutcome::Saved { .. } => Ok(keysounds_saved(app, path, json_bytes)),
+            WriteOutcome::ChangedOnDisk => Err(CHANGED.into()),
         }
     } else {
         safe_write::create(&path, &json_bytes).map_err(|e| e.to_string())?;
-        app.keysound.keysound_history.mark_saved(path.clone(), json_bytes);
-        Ok(path)
+        Ok(keysounds_saved(app, path, json_bytes))
     }
 }
 
-/// Loads a `.dawsuks` project from disk, updating `saved_bytes` baseline and clearing dirty state.
-pub(crate) fn load_dawsuks_from(app: &mut Application, path: PathBuf) -> Result<PathBuf, String> {
+/// Save keysounds as…: writes a copy to a file of the mapper's choice and returns what to tell them.
+/// The difficulty keeps its own file, and its unsaved keysounds stay unsaved.
+pub(crate) fn save_dawsuks_copy(app: &mut Application, mut path: PathBuf) -> Result<String, String> {
+    if !is_dawsuks(&path) {
+        let mut name = path.file_name().ok_or("Choose a name for the keysound file.")?.to_owned();
+        name.push(".dawsuks");
+        path.set_file_name(name);
+        // The file window asked about the name without the ending.
+        if path.exists() {
+            return Err(format!("{} is there already. Choose another name, or pick that file to replace it.", dawsu_foundation::display_path(&path)));
+        }
+    }
     validate_dawsuks_path(&path)?;
+    let own = app.keysound.keysound_history.project_path.clone().or_else(|| default_dawsuks_path(app));
+    if own.is_some_and(|own| same_normalized_path(&own, &path)) {
+        let saved = save_dawsuks_to(app, None, false)?;
+        return Ok(format!("Saved Keysound project ({}).", dawsu_foundation::display_path(&saved)));
+    }
+    app.remember_vst3_instruments();
+    let mut copy = app.keysound.keysounds.clone();
+    // Where the map is on this computer. Nobody reads it, and the file is there to be shared.
+    copy.song_path.clear();
+    if copy.target_difficulty.contains(['/', '\\']) {
+        copy.target_difficulty.clear();
+    }
+    let text = copy.to_json().map_err(|e| e.to_string())?;
+    safe_write::write_new(&path, text.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(format!("Saved a copy of the keysounds: {}", path.file_name().unwrap_or_default().to_string_lossy()))
+}
+
+/// Opens a `.dawsuks` file and returns what to tell the mapper. Its tracks are copied into the
+/// difficulty, in one Undo step: Save keeps them with the difficulty and never writes the file. Only
+/// the difficulty's own file is read again in place.
+pub(crate) fn load_dawsuks_from(app: &mut Application, path: PathBuf) -> Result<String, String> {
+    validate_dawsuks_path(&path)?;
+    if app.doc_session.document.is_none() {
+        return Err("Open a difficulty first.".to_string());
+    }
+    if app.jobs.async_jobs.keysounds_bounce.is_some() {
+        return Err("Wait for the keysound export to finish first.".to_string());
+    }
     let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
     if !meta.is_file() {
         return Err("Project path must be a regular .dawsuks file.".to_string());
@@ -188,15 +271,41 @@ pub(crate) fn load_dawsuks_from(app: &mut Application, path: PathBuf) -> Result<
     }
     let raw_bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
     let text = std::str::from_utf8(&raw_bytes).map_err(|e| format!("Invalid UTF-8 in .dawsuks project: {e}"))?;
-    let loaded = KeysoundProject::from_json(text).map_err(|e| e.to_string())?;
-    app.detach_all_keysound_vst_tracks();
-    let old_instances: Vec<String> = app.keysound.keysound_history.track_instances.values().cloned().collect();
-    for inst_id in old_instances {
-        let _ = app.plugins.vst3.unload_plugin(&inst_id);
+    let mut loaded = KeysoundProject::from_json(text).map_err(|e| e.to_string())?;
+    let own = [app.keysound.keysound_history.project_path.clone(), default_dawsuks_path(app)];
+    if let Some(own) = own.into_iter().flatten().find(|own| same_normalized_path(own, &path)) {
+        unload_instruments(app);
+        let first_id = loaded.document.tracks.first().map(|t| t.id);
+        // The revision only goes up, so nobody takes these keysounds for the ones before.
+        let (revision, edits) = (app.keysound.keysound_history.revision, app.keysound.keysound_history.edits);
+        app.keysound.keysounds = loaded;
+        let message = format!("Opened Keysound project ({}).", dawsu_foundation::display_path(&own));
+        app.keysound.keysound_history = KeysoundUndoHistory::for_loaded(own, raw_bytes, first_id);
+        app.keysound.keysound_history.revision = revision;
+        app.keysound.keysound_history.edits = edits;
+        app.spawn_keysound_vst3_restore();
+        return Ok(message);
     }
-    let first_id = loaded.document.tracks.first().map(|t| t.id);
-    app.keysound.keysounds = loaded;
-    app.keysound.keysound_history = KeysoundUndoHistory::for_loaded(path.clone(), raw_bytes, first_id);
-    app.spawn_keysound_vst3_restore();
-    Ok(path)
+    // Somebody else can have made this file.
+    let [plugins, soundfonts] = clean_opened_keysounds(&mut loaded, app.plugins.vst3.scanned_plugins());
+    app.remember_vst3_instruments();
+    let had_tracks = !app.keysound.keysounds.document.tracks.is_empty();
+    let replaced = replace_document(app, loaded.document);
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let mut message = format!("The tracks from {name} are in this difficulty now. Save keeps them here. {name} itself does not change.");
+    if had_tracks && replaced.changed {
+        message.push_str(" Ctrl+Z brings back the tracks that were here.");
+    }
+    if replaced.damaged_file {
+        message.push(' ');
+        message.push_str(super::replace::DAMAGED);
+    }
+    if !(plugins.is_empty() && soundfonts.is_empty()) {
+        let names = [&plugins[..], &soundfonts[..]].concat().join(", ");
+        message.push_str(&format!(" dawsu! did not find: {names}. Their settings stay on the tracks."));
+    }
+    if !plugins.is_empty() {
+        message.push_str(" Scan VST3 in the instrument menu looks for plug-ins again.");
+    }
+    Ok(message)
 }

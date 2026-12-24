@@ -110,6 +110,12 @@ pub(crate) fn gone_difficulties(projects: &Path, data: &Path, folder: &Path) -> 
     maps
 }
 
+/// Whether another difficulty got the name `map` since `then`: [Hard] became [Insane], and [Normal]
+/// became [Hard]. False when nothing proves it.
+pub(crate) fn is_another_since(data: &Path, map: &Path, now: &dawsu_osu_format::OsuFile, then: std::time::SystemTime) -> bool {
+    find::is_another(data, map, now, then)
+}
+
 /// Whether the disk of `path` is connected.
 fn disk_is_there(path: &Path) -> bool {
     path.ancestors().last().is_some_and(Path::exists)

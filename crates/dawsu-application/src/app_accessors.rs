@@ -17,8 +17,20 @@ impl Application {
     pub(crate) fn has_unsaved_edits(&self) -> bool {
         self.doc_session.document.as_ref().is_some_and(|d| d.composer.dirty() || d.pending.has_overwrite())
     }
+    /// Work that a crash would lose, so that a recovery copy has to hold it.
+    pub(crate) fn needs_recovery_copy(&self) -> bool {
+        self.has_unsaved_edits() || self.has_dirty_keysounds()
+    }
     pub fn has_dirty_keysounds(&self) -> bool {
         self.keysound.keysound_history.dirty
+    }
+    pub(crate) fn outgoing_edits(&self) -> Option<crate::app_state::OutgoingEdits> {
+        let hits = self.doc_session.document.as_ref()?.composer.history.version();
+        Some(crate::app_state::OutgoingEdits { hits, keysounds: self.keysound.keysound_history.edits })
+    }
+    /// Goes up with every change of the keysounds, also one the piano roll did not ask for.
+    pub fn keysounds_revision(&self) -> u64 {
+        self.keysound.keysound_history.revision
     }
     /// Unsaved hits or keysounds of the open difficulty.
     pub(crate) fn has_unsaved_map(&self) -> bool {

@@ -3,9 +3,10 @@
 //! less is a question for the mapper.
 
 use super::{Answer, MovedQuestion, Search, Was, former, text};
+use crate::original_snapshot::snapshot_dir;
 use crate::project::{HsCircleOwnership, Project, circles_by_time, parse};
 use crate::project_file::{DataRoots, stores};
-use dawsu_foundation::safe_write::newest_backup;
+use dawsu_foundation::safe_write::{backups, newest_backup};
 use dawsu_hitsounding::copy::own_changes::alike;
 use dawsu_osu_format::OsuFile;
 use std::collections::BTreeMap;
@@ -56,6 +57,16 @@ pub(in crate::project_file) fn same(old: &OsuFile, new: &OsuFile, by_id: bool) -
         return if same_id { Same::Maybe } else { Same::No };
     }
     if same_id && by_id || alike >= ENOUGH && alike * 10 >= a.max(b) * 8 { Same::Sure } else { Same::Maybe }
+}
+
+/// Whether `now`, the file at `map`, is clearly another difficulty than the one that had this name
+/// at `then`. The version kept last before `then` tells, else the original file.
+pub(super) fn is_another(data: &Path, map: &Path, now: &OsuFile, then: SystemTime) -> bool {
+    let is_older = |path: &PathBuf| std::fs::metadata(path).and_then(|meta| meta.modified()).is_ok_and(|written| written <= then);
+    let kept = backups(map, &data.join("backups")).into_iter().rev().find(is_older);
+    let original = || Some(snapshot_dir(data, map.parent()?).join(map.file_name()?));
+    let version = kept.or_else(original).and_then(|path| std::fs::read(path).ok());
+    version.is_some_and(|bytes| same(&OsuFile::read(bytes).file, now, true) == Same::No)
 }
 
 /// Whether nearly all circles that dawsu! made are in `new` at their times. A hitsound difficulty

@@ -722,7 +722,7 @@ fn general(ui: &mut egui::Ui, app: &mut Application) {
             }
         });
     });
-    caption(ui, "While a difficulty has unsaved edits, dawsu! keeps a recovery copy this often. After a crash, the start screen offers it.");
+    caption(ui, "While a difficulty has unsaved hits or keysounds, dawsu! keeps a recovery copy this often. After a crash, the start screen offers it.");
     #[cfg(feature = "beta-helper")]
     crate::debug_drawer::test_helper::settings::section(ui, app);
 }

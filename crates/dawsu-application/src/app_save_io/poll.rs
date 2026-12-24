@@ -184,7 +184,11 @@ impl Application {
                     // The session of the open difficulty can have moved along: written again, it would
                     // come back under the old name.
                     let session_moved = self.records_moved(&loaded.document.path, &moved);
-                    if self.doc_session.document.as_ref().map(|d| d.composer.history.version()) != outgoing {
+                    // A reload keeps the keysounds, unless another difficulty has this name now.
+                    let name_taken = moved.maps.iter().any(|(_, new)| is_same_path(new, &loaded.document.path));
+                    let now = self.outgoing_edits();
+                    let drew_notes = now.map(|e| e.keysounds) != outgoing.map(|e| e.keysounds) && self.has_dirty_keysounds();
+                    if now.map(|e| e.hits) != outgoing.map(|e| e.hits) || drew_notes && (preserve.is_none() || name_taken) {
                         self.jobs.sweep_after_open = false;
                         if preserve.as_ref().is_some_and(|p| !p.forced) {
                             // The mapper started editing while an automatic reload was in flight.
@@ -208,7 +212,7 @@ impl Application {
                     }
                     let path = loaded.document.path.clone();
                     // Another difficulty has this name now, with its own lanes and keysounds.
-                    let preserve = preserve.filter(|_| !moved.maps.iter().any(|(_, new)| is_same_path(new, &path)));
+                    let preserve = preserve.filter(|_| !name_taken);
                     let is_practice = crate::practice::is_practice_mapset_path(&path);
                     self.doc_session.has_original_snapshot = loaded.snapshot_ready;
                     self.doc_session.created_difficulty = self.doc_session.restore.created_path.as_ref() == Some(&path);
@@ -223,7 +227,8 @@ impl Application {
                     self.forget_unneeded_pending(keep);
                     self.enter_project(loaded.belongs);
                     let mut checkpoint = (!is_practice || loaded.recovery.is_some()).then(|| recovery::Checkpoint::new(&loaded.document));
-                    let restored_id = match (loaded.recovery, checkpoint.as_mut()) {
+                    let unsaved_keysounds = loaded.recovery.as_ref().and_then(recovery::RecoveryCopy::unsaved_keysounds);
+                    let mut restored_id = match (loaded.recovery, checkpoint.as_mut()) {
                         (Some(copy), Some(checkpoint)) => Some(copy.resume(checkpoint, &mut self.editor_view.tick_overrides, self.doc_session.opens + 1)),
                         _ => None,
                     };
@@ -306,6 +311,9 @@ impl Application {
                     }
                     self.playback.samples = loaded.samples;
                     self.shell.warnings = loaded.warnings;
+                    if unsaved_keysounds.is_some_and(|saved| !keysound_session::restore_unsaved_keysounds(self, &saved)) {
+                        restored_id = None;
+                    }
                     self.shell.opened = Some(loaded.note);
                     self.shell.notices = moved.notices;
                     if let Some(error) = preserve.as_ref().and_then(|p| p.unsaved_session.as_ref()) {
@@ -447,10 +455,13 @@ impl Application {
                         self.save_preferences();
                     }
                     self.recovery.checkpoint = checkpoint;
-                    self.recovery.restored_recovery = restored_id;
                     // The restored copy already holds this state: no timed copy until an edit.
-                    if self.recovery.restored_recovery.is_some() {
-                        self.recovery.autosaved_key = self.recovery.checkpoint.as_ref().map(recovery::Checkpoint::autosave_key);
+                    if restored_id.is_some() {
+                        self.recovery.autosaved_key = self.autosave_key();
+                    }
+                    // A reload keeps the restored keysounds, so their copy still goes away at Save.
+                    if preserve.as_ref().is_none_or(|p| p.forced && !self.has_dirty_keysounds()) {
+                        self.recovery.restored_recovery = restored_id;
                     }
                     self.project_difficulty_opened();
                     self.cut_off_on_open(loaded.cut_off);

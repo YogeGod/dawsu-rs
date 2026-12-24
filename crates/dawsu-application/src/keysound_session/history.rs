@@ -8,11 +8,20 @@ use std::sync::Arc;
 
 pub(crate) const MAX_KEYSOUND_UNDO: usize = 100;
 
+/// The keysounds before or after one Undo step.
+struct Step {
+    document: KeysoundDocument,
+    /// All tracks were replaced, so the plug-ins start again. Other steps leave them running.
+    whole: bool,
+}
+
 /// Bounded Undo/Redo, revision counter, dirty guard, and active-track scope for Keysounding.
 pub struct KeysoundUndoHistory {
-    undo_stack: VecDeque<KeysoundDocument>,
-    redo_stack: Vec<KeysoundDocument>,
+    undo_stack: VecDeque<Step>,
+    redo_stack: Vec<Step>,
     pub revision: u64,
+    /// Goes up with every edit of the mapper, and not when a plug-in has loaded.
+    pub(crate) edits: u64,
     /// Monotonic edit cursor relative to the last save/load (`Some(0)` means clean).
     saved_cursor: Option<i64>,
     cursor: i64,
@@ -33,6 +42,7 @@ impl Default for KeysoundUndoHistory {
             undo_stack: VecDeque::new(),
             redo_stack: Vec::new(),
             revision: 0,
+            edits: 0,
             saved_cursor: Some(0),
             cursor: 0,
             dirty: false,
@@ -51,6 +61,22 @@ impl KeysoundUndoHistory {
     }
 
     pub fn record(&mut self, before: KeysoundDocument) {
+        self.push(Step { document: before, whole: false });
+    }
+
+    /// As [`Self::record`], for a step that replaced all tracks.
+    pub(super) fn record_replace(&mut self, before: KeysoundDocument) {
+        self.push(Step { document: before, whole: true });
+    }
+
+    /// As [`Self::record`], for a plug-in that has loaded.
+    pub(crate) fn record_loaded(&mut self, before: KeysoundDocument) {
+        let edits = self.edits;
+        self.record(before);
+        self.edits = edits;
+    }
+
+    fn push(&mut self, step: Step) {
         if let Some(saved) = self.saved_cursor
             && saved > self.cursor
         {
@@ -60,9 +86,10 @@ impl KeysoundUndoHistory {
         if self.undo_stack.len() >= MAX_KEYSOUND_UNDO {
             self.undo_stack.pop_front();
         }
-        self.undo_stack.push_back(before);
+        self.undo_stack.push_back(step);
         self.redo_stack.clear();
         self.cursor += 1;
+        self.edits += 1;
         self.revision = self.revision.saturating_add(1);
         self.dirty = self.saved_cursor != Some(self.cursor);
     }
@@ -71,9 +98,10 @@ impl KeysoundUndoHistory {
         let Some(prev) = self.undo_stack.pop_back() else {
             return false;
         };
-        let now = std::mem::replace(current, prev);
-        self.redo_stack.push(now);
+        let now = std::mem::replace(current, prev.document);
+        self.redo_stack.push(Step { document: now, whole: prev.whole });
         self.cursor -= 1;
+        self.edits += 1;
         self.revision = self.revision.saturating_add(1);
         self.dirty = self.saved_cursor != Some(self.cursor);
         true
@@ -83,9 +111,10 @@ impl KeysoundUndoHistory {
         let Some(next) = self.redo_stack.pop() else {
             return false;
         };
-        let now = std::mem::replace(current, next);
-        self.undo_stack.push_back(now);
+        let now = std::mem::replace(current, next.document);
+        self.undo_stack.push_back(Step { document: now, whole: next.whole });
         self.cursor += 1;
+        self.edits += 1;
         self.revision = self.revision.saturating_add(1);
         self.dirty = self.saved_cursor != Some(self.cursor);
         true
@@ -97,6 +126,12 @@ impl KeysoundUndoHistory {
         self.saved_cursor = Some(self.cursor);
         self.dirty = false;
         self.revision = self.revision.saturating_add(1);
+    }
+
+    /// Whether the next Undo (or Redo) replaces all tracks.
+    pub(super) fn next_is_whole(&self, undo: bool) -> bool {
+        let step = if undo { self.undo_stack.back() } else { self.redo_stack.last() };
+        step.is_some_and(|step| step.whole)
     }
 
     pub fn can_undo(&self) -> bool {

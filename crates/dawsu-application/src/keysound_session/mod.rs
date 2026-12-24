@@ -8,7 +8,14 @@ mod dispatch_tracks;
 mod generation_tests;
 mod history;
 mod persistence;
+#[cfg(test)]
+mod plug_in_tests;
+#[cfg(test)]
+mod recording_tests;
 mod render;
+mod replace;
+#[cfg(test)]
+mod replace_tests;
 mod staged;
 
 use crate::Application;
@@ -32,9 +39,11 @@ use dispatch_export::{export_settings_from_payload, prepare_and_write_wavs, reso
 pub use history::KeysoundUndoHistory;
 use persistence::load_cached_soundfont;
 pub(crate) use persistence::{
-    audition_soundfont_note, default_dawsuks_path_for, inspect_soundfont, load_dawsuks_from, render_soundfont_chord, reset_for_map, save_dawsuks_to,
+    audition_soundfont_note, default_dawsuks_path_for, inspect_soundfont, load_dawsuks_from, render_soundfont_chord, reset_for_map, save_dawsuks_copy,
+    save_dawsuks_to,
 };
 pub(crate) use render::{PreparedKeysoundRenderJob, prepare_keysound_render_job, render_manifest_clips, render_manifest_clips_standalone, synth_note_clip};
+pub(crate) use replace::restore_unsaved_keysounds;
 pub(crate) use staged::{StagedKeysoundGenerate, commit_staged_keysounds, write_staged};
 
 pub(crate) const KEYSOUND_RENDER_RATE: u32 = 48_000;
@@ -199,14 +208,8 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 app.bump_view_revision();
             }
         }
-        "undo" => {
-            if app.keysound.keysound_history.undo(&mut app.keysound.keysounds.document) {
-                crate::keysound_ops::on_document_changed(app, true);
-                app.bump_view_revision();
-            }
-        }
-        "redo" => {
-            if app.keysound.keysound_history.redo(&mut app.keysound.keysounds.document) {
+        "undo" | "redo" => {
+            if replace::step(app, kind == "undo") {
                 crate::keysound_ops::on_document_changed(app, true);
                 app.bump_view_revision();
             }
@@ -217,10 +220,14 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             let saved = save_dawsuks_to(app, explicit_path, allow_overwrite)?;
             app.record_output_save(format!("Saved Keysound project ({}).", dawsu_foundation::display_path(&saved)));
         }
+        "save_dawsuks_copy" => {
+            let path = payload.get("path").and_then(|v| v.as_str()).map(PathBuf::from).ok_or("Missing .dawsuks path")?;
+            let message = save_dawsuks_copy(app, path)?;
+            app.record_output_save(message);
+        }
         "load_dawsuks" => {
             let path = payload.get("path").and_then(|v| v.as_str()).map(PathBuf::from).ok_or("Missing .dawsuks path")?;
-            let loaded_path = load_dawsuks_from(app, path)?;
-            app.shell.status = format!("Opened Keysound project ({}).", dawsu_foundation::display_path(&loaded_path));
+            app.shell.status = load_dawsuks_from(app, path)?;
             app.keysound.keysound_history.revision = app.keysound.keysound_history.revision.saturating_add(1);
             crate::keysound_ops::on_document_changed(app, true);
             app.bump_view_revision();
@@ -575,7 +582,8 @@ mod tests {
         let t2 = r2["tracks"][1]["id"].as_u64().unwrap();
         handle(&mut app, &json!({ "kind": "select_track", "trackId": t2 })).unwrap();
 
-        // Arm, inject one note, disarm via toggle_midi_recording.
+        // Arm in Keysounds, inject one note, disarm via toggle_midi_recording.
+        app.set_keysounds_playback(true);
         app.toggle_midi_recording(None, None, None).unwrap();
         app.keysound.midi_recorder.record_event(1000.0, dawsu_audio_instruments::MidiInputEvent::NoteOn { channel: 0, pitch: 64, velocity: 100 });
         app.toggle_midi_recording(None, None, None).unwrap();

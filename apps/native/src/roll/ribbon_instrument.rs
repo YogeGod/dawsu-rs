@@ -319,13 +319,15 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
             }
             ui.separator();
             if ui.button(if dirty { "Save keysound project •" } else { "Save keysound project" }).clicked() {
-                asks.push(Ask::Send(json!({ "kind": "save_dawsuks" })));
+                asks.push(crate::keysound_files::save());
+                ui.close();
+            }
+            if ui.button("Save keysounds as…").clicked() {
+                asks.extend(crate::keysound_files::ask_save_as(app));
                 ui.close();
             }
             if ui.button("Open keysound project…").clicked() {
-                if let Some(path) = rfd::FileDialog::new().set_title("Open Keysound project").add_filter("dawsu! Keysound project", &["dawsuks"]).pick_file() {
-                    asks.push(Ask::Send(json!({ "kind": "load_dawsuks", "path": path.to_string_lossy() })));
-                }
+                asks.extend(crate::keysound_files::ask_open());
                 ui.close();
             }
             if crate::controls::add_enabled(ui, !roll.scanning, egui::Button::new(if roll.scanning { "Scanning…" } else { "Scan VST3" }))
