@@ -1,6 +1,7 @@
 //! The Hitsound-only folder has every sound that its difficulties play.
 
 use super::*;
+use dawsu_foundation::safe_write::write_new;
 use dawsu_hitsounding::rules::{ClientRules, object_samples_for};
 use dawsu_osu_format::OsuFile;
 
@@ -22,10 +23,10 @@ impl Set {
         let mapset = scratch.path("set");
         std::fs::create_dir_all(mapset.join("sb")).unwrap();
         for (difficulty, objects) in [("Source", source), ("Target", target)] {
-            std::fs::write(mapset.join(format!("{difficulty}.osu")), DRUM.replace("DIFF", difficulty) + objects).unwrap();
+            write_new(&mapset.join(format!("{difficulty}.osu")), (DRUM.replace("DIFF", difficulty) + objects).as_bytes()).unwrap();
         }
         for (n, sound) in sounds.iter().enumerate() {
-            std::fs::write(mapset.join(sound), wave(n)).unwrap();
+            write_new(&mapset.join(sound), &wave(n)).unwrap();
         }
         let mut app = Application::headless();
         app.shell.data_root = scratch.path("data");
@@ -88,7 +89,7 @@ fn every_sound_the_difficulties_play_arrives_and_no_other() {
     let mut set = Set::new("hitsound-only-every-sound", [OBJECTS; 2], &sounds);
     let mapset = set.scratch.path("set");
     for unused in ["drum-hitclap6.wav", "sb/unused.wav", "count1.png", "menu-background.jpg", "bg.png"] {
-        std::fs::write(mapset.join(unused), b"unused").unwrap();
+        write_new(&mapset.join(unused), b"unused").unwrap();
     }
     let out = set.export();
     let mut expected: Vec<&str> = sounds.to_vec();
@@ -111,8 +112,8 @@ fn every_sound_the_difficulties_play_arrives_and_no_other() {
 fn a_storyboard_comes_along_only_when_it_plays_a_sound() {
     let mut set = Set::new("hitsound-only-storyboard", [PLAIN; 2], &["sb/laser.wav", "sb/boom.wav"]);
     let mapset = set.scratch.path("set");
-    std::fs::write(mapset.join("sounds.osb"), "[Events]\nSample,1000,0,\"$sfx\",80\n").unwrap();
-    std::fs::write(mapset.join("pictures.osb"), "[Events]\nSprite,Foreground,Centre,\"sb/a.png\",320,240\n").unwrap();
+    write_new(&mapset.join("sounds.osb"), b"[Events]\nSample,1000,0,\"$sfx\",80\n").unwrap();
+    write_new(&mapset.join("pictures.osb"), b"[Events]\nSprite,Foreground,Centre,\"sb/a.png\",320,240\n").unwrap();
     assert_eq!(set.export(), ["Target.osu", "sb/boom.wav", "sb/laser.wav", "sounds.osb"], "the name of the sound is a variable of the difficulty");
 }
 
@@ -141,7 +142,7 @@ fn a_new_sound_of_dawsu_goes_before_one_of_that_name_in_the_mapset() {
         .collect();
     assert!(!new.is_empty(), "Export makes a sample file for this map");
     for (name, _) in &new {
-        std::fs::write(set.scratch.path("set").join(name.to_uppercase()), b"another sound").unwrap();
+        write_new(&set.scratch.path("set").join(name.to_uppercase()), b"another sound").unwrap();
     }
     set.write(id);
     let out = listing(&set.scratch.path("out"));
