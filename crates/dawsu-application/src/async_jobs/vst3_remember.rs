@@ -10,6 +10,7 @@ use crate::Application;
 use crate::keysound_session;
 use crate::preferences::LastVst3Instrument;
 use crate::project::SessionSettings;
+use crate::project_file::moved::Notice;
 use crate::project_file::{LocalPlaces, find_missing};
 use crate::vst3::{PluginRole, PluginWarningQueue};
 use dawsu_audio_instruments::host::{HostSession, ProcessTransport, Vst3HostConfig};
@@ -218,7 +219,9 @@ impl Application {
             return false;
         }
         jobs.keysounds_vst3_load = None;
-        self.shell.status = format!("Stopped loading {}.", jobs.keysounds_vst3_pick.0);
+        // Nothing else on the screen changes, and the status line can show hints.
+        let body = format!("Stopped loading {}.", jobs.keysounds_vst3_pick.0);
+        self.shell.notices.push(Notice { title: "Undo".into(), body, stays: false });
         // Whoever waits for the plug-in gets the tracks as they are, and no error.
         let tracks = keysound_session::summary(self);
         self.jobs.async_jobs.keysounds_vst3_load_result = Some(Ok(tracks));

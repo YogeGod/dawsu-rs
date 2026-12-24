@@ -344,8 +344,10 @@ fn undo_while_a_picked_plug_in_loads_takes_back_the_pick_and_not_a_note() {
     desk.draw_note(2000.0);
     desk.act("undo");
     assert_eq!((desk.notes(), desk.app.poll_keysounds_vst3_load()), (1, None), "drawn after the pick, so it goes first");
+    desk.app.take_notices();
     desk.act("undo");
-    assert_eq!((desk.notes(), desk.app.status()), (1, "Stopped loading Vital."));
+    let said: Vec<_> = desk.app.take_notices().into_iter().map(|notice| notice.body).collect();
+    assert_eq!((desk.notes(), said), (1, vec!["Stopped loading Vital.".to_string()]));
     assert!(matches!(desk.app.poll_keysounds_vst3_load(), Some(Ok(_))), "whoever waits for it hears no error");
     assert!(desk.app.poll_keysounds_vst3_load().is_some(), "nothing loads any more");
 
