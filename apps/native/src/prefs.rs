@@ -339,7 +339,7 @@ const PRIVACY_URL: &str = "https://github.com/YogeGod/dawsu-rs/blob/main/PRIVACY
 /// Returns true when the link was clicked.
 fn privacy_note(ui: &mut egui::Ui) -> bool {
     ui.horizontal_wrapped(|ui| {
-        caption(ui, "No telemetry. dawsu! only goes online for update checks and the + Stem model download.");
+        caption(ui, "No telemetry. dawsu! only goes online for update checks, the + Stem model and free SoundFonts.");
         ui.add_space(4.0);
         ui.link(RichText::new("Privacy note").small()).on_hover_text(PRIVACY_URL).clicked()
     })
@@ -1204,7 +1204,8 @@ mod tests {
             harness.run_steps(3);
             assert!(harness.query_by_label("Check for updates automatically").is_some(), "the update switch");
             assert!(harness.query_by_label("Privacy note").is_some(), "the privacy link sits under the update switch");
-            assert!(harness.query_by_label_contains("No telemetry").is_some(), "the one-line privacy summary");
+            let summary = "No telemetry. dawsu! only goes online for update checks, the + Stem model and free SoundFonts.";
+            assert!(harness.query_by_label(summary).is_some(), "the three cases of PRIVACY.md in one line");
             assert!(super::super::PRIVACY_URL.ends_with("/PRIVACY.md"));
         }
 

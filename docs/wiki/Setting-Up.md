@@ -67,7 +67,7 @@ dawsu! works alongside both **osu!stable** (including un!stable / Mapping Tools 
 
 - **Interface scale:** Adjust from `90%` to `200%` in **Preferences → General** or press <kbd>Ctrl</kbd>+<kbd>=</kbd> / <kbd>Ctrl</kbd>+<kbd>-</kbd> (<kbd>Ctrl</kbd>+<kbd>0</kbd> resets to `100%`).
 - **Colors:** Choose a preset color scheme or customize grid, ruler, and editor colors live in **Preferences → Colors**.
-- **Updates & privacy:** In **Preferences → Updates**, keep **Check for updates automatically** enabled or click **Check for updates** manually (you can also open the **Privacy note** link to [PRIVACY.md](../../PRIVACY.md) or **Open crash logs folder** from the same tab). Downloads are always verified against `SHA256SUMS.txt` before installing when you close dawsu!.
+- **Updates & privacy:** In **Preferences → Updates**, keep **Check for updates automatically** enabled or click **Check for updates** manually (you can also open the **Privacy note** link to [PRIVACY.md](../../PRIVACY.md) or **Open crash logs folder** from the same tab). On Windows, dawsu! can install a new version when you close it, and checks the download against `SHA256SUMS.txt` first.
 - **Default osu! sounds:** Standard builds enable `bundle-osu-defaults` to include osu!'s 21 default hit and slider samples (`Normal`, `Soft`, `Drum`) unchanged from `ppy/osu-resources` (CC BY-NC 4.0, isolated in `assets/osu-defaults-cc-by-nc/`; `--no-default-features` builds use synthesized fallbacks). If you configure a custom default samples folder, your custom samples take priority and the built-in sounds fill in anything missing.
 
 ---

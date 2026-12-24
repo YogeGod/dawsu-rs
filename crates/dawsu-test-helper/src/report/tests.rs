@@ -71,6 +71,14 @@ fn the_profile_folder_name_goes_too_when_it_differs_from_the_user_name() {
 }
 
 #[test]
+fn the_person_at_this_computer_is_taken_out_of_other_folders_too() {
+    // Linux mounts a second disk under the user name, outside of `/home`.
+    let home = std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap();
+    let disk = format!("/run/media/{}/Songs", last_folder(&home));
+    assert_eq!(Redactor::from_env().apply(&disk), "/run/media/<user>/Songs");
+}
+
+#[test]
 fn the_body_holds_only_the_ticked_items_and_no_user_name() {
     let report = sample().redacted(&Redactor::new("Yoge"));
     let body = report.body();

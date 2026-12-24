@@ -92,7 +92,7 @@ Beta builds are not commercially code-signed yet. Always download directly from 
 
 ### How do updates work?
 
-By default, dawsu! checks GitHub Releases quietly when it launches (you can toggle **Check for updates automatically** in **Preferences → Updates**). Both the Setup installer and Portable ZIP are always verified against `SHA256SUMS.txt` before installing on close. See [PRIVACY.md](../../PRIVACY.md) for what the update check sends.
+By default, dawsu! checks GitHub Releases quietly when it launches (you can toggle **Check for updates automatically** in **Preferences → Updates**). On Windows, dawsu! can install the new version for you when you close it. It checks the Setup installer or Portable ZIP against `SHA256SUMS.txt` first. See [PRIVACY.md](../../PRIVACY.md) for what the update check sends.
 
 ### Can I switch between osu! editor shortcuts and DAW shortcuts?
 
