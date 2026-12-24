@@ -1,28 +1,41 @@
-//! Offline VST3 audio-chain processor for the Sample Editor:
+//! Offline VST3 audio-chain processor for the Sample Editor and the Mixer's "Write into sounds…":
 //! silence settle/flush, bounded latency compensation, +4 s tail capture (-60 dB trim + 3 ms fade),
-//! per-slot wet/dry mix, and abort-on-first-timeout dry fallback.
+//! per-slot wet/dry mix, and abort-on-first-timeout dry fallback. An effect that restarts itself
+//! plays nothing until it is back, so a render waits for it and starts the sound again.
 
 use dawsu_audio::AudioClip;
 use dawsu_audio_instruments::ShmChannel;
 use dawsu_audio_instruments::host::{CTX_FLAG_PLAYING, CTX_FLAG_TEMPO_VALID, CTX_FLAG_TIME_SIG_VALID, ShmProcessContext};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 const BLOCK_FRAMES: usize = 512;
 const OFFLINE_TIMEOUT_MS: u32 = 500;
 const MAX_SETTLE_SECS: f64 = 2.0;
-const MIN_SETTLE_BLOCKS: usize = 2;
+const SETTLE_QUIET_BLOCKS: usize = 2;
 const SETTLE_SILENCE_LINEAR: f32 = 0.0001; // -80 dBFS
 const MAX_TAIL_SECS: f64 = 4.0;
 const TAIL_QUIET_SECS: f64 = 0.25;
 const TAIL_SILENCE_LINEAR: f32 = 0.001; // -60 dBFS
 const TAIL_FADE_MS: f64 = 3.0;
+/// How long an effect may take to come back after it restarted itself.
+const MAX_RESTART: Duration = Duration::from_millis(if cfg!(test) { 500 } else { 5_000 });
+/// How long effects play silence before their first sound. Some load a part in the background,
+/// like the cabinet of a guitar amp, and do not say when they are done.
+const WARM_UP: Duration = Duration::from_millis(250);
+/// How often a sound starts again because the effect restarted itself in the middle of it.
+const MAX_REPLAYS: usize = 3;
 
 /// Abstract audio-block processor seam for Sample Editor VST3 inserts (backed by `ShmChannel` in
 /// production and deterministic mocks in unit tests).
 pub trait SampleFxProcessor: Send {
     fn latency_samples(&self) -> u32;
     fn take_restart_flags(&mut self) -> u32;
+    /// Whether the last block was not played because the effect was restarting itself.
+    fn is_restarting(&self) -> bool {
+        false
+    }
     fn set_timeout_override_ms(&mut self, timeout_ms: Option<u32>);
     #[allow(clippy::too_many_arguments)]
     fn process_audio_block(
@@ -46,6 +59,10 @@ impl SampleFxProcessor for ShmSampleFxProcessor {
 
     fn take_restart_flags(&mut self) -> u32 {
         self.0.take_restart_flags()
+    }
+
+    fn is_restarting(&self) -> bool {
+        self.0.is_restarting()
     }
 
     fn set_timeout_override_ms(&mut self, timeout_ms: Option<u32>) {
@@ -80,6 +97,172 @@ pub(crate) struct VstSlotRunReport {
     pub(crate) latency_samples: u32,
 }
 
+/// Why an effect did not play a sound to its end.
+enum NotPlayed {
+    Cancelled,
+    /// It restarted itself, so blocks are missing or late.
+    Restarted,
+    Failed(String),
+}
+
+/// What an effect made of a sound: from the first block on, so it starts `latency` frames late.
+struct Wet {
+    l: Vec<f32>,
+    r: Vec<f32>,
+    latency: usize,
+}
+
+/// An effect that plays a sound block by block.
+struct Player<'a> {
+    effect: &'a mut dyn SampleFxProcessor,
+    name: &'a str,
+    ctx: ShmProcessContext,
+    cancel: &'a AtomicBool,
+    out_l: [f32; BLOCK_FRAMES],
+    out_r: [f32; BLOCK_FRAMES],
+}
+
+impl Player<'_> {
+    /// Plays one block into `out_l` and `out_r`.
+    fn block(&mut self, in_l: &[f32], in_r: &[f32]) -> Result<(), NotPlayed> {
+        if self.cancel.load(Ordering::Acquire) {
+            return Err(NotPlayed::Cancelled);
+        }
+        let n = in_l.len();
+        if self.effect.process_audio_block(self.ctx.sample_rate, Some(&self.ctx), in_l, in_r, &mut self.out_l[..n], &mut self.out_r[..n], false) {
+            self.ctx.project_time_samples += n as i64;
+            return Ok(());
+        }
+        Err(if self.effect.is_restarting() {
+            NotPlayed::Restarted
+        } else {
+            NotPlayed::Failed(format!("{} timed out or stopped responding (using dry audio).", self.name))
+        })
+    }
+
+    /// Plays silence until the effect is quiet: drains the tail of the sound before and settles
+    /// parameter smoothers. Waits for an effect that is restarting itself.
+    fn settle(&mut self) -> Result<(), NotPlayed> {
+        let max_blocks = ((MAX_SETTLE_SECS * self.ctx.sample_rate) / BLOCK_FRAMES as f64).ceil() as usize;
+        let began = Instant::now();
+        let (mut blocks, mut quiet) = (0, 0);
+        while blocks < max_blocks && quiet < SETTLE_QUIET_BLOCKS {
+            match self.block(&[0.0; BLOCK_FRAMES], &[0.0; BLOCK_FRAMES]) {
+                Err(NotPlayed::Restarted) if began.elapsed() < MAX_RESTART => {
+                    quiet = 0;
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                Err(NotPlayed::Restarted) => {
+                    return Err(NotPlayed::Failed(format!("{} did not come back after it restarted itself (using dry audio).", self.name)));
+                }
+                Err(why) => return Err(why),
+                Ok(()) => {
+                    blocks += 1;
+                    quiet = if block_peak(&self.out_l, &self.out_r) < SETTLE_SILENCE_LINEAR { quiet + 1 } else { 0 };
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Plays the sound `l` and `r` through `effect`, from a quiet start to the end of its tail.
+fn play(effect: &mut dyn SampleFxProcessor, name: &str, sr: u32, l: &[f32], r: &[f32], cancel: &AtomicBool) -> Result<Wet, NotPlayed> {
+    let ctx = ShmProcessContext {
+        state_flags: CTX_FLAG_PLAYING | CTX_FLAG_TEMPO_VALID | CTX_FLAG_TIME_SIG_VALID,
+        sample_rate: f64::from(sr),
+        tempo: 120.0,
+        project_time_samples: 0,
+        ..ShmProcessContext::default()
+    };
+    let mut player = Player { effect, name, ctx, cancel, out_l: [0.0; BLOCK_FRAMES], out_r: [0.0; BLOCK_FRAMES] };
+
+    // 1. Silence settle/flush pass.
+    player.settle()?;
+
+    // 2. Clamp plugin latency to 2.0 s to guard against buggy third-party plugins.
+    let raw_latency = player.effect.latency_samples();
+    let latency = (raw_latency as usize).min((sr as usize).saturating_mul(2));
+    let src_frames = l.len();
+    let mandatory_frames = src_frames.saturating_add(latency);
+    let max_tail_frames = (MAX_TAIL_SECS * f64::from(sr)).round() as usize;
+    let quiet_target_frames = (TAIL_QUIET_SECS * f64::from(sr)).round().max(1.0) as usize;
+
+    let mut wet_l = Vec::with_capacity(mandatory_frames + BLOCK_FRAMES * 4);
+    let mut wet_r = Vec::with_capacity(mandatory_frames + BLOCK_FRAMES * 4);
+    let mut in_l_buf = [0.0_f32; BLOCK_FRAMES];
+    let mut in_r_buf = [0.0_f32; BLOCK_FRAMES];
+
+    // 3. Feed `src_frames + latency` frames unconditionally before starting tail silence detection.
+    let mut pos = 0usize;
+    while pos < mandatory_frames {
+        let n = (mandatory_frames - pos).min(BLOCK_FRAMES);
+        for i in 0..n {
+            let idx = pos + i;
+            if idx < src_frames {
+                in_l_buf[i] = l[idx];
+                in_r_buf[i] = r[idx];
+            } else {
+                in_l_buf[i] = 0.0;
+                in_r_buf[i] = 0.0;
+            }
+        }
+        player.block(&in_l_buf[..n], &in_r_buf[..n])?;
+        wet_l.extend(player.out_l[..n].iter().copied().map(sanitize_f32));
+        wet_r.extend(player.out_r[..n].iter().copied().map(sanitize_f32));
+        pos += n;
+    }
+
+    // 4. Capture reverb/delay tail up to MAX_TAIL_SECS, stopping early after 0.25 s < -60 dBFS.
+    let mut tail_fed = 0usize;
+    let mut quiet_run = 0usize;
+    while tail_fed < max_tail_frames && quiet_run < quiet_target_frames {
+        let n = (max_tail_frames - tail_fed).min(BLOCK_FRAMES);
+        player.block(&[0.0; BLOCK_FRAMES][..n], &[0.0; BLOCK_FRAMES][..n])?;
+        for i in 0..n {
+            let l = sanitize_f32(player.out_l[i]);
+            let r = sanitize_f32(player.out_r[i]);
+            wet_l.push(l);
+            wet_r.push(r);
+            if l.abs().max(r.abs()) < TAIL_SILENCE_LINEAR {
+                quiet_run += 1;
+            } else {
+                quiet_run = 0;
+            }
+        }
+        tail_fed += n;
+    }
+    // With another delay than at the start, the sound would be early or late.
+    if player.effect.latency_samples() != raw_latency {
+        return Err(NotPlayed::Restarted);
+    }
+    Ok(Wet { l: wet_l, r: wet_r, latency })
+}
+
+/// Gives effects that were just loaded, or got other settings, the time to get ready. `None` once
+/// `cancel` is set: they may not be ready then.
+pub(crate) fn warm_up(slots: &[ActiveVstJobSlot], sample_rate: u32, cancel: &AtomicBool) -> Option<()> {
+    let silence = [0.0_f32; BLOCK_FRAMES];
+    let (mut out_l, mut out_r) = (silence, silence);
+    let ctx = ShmProcessContext { sample_rate: f64::from(sample_rate), ..ShmProcessContext::default() };
+    let began = Instant::now();
+    let mut ready_since = began;
+    while !slots.is_empty() && ready_since.elapsed() < WARM_UP && began.elapsed() < MAX_RESTART {
+        if cancel.load(Ordering::Acquire) {
+            return None;
+        }
+        for slot in slots {
+            let mut effect = slot.processor.lock().unwrap_or_else(|e| e.into_inner());
+            effect.set_timeout_override_ms(Some(OFFLINE_TIMEOUT_MS));
+            if !effect.process_audio_block(ctx.sample_rate, Some(&ctx), &silence, &silence, &mut out_l, &mut out_r, false) && effect.is_restarting() {
+                ready_since = Instant::now();
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    Some(())
+}
+
 /// Runs `clip` through the active Sample Editor VST3 chain offline with silence-settle/flush,
 /// bounded latency compensation, up to +4 s reverb/delay tail capture (-60 dB trim + 3 ms tail fade),
 /// per-slot wet/dry blend, and abort-on-first-timeout dry fallback.
@@ -106,129 +289,30 @@ pub(crate) fn process_clip_through_vst3_chain(clip: AudioClip, slots: &[ActiveVs
     }
 
     let mut reports = Vec::with_capacity(slots.len());
-    let zero_block = [0.0_f32; BLOCK_FRAMES];
-    let mut out_l = [0.0_f32; BLOCK_FRAMES];
-    let mut out_r = [0.0_f32; BLOCK_FRAMES];
-
     for slot in slots {
-        if cancel.load(Ordering::Acquire) {
-            return None;
-        }
-        let mut proc = slot.processor.lock().unwrap_or_else(|e| e.into_inner());
-        proc.set_timeout_override_ms(Some(OFFLINE_TIMEOUT_MS));
-
-        let mut ctx = ShmProcessContext {
-            state_flags: CTX_FLAG_PLAYING | CTX_FLAG_TEMPO_VALID | CTX_FLAG_TIME_SIG_VALID,
-            sample_rate: f64::from(sr),
-            tempo: 120.0,
-            project_time_samples: 0,
-            ..ShmProcessContext::default()
+        let mut effect = slot.processor.lock().unwrap_or_else(|e| e.into_inner());
+        effect.set_timeout_override_ms(Some(OFFLINE_TIMEOUT_MS));
+        let mut replays = 0;
+        let played = loop {
+            match play(effect.as_mut(), &slot.name, sr, &cur_l, &cur_r, cancel) {
+                Err(NotPlayed::Restarted) if replays < MAX_REPLAYS => replays += 1,
+                played => break played,
+            }
         };
-
-        // 1. Silence settle/flush pass: drain residual reverb/delay tail and settle parameter smoothers.
-        let max_settle_blocks = ((MAX_SETTLE_SECS * f64::from(sr)) / BLOCK_FRAMES as f64).ceil().max(MIN_SETTLE_BLOCKS as f64) as usize;
-        let mut quiet_settle_blocks = 0usize;
-        let mut aborted_err: Option<String> = None;
-        for b in 0..max_settle_blocks {
-            if cancel.load(Ordering::Acquire) {
-                return None;
+        let raw_latency = effect.latency_samples();
+        let Wet { l: wet_l, r: wet_r, latency } = match played {
+            Ok(wet) => wet,
+            Err(NotPlayed::Cancelled) => return None,
+            Err(why) => {
+                let error = match why {
+                    NotPlayed::Failed(error) => error,
+                    _ => format!("{} kept restarting itself (using dry audio).", slot.name),
+                };
+                reports.push(VstSlotRunReport { slot_id: slot.slot_id.clone(), error: Some(error), latency_samples: raw_latency });
+                continue;
             }
-            if !proc.process_audio_block(f64::from(sr), Some(&ctx), &zero_block, &zero_block, &mut out_l, &mut out_r, false) {
-                aborted_err = Some(format!("{} timed out or stopped responding (using dry audio).", slot.name));
-                break;
-            }
-            ctx.project_time_samples += BLOCK_FRAMES as i64;
-            if block_peak(&out_l, &out_r) < SETTLE_SILENCE_LINEAR {
-                quiet_settle_blocks += 1;
-            } else {
-                quiet_settle_blocks = 0;
-            }
-            if b + 1 >= MIN_SETTLE_BLOCKS && quiet_settle_blocks >= 2 {
-                break;
-            }
-        }
-
-        if let Some(err) = aborted_err {
-            reports.push(VstSlotRunReport { slot_id: slot.slot_id.clone(), error: Some(err), latency_samples: 0 });
-            continue;
-        }
-
-        // 2. Clamp plugin latency to 2.0 s to guard against buggy third-party plugins.
-        let raw_latency = proc.latency_samples();
-        let latency = (raw_latency as usize).min((sr as usize).saturating_mul(2));
+        };
         let src_frames = cur_l.len();
-        let mandatory_frames = src_frames.saturating_add(latency);
-        let max_tail_frames = (MAX_TAIL_SECS * f64::from(sr)).round() as usize;
-        let quiet_target_frames = (TAIL_QUIET_SECS * f64::from(sr)).round().max(1.0) as usize;
-
-        let mut wet_l = Vec::with_capacity(mandatory_frames + BLOCK_FRAMES * 4);
-        let mut wet_r = Vec::with_capacity(mandatory_frames + BLOCK_FRAMES * 4);
-        let mut in_l_buf = [0.0_f32; BLOCK_FRAMES];
-        let mut in_r_buf = [0.0_f32; BLOCK_FRAMES];
-
-        // 3. Feed `src_frames + latency` frames unconditionally before starting tail silence detection.
-        let mut pos = 0usize;
-        while pos < mandatory_frames {
-            if cancel.load(Ordering::Acquire) {
-                return None;
-            }
-            let n = (mandatory_frames - pos).min(BLOCK_FRAMES);
-            for i in 0..n {
-                let idx = pos + i;
-                if idx < src_frames {
-                    in_l_buf[i] = cur_l[idx];
-                    in_r_buf[i] = cur_r[idx];
-                } else {
-                    in_l_buf[i] = 0.0;
-                    in_r_buf[i] = 0.0;
-                }
-            }
-            if !proc.process_audio_block(f64::from(sr), Some(&ctx), &in_l_buf[..n], &in_r_buf[..n], &mut out_l[..n], &mut out_r[..n], false) {
-                aborted_err = Some(format!("{} timed out or stopped responding (using dry audio).", slot.name));
-                break;
-            }
-            ctx.project_time_samples += n as i64;
-            wet_l.extend(out_l[..n].iter().copied().map(sanitize_f32));
-            wet_r.extend(out_r[..n].iter().copied().map(sanitize_f32));
-            pos += n;
-        }
-
-        if let Some(err) = aborted_err {
-            reports.push(VstSlotRunReport { slot_id: slot.slot_id.clone(), error: Some(err), latency_samples: raw_latency });
-            continue;
-        }
-
-        // 4. Capture reverb/delay tail up to MAX_TAIL_SECS, stopping early after 0.25 s < -60 dBFS.
-        let mut tail_fed = 0usize;
-        let mut quiet_run = 0usize;
-        while tail_fed < max_tail_frames && quiet_run < quiet_target_frames {
-            if cancel.load(Ordering::Acquire) {
-                return None;
-            }
-            let n = (max_tail_frames - tail_fed).min(BLOCK_FRAMES);
-            if !proc.process_audio_block(f64::from(sr), Some(&ctx), &zero_block[..n], &zero_block[..n], &mut out_l[..n], &mut out_r[..n], false) {
-                aborted_err = Some(format!("{} timed out during tail capture (using dry audio).", slot.name));
-                break;
-            }
-            ctx.project_time_samples += n as i64;
-            for i in 0..n {
-                let l = sanitize_f32(out_l[i]);
-                let r = sanitize_f32(out_r[i]);
-                wet_l.push(l);
-                wet_r.push(r);
-                if l.abs().max(r.abs()) < TAIL_SILENCE_LINEAR {
-                    quiet_run += 1;
-                } else {
-                    quiet_run = 0;
-                }
-            }
-            tail_fed += n;
-        }
-
-        if let Some(err) = aborted_err {
-            reports.push(VstSlotRunReport { slot_id: slot.slot_id.clone(), error: Some(err), latency_samples: raw_latency });
-            continue;
-        }
 
         // 5. Discard initial `latency` wet frames, blend Wet/Dry, and trim trailing silence beyond `src_frames`.
         let aligned_l = if latency < wet_l.len() { &wet_l[latency..] } else { &[] };
@@ -295,4 +379,99 @@ fn block_peak(l: &[f32], r: &[f32]) -> f32 {
 #[inline]
 fn sanitize_f32(v: f32) -> f32 {
     if v.is_finite() { v } else { 0.0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+
+    /// Restarts itself when it gets one of these blocks. It then plays nothing for `away`, and
+    /// comes back with 100 samples more delay and nothing in it.
+    struct Restarting {
+        blocks: Vec<usize>,
+        away: Duration,
+        block: usize,
+        back_at: Option<Instant>,
+        delay: VecDeque<f32>,
+    }
+
+    impl SampleFxProcessor for Restarting {
+        fn latency_samples(&self) -> u32 {
+            self.delay.len() as u32
+        }
+        fn take_restart_flags(&mut self) -> u32 {
+            0
+        }
+        fn is_restarting(&self) -> bool {
+            self.back_at.is_some()
+        }
+        fn set_timeout_override_ms(&mut self, _: Option<u32>) {}
+        fn process_audio_block(
+            &mut self,
+            _: f64,
+            _: Option<&ShmProcessContext>,
+            in_l: &[f32],
+            _: &[f32],
+            out_l: &mut [f32],
+            out_r: &mut [f32],
+            _: bool,
+        ) -> bool {
+            if self.back_at.is_none() {
+                self.block += 1;
+                self.back_at = self.blocks.contains(&self.block).then(|| Instant::now() + self.away);
+            }
+            if let Some(back_at) = self.back_at {
+                if Instant::now() < back_at {
+                    out_l.fill(0.0);
+                    out_r.fill(0.0);
+                    return false;
+                }
+                self.back_at = None;
+                self.delay = VecDeque::from(vec![0.0; self.delay.len() + 100]);
+            }
+            for ((l, r), input) in out_l.iter_mut().zip(out_r).zip(in_l) {
+                self.delay.push_back(*input);
+                *l = self.delay.pop_front().unwrap();
+                *r = *l;
+            }
+            true
+        }
+    }
+
+    fn sound() -> AudioClip {
+        AudioClip { samples: (0..3000).map(|i| 0.8 - i as f32 / 5000.0).collect(), channels: 1, sample_rate: 44_100 }
+    }
+
+    /// The left side of the sound after an effect that restarts itself, and what went wrong.
+    fn run(blocks: &[usize], away: Duration) -> (Vec<f32>, Option<String>) {
+        let effect = Restarting { blocks: blocks.to_vec(), away, block: 0, back_at: None, delay: VecDeque::new() };
+        let slot = ActiveVstJobSlot { slot_id: "fx".into(), name: "Drive".into(), wet_dry: 1.0, processor: Arc::new(Mutex::new(Box::new(effect))) };
+        let (clip, mut reports) = process_clip_through_vst3_chain(sound(), &[slot], &AtomicBool::new(false)).unwrap();
+        (clip.samples.iter().step_by(2).copied().collect(), reports.remove(0).error)
+    }
+
+    #[test]
+    fn a_sound_stays_whole_when_the_effect_restarts_itself() {
+        let away = Duration::from_millis(20);
+        // With the first block, as after it got its settings. In the sound, once and twice. And
+        // back at once, so that only its delay changes.
+        for (blocks, away) in [(&[1][..], away), (&[2], away), (&[5], away), (&[5, 12], away), (&[5], Duration::ZERO)] {
+            let (heard, error) = run(blocks, away);
+            assert_eq!(error, None, "{blocks:?}");
+            assert!(heard == sound().samples, "{blocks:?} {away:?}: {} samples, the first {:?}", heard.len(), &heard[..3]);
+        }
+    }
+
+    #[test]
+    fn an_effect_that_does_not_stop_restarting_is_named_and_the_sound_stays_dry() {
+        let often: Vec<usize> = (1..100).map(|i| i * 5).collect();
+        for (blocks, away, says) in
+            [(&[1][..], Duration::from_secs(60), "Drive did not come back"), (&often, Duration::from_millis(1), "Drive kept restarting")]
+        {
+            let (heard, error) = run(blocks, away);
+            assert!(error.as_ref().is_some_and(|error| error.starts_with(says)), "{error:?}");
+            assert!(heard == sound().samples);
+        }
+    }
 }

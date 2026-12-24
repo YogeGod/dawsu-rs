@@ -61,6 +61,9 @@ constexpr int Protocol = 4;
 constexpr int MaxEvents = 1024, MaxFrames = 4096;
 constexpr uint32_t ShmFlagHasAudioIn = 1u << 0;
 constexpr uint32_t ShmFlagBypassed = 1u << 1;
+// Shm::status: 0 when the block was rendered, 1 when it was not, and this one when it was not
+// because the plug-in is restarting itself. A render plays such a block again.
+constexpr uint32_t StatusRestarting = 2;
 
 struct ShmEvent { int32_t offset; uint8_t status, data1, data2, pad; };
 struct ShmProcessContext
@@ -1097,7 +1100,7 @@ void AudioThread(Shm* shm, HANDLE req, HANDLE done, HANDLE parent)
                 memset(shm->left, 0, frames * sizeof(float));
                 memset(shm->right, 0, frames * sizeof(float));
             }
-            shm->status.store(0, std::memory_order_release);
+            shm->status.store(StatusRestarting, std::memory_order_release);
             shm->doneSeq.store(reqSeq, std::memory_order_release);
             SetEvent(done);
             continue;

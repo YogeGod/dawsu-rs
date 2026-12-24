@@ -24,6 +24,8 @@ pub const MAX_FRAMES: usize = 4096;
 pub const SHM_FLAG_HAS_AUDIO_IN: u32 = 1 << 0;
 /// `ShmBlock::flags`: host requests plug-in bypass (preferring `ParameterInfo::kIsBypass`).
 pub const SHM_FLAG_BYPASSED: u32 = 1 << 1;
+/// `ShmBlock::status` of a block that was not rendered because the plug-in is restarting itself.
+pub const STATUS_RESTARTING: u32 = 2;
 
 /// `ShmProcessContext::state_flags` (matches Steinberg `Vst::ProcessContext::StatesAndFlags`).
 pub const CTX_FLAG_PLAYING: u32 = 1 << 1;
@@ -97,7 +99,7 @@ pub struct ShmBlock {
     pub event_count: i32,
     pub request_seq: AtomicU32,
     pub done_seq: AtomicU32,
-    /// `0` when rendered, `1` when not rendered (silence).
+    /// `0` when rendered, `1` or [`STATUS_RESTARTING`] when not rendered (silence).
     pub status: AtomicU32,
     /// Bitset of `SHM_FLAG_*`.
     pub flags: AtomicU32,
@@ -900,6 +902,14 @@ mod tests {
             count >= 2,
             "native/vst3-host/host.cpp must set data.processMode = offline ? kOffline : kRealtime in Block() and Block::Process(); found {count}"
         );
+    }
+
+    #[test]
+    fn host_cpp_says_when_a_block_was_not_rendered_because_of_a_restart() {
+        let host_cpp = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native/vst3-host/host.cpp");
+        let source = std::fs::read_to_string(&host_cpp).expect("read native/vst3-host/host.cpp");
+        assert!(source.contains(&format!("constexpr uint32_t StatusRestarting = {STATUS_RESTARTING};")));
+        assert!(source.contains("shm->status.store(StatusRestarting, std::memory_order_release);"));
     }
 
     #[test]
