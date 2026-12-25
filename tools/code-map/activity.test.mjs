@@ -1,0 +1,182 @@
+// The paths of the agents: real worktrees, and logs written the way Claude, Codex and Gemini write them.
+// Run: node --test tools/code-map/activity.test.mjs
+
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { after, before, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
+import { startServer } from "./server.mjs";
+
+const temp = realpathSync.native(mkdtempSync(join(tmpdir(), "code-map-steps-")));
+const repo = join(temp, "repo");
+const work = join(temp, "work");
+const logs = ["claude", "codex", "gemini"].map((kind) => ({ kind, folder: join(temp, "logs", kind) }));
+const ONE = "crates/a/src/one.rs";
+const TWO = "crates/a/src/two.rs";
+let server;
+let page;
+
+const git = (folder, ...args) => execFileSync("git", args, { cwd: folder, stdio: "pipe", windowsHide: true });
+function write(file, text) {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text);
+}
+async function until(what, check) {
+  for (const end = Date.now() + 10_000; Date.now() < end; await sleep(20)) if (check()) return;
+  assert.fail(`waited 10 seconds for: ${what}`);
+}
+
+/** Every byte a visitor gets, and the events with steps in it. */
+async function visit() {
+  const visitor = { bytes: "" };
+  const answer = await new Promise((done, fail) => request(`${server.url}events`, done).on("error", fail).end());
+  answer.on("error", () => {}).setEncoding("utf8").on("data", (text) => { visitor.bytes += text; });
+  visitor.events = () => [...visitor.bytes.matchAll(/^event: steps\ndata: (.*)\n\n/gm)].map((match) => JSON.parse(match[1]));
+  await until("the remembered steps", () => visitor.events().length);
+  return visitor;
+}
+
+const claude = (cwd, name, input, time = Date.now()) => `${JSON.stringify({
+  type: "assistant", cwd, timestamp: new Date(time).toISOString(),
+  message: { content: [{ type: "text", text: "SECRET" }, { type: "tool_use", id: "x", name, input }] },
+})}\n`;
+const codex = (item) => `${JSON.stringify({
+  timestamp: new Date().toISOString(), type: "event_msg", payload: { type: "item_completed", item: { id: "x", ...item } },
+})}\n`;
+const gemini = (...calls) => `${JSON.stringify({
+  created_at: new Date().toISOString(),
+  tool_calls: calls.map(([name, args]) => ({
+    name, args: Object.fromEntries(Object.entries(args).map(([key, value]) => [key, JSON.stringify(value)])),
+  })),
+})}\n`;
+
+/** Adds text to a log and gives the steps up to the marker step that follows it: `agent branch task path`. */
+async function stepsOf(kind, name, text) {
+  const from = page.events().length;
+  appendFileSync(join(temp, "logs", kind, name), text);
+  // Another agent looks at a file nobody else touches, after the server has read the text.
+  const isMark = (step) => step.path === "crates/a/src/mark.rs";
+  const steps = () => page.events().slice(from).flatMap((event) => event.steps);
+  await sleep(150);
+  appendFileSync(join(temp, "logs/claude/mark.jsonl"), claude(repo, "Read", { file_path: join(repo, "crates/a/src/mark.rs") }));
+  await until("the marker step", () => steps().some(isMark));
+  return steps().filter((step) => !isMark(step)).map((step) => `${step.branch} ${step.task} ${step.path}`);
+}
+
+before(async () => {
+  mkdirSync(repo);
+  git(repo, "init", "-qb", "main");
+  for (const path of [ONE, TWO, "crates/a/src/mark.rs", "apps/native/src/main.rs", "tools/x.mjs"]) write(join(repo, path), "a\n");
+  write(join(repo, "SECRET-notes.md"), "a\n");
+  git(repo, "add", "-A");
+  git(repo, "-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "x");
+  git(repo, "update-ref", "refs/remotes/origin/main", "main");
+  git(repo, "worktree", "add", "-qb", "feat/work", work);
+  for (const { folder } of logs) mkdirSync(folder, { recursive: true });
+  write(join(temp, "index.html"), "");
+  server = await startServer({ repo, port: 0, audit: join(temp, "none.json"), page: join(temp, "index.html"), logs });
+  await server.settle(); // a branch is known after the first look
+  page = await visit();
+});
+
+after(async () => {
+  await server?.close();
+  rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+
+test("the log of each tool gives the steps of its agent", async () => {
+  const [first, second] = [claude(work, "Edit", { file_path: join(work, ONE) }), claude(work, "Write", { file_path: join(work, "crates/a/src/deep/new.rs") })];
+  assert.deepEqual(await stepsOf("claude", "one.jsonl", claude(work, "Read", { file_path: join(work, TWO) })
+    + claude(work, "Grep", { pattern: "SECRET", path: join(work, "crates/a") }) + first + second.slice(0, 40)),
+  [`feat/work read ${TWO}`, "feat/work search crates/a", `feat/work edit ${ONE}`]);
+  assert.deepEqual(await stepsOf("claude", "one.jsonl", second.slice(40)), ["feat/work edit crates/a/src"], "the second half of a line");
+
+  assert.deepEqual(await stepsOf("codex", "two.jsonl", codex({ type: "CommandExecution", cwd: pathToFileURL(work).href, command: ["bash", "-lc", `cat ${ONE}`] })
+    + codex({ type: "FileChange", changes: { [join(repo, TWO)]: { type: "update", unified_diff: "SECRET" } } })),
+  [`feat/work read ${ONE}`, `main edit ${TWO}`]);
+
+  mkdirSync(join(temp, "logs/gemini/chat"));
+  assert.deepEqual(await stepsOf("gemini", "chat/transcript.jsonl", gemini(["read_file", { Path: join(work, ONE) }], ["edit_file", { Path: join(work, TWO) }],
+    ["run_command", { CommandLine: "rg SECRET crates/a/src" }])),
+  [`feat/work read ${ONE}`, `feat/work edit ${TWO}`, "feat/work search crates/a/src"]);
+  assert.deepEqual(await stepsOf("gemini", "chat/transcript_full.jsonl", gemini(["read_file", { Path: join(work, ONE) }])), []);
+
+  const agents = new Map(page.events().flatMap((event) => event.steps).filter((step) => step.path !== "crates/a/src/mark.rs")
+    .map((step) => [`${step.agent} ${step.branch} ${step.task} ${step.path}`, step.agent]));
+  assert.equal(new Set(agents.values()).size, 3, "three logs are three agents");
+});
+
+test("commands are taken apart", async () => {
+  const slashes = work.replaceAll("\\", "/");
+  const bash = process.platform === "win32" ? slashes.replace(/^([A-Z]):/i, (_, drive) => `/${drive.toLowerCase()}`) : slashes;
+  const run = (command, cwd = work) => stepsOf("claude", "commands.jsonl", claude(cwd, "Bash", { command }));
+
+  assert.deepEqual(await run(`cd ${bash} && sed -n 1,80p ${ONE} | grep x`, repo), [`feat/work read ${ONE}`]);
+  assert.deepEqual(await run("cat one.rs && head ../../../tools/x.mjs", join(work, "crates/a/src")), [`feat/work read ${ONE}`, "feat/work read tools/x.mjs"]);
+  assert.deepEqual(await run(`git show origin/main:${ONE}; rg "a|b" crates/a/src; grep -n x ${ONE}:12`),
+    [`feat/work read ${ONE}`, "feat/work search crates/a/src", `feat/work search ${ONE}`]);
+  assert.deepEqual(await run("cargo test -p a -p dawsu-native && node --test tools/x.mjs"),
+    ["feat/work test crates/a", "feat/work test apps/native", "feat/work test tools/x.mjs"]);
+  assert.deepEqual(await run(`sed -i 's/a/b/' ${ONE} ${ONE}\nperl -pi -e 1 '${TWO}'`), [`feat/work edit ${ONE}`, `feat/work edit ${TWO}`]);
+  assert.deepEqual(await run(`cat "${join(repo, ONE)}"; cat ${TWO}; cat ${slashes}/${ONE}`, temp),
+    [`main read ${ONE}`, `main read ${TWO}`, `feat/work read ${ONE}`], "two worktrees in one log");
+  assert.deepEqual(await run(`cat ${ONE}; cargo test -p a`, temp), [], "another project with the same folder names");
+});
+
+test("nothing private leaves, and a new visitor gets the last 5 minutes", async () => {
+  write(join(temp, "SECRET-outside.rs"), "SECRET\n");
+  assert.deepEqual(await stepsOf("claude", "private.jsonl", claude(work, "Read", { file_path: join(temp, "SECRET-outside.rs") })
+    + claude(work, "Read", { file_path: join(work, "SECRET-notes.md") })
+    + claude(work, "Edit", { file_path: join(work, "SECRET-folder/SECRET.rs"), new_string: "SECRET" })
+    + claude(work, "Grep", { path: join(work, "SECRET-folder") })
+    + claude(work, "Bash", { command: `SECRET=1 cat SECRET-notes.md ../SECRET-outside.rs crates/a/SECRET.rs && echo SECRET ${ONE}`, description: "SECRET" })
+    + "SECRET is no JSON\n"
+    + claude(work, "Read", { file_path: join(work, TWO) }, Date.now() - 6 * 60_000)), [`feat/work read ${ONE}`]);
+
+  const late = await visit();
+  const all = page.events().flatMap((event) => event.steps);
+  assert.equal(late.events()[0].first, true);
+  assert.deepEqual(late.events()[0].steps, all.sort((a, b) => a.time - b.time));
+  assert.deepEqual(Object.keys(all[0]), ["agent", "branch", "task", "path", "time"]);
+  for (const secret of ["secret", basename(temp).toLowerCase()]) assert.ok(!(page.bytes + late.bytes).toLowerCase().includes(secret), `${secret} left the server`);
+});
+
+test("a file that a script changes becomes an edit of the agent that named it", async () => {
+  const command = `python - <<'EOF'\nopen('${ONE}', 'w').write('b')\nEOF\nnode tools/verify-handoff.mjs tools/x.mjs`;
+  assert.deepEqual(await stepsOf("claude", "script.jsonl", claude(work, "Bash", { command })),
+    [`feat/work read ${ONE}`, "feat/work test tools/x.mjs"]);
+  const from = page.events().length;
+  const { agent } = page.events().flatMap((event) => event.steps).findLast((step) => step.path === ONE);
+
+  write(join(work, "crates/a/src/unnamed.rs"), "b\n");
+  write(join(work, "apps/native/src/main.rs"), "b\n");
+  write(join(work, ONE), "b\n");
+  await until("the edit", () => page.events().length > from);
+  await server.settle();
+  write(join(work, ONE), "c\n"); // the newest step is an edit already
+  await server.settle();
+  assert.deepEqual(await stepsOf("claude", "script.jsonl", ""), []);
+  const steps = page.events().slice(from).flatMap((event) => event.steps).filter((step) => step.path !== "crates/a/src/mark.rs");
+  assert.deepEqual(steps.map(({ time, ...step }) => step), [{ agent, branch: "feat/work", task: "edit", path: ONE }]);
+});
+
+test("a log line that comes after the change still makes it an edit", async () => {
+  const file = "apps/native/src/main.rs";
+  const times = () => [...page.bytes.matchAll(/"branch":"feat\/work","path":"apps\/native\/src\/main\.rs","time":(\d+)/g)].map((match) => Number(match[1]));
+  const before = times().length;
+  write(join(work, file), "late\n");
+  await until("the change", () => times().length > before);
+  const changed = times().at(-1);
+  const read = (time) => stepsOf("claude", "late.jsonl", claude(work, "Read", { file_path: join(work, file) }, time));
+
+  assert.deepEqual(await read(changed + 1), [`feat/work read ${file}`], "named after the change");
+  assert.deepEqual(await read(changed - 1), [`feat/work read ${file}`, `feat/work edit ${file}`]);
+  const steps = page.events().flatMap((event) => event.steps).filter((step) => step.path === file);
+  assert.deepEqual(steps.map((step) => step.time), [changed + 1, changed - 1, changed]);
+  assert.equal(new Set(steps.map((step) => step.agent)).size, 1);
+});

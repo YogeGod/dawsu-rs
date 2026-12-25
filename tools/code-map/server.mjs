@@ -10,10 +10,11 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync, watch } from "node:fs";
 import { createServer } from "node:http";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, posix, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
+import { followLogs, realLogs, REMEMBER_MS } from "./activity.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -148,11 +149,12 @@ function auditCounts(file, onMap) {
 }
 
 export async function startServer({
-  repo = resolve(here, "../.."), port = 7270, audit = join(here, "audit.json"), page = join(here, "index.html"),
+  repo = resolve(here, "../.."), port = 7270, audit = join(here, "audit.json"), page = join(here, "index.html"), logs = [],
 } = {}) {
   const trees = new Map(); // folder -> worktree
   const visitors = new Set();
   let remembered = [];
+  let steps = [];
   let main = { commit: "", ids: new Map() };
   let mapText = "";
   let commonDir;
@@ -167,6 +169,27 @@ export async function startServer({
   }
   const sendAll = (name, text) => visitors.forEach((visitor) => send(visitor, name, text));
   const changesText = (first, changes) => JSON.stringify({ first, watching: trees.size, changes });
+
+  const recentSteps = () => steps.filter((step) => step.time > Date.now() - REMEMBER_MS).sort((a, b) => a.time - b.time).slice(-500);
+  // An edit made by a script looks like reading in the log, so the agent that named the file last made it.
+  // The log line often comes after the change, so only the times count.
+  function editOf({ branch, path, time }) {
+    const step = steps.findLast((other) => other.branch === branch && other.path === path && other.time <= time);
+    return step && step.task !== "edit" && time - step.time < 60_000 ? { ...step, task: "edit", time } : null;
+  }
+  function addSteps(more, changes = remembered) {
+    steps = [...steps, ...more];
+    steps = recentSteps();
+    for (const change of changes) {
+      const edit = editOf(change);
+      if (!edit) continue;
+      const later = more.findIndex((step) => step.time > edit.time);
+      more.splice(later < 0 ? more.length : later, 0, edit);
+      steps.push(edit);
+      steps = recentSteps();
+    }
+    if (more.length) sendAll("steps", JSON.stringify({ first: false, steps: more }));
+  }
 
   // ---- The map of origin/main ----
 
@@ -200,7 +223,11 @@ export async function startServer({
       if (!path || lines === "-" || !CODE.test(path)) continue;
       files.push({ path, lines: Number(lines), kind: kindOf(path), changed: changed.get(path) ?? 0 });
     }
-    main = { commit, ids, files, time: time * 1000 };
+    const known = new Map(); // every file and folder on the map, for the paths of the agents
+    for (const { path } of files) {
+      for (let part = path; part !== "."; part = posix.dirname(part)) known.set(process.platform === "win32" ? part.toLowerCase() : part, part);
+    }
+    main = { commit, ids, files, known, time: time * 1000 };
   }
 
   // ---- One worktree ----
@@ -276,6 +303,7 @@ export async function startServer({
         const changes = paths.map((path) => ({ branch: now.branch, path, time: Date.now() }));
         remembered = [...remembered, ...changes].slice(-200);
         sendAll("changes", changesText(false, changes));
+        addSteps([], changes);
       }
     } catch (error) {
       tree.failed = true; // the next poll tries again
@@ -419,6 +447,7 @@ export async function startServer({
     answer.on("close", () => visitors.delete(answer));
     send(answer, "map", mapText);
     send(answer, "changes", changesText(true, remembered));
+    if (logs.length) send(answer, "steps", JSON.stringify({ first: true, steps: recentSteps() }));
     visitors.add(answer);
   });
 
@@ -426,6 +455,13 @@ export async function startServer({
   await poll();
   if (!mapText) throw new Error("There is no map of origin/main.");
   await new Promise((done, fail) => http.once("error", fail).listen(port, "127.0.0.1", done));
+  const stopLogs = followLogs(logs, {
+    trees,
+    known: () => main.known,
+    // Right after the start a worktree may still wait for its first look.
+    branch: (tree) => (tree.last ? tree.last.branch : branchOf(tree, readFileSync(join(tree.gitDir, "HEAD"), "utf8"))),
+    report: addSteps,
+  });
   const timers = [setInterval(poll, 2000), setInterval(() => visitors.forEach((visitor) => visitor.write(": ping\n\n")), 25_000)];
 
   return {
@@ -433,6 +469,7 @@ export async function startServer({
     async close() {
       closed = true;
       timers.forEach(clearInterval);
+      stopLogs();
       await polls;
       const looking = [...trees.values()].map((tree) => tree.looking);
       [...trees.values()].forEach(drop);
@@ -463,7 +500,7 @@ async function main() {
   });
   const port = Number(values.port);
   try {
-    const server = await startServer({ port, audit: values.audit && resolve(values.audit) });
+    const server = await startServer({ port, audit: values.audit && resolve(values.audit), logs: realLogs() });
     console.log(`The code map is running: ${server.url}\nPress Ctrl+C to stop it.`);
     if (values.open) openInBrowser(server.url);
   } catch (error) {

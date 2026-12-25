@@ -5,6 +5,11 @@ grouped by crate and folder. When an agent changes a file in any work folder (gi
 repo on the PC, its box lights up, and the list beside the map shows the branch, the file and the time.
 Files that git writes itself (checkouts, merges, rebases, stashes) stay dark.
 
+The map also draws the path of every agent at work: a light runs from file to file, with a color and a line
+of its own for reading, searching, editing and testing. The paths come from the step logs that Claude Code,
+Codex and Antigravity (Gemini) keep on the PC. A step can come a few seconds late, and Codex reports a
+command only when it is done. Other programs show up only when they change a file.
+
 ## On the PC with the work folders (Windows)
 
 1. Double-click `tools\code-map\start.cmd`. A small window opens, then the map in the browser:
@@ -75,11 +80,14 @@ map with `node tools/code-map/server.mjs --audit <file>`.
 ## What leaves the PC
 
 Only this: file paths inside the repo, line counts, branch names and times, whether a file is app, test or
-tool, and how many audit findings it has. Never code, commit texts, names of people or folders of the PC.
+tool, how many audit findings it has, and the steps of the agents: the file or folder, and whether they read,
+search, edit or test there. Each agent is only a number. Never code, commands, conversations, commit texts,
+names of people or folders of the PC.
 
 The server only reads. It writes nothing into a work folder or into git, listens only on `127.0.0.1`, and
-answers only for that address and for names of Tailscale (`.ts.net`).
+answers only for that address and for names of Tailscale (`.ts.net`). The step logs of the agents also hold
+private conversations. The server takes nothing from them but the kind of step and a path that is on the map.
 
 ## Test
 
-`node --test tools/code-map/server.test.mjs` (not part of `tools/verify-handoff.mjs` or GitHub's checks)
+`node --test "tools/code-map/*.test.mjs"` (under a minute; not part of `tools/verify-handoff.mjs` or GitHub's checks)

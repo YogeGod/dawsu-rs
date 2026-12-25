@@ -28,6 +28,8 @@ h1 { font-size: 15px; font-weight: 600; color: var(--text); }
 #legend { display: flex; flex-wrap: wrap; gap: 4px 16px; min-height: 18px; font-size: 12px; color: var(--secondary); }
 #legend span { white-space: nowrap; }
 #legend i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; vertical-align: -1px; }
+#agents { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-left: auto; font-size: 12px; color: var(--secondary); }
+#agents i { display: inline-block; width: 20px; margin-right: 6px; vertical-align: 3px; }
 #legend b { margin-left: 6px; font-weight: 400; color: var(--muted); }
 nav { grid-area: path; display: flex; flex-wrap: wrap; align-items: center; padding: 4px 4px; color: var(--muted); }
 nav button { padding: 3px 8px; border-radius: 3px; }
@@ -35,6 +37,7 @@ nav button:hover { background: #303036; color: var(--text); }
 nav button:last-child { color: var(--text); font-weight: 500; }
 #map { grid-area: map; position: relative; min-height: 0; margin: 0 8px 8px; }
 canvas { position: absolute; width: 100%; height: 100%; }
+#lights { pointer-events: none; }
 aside { grid-area: list; display: flex; flex-direction: column; min-height: 0; background: var(--panel); border-left: 1px solid var(--border); }
 aside > div { padding: 10px 12px; border-bottom: 1px solid var(--border); }
 h2 { font-size: 13px; font-weight: 600; }
@@ -52,11 +55,11 @@ li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #tip { position: fixed; left: 0; top: 0; max-width: min(420px, calc(100vw - 16px)); padding: 8px 10px; background: var(--panel); border: 1px solid var(--major); border-radius: 4px; box-shadow: 0 6px 20px #0009; pointer-events: none; font-size: 12px; color: var(--secondary); overflow-wrap: anywhere; }
 #tip div:first-child { color: var(--text); font-weight: 500; }
 /* One line of its own for the legend, so that the map keeps its size when the colors change. */
-@media (max-width: 1300px) { #legend { flex-basis: 100%; } }
+@media (max-width: 1700px) { #legend { flex-basis: 100%; order: 1; } }
 @media (max-width: 700px) {
   body { grid-template: auto auto auto minmax(0, 3fr) minmax(0, 2fr) / minmax(0, 1fr); grid-template-areas: "top" "tools" "path" "map" "list"; }
   aside { border-left: 0; border-top: 1px solid var(--border); }
-  #status { margin-left: 0; }
+  #status, #agents { margin-left: 0; }
   .pick label { padding: 4px 7px; font-size: 12px; }
 }
 </style>
@@ -67,9 +70,9 @@ li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   <span id="size"></span><span id="main"></span><span id="watching"></span>
   <span id="status" role="status">Connecting…</span>
 </header>
-<div id="tools"><fieldset class="pick" id="pick" aria-label="Colors"></fieldset><div id="legend"></div></div>
+<div id="tools"><fieldset class="pick" id="pick" aria-label="Colors"></fieldset><div id="legend"></div><div id="agents">Agents:</div></div>
 <nav aria-label="Where you are"></nav>
-<div id="map"><canvas role="img" aria-label="Map of all code files"></canvas></div>
+<div id="map"><canvas role="img" aria-label="Map of all code files"></canvas><canvas id="lights" aria-hidden="true"></canvas></div>
 <aside>
   <div><h2 id="heading">Live changes</h2><p>A box on the map glows for 5 minutes after a change.</p></div>
   <p id="empty">Nothing yet. Changes will show up here as soon as somebody saves a file.</p>
@@ -133,11 +136,11 @@ function build(data) {
   for (const g of groups.values()) g.kids.sort((a, b) => b.size - a.size);
   for (const a of data.audit ?? []) if (files.has(a.path)) files.get(a.path).audit = a;
 }
-// The box of a path. A file that is not on the map yet belongs to its deepest folder that is.
+// The box of a file or folder. A file that is not on the map yet belongs to its deepest folder that is.
 function nodeOf(path) {
   if (files.has(path)) return files.get(path);
-  for (let i = path.lastIndexOf("/"); i > 0; i = path.lastIndexOf("/", i - 1)) if (groups.has(path.slice(0, i))) return groups.get(path.slice(0, i));
-  return !TOP.test(path) && groups.get("*") || root;
+  for (let i = path.length; i > 0; i = path.lastIndexOf("/", i - 1)) if (groups.has(path.slice(0, i))) return groups.get(path.slice(0, i));
+  return !TOP.test(path) && !/^(crates|apps|native)$/.test(path) && groups.get("*") || root;
 }
 function light(change) { const node = nodeOf(change.path); if (!(node.live?.time > change.time)) node.live = change; }
 
@@ -181,9 +184,10 @@ let view, target = new Map(), boxes = [], glideStart = -Infinity, width = 0, hei
 function relayout() {
   width = canvas.clientWidth; height = canvas.clientHeight; dpr = devicePixelRatio;
   canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * dpr);
+  sky.canvas.width = canvas.width; sky.canvas.height = canvas.height;
   if (!view || !width || !height) return;
   target = layout(view, width, height); boxes = [...target.values()]; glideStart = -Infinity;
-  hover(); wake();
+  hover(); wake(); wakeLights();
 }
 const moved = (r, from, to) => { const sx = to.w / from.w, sy = to.h / from.h; return { x: to.x + (r.x - from.x) * sx, y: to.y + (r.y - from.y) * sy, w: r.w * sx, h: r.h * sy }; };
 function show(node, glide) {
@@ -290,7 +294,7 @@ function draw() {
   frame = 0;
   const now = performance.now(), wall = Date.now(), t = Math.min(1, Math.max(0, (now - glideStart) / GLIDE)), ease = 1 - (1 - t) ** 3;
   const gliding = boxes[0]?.to;
-  if (gliding && t === 1) { boxes = [...target.values()]; hover(); }
+  if (gliding && t === 1) { boxes = [...target.values()]; hover(); wakeLights(); }
   else if (gliding) for (const b of boxes) for (const k of ["x", "y", "w", "h"]) b[k] = b.from[k] + (b.to[k] - b.from[k]) * ease;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   useFont(SMALL); ctx.textBaseline = "middle";
@@ -309,6 +313,94 @@ function draw() {
   const marked = rowPath ? nodeOf(rowPath) : hovered;
   if (marked) outline(marked);
   if (t < 1 || fresh.length) wake(); else if (lit.length) timer = setTimeout(wake, 1000);
+}
+
+// ---- The paths of the agents, on a canvas of their own above the map ----
+const sky = $("#lights").getContext("2d");
+const LAP = 1600, RUN = 700, BUSY = 30e3, TAGGED = 60e3;
+const TASKS = {
+  read: { word: "reading", color: "#5ac8fa", width: 1.5, dash: [], sample: "2px solid" },
+  search: { word: "searching", color: "#b070ff", width: 4, dash: [0, 9], sample: "4px dotted" },
+  edit: { word: "editing", color: "#ffd60a", width: 4.5, dash: [], sample: "5px solid" },
+  test: { word: "testing", color: "#28b45a", width: 3, dash: [8, 8], sample: "3px dashed" },
+};
+const paths = new Map(); // agent -> its last steps, oldest first
+let lightFrame = 0, lightTimer = 0;
+function wakeLights() { clearTimeout(lightTimer); lightFrame ||= requestAnimationFrame(drawLights); }
+function addStep(step, seen) {
+  if (!TASKS[step.task]) return;
+  const steps = paths.get(step.agent) ?? [], last = steps.at(-1);
+  if (last?.path === step.path && last.task === step.task) last.time = step.time; else steps.push({ ...step, seen });
+  paths.set(step.agent, steps.slice(-8));
+}
+function curve(a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y, long = Math.hypot(dx, dy), bend = Math.min(0.18, 50 / long);
+  return long < 2 ? null : { a, b, c: { x: (a.x + b.x) / 2 - dy * bend, y: (a.y + b.y) / 2 + dx * bend } };
+}
+const along = ({ a, b, c }, t) => ["x", "y"].map(k => (1 - t) ** 2 * a[k] + 2 * t * (1 - t) * c[k] + t * t * b[k]);
+function line({ a, b, c }, task, strength) {
+  sky.globalAlpha = strength; sky.lineCap = "round"; sky.setLineDash(task.dash);
+  sky.beginPath(); sky.moveTo(a.x, a.y); sky.quadraticCurveTo(c.x, c.y, b.x, b.y);
+  for (const [more, color] of [[2.5, "#08080a"], [0, task.color]]) { sky.lineWidth = task.width + more; sky.strokeStyle = color; sky.stroke(); }
+  sky.setLineDash([]);
+}
+function runner(way, task, t) {
+  const size = task.width / 2 + 3.5;
+  sky.strokeStyle = task.color;
+  for (let i = 10; i > 0; i--) {
+    sky.globalAlpha = 1 - i / 11; sky.lineWidth = size * 2 * (1 - i / 14);
+    sky.beginPath(); sky.moveTo(...along(way, Math.max(0, t - i * 0.02))); sky.lineTo(...along(way, Math.max(0, t - (i - 1) * 0.02))); sky.stroke();
+  }
+  sky.globalAlpha = 1;
+  for (const [more, color] of [[2, "#08080a"], [0, task.color]]) { sky.fillStyle = color; sky.beginPath(); sky.arc(...along(way, t), size + more, 0, 7); sky.fill(); }
+}
+function pulse(node, task, beat) {
+  let around = node;
+  if (task === TASKS.test) while (around.parent && !isCrate(around)) around = around.parent;
+  const b = target.get(around) ?? target.get(node), r = face(task === TASKS.test ? { ...b, strip: 0 } : b);
+  const grow = b.node === view ? -2 : Math.max(1, (12 - Math.min(r.w, r.h)) / 2) + beat * 2, at = [r.x - grow, r.y - grow, r.w + 2 * grow, r.h + 2 * grow];
+  for (const [width, color] of [[5.5, "#08080a"], [3, task.color]]) { sky.globalAlpha = 0.4 + 0.6 * beat; sky.lineWidth = width; sky.strokeStyle = color; sky.beginPath(); sky.roundRect(...at, 3); sky.stroke(); }
+}
+function tag(spot, step, taken) {
+  const task = TASKS[step.task], branch = step.branch ?? "no branch", text = `${branch.length > 26 ? branch.slice(0, 25) + "…" : branch} · ${task.word}`;
+  sky.globalAlpha = 1; sky.font = SMALL; sky.textBaseline = "middle";
+  const w = sky.measureText(text).width + 26, h = 20, x = Math.max(2, Math.min(width - w - 2, spot.x + 8));
+  const y = [12, -32, 34, -54, 56, -76].map(d => spot.y + d).find(y => y >= 2 && y + h <= height - 2 && taken.every(t => x > t.x + t.w + 2 || x + w + 2 < t.x || y > t.y + h + 1 || y + h + 1 < t.y));
+  if (y === undefined) return;
+  taken.push({ x, y, w });
+  sky.fillStyle = "#151517"; sky.strokeStyle = task.color; sky.lineWidth = 1; sky.beginPath(); sky.roundRect(x, y, w, h, 3); sky.fill(); sky.stroke();
+  sky.fillStyle = task.color; sky.beginPath(); sky.arc(x + 11, y + h / 2, 4, 0, 7); sky.fill();
+  sky.fillStyle = "#f5f5f7"; sky.fillText(text, x + 20, y + h / 2 + 0.5);
+}
+function drawLights() {
+  lightFrame = 0;
+  const now = performance.now(), wall = Date.now(), newest = [], runs = [];
+  sky.setTransform(dpr, 0, 0, dpr, 0, 0); sky.globalAlpha = 1; sky.clearRect(0, 0, width, height);
+  if (!view || boxes[0]?.to) return;
+  for (const [agent, all] of paths) {
+    const steps = all.filter(s => wall - s.time < COOL);
+    if (steps.length) paths.set(agent, steps); else paths.delete(agent);
+    let before = null;
+    steps.forEach((step, i) => {
+      const node = nodeOf(step.path), b = target.get(node), r = b && face(b), spot = b && { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+      const task = TASKS[step.task], age = Math.max(0, wall - step.time), rank = steps.length - 1 - i, since = now - step.seen, busy = !rank && age < BUSY;
+      const way = before && spot && curve(before, spot);
+      if (way) line(way, task, (1 - age / COOL) * (rank ? 0.95 - 0.1 * rank : 1));
+      if (way && (busy || since < RUN)) runs.push({ way, task, t: since % LAP / RUN });
+      if (spot && !rank) newest.push({ node, spot, step, task, age, busy });
+      before = spot;
+    });
+  }
+  const beat = calm.matches ? 0.6 : 0.5 - 0.5 * Math.cos(now / LAP * 2 * Math.PI), working = newest.filter(n => n.busy), taken = [];
+  for (const n of working) pulse(n.node, n.task, beat);
+  if (!calm.matches) for (const { way, task, t } of runs) if (t < 1) runner(way, task, t);
+  for (const n of newest) if (n.age < TAGGED) tag(n.spot, n.step, taken);
+  if (!calm.matches && (runs.length || working.length)) wakeLights(); else if (paths.size) lightTimer = setTimeout(wakeLights, 1000);
+}
+for (const task of Object.values(TASKS)) {
+  const item = el("span"), sample = el("i");
+  sample.style.borderTop = `${task.sample} ${task.color}`;
+  item.append(sample, task.word); $("#agents").append(item);
 }
 
 // ---- Mouse and keyboard on the map ----
@@ -399,6 +491,12 @@ function connect() {
     for (const change of data.changes) { if (!data.first) change.seen = performance.now(); latest.set(change.path, change); light(change); addRow(change); }
     $("#empty").hidden = rows.size > 0; list.hidden = !rows.size;
     markNew(); hover();
+  });
+  events.addEventListener("steps", e => {
+    const data = JSON.parse(e.data);
+    if (data.first) paths.clear();
+    for (const step of data.steps) addStep(step, data.first ? 0 : performance.now());
+    wakeLights();
   });
 }
 connect();
