@@ -3,10 +3,12 @@
 mod capture;
 mod keysounds;
 mod listed;
+mod offers;
 mod write;
 
 pub(super) use keysounds::{SavedKeysounds, UnsavedKeysounds};
 pub(super) use listed::{archive_copies, copies_play, mapset_copies, restorable_copies};
+pub(super) use offers::{KnownOffers, offers};
 
 use super::{Document, compile_snapshot};
 use crate::tick_sounds::{TickChange, tick_changes};
@@ -748,26 +750,6 @@ pub(super) fn read_copy(path: &Path) -> Result<RecoveryCopy, String> {
         return Err("Invalid source path in the recovery copy.".into());
     }
     Ok(copy)
-}
-
-pub(super) fn offers(root: &Path) -> Result<Vec<RecoveryOffer>, String> {
-    let entries = match fs::read_dir(root.join("recovery")) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error.to_string()),
-    };
-    let mut offers = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|error| error.to_string())?;
-        if entry.file_name().to_str().is_some_and(valid_id)
-            && entry.file_type().is_ok_and(|kind| kind.is_file())
-            && let Ok(record) = read_record::<SourceOnly>(&entry.path())
-        {
-            offers.push(RecoveryOffer { source: record.checkpoint.source, ..record.offer });
-        }
-    }
-    offers.sort_by(|left, right| right.created_ms.cmp(&left.created_ms).then_with(|| left.id.cmp(&right.id)));
-    Ok(offers)
 }
 
 impl WorkingHits {

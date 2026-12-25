@@ -160,7 +160,7 @@ impl Application {
         self.recovery.autosave_generation += 1;
     }
     pub fn recovery_offers(&self) -> Result<Vec<RecoveryOffer>, String> {
-        recovery::offers(&self.shell.data_root)
+        recovery::offers(&self.shell.data_root, &mut self.recovery.known_offers.lock().unwrap_or_else(|e| e.into_inner()))
     }
     pub fn restore_recovery(&mut self, id: &str) -> Result<(), String> {
         if self.jobs.busy || self.doc_session.document.is_some() {
