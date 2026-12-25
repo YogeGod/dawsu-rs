@@ -4,6 +4,8 @@ use crate::Application;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ViewStateToken {
     view_revision: u64,
+    /// The Song, Hitsounds and Master faders.
+    bus_gain_revision: u64,
     beatmap_save_revision: u64,
     document_generation: u64,
     history_version: u64,
@@ -41,10 +43,12 @@ pub struct ViewStateToken {
 }
 
 impl ViewStateToken {
-    /// Strips transport-only playback state (`playing`) so Spacebar play/pause never forces
-    /// full scene snapshot rebuilds or static timeline cache invalidation.
+    /// Strips what only the transport and the mixer show (`playing` and the Song, Hitsounds and
+    /// Master faders), so play/pause and a fader drag never force full scene snapshot rebuilds or
+    /// static timeline cache invalidation.
     pub const fn without_transport(mut self) -> Self {
         self.playing = false;
+        self.bus_gain_revision = 0;
         self
     }
 }
@@ -54,6 +58,7 @@ impl Application {
         let doc = self.doc_session.document.as_ref();
         ViewStateToken {
             view_revision: self.editor_view.view_revision,
+            bus_gain_revision: self.playback.bus_gain_revision,
             beatmap_save_revision: self.beatmap_save_revision(),
             document_generation: self.doc_session.document_generation,
             history_version: doc.map_or(0, |d| d.composer.history.version()),

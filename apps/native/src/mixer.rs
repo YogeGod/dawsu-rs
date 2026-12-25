@@ -403,10 +403,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                             None,
                         ) {
                             match ask {
-                                StripAsk::Gain(g) => {
-                                    app.update_preferences(|p| p.song_gain = g.clamp(0.0, 1.0) as f32);
-                                    app.gains_changed();
-                                }
+                                StripAsk::Gain(g) => app.set_bus_gain(|p| p.song_gain = g.clamp(0.0, 1.0) as f32),
                                 StripAsk::CommitGain => app.save_preferences(),
                                 StripAsk::Mute => {
                                     app.update_preferences(|p| p.song_muted = !p.song_muted);
@@ -436,10 +433,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                             None,
                         ) {
                             match ask {
-                                StripAsk::Gain(g) => {
-                                    app.update_preferences(|p| p.hitsound_gain = g.clamp(0.0, 2.0) as f32);
-                                    app.gains_changed();
-                                }
+                                StripAsk::Gain(g) => app.set_bus_gain(|p| p.hitsound_gain = g.clamp(0.0, 2.0) as f32),
                                 StripAsk::CommitGain => app.save_preferences(),
                                 StripAsk::Mute => {
                                     app.update_preferences(|p| p.hitsounds_muted = !p.hitsounds_muted);
