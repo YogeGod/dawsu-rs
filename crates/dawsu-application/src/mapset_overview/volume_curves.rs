@@ -274,7 +274,7 @@ impl VolumeCurvesState {
         self.load = Some(recv);
         #[cfg(test)]
         let gates = self.gates.clone();
-        std::thread::spawn(move || {
+        let loader = std::thread::spawn(move || {
             #[cfg(test)]
             gates.note("load");
             for h in earlier {
@@ -288,6 +288,8 @@ impl VolumeCurvesState {
             }
             let _ = send.send(msg);
         });
+        // It ends after the earlier writes, so whoever waits for it waits for them.
+        self.pending.push(loader);
     }
 
     fn start_write(&mut self) {

@@ -65,15 +65,11 @@ impl Drop for WriterGuard {
     }
 }
 
-fn save_problem(error: impl std::fmt::Display) -> String {
-    format!("Stars and tags could not be saved: {error}. Your next star or tag tries again.")
-}
-
 fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(save_problem)?;
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    dawsu_foundation::safe_write::write_new(path, bytes).map_err(save_problem)
+    dawsu_foundation::safe_write::write_new(path, bytes).map_err(|e| e.to_string())
 }
 
 fn key(root_key: &str, rel_path: &str) -> String {
@@ -132,7 +128,7 @@ impl SampleTagStore {
         self.lock().state.clone().unwrap_or(TagsState::NotLoaded)
     }
 
-    /// Why the last star or tag is not in the file yet.
+    /// Why the last star or tag is not in the file yet. The next one tries again.
     pub fn save_problem(&self) -> Option<String> {
         self.lock().save_problem.clone()
     }
@@ -217,7 +213,7 @@ impl SampleTagStore {
             });
             if let Err(error) = spawned {
                 inner.writing = false;
-                inner.save_problem = Some(save_problem(error));
+                inner.save_problem = Some(error.to_string());
             }
         }
         true
@@ -318,9 +314,7 @@ mod tests {
         std::fs::write(&data, b"in the way").unwrap();
         assert!(store.toggle_favorite("e:/lib", &rels(&["a.wav"])));
         store.wait_idle();
-        let problem = store.save_problem().expect("the mapper is told");
-        assert!(problem.starts_with("Stars and tags could not be saved: "), "{problem}");
-        assert!(problem.ends_with(" Your next star or tag tries again."), "{problem}");
+        assert!(store.save_problem().is_some_and(|problem| !problem.is_empty()), "the mapper is told");
 
         std::fs::remove_file(&data).unwrap();
         assert!(store.toggle_favorite("e:/lib", &rels(&["b.wav"])));

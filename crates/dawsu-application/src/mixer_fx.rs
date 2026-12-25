@@ -568,6 +568,27 @@ Version: Diff
         assert_eq!(seen, expected);
     }
 
+    /// Some plug-ins write the same settings in other bytes each time. The steps still know each other.
+    #[test]
+    fn undo_leaves_the_knobs_alone_when_a_plug_in_writes_its_settings_anew_each_time() {
+        let (root, osu) = make_temp_mapset("undo-new-bytes");
+        let mock = Arc::new(Mutex::new(MockHostState::new(0)));
+        let mut app = open_test_app(&root, &osu, Arc::clone(&mock));
+        let added = app.mixer_fx_add_insert("song", "C:/Plugins/Eq.vst3".into(), None, None).unwrap();
+        let id = added.strips["song"][0].slot_id.clone();
+        let write = |state: &str| mock.lock().unwrap().plugins.values_mut().for_each(|plugin| plugin.state = state.into());
+        app.mixer_fx_set_bypass("song", &id, true).unwrap();
+        write("the first settings in other bytes");
+        app.mixer_fx_copy_ab("song", &id).unwrap();
+        app.mixer_fx_open_editor("song", &id).unwrap();
+        write("turned");
+        app.mixer_fx_undo().unwrap();
+        app.mixer_fx_undo().unwrap();
+        assert!(!app.mixer_fx_snapshot().strips["song"][0].bypassed, "both steps are undone");
+        assert_eq!(mock.lock().unwrap().plugins.values().map(|plugin| plugin.state.as_str()).collect::<Vec<_>>(), ["turned"]);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn what_is_set_in_an_open_window_is_kept_by_a_save_and_by_leaving_the_map() {
         let (root, osu) = make_temp_mapset("window-save");

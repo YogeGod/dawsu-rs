@@ -187,21 +187,26 @@ fn text_typed_while_a_report_is_sent_stays_in_the_box() {
     assert_eq!(with_helper(&h, |p| p.panel.report.text.clone()), "The metronome clicks late, and Undo forgets the volume");
 }
 
+/// With a picture the report is made a few frames after the click, without one at the click. What is typed right after
+/// the click is in the issue or still in the box.
 #[test]
-fn text_typed_while_the_issue_is_saved_stays_in_the_box() {
-    let scratch = Scratch::new("helper-issue-typing");
-    let mut h = tester(&scratch, Sender::with(cfg(false, false), Arc::new(Fake::default()), Arc::new(MemoryStore::default()), false));
-    with_helper(&h, |p| p.panel.report.keep_shot = false);
-    write(&mut h, "The metronome clicks late");
-    h.get_by_label(ISSUE_LABEL).scroll_to_me();
-    h.run_steps(2);
-    h.get_by_label(ISSUE_LABEL).click();
-    // The click starts the save. Its result is looked at in the next frame.
-    h.step();
-    with_helper(&h, |p| p.panel.report.text.push_str(", and Undo forgets the volume"));
-    step_until_helper(&mut h, Duration::from_secs(20), "the report saved", |p| p.panel.report.saved.is_some());
-    h.run_steps(2);
-    assert_eq!(with_helper(&h, |p| p.panel.report.text.clone()), "The metronome clicks late, and Undo forgets the volume");
+fn text_typed_while_the_issue_is_saved_is_not_lost() {
+    for picture in [false, true] {
+        let scratch = Scratch::new("helper-issue-typing");
+        let mut h = tester(&scratch, Sender::with(cfg(false, false), Arc::new(Fake::default()), Arc::new(MemoryStore::default()), false));
+        with_helper(&h, |p| p.panel.report.keep_shot = picture);
+        write(&mut h, "The metronome clicks late");
+        h.get_by_label(ISSUE_LABEL).scroll_to_me();
+        h.run_steps(2);
+        h.get_by_label(ISSUE_LABEL).click();
+        h.step();
+        with_helper(&h, |p| p.panel.report.text.push_str(", and Undo forgets the volume"));
+        step_until_helper(&mut h, Duration::from_secs(20), "the report saved", |p| p.panel.report.saved.is_some());
+        h.run_steps(2);
+        let in_issue = OPENED.with(|o| o.borrow_mut().pop()).unwrap().contains("Undo%20forgets%20the%20volume");
+        let in_box = with_helper(&h, |p| p.panel.report.text.contains("Undo forgets the volume"));
+        assert_eq!((in_issue, in_box), (picture, !picture), "picture: {picture}");
+    }
 }
 
 #[test]

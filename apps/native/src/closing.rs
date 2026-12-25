@@ -27,12 +27,28 @@ fn tidy(app: &mut Application) {
         app.set_status(format!("Session not saved: {error}"));
     }
     app.cancel_export_preview();
-    // `guard` already said why when this fails.
-    let _ = app.save_volume_curves_now();
     app.close_document();
     if !app.first_launch() {
         app.save_preferences();
     }
+}
+
+const CLOSE_AGAIN: &str = "Close dawsu! again to quit without your last volume curve changes.";
+
+/// Writes the volume curves that are not on disk yet. False when that fails: the window stays open and says why. Only
+/// once (`told`), so the next close goes through.
+fn curves_are_safe(app: &mut Application, told: &mut bool) -> bool {
+    if let Err(error) = app.save_volume_curves_now()
+        && !std::mem::replace(told, true)
+    {
+        app.set_error(Some(format!("{error} {CLOSE_AGAIN}")));
+        return false;
+    }
+    // This close answers the warning. Left on the screen, it would hold the window open after a Save or an Export.
+    if app.error().is_some_and(|error| error.ends_with(CLOSE_AGAIN)) {
+        app.clear_error();
+    }
+    true
 }
 
 /// Holds a close the app is not ready for, and asks about unsaved changes. True while asking.
@@ -44,10 +60,11 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
         } else if app.is_busy() || app.has_disk_write_in_flight() {
             // Wait for the async save and any file-writing job to finish.
         } else {
-            // What changed while it saved is not in the file yet.
+            // What changed while it saved is not in the file yet. A project counts the curves, so they come first.
+            let curves = curves_are_safe(app, &mut state.curves_not_saved);
             let unsaved = app.would_lose_work();
             state.pending_close_after_save = false;
-            if !unsaved && app.error().is_none() {
+            if curves && !unsaved && app.error().is_none() {
                 tidy(app);
                 state.allowed = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -64,16 +81,12 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
     // Once the curves are saved after all, a later failure is told again.
     state.curves_not_saved &= app.volume_curves().is_dirty();
     if ctx.input(|i| i.viewport().close_requested()) && !state.allowed {
+        let curves = curves_are_safe(app, &mut state.curves_not_saved);
         let unsaved = !app.is_busy() && app.would_lose_work();
-        // Before everything else, so no way of closing forgets the curves.
-        if !state.curves_not_saved
-            && let Err(error) = app.save_volume_curves_now()
-        {
+        if !curves {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             update_state.clear();
             *update_armed = false;
-            state.curves_not_saved = true;
-            app.set_error(Some(format!("{error} Close dawsu! again to quit without your last volume curve changes.")));
         } else if app.exports_after_save() || app.is_saving_project() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             state.pending_close_after_save = true;
@@ -316,24 +329,33 @@ mod tests {
         assert!(app.is_dirty() && app.tap_recorded_count() == 0, "it is on its lane now");
     }
 
-    /// An open map whose volume curve got a point that no write has seen yet.
-    fn with_a_new_curve_point(scratch: &Scratch) -> Application {
-        use dawsu_application::mapset_overview::{RowStatus, volume_curves::CurveLoad};
-        use dawsu_hitsounding::{volume_envelope::CurveKind, volume_group::CurveEdit};
-        let map = scratch.path("Normal.osu");
+    fn open_normal(scratch: &Scratch) -> Application {
+        let map = scratch.path("Songs/1 Tester - Close Test/Normal.osu");
+        std::fs::create_dir_all(map.parent().unwrap()).unwrap();
         std::fs::write(&map, MAP).unwrap();
         let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.request_open(map.clone());
+        app.request_open(map);
         poll_until(&mut app, |a| a.document().is_some() && !a.is_busy());
         app.poll();
+        app
+    }
+
+    /// Gives the volume curve of the open map a point that no write has seen yet.
+    fn add_curve_point(app: &mut Application) {
+        use dawsu_application::mapset_overview::{RowStatus, volume_curves::CurveLoad};
         app.request_mapset_overview(true, None);
-        poll_until(&mut app, |a| {
+        poll_until(app, |a| {
             let rows = &a.mapset_overview().rows;
-            let ready = rows.len() == 1 && rows[0].status == RowStatus::Ready && a.volume_curves().load_state() == CurveLoad::Ready;
+            let ready = !rows.is_empty() && rows.iter().all(|r| r.status == RowStatus::Ready) && a.volume_curves().load_state() == CurveLoad::Ready;
             ready && !a.has_active_background_jobs()
         });
-        assert!(app.volume_curve_edit(&map, CurveEdit::Add { time_ms: 1000, volume: 37, curve: CurveKind::Linear }));
-        app
+        edit_loaded_curve(app, 1000);
+    }
+
+    fn edit_loaded_curve(app: &mut Application, time_ms: i64) {
+        use dawsu_hitsounding::{volume_envelope::CurveKind, volume_group::CurveEdit};
+        let map = app.document().unwrap().path.clone();
+        assert!(app.volume_curve_edit(&map, CurveEdit::Add { time_ms, volume: 37, curve: CurveKind::Linear }));
     }
 
     /// The last change of a volume curve is in its file before the window goes, or the mapper is told.
@@ -341,7 +363,8 @@ mod tests {
     fn close_saves_the_volume_curves_or_says_why_not() {
         let ctx = egui::Context::default();
         let scratch = Scratch::new("closing-curves-blocked");
-        let mut app = with_a_new_curve_point(&scratch);
+        let mut app = open_normal(&scratch);
+        add_curve_point(&mut app);
         // A file sits where the folder of the curves should be.
         let projects = scratch.path("data").join("projects");
         if projects.exists() {
@@ -358,7 +381,8 @@ mod tests {
         assert!(state.allowed, "the second close goes through");
 
         let scratch = Scratch::new("closing-curves-saved");
-        let mut app = with_a_new_curve_point(&scratch);
+        let mut app = open_normal(&scratch);
+        add_curve_point(&mut app);
         let mut state = Closing::default();
         request_close(&ctx, &mut app, &mut state);
         assert!(state.allowed && app.error().is_none(), "{:?}", app.error());
@@ -373,7 +397,8 @@ mod tests {
     fn close_names_the_curves_before_it_asks_about_unsaved_hits() {
         let ctx = egui::Context::default();
         let scratch = Scratch::new("closing-curves-and-hits");
-        let mut app = with_a_new_curve_point(&scratch);
+        let mut app = open_normal(&scratch);
+        add_curve_point(&mut app);
         let rows: Vec<usize> = (0..app.document().unwrap().composer.lanes.len()).collect();
         app.select_box(-1.0, 1000.0, &rows, false, None);
         assert!(app.toggle_selection_addition(dawsu_foundation::Hitsound::Clap));
@@ -387,6 +412,73 @@ mod tests {
         let error = app.error().unwrap_or_default();
         assert!(!state.asking && error.starts_with("Could not save volume curves: "), "asking: {}, {error}", state.asking);
         request_close(&ctx, &mut app, &mut state);
-        assert!(state.asking && !state.allowed, "then the question about the hits");
+        assert!(state.asking && !state.allowed && app.error().is_none(), "then the question about the hits alone: {:?}", app.error());
+    }
+
+    /// The window waits for the Export after a Save, and a curve point set meanwhile is not forgotten.
+    #[test]
+    fn close_after_an_export_names_a_new_curve_point_that_cannot_be_saved() {
+        let ctx = egui::Context::default();
+        let scratch = Scratch::new("closing-export-and-curve");
+        let (mut app, _) = exporting_after_a_save(&scratch);
+        let mut state = Closing::default();
+        request_close(&ctx, &mut app, &mut state);
+        assert!(!state.allowed && app.error().is_none(), "it waits: {:?}", app.error());
+        add_curve_point(&mut app);
+        let projects = scratch.path("data").join("projects");
+        std::fs::remove_dir_all(&projects).unwrap();
+        std::fs::write(&projects, b"in the way").unwrap();
+        frame_after_the_export(&ctx, &mut app, &mut state);
+        let error = app.error().unwrap_or_default();
+        assert!(!state.allowed && error.starts_with("Could not save volume curves: "), "allowed: {}, {error}", state.allowed);
+        request_close(&ctx, &mut app, &mut state);
+        assert!(state.allowed, "the second close goes through");
+    }
+
+    /// The second close after that message waits for a running Export as usual, and needs no third one.
+    #[test]
+    fn close_again_while_an_export_runs_closes_when_it_is_done() {
+        let ctx = egui::Context::default();
+        let scratch = Scratch::new("closing-again-during-export");
+        let (mut app, _) = exporting_after_a_save(&scratch);
+        poll_until(&mut app, |a| !a.is_busy() && !a.exports_after_save());
+        add_curve_point(&mut app);
+        app.save_volume_curves_now().unwrap();
+        let mut files = std::fs::read_dir(scratch.path("data").join("projects")).unwrap().map(|e| e.unwrap().path());
+        let curves = files.find(|p| p.file_name().unwrap().to_string_lossy().starts_with("volume-curves-")).unwrap();
+        let read_only = |on: bool| {
+            let mut rights = std::fs::metadata(&curves).unwrap().permissions();
+            rights.set_readonly(on);
+            std::fs::set_permissions(&curves, rights).unwrap();
+        };
+        assert!(app.toggle_selection_addition(dawsu_foundation::Hitsound::Whistle));
+        app.save();
+        poll_until(&mut app, |a| !a.is_busy());
+        assert!(app.exports_after_save());
+        edit_loaded_curve(&mut app, 2000);
+        read_only(true);
+        let mut state = Closing::default();
+        request_close(&ctx, &mut app, &mut state);
+        read_only(false);
+        assert!(!state.allowed && app.error().is_some_and(|e| e.starts_with("Could not save volume curves: ")), "{:?}", app.error());
+        request_close(&ctx, &mut app, &mut state);
+        assert!(!state.allowed, "it waits for the Export");
+        frame_after_the_export(&ctx, &mut app, &mut state);
+        assert!(state.allowed, "{:?}", app.error());
+    }
+
+    /// In a project, a curve point set right before the X is unsaved work like any other.
+    #[test]
+    fn close_asks_about_a_curve_point_that_the_project_file_lacks() {
+        let ctx = egui::Context::default();
+        let scratch = Scratch::new("closing-curve-in-a-project");
+        let mut app = open_normal(&scratch);
+        app.save_project_as(scratch.path("Song.dawsuhs"));
+        poll_until(&mut app, |a| a.project_file().is_some() && !a.is_busy() && !a.is_saving_project());
+        assert!(!app.would_lose_work(), "all of it is in the file: {}", app.status());
+        add_curve_point(&mut app);
+        let mut state = Closing::default();
+        request_close(&ctx, &mut app, &mut state);
+        assert!(state.asking && !state.allowed, "asking: {}, {:?}", state.asking, app.error());
     }
 }

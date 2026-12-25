@@ -353,6 +353,33 @@ fn folder_change_flushes_dirty_curves() {
     assert_eq!(s.app.volume_curves().curves(), &latest);
 }
 
+/// Closing dawsu! right after another mapset opened waits for the curves of the one before, too.
+#[test]
+fn closing_waits_for_the_curves_of_the_mapset_before() {
+    let mut s = set("vc-close-after-switch", THREE);
+    let gates = s.app.volume_curve_gates();
+    gates.write_permits.store(0, SeqCst);
+    let hard = s.path("Hard");
+    assert!(s.app.volume_curve_edit(&hard, add(1000, 50)));
+    let other = s.scratch.path("Songs/Other");
+    std::fs::create_dir_all(&other).unwrap();
+    let other_map = write_diff(&other, "Hard", 0);
+    open_map(&mut s.app, &other_map);
+    poll_until(&mut s.app, "the next load to start", |a| {
+        a.request_mapset_overview(true, None);
+        a.volume_curve_gates().threads.lock().unwrap().iter().filter(|(what, _)| *what == "load").count() == 2
+    });
+    let permits = gates.write_permits.clone();
+    let disk = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        permits.store(usize::MAX, SeqCst);
+    });
+    s.app.save_volume_curves_now().unwrap();
+    assert!(s.curves_path().exists(), "dawsu! would close before the curves are written");
+    assert_eq!(file_curves(&s.curves_path()).values().map(|curve| curve.points.len()).sum::<usize>(), 1);
+    disk.join().unwrap();
+}
+
 #[test]
 fn folder_change_drops_state_and_history() {
     let mut s = set("vc-drop", THREE);

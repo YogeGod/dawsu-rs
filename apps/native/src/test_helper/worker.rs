@@ -254,7 +254,11 @@ impl Worker {
                 Some(c) if c.running() => next_poll.min(Instant::now() + clip::PUMP_EVERY),
                 _ => next_poll,
             };
-            let received = self.rx.recv_timeout(wake.saturating_duration_since(Instant::now()));
+            let received = if self.stopped() {
+                self.rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+            } else {
+                self.rx.recv_timeout(wake.saturating_duration_since(Instant::now()))
+            };
             if let Some(c) = clip.as_mut()
                 && let Some((frames, reason)) = c.pump()
             {

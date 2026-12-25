@@ -92,7 +92,7 @@ pub(crate) struct ReportView {
     saving: Option<(Then, Receiver<Saved>)>,
     /// What the box held when the report that goes out was made.
     sent_text: String,
-    /// The issue link made when "Open GitHub issue" was clicked, opened once the zip file is saved.
+    /// The issue link of "Open GitHub issue", opened once the zip file is saved.
     last_url: Option<String>,
     pub(crate) saved: Option<PathBuf>,
     /// One line about the last action, and whether it is an error.
@@ -331,6 +331,9 @@ impl ReportView {
         if then != Then::Nothing {
             self.sent_text = self.text.clone();
         }
+        if then == Then::OpenIssue {
+            self.last_url = Some(self.report(self.keep_shot.then(Vec::new), false).issue_url());
+        }
         let (tx, rx) = sync_channel(1);
         std::thread::spawn(move || {
             let png = shot.and_then(|shot| {
@@ -434,7 +437,6 @@ impl ReportView {
                 .add_enabled(can_send, egui::Button::new(ISSUE_LABEL))
                 .on_hover_text("Saves the zip file, then opens a new GitHub issue with the text filled in. You need a GitHub account. You send it yourself.");
             if issue.clicked() {
-                self.last_url = Some(self.report(self.keep_shot.then(Vec::new), false).issue_url());
                 self.start_save(Then::OpenIssue);
             }
         });

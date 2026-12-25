@@ -138,6 +138,54 @@ fn the_window_browses_a_folder_filters_by_pack_and_role_credits_the_pack_and_sta
 }
 
 #[test]
+fn a_star_that_cannot_be_saved_shows_a_message() {
+    let scratch = Scratch::new("smoke-sample-browser-star-lost");
+    let lib = pack_library(&scratch);
+    let mut app = Application::headless_with_projects(scratch.path("data"));
+    app.update_preferences(|p| p.hitsound_library = Some(lib.clone()));
+    let browser = Browser { location: MediaLocation::HitsoundLibrary, ..Default::default() };
+    let mut messages = crate::toasts::Stack::default();
+    let mut h = Harness::builder()
+        .with_size(egui::Vec2::from(window::WINDOW_SIZE))
+        .with_step_dt(1.0 / 60.0)
+        .allow_missing_glyphs()
+        .with_accessibility_check(false)
+        .build_ui_state(
+            move |ui, (app, browser): &mut WideState| {
+                theme::apply(ui.ctx());
+                app.poll();
+                window::show_wide(ui, app, None, browser);
+                messages.ui(ui.ctx());
+            },
+            (app, browser),
+        );
+    wide_until(&mut h, "the library scan", |(_, b)| b.query_cache.as_ref().is_some_and(|c| c.result.rows.len() == 11));
+    h.get_by_label("Folder Lasse").click();
+    h.run_steps(3);
+    h.get_by_label("hat_closed.wav").click();
+    h.run_steps(3);
+    wide_until(&mut h, "the tags file", |(_, b)| b.services.tags.as_ref().is_some_and(|t| t.state() == dawsu_application::sample_tags::TagsState::Ready));
+
+    let read_only = |file: &Path, on: bool| {
+        let mut rights = fs::metadata(file).unwrap().permissions();
+        rights.set_readonly(on);
+        fs::set_permissions(file, rights).unwrap();
+    };
+    let file = scratch.path("data/sample-tags.json");
+    fs::write(&file, r#"{"format":1}"#).unwrap();
+    read_only(&file, true);
+    assert!(h.query_by_label("Stars and tags not saved").is_none());
+    h.key_press(egui::Key::F);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while h.query_by_label("Stars and tags not saved").is_none() && Instant::now() < deadline {
+        h.run_steps(1);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    read_only(&file, false);
+    assert!(h.query_by_label("Stars and tags not saved").is_some(), "nobody told the mapper");
+}
+
+#[test]
 fn exported_pack_files_show_their_instrument_with_the_osu_sound_after_it() {
     let scratch = Scratch::new("smoke-browser-pack-names");
     let lib = scratch.path("library");
