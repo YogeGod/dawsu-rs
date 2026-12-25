@@ -1139,3 +1139,45 @@ fn locate_never_takes_another_difficulty() {
     open_map(&mut app, &easy);
     assert!(app.document().is_some() && app.song_offset() != -77.0 && app.keysound.keysounds.document.tracks.is_empty());
 }
+
+#[test]
+fn the_upload_limit_counts_to_the_last_object_of_every_difficulty() {
+    let scratch = Scratch::new("upload-limit-last-object");
+    let mapset = scratch.path("mapset");
+    fs::create_dir_all(&mapset).unwrap();
+    let easy = mapset.join("Map [Easy].osu");
+    fs::write(&easy, sample_osu("Easy", &["256,192,1000,1,0,0:0:0:0:"])).unwrap();
+    // 280 px at 140 px per 500 ms beat: the slider ends 1000 ms after its start.
+    fs::write(mapset.join("Map [Hard].osu"), sample_osu("Hard", &["64,192,30000,2,0,L|344:192,1,280"])).unwrap();
+
+    let mut app = app_with_temp_data(&scratch);
+    open_map(&mut app, &easy);
+    let settle = |app: &mut crate::Application| {
+        app.request_shared_base_scan(5.0);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.jobs.async_jobs.shared_base_scan.is_active() {
+            app.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    settle(&mut app);
+    assert_eq!(app.last_object_end_ms().round(), 31_000.0);
+    // The list of another mapset does not count.
+    let root = app.jobs.async_jobs.shared_base_scan.sibling_cache.mapset_root.replace(scratch.path("other"));
+    assert_eq!(app.last_object_end_ms(), 1000.0);
+    app.jobs.async_jobs.shared_base_scan.sibling_cache.mapset_root = root;
+
+    // A loose hit counts only in a hitsound difficulty, where Save gives it a circle.
+    assert!(app.toggle_step_hit(0, 35_000.0));
+    app.set_hs_mode(false);
+    assert_eq!(app.last_object_end_ms().round(), 31_000.0);
+    app.set_hs_mode(true);
+    assert_eq!(app.last_object_end_ms().round(), 35_000.0);
+
+    // A mania difficulty counts too, up to the end of its hold.
+    let mania = sample_osu("Mania", &["64,192,40000,128,0,45000:0:0:0:0:"]).replace("Mode: 0", "Mode: 3");
+    fs::write(mapset.join("Map [Mania].osu"), mania).unwrap();
+    settle(&mut app);
+    assert_eq!(app.last_object_end_ms(), 45_000.0);
+}

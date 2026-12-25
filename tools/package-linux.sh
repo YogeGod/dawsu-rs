@@ -5,9 +5,7 @@ set -euo pipefail
 # the `dawsu` executable, 512x512 desktop icon (`dawsu.png`), `.desktop` entry, and helper script.
 
 usage() {
-  cat <<'EOF'
-Usage: tools/package-linux.sh [--version <semver>] [--arch <x64|arm64>] [--binary <path>] [--out-dir <path>]
-EOF
+  echo "Usage: tools/package-linux.sh [--version <semver>] [--arch <x64|arm64>] [--binary <path>] [--out-dir <path>]"
 }
 
 VERSION=""
@@ -121,66 +119,20 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 
 STAGE_DIR="$WORK_DIR/$PKG_STEM"
 mkdir -p "$STAGE_DIR"
+mkdir -p "$STAGE_DIR/bin"
 
-cp "$BINARY" "$STAGE_DIR/dawsu"
-chmod 755 "$STAGE_DIR/dawsu"
+cp "$BINARY" "$STAGE_DIR/bin/dawsu.bin"
+chmod 755 "$STAGE_DIR/bin/dawsu.bin"
 
 cp "$ICON_PNG" "$STAGE_DIR/dawsu.png"
 chmod 644 "$STAGE_DIR/dawsu.png"
 
-cat > "$STAGE_DIR/dawsu.desktop" <<'EOF'
-[Desktop Entry]
-Type=Application
-Name=dawsu!
-GenericName=osu! Hitsound Editor
-Comment=Hitsound editor and beatmap audio workstation for osu!
-Exec=dawsu %f
-Icon=dawsu
-Terminal=false
-Categories=AudioVideo;Audio;Music;
-StartupNotify=true
-StartupWMClass=dawsu!
-EOF
+cp -r "$REPO_ROOT/tools/package-linux/." "$STAGE_DIR/"
+chmod 755 "$STAGE_DIR/dawsu-install.sh"
+chmod 755 "$STAGE_DIR/dawsu"
+chmod 755 "$STAGE_DIR/dawsu-create-desktop.sh"
 
-cat > "$STAGE_DIR/install-desktop.sh" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
 
-# Installs the `dawsu!` binary, icon, and FreeDesktop `.desktop` launcher into `$XDG_DATA_HOME` / `~/.local`.
-
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
-BIN_DIR="${HOME}/.local/bin"
-ICON_DIR="${DATA_HOME}/icons/hicolor/512x512/apps"
-APP_DIR="${DATA_HOME}/applications"
-
-mkdir -p "$BIN_DIR" "$ICON_DIR" "$APP_DIR"
-cp "$HERE/dawsu" "$BIN_DIR/dawsu"
-chmod 755 "$BIN_DIR/dawsu"
-cp "$HERE/dawsu.png" "$ICON_DIR/dawsu.png"
-escaped_bin="${BIN_DIR//\\/\\\\}"
-escaped_bin="${escaped_bin//\"/\\\"}"
-{
-  while IFS= read -r line; do
-    case "$line" in
-      Exec=*)
-        printf 'Exec="%s/dawsu" %%f\n' "$escaped_bin"
-        ;;
-      *)
-        printf '%s\n' "$line"
-        ;;
-    esac
-  done < "$HERE/dawsu.desktop"
-} > "$APP_DIR/dawsu.desktop"
-chmod 644 "$APP_DIR/dawsu.desktop"
-
-if command -v update-desktop-database >/dev/null 2>&1; then
-  update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
-fi
-
-echo "Installed dawsu! to $BIN_DIR/dawsu and launcher to $APP_DIR/dawsu.desktop"
-EOF
-chmod 755 "$STAGE_DIR/install-desktop.sh"
 
 for doc in LICENSE README.md PRIVACY.md THIRD-PARTY-NOTICES.md; do
   if [ ! -f "$REPO_ROOT/$doc" ]; then

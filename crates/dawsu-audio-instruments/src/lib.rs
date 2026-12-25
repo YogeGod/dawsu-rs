@@ -14,6 +14,7 @@ pub mod sfz;
 pub mod shm;
 
 use std::path::Path;
+use std::sync::Arc;
 
 pub use bounce::{
     CrossfadeCurve, DEFAULT_TAIL_FADE_MS, apply_head_fade, crossfade_stereo, encode_wav_f32, encode_wav_f32_with_fade, encode_wav_i16,
@@ -77,7 +78,7 @@ impl SampleInstrument {
 
     pub fn render_notes_with<F>(&self, preset_index: usize, notes: &[SamplerNote], sample_rate: u32, load_sample: F) -> Result<SamplerAudio, String>
     where
-        F: FnMut(&Path) -> Result<SamplerClip, String>,
+        F: FnMut(&Path) -> Result<Arc<SamplerClip>, String>,
     {
         match self {
             Self::Sfz(sfz) => sfz.render_notes_with(notes, sample_rate, load_sample),

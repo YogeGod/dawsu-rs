@@ -495,9 +495,7 @@ pub fn set_row_gain(app: &mut Application, row: usize, gain: f32) {
             unique
         })
         .unwrap_or_default();
-    for lane in targets {
-        app.set_lane_gain(lane, gain);
-    }
+    app.set_lane_gains(targets.into_iter().map(|lane| (lane, gain)));
 }
 
 /// The fader of a folded kit piece: its main sound gets `gain` and the others move by the same
@@ -526,9 +524,7 @@ fn set_piece_gain(app: &mut Application, row: usize, gain: f32) {
     let (wanted, limit) = (gain.max(FLOOR) / from, LOUDEST / loudest);
     let (gain, factor) = if wanted > limit { (from * limit, limit) } else { (gain, wanted) };
     let gains: Vec<f32> = lanes.iter().enumerate().map(|(i, lane)| if i == 0 { gain } else { app.lane_gain(lane) * factor }).collect();
-    for (lane, gain) in lanes.into_iter().zip(gains) {
-        app.set_lane_gain(lane, gain);
-    }
+    app.set_lane_gains(lanes.into_iter().zip(gains));
 }
 
 pub fn mix_lanes(app: &mut Application, lanes: Vec<SampleIdentity>, operation: &str, clicked: Option<SampleIdentity>) {

@@ -12,7 +12,7 @@ Put your samples on a real timeline, right under your circles and waveform. Draw
 
 <p>
 <a href="https://github.com/YogeGod/dawsu-rs/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/YogeGod/dawsu-rs?include_prereleases&amp;label=download&amp;style=flat-square&amp;logo=github&amp;logoColor=ffffff&amp;color=ff66aa&amp;labelColor=1b1b1e"></a>
-<a href="#install"><img alt="Windows x64" src="https://img.shields.io/badge/platform-Windows%20x64-4fc3f7?style=flat-square&amp;labelColor=1b1b1e"></a>
+<a href="#install"><img alt="For Windows and Linux, x64" src="https://img.shields.io/badge/platform-Windows%20%2B%20Linux%20x64-4fc3f7?style=flat-square&amp;labelColor=1b1b1e"></a>
 <a href="#works-with-osu"><img alt="For osu!stable and osu!lazer" src="https://img.shields.io/badge/osu!-stable%20%2B%20lazer-ff66aa?style=flat-square&amp;logo=osu&amp;logoColor=ffffff&amp;labelColor=1b1b1e"></a>
 <a href="LICENSE"><img alt="License: GPL-3.0-or-later" src="https://img.shields.io/badge/license-GPL--3.0--or--later-4fc3f7?style=flat-square&amp;labelColor=1b1b1e"></a>
 </p>
@@ -29,22 +29,22 @@ Put your samples on a real timeline, right under your circles and waveform. Draw
 
 <br>
 
-<a href="docs/media/dawsu-first-look.mp4"><img src="docs/screenshots/readme/first-look-poster.jpg" alt="Still from the dawsu! first look video: the osu! editor and dawsu! side by side, playing in sync" width="100%"></a>
+<a href="https://youtu.be/PlX7m1KPQ_Y"><img src="docs/screenshots/readme/launch-video.jpg" alt="Watch the dawsu! launch video on YouTube: a drummer plays in front of the dawsu! timeline, with the words Hitsound your maps" width="100%"></a>
 
-<sub>▶ <a href="docs/media/dawsu-first-look.mp4"><b>Watch the 1:24 first look</b></a>: a ranked map hitsounded from start to finish, with osu! synced live next to dawsu!.</sub>
+<sub>▶ <a href="https://youtu.be/PlX7m1KPQ_Y"><b>Watch the launch video</b></a> (3:09, on YouTube). Turn the sound on.</sub>
 
 <br><br>
 
-<img src="docs/screenshots/readme/drums-mixer.png" alt="The dawsu! timeline in Drums view: hit circles over the song waveform, color-coded sample lanes in the middle, and the live Mixer with peak meters underneath" width="100%">
+<img src="docs/screenshots/readme/drums-volume.png" alt="The dawsu! timeline in Drums mode: hit circles over the song waveform, one colored lane for each drum, and the volume of every hit as a bar underneath" width="100%">
 
-<sub>Your circles and waveform up top, color-coded sample lanes in the middle, and the live Mixer underneath.</sub>
+<sub>Your circles and waveform up top, one lane for each drum in the middle, and the volume of every hit underneath.</sub>
 
 </div>
 
 <br>
 
 > [!NOTE]
-> **2.5 Beta (`v2.5.0-beta.2`) — Windows (x64) and Linux (x64), osu!standard and osu!catch diffs** (osu!mania diffs can be imported as keysounds). VST3 plugins work on Windows only. macOS is paused; its last build is in [`v2.1.0-beta.1`](https://github.com/YogeGod/dawsu-rs/releases/tag/v2.1.0-beta.1). Test on the built-in practice mapset or a copy of your map first, and [report anything odd](docs/wiki/Reporting-Bugs.md).
+> **2.5 Beta (`v2.5.0-beta.2`) for Windows (x64) and Linux (x64).** It edits osu!standard and osu!catch diffs, and imports hitsounds from osu!mania diffs. VST3 plugins and everything that talks to osu!stable work on Windows only. macOS is paused; its last build is [`v2.1.0-beta.1`](https://github.com/YogeGod/dawsu-rs/releases/tag/v2.1.0-beta.1). Try it on the built-in practice mapset or a copy of your map first, and [report anything odd](docs/wiki/Reporting-Bugs.md).
 
 ---
 
@@ -52,14 +52,15 @@ Put your samples on a real timeline, right under your circles and waveform. Draw
 
 If you've hitsounded a full spread in osu!, you know the drill: clicking objects one by one with `W`/`E`/`R`, juggling `C1`/`C2` indexes and green lines — or building an 18K mania HS diff, bouncing it through a copier, cleaning up barcoding, and remembering to delete `[Hitsounds]` before nomination.
 
-**dawsu!** puts that whole workflow on one timeline. Every sample gets a lane, every diff plays back live, and nothing touches your mapset until you've heard it and checked the `.osu` diff.
+**dawsu!** puts that whole workflow on one timeline. Every sample gets a lane, every diff plays back live, and nothing touches your mapset until you've heard it and seen what changes.
 
 | The usual way | In dawsu! |
 | :--- | :--- |
 | Click objects one by one for samplesets, additions, and `C1`/`C2` indexes | Draw hits straight onto named sample lanes under your circles and sliders |
-| Build an 18K mania HS diff, run a copier, delete `[Hitsounds]` before nomination | Capture one **Shared Base** and see matched, empty, and orphaned hits on every diff |
+| Build an 18K mania HS diff and run a copier | Hitsound one diff and export it to the whole spread. Every diff shows what fits and what doesn't |
+| Fix the lowdiffs by hand, and lose the fixes with the next copy | Change a sound in one diff, and the next export keeps it |
 | Place green lines by hand for section volumes, then clean up barcoding | Draw a volume curve and write clean green lines, keeping `5%` slider-end mutes intact |
-| Save and hope, or open the `.osu` in Notepad to see what changed | Listen to every diff and read the exact `.osu` diff before anything is written |
+| Save and hope, or open the `.osu` in Notepad to see what changed | Listen to every diff and read the exact `.osu` changes before anything is written |
 
 ---
 
@@ -73,7 +74,7 @@ Nothing is written until you save or export.
 </td>
 <td width="50%" valign="top">
 <b>Only your edits change</b><br>
-Red lines, objects, and untouched lines stay byte-for-byte identical.
+Your circles, sliders, and red lines stay where they are, and every line you didn't touch stays byte-for-byte identical.
 </td>
 </tr>
 <tr>
@@ -82,8 +83,18 @@ Red lines, objects, and untouched lines stay byte-for-byte identical.
 Every overwritten <code>.osu</code> is backed up to dawsu!'s app data folder (<code>%LOCALAPPDATA%\dawsu-rs</code> on Windows) first, keeping your Songs folder clean for Mapset Verifier.
 </td>
 <td width="50%" valign="top">
-<b>One-click rollback</b><br>
-<b>File → Revert mapset to original…</b> takes the whole mapset back to how it was when you opened it (and <b>Undo revert</b> brings your edits back).
+<b>Back to the original</b><br>
+<b>File → Backups &amp; Revert → Revert mapset to original…</b> takes the whole mapset back to how it was when you first opened it in dawsu!. <b>Undo revert</b> brings your saved files back.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<b>Unsaved hits and keysounds survive a crash</b><br>
+dawsu! keeps a recovery copy while you work, and the start screen offers it.
+</td>
+<td width="50%" valign="top">
+<b>Rename and move what you like</b><br>
+Rename a diff or move the mapset folder, and your lanes, faders and keysounds are still there.
 </td>
 </tr>
 </table>
@@ -104,160 +115,195 @@ Every sample in your mapset becomes a lane, grouped into **Normal**, **Soft**, a
 <td width="50%" valign="top">
 <b>Drawing &amp; timing</b>
 <ul>
-<li>Draw, erase, mute, grab, or drag smooth fades across a section with <b>Ramp</b> (linear, ease in/out, S-curve) — including direct slider-body editing and a classic <b>Default</b> hitsounding mode.</li>
-<li>Snap to the beat grid or directly onto hit objects from <code>1/1</code> to <code>1/16</code>, triplets, or custom divisors like <code>1/5</code> and <code>1/7</code>.</li>
-<li>Organize lanes with multi-lane drag-to-reorder and colorable, moveable sample folders.</li>
-<li>Arm <b>Tap record</b> and play lanes live with <kbd>A</kbd>–<kbd>;</kbd> (or a MIDI controller) while the song rolls — the whole take undoes in one <kbd>Ctrl</kbd>+<kbd>Z</kbd>.</li>
+<li>Draw, move, mute, and erase hits, or drag a smooth fade across a section with <b>Ramp</b>. Slider slides, whistles, and ticks have lanes of their own.</li>
+<li>Snap to the beat grid or onto hit objects, from <code>1/1</code> to <code>1/16</code>, triplets, or custom divisors like <code>1/5</code> and <code>1/7</code>.</li>
+<li>Turn on <b>Playback → Tap record (A–;)</b> and play lanes live with those keys while the song rolls, or press Record and use a MIDI controller. One <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes the whole take back.</li>
+<li>Drag lanes into the order you like, several at once, and give lanes and folders their own colors.</li>
+<li>Keep a hit you use a lot with <b>Save hit for reuse…</b> and drop it in anywhere.</li>
+<li>Already have a mania HS diff? <b>Import mania hitsounds…</b> puts its hits on your lanes.</li>
+<li>Only want osu!'s 12 skin sounds? <b>Default hitsounding</b> keeps you to them.</li>
 <li>Click the selection readout in the top bar to copy a modding timestamp like <code>00:42:123 (1,2) -</code>.</li>
 </ul>
 </td>
 <td width="50%" valign="top">
-<b>Listening, mixing &amp; audio sync</b>
+<b>Listening</b>
 <ul>
-<li>Switch the Volume controller between <b>Per-note</b> bars and a continuous <b>Volume Line</b> curve (snapping to unsnapped objects too), or mute, solo, and balance lanes with live meters in the <b>Mixer</b>.</li>
-<li><b>0 ms osu! BASS-matched audio sync</b> for MP3 and Ogg Vorbis tracks, plus ruler looping/skipping and pitch-preserving slowdown down to 25%.</li>
-<li>Flip on <b>Skin sounds only</b> to hear how the map feels for players who turn on <i>Ignore beatmap hitsounds</i>.</li>
-<li>Press <kbd>F2</kbd> for the <b>Overview</b>: every diff of the spread under the song, with its hitsounds as diamonds and what differs from your main diff. Click a row to unfold it, double-click to edit.</li>
+<li>Playback sounds like osu!stable, volumes and left/right included. MP3 and OGG songs line up with your hits as they do in osu!.</li>
+<li>Set the volume of each hit, or draw one <b>Line</b> for a whole section.</li>
+<li>Slow a hard part down to 25% without changing its pitch. Loop a range, or skip it.</li>
+<li>Flip on <b>Skin sounds only</b> to hear the map like players who turn on <i>Ignore beatmap hitsounds</i>.</li>
+<li><b>Map preview</b> plays the map next to your lanes, osu!catch included.</li>
+<li>Press <kbd>F2</kbd> for the <b>Overview</b>: every diff of the spread under the song, and what differs from your main diff. Click a row to unfold it, double-click to edit.</li>
 </ul>
 </td>
 </tr>
 </table>
 
 <p align="center">
-<img src="docs/screenshots/readme/overview.png" alt="The Mapset Overview of a song: its background and title, a ruler with sections and the waveform, and six difficulties with their hitsounds as colored diamonds. Hollow red ones are missing." width="100%">
+<img src="docs/screenshots/readme/overview-differences.jpg" alt="The Overview of a song with five difficulties. The Hitsounds difficulty is full of hits, and the four others show hollow diamonds and how many hits differ" width="100%">
 <br>
-<sub>Mapset Overview (<code>F2</code>): every difficulty with its hitsounds on one timeline. Hollow red diamonds are missing from that difficulty.</sub>
+<sub>Overview (<code>F2</code>) before the hitsounds are copied: hollow red hits are missing, yellow ones differ from the main diff.</sub>
 </p>
-
-### Built-in Sample Editor
-
-Open the non-destructive **Sample Editor** from the Mixer channel's **`e`** button, lane right-click, Inspector, or Media Browser without leaving dawsu!.
-
-<p align="center">
-<img src="docs/screenshots/sample-editor.png" alt="The dawsu! Sample Editor with left VST3 FX Inserts rack, Cubase-style Channel Strip modules, interactive Parametric EQ tab, and bottom Waveform analyser" width="100%">
-<br>
-<sub>Sample Editor: independent VST3 FX Inserts on the left, Channel Strip / Parametric EQ / Fades &amp; Trim / Layer B tabs in the center, and the zoomable Waveform analyser at the bottom.</sub>
-</p>
-
-- **VST3 FX Inserts & Bounce (Windows):** Load up to 8 independent VST3 effect plugins in the left Inserts rack, open their native plugin windows, adjust wet/dry mix, bypass, reorder, and bake the full VST3 FX chain (with latency compensation and up to +4 s reverb/delay tail capture) directly into **Bounce & Replace lane**, **Bounce to new lane**, or **Save WAV copy**.
-- **Channel Strip:** Cubase-style vertical modules for **Pitch & Stretch** (`-24` to `+24` semitones + cents, `0.25×`–`4.0×` time stretch), **Env Shaper** (Attack / Sustain transient designer), **Compressor** (with transfer curve and live Gain Reduction meter), and **Output & Limiter** (Gain, Peak / `-0.3 dBTP` True-Peak Normalize, Safety Limiter).
-- **4-Band Parametric EQ:** Dedicated **Equalizer** tab with an interactive log-frequency response curve, 4 draggable numbered band nodes (`1 LO`, `2 LMF`, `3 HMF`, `4 HI` supporting Bell, Low/High Shelf, High/Low Pass, and Notch + scroll-wheel Q), and independent `PRE` 12/24 dB/oct High-Pass and Low-Pass cut filters.
-- **Fades & Trim + Layer B + Bottom Waveform:** Dedicated **Fades & Trim** tab (trim, zero-crossing snap, remove leading silence, reverse, DC removal, and Linear/Exp/S-Curve fades), **Layer B** two-sample layering (`-100..+100 ms` offset, polarity invert `Ø`, M/S), and a persistent bottom **Waveform** analyser with A/B audition and osu! Ranking Criteria health checks.
 
 ### One set of hitsounds for the whole spread
 
-<table>
-<tr>
-<td width="54%" valign="middle" align="center">
-<img src="docs/screenshots/readme/shared-base.png" alt="The Shared Base layer window, showing matched, empty and orphaned counts for the Hard and Normal difficulties" width="100%">
-</td>
-<td width="46%" valign="top">
-<p>Hitsound one diff (your top diff or a blank <code>[Hitsounds]</code> diff), then capture it as the <b>Shared Base</b>. dawsu! lines it up against the rest of the spread and shows what matched, what's still empty, and which hits have no object to land on.</p>
-<p>Need to thin out busy cymbals on Easy and Normal so lowdiffs don't drown in overfeedback? Add a <b>lane rule</b> to mute or swap a lane, or tweak individual hits, without touching the other diffs.</p>
-<p>Section volume curves export as green lines only, so shaping verses and choruses won't inflate your <code>.osz</code> with extra <code>.wav</code> files.</p>
-</td>
-</tr>
-</table>
+<p align="center">
+<img src="docs/screenshots/readme/spread-copied.jpg" alt="The same Overview after the export: all four difficulties show the hits and say Matches" width="100%">
+<br>
+<sub>The same song after one export. Every diff gets the hits it has objects for.</sub>
+</p>
+
+- Hitsound one diff, your top diff or a blank `[Hitsounds]` diff, and **Export…** brings it to the others. Or switch on **Also export to my difficulties** in the menu next to **Save**, and every <kbd>Ctrl</kbd>+<kbd>S</kbd> does it.
+- **Your changes stay.** Take a clap away in `[Easy]` or turn a cymbal down there, and the next export leaves it that way.
+- Busy cymbals drowning your lowdiffs? The **Shared Base** has lane rules that mute or swap a lane in one diff, without touching the others.
+- Shape verses and choruses with a volume curve. It exports as green lines only, so your `.osz` gets no extra samples.
 
 ### See what every difficulty gets before you export
 
 <p align="center">
-<img src="docs/screenshots/readme/export-review.png" alt="The Export window: every difficulty with how many hits it gets, one of them open with a small timeline of its hits" width="100%">
+<img src="docs/screenshots/readme/export-window.png" alt="The Export window: one difficulty is open and shows all its hits on a small timeline, with a Listen button and the number of lines that change in the file" width="80%">
 <br>
-<sub>How many hits each difficulty gets, a small timeline of them, and why some don't fit.</sub>
+<sub>How many hits a difficulty gets, where they land, and what changes in its file.</sub>
 </p>
 
-Hitting **Export…** shows you the whole plan before anything touches disk.
-
-- Every difficulty has a row that says how many hits it gets, with a **Listen** button so you can hear how it actually sounds. Open a row to see each hit on a small timeline, why some don't fit, and the lines of the `.osu` file that change.
-- Mute slider ends without a hit with `5%` green lines, and choose whether a file that only holds osu!'s default sounds is written.
-- **Trim and fix samples** takes the silence before a sound away (so hits don't chew into tight OD windows) and pads anything under 25 ms, while flagging MP3 hitsounds and sample rates above 48 kHz.
-- Before writing, dawsu! reads its own output back to make sure the `.osu` parses cleanly, objects and red lines stayed put, hitsounds round-trip, and every sample exists. If a difficulty looks wrong, export waits until you switch it off.
-- Write straight into the `.osu` files of your mapset, into one `.osz` with the whole mapset, or into a separate hitsound-only folder (`16-bit WAV`, `32-bit float WAV`, or `Ogg Vorbis`). Old files are listed first and moved outside your mapset — nothing gets deleted behind your back.
-
-### Keysounds in a piano roll
+- Every diff has a row with a **Listen** button. Open it to see each hit on a small timeline, why some don't fit, and the lines of the `.osu` file that change.
+- Save into the `.osu` files of your mapset, into one `.osz` with the whole mapset, or into a separate hitsound-only folder. New samples are WAV or OGG, your pick.
+- Mute slider ends without a hit with `5%` green lines. A lone whistle, finish, or clap plays without the skin's hitnormal under it, unless you want it there.
+- **Trim and fix samples** takes the silence before a sound away, so hits don't chew into tight OD windows, and makes samples under 25 ms long enough for the Ranking Criteria.
+- Before writing, dawsu! reads its own output back: the `.osu` is valid, objects and red lines stayed put, every hitsound is right, and every sample exists. If a diff looks wrong, Export waits until you switch it off.
+- **Move unused samples out** takes samples that no diff plays out of your mapset, with a backup first.
 
 <table>
 <tr>
-<td width="50%" align="center" valign="top">
-<img src="docs/screenshots/readme/keysounds-roll.png" alt="The Keysounds piano roll aligned under hit objects, with velocity bars underneath and scale controls on the left" width="100%">
-<br>
-<sub>Piano roll locked to your hit objects, with velocity editing and scale controls.</sub>
+<td width="60%" valign="middle" align="center">
+<img src="docs/screenshots/readme/ranking-criteria.png" alt="The Difficulty panel beside the timeline, with a list of Ranking Criteria warnings and the time of each. The volume line is open below the lanes" width="100%">
 </td>
-<td width="50%" align="center" valign="top">
-<img src="docs/screenshots/readme/keysounds-vst3.jpg" alt="The Keysounds piano roll hosting a live Hive 2 VST3 synth window inside dawsu!" width="100%">
-<br>
-<sub>Load any VST3 synth (like Hive 2) and audition notes live on the piano roll.</sub>
+<td width="40%" valign="top">
+<b>Ranking Criteria while you work</b>
+<p>The <b>Difficulty</b> panel lists what a modder would point out, such as slider heads that are too quiet. Click a time and the timeline jumps there.</p>
+<p>Is Mapset Verifier open? <b>Verify with Mapset Verifier</b> brings its results into the same panel.</p>
 </td>
 </tr>
 </table>
 
-Switch to **Keysounds** and the lanes turn into a piano roll aligned to your hit objects.
+### Mixer and effects
 
-- Play notes through the built-in `.sf2` / `.sfz` sampler with no extra plugins, or load any VST3 instrument (Windows).
-- Draw and edit in the Key Editor: Pencil (<kbd>3</kbd>), Scissor split (<kbd>2</kbd>, <kbd>Alt</kbd>-click repeated cuts), sustained held typing notes (<kbd>Alt</kbd>+<kbd>K</kbd>), live Tap Recording, MIDI controller recording, `.mid` import/export (velocity and sustain pedal CC64 included), or pull keysounds straight out of an osu!mania diff.
-- Identical notes merge into shared samples when you bounce (or export straight into Hitsounds lanes), next to a live Bancho `.osz` budget gauge (`5 MB + 10 MB/min`, up to `100 MB`) so you don't blow upload size.
-- Flags notes 1–2 ms off snap and duplicate chord sounds. Chords on a single osu!standard object flatten into one sample or reduce to the top note — no `.osb` Ghost Feedback (SB-HS) hacks needed.
+<p align="center">
+<img src="docs/screenshots/readme/mixer-effects.png" alt="The Mixer under the timeline: a fader and a meter for every lane, with FabFilter Pro-Q 3 and Saturn 2 on the kick, snare and hi-hat lanes" width="100%">
+<br>
+<sub>A fader and a meter for every lane, with its effects above.</sub>
+</p>
+
+- Mute, solo, and balance every lane. With **Q-Link**, the faders of all selected lanes move together.
+- Put up to 8 VST3 effects on a lane (Windows). Click one to open it, right-click it to switch it off, or drag it onto another lane to copy it.
+- osu! plays your samples without the Mixer, so **Write into sounds…** makes new versions with the volume and the effects in them. Listen to each one before and after. <kbd>Ctrl</kbd>+<kbd>Z</kbd> brings the old sounds back.
+
+### Built-in Sample Editor
+
+Click **`e`** on a Mixer lane, or right-click a lane and pick **Edit sample…**. Nothing changes until you bounce.
+
+<p align="center">
+<img src="docs/screenshots/readme/sample-editor-effects.png" alt="The Sample Editor with a snare: two VST3 effects on the left, the Equalizer with four colored bands in the middle, and the waveform below" width="85%">
+<br>
+<sub>A snare with two VST3 effects, the four-band equalizer, and its waveform.</sub>
+</p>
+
+- **Channel Strip:** pitch (`-24` to `+24` semitones), length (`0.25×` to `4×`), attack and sustain, compressor, gain, normalize, and a limiter.
+- **Equalizer:** drag four bands on the curve, plus a low cut and a high cut.
+- **Fades & Trim** and **Layer B:** cut the silence before a sound, fade, reverse, or put a second sample under the first.
+- **Inserts:** the same VST3 effects as in the Mixer (Windows). Long reverbs and echoes ring out for up to 4 seconds.
+- Then **Bounce & Replace lane**, **Bounce to new lane**, or **Save WAV copy…**. The **osu! RC** badge checks the sample against the Ranking Criteria.
 
 ### Drum kits
 
 Switch to **Drums** if you'd rather see *Kick*, *Snare*, and *Crash* than raw sample filenames.
 
-- Pick from 11 built-in drum maps (including the default osu! kit and Net0 hitsound kit), or import `.drm`, `.nka`, and `.dawsudrum` maps.
-- Load a VST3 drum plugin, play it live on your lanes, then bounce velocity tiers into osu!-ready samples.
-- Click **+ Stem** to split the drums out of the song locally on your CPU (downloads a ~287 MB SHA-256-verified model once; nothing leaves your PC), then press <kbd>T</kbd> to flip between the song and isolated drums.
+<p align="center">
+<img src="docs/screenshots/readme/drum-lanes.png" alt="Drum lanes in Drums mode. The snare is unfolded into three lanes: center, rimshot and ghost note" width="100%">
+<br>
+<sub>One snare, unfolded into center, rimshot, and ghost note. Folded, soft hits are small and dark, hard ones big and bright.</sub>
+</p>
+
+- 11 drum maps are built in, with the default osu! kit and the Net0 hitsound kit among them. You can also load `.drm`, `.nka`, and `.dawsudrum` maps.
+- Put several sounds of one drum on a lane that unfolds, each with its own sample.
+- Load a VST3 drum plugin (Windows), play it live on your lanes, and turn it into osu!-ready samples: ghost note, medium, and hard hit if you like.
+- Click **Drums** next to **Song** in the song row (**+ Stem** in a narrow window) to split the drums out of the song on your own PC. It's one download of about 287 MB, and your song is never uploaded. Press <kbd>T</kbd> to flip between the song and the drums.
 
 <table>
 <tr>
-<td width="50%" align="center" valign="top">
-<img src="docs/screenshots/readme/drum-map-setup.png" alt="Drum Map Setup dialog mapping MIDI notes to named drum instruments, samples, osu! lanes, and colors" width="100%">
+<td width="56%" align="center" valign="top">
+<img src="docs/screenshots/readme/hitsound-pack.png" alt="Make hitsound pack from kit: a list of 18 drum sounds with their osu! files, and the Sample Editor for the selected hi-hat" width="100%">
 <br>
-<sub><b>Drum Map Setup:</b> map MIDI pitches to named kit pieces, osu! lanes, and reusable sample presets.</sub>
+<sub><b>Make hitsound pack from kit:</b> pick the osu! file for each drum, tune, trim, and EQ it, and save the pack.</sub>
 </td>
-<td width="50%" align="center" valign="top">
-<img src="docs/screenshots/readme/make-hitsound-pack.jpg" alt="Make hitsound pack from kit dialog with per-instrument waveform preview, gain, normalization, trim, and fades" width="100%">
+<td width="44%" align="center" valign="top">
+<img src="docs/screenshots/readme/drum-notes.png" alt="Part of Drum Map Setup: every drum with its note, sample, osu! lane and color" width="100%">
 <br>
-<sub><b>Make hitsound pack:</b> preview, normalize, trim, and fade each drum piece before bouncing a pack.</sub>
+<sub><b>Drum Map Setup:</b> which note, sample, osu! lane, and color each drum has.</sub>
 </td>
 </tr>
 </table>
 
-<p align="center">
-<img src="docs/screenshots/readme/drum-sound-defaults.png" alt="Drum sound defaults dialog choosing which osu! hitsound each drum family uses automatically" width="85%">
-<br>
-<sub><b>Drum sound defaults:</b> pick which osu! hitsound each drum family uses when rebuilding or creating drum maps.</sub>
-</p>
-
 > [!IMPORTANT]
 > **dawsu! never places hits for you.** The drum stem only helps you hear buried percussion — every hit in your map is still placed by hand. The osu! Ranking Criteria forbid automated hitsound placement, and dawsu! respects that line.
 
+### Keysounds in a piano roll
+
+Switch to **Keysounds** and the lanes turn into a piano roll right under your hit objects.
+
+<table>
+<tr>
+<td width="50%" align="center" valign="top">
+<img src="docs/screenshots/readme/piano-roll.png" alt="The Keysounds piano roll under the hit objects, with two tracks and a note being drawn" width="100%">
+<br>
+<sub>Notes line up with your hit objects. Each instrument gets its own track.</sub>
+</td>
+<td width="50%" align="center" valign="top">
+<img src="docs/screenshots/readme/free-soundfonts.png" alt="The instrument menu with four free SoundFonts: upright piano, glass bells, Spanish guitar and synth drums" width="100%">
+<br>
+<sub>Four free SoundFonts, one click each. You may use them in ranked maps too.</sub>
+</td>
+</tr>
+</table>
+
+- Pick a free SoundFont, load your own `.sf2` or `.sfz`, or use any VST3 instrument (Windows).
+- Draw (<kbd>3</kbd>) and split (<kbd>2</kbd>) notes, play them in with your computer keyboard (<kbd>Alt</kbd>+<kbd>K</kbd>) or a MIDI keyboard, or import a `.mid` file with its velocities and sustain pedal.
+- Bounce into a `[Keysounds]` diff, or send the notes to your hitsound lanes. Identical notes share one sample, and a gauge shows how big your `.osz` gets, so you don't blow the upload limit.
+- dawsu! flags notes 1–2 ms off snap and double sounds in a chord. A chord on one osu!standard object becomes one sample, so you need no storyboard hitsounds.
+
+### Your whole project in one file
+
+**File → Save project as…** makes one `.dawsuhs` file with the mapset, the song, your samples, lanes, effects, kit, and keysounds. Open it on another computer and pick up where you left off. Plugins and SoundFonts are not in it: dawsu! names the ones that are missing.
+
+**Export…** then brings the hitsounds into osu! and leaves newer changes there alone. See [Project Files](docs/wiki/Project-Files.md).
+
 ### Works with osu!
 
-- **Open from osu!** grabs whatever map you have open in the osu!stable editor (including Mapping Tools IPC), or the one you sent out of osu!lazer with **Edit externally**.
+- **Open from osu!** grabs the map you have open in the osu!stable editor (Windows), or the one you sent out of osu!lazer with **Edit externally**.
 - Keep editing in osu! alongside dawsu! without losing work: dawsu! reloads when you have no unsaved edits, and asks which version to keep when you do. **Keep my edits** puts your unsaved hits on the version you saved in osu!.
-- After a save, dawsu! can reload the osu!stable editor for you (<kbd>Ctrl</kbd>+<kbd>L</kbd>).
-- Pick osu! editor controls or DAW-style shortcuts, rebind whatever you like, and press <kbd>Ctrl</kbd>+<kbd>K</kbd> to jump to any command.
+- After a save, dawsu! can reload the osu!stable editor for you. **Live Sync** (experimental) follows playback and your hits live in osu!stable. Both are Windows only.
+- Pick osu! editor controls or DAW-style shortcuts, change any key or mouse-wheel action, and press <kbd>Ctrl</kbd>+<kbd>K</kbd> to jump to any command.
 
 ---
 
 ## Install
 
 <p align="center">
-<img src="docs/screenshots/readme/start-screen.png" alt="The dawsu! start screen on a real Songs folder: ranked mapsets with their hitsounds on one timeline, and Gourmet Race unfolded into its nine difficulties" width="100%">
+<img src="docs/screenshots/readme/song-list.png" alt="The start screen: a list of songs with their hitsounds on a timeline, and one song unfolded into its eight difficulties" width="100%">
 <br>
-<sub>The start screen lists your songs with their hitsounds. Setup walks you through audio output, your Songs folder, shortcuts, and your first map.</sub>
+<sub>The start screen shows your songs with their hitsounds. Click one to see its diffs, or press <b>Listen</b> to hear it without opening it.</sub>
 </p>
 
-Grab the latest **Windows** or **Linux** build from the [**Releases page**](https://github.com/YogeGod/dawsu-rs/releases). The macOS files below are from the older [`v2.1.0-beta.1`](https://github.com/YogeGod/dawsu-rs/releases/tag/v2.1.0-beta.1) release. Third-party VST3 plugins work on Windows only:
+Grab the latest **Windows** or **Linux** build from the [**Releases page**](https://github.com/YogeGod/dawsu-rs/releases). The macOS files below are from the older [`v2.1.0-beta.1`](https://github.com/YogeGod/dawsu-rs/releases/tag/v2.1.0-beta.1) release.
 
 | Platform / Package | File | Best for |
 | :--- | :--- | :--- |
 | **Windows Setup installer** *(recommended)* | `*-windows-x64-setup.exe` | Most Windows mappers — per-user install, optional desktop shortcut and `.osu`/`.osz` associations |
 | **Windows Portable ZIP** | `*-windows-x64-portable.zip` | Unzip anywhere and run `dawsu.exe` with no install |
+| **Linux bundle** *(x64)* | `*-linux-x64.tar.gz` | Ubuntu 22.04, Debian 12, Fedora 36 or newer. Extract it and run `dawsu`, or run `install-desktop.sh` to add it to your app menu. In versions after 2.5.0-beta.2, run `dawsu-install.sh` instead |
 | **macOS `.app` bundle** *(ARM64 & Intel, 2.1 only)* | `*-macos-arm64.tar.gz`, `*-macos-x64.tar.gz` | Extract `dawsu!.app` into `/Applications` |
-| **Linux bundle** *(x64)* | `*-linux-x64.tar.gz` | Ubuntu 22.04, Debian 12, Fedora 36 or newer. Extract and run `dawsu`, or run `install-desktop.sh` to add it to your app menu |
 
-1. **Run it.** Beta builds aren't code-signed yet — check `SHA256SUMS.txt` on the Releases page if you want to verify the download first. On Windows SmartScreen, click **More info → Run anyway**; on macOS Gatekeeper, allow it in **System Settings → Privacy & Security** (or clear quarantine with `xattr -cr dawsu!.app`).
+1. **Run it.** Beta builds aren't code-signed yet — check `SHA256SUMS.txt` on the Releases page if you want to verify the download first. On Windows SmartScreen, click **More info → Run anyway**; on macOS Gatekeeper, allow it in **System Settings → Privacy & Security** (or clear quarantine with `xattr -cr dawsu!.app`). If nothing opens on Linux, see [Setting Up](docs/wiki/Setting-Up.md).
 2. **Work through Setup.** Pick your audio output, osu! Songs folder, and shortcut style at the bottom of the start screen.
 3. **Open a map.** Click **Practice mapset** to get a feel for the timeline, or open one of your own maps to edit a diff directly or start a blank `[Hitsounds]` diff.
 
@@ -297,7 +343,7 @@ Only goes online to check GitHub Releases for updates and, if you ask for drum s
 </td>
 <td width="33%" valign="top">
 <b>Verified updates</b><br>
-In-app updates are checked against <code>SHA256SUMS.txt</code> before installing. See <a href="CHANGELOG.md">CHANGELOG.md</a> for what changed.
+On Windows, dawsu! can update itself and checks the download against <code>SHA256SUMS.txt</code> first. On Linux it tells you when a new version is out. See <a href="CHANGELOG.md">CHANGELOG.md</a> for what changed.
 </td>
 <td width="34%" valign="top">
 <b>Feedback &amp; bugs</b><br>
@@ -319,7 +365,7 @@ Something broke, or doesn't fit how you hitsound? <a href="https://github.com/Yo
 
 <br>
 
-Windows, macOS, and Linux are supported. You need [Rust](https://rustup.rs) (the pinned toolchain installs itself via `rust-toolchain.toml`), a C/C++ toolchain (MSVC on Windows, Xcode CLT on macOS, `gcc`/`pkg-config` + ALSA/GTK dev libs on Linux), and LLVM for `libclang`.
+Windows, macOS, and Linux are supported. You need [Rust](https://rustup.rs) (the pinned toolchain installs itself via `rust-toolchain.toml`), CMake, LLVM for `libclang`, and a C/C++ toolchain: MSVC on Windows, Xcode CLT on macOS, or `gcc`/`clang` with `pkg-config` and the ALSA, fontconfig, X11, Wayland, and xkbcommon dev libs on Linux.
 
 ```bash
 cargo run -p dawsu-native --release --locked

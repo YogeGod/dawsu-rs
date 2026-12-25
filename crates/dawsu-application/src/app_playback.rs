@@ -487,14 +487,25 @@ impl Application {
         if muted { 0.0 } else { self.shell.preferences.effective_hitsound_gain() }
     }
 
+    /// Moves the Song, Hitsounds or Master fader. No lane or hit shows these gains, so the scene stays.
+    pub fn set_bus_gain(&mut self, change: impl FnOnce(&mut Preferences)) {
+        change(&mut self.shell.preferences);
+        self.apply_bus_gains();
+        self.playback.bus_gain_revision = self.playback.bus_gain_revision.wrapping_add(1);
+    }
+
     pub fn gains_changed(&mut self) {
+        self.apply_bus_gains();
+        self.bump_view_revision();
+    }
+
+    fn apply_bus_gains(&mut self) {
         self.shell.preferences.master_gain = self.shell.preferences.master_gain.clamp(0.0, 1.0);
         self.shell.preferences.hitsound_gain = self.shell.preferences.hitsound_gain.clamp(0.0, 2.0);
         if let Some(a) = &self.playback.audio {
             a.gains(self.playback_song_gain(), self.shell.preferences.master_gain);
             a.hitsound_gain(self.playback_hitsound_gain());
         }
-        self.bump_view_revision();
     }
     pub fn cycle_changed(&mut self) {
         self.sync_live_sync_audio_cycle();
@@ -649,17 +660,25 @@ impl Application {
     }
 
     pub fn set_lane_gain(&mut self, lane: SampleIdentity, gain: f32) {
-        if !gain.is_finite() {
-            return;
+        self.set_lane_gains([(lane, gain)]);
+    }
+
+    /// Sets the gains of lanes that move together, and builds the sounds to play again only once.
+    pub(crate) fn set_lane_gains(&mut self, gains: impl IntoIterator<Item = (SampleIdentity, f32)>) {
+        let mut changed = false;
+        for (lane, gain) in gains.into_iter().filter(|(_, gain)| gain.is_finite()) {
+            let clamped = gain.clamp(0.0, 2.0);
+            if (clamped - 1.0).abs() < 1e-4 {
+                self.playback.lane_gains.remove(&lane);
+            } else {
+                self.playback.lane_gains.insert(lane, clamped);
+            }
+            changed = true;
         }
-        let clamped = gain.clamp(0.0, 2.0);
-        if (clamped - 1.0).abs() < 1e-4 {
-            self.playback.lane_gains.remove(&lane);
-        } else {
-            self.playback.lane_gains.insert(lane, clamped);
+        if changed {
+            self.sync_audio();
+            self.bump_view_revision();
         }
-        self.sync_audio();
-        self.bump_view_revision();
     }
 
     pub fn set_speed(&mut self, speed: f64) {

@@ -3,13 +3,20 @@ name: Checks
 
 on:
   pull_request:
+    # `closed` starts no job: it only stops the run of a pull request that was merged or closed
+    # (`concurrency` below). After a merge, the run on main checks everything again.
+    types: [opened, synchronize, reopened, closed]
     paths-ignore:
       - "**.md"
+      - "docs/media/**"
+      - "docs/screenshots/**"
   # Runs on main after a merge to save the Rust cache that every new pull request starts from.
   push:
     branches: [main]
     paths-ignore:
       - "**.md"
+      - "docs/media/**"
+      - "docs/screenshots/**"
   workflow_dispatch:
 
 # A new push to the same pull request stops the run that is still going.
@@ -22,6 +29,7 @@ permissions:
 
 jobs:
   checks:
+    if: ${{ github.event.action != 'closed' }}
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -145,7 +153,7 @@ jobs:
 
       - name: Editor build
         if: ${{ !cancelled() }}
-        run: cargo build -p dawsu-native --locked
+        run: cargo build -p dawsu-native --profile test --locked
 
       # Builds without osu!'s CC BY-NC default sounds (assets/osu-defaults-cc-by-nc/). The workspace
       # check still gets them through apps/ui-workbench, so the editor is checked on its own too.
@@ -163,7 +171,7 @@ jobs:
       # Clippy/nextest on Windows; apps/native/src/test_helper/ has no platform-specific #[cfg].
       - name: GUI Test Helper lints
         if: ${{ !cancelled() }}
-        run: cargo clippy -p dawsu-native -p dawsu-test-helper --features dawsu-native/test-helper --all-targets --locked -- -D warnings
+        run: cargo clippy -p dawsu-application -p dawsu-native -p dawsu-test-helper --features dawsu-native/test-helper --all-targets --locked -- -D warnings
 
       - name: GUI Test Helper tests
         if: ${{ !cancelled() }}

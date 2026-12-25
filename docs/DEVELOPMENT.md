@@ -67,7 +67,7 @@ node tools/verify-handoff.mjs --auto
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cargo build -p dawsu-native --locked
+cargo build -p dawsu-native --profile test --locked
 cargo check --workspace --no-default-features --locked
 cargo check -p dawsu-native --no-default-features --locked
 node --test tools/verify-handoff.test.mjs
@@ -89,13 +89,13 @@ Headless UI smoke tests (`egui_kittest`) run inside `cargo test` (`apps/native/s
 - **Local ASIO build on Windows:** pass `--features asio-local` on `dawsu-audio` / `dawsu-native` with `CPAL_ASIO_DIR` set to the Steinberg ASIO SDK inside an MSVC x64 environment (never used in public releases without matching licence compliance).
 - **Windows release packaging (`tools/package-release.ps1`):** stages `dawsu-native.exe` as `dawsu.exe`, optional `dawsu_vst3_host.exe`, `LICENSE`, and docs in one flat folder, then produces `-portable.zip`, `-setup.exe` (via Inno Setup), and `SHA256SUMS.txt` under `dist/release/`.
 - **macOS release packaging (`tools/package-macos.sh`):** stages `dawsu!.app` (`Contents/MacOS/dawsu`, `Info.plist`, `AppIcon.icns` generated from `apps/native/icons/icon.png` via `sips` + `iconutil`, ad-hoc `codesign`) and docs into `dawsu-v<version>-macos-<arch>.tar.gz`. Distributed `.app` bundles are currently unnotarized, and in-app updates open the GitHub Releases page rather than self-replacing `.app`.
-- **Linux release packaging (`tools/package-linux.sh`):** stages `dawsu`, `dawsu.png`, `dawsu.desktop`, `install-desktop.sh`, and docs into `dawsu-v<version>-linux-<arch>.tar.gz`. In-app updates open the GitHub Releases page.
+- **Linux release packaging (`tools/package-linux.sh`):** stages `bin/dawsu.bin`, `dawsu.png`, the scripts in `tools/package-linux/` (`dawsu`, `dawsu-install.sh`, `dawsu-create-desktop.sh`), and docs into `dawsu-v<version>-linux-<arch>.tar.gz`. In-app updates open the GitHub Releases page.
 
 ## Developer Tools & CI Workflows
 
 - **Demo mapset (`tools/make-demo-mapset.mjs`):** generates a licence-free 2-difficulty synthetic mapset for QA and screenshots.
 - **osu!lazer oracle (`tools/lazer-oracle/`):** run `dotnet run -c Release --project tools/lazer-oracle -- tests/fixtures/lazer-oracle tests/fixtures/save-pack tests/fixtures/oracle-cases` when format/timing fixtures change (see [tools/lazer-oracle/README.md](../tools/lazer-oracle/README.md)).
-- [checks.yml](../.github/workflows/checks.yml) — runs formatting (`rustfmt`), Clippy (`-D warnings`), `cargo nextest run --workspace --locked`, `cargo build -p dawsu-native --locked`, `--no-default-features` checks, and Node tool tests on Windows and Linux (macOS is paused) on PRs touching non-Markdown files and on pushes to `main`.
+- [checks.yml](../.github/workflows/checks.yml) — runs formatting (`rustfmt`), Clippy (`-D warnings`), `cargo nextest run --workspace --locked`, `cargo build -p dawsu-native --profile test --locked`, `--no-default-features` checks, and Node tool tests on Windows and Linux (macOS is paused) on PRs touching non-Markdown files and on pushes to `main`.
 - [release.yml](../.github/workflows/release.yml) — on `v*` tags or manual dispatch: checks that the Windows portable package (`x64`, including `dawsu_vst3_host.exe`) builds, and makes the Linux package (`x64`) on Ubuntu 22.04, so it runs on glibc 2.35 and newer. It starts the packed Linux program once on a virtual screen and keeps the package and a picture of the window in the run (`dawsu-linux-x64`). It publishes nothing; the Windows release files are made with `tools/package-release.ps1`.
 - [application-size.yml](../.github/workflows/application-size.yml) — runs `tools/report-application-loc.rs` on changes to `crates/dawsu-application/src/**`.
 - [security-check.yml](../.github/workflows/security-check.yml) — compares `Cargo.lock` with the public list of known security problems (RustSec). It warns on PRs that change `Cargo.lock` and fails in its weekly run.

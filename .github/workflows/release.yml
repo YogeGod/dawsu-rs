@@ -38,7 +38,10 @@ jobs:
       - name: Rust toolchain
         run: rustup toolchain install --profile minimal
 
+      # Only the same tag could read a cache that a tag saves, and it takes room from the others.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref_type != 'tag' }}
 
       - name: Cache VST 3 SDK
         id: vst3sdk-cache
@@ -119,13 +122,17 @@ jobs:
             imagemagick \
             libxkbcommon-x11-0 \
             mesa-vulkan-drivers \
-            xvfb
+            xvfb \
+            desktop-file-utils
 
       # Installs the version in rust-toolchain.toml.
       - name: Rust toolchain
         run: rustup toolchain install --profile minimal
 
+      # Only the same tag could read a cache that a tag saves, and it takes room from the others.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref_type != 'tag' }}
 
       # package-linux.sh refuses a version that is not the one in Cargo.toml, and a test build.
       - name: Build and pack
@@ -151,10 +158,13 @@ jobs:
         run: |
           mkdir -p try
           tar -xzf dist/release/dawsu-v*-linux-x64.tar.gz -C try --strip-components=1
-          ldd try/dawsu
+          ldd try/bin/dawsu.bin
           Xvfb :99 -screen 0 1600x900x24 &
           export DISPLAY=:99
           sleep 2
+          # ./dawsu starts the installed program. Everything goes into a home folder of its own.
+          mkdir -p try/home/.local
+          HOME="$PWD/try/home" bash try/dawsu-install.sh
           HOME="$PWD/try/home" ./try/dawsu > try/output.txt 2>&1 &
           app=$!
           sleep 20

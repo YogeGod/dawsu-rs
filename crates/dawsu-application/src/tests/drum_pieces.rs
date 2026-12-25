@@ -383,7 +383,9 @@ fn the_fader_of_a_folded_lane_keeps_the_balance_of_its_sounds() {
     // The fader stops where the loudest sound is at 200%, so the way back keeps the balance too.
     let steps = [(0.8, [0.8, 0.4, 0.8]), (0.0, [0.0, 0.0005, 0.001]), (1.0, [1.0, 0.5, 1.0])];
     for (fader, wanted) in steps {
+        let before = kit.app.editor_view.view_revision;
         crate::presentation::set_row_gain(&mut kit.app, kit.scene[0], fader);
+        assert_eq!(kit.app.editor_view.view_revision, before + 1, "one fader step is one change, however many sounds move");
         let gains: Vec<f32> = plays.iter().map(|l| kit.app.lane_gain(l)).collect();
         assert!(gains.iter().zip(wanted).all(|(got, want)| (got - want).abs() < 1e-3), "fader {fader}: {gains:?}");
     }
