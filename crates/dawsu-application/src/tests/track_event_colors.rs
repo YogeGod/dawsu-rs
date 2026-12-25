@@ -248,3 +248,34 @@ fn alternate_lane_hits_preserves_event_color_override() {
         assert_eq!(doc.composer.hitsounds().hit_color(m2, &whistle), Some("#f59e0b"));
     }
 }
+
+#[test]
+fn alternate_says_which_hits_stayed_and_why_nothing_moved() {
+    let (_scratch, mut app, _map) = open_color_fixture("alternate-messages");
+    let clap = skin(SampleSet::Normal, Hitsound::Clap);
+    let whistle = skin(SampleSet::Normal, Hitsound::Whistle);
+    // Claps every 500 ms from 1000 to 3500; the whistle lane has hits at 1500 and 3500.
+    let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
+    for time in [1000.0, 1500.0, 2500.0, 3000.0, 3500.0] {
+        composer.add(time, clap.clone(), 80, 1.0);
+    }
+    composer.add(3500.0, whistle.clone(), 80, 1.0);
+    let row = |app: &Application, lane: &SampleIdentity| app.document().unwrap().composer.lanes.iter().position(|l| l == lane).unwrap();
+    let alternate = |app: &mut Application, times: &[f64]| {
+        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
+        let moments = composer.hitsounds().moments();
+        let keys: Vec<HitKey> =
+            times.iter().map(|time| HitKey { moment: moments.iter().position(|m| m.time().ms() == *time).unwrap(), lane: clap.clone() }).collect();
+        composer.selected.replace(keys);
+        let (from, to) = (row(app, &clap), row(app, &whistle));
+        app.alternate_variants(from, to)
+    };
+
+    let nothing = "Nothing moved. Select two or more hits on this lane, at times where the next lane is empty.";
+    assert_eq!(alternate(&mut app, &[1000.0, 1500.0]), Err(nothing.into()));
+    assert_eq!(alternate(&mut app, &[1000.0, 1500.0, 2000.0, 2500.0]), Ok((1, 1)));
+    assert_eq!(app.shell.status, "Alternated 1 hit from Clap to Whistle. 1 stayed: Whistle already has a hit there.");
+    app.command("undo");
+    assert_eq!(alternate(&mut app, &[1000.0, 1500.0, 2000.0, 2500.0, 3000.0, 3500.0]), Ok((1, 2)));
+    assert_eq!(app.shell.status, "Alternated 1 hit from Clap to Whistle. 2 stayed: Whistle already has hits there.");
+}

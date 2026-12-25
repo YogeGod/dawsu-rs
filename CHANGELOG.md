@@ -11,6 +11,11 @@
 - **Media sorts `hitclap` files by their sound.** A kick saved as `soft-hitclap.wav` stands under Kick, not under Clap.
 - **On Linux, install dawsu! before you start it.** Extract the download and run `dawsu-install.sh`. It replaces `install-desktop.sh`, and dawsu! no longer starts straight from the extracted folder.
 - **The upload limit is the one of osu!lazer.** It counts to the end of the last object in your longest difficulty, not to the end of the song, and long maps can go up to 200 MB instead of 100 MB. dawsu! shows that as 190.7 MB, because it counts 1024 KB as 1 MB, like osu!. osu!stable may still refuse more than 100 MB.
+- **Shift+Up, Shift+Down and Q in Keysounds change only the notes you selected.** Before, they changed every note of the track. Q also puts notes on the snap lines of your map now, also when the timing does not start at 0.
+- **Alternate selected hits with next lane** no longer loses a hit. When the next lane already has a hit at that time, yours stays where it is, and a notice tells how many stayed.
+- **A second Export with "Also use slider ticks" keeps your own green lines.** Before, one right after a slider tick could go missing, or dawsu! refused the export.
+- **A volume step in a curve sounds right after a green line of your own.** Before, the part after the step could stay too quiet.
+- **Remove unused sounds** and deleting in Media take exactly the file you picked, also when its name starts with a space.
 
 ## 2.5.0-beta.2 (2026-12-24)
 

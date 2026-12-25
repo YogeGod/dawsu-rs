@@ -463,3 +463,63 @@ fn a_switch_while_recording_says_what_it_placed() {
     let told = ["Recorded 1 note. Press Ctrl+Z to undo.", "Added 1 note. Press Ctrl+Z to undo."];
     assert!(told.iter().any(|text| harness.query_by_label_contains(text).is_some()));
 }
+
+#[test]
+fn shift_up_and_q_change_only_the_selected_note_with_snap_off() {
+    let scratch = Scratch::new("keysounds-keys-selected-note");
+    let (mut harness, tid) = open_keysounds_with_track(&scratch);
+    roll_send(
+        &mut harness,
+        serde_json::json!({
+            "kind": "add_notes",
+            "trackId": tid,
+            "notes": [
+                { "startMs": 1010.0, "endMs": 1210.0, "pitch": 60, "velocity": 90 },
+                { "startMs": 1510.0, "endMs": 1710.0, "pitch": 60, "velocity": 90 },
+            ]
+        }),
+    );
+    harness.state_mut().app.set_snap_options(false, 1, 4, dawsu_editor::tempo::SnapMode::Grid);
+    harness.run_steps(2);
+    assert!(!harness.state().scene.as_ref().unwrap().snap);
+    harness.state_mut().roll.set_single_selection(Some(0));
+    let notes = |harness: &Harness<'static, Native>| -> Vec<(f64, u8)> {
+        harness.state().roll.summary.as_ref().unwrap().tracks[0].notes.iter().map(|n| (n.start_ms, n.pitch)).collect()
+    };
+
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::ArrowUp);
+    harness.run_steps(2);
+    assert_eq!(notes(&harness), [(1010.0, 72), (1510.0, 60)]);
+    assert_eq!(harness.state().roll.selected_note_indices(), [0]);
+
+    harness.key_press(Key::Q);
+    harness.run_steps(2);
+    assert_eq!(notes(&harness), [(1000.0, 72), (1510.0, 60)]);
+    assert_eq!(harness.state().roll.selected_note_indices(), [0]);
+}
+
+#[test]
+fn a_note_moved_above_the_shown_rows_stays_selected_and_comes_back() {
+    let scratch = Scratch::new("keysounds-keys-above-c6");
+    let (mut harness, tid) = open_keysounds_with_track(&scratch);
+    roll_send(
+        &mut harness,
+        serde_json::json!({
+            "kind": "add_notes",
+            "trackId": tid,
+            "notes": [
+                { "startMs": 1000.0, "endMs": 1200.0, "pitch": 80, "velocity": 90 },
+                { "startMs": 1500.0, "endMs": 1700.0, "pitch": 60, "velocity": 90 },
+            ]
+        }),
+    );
+    harness.run_steps(2);
+    harness.state_mut().roll.set_single_selection(Some(0));
+    for (key, pitch) in [(Key::ArrowUp, 92), (Key::ArrowDown, 80)] {
+        harness.key_press_modifiers(Modifiers::SHIFT, key);
+        harness.run_steps(2);
+        let pitches: Vec<u8> = harness.state().roll.summary.as_ref().unwrap().tracks[0].notes.iter().map(|n| n.pitch).collect();
+        assert_eq!(pitches, [pitch, 60]);
+        assert_eq!(harness.state().roll.selected_note_indices(), [0], "still selected at {pitch}");
+    }
+}

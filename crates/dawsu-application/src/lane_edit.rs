@@ -1,4 +1,5 @@
 use super::{Application, Document, safe_child, sample_watch::file_stamp};
+use dawsu_editor_composer::HitKey;
 use dawsu_foundation::SampleIdentity;
 use dawsu_hitsounding::rules::read_sample_file_name;
 use dawsu_osu_format::list_folder;
@@ -578,8 +579,8 @@ impl Application {
     }
 
     /// Moves every second selected hit on `from_lane` (chronologically) onto `to_lane`
-    /// as a single undoable edit.
-    pub fn alternate_variants(&mut self, from_lane: usize, to_lane: usize) -> Result<usize, String> {
+    /// as a single undoable edit. Returns how many moved and how many stayed.
+    pub fn alternate_variants(&mut self, from_lane: usize, to_lane: usize) -> Result<(usize, usize), String> {
         if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current operation before alternating variants.".into());
         }
@@ -589,15 +590,25 @@ impl Application {
         let doc = self.doc_session.document.as_mut().ok_or("Open a difficulty first.")?;
         let from_id = doc.composer.lanes.get(from_lane).cloned().ok_or("Source lane is unavailable.")?;
         let to_id = doc.composer.lanes.get(to_lane).cloned().ok_or("Target variant lane is unavailable.")?;
+        let moments = doc.composer.hitsounds().moments();
+        let on_lane = |key: &&HitKey| key.lane == from_id && moments.get(key.moment).is_some_and(|m| m.has_hit(&from_id));
+        let selected = doc.composer.selected.items().iter().filter(on_lane).count();
         let moved = doc.composer.alternate_lane_hits(&from_id, &to_id);
         if moved == 0 {
-            return Err("Select at least two hits on the source lane to alternate.".into());
+            return Err("Nothing moved. Select two or more hits on this lane, at times where the next lane is empty.".into());
         }
         let from_name = lane_label(doc, &from_id);
         let to_name = lane_label(doc, &to_id);
-        self.shell.status = format!("Alternated {moved} hits from {from_name} to {to_name}.");
+        let stayed = selected / 2 - moved;
+        let hits = if moved == 1 { "hit" } else { "hits" };
+        let note = match stayed {
+            0 => String::new(),
+            1 => format!(" 1 stayed: {to_name} already has a hit there."),
+            n => format!(" {n} stayed: {to_name} already has hits there."),
+        };
+        self.shell.status = format!("Alternated {moved} {hits} from {from_name} to {to_name}.{note}");
         self.bump_view_revision();
-        Ok(moved)
+        Ok((moved, stayed))
     }
 }
 

@@ -815,3 +815,46 @@ fn quantize_in_snap_mode_objects_moves_loose_hits_to_the_closest_object() {
     let times: Vec<f64> = c.hitsounds().moments().iter().filter(|m| m.has_hit(&clap())).map(|m| m.time().ms()).collect();
     assert_eq!(times, [1270.0], "the loose clap moves to the closest object (1270 ms), not the grid line at 1125 ms");
 }
+
+/// Whistles at 1000 and 1500 ms, both selected.
+fn two_selected_whistles() -> (Composer, SampleIdentity) {
+    use dawsu_editor_composer::HitKey;
+
+    let mut c = composer();
+    let whistle = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Whistle), index: CustomIndex::new(0) };
+    c.add(1000.0, whistle.clone(), 60, 5.0);
+    c.add(1500.0, whistle.clone(), 60, 5.0);
+    c.selected.replace([HitKey { moment: 0, lane: whistle.clone() }, HitKey { moment: 1, lane: whistle.clone() }]);
+    (c, whistle)
+}
+
+#[test]
+fn alternate_leaves_a_hit_where_the_next_lane_already_has_one() {
+    use dawsu_hitsounding::MomentId;
+
+    let (mut c, whistle) = two_selected_whistles();
+    c.apply("Clap", |hits| {
+        hits.add_hit_with_volume(MomentId(1), clap(), 30);
+        hits.set_hit_volume(MomentId(1), &whistle, 60);
+    });
+    let moved = c.alternate_lane_hits(&whistle, &clap());
+    let moment = &c.hitsounds().moments()[1];
+    assert!(moment.has_hit(&whistle) && moment.has_hit(&clap()), "both hits stay");
+    assert_eq!((moment.hit_volume(&whistle), moment.hit_volume(&clap())), (60, 30));
+    assert_eq!(moved, 0);
+}
+
+#[test]
+fn alternate_keeps_the_recorded_strike_without_its_drum_row() {
+    use dawsu_hitsounding::{MomentId, model::DrumStrike};
+
+    let (mut c, whistle) = two_selected_whistles();
+    c.apply("Strike", |hits| {
+        assert!(hits.set_strike(MomentId(1), &whistle, DrumStrike { velocity: 68, row_id: Some("kick".into()) }));
+    });
+    // The clap lane exists, but has no hit at 1500 ms.
+    c.add(1000.0, clap(), 80, 5.0);
+    c.selected.replace([0, 1].map(|moment| dawsu_editor_composer::HitKey { moment, lane: whistle.clone() }));
+    assert_eq!(c.alternate_lane_hits(&whistle, &clap()), 1);
+    assert_eq!(c.hitsounds().moments()[1].strike(&clap()), Some(&DrumStrike { velocity: 68, row_id: None }));
+}

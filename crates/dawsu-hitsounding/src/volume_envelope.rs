@@ -201,19 +201,24 @@ pub fn apply_envelope_to_osu(file: &OsuFile, envelope: &VolumeEnvelope) -> (OsuF
     candidates.sort_unstable();
     candidates.dedup();
 
-    let mut last_written_vol: Option<i32> = None;
+    let mut last_written: Option<(i64, i32)> = None;
     for t_ms in candidates {
         if tp_times.binary_search(&t_ms).is_ok() {
             // Track what volume is active after this existing timing point.
             if let Some(sp) = cp.sample_point_at(t_ms as f64) {
-                last_written_vol = Some(envelope.scale(sp.volume, t_ms as f64));
+                last_written = Some((t_ms, envelope.scale(sp.volume, t_ms as f64)));
             }
             continue;
         }
         let sample_pt = cp.sample_point_at(t_ms as f64);
         let base_vol = sample_pt.map_or(100, |sp| sp.volume);
         let target_vol = envelope.scale(base_vol, t_ms as f64);
-        if last_written_vol == Some(target_vol) {
+        // A timing point of the map since the last candidate has replaced that volume.
+        let in_force = last_written.map(|(at, vol)| match sample_pt {
+            Some(sp) if sp.time > at as f64 && sp.time <= t_ms as f64 => envelope.scale(sp.volume, sp.time),
+            _ => vol,
+        });
+        if in_force == Some(target_vol) {
             continue;
         }
         let sample_set = sample_pt.map_or(0, |sp| sample_set_code(sp.bank.as_str()));
@@ -226,7 +231,7 @@ pub fn apply_envelope_to_osu(file: &OsuFile, envelope: &VolumeEnvelope) -> (OsuF
         out.insert_green_line(&line);
         tp_times.push(t_ms);
         tp_times.sort_unstable();
-        last_written_vol = Some(target_vol);
+        last_written = Some((t_ms, target_vol));
         changed += 1;
     }
 
@@ -461,5 +466,15 @@ mod tests {
         let tps = patched.timing_points();
         assert!(tps.iter().any(|tp| (tp.time() - 1500.0).abs() < 1.0 && tp.volume() == Some(75)));
         assert!(tps.iter().any(|tp| (tp.time() - 2000.0).abs() < 1.0 && tp.volume() == Some(50)));
+    }
+
+    #[test]
+    fn a_step_after_a_line_of_the_map_gets_its_own_line() {
+        let raw = "osu file format v14\n\n[TimingPoints]\n0,500,4,2,1,100,1,0\n1500,-100,4,2,1,50,0,0\n\n[HitObjects]\n";
+        let file = OsuFile::read(raw.as_bytes().to_vec()).file;
+        let env = VolumeEnvelope::new(vec![pt(1000, 50, CurveKind::Step), pt(2000, 100, CurveKind::Step)]);
+        let (patched, _) = apply_envelope_to_osu(&file, &env);
+        let lines: Vec<_> = patched.timing_points().iter().map(|tp| (tp.time(), tp.volume().unwrap())).collect();
+        assert_eq!(lines, [(0.0, 50), (1000.0, 50), (1500.0, 25), (2000.0, 50)]);
     }
 }

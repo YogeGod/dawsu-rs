@@ -99,7 +99,8 @@ impl Composer {
         count
     }
 
-    /// Moves every second selected hit on `from_lane` (in chronological order) onto `to_lane`.
+    /// Moves every second selected hit on `from_lane` (in chronological order) onto `to_lane`. One
+    /// whose moment already has a hit there stays. Returns how many moved.
     pub fn alternate_lane_hits(&mut self, from_lane: &SampleIdentity, to_lane: &SampleIdentity) -> usize {
         if from_lane == to_lane {
             return 0;
@@ -118,7 +119,11 @@ impl Composer {
             let tb = hits.moments()[b.moment].time().ms();
             ta.total_cmp(&tb).then_with(|| a.moment.cmp(&b.moment))
         });
-        let to_move: Vec<_> = selected_on_lane.into_iter().enumerate().filter_map(|(idx, key)| (idx % 2 == 1).then_some(key)).collect();
+        let to_move: Vec<_> = selected_on_lane
+            .into_iter()
+            .enumerate()
+            .filter_map(|(idx, key)| (idx % 2 == 1 && !hits.moments()[key.moment].has_hit(to_lane)).then_some(key))
+            .collect();
         if to_move.is_empty() {
             return 0;
         }
@@ -128,8 +133,13 @@ impl Composer {
                 let id = MomentId(key.moment);
                 let vol = hits.moment(id).hit_volume(from_lane);
                 let color = hits.hit_color(id, from_lane).map(str::to_owned);
+                let strike = hits.moment(id).strike(from_lane).cloned();
                 hits.remove_hit(id, from_lane);
                 hits.add_hit_with_volume_and_color(id, to_lane.clone(), vol, color.as_deref());
+                if let Some(mut strike) = strike {
+                    strike.row_id = None;
+                    hits.set_strike(id, to_lane, strike);
+                }
             }
         });
         if !self.lanes.contains(to_lane) {

@@ -200,8 +200,8 @@ pub fn analyse(audio: &AudioClip) -> Vec<WaveBin> {
     let sample_rate = audio.sample_rate as f32;
     let inv_channels = 1.0 / channels as f32;
     let low_start = ((FFT_BINS as f32 * 2.0 * LOW_MIN_HZ / sample_rate) as usize).clamp(1, FFT_BINS);
-    let mid_start = ((FFT_BINS as f32 * 2.0 * MID_MIN_HZ / sample_rate).round() as usize).clamp(low_start + 1, FFT_BINS);
-    let high_start = ((FFT_BINS as f32 * 2.0 * HIGH_MIN_HZ / sample_rate) as usize).clamp(mid_start + 1, FFT_BINS);
+    let mid_start = ((FFT_BINS as f32 * 2.0 * MID_MIN_HZ / sample_rate).round() as usize).clamp((low_start + 1).min(FFT_BINS), FFT_BINS);
+    let high_start = ((FFT_BINS as f32 * 2.0 * HIGH_MIN_HZ / sample_rate) as usize).clamp((mid_start + 1).min(FFT_BINS), FFT_BINS);
     let high_end = ((FFT_BINS as f32 * 2.0 * HIGH_MAX_HZ / sample_rate) as usize).clamp(high_start, FFT_BINS);
 
     let fft_blocks = frames.div_ceil(FFT_SIZE);
@@ -425,5 +425,12 @@ mod tests {
         let mid_bin = &bins[bins.len() / 2];
         assert!(mid_bin.peak < 0.80, "discrete peak expected ~0.749, got {}", mid_bin.peak);
         assert!(mid_bin.true_peak >= 1.04 && (mid_bin.true_peak - amp).abs() < 0.02, "true_peak expected near +0.5 dBTP ({amp:.4}), got {}", mid_bin.true_peak);
+    }
+
+    #[test]
+    fn a_very_low_sample_rate_gives_one_bin_per_sample() {
+        for sample_rate in [1, 40, 200, 1000] {
+            assert_eq!(analyse(&AudioClip { sample_rate, channels: 1, samples: vec![0.5; 2_000] }).len(), 2_000, "{sample_rate} Hz");
+        }
     }
 }

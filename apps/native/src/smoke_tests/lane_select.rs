@@ -275,3 +275,33 @@ fn a_lane_dragged_into_another_folder_is_refused() {
     assert_eq!(lanes_after, lanes_before, "the lane stays in its folder");
     assert!(h.state().app.status().contains("sample-set folder"), "the status says why: {}", h.state().app.status());
 }
+
+/// The status line shows the mouse hints while the pointer is over the window.
+#[test]
+fn alternate_shows_a_notice_only_when_a_hit_stayed() {
+    let (_s, mut h) = setup("kittest-alternate-notice");
+    let count = h.state().app.document().unwrap().composer.lanes.len();
+    let row = h.state().lanes.rows.iter().position(|r| !r.layer && r.members.len() == 1 && r.scene_row + 1 < count).unwrap();
+    let lane = h.state().lanes.rows[row].scene_row;
+    h.input_mut().events.push(Event::PointerMoved(egui::pos2(600.0, 400.0)));
+    let alternate = |h: &mut H, painted: &[f64]| {
+        let native = h.state_mut();
+        for &ms in painted {
+            assert_eq!(native.app.paint_hits_on_lane(lane, ms, ms), 1, "{ms}");
+        }
+        native.app.select_box(2900.0, 4600.0, &[lane], false, None);
+        native.lane_item(crate::lane_menu::Item::Alternate, row);
+        h.run_steps(3);
+        assert!(h.state().app.error().is_none(), "{:?}", h.state().app.error());
+    };
+
+    // The hit at 3500 moves to the empty next lane.
+    alternate(&mut h, &[3000.0, 3500.0]);
+    assert!(h.state().app.status().starts_with("Alternated 1 "), "{}", h.state().app.status());
+    assert!(h.query_by_label("Some hits stayed").is_none());
+
+    // Now that lane has a hit at 3500, so of 3500 and 4500 only the second moves.
+    alternate(&mut h, &[3500.0, 4000.0, 4500.0]);
+    assert!(h.query_by_label("Some hits stayed").is_some());
+    assert!(h.query_all_by_label_contains(" 1 stayed: ").next().is_some());
+}

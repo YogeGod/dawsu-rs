@@ -1088,6 +1088,35 @@ mod tests {
         assert_eq!(err, "Snap is off");
     }
 
+    #[test]
+    fn transpose_and_quantize_change_only_the_listed_notes_on_the_maps_own_grid() {
+        // The first red line sits at 123 ms, so the 1/4 lines are 1123, 1248, ...
+        let (_scratch, _map_dir, mut app) = setup_mapset_with_timing("keysound-listed-notes", "123,500,4,1,0,100,1,0", "256,192,1123,1,0,0:0:0:0:\r\n");
+        let res = handle(&mut app, &json!({ "kind": "add_track", "name": "Lead" })).unwrap();
+        let tid = res["tracks"][0]["id"].as_u64().unwrap();
+        add_test_note(&mut app, tid, 1130.0, 1330.0);
+        add_test_note(&mut app, tid, 1260.0, 1460.0);
+        app.set_snap_options(false, 1, 4, dawsu_editor::tempo::SnapMode::Grid);
+        let mut send = |payload: Value| -> Vec<(f64, f64, u64)> {
+            let res = handle(&mut app, &payload).unwrap();
+            let notes = res["tracks"][0]["notes"].as_array().unwrap();
+            notes.iter().map(|n| (n["startMs"].as_f64().unwrap(), n["endMs"].as_f64().unwrap(), n["pitch"].as_u64().unwrap())).collect()
+        };
+
+        let notes = send(json!({ "kind": "transpose_notes", "trackId": tid, "noteIndices": [0], "semitones": 2 }));
+        assert_eq!(notes, [(1130.0, 1330.0, 62), (1260.0, 1460.0, 60)]);
+        let notes = send(json!({ "kind": "quantize_notes", "trackId": tid, "noteIndices": [0] }));
+        assert_eq!(notes, [(1123.0, 1323.0, 62), (1260.0, 1460.0, 60)], "also with Snap off");
+        let notes = send(json!({ "kind": "quantize_notes", "trackId": tid }));
+        assert_eq!(notes, [(1123.0, 1323.0, 62), (1248.0, 1448.0, 60)], "no noteIndices is the whole track");
+
+        send(json!({ "kind": "add_note", "trackId": tid, "startMs": 1123.0, "endMs": 1323.0, "pitch": 64, "velocity": 100 }));
+        let notes = send(json!({ "kind": "transpose_notes", "trackId": tid, "noteIndices": [0], "semitones": 5 }));
+        assert_eq!(notes, [(1123.0, 1323.0, 64), (1123.0, 1323.0, 67), (1248.0, 1448.0, 60)], "a chord note that passes its neighbour is sorted again");
+        let notes = send(json!({ "kind": "transpose_notes", "trackId": tid, "semitones": 1 }));
+        assert_eq!(notes.iter().map(|n| n.2).collect::<Vec<_>>(), [65, 68, 61]);
+    }
+
     // The Inspector's Edit instrument icon: a track says whether it has a VST3 window to open, and
     // open_editor opens that track's own plug-in, never another track's.
     #[test]
