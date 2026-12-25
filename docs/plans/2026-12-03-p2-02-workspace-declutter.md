@@ -22,32 +22,9 @@ Source of truth: the vault's `DECISIONS.md` entries "Picture round: narrow top b
 - No redesign of the Inspector beyond hiding one section.
 - The "bottom mode tabs / Playhead Behavior Cluster" in the P2-02 ledger title are Phase 4 items. Their plan says they need their own `/plan-doc` (roadmap plan, Phase 4 list), so they are out of scope here. The ledger title is narrowed in S2 (task S2.4).
 
-## 2. Current state
+## 2. State before the build
 
-Paths are relative to the repo root. Line numbers are as of `924782c`.
-
-- **Pattern Stamp**
-  - Logic: `crates/dawsu-editor-composer/src/batch.rs:317` (`pattern_stamp_step`), `:344` (`pattern_stamp`), `:572` (`PatternStampOptions`); re-exported at `crates/dawsu-editor-composer/src/lib.rs:20`.
-  - Application: `crates/dawsu-application/src/edit_workflows.rs:2,107`; `crates/dawsu-application/src/lib.rs:158`; command `crates/dawsu-application/src/commands.rs:255-257`; scene field `crates/dawsu-application/src/view.rs:310,711`.
-  - UI: menu `apps/native/src/menus_data.rs:48`; enable rule `apps/native/src/menus.rs:171`; dialog `apps/native/src/edit_dialogs.rs:6-7,39,45,50,66-69,100,127-141,200,230`; presets `apps/native/src/inspector.rs:848-901`; Inspector section `apps/native/src/inspector_selection.rs:619-656`.
-  - Tests: `crates/dawsu-editor-composer/tests/batch.rs:389,418,460,510`; `apps/native/src/smoke_tests/wave2_layout.rs:640-649`.
-  - Docs: `README.md`, `docs/FEATURE-COVERAGE.md:10`, `docs/PRODUCT.md:19`, `rust/MAP.md:57`, `docs/MASTER_ROADMAP.md:124`.
-  - No saved preference or project field stores stamp state. Removing it needs no migration.
-- **Side Panel default:** `crates/dawsu-application/src/preferences.rs:195` (`show_browser: true`).
-  - The legacy migration at `:368` copies `browser_open`, so the value of anyone who already has a preferences file is kept.
-  - Smoke tests that open the Media tab assume the panel is open: `apps/native/src/smoke_tests/media_browser.rs:74,141,220,355,391` and `apps/native/src/smoke_tests/wave2_layout.rs:113-139`.
-- **Batch Volume & Scale:** `apps/native/src/inspector_selection.rs:539-580`, with `can_batch = !busy && has_sel` at `:553`.
-  - Tests: `apps/native/src/smoke_tests/wave2_layout.rs:492-512,596-637`; `apps/native/src/smoke_tests/timeline_inspector_edit.rs:259,625`.
-- **Zoom:**
-  - The status-bar slider and Fit are at `apps/native/src/status.rs:14-15,46,145-165`.
-  - Row height: `crates/dawsu-application/src/lib.rs:874` (getter), `:1021` (setter), default 30 at `:669`. It is saved per project (`crates/dawsu-application/src/project.rs:75`). The UI today is ±15 % steps in `apps/native/src/popovers.rs:130-137`.
-  - The vertical lane scrollbar is 8 px wide at `apps/native/src/timeline.rs:969-980`.
-  - There is **no horizontal scrollbar**; the overview strip does horizontal navigation.
-- **Media table:** headers in `apps/native/src/browser_table.rs:92-115`; Rate filter at `apps/native/src/browser_filters.rs:315`. `MediaSampleEntry.rel_path` (`crates/dawsu-media-pool/src/index.rs:19`) gives the folder.
-- **Drum Map Setup:** headers in `apps/native/src/drum_setup_table.rs:132-143`; cells from `:158`. Label assertions are in `apps/native/src/smoke_tests/drum_map_setup.rs:42-61,274`.
-- **Top menus:** the frame, `menus::bar_width` and `MenuBar` are at `apps/native/src/lib.rs:786-806`; `apps/native/src/menus.rs:188`. No Alt-key menu access exists today.
-- **Prototype for S6:** centring code `top_bar.rs` and its test `fix09_transport_center.rs` are saved in `E:/dawsu-build/patches/`.
-- **File-size cap.** These files are over 800 non-test LOC (legacy ratchet): `apps/native/src/timeline.rs`, `apps/native/src/lib.rs`, `crates/dawsu-application/src/lib.rs`, `crates/dawsu-application/src/view.rs`. Any new code goes in new or small modules. `inspector.rs`, `prefs.rs` and `inspector_selection.rs` are near the cap. S1 shrinks them.
+Line numbers in this plan are as of `924782c`. Older text: this file at commit edda3c21.
 
 ## 3. Design
 
@@ -212,8 +189,7 @@ Each task finishes with `cargo nextest run -p <crates>`, `cargo clippy … -D wa
 - Tooltips keep the Cubase term, for example "Mute (M)".
 
 **S6 fixes.**
-- **S6.1:** first commit `top_bar.rs` and `fix09_transport_center.rs` from `E:/dawsu-build/patches/` as their own commit, because the folder is outside git.
-- Then **rewrite** the `< 1920` branch of `transport_centered_at_1280_and_1920`: require `|transport.center.x - window.center.x| <= 1 px` at 1280, 1600 and 1920, folded or not.
+- **Rewrite** the `< 1920` branch of `transport_centered_at_1280_and_1920`: require `|transport.center.x - window.center.x| <= 1 px` at 1280, 1600 and 1920, folded or not.
 - Use the measured fold rule with hysteresis from §5; the fixed "< 1700 px" text above is superseded.
 - The fold button uses the project icon set (`chrome::icon`) with the accessible label "Menus", not a ☰ glyph.
 - Check that a kittest click opens an egui 0.37 submenu; if it only opens on hover, the test uses hover.

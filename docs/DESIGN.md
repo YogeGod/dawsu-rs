@@ -146,13 +146,10 @@ Default launch window is **`1600×900`**; minimum readable editing layout is **`
 
 ## Sources
 
-- Toolkit & dependencies: `apps/native/Cargo.toml:23-32`
-- Default window & Map Preview viewports: `apps/native/src/lib.rs:119-137`, `apps/native/src/lib.rs:1348-1362`
-- Palette tokens, volume gradient, typography & visuals: `apps/native/src/theme.rs:13-160`, `apps/native/src/theme.rs:176-251`
-- Built-in colour schemes & contrast enforcement: `apps/native/src/schemes.rs:322-385`, `apps/native/src/theme.rs:114-130`
-- Modal chrome (`4 px` radius): `apps/native/src/chrome.rs:242-259`, `apps/native/src/chrome.rs:372-375`
-- Top bar & centered transport: `apps/native/src/lib.rs:1009-1037`, `apps/native/src/top_bar.rs:1-90`
-- Edge-pinned 3-region ribbon & `Focus`/`Studio` presets: `apps/native/src/ribbon.rs:1-25`, `apps/native/src/ribbon.rs:151-225`, `apps/native/src/workspace_preset.rs:1-51`
-- Cubase 3-Zone layout & status bar: `apps/native/src/editor_screen.rs:50-104`, `apps/native/src/workspace_zones.rs:1-25`, `apps/native/src/status.rs:151-299`
-- Start screen: `apps/native/src/start.rs`, `apps/native/src/start/list.rs`, `apps/native/src/start/song_row.rs`, `apps/native/src/start/open_song.rs`
-- Background write toasts & non-blocking `.osz` budget probe: `apps/native/src/announce.rs:23-70`, `apps/native/src/budget_bar.rs:1-70`
+Dependencies are in `apps/native/Cargo.toml`. Modules below are in `apps/native/src/`.
+
+- Window sizes: `lib.rs` (`run_app` for the main window, the `Map preview` viewport)
+- Colors and text: `theme.rs` (`DARK`, `volume_colour`, `accent_text`, `apply`), `schemes.rs` (`SCHEMES`, `native_palette`, `text_on`)
+- Dialogs, top bar and toolbar: `chrome.rs` (`modal_frame`), `top_bar.rs`, `header.rs`, `ribbon.rs`, `workspace_preset.rs`
+- Layout zones and status bar: `editor_screen.rs`, `workspace_zones.rs`, `status.rs`
+- Start screen, write toasts and `.osz` size: `start.rs` and `start/`, `announce.rs`, `budget_bar.rs`

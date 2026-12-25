@@ -152,13 +152,6 @@ flowchart TD
 - **Failure path:** if `run_native` returns `Err`, an `rfd` dialog says the GPU could not start and suggests `WGPU_BACKEND=gl`.
 - **Test:** `wgpu_options_keep_low_latency_env_override_and_memory_usage`.
 
-### 3.7 Phase 2 gate (S7)
-P2-04 and P2-05 are both on `phase-2-ui`. Then:
-1. full gate plus `cargo check --workspace --no-default-features`;
-2. **catch-all independent `/ready-review` of `origin/main...phase-2-ui`**, with a READY comment on the integration PR;
-3. owner OK, then merge to `main`;
-4. P2-05 set to `passes: true`.
-
 ## 4. Tasks
 Each slice: a branch stacked on the previous one → TDD at the seams (pure paint, policy and options functions; kittest shape and repaint checks) → full gate → commit.
 

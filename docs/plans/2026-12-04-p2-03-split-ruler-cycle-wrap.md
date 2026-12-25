@@ -191,12 +191,6 @@ The hint "Drag up/down: Zoom" is added for the lower band.
 
 ## 4. Tasks (three slices on the Phase 2 integration branch)
 
-**Branching (user decision 2026-12-04, phase-batched review).** Cut `phase-2-ui` from `origin/main` once. Each slice is a branch stacked on `phase-2-ui` and merges into it after:
-- a green local gate on its exact commit;
-- a GUI check, for UI slices.
-
-There is no per-slice `/ready-review`. At the end of Phase 2 (after P2-05), one independent `/ready-review` covers `origin/main...phase-2-ui` and posts a `READY` comment on the integration PR, and only then does it merge to `main`. Proposal: vault `agents/context-proposals/2026-12-04-phase-batched-review.md`.
-
 ### S1 — Audio skip range and reload rules (`dawsu-audio`, `dawsu-application`). About 2–3 hours.
 1. **Failing tests first**, `cycle.rs` unit tests:
    - `loop_wraps_at_right_and_splits_block`;
@@ -282,13 +276,6 @@ There is no per-slice `/ready-review`. At the end of Phase 2 (after P2-05), one 
    - the rewritten FIX-04 assertions (3.3).
 3. **Hint:** "Drag up/down: Zoom" for the lower band.
 4. **Verify:** as in S2, plus a manual GUI check.
-
-**Done when:**
-- all three slices are merged into `phase-2-ui` with green gates and GUI checks;
-- `roadmap-tasks.json` P2-03 is set to `passes: true` on `phase-2-ui`;
-- the vault `now.md` is updated.
-
-The `main` merge waits for the Phase 2 catch-all review.
 
 ### Manual GUI checklist (S2 and S3)
 Open a copy of any map from `tests/fixtures/save-pack` in the built `dawsu-native.exe`, then:

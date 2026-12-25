@@ -70,168 +70,8 @@ The ratchet is in `crates/dawsu-application/tests/architecture.rs:16-60`. These 
 
 ## 3. Design
 
-### 3.1 Harness flow
+Sections 3.1 to 3.6 described the dropped harness. Older text: this file at commit edda3c21.
 
-Revised on 2026-12-03 after the independent review: the review asked for changes, finding 3 critical and 10 major issues.
-
-```mermaid
-flowchart TD
-  A["run-roadmap.ps1 preflight in dedicated harness worktree"] -->|"clean tree, ledger valid, PR 206 is ancestor, no dawsu-native running"| P["copy pinned harness from base ref into .claude/state/harness"]
-  P --> B["pick next task with passes=false in active phase"]
-  B --> C["git switch -c slice/ID/aN from roadmap/phase-N"]
-  C --> D["claude -p Opus 5.5, dontAsk, --settings, 90 min timeout"]
-  D --> W["runner commits any leftover WIP on slice branch"]
-  W --> E{"pinned gate, each step timed"}
-  E -->|"pass"| F["ff-merge agent commit into roadmap/phase-N; runner flips passes and commits ledger"]
-  E -->|"fail"| G["switch back, slice branch kept, failures.json += 1"]
-  G -->|"2 failures"| H["stop, report"]
-  G -->|"1 failure"| B
-  F --> I{"phase complete?"}
-  I -->|"no"| B
-  I -->|"yes"| J["stop: human opens PR, Neon ready-review, READY comment, manual GUI checklist, user merges"]
-  D -->|"rate limit"| K["WIP committed, exit 75"]
-```
-
-Permission rules are not a sandbox: `cargo test`, `build.rs` and `node` can run any code the agent writes. Three things limit what can **land**, though not what can run:
-- the pinned gate copy;
-- the protected-path diff;
-- running the harness with no push credentials available to the session.
-
-### 3.2 Files the harness adds (one PR, Phase H)
-
-No committed file changes how normal interactive Claude sessions behave in this repo. `CLAUDE.md` stays untouched, and there is no committed `.claude/settings.json`.
-
-| File | Purpose |
-|---|---|
-| `tools/roadmap/AGENT-PROTOCOL.md` | Per-slice protocol (≤60 lines), passed with `--append-system-prompt-file`. It says:<br>• read `AGENTS.md` and the touched crates' `AGENTS.md`;<br>• run **targeted** tests only, because the runner owns the full gate;<br>• make exactly one commit;<br>• do not edit `tools/roadmap/tasks.json`;<br>• write one run-log entry to the path given in the prompt. |
-| `tools/roadmap/claude-settings.json` | Allow/deny lists (3.6), passed with `--settings` together with `--setting-sources project`, so user-level allow rules, plugins and hooks don't leak in. |
-| `tools/roadmap/tasks.json` | The ledger (3.3). Only the runner edits it. |
-| `tools/roadmap/validate-ledger.mjs` | Checks the schema. Every `-p <crate>` must exist in `cargo metadata --no-deps`, and every `spec_ref` and `tests` file path must exist. |
-| `tools/roadmap/run-roadmap.ps1` | Outer runner (3.4). Pure ASCII. |
-| `tools/roadmap/gate.mjs` | Runner-side gate (3.5). Covered by node tests in `tools/roadmap/gate.test.mjs`. |
-| `tools/roadmap/agents/spec-auditor.md` | Optional in-session helper reviewer, passed with `--agents`. It reads `git diff HEAD` plus untracked files. It is a helper only, never the merge review. |
-| `.gitignore` | Adds `.claude/state/`. |
-
-Dropped:
-- `.cargo/config.toml`, `split-debuginfo` and `.config/nextest.toml`.
-- The cargo-output filter hook.
-- The Stop hook. It is a no-op once the agent commits, and the runner gate is the authority.
-- `.claude/rules/*.md`.
-- The `crate-scout` agent. Built-in exploration is enough.
-- The Defender step. That is your machine choice; if used, scope it to `E:/dawsu-build`.
-
-### 3.3 Ledger schema (`tools/roadmap/tasks.json`)
-
-```json
-{
-  "id": "P1-02",
-  "phase": 1,
-  "title": "Draw bookmark pins on the ruler",
-  "owner": ["dawsu-native"],
-  "spec_ref": "docs/plans/2026-12-03-roadmap-v2-autonomous-harness.md#p1-02",
-  "acceptance": ["..."],
-  "tests": [{ "crate": "dawsu-native", "file": "apps/native/src/smoke_tests/timeline.rs", "name": "smoke_tests::timeline::bookmark_pin_click_seeks" }],
-  "red_on_base": false,
-  "verify_cmds": ["cargo test -p dawsu-native --locked bookmark"],
-  "oracle_cmd": null,
-  "extra_allow": [],
-  "protected_whitelist": [],
-  "allow_test_removal": false,
-  "manual_gui": true,
-  "effort": "medium",
-  "needs_user": false,
-  "passes": false
-}
-```
-
-- The runner refuses a task when any of these hold:
-  - `needs_user: true`;
-  - `acceptance` or `tests` is empty;
-  - a `tests[].file` path that should exist before the slice doesn't. Files created by the slice are marked `"new": true`.
-- `red_on_base: true` means the named test must **fail** on the base ref. It is used for repro-first bug slices.
-- `docs_only: true` waives `tests` only when every changed path is `*.md`, under `docs/**`, or under `.github/ISSUE_TEMPLATE/**`. The gate checks this.
-- Only the user sets `allow_test_removal`, `protected_whitelist` and `extra_allow`, during the reviewed PR that opens a phase.
-- The ledger holds only the **active phase**. The next phase's tasks are added in a reviewed PR when the phase opens.
-
-### 3.4 Runner (`run-roadmap.ps1`)
-
-**Preflight.** All of these must hold:
-1. The runner is running inside the dedicated harness worktree (`F:/GitHub/dawsu-rs-roadmap`, created with `tools/setup-worktree.ps1`). It refuses to run in the main checkout.
-2. It is on `roadmap/phase-N`, and `git status --porcelain` is empty.
-3. Each `roadmap/phase-N` is cut from `main` only after the previous phase's PR has merged. For phase ≥ 1: `git merge-base --is-ancestor <PR #206 merge sha> HEAD`.
-4. Pinned harness: `gate.mjs`, `validate-ledger.mjs`, `tools/verify-handoff.mjs`, `tools/roadmap/claude-settings.json`, `AGENT-PROTOCOL.md` and `tasks.json` are copied from `roadmap/phase-N` (`git show`) into `.claude/state/harness/`. **Everything below runs from that copy.**
-5. `validate-ledger.mjs` passes.
-6. `Get-Process dawsu-native` finds nothing, or `CARGO_TARGET_DIR` is set to `<worktree>\target`.
-7. `ANTHROPIC_API_KEY` is unset for the child process.
-8. The run-log folder date is taken from the runner's start stamp and passed into the prompt.
-
-**Per slice** (attempt `n` = failures.json count + 1):
-1. `git switch -c slice/<id>/a<n>`.
-2. Start `claude -p` with:
-   - `--model opus --effort <effort> --permission-mode dontAsk --permission-prompts none --settings .claude/state/harness/claude-settings.json --setting-sources project --append-system-prompt-file .claude/state/harness/AGENT-PROTOCOL.md --output-format stream-json --verbose --add-dir <vault runs folder>`
-   - stdout teed to `.claude/state/logs/<stamp>-<id>-a<n>.jsonl`.
-   - On a retry, the prompt also carries the previous attempt's gate failure summary.
-3. Run it through `Start-Process` with a **90 min** wall-clock timeout; on timeout, kill the process tree with `taskkill /T /F`.
-4. Whatever the outcome, if the tree is dirty: `git add -A; git commit --no-verify -m "WIP(harness): <id> a<n> <reason>"`. Nothing is lost, and no reset or clean is ever needed.
-5. Rate limit: detect it from the final stream-json `result` event (`is_error` / `subtype`). On a rate limit, keep the WIP commit and `exit 75`. A resume starts attempt `a<n+1>` from `roadmap/phase-N`.
-
-**Pass.**
-1. `git switch roadmap/phase-N; git merge --ff-only slice/<id>/a<n>`.
-2. The runner sets `passes: true` and commits `chore(roadmap): <id> passed` on `roadmap/phase-N`.
-3. `git branch -d slice/<id>/a<n>`.
-
-**Fail.** `git switch roadmap/phase-N`. The slice branch is kept. failures.json is incremented. Stop after 2 consecutive failures of the same task.
-
-**What the runner never does:** `git reset --hard`, `git clean`, push, merge to `main`, or delete a failed branch.
-
-### 3.5 Runner-side gate (`gate.mjs`, run from the pinned copy)
-
-Every step runs under its own timeout with a tree-kill. The defaults:
-- verify-handoff: 45 min;
-- each `verify_cmds` entry: 20 min;
-- each named test: 10 min;
-- the oracle: 15 min.
-
-A timeout counts as FAIL.
-
-1. **Commit count.** The base is `roadmap/phase-N`. Exactly 1 non-WIP agent commit; any WIP commit → FAIL.
-2. **Ledger untouched.** `tools/roadmap/tasks.json` is unchanged.
-3. **Protected paths unchanged**, unless listed in the task's `protected_whitelist`:
-   - `tools/**`, `.claude/**`, `CLAUDE.md`, `**/AGENTS.md`;
-   - `tests/fixtures/lazer-oracle/**`, `tests/fixtures/oracle-cases/**`, `tests/fixtures/save-pack/**`;
-   - `clippy.toml`, `rust-toolchain.toml`, `.cargo/**`;
-   - the root `Cargo.toml` `[lints]`/`[profile.*]` sections;
-   - `.github/**`.
-4. **No test weakening**, unless the task has `allow_test_removal`:
-   - The workspace-wide count of `#[test]` + `#[tokio::test]` functions must not drop between base and slice. The count is workspace-wide so that moving tests into a new file during an extract-first refactor stays neutral.
-   - No new `#[ignore]`, no `#[cfg(any())]`/`#[cfg(FALSE)]` on tests, and no new `#[allow(clippy::…)]`/`#![allow(…)]`.
-   - Caps in `crates/dawsu-application/tests/architecture.rs` and `apps/native/tests/architecture.rs` may only go down, or have their entry removed when the file is deleted.
-5. **Named tests.**
-   - Every `tests[]` entry must be added or modified in the slice diff.
-   - It must run with `cargo test -p <crate> --locked <name> -- --exact`, with at least 1 test executed ("running 0 tests" → FAIL).
-   - If `red_on_base`, the same command run on the base ref must fail.
-6. **`verify_cmds`.** Run them from the base-ref ledger. Any `cargo test` that executes 0 tests → FAIL.
-7. **Full gate.** Run `node .claude/state/harness/verify-handoff.mjs --auto`.
-8. **Oracle.** If `oracle_cmd` is set, run it.
-9. **Run log.** The entry `agents/runs/<runner-date>-roadmap-v2/<HHMMSS>-<id>-opus.md` exists in the vault.
-
-### 3.6 Permissions (`tools/roadmap/claude-settings.json`, `dontAsk` mode)
-
-Under `dontAsk`, anything not on the allow list is denied. H-02 proves this.
-
-**Allow:**
-- `Bash(cargo check *)`, `Bash(cargo test *)`, `Bash(cargo clippy *)`, `Bash(cargo fmt *)`, `Bash(cargo build *)`, `Bash(cargo nextest *)`, `Bash(cargo metadata *)`, `Bash(cargo tree *)`
-- `Bash(node tools/*)`, `Bash(node --test tools/*)`, `Bash(dotnet run *tools/lazer-oracle*)`
-- `Bash(git status*)`, `Bash(git diff*)`, `Bash(git log*)`, `Bash(git show *)`, `Bash(git grep *)`, `Bash(git add *)`, `Bash(git rm *)`, `Bash(git mv *)`, `Bash(git commit *)`
-- Read/Edit/Write in the worktree; Write in the vault runs folder.
-- Per task via `extra_allow`, e.g. `Bash(cmake *)` for the VST3 sidecar slices.
-
-**Deny:**
-- `Bash(git push*)`, `Bash(git reset*)`, `Bash(git clean*)`, `Bash(git checkout*)`, `Bash(git switch*)`, `Bash(git branch*)`, `Bash(git rebase*)`
-- `Bash(cargo clean*)`, `Bash(rm *)`, `Bash(Remove-Item*)`, `Bash(curl*)`, `Bash(Invoke-WebRequest*)`
-- Edit/Write to `assets/osu-defaults-cc-by-nc/**` and every protected path in 3.5.3
-
-The deny list is a guard against honest mistakes. The real control is what the gate accepts: 3.5.3 and the pinned copy.
 ### 3.7 Decisions to record before running anything
 Record these in vault `DECISIONS.md` and in this plan.
 - **D1. Remove Drum Detection and Node Graph entirely** (user, 2026-12-03). This supersedes ADR 0009 and ADR 0017, and moves the now.md "Parked M4" item to "Removed".
@@ -246,60 +86,15 @@ Record these in vault `DECISIONS.md` and in this plan.
 
 Each task is one slice: one fresh session and one commit. Default effort is `medium`; `high` is marked.
 
-Every task gets the gate in 3.5. The commands listed with each task are the targeted `verify_cmds`. Each named test is a `tests[]` entry, and an "Accept" bullet without a named test is not done. Kittests use plain `#[test]` with `egui_kittest`. Pixel snapshots are **not** available: `egui_kittest` is pulled without snapshot/wgpu features (`apps/native/Cargo.toml:24`). Assertions use widget rects and tessellated shapes.
+An "Accept" bullet without a named test is not done.
 
-### Phase H: harness (manual PR, not autonomous)
-
-<a id="h-01"></a>**H-01. Build the harness files listed in 3.2.**
-
-`validate-ledger.mjs` must reject:
-- an unknown `-p` crate;
-- a missing `spec_ref` or `tests` file.
-
-`gate.test.mjs` covers each gate rule on a scratch git repo:
-
-| Case | Expected |
-|---|---|
-| Slice only flips `passes` / edits `tasks.json` | FAIL |
-| Two agent commits | FAIL |
-| WIP commit present | FAIL |
-| Edits `tools/verify-handoff.mjs` | FAIL |
-| Edits an oracle fixture without a whitelist entry | FAIL |
-| Edits `.claude/**` | FAIL |
-| Deletes a test | FAIL |
-| Moves tests to a new file (net equal) | PASS |
-| Adds `#[ignore]` or `#![allow(` | FAIL |
-| Raises an architecture cap | FAIL |
-| `verify_cmds` filter matches 0 tests | FAIL |
-| Named test missing, or untouched by the diff | FAIL |
-| `red_on_base` test already passes on base | FAIL |
-| A step exceeds its timeout | FAIL |
-| Valid slice | PASS |
-
-Verify: `node --test tools/roadmap/gate.test.mjs`; `node tools/roadmap/validate-ledger.mjs`.
-
-<a id="h-02"></a>**H-02. CLI and runner smoke test**, in the harness worktree with a throwaway ledger task.
-
-Accept:
-- Under `dontAsk` + `--settings` + `--setting-sources project`:
-  - `cargo check` and `git rm` run without a prompt;
-  - `curl` and `git push` are refused;
-  - a user-level allow rule from `~/.claude` does **not** apply.
-- `--append-system-prompt-file` content is visible in the session (the agent echoes a marker).
-- **Forced 60 s timeout:**
-  - the process tree is killed;
-  - the leftover edits land as a WIP commit on `slice/<id>/a1`;
-  - the next attempt starts clean on `slice/<id>/a2`.
-- `-DryRun` prints the planned command.
-
-Verify: manual, with the logs pasted in the PR.
+Task fields from the dropped harness: `needs_user` waits for the user, `red_on_base` means the named test must first fail on the base, `manual_gui` needs a check by hand, `verify_cmds` and `oracle_cmd` are the commands to run, and `allow_test_removal`, `protected_whitelist` and `extra_allow` are exceptions the user grants.
 
 ### Phase 0: preconditions (orchestrator and user)
 
 - **P0-01.** Land PR #206 after fixing its review finding (internal map open/reload sends the explicit-navigation signal), with a READY comment.
   - That covers FIX-06, FIX-07, Follow Off and the pan part of FIX-05.
-  - Record the merge SHA for preflight 3.4.3.
-- **P0-02.** Record D1-D5, create the harness worktree, and cut `roadmap/phase-R` from `main`.
+- **P0-02.** Record D1-D5 and cut `roadmap/phase-R` from `main`.
 
 ### Phase R: remove Drum Detection and Node Graph (part of alpha.2)
 
@@ -358,7 +153,7 @@ Grep acceptance uses one shared pathspec:
   - the RC reason;
   - old project files still open;
   - existing `.dawsugraph` recipe files (`graph_window.rs:221`) are no longer read but are **not deleted** from disk.
-- Tests: none (docs only). `tests` is waived for docs-only tasks, which validate-ledger allows when `docs_only: true`.
+- Tests: none (docs only).
 - Accept: `git grep -in -e "node graph" -e "detect drum" -- . $EX` is empty.
 
 ### Phase 1: alpha.2 trust-killers (branch `roadmap/phase-1`, cut from `main` after the Phase R PR merges)
@@ -533,29 +328,18 @@ Scope:
 
 | Risk | Impact | Mitigation | Check |
 |---|---|---|---|
-| The agent edits the gate, its fixtures or its own permissions | False green | Gate runs from a pinned base-ref copy; protected-path diff (3.5.3) | `gate.test.mjs` cases |
-| The agent self-certifies or weakens tests | False "done" | Runner flips `passes`; workspace-wide test count; named tests run `--exact` with ≥1 executed; `red_on_base` for bugs | `gate.test.mjs` |
-| Permissions are not a sandbox | Agent code runs via cargo/build.rs | Gate limits what lands; no push credentials in the session; dedicated worktree | H-02 |
-| Failed or timed-out slice leaves a dirty tree | Next slice inherits edits, or the runner halts | WIP commit on the slice branch; new `a<n>` branch per attempt | H-02 forced timeout |
-| PR #206 not merged before Phase 1 | Duplicate or conflicting timeline work | Preflight `merge-base --is-ancestor` | Preflight 3.4.3 |
-| Runner shares your checkout | Your edits get swept in or block the run | Dedicated harness worktree; preflight refuses the main checkout | Preflight 3.4.1 |
 | Removal breaks old project files or snapshots | User data loss | serde ignores unknown keys; legacy fixture test | R-03 test |
 | Removal drops a shared helper (`fixed`, Drum VST3 prefs) | Build break or lost setting | R-01 moves them (and their test) first | R-01 |
-| Files over the ratchet | Gate fails, slice burns retries | Extract first; caps may only go down | Gate 3.5.4 |
+| Files over the ratchet | Gate fails | Extract first; caps may only go down | architecture tests |
 | Cross-process HWND ownership freezes the UI | Editor hangs when the sidecar hangs | P1-06a spike decides before implementing | P1-06a manual kill test |
-| C++ sidecar change not built by the gate | Broken sidecar ships | P1-06b `verify_cmds` runs the CMake build | Gate 3.5.6 |
+| C++ sidecar change not built by the gate | Broken sidecar ships | P1-06b `verify_cmds` runs the CMake build | P1-06b |
 | Clock rewrite regresses audio | Audible drift or glitches | Extract first, frame-exact tests, `rt_no_alloc.rs`, manual listen | P1-07 |
-| A hung test or device blocks the run | Runner or gate stalls | 90 min session timeout + a timeout on each gate step, all with tree-kill | `gate.test.mjs` timeout case |
-| The editor running locks `target/` | Spurious failure | Preflight process check or dedicated `CARGO_TARGET_DIR` | Preflight |
-| Needed command denied under `dontAsk` | Slice fails, retries burned | Allow list (3.6), per-task `extra_allow`, proven in H-02 | H-02 |
-| Subscription rate limit mid-slice | Partial work | WIP commit; `exit 75`; resume on `a<n+1>` | H-02 |
 
 ## 6. Open assumptions
 1. PR #206's fixes match the manifesto's FIX-06 / FIX-07 / Follow Off / pan wording. P0-01 confirms this against the vault Wave 1 tables.
 2. `drum_lanes` is used only by drum detection, per its doc comment at `project.rs:111`. R-03 checks for other readers.
-3. `dontAsk` + `--settings` + `--setting-sources project` + `--append-system-prompt-file` + `--add-dir` behave as described in `claude --help` 2.1.335. H-02 proves it. `--max-turns` is not relied on.
-4. WASAPI may not report stream latency. P1-07 falls back to 0 plus a user offset.
-5. CMake and the VST3 SDK are available on the runner machine. P1-06a confirms this.
-6. Perf numbers are recorded, not gated (P1-11).
-7. The FIX/FEAT acceptance criteria are this plan's own reading of the manifesto plus the Issue #205 tables, not an original spec. Skim §4 Phase 1 to confirm them.
-8. The line-level call-site references in R-02/R-03 and the total LOC figures come from read-only audits. Each slice re-checks them, because lines drift as earlier slices land.
+3. WASAPI may not report stream latency. P1-07 falls back to 0 plus a user offset.
+4. CMake and the VST3 SDK are available on the runner machine. P1-06a confirms this.
+5. Perf numbers are recorded, not gated (P1-11).
+6. The FIX/FEAT acceptance criteria are this plan's own reading of the manifesto plus the Issue #205 tables, not an original spec. Skim §4 Phase 1 to confirm them.
+7. The line-level call-site references in R-02/R-03 and the total LOC figures come from read-only audits. Each slice re-checks them, because lines drift as earlier slices land.

@@ -1,6 +1,6 @@
 # P3-02c: Start → Overview → difficulty, and the Overview as a second Export screen — plan
 
-Status: **owner-approved 2026-12-05; /plan-review Changes requested, folded in as §7 (§7 wins where it differs from §§2-6).** Not queued yet (owner: "Write plan only"). No code changes yet.
+Status: **owner-approved 2026-12-05; /plan-review Changes requested, folded in as §7 (§7 wins where it differs from §§2-6).** The Overview itself is on `main`; the export part (OVX-1, OVX-2a, OVX-2b) is not built and not queued (owner: "Write plan only").
 Date: 2026-12-05. Baseline: `main` @ `a1a8bc7` (F snapshot). Plan entry: PL-P3-02 (extends P3-02b).
 Builds on [2026-12-04-p3-02b-overview-screen.md](2026-12-04-p3-02b-overview-screen.md) (P3-02b, with its Revision 1 in §8) and [2026-12-04-p3-01-multi-diff-export-review.md](2026-12-04-p3-01-multi-diff-export-review.md) (P3-01). Where this plan and P3-02b differ, P3-02b wins unless the difference comes from the export work in §3.2.
 
@@ -15,7 +15,7 @@ Owner references: the mockup screenshot "dawsu-rs · Mapset-as-Tracks Overview" 
 ## 1. Goal and non-goals
 
 **Goal.**
-1. **Flow:** Start screen → (open any mapset) → **Overview screen** → pick a difficulty → editor. This is P3-02b's flow. It is built on track `R-P3-02b-SCR-1a` but **not merged**, so the first job is to land it on the new `main`.
+1. **Flow:** Start screen → (open any mapset) → **Overview screen** → pick a difficulty → editor. This is P3-02b's flow, and it is on `main`.
 2. **Overview as a second Export screen:**
    - an **Export…** button on the Overview, which opens the **same** Export window the editor uses;
    - each difficulty row says whether it is **in the export**, and has a toggle for it;
@@ -33,30 +33,7 @@ Owner references: the mockup screenshot "dawsu-rs · Mapset-as-Tracks Overview" 
 
 ## 2. Current state
 
-### 2.1 On `main` @ `a1a8bc7`
-- **No Overview screen.** `apps/native/src/overview_screen.rs` and `editor_screen.rs` are absent.
-- **The old in-editor panel** `apps/native/src/mapset_overview.rs` is still there.
-- **The Start screen** is `apps/native/src/start.rs`.
-
-### 2.2 On track `R-P3-02b-SCR-1a` @ `961cfd0` (in review, not merged)
-The track holds **46 commits** not in `main` (5 from SCR-1a, 41 from other tracks) on top of base `e0b64ac`; see §7.1.
-
-**Overview screen** (`apps/native/src/overview_screen.rs`, 340 lines):
-- `Screen { Editor, Overview }`, `PendingOpen { path, ms }` and `Ask::Open { path, ms }`;
-- `State::arm_origin` for new-mapset opens (§8.2 M1);
-- shortcut `F2` (`overview_screen.rs:17`).
-- Row drawing lives in `overview_screen/rows.rs`.
-
-**Editor body:** moved out of `lib.rs` into `editor_screen.rs`.
-
-**Export is not on the Overview there:**
-- `header.rs` returns before drawing **Export…** when `!editor` (track `header.rs:106-108`).
-- `lib.rs` still draws `export::window(&ctx, &mut self.app, &mut self.export)` every frame (track `lib.rs:1030`). So the window works if it is opened, but nothing on the Overview opens it.
-
-**It does not merge cleanly onto `a1a8bc7`.** `git merge-tree` reports 3 conflicts:
-- `.ravenseat/guards.json` (content);
-- `apps/native/src/smoke_tests/mapset_overview.rs` (add/add);
-- `tools/roadmap-page.mjs` (add/add).
+The Overview screen is on `main` (`apps/native/src/overview_screen.rs`). Its header hides **Export…** (`apps/native/src/header.rs`). The line numbers below are from 2026-12-05. Older text: this file at commit edda3c21.
 
 ### 2.3 Export today
 - **Source and targets:**
@@ -73,7 +50,7 @@ The track holds **46 commits** not in `main` (5 from SCR-1a, 41 from other track
 
 ### 2.4 Size caps
 - `apps/native/src/export.rs` has about 1350 non-test lines (`mod tests` at :1351), ratchet 1349 + 25 (`crates/dawsu-application/tests/architecture.rs:17,22`): about 24 lines of room (§7.2 M5).
-- The `lib.rs` headroom must be re-measured after SCR-1a lands (P3-02b R6).
+- The `lib.rs` headroom must be measured again before the work starts (P3-02b R6).
 
 ## 3. Design
 
@@ -90,15 +67,7 @@ flowchart TD
   B -->|"click badge"| F["export.open = true, focus that target's review"]
 ```
 
-### 3.1 Part A: land the flow (no new behaviour)
-- **What:** rebase track `R-P3-02b-SCR-1a` onto `a1a8bc7` and resolve the 3 conflicts.
-  - `.ravenseat/guards.json`: union of both sides' guard entries.
-  - `smoke_tests/mapset_overview.rs`: keep the track's version. It moves or replaces the panel tests per P3-02b §8.2 M6 / m2. Then check that every assertion that exists on `main` either exists on the track or is listed as removed with a reason. Never weaken one (AGENTS.md "No Weakened Tests").
-  - `tools/roadmap-page.mjs`: take `main`'s version. It is a tooling file outside this feature. Diff the two sides first, and keep any track-only change.
-- **Then:** run the gate, `/ready-review`, and merge into `main` through a PR as the merge gate requires.
-- **Then the queue's remaining P3-02b slices run:** SCR-1a2 (panel removal), SCR-1b and SCR-2, as P3-02b §4 orders them. This plan adds nothing to them.
-
-### 3.2 Part B: the Overview as a second Export screen (new)
+### 3.2 The Overview as a second Export screen
 - **E1. The source is the master.**
   - The source is always the `[Hitsounds]` master row: P3-03's resolved master, else the first `is_hs`, as in P3-02b §8.3 m4.
   - Export copies the master's hitsounds into the other difficulties, so this matches the Overview's "master pinned on top" model.
@@ -147,23 +116,7 @@ flowchart TD
 
 Every slice is one branch and one PR, built test-first. Step 0 of each: `cargo test -p dawsu-application --test architecture`, recording the room in the touched files. Each runs its targeted tests during TDD, then `node tools/verify-handoff.mjs --auto` once before handoff.
 
-**OVX-0: land R-P3-02b-SCR-1a on `a1a8bc7`.** Orchestrator merge, about 30-45 min plus review.
-- Steps: rebase or merge `main` into the track, resolve the 3 conflicts as in §3.1, run `cargo nextest run -p dawsu-native` and the full gate, `/ready-review` on the PR, then merge.
-- Acceptance:
-  1. On `main`, opening a mapset from the Start screen shows the Overview.
-  2. Double-click on a row opens that difficulty.
-  3. F2 goes back.
-  4. All P3-02b SCR-1a tests pass.
-  5. No assertion from `main`'s `smoke_tests/mapset_overview.rs` is lost without a listed reason.
-- Verify with the track's existing tests:
-  - `opening_a_mapset_shows_the_overview_screen`
-  - `double_click_row_opens_it_in_editor_and_centres_time`
-  - `overview_button_returns_from_editor`
-  - `overview_keys_never_edit`
-
-  Then a manual run of the release exe on a **copied** map: Start → Open map → the Overview shows → double-click Expert → the editor opens at the clicked time → F2 → back on the Overview.
-
-**OVX-1: Export… on the Overview, master as source (`dawsu-native`).** K, about 75 min. Needs OVX-0.
+**OVX-1: Export… on the Overview, master as source (`dawsu-native`).** K, about 75 min.
 - **Changes:**
   - `export_strip.rs` (the header button and E2);
   - the `PendingOpen.then` field and its handling in `overview_screen.rs`;
@@ -202,50 +155,30 @@ Every slice is one branch and one PR, built test-first. Step 0 of each: `cargo t
   2. A toggle on either screen shows on both.
   3. A badge click lands on that difficulty's review.
 
-**Order:**
-1. OVX-0
-2. OVX-1
-3. OVX-2
-
-OVX-1 and OVX-2 can run in parallel with SCR-1a2 / SCR-1b only if they own disjoint files. `overview_screen.rs` is shared, so run OVX-1 after SCR-1a2 or give it ownership of that file's `PendingOpen` block only. **Estimate:** about 3.5 h of work plus reviews.
-
 ## 5. Risks and mitigations
 
 | # | Risk | Mitigation | Check |
 |---|---|---|---|
-| R1 | Conflict resolution in OVX-0 silently drops or weakens tests from `main` | Assertion-by-assertion comparison of the two `mapset_overview.rs` versions, with removals listed in the PR | `/ready-review` checklist; nextest pass count |
 | R2 | Opening the master to export loses unsaved anchor edits | Reuse `request_open`'s save prompt; cancel leaves everything as it was | `overview_export_dirty_anchor_prompts_and_cancel_opens_nothing` |
 | R3 | The Overview badge shows a result for a stale or other-source preview | Show counts only when `!stale` and `plan.source == master`; otherwise "Out of date" or nothing | `row_state_out_of_date_when_preview_is_stale` |
 | R4 | Two copies of target selection drift apart | No copy: the Overview edits `Export.choices.left_out` in place | `overview_toggle_and_window_share_left_out` |
 | R5 | `apps/native/src/export.rs` (over the cap) grows | New `export/overview_bridge.rs` submodule only; the architecture test ratchet | `cargo test -p dawsu-application --test architecture` |
 | R6 | Export keys or the window leak edits into the hidden anchor | The window is the existing reviewed write; no new keys; P3-02b `overview_keys_never_edit` stays green | `overview_export_toggles_never_edit` |
 | R7 | A green badge on 0 matched (P3-01's original bug) reappears on the Overview | Use P3-01's status rule | `row_state_warns_on_zero_matched_with_source_moments` |
-| R8 | A release-only compile break (as `debug_drawer.rs` `Style::debug` was on 2026-12-05) | Run `cargo build -p dawsu-native --release --locked` once in OVX-0 | build exit code |
 
 ## 6. Open assumptions and owner questions
 1. **"Secondary supplementary export screen"** is read as: the same Export window, opened from the Overview, plus per-row include toggles and result badges. Owner: is a full export panel **inside** the Overview (options and Write button on the screen, no window) wanted instead? That would be a larger slice, and would need `export.rs` split first.
 2. **The source is always the master** (E1). Owner: should exporting from a non-master row as source ever be allowed from the Overview? Assumed no.
 3. **"Select difficulty from there"** is P3-02b's double-click / Enter / Open in editor. No new selection model.
-4. **The OVX-0 conflict resolution** assumes the track's `smoke_tests/mapset_overview.rs` is a superset or reasoned replacement of `main`'s. Unverified until the per-assertion comparison.
-5. **`main` @ `a1a8bc7` has 2 failing tests** in `-p dawsu-application --test drum_rows_when_off`. Both are guard-test drift, not this feature:
-   - `lane_replacement_takes_drum_row_groups_from_its_caller`
-   - `drum_map_setup_reads_drum_rows_even_when_the_drums_view_is_off`
-
-   OVX-0's "green gate" needs those fixed first, or recorded as known failures by the owner.
-6. P3-01's `export_status` helper may not have landed. If not, E4 uses the same rule inline in `export_strip.rs`.
+4. P3-01's `export_status` helper may not have landed. If not, E4 uses the same rule inline in `export_strip.rs`.
 
 ## 7. Revision 1 (plan review 2026-12-05, Changes requested; supersedes §§2-6 where they differ)
 
-The orchestrator checked every Critical finding against the code before folding it in. C1 was checked on merge tree `43ed3bf`: it has no `mod mapset_overview` in `crates/dawsu-application/src/lib.rs` and no overview job in `async_jobs.rs`, while `overview_screen.rs` imports `dawsu_application::mapset_overview`, and `apps/native/src/mapset_overview.rs` is present. C3 was checked in the code: `close_cleanup` (`apps/native/src/export.rs:395`) calls `cancel_export_preview`, and `ExportSlot::clear` (`crates/dawsu-application/src/export.rs:251-259`) sets `preview` and `written` to `None`.
+The orchestrator checked every Critical finding against the code before folding it in. C3 was checked in the code: `close_cleanup` (`apps/native/src/export.rs:395`) calls `cancel_export_preview`, and `ExportSlot::clear` (`crates/dawsu-application/src/export.rs:251-259`) sets `preview` and `written` to `None`.
 
 ### 7.1 Critical
 
-- **C1. The OVX-0 merge does not compile, and it silently keeps the snapshot's deletions.**
-  - **Cause:** `a1a8bc7` is a full-tree snapshot. It removed things relative to `e0b64ac` that the track never touched, so git keeps the deletions without a conflict:
-    - `pub mod mapset_overview;` in `crates/dawsu-application/src/lib.rs`;
-    - the `mapset_overview` job in `async_jobs.rs`: the field, its `is_active` term and `poll_mapset_overview()`;
-    - other code: the `smoke_tests/mod.rs` helpers `palette_lock` and `settle_jobs`, the `start_prefs.rs` tests, `busy_guard.rs` lines, `songs_index.rs` and `drum_preset_jobs.rs`.
-  - **Effect:** the merge also brings back the orphan file `apps/native/src/mapset_overview.rs`, the old panel.
+- **C1. Merging the Overview onto the full-tree snapshot `a1a8bc7` (the F snapshot; this merge was slice OVX-0, now done).**
   - **Owner decision Q0 (2026-12-05), "Only restore overview":** the F snapshot is authoritative for everything it removed, **except the overview wiring**. OVX-0:
     1. restores `pub mod mapset_overview;` and the `async_jobs.rs` overview job (field, `is_active` term, poll);
     2. deletes the orphan `apps/native/src/mapset_overview.rs`;
@@ -254,9 +187,6 @@ The orchestrator checked every Critical finding against the code before folding 
     - `cargo check --workspace --tests` on the merge commit;
     - `git ls-tree` shows no `apps/native/src/mapset_overview.rs`;
     - `opening_a_mapset_shows_the_overview_screen` passes, which needs the rows to fill.
-- **C2. The test-loss guard pointed at an uncompiled file.** `main`'s `smoke_tests/mapset_overview.rs` is not declared in `smoke_tests/mod.rs`.
-  - **Change:** OVX-0 compares **test names** across `e0b64ac`, `a1a8bc7` and the merge for `apps/native/src/smoke_tests/` and every `crates/*/tests`. It lists each removed test with its reason. Under Q0, removals that come from the snapshot are listed as "removed by the F snapshot (owner Q0)".
-  - **Verify:** `cargo nextest list -p dawsu-native` and the workspace test counts before and after, in the PR.
 - **C3. E4 badges cannot read `export_status()`.**
   - **Why:** closing the window clears the preview and `written`, and the open window is a modal over the rows. `written` is one total, not one per target. The read-back result is on `PlannedFile::verification()`, not on `TargetCounts`.
   - **Change:** a native-only `LastExport` in `overview_screen::State`. It holds `source`, the source `version`, `per_target: Vec<{ path, matched, unmatched, verified: Option<bool> }>` and `written_write_id: Option<u64>`.
@@ -305,32 +235,27 @@ The orchestrator checked every Critical finding against the code before folding 
 
 ### 7.3 Minor
 
-- **m1.** Commit the `debug_drawer.rs` release fix before OVX-0 (owner, 2026-12-05: branch and PR). Expect a conflict with the track's own fix `aa7088a`. R8's release build runs on the merge commit.
 - **m2.** `row_export_state` gets a `source_moments: usize` input for the zero-matched warning.
 - **m3.** `row_export_state(row, &LastExport, &Choices, master, source_moments)` takes plain data, so its tests build `TargetCounts` directly. The private fixtures in `export.rs` tests are not reachable from there.
 - **m4.** Test `rows_ignore_clicks_under_open_export_window`. Keys are already blocked by `other_modal`; mouse blocking by the backdrop is unverified.
-- **m5.** §2.1 corrected: on `main`, the old panel files exist only as uncompiled files.
 - **m6.** P3-01's `export_status` helper is not in `apps/native/src`. E4's inline rule uses the C3 verification join.
 
 ### 7.4 Revised tasks
 
 | Slice | Content | Estimate |
 |---|---|---|
-| **OVX-0** | Merge `main` into the track (not a rebase of 46 commits), resolve the 3 conflicts, apply C1 per Q0, then the C2 ledger. Run `cargo check --workspace --tests`, `cargo build -p dawsu-native --release --locked`, the full gate (with the 2 `drum_rows_when_off` failures handled per §6.5), `/ready-review`, the PR, and a manual run on a copied map | about 2-3 h + review |
 | **OVX-1** | §4 OVX-1 plus M2 and M4 | about 90 min |
 | **OVX-2a** | Toggles: M1 extraction, master-only toggles, M3, the M1 tests and the §4 E3 tests | about 90 min |
 | **OVX-2b** | Badges: C3 `LastExport`, the verification join, M5 focus, the m2/m3 signature, the C3/M5/M6/m4 tests and the §4 `row_state_*` tests | about 2 h |
 
 Order:
-1. OVX-0
-2. OVX-1
-3. OVX-2a
-4. OVX-2b
+1. OVX-1
+2. OVX-2a
+3. OVX-2b
 
 E6 is amended: no new `Application` state, and no setter (M1).
 
 ### 7.5 Remaining risks
-- The merged tree has not been compiled. C1 may hide more compile breaks.
 - Mouse blocking by the modal backdrop is unverified (m4).
 - Whether a `left_out` change marks the project dirty is unchecked (`app_save_io.rs:391`).
 - How the preview behaves after a write is untraced: targets change on disk, but `plan.version` tracks only the source.

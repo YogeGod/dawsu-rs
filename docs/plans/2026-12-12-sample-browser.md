@@ -1,7 +1,6 @@
 # Sample browser: pop-out window, folder tree, pack filters (plan)
 
-Date: 2026-12-12. Branch `feat/sample-browser` (worktree `E:\dev-caches\wt-sample-browser`), based on
-`feat/hitsound-pack-presets` (fa790c76). Status: owner picked 2026-12-12; `/plan-review` done (changes in §3.10); building.
+Date: 2026-12-12. Built: `apps/native/src/browser/` (`window.rs`, `tree_ui.rs`, `facets_ui.rs`, `wave_paint.rs`), `crates/dawsu-application/src/media_facets.rs` and `crates/dawsu-media-pool`. §3.10 overrides the sections before it.
 
 ![The recommended design: pop-out window (left), docked Media tab (right)](img/sample-browser-hero.png)
 
@@ -27,33 +26,6 @@ Date: 2026-12-12. Branch `feat/sample-browser` (worktree `E:\dev-caches\wt-sampl
 - No new third-party dependency.
 - No change to Mapset/Library/Custom location rules, drop rules or import rules.
 - No redesign of colors or chrome: the redesign branch (`feat/app-redesign`) owns that.
-
-## 2. Current state
-
-- `apps/native/src/browser.rs` (781 lines, ~660 non-test): `Browser` state
-  ([browser.rs:177-198](../../apps/native/src/browser.rs)), `show()` builds the whole docked Media
-  tab: top bar, search, filter drawer, query cache, table, preview card
-  ([browser.rs:232-580](../../apps/native/src/browser.rs)).
-- `browser_filters.rs`: location combo (Mapset / Hitsound Library / Custom folders), Refresh, the
-  Rate/Bits/Ch/Size/Date drawer and one instrument tag at a time (`BROWSER_TAGS`, 7 tags,
-  [browser.rs:26](../../apps/native/src/browser.rs)).
-- `browser_table.rs`: virtualized `Name | Folder | Length` table, 28 px rows, Up/Down/Space/Enter,
-  single and batch drag ([browser_table.rs:13](../../apps/native/src/browser_table.rs)).
-- `browser_preview.rs`: preview card with a 40-bar outline of the selected sample only.
-- Hosted in the side panel's Media tab: [workspace_zones.rs:206](../../apps/native/src/workspace_zones.rs).
-- `dawsu-media-pool`: background scan + cache per root (`MediaPoolCache`, cap 8,000 files,
-  [index.rs:13](../../crates/dawsu-media-pool/src/index.rs)); the scan stops at the cap with no message
-  to the user. `query.rs`: filters and sort (`SortColumn::{Name, Folder, Length}`), wildcard search.
-- `dawsu-application::media_pool_query::query_media_pool` adds the instrument tag (filename
-  classifier or fingerprint) and "Similar".
-- Pack data (base branch): `dawsu_sound_sets::pack_presets` — 8 built-in presets with name,
-  authors, source, licence, `roles_from`/`slots_from` and per-file `role` + `slot`;
-  `PackPreset::find_files(folder)` reads a folder listing. `apps/native` may not use
-  `dawsu-sound-sets` ([architecture.rs:132](../../crates/dawsu-application/tests/architecture.rs));
-  `dawsu-application` already depends on it.
-- A second OS window already exists: the Map preview, `show_viewport_immediate` with a bool flag
-  ([lib.rs:1500-1522](../../apps/native/src/lib.rs)). `lib.rs` is over the 800-line cap and ratcheted
-  at 1,553 non-test lines.
 
 ## 3. Design
 
@@ -99,7 +71,7 @@ disk reads:
   index choice (any / default / 2 / 3+). Slider sounds count as slot "slider".
 
 Facets are computed once per index snapshot (cached with the same `Arc` pointer key the query
-cache uses today, [browser.rs:303-311](../../apps/native/src/browser.rs)), and counts once per query
+cache uses), and counts once per query
 change.
 
 ### 3.3 Query and sort
@@ -173,11 +145,6 @@ Drag a row onto a lane works in the docked view (unchanged). A drag that starts 
 window most likely cannot drop on the main window (winit captures the mouse on the window where
 the press began). Task 1 checks this. If it fails, the window uses Enter, double-click, **Assign
 to lane** and **Import**, and owner question 1 decides how the side panel helps with drag.
-
-### 3.8 Index cap
-
-When an index holds exactly 8,000 files, the list shows one line: "Showing the first 8,000
-files. Pick a pack folder as the place to see all of it." No cap change.
 
 ### 3.9 Start at the attack (owner direction 2026-12-12)
 
@@ -268,41 +235,16 @@ flowchart LR
 
 ![Question 1: what the side panel does while the window is open](img/sample-browser-q1-popout.png)
 
-1. **Side panel while the window is open.** A: move + "picked sample" card you can drag onto a
-   lane (recommended). B: mirror the short list. C: plain move, like the Map preview.
-2. **Filter layout in the window** (picture below). A: filter columns above the list, like
-   Bitwig (recommended). B: filter lists in the left column, like Ableton. C: one row of filter
-   buttons, like the docked view.
-3. **Saved tags file.** Favorites and tags go to `%LOCALAPPDATA%\dawsu-rs\sample-tags.json`
-   (recommended), or no tags yet (favorites only, same file).
-
 ![Question 2: filter layout in the window](img/sample-browser-q2-filters.png)
 
-## 5. Tasks (TDD, in order)
+## 5. Manual check without a result
 
-| # | Task | Acceptance | Verified by |
-|---|---|---|---|
-| 0 | Split `browser.rs`: move the query-cache build and selection handling into `browser_state.rs`; no behavior change | All existing browser and media smoke tests pass; `browser.rs` ≤ 600 non-test lines | `cargo nextest run -p dawsu-native media` + architecture test |
-| 1 | Spike: drag from a second viewport onto the main window | Written result in this plan (works / does not) | Manual, built exe, copied map |
-| 2 | `dawsu-media-pool`: `SortColumn::Date`, folder scope, `tree::folder_tree(entries)` | Unit tests: date sort both ways; scope with and without subfolders; tree from `a/b/x.wav`, `a/y.wav`, `z.wav`, `\` paths, non-ASCII names | `cargo nextest run -p dawsu-media-pool` |
-| 3 | `dawsu-media-pool::thumbs` (+ `wave_columns`, preview strip columns) | Tests: the click column is the first non-zero one; min/max keep sign; fold to pixel width is exact; columns for a synthetic WAV; cache hit after reload; stale on size/mtime change; queue bound drops old requests; 0-frame WAV gives flat peaks; worker panic does not wedge (drop guard) | same |
-| 4 | `dawsu-application::media_facets`: pack match, role normalizer, slot | Tests: a folder with midorijeon Anime file names gets its credits; 50 % match does not; every built-in preset role maps to a bucket; `Kick.wav` in Practice 1 gets slot `normal-hitnormal` from the preset; `soft-hitclap2.wav` slot from its name | `cargo nextest run -p dawsu-application media_facets` |
-| 5 | `BrowserQuery`: AND/OR, Pack sort, counts | Tests for each group alone, two groups, empty group = no filter, counts ignore their own group | same |
-| 6 | `sample_tags` store | Tests: round trip; unknown format refused without losing the old file; key survives root path case on Windows; save uses `safe_write` | same |
-| 7 | Docked view: folder button + tree drop-down, filter buttons, 34 px rows with thumbnails, role badges, star | kittest: pick a folder, filter Role = Kick and Slot = soft-hitclap, list shows the right rows, Space plays, Enter assigns | `cargo nextest run -p dawsu-native sample_browser` |
-| 8 | Wide view + viewport host + pop-out/dock buttons + owner's Q1/Q2 picks | kittest on `show_wide` at 1180×760: tree, filters, sort by Pack/Date, keyboard `F`, credit line; docked view shows the Q1 picked state while `open` | same |
-| 8b | Start at attack: badge, filter, preview shading, `media_trim_to_attack`, `stage_trimmed` on Assign/Import/drop | Tests: a 10 ms lead WAV staged starts within 0.5 ms of its attack; a WAV with no lead returns the same path; an OGG with lead becomes a WAV; the setting off imports the original; kittest: badge shows `+10 ms` | `cargo nextest run -p dawsu-application sample_trim` + `-p dawsu-native sample_browser` |
-| 9 | Index-cap line, empty states ("No samples match. Clear filters"), "listen to check" line | kittest | same |
-| 10 | Before/after renders, gate, test exe | PNGs in the owner's artifact page; `node tools/verify-handoff.mjs --auto` green | commands |
+Task 1 was to drag a sample from the pop-out window onto the main window by hand, in the built app
+on a copied map. No result is written down here, so whether it works is still open.
 
 ## 6. Risks and mitigations
 
 - **Cross-window drag fails.** Expected; covered by Q1 and the Assign/Import buttons.
-- **Merge with `feat/app-redesign`** (uncommitted, touches `browser.rs`, `browser_filters.rs`,
-  `workspace_zones.rs` by a few lines). New code goes in new files and uses `theme::palette()`;
-  the redesign's style constants are adopted after it lands.
-- **Base branch moves** (`feat/hitsound-pack-presets` not merged). This branch must merge after
-  it; if it changes the preset format, only `media_facets.rs` follows.
 - **Thumbnail decode cost.** One worker, visible rows only, 2 s prefix, cache on disk. Large
   libraries fill slowly but the UI never waits.
 - **Wrong role.** Many preset roles are "listen to check"; the UI says so and never hides a file

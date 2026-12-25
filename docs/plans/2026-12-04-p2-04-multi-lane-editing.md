@@ -267,16 +267,6 @@ Each slice: a branch stacked on `phase-2-ui` → red/green cycles → full gate 
   - `a_new_file_in_a_library_subfolder_appears_without_blanking_the_index`
 - **Seam 3:** `dropping_two_files_adds_two_lanes_and_one_undo_removes_both`
 
-**Every slice verifies with:**
-- `cargo nextest run -p dawsu-application -p dawsu-native` (plus `-p dawsu-editor-composer` in S3, `-p dawsu-media-pool` in S6)
-- `cargo clippy --workspace --all-targets -- -D warnings`
-- `node tools/verify-handoff.mjs --auto`
-
-**Done when:**
-- S1–S6 are on `phase-2-ui` with green gates and GUI checks;
-- `roadmap-tasks.json` P2-04 is set to `passes: true`;
-- the vault `now.md` is updated.
-
 ### Manual GUI checklist
 Use a copied map in `dawsu-native.exe`.
 - **S1:**
@@ -311,8 +301,6 @@ Use a copied map in `dawsu-native.exe`.
 
 ## 6. Decisions and assumptions
 **Settled by the owner on 2026-12-04:** see "Owner decisions" above. That includes the review's four questions: the volume panel keeps today's rule; undo brings removed lanes back selected; flac and mp3 convert to wav; the watcher polls.
-
-**Slice order:** S1 → S2 → S3 run as one chain, stopping at one GUI check covering S1–S3. Then S4 → S5 → S6.
 
 **Assumptions:**
 - Mute and solo stay outside undo.

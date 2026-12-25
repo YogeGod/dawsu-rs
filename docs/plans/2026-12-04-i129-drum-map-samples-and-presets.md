@@ -1,6 +1,6 @@
 # Plan: drum map samples and drum kit sample presets (issue #129)
 
-Status: **built.** S1 (#246), S2-S5 (#249) and FU1/FU2 (R-S1) are merged. FU1/FU2 were lost in the a1a8bc7 snapshot and restored by R-FIX-DRUMROWS (#254). The FU1 Setup-Save hunk was not re-applied: Save with samples lives in `drum_setup_presets.rs`. Issue #129 is still open. Revised after `/plan-review` (1 Critical, 7 Major folded in).
+Status: **built.** S1 (#246), S2-S5 (#249) and FU1/FU2 (R-S1) are merged. FU1/FU2 were lost in the a1a8bc7 snapshot and restored by R-FIX-DRUMROWS (#254). The FU1 Setup-Save hunk was not re-applied: Save with samples lives in `drum_setup_presets.rs`. Issue #129 was closed on 2026-12-10. Revised after `/plan-review` (1 Critical, 7 Major folded in).
 Issue: https://github.com/YogeGod/dawsu-rs/issues/129 (opened 2026-11-27, no body).
 
 ## 1. Goal and non-goals
@@ -25,17 +25,13 @@ Non-goals:
 - No hitsound Sound sets work (F056–F058).
 - No per-sample editor (trim, gain), and no cap on total disk use (the list shows sizes instead). Skipped; add them when users ask.
 
-## 2. Current state
+## 2. Limits and reasons
 
-- **The codec carries samples.** `DrumMap.audio: Vec<DrumAudio { lane, slot, bytes }>` ([drums.rs:30, :62](../../crates/dawsu-hitsounding/src/drums.rs)). `validate` limits a map to 512 audio entries, 32 MiB per entry and 64 MiB in total, **one entry per lane key** ("has audio twice"), and names of at most 128 UTF-16 units (drums.rs:104-106, :145-191). The file cap is `MAX_DAWSUDRUM_BYTES = 96 MiB` (drums_io.rs:111).
-- **Every app path strips the samples.** See [drum_library.rs:91, :185, :294, :597, :607](../../crates/dawsu-application/src/drum_library.rs) and [drum_view.rs:341, :361](../../crates/dawsu-application/src/drum_view.rs), all from `b2ef627`, with no recorded decision. **The strip in `parse_drum_file` must stay.** `DrumView::load` (drum_view.rs:384) puts the parsed map into `mapsets`. `persist_per_diff` (drum_view.rs:194-232) then writes `write_dawsudrum(&kit.preset)` into the session file synchronously through `set_saved_drum_map` (app_drum_vst.rs:89). Audio there would be up to about 96 MB, rewritten on every edit.
-- **Import entry points:** `DrumView::load` (Drums panel, apps/native/src/drums.rs:527) and `load_into_library_and_sync` (Drum Map Setup, drum_setup.rs:287). Both are synchronous today.
-- **Export:** `export_map_to_path` (drum_library.rs:510-536).
-- **Lane sample swap:** `replace_lane_sample` ([app_editing.rs:859-988](../../crates/dawsu-application/src/app_editing.rs)) has the busy/stroke guard and the active-lane guard. It finds alias members via `members_for_row(self.active_lane)` (:873-883), stages via `lane_edit::stage_sample_source(&Path)` ([lane_edit.rs:640](../../crates/dawsu-application/src/lane_edit.rs)), `layers::create_backing` and `pending.add`. At the end it sets `active_lane`, `status` and `sync_audio()` (:982-986). `dawsu_audio::decode_bytes(bytes, ext)` exists (dawsu-audio/src/decode.rs:30).
-- **Slots:** `create_new` writes `slot: None` on every row (drum_library.rs:230), and `assign_row` never sets a slot. Built-in maps use `BeatmapFile|…` keys, and starter rows use `Skin|…`. The slot-aware row→lane resolver is at drum_view.rs:800-810.
-- **Default samples:** `layers::create` copies bundled osu! defaults (`default_sounds::path`) into **File**-backed lanes (layers.rs:27-35). Skipping only `LaneSource::Skin` is not enough to keep CC BY-NC audio out.
-- **History:** `begin` nests and keeps the outer label (history.rs:93-105). `cancel` restores only the composer, not `pending` claims (history.rs:180).
-- **Size caps:** `drum_view.rs` is 1252 non-test LOC (ratchet 1260), `app_editing.rs` 1010 (1051), `async_jobs.rs` 868 (887) ([tests/architecture.rs](../../crates/dawsu-application/tests/architecture.rs)). AGENTS.md forbids growing a file over 800 LOC for new features, so new code goes into new modules. drum_view.rs gains only one delegating variant.
+- **Codec limits** (`validate` in [drums.rs](../../crates/dawsu-hitsounding/src/drums.rs)): 512 audio entries, 32 MiB per entry, 64 MiB in total, one entry per lane key, names of at most 128 UTF-16 units. A file is at most 96 MiB.
+- **Why `parse_drum_file` must keep stripping the samples:** the parsed map goes into the session file, which is rewritten on every edit. With audio that could be about 96 MB each time.
+- **Why skipping `Skin` lanes is not enough:** bundled osu! defaults are copied into **File**-backed lanes, so CC BY-NC audio would still get in.
+
+Older text: this file at commit edda3c21.
 
 ## 3. Design
 
@@ -155,4 +151,3 @@ Each slice ends green on `cargo clippy -p dawsu-application -p dawsu-native --al
 3. Save writes only played pending files (pending.rs:1-5 module doc; S2 adds the Undo-then-Save test to prove it).
 4. The old app restores audio by lane key (inferred from the codec). S5's lane rewrite follows that.
 5. Line counts come from awk up to the first `#[cfg(test)]`; the architecture test is the authority.
-6. Part A needs no work. Close it in an issue comment after the merge.

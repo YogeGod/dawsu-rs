@@ -1,10 +1,6 @@
 # Plan: UX & User-Friendliness Polish (3 Waves)
 
-**Date:** 2026-12-09
-**Baseline:** Verified against `main` at `b2cf0bf` (post-`62b74e4` Shared Base).
-**Status:** Revised after `/plan-review` — ready for implementation approval.
-**Size:** Architectural (multi-module across `crates/dawsu-hitsounding`, `crates/dawsu-application`, and `apps/native`, plus backward-compatible `Preferences::workspace_preset`).
-**Delivery:** Three cohesive waves, each shippable on its own PR with full verification (`node tools/verify-handoff.mjs --auto` + `egui_kittest` smoke tests at `1024×720`, `1280×720`, and `1440×900`).
+**Status:** All three waves are built; tests: `apps/native/src/smoke_tests/ux_wave1.rs` to `ux_wave3.rs`. File names and line numbers below are from 9 December 2026.
 
 ---
 
@@ -34,30 +30,6 @@ Make `dawsu-native` immediately approachable for osu! mappers without weakening 
 - Replacing `dawsu!`'s direct `.osu` save model or implementing `.dawsuproj` (covered separately by `docs/plans/2026-12-08-project-wrapper.md`).
 - Changing Shared Base projection, Reference Guide, or Sets merged markers (already landed in `62b74e4`).
 - Adding third-party dependencies or changing `.osu` compilation/save semantics.
-
----
-
-## 2. Current state & LOC pre-split budget
-
-Verified against `main` (`b2cf0bf`):
-
-- **Existing Song stem button & 60 Hz trap:** [apps/native/src/timeline_ux.rs](../../apps/native/src/timeline_ux.rs#L142-L176) already renders `+ Stem` / `Song` / `Drums` (`x = 146..192`) beside `M/S/Wf/Music`. [apps/native/src/timeline.rs](../../apps/native/src/timeline.rs#L930-L932) clamps `header_width` to `170..=250 px`, leaving only `42–63 px` on that button row at `1024–1280 px`. Meanwhile [crates/dawsu-application/src/stem_separation.rs](../../crates/dawsu-application/src/stem_separation.rs#L206-L252) `stem_separation_status(&mut self)` performs synchronous `fs::metadata` + SHA-256 and cannot run inside `eframe::App::update`.
-- **Top bar folding geometry:** [apps/native/src/top_bar.rs](../../apps/native/src/top_bar.rs#L30-L61) folds the 6 menus into `≡` around `~1600 px` (`tests` line 146) to keep the centered transport aligned and `map_chip >= 120 px`.
-- **Tap record & Drum drops:** [apps/native/src/input.rs](../../apps/native/src/input.rs#L101-L110) maps only home-row `A`–`;` (no Numpad 1–9 in native), and `Escape` runs `deselect` ([apps/native/src/lib.rs](../../apps/native/src/lib.rs#L797-L804)) rather than disarming recording. Mapped drum rows already accept audio drops (`HeaderRow::Lane(i)`), whereas unmapped `HeaderRow::Drum` rows fall through to `AddNewLane` ([apps/native/src/timeline_dnd.rs](../../apps/native/src/timeline_dnd.rs#L55-L84)).
-- **Existing timestamp & slider-end helpers:** [crates/dawsu-application/src/presentation.rs](../../crates/dawsu-application/src/presentation.rs#L106-L150) already implements `modding_timestamp` and `selection_timestamp`. Slider-end muting lives in [crates/dawsu-hitsounding/src/copy.rs](../../crates/dawsu-hitsounding/src/copy.rs#L740-L834) (not `slider_export.rs`), and [apps/native/src/export/options_card.rs](../../apps/native/src/export/options_card.rs#L105-L156) already surfaces the top-level `EXPORT_MUTE_UNMATCHED` checkbox. The Difficulty tab lives in [apps/native/src/inspector.rs](../../apps/native/src/inspector.rs#L599-L641).
-- **Modal ownership & onboarding:** [apps/native/src/prompts.rs](../../apps/native/src/prompts.rs#L131-L153) skips the `ExportOszDialog` modal on clean maps (`smoke_tests/export_osz.rs:47` asserts `!open`), and [apps/native/src/prompts.rs](../../apps/native/src/prompts.rs#L533-L550) owns the `first_launch` dialog (cleared immediately by `choose_key_preset` at `app_editing.rs:697`). [apps/native/src/drum_setup.rs](../../apps/native/src/drum_setup.rs#L151-L155) resets `presets.pack = None` whenever `state.setup == false`.
-- **Practice mapset & Quick Start parity:** [crates/dawsu-application/src/practice.rs](../../crates/dawsu-application/src/practice.rs#L23-L33) opens `[Hard].osu`, where every hit object already has hitsounds (0 empty moments); `open_mapset_in_overview` defaults `true` (`preferences.rs:252`); `quick_start::steps_for` is locked to `cases/quick-start.json` (`quick_start.rs:164-185`).
-- **LOC ratchets ([architecture.rs](../../crates/dawsu-application/tests/architecture.rs#L16-L56)):** `commands.rs` sits at **805 / 820** (15 LOC headroom), `inspector_selection.rs` at **720 / 800**, and legacy `>800`-LOC files (`lib.rs`, `start.rs`, `timeline.rs`, `export.rs`, `inspector.rs`, `prefs.rs`) must never grow for new features.
-
-### Pre-split module boundaries (new focused files `<= 600` non-test LOC)
-- `crates/dawsu-hitsounding/src/slider_end_mute.rs` — shared slider/spinner-end mute predicate & idempotent mutation core (reused by `copy.rs` and open-difficulty action).
-- `crates/dawsu-application/src/osz_budget.rs` — Bancho limit formula, NTFS-safe mapset byte scan mirroring `dawsu_osu_format::osz::collect`, and export delta calculation.
-- `crates/dawsu-application/src/commands_catalogue.rs` — extracted command-table entries from `commands.rs` before registering new commands.
-- `apps/native/src/ux_hints.rs` — consequence and disabled-prerequisite tooltip catalog.
-- `apps/native/src/start_drop.rs` — Start-screen OS file-drop overlay.
-- `apps/native/src/inspector_playback_summary.rs` — `"What plays here?"` card and Difficulty 1-click slider-end mute button.
-- `apps/native/src/budget_bar.rs` — shared Bancho `.osz` size gauge widget.
-- `apps/native/src/workspace_preset.rs` — `Focus` vs. `Studio` ribbon visibility helpers.
 
 ---
 
@@ -179,61 +151,6 @@ flowchart TD
    - Keep `steps_for(...)` text and signature unchanged so `cases/quick-start.json` (`quick_start.rs:164-185`) stays green. Return `Option<QuickStartAsk>` (`OpenMediaPanel`, `SelectDrawTool`, `OpenMixer`, `OpenDifficultyTab`, `OpenExport`) wired to a `"Show me"` secondary button on all 5 cards.
    - On any `"Show me"` click: call `.surrender_focus()`, exit Overview (`self.overview.set_editor()`) and Keysounds (`self.keys_mode = false`), perform the UI action, and when seeking also center `self.view.start_ms` around `target_ms`.
    - **Seek targets:** Step 2 seeks to the first hit object (`1000 ms` on bundled practice `[Hard].osu`); Step 4 seeks to the first unhitsounded/problem moment if one exists, else falls back cleanly to the first slider tail or first hit object (because practice `[Hard].osu` has 0 empty moments).
-
----
-
-## 4. Tasks (in execution order)
-
-### Task 1 (Wave 1) — Title-row `Song | Drums` pill, top-bar `Ctrl+K` trigger, and tooltip catalog
-- **Files:**
-  - New: `apps/native/src/ux_hints.rs`
-  - Updated: `crates/dawsu-application/src/stem_separation.rs` (zero-I/O progress accessor), `apps/native/src/timeline_ux.rs`, `apps/native/src/editor_screen.rs`, `apps/native/src/top_bar.rs`, `apps/native/src/menus.rs`, `apps/native/src/ribbon.rs`, `apps/native/src/lib.rs` (minimal hook)
-- **Acceptance criteria:**
-  1. Song title row shows segmented `Song | Drums` pill (`>= 190 px` header) or compact toggle (`170..190 px`) without colliding with `M/S/Wf/Music`; clicking toggles stem monitoring when loaded, shows live `%` progress with zero disk I/O while separating (resetting cleanly on failure/cancel), or opens the 2-option setup popup when absent.
-  2. Top bar renders a clickable Search trigger budgeted jointly with `map_chip >= 120 px` and `fold_menus`, never shifting the centered transport (`1024×720`, `1280×720`, `1440×900`, `1920×1080`).
-  3. Save/Export/Copy/Revert items display consequence tooltips and disabled items display prerequisite unlock tooltips on hover.
-- **Verification:** Unit tests in `ux_hints.rs` and `top_bar.rs`; `egui_kittest` smoke tests at `1024×720`, `1280×720`, `1440×900` for pill bounds, stem popup, failure/cancel reset, and Search trigger; `architecture.rs`.
-
-### Task 2 (Wave 1) — Start-screen drop overlay, Drum lane audio drop, and accurate Tap-Record pill
-- **Files:**
-  - New: `apps/native/src/start_drop.rs`
-  - Updated: `apps/native/src/start.rs` (minimal hook), `apps/native/src/timeline_dnd.rs`, `apps/native/src/editor_screen.rs`, `crates/dawsu-application/src/lane_bulk.rs`, `apps/native/src/status.rs`, `apps/native/src/lib.rs`, `apps/native/src/menus_data.rs`, `apps/native/src/transport.rs`, `crates/dawsu-application/src/app_save_io/midi_and_instruments.rs`
-- **Acceptance criteria:**
-  1. Drag-hovering files over Start renders the non-blocking drop overlay (or muted busy notice when `app.is_busy()`); non-audio/corrupt drops fail gracefully without corrupting state.
-  2. Dropping `.wav`/`.ogg` onto a mapped OR unmapped `HeaderRow::Drum` binds/replaces that row's lane in 1 Undo step (never falling through to `AddNewLane`), notes merged velocity layers when `members.len() > 1`, preserves `.mp3` health warning parity, and shows the VST3 override toast when Drum VST3 is enabled.
-  3. Arming Tap Record displays the clickable pill in the non-clipped right band of `status.rs` with accurate `A–;` or MIDI port copy; `Esc` or clicking the pill disarms & commits; stale `"Numpad 1–9"` copy is scrubbed.
-- **Verification:** Unit + `egui_kittest` tests for Start overlay (normal + busy), mapped/unmapped/merged/`.mp3`/VST3 Drum drops + Undo, and `1024×720` Tap-Record pill + `Esc`/click disarm; `architecture.rs`.
-
-### Task 3 (Wave 2) — `commands_catalogue.rs` split, `Ctrl+G` / `Ctrl+Shift+C`, and `"What plays here?"` card
-- **Files:**
-  - New: `crates/dawsu-application/src/commands_catalogue.rs`, `apps/native/src/inspector_playback_summary.rs`
-  - Updated: `crates/dawsu-application/src/commands.rs`, `shortcuts.rs`, `selection.rs`, `view.rs`, `apps/native/src/transport.rs`, `input.rs`, `lib.rs`, `menus_data.rs`, `inspector_selection.rs`
-- **Acceptance criteria:**
-  1. `commands.rs` drops well below its legacy ceiling via `commands_catalogue.rs` before new commands are added.
-  2. `Ctrl+G` focuses & selects all text in `transport.rs` (instant overwrite + Enter seek & viewport pan + Esc cancel), and `Ctrl+Shift+C` copies `selection_timestamp` / `modding_timestamp` with toast across Editor, Overview, and Keysounds (via keyboard, `Edit` menu, and `Ctrl+K`).
-  3. `"What plays here?"` renders compact resolved samples (`Custom`/`Skin`/`AutoFallback`), effective `%` volume, live Drum VST3 override truth, `set_merges` conflict note, and multi-selection `(+N more)` without duplicating the existing audition button.
-- **Verification:** Unit tests for chord conflict checks and `SelectionSummary::resolved_sounds` (custom, skin, fallback, muted, active VST3, set-merge, multi-select); `egui_kittest` tests for `Ctrl+G` overwrite/seek, `Ctrl+Shift+C` in Editor & Overview, and Inspector summary; `architecture.rs`.
-
-### Task 4 (Wave 2) — Unified Bancho `.osz` budget bar and idempotent 1-click `"Mute empty slider ends"`
-- **Files:**
-  - New: `crates/dawsu-hitsounding/src/slider_end_mute.rs`, `crates/dawsu-application/src/osz_budget.rs`, `apps/native/src/budget_bar.rs`
-  - Updated: `crates/dawsu-hitsounding/src/copy.rs`, `crates/dawsu-application/src/app_editing.rs`, `app_save_io/osz_export.rs`, `apps/native/src/bounce.rs`, `export.rs`, `export/options_card.rs`, `prompts.rs`, `vst3_pack_dialog.rs`, `inspector_playback_summary.rs`, `inspector.rs` (minimal hook)
-- **Acceptance criteria:**
-  1. `bancho_osz_limit_bytes` computes `min(5 MB + 10 MB/min, 100 MB)` (`0 s -> 5 MB`, `60 s -> 15 MB`, `90 s -> 20 MB`, `600 s -> 100 MB`), folder scan mirrors `osz::collect` exclusions off the UI thread with zero `DirEntry::metadata()`, and renders across `KitBounce` (alongside its 10 MB drum-only ceiling), `KeyBounce`, `Export…`, `Export .osz…` (bar when dirty, size vs limit in clean export status), and `Make hitsound pack from kit` (fixed `/ 1000` WAV estimate).
-  2. `Export…` shows affected-tail count for active source (current diff or Shared Base) beside the top-level checkbox with expandable `"Divisors & min length…"` disclosure.
-  3. Difficulty tab button `"Mute empty slider ends (N)"` mutes unaccented tails (`>= 0.5` beats) in 1 Undo step, preserves accented/reverse/short sliders, and is strictly idempotent (second click or `[Hitsounds]` diff returns `0` with no Undo entry and no dirty flag).
-- **Verification:** Unit tests in `osz_budget.rs` and `slider_end_mute.rs` (including idempotency, Undo restore, `[Hitsounds]` no-op); existing `bounce.rs` (`cases/bounce.json`) and `smoke_tests/export_osz.rs` stay green; `egui_kittest` tests for `Export…`, Difficulty tab, and `vst3_pack_dialog.rs`; `architecture.rs`.
-
-### Task 5 (Wave 3) — Grouped menus, `Kit ▾` & `Ctrl+K` VST3 modals, `Focus`/`Studio` preset, and interactive Quick Start
-- **Files:**
-  - New: `apps/native/src/workspace_preset.rs`
-  - Updated: `crates/dawsu-application/src/preferences.rs`, `app_editing.rs`, `commands_catalogue.rs`, `apps/native/src/menus_data.rs`, `menus.rs`, `palette.rs`, `drums.rs`, `drum_setup.rs`, `drum_setup_presets.rs`, `prompts.rs`, `ribbon.rs`, `prefs.rs`, `quick_start.rs`, `lib.rs` (minimal hook), `smoke_tests/mod.rs` (+ moved-item smoke tests)
-- **Acceptance criteria:**
-  1. All 21 `File` items and all `View` items are accounted for (`Export…` stays top-level); `menus.rs` tests and `palette::entries` recurse through `Row::Submenu`; submenus stay openable when children are disabled; all smoke tests pass unfolded (`1920×1080`) and folded (`1280×720`, `1024×720`).
-  2. Hoisted `PackDialog` and `Rebuild` stay open across frames from both `Kit ▾` (visible whenever `live.is_some()`) and `Ctrl+K` from Hitsounds mode (never-opened Drums view), block timeline shortcuts (`DrumUi::modal() == true`), and refuse cleanly with toast when no VST3 is loaded.
-  3. Existing `preferences.json` deserializes to `Studio`; combined first-launch modal in `prompts.rs` captures both Keyboard Preset and Workspace Mode atomically before clearing `first_launch`; `Focus` <-> `Studio` persists across restart, works cleanly at `1024×720` with `compact_toolbar` on/off, and leaves `View > Edit layout…` untouched.
-  4. All 5 Quick Start cards keep `steps_for` parity (`cases/quick-start.json`) and offer non-focus-stealing `"Show me"` actions that exit Overview/Keysounds, pan playhead into view, and fall back gracefully on practice `[Hard].osu`.
-- **Verification:** Unit + `egui_kittest` tests for every criterion above; full `node tools/verify-handoff.mjs --auto` + manual native desktop walkthrough on a copied mapset.
 
 ---
 

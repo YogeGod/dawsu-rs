@@ -6,9 +6,7 @@ Supersedes `docs/plans/2026-12-11-beta-helper.md` (two exclusive features, no ch
 
 Goal: a new dawsu! user can report a bug or share an idea in about 30 seconds, sees exactly what goes in the report, and nothing leaves the PC by itself.
 
-Non-goals (first version): no upload, no server, no API key, no GitHub token.
-
-> **Superseded 2026-12-12 (owner):** "everything on the GitHub, send it to the GitHub. If someone doesn't have an account, find a solution." Reports now go to GitHub issues: signed in with a GitHub App (device flow, public client id, token in the Credential Manager), or without an account through the relay in `tools/report-relay/` (Worker secrets only). No token or secret is in the exe or the repo. A build without the client id and relay address keeps the zip and prefilled-issue route. Nothing is sent without a click. No change to the release workflows or `package-release.ps1` in this task (see 5).
+Delivery (owner, 2026-12-12): "everything on the GitHub, send it to the GitHub. If someone doesn't have an account, find a solution." Reports go to GitHub issues: signed in with a GitHub App (device flow, public client id, token in the Credential Manager), or without an account through the relay in `tools/report-relay/` (Worker secrets only). No token or secret is in the exe or the repo. A build without the client id and relay address keeps the zip and prefilled-issue route. Nothing is sent without a click.
 
 ## 2. Build flavours
 
@@ -35,10 +33,9 @@ The worker thread (Claude mailbox, checklist, ideas files) runs only when `enabl
 - Save writes `%LOCALAPPDATA%\dawsu-rs\reports\<time>-bug.zip` on a short-lived thread (never on the egui thread). Then: Copy report, Open GitHub issue (prefilled `https://github.com/YogeGod/dawsu-rs/issues/new` URL, no paths, 8,000-byte cap with a short body fallback), Show the zip.
 - Zip: the workspace `zip` crate (already used by `dawsu-osu-format`), no new dependency.
 
-## 5. Left for later (owner)
+## 5. Open question (owner)
 
-- Shipping the helper in a tagged release: `package-release.ps1` refuses exes with the test marker; a beta release job needs its own proof (old plan task B1).
-- Which tags are pre-releases (`release.yml:313`).
+- Which tags count as GitHub pre-releases. Recommended: the `-beta` tags too, so a beta does not show as "Latest".
 
 ## 6. Checks
 

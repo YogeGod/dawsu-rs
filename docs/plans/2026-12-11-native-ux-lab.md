@@ -106,7 +106,6 @@ Moving dawsu to egui 0.38 would not help: `egui_taffy`, `egui_flex` and `egui-no
 - **The swap points touch the real drawing code in about a dozen places.** The switch keeps the shipped app unchanged, and the pixel comparison in step 1 is the proof.
 - **Working replacements cost more than look-only ones.** Each new version has to be wired to the real editor actions and tested, which is why only G and the kept items get ported first.
 - **Docking is the hardest swap.** The editor's panels have fixed sizes and are drawn in one long function (`draw_ui` in `lib.rs`, with `editor_screen.rs` and `workspace_zones.rs`). The docking libraries need each panel as a separate piece, so step 7 may need those files split first.
-- **The build 3 findings come from a different branch.** They were logged on `feat/gui-test-helper` (commit `0b316302`), and this plan was checked against main (`281bdd4`). That branch and the queued task R-TOOLBAR-COLLAPSE were not visible from here, so the lab work has to be lined up with both before step 5.
 - **The file-size rule.** No source file may pass 800 lines, and `start.rs`, `export.rs` and `inspector.rs` are already past it by raw line count. Swap points in those files may need a small extraction first.
 - **The area-to-file list in step 1 is from file names.** It was not confirmed line by line and gets checked when step 1 starts.
 - **Every change needs the repo's merge gate and an independent review**, so the lab arrives as several pull requests, not one.
