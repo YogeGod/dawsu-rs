@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dawsu! code map</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: dark; --bg: #0e0e10; --panel: #151517; --chrome: #1c1c1f; --border: #2b2b30; --major: #34343a; --selected: #3a3a41; --text: #f5f5f7; --secondary: #c7c7cc; --muted: #98989f; --accent: #5ac8fa; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; height: 100vh; height: 100dvh; overflow: hidden; display: grid; grid-template: auto auto auto minmax(0, 1fr) / minmax(0, 1fr) 300px; grid-template-areas: "top top" "tools tools" "path list" "map list"; background: var(--bg); color: var(--text); font: 13px/1.4 Inter, system-ui, "Segoe UI", sans-serif; font-variant-numeric: tabular-nums; }
+h1, h2, p, ol, fieldset { margin: 0; padding: 0; border: 0; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+:focus-visible, .pick label:has(:focus-visible) { outline: 2px solid #8ee0ff; outline-offset: -2px; }
+header { grid-area: top; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; padding: 10px 12px; background: var(--chrome); border-bottom: 1px solid var(--major); color: var(--secondary); }
+h1 { font-size: 15px; font-weight: 600; color: var(--text); }
+#status { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--text); }
+#status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #6e6e75; }
+#status.live::before { background: #34c759; }
+#status.lost { color: #ffd60a; }
+#tools { grid-area: tools; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--border); }
+.pick { display: flex; border: 1px solid var(--major); border-radius: 3px; overflow: hidden; }
+.pick label { position: relative; padding: 4px 12px; color: var(--secondary); font-weight: 500; white-space: nowrap; cursor: pointer; }
+.pick label:hover { background: #303036; }
+.pick label:has(:checked) { background: var(--selected); color: var(--accent); }
+.pick input { position: absolute; opacity: 0; pointer-events: none; }
+#legend { display: flex; flex-wrap: wrap; gap: 4px 16px; min-height: 18px; font-size: 12px; color: var(--secondary); }
+#legend span { white-space: nowrap; }
+#legend i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; vertical-align: -1px; }
+#agents { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-left: auto; font-size: 12px; color: var(--secondary); }
+#agents i { display: inline-block; width: 20px; margin-right: 6px; vertical-align: 3px; }
+#legend b { margin-left: 6px; font-weight: 400; color: var(--muted); }
+nav { grid-area: path; display: flex; flex-wrap: wrap; align-items: center; padding: 4px 4px; color: var(--muted); }
+nav button { padding: 3px 8px; border-radius: 3px; }
+nav button:hover { background: #303036; color: var(--text); }
+nav button:last-child { color: var(--text); font-weight: 500; }
+#map { grid-area: map; position: relative; min-height: 0; margin: 0 8px 8px; }
+canvas { position: absolute; width: 100%; height: 100%; }
+#lights { pointer-events: none; }
+aside { grid-area: list; display: flex; flex-direction: column; min-height: 0; background: var(--panel); border-left: 1px solid var(--border); }
+aside > div { padding: 10px 12px; border-bottom: 1px solid var(--border); }
+h2 { font-size: 13px; font-weight: 600; }
+aside p { font-size: 12px; color: var(--muted); }
+#empty { padding: 16px 12px; }
+ol { flex: 1; min-height: 0; overflow-y: auto; list-style: none; scrollbar-color: var(--selected) transparent; scrollbar-width: thin; }
+li { border-bottom: 1px solid var(--border); }
+li button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; width: 100%; padding: 6px 12px; text-align: left; font-size: 12px; }
+li button:hover { background: #303036; }
+li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.name { font-size: 13px; font-weight: 500; }
+.new::before { content: "new"; margin-right: 6px; padding: 0 5px; border: 1px solid #6e6e75; border-radius: 3px; font-size: 11px; font-weight: 400; color: var(--secondary); }
+.folder { grid-column: 1 / 3; color: var(--muted); }
+.branch { grid-column: 1 / 3; color: var(--secondary); }
+#tip { position: fixed; left: 0; top: 0; max-width: min(420px, calc(100vw - 16px)); padding: 8px 10px; background: var(--panel); border: 1px solid var(--major); border-radius: 4px; box-shadow: 0 6px 20px #0009; pointer-events: none; font-size: 12px; color: var(--secondary); overflow-wrap: anywhere; }
+#tip div:first-child { color: var(--text); font-weight: 500; }
+/* One line of its own for the legend, so that the map keeps its size when the colors change. */
+@media (max-width: 1700px) { #legend { flex-basis: 100%; order: 1; } }
+@media (max-width: 700px) {
+  body { grid-template: auto auto auto minmax(0, 3fr) minmax(0, 2fr) / minmax(0, 1fr); grid-template-areas: "top" "tools" "path" "map" "list"; }
+  aside { border-left: 0; border-top: 1px solid var(--border); }
+  #status, #agents { margin-left: 0; }
+  .pick label { padding: 4px 7px; font-size: 12px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>dawsu! code map</h1>
+  <span id="size"></span><span id="main"></span><span id="watching"></span>
+  <span id="status" role="status">Connecting…</span>
+</header>
+<div id="tools"><fieldset class="pick" id="pick" aria-label="Colors"></fieldset><div id="legend"></div><div id="agents">Agents:</div></div>
+<nav aria-label="Where you are"></nav>
+<div id="map"><canvas role="img" aria-label="Map of all code files"></canvas><canvas id="lights" aria-hidden="true"></canvas></div>
+<aside>
+  <div><h2 id="heading">Live changes</h2><p>A box on the map glows for 5 minutes after a change.</p></div>
+  <p id="empty">Nothing yet. Changes will show up here as soon as somebody saves a file.</p>
+  <ol aria-labelledby="heading"></ol>
+</aside>
+<div id="tip" hidden></div>
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const canvas = $("canvas"), ctx = canvas.getContext("2d"), list = $("ol"), tip = $("#tip"), nav = $("nav");
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+const FONT = 'Inter, system-ui, "Segoe UI", sans-serif';
+const DAY = 864e5, COOL = 5 * 60e3, GLIDE = 300, RING = 1500, FRESH = 2000;
+const HOT = [255, 250, 238];
+const num = n => n.toLocaleString("en");
+const plural = (n, word) => `${num(n)} ${word}${n === 1 ? "" : "s"}`;
+const clock = (time, seconds) => new Date(time).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: seconds && "2-digit" });
+const midnight = time => new Date(time).setHours(0, 0, 0, 0);
+const daysAgo = time => Math.max(0, Math.round((midnight(Date.now()) - midnight(time)) / DAY));
+const dayName = days => ["Today", "Yesterday"][days] ?? `${days} days ago`;
+const el = (tag, className, text = "") => { const e = document.createElement(tag); e.className = className; e.textContent = text; return e; };
+
+// ---- Colors ----
+const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+const css = c => `rgb(${c})`;
+const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
+// Black or white, whichever reads better: at least 4.5:1 on any color.
+const ink = c => { const [r, g, b] = c.map(v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? "#000" : "#fff"; };
+const key = (label, hex) => ({ label, color: rgb(hex) });
+const GREY = "#333338";
+const WEEK = ["#997ee1", "#7659b9", "#573d8e", "#442f71", "#3b2964", "#332357", "#2b1d4a"];
+const MODES = [
+  { name: "App / tests", keys: [key("App", "#316ca5"), key("Tests", "#9d621e"), key("Tools", GREY)], of: f => ["app", "test", "tool"].indexOf(f.kind) },
+  { name: "Changed this week", keys: [...WEEK.map((c, i) => key(i === 6 ? "6 to 7 days ago" : dayName(i), c)), key("Older", GREY)], of: f => Date.now() - f.changed > 7 * DAY ? 7 : Math.min(6, daysAgo(f.changed)) },
+  { name: "Big files", keys: [key("More than 800 lines", "#9e4573"), key("800 lines or less", GREY)], of: f => f.lines > 800 ? 0 : 1 },
+  { name: "Audit", keys: [key("Big problem", "#d33b36"), key("Medium problem", "#b68b16"), key("Small problem", "#316ca5"), key("Nothing found", GREY)], of: f => !f.audit ? 3 : f.audit.big ? 0 : f.audit.medium ? 1 : f.audit.small ? 2 : 3 },
+];
+let mode = MODES[0], hasAudit = false;
+
+// ---- Files and folders ----
+const TOP = /^(crates|apps|native)\/[^/]+\//;
+let root, groups, files = new Map();
+const latest = new Map(); // path -> its newest live change
+
+function build(data) {
+  groups = new Map(); files = new Map();
+  const group = (parent, id, name) => {
+    let g = groups.get(id);
+    if (!g) { g = { id, name, parent, kids: [], lines: 0, size: 0, count: 0 }; groups.set(id, g); parent?.kids.push(g); }
+    return g;
+  };
+  root = group(null, "", "All code");
+  for (const f of data.files) {
+    const dirs = f.path.split("/"), name = dirs.pop(), top = dirs.slice(0, 2).join("/"), inCrate = TOP.test(f.path);
+    let parent = inCrate ? group(root, top, dirs[0] === "crates" ? dirs[1].replace(/^dawsu-/, "") : top) : group(root, "*", "Tools and scripts");
+    for (let i = inCrate ? 2 : 0; i < dirs.length; i++) parent = group(parent, dirs.slice(0, i + 1).join("/"), dirs[i]);
+    const file = { ...f, id: f.path, name, parent, size: Math.max(1, f.lines) };
+    files.set(f.path, file); parent.kids.push(file);
+    for (let g = parent; g; g = g.parent) { g.lines += f.lines; g.size += file.size; g.count++; }
+  }
+  for (const g of groups.values()) g.kids.sort((a, b) => b.size - a.size);
+  for (const a of data.audit ?? []) if (files.has(a.path)) files.get(a.path).audit = a;
+}
+// The box of a file or folder. A file that is not on the map yet belongs to its deepest folder that is.
+function nodeOf(path) {
+  if (files.has(path)) return files.get(path);
+  for (let i = path.length; i > 0; i = path.lastIndexOf("/", i - 1)) if (groups.has(path.slice(0, i))) return groups.get(path.slice(0, i));
+  return !TOP.test(path) && !/^(crates|apps|native)$/.test(path) && groups.get("*") || root;
+}
+function light(change) { const node = nodeOf(change.path); if (!(node.live?.time > change.time)) node.live = change; }
+
+// ---- Layout: a squarified treemap ----
+const isCrate = node => node.parent === root;
+function layout(view, W, H) {
+  const out = new Map();
+  const place = (node, x, y, w, h) => {
+    const crate = isCrate(node) && node !== view;
+    if (crate) { const room = Math.min(w, h) > 30 ? 3 : Math.min(w, h) > 8 ? 1 : 0; x += room; y += room; w -= 2 * room; h -= 2 * room; }
+    const strip = !node.kids || node === view || w < 44 || h < 56 ? 0 : crate ? 20 : 16;
+    out.set(node, { node, strip, x, y, w, h });
+    if (!node.kids) return;
+    const pad = node === view ? 3 : crate ? 0 : Math.min(w, h) > 30 ? 2 : Math.min(w, h) > 8 ? 1 : 0;
+    x += pad; y += pad + strip; w -= 2 * pad; h -= 2 * pad + strip;
+    const scale = w * h / node.size, kids = node.kids;
+    for (let i = 0; i < kids.length;) {
+      const side = Math.min(w, h);
+      let end = i, area = 0, worst = Infinity;
+      for (; end < kids.length; end++) {
+        const next = area + kids[end].size * scale;
+        const ratio = Math.max(side * side * kids[i].size * scale / next ** 2, next ** 2 / (side * side * kids[end].size * scale));
+        if (ratio > worst) break;
+        area = next; worst = ratio;
+      }
+      const thick = area / side; let at = 0;
+      for (; i < end; i++) {
+        const long = kids[i].size * scale / thick;
+        if (w >= h) place(kids[i], x, y + at, thick, long); else place(kids[i], x + at, y, long, thick);
+        at += long;
+      }
+      if (w >= h) { x += thick; w -= thick; } else { y += thick; h -= thick; }
+    }
+  };
+  place(view, 0, 0, W, H);
+  return out;
+}
+
+// ---- The view ----
+let view, target = new Map(), boxes = [], glideStart = -Infinity, width = 0, height = 0, dpr = 1;
+function relayout() {
+  width = canvas.clientWidth; height = canvas.clientHeight; dpr = devicePixelRatio;
+  canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * dpr);
+  sky.canvas.width = canvas.width; sky.canvas.height = canvas.height;
+  if (!view || !width || !height) return;
+  target = layout(view, width, height); boxes = [...target.values()]; glideStart = -Infinity;
+  legend(); hover(); wake(); wakeLights();
+}
+const moved = (r, from, to) => { const sx = to.w / from.w, sy = to.h / from.h; return { x: to.x + (r.x - from.x) * sx, y: to.y + (r.y - from.y) * sy, w: r.w * sx, h: r.h * sy }; };
+function show(node, glide) {
+  const old = target, oldView = view;
+  if (node === oldView) return;
+  view = node; relayout(); describe();
+  // The group that is in both views shows where every other box comes from or goes to.
+  const link = old.has(node) ? node : target.has(oldView) ? oldView : null;
+  if (!glide || !link || calm.matches) return;
+  const before = old.get(link), after = target.get(link);
+  const leaving = [...old.values()].filter(b => !target.has(b.node)).map(b => ({ ...b, from: b, to: moved(b, before, after) }));
+  boxes = [...leaving, ...boxes.map(b => ({ ...b, from: old.get(b.node) ?? moved(b, after, before), to: b }))];
+  glideStart = performance.now(); hover();
+}
+function describe() {
+  const hadFocus = nav.contains(document.activeElement);
+  nav.replaceChildren();
+  for (let g = view; g; g = g.parent) {
+    const crumb = el("button", "", g.name);
+    crumb.onclick = () => show(g, true);
+    nav.prepend(...(g.parent ? ["›"] : []), crumb);
+  }
+  if (hadFocus) nav.lastChild.focus();
+  $("#size").textContent = `${plural(view.count, "file")}, ${plural(view.lines, "line")} in view`;
+  canvas.setAttribute("aria-label", `Map of ${view.name}: ${plural(view.count, "file")}, ${plural(view.lines, "line")}. A bigger box has more lines.`);
+}
+function legend() {
+  if (!view) return;
+  const counts = mode.keys.map(() => 0);
+  for (const node of target.keys()) if (!node.kids) counts[mode.of(node)]++;
+  const noAudit = mode.name === "Audit" && !hasAudit;
+  $("#legend").replaceChildren(...noAudit ? [el("span", "", "There is no audit file yet.")] : mode.keys.map((k, i) => {
+    const item = el("span"), swatch = el("i");
+    swatch.style.background = css(k.color);
+    item.append(swatch, k.label, el("b", "", num(counts[i])));
+    return item;
+  }));
+}
+
+// ---- Drawing ----
+let frame = 0, timer = 0;
+function wake() { clearTimeout(timer); frame ||= requestAnimationFrame(draw); }
+const snap = v => Math.round(v * dpr) / dpr;
+const SMALL = `11px ${FONT}`, TITLE = `600 13px ${FONT}`;
+const letters = { [SMALL]: new Map(), [TITLE]: new Map() };
+let widths = letters[SMALL];
+const useFont = font => { ctx.font = font; widths = letters[font]; };
+const textWidth = text => { let sum = 0; for (const c of text) { if (!widths.has(c)) widths.set(c, ctx.measureText(c).width); sum += widths.get(c); } return sum; };
+function fit(text, room) {
+  if (textWidth(text) <= room) return text;
+  let n = text.length;
+  while (n > 3 && textWidth(text.slice(0, n) + "…") > room) n--;
+  return n > 3 ? text.slice(0, n) + "…" : "";
+}
+// The part of a box that carries its color: a whole file, or the title strip of a group.
+function face(b) {
+  const x = snap(b.x), y = snap(b.y), w = snap(b.x + b.w) - x, h = snap(b.y + b.h) - y;
+  const gap = b.strip ? 2 : b.node.kids ? 0 : 1;
+  return { x, y, w: Math.max(1 / dpr, w - gap), h: b.strip || Math.max(1 / dpr, h - gap) };
+}
+function paint(b, heat) {
+  const { x, y, w, h } = face(b), node = b.node;
+  if (x > width || y > height || x + w < 0 || y + h < 0) return;
+  if (node.kids && !b.strip) return;
+  const crate = isCrate(node), base = node.kids ? rgb(crate ? "#3a3a41" : "#151517") : mode.keys[mode.of(node)].color, color = heat ? mix(base, HOT, heat) : base;
+  ctx.fillStyle = css(color); ctx.fillRect(x, y, w, h);
+  if (w < 34 || h < 14) return;
+  if (crate) useFont(TITLE);
+  const name = fit(node.name, w - 8), size = num(node.lines), nameWidth = textWidth(name);
+  ctx.fillStyle = heat || !node.kids ? ink(color) : crate ? "#fff" : "#98989f";
+  if (node.kids) {
+    ctx.fillText(name, x + 4, y + h / 2);
+    useFont(SMALL);
+    if (nameWidth + textWidth(size) + 20 > w) return;
+    if (!heat && crate) ctx.fillStyle = "#c7c7cc";
+    ctx.fillText(size, x + w - 4 - textWidth(size), y + h / 2);
+  } else {
+    ctx.fillText(name, x + 4, y + 8);
+    if (name && h >= 29 && textWidth(size) <= w - 8) ctx.fillText(size, x + 4, y + 22);
+  }
+}
+function glow(b, heat) {
+  const r = face(b);
+  ctx.save();
+  ctx.globalAlpha = heat; ctx.fillStyle = ctx.strokeStyle = ctx.shadowColor = css(HOT); ctx.shadowBlur = 18 * dpr;
+  if (b.node.kids && !b.strip) { ctx.lineWidth = 3; ctx.strokeRect(r.x + 1.5, r.y + 1.5, r.w - 3, r.h - 3); }
+  else { const grow = Math.max(2, (11 - Math.min(r.w, r.h)) / 2); ctx.beginPath(); ctx.roundRect(r.x - grow, r.y - grow, r.w + 2 * grow, r.h + 2 * grow, 3); ctx.fill(); }
+  ctx.restore();
+}
+function ring(b, t) {
+  const r = face(b), grow = 4 + 44 * (1 - (1 - t) ** 2);
+  ctx.globalAlpha = 1 - t; ctx.strokeStyle = css(HOT); ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.roundRect(r.x - grow, r.y - grow, r.w + 2 * grow, r.h + 2 * grow, 6 + grow / 2); ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+function outline(node) {
+  const b = boxes.findLast(b => b.node === node);
+  if (!b) return;
+  const { x, y, w, h } = face({ ...b, strip: 0 }), inside = node === view ? 3 : 0;
+  for (const [line, color] of [[5, "#08080a"], [2, "#5ac8fa"]]) { ctx.lineWidth = line; ctx.strokeStyle = color; ctx.strokeRect(x - 1 + inside, y - 1 + inside, w + 2 - 2 * inside, h + 2 - 2 * inside); }
+}
+function draw() {
+  frame = 0;
+  const now = performance.now(), wall = Date.now(), t = Math.min(1, Math.max(0, (now - glideStart) / GLIDE)), ease = 1 - (1 - t) ** 3;
+  const gliding = boxes[0]?.to;
+  if (gliding && t === 1) { boxes = [...target.values()]; hover(); wakeLights(); }
+  else if (gliding) for (const b of boxes) for (const k of ["x", "y", "w", "h"]) b[k] = b.from[k] + (b.to[k] - b.from[k]) * ease;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  useFont(SMALL); ctx.textBaseline = "middle";
+  ctx.fillStyle = "#0e0e10"; ctx.fillRect(0, 0, width, height);
+  const lit = [];
+  for (const b of boxes) {
+    const age = b.node.live ? Math.max(0, wall - b.node.live.time) : COOL;
+    if (age < COOL) lit.push({ b, age, heat: 0.97 * (1 - age / COOL) ** 1.3 });
+    paint(b, 0);
+  }
+  lit.sort((a, b) => b.age - a.age);
+  for (const { b, heat } of lit) glow(b, heat);
+  for (const { b, heat } of lit) paint(b, heat);
+  const fresh = calm.matches ? [] : lit.filter(({ b }) => now - b.node.live.seen < FRESH);
+  for (const { b } of fresh) { const step = (now - b.node.live.seen) / RING; if (step < 1) ring(b, Math.max(0, step)); }
+  const marked = rowPath ? nodeOf(rowPath) : hovered;
+  if (marked) outline(marked);
+  if (t < 1 || fresh.length) wake(); else if (lit.length) timer = setTimeout(wake, 1000);
+}
+
+// ---- The paths of the agents, on a canvas of their own above the map ----
+const sky = $("#lights").getContext("2d");
+const LAP = 1600, RUN = 700, BUSY = 30e3, TAGGED = 60e3;
+const TASKS = {
+  read: { word: "reading", color: "#5ac8fa", width: 1.5, dash: [], sample: "2px solid" },
+  search: { word: "searching", color: "#b070ff", width: 4, dash: [0, 9], sample: "4px dotted" },
+  edit: { word: "editing", color: "#ffd60a", width: 4.5, dash: [], sample: "5px solid" },
+  test: { word: "testing", color: "#28b45a", width: 3, dash: [8, 8], sample: "3px dashed" },
+};
+const paths = new Map(); // agent -> its last steps, oldest first
+let lightFrame = 0, lightTimer = 0;
+function wakeLights() { clearTimeout(lightTimer); lightFrame ||= requestAnimationFrame(drawLights); }
+function addStep(step, seen) {
+  if (!TASKS[step.task]) return;
+  const steps = paths.get(step.agent) ?? [], last = steps.at(-1);
+  if (last?.path === step.path && last.task === step.task) { if (step.time >= last.time) Object.assign(last, step, { seen }); } else steps.push({ ...step, seen });
+  paths.set(step.agent, steps.slice(-8));
+}
+function curve(a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y, long = Math.hypot(dx, dy), bend = Math.min(0.18, 50 / long);
+  return long < 2 ? null : { a, b, c: { x: (a.x + b.x) / 2 - dy * bend, y: (a.y + b.y) / 2 + dx * bend } };
+}
+const along = ({ a, b, c }, t) => ["x", "y"].map(k => (1 - t) ** 2 * a[k] + 2 * t * (1 - t) * c[k] + t * t * b[k]);
+function line({ a, b, c }, task, strength) {
+  sky.globalAlpha = strength; sky.lineCap = "round"; sky.setLineDash(task.dash);
+  sky.beginPath(); sky.moveTo(a.x, a.y); sky.quadraticCurveTo(c.x, c.y, b.x, b.y);
+  for (const [more, color] of [[2.5, "#08080a"], [0, task.color]]) { sky.lineWidth = task.width + more; sky.strokeStyle = color; sky.stroke(); }
+  sky.setLineDash([]);
+}
+function runner(way, task, t) {
+  const size = task.width / 2 + 3.5;
+  sky.strokeStyle = task.color;
+  for (let i = 10; i > 0; i--) {
+    sky.globalAlpha = 1 - i / 11; sky.lineWidth = size * 2 * (1 - i / 14);
+    sky.beginPath(); sky.moveTo(...along(way, Math.max(0, t - i * 0.02))); sky.lineTo(...along(way, Math.max(0, t - (i - 1) * 0.02))); sky.stroke();
+  }
+  sky.globalAlpha = 1;
+  for (const [more, color] of [[2, "#08080a"], [0, task.color]]) { sky.fillStyle = color; sky.beginPath(); sky.arc(...along(way, t), size + more, 0, 7); sky.fill(); }
+}
+function pulse(node, task, beat) {
+  let around = node;
+  if (task === TASKS.test) while (around.parent && !isCrate(around)) around = around.parent;
+  const b = target.get(around) ?? target.get(node), r = face(task === TASKS.test ? { ...b, strip: 0 } : b);
+  const grow = b.node === view ? -2 : Math.max(1, (12 - Math.min(r.w, r.h)) / 2) + beat * 2, at = [r.x - grow, r.y - grow, r.w + 2 * grow, r.h + 2 * grow];
+  for (const [width, color] of [[5.5, "#08080a"], [3, task.color]]) { sky.globalAlpha = 0.4 + 0.6 * beat; sky.lineWidth = width; sky.strokeStyle = color; sky.beginPath(); sky.roundRect(...at, 3); sky.stroke(); }
+}
+function tag(spot, step, taken) {
+  const task = TASKS[step.task], branch = step.branch ?? "no branch", text = `${branch.length > 26 ? branch.slice(0, 25) + "…" : branch} · ${task.word}`;
+  sky.globalAlpha = 1; sky.font = SMALL; sky.textBaseline = "middle";
+  const w = sky.measureText(text).width + 26, h = 20, x = Math.max(2, Math.min(width - w - 2, spot.x + 8));
+  const y = [12, -32, 34, -54, 56, -76].map(d => spot.y + d).find(y => y >= 2 && y + h <= height - 2 && taken.every(t => x > t.x + t.w + 2 || x + w + 2 < t.x || y > t.y + h + 1 || y + h + 1 < t.y));
+  if (y === undefined) return;
+  taken.push({ x, y, w });
+  sky.fillStyle = "#151517"; sky.strokeStyle = task.color; sky.lineWidth = 1; sky.beginPath(); sky.roundRect(x, y, w, h, 3); sky.fill(); sky.stroke();
+  sky.fillStyle = task.color; sky.beginPath(); sky.arc(x + 11, y + h / 2, 4, 0, 7); sky.fill();
+  sky.fillStyle = "#f5f5f7"; sky.fillText(text, x + 20, y + h / 2 + 0.5);
+}
+function drawLights() {
+  lightFrame = 0;
+  const wall = Date.now(), newest = [], runs = [];
+  sky.setTransform(dpr, 0, 0, dpr, 0, 0); sky.globalAlpha = 1; sky.clearRect(0, 0, width, height);
+  if (!view || boxes[0]?.to) return;
+  for (const [agent, all] of paths) {
+    const steps = all.filter(s => wall - s.time < COOL);
+    if (steps.length) paths.set(agent, steps); else paths.delete(agent);
+    let before = null;
+    steps.forEach((step, i) => {
+      let node = nodeOf(step.path);
+      // Work on a folder around the view covers the whole view.
+      for (let g = view.parent; g; g = g.parent) if (g === node) node = view;
+      const b = target.get(node), r = b && face(b), spot = b && { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+      const task = TASKS[step.task], age = Math.max(0, wall - step.time), rank = steps.length - 1 - i, since = Math.max(0, wall - step.seen), busy = !rank && since < BUSY;
+      const way = before && spot && curve(before, spot);
+      if (way) line(way, task, (1 - age / COOL) * (rank ? 0.95 - 0.1 * rank : 1));
+      if (way && (busy || since < RUN)) runs.push({ way, task, t: since % LAP / RUN });
+      if (spot && !rank) newest.push({ node, spot, step, task, since, busy });
+      before = spot;
+    });
+  }
+  const beat = calm.matches ? 0.6 : 0.5 - 0.5 * Math.cos(wall / LAP * 2 * Math.PI), working = newest.filter(n => n.busy), taken = [];
+  for (const n of working) pulse(n.node, n.task, beat);
+  if (!calm.matches) for (const { way, task, t } of runs) if (t < 1) runner(way, task, t);
+  for (const n of newest) if (n.since < TAGGED) tag(n.spot, n.step, taken);
+  if (!calm.matches && (runs.length || working.length)) wakeLights(); else if (paths.size) lightTimer = setTimeout(wakeLights, 1000);
+}
+for (const task of Object.values(TASKS)) {
+  const item = el("span"), sample = el("i");
+  sample.style.borderTop = `${task.sample} ${task.color}`;
+  item.append(sample, task.word); $("#agents").append(item);
+}
+
+// ---- Mouse and keyboard on the map ----
+let mouse = null, hovered = null, rowPath = null;
+const under = () => mouse && boxes.findLast(b => mouse.x >= b.x && mouse.x < b.x + b.w && mouse.y >= b.y && mouse.y < b.y + b.h)?.node;
+// The first group on the way down to the mouse that is clearly smaller than the view.
+function deeper() {
+  let found = null;
+  for (let g = under(); g && g !== view; g = g.parent) if (g.kids && g.size < view.size * 0.85) found = g;
+  return found;
+}
+function hover() {
+  const gliding = boxes[0]?.to, node = gliding ? null : under();
+  hovered = node === view ? null : node;
+  tip.hidden = !hovered; wake();
+  canvas.style.cursor = !gliding && deeper() ? "pointer" : "default";
+  if (!hovered) return;
+  const n = hovered, lines = [n.id === "*" ? n.name : n.id, n.kids ? `${plural(n.count, "file")}, ${plural(n.lines, "line")}` : plural(n.lines, "line")];
+  if (Date.now() - n.changed <= 7 * DAY) lines.push(`Last change on main: ${dayName(daysAgo(n.changed)).toLowerCase()}, ${clock(n.changed)}`);
+  const found = ["big", "medium", "small"].filter(k => n.audit?.[k]).map(k => `${n.audit[k]} ${k}`);
+  if (found.length) lines.push(`Problems found by the audit: ${found.join(", ")}`);
+  if (n.live) lines.push(`${n.kids ? `New file ${n.live.path.split("/").pop()}` : "Last live change"}: ${n.live.branch ?? "no branch"}, ${daysAgo(n.live.time) ? dayName(daysAgo(n.live.time)).toLowerCase() + " " : ""}${clock(n.live.time, true)}`);
+  tip.replaceChildren(...lines.map(line => el("div", "", line)));
+  const at = canvas.getBoundingClientRect(), x = at.left + mouse.x, y = at.top + mouse.y;
+  const place = (p, size, room) => Math.max(8, p + 14 + size > room - 8 ? p - 14 - size : p + 14);
+  tip.style.transform = `translate(${Math.round(place(x, tip.offsetWidth, innerWidth))}px, ${Math.round(place(y, tip.offsetHeight, innerHeight))}px)`;
+}
+canvas.onpointermove = canvas.onpointerdown = e => { mouse = { x: e.offsetX, y: e.offsetY }; hover(); };
+canvas.onpointerleave = () => { mouse = null; hover(); };
+canvas.onclick = () => { const g = deeper(); if (g) show(g, true); };
+addEventListener("keydown", e => { if (e.key === "Escape" && view?.parent) show(view.parent, true); });
+addEventListener("resize", relayout);
+new ResizeObserver(relayout).observe(canvas);
+
+for (const m of MODES) {
+  const label = el("label"), input = el("input");
+  input.type = "radio"; input.name = "mode"; input.checked = m === mode;
+  input.onchange = () => { mode = m; legend(); wake(); };
+  label.append(input, m.name); $("#pick").append(label);
+}
+
+// ---- The list ----
+const rows = new Map(); // branch and path -> list item
+function addRow(change) {
+  const id = JSON.stringify([change.branch, change.path]);
+  let row = rows.get(id);
+  if (!row) {
+    const cut = change.path.lastIndexOf("/") + 1, button = el("button");
+    button.append(el("span", "name", change.path.slice(cut)), el("time", ""), el("span", "folder", change.path.slice(0, cut - 1) || "main folder"), el("span", "branch", change.branch ?? "no branch"));
+    button.title = `${change.path}\n${change.branch ?? "no branch"}`;
+    button.onclick = () => { if (!root) return; const node = nodeOf(change.path); show(node.kids ? node : node.parent, true); };
+    row = el("li"); row.path = change.path; row.append(button);
+  }
+  const focused = row.contains(document.activeElement);
+  row.querySelector("time").textContent = clock(change.time, true);
+  rows.delete(id); rows.set(id, row); list.prepend(row);
+  if (focused) row.firstChild.focus({ preventScroll: true });
+  if (rows.size > 200) { const [oldest, item] = rows.entries().next().value; rows.delete(oldest); item.remove(); }
+}
+const markNew = () => { for (const row of rows.values()) row.querySelector(".name").classList.toggle("new", !files.has(row.path)); };
+const pointAt = e => { rowPath = root && e.target.closest?.("li")?.path || null; wake(); };
+list.onpointerover = pointAt; list.addEventListener("focusin", pointAt);
+list.onpointerleave = () => { rowPath = null; wake(); };
+list.addEventListener("focusout", list.onpointerleave);
+
+// ---- Live connection ----
+function connect() {
+  const events = new EventSource("events"), status = $("#status");
+  const say = (text, className) => { status.textContent = text; status.className = className; };
+  events.onopen = () => say("Live", "live");
+  events.onerror = () => {
+    say("Connection lost. Trying again…", "lost");
+    // After an error page the browser gives up, so open a new connection.
+    if (events.readyState === EventSource.CLOSED) setTimeout(connect, 5000);
+  };
+  events.addEventListener("map", e => {
+    const data = JSON.parse(e.data), viewId = view?.id ?? "";
+    build(data); hasAudit = !!data.audit;
+    for (const change of latest.values()) light(change);
+    view = groups.get(viewId) ?? root;
+    $("#main").textContent = `Last change on main: ${daysAgo(data.main) < 7 ? dayName(daysAgo(data.main)).toLowerCase() : new Date(data.main).toLocaleDateString("en-GB")}, ${clock(data.main)}`;
+    relayout(); describe(); markNew();
+  });
+  events.addEventListener("changes", e => {
+    const data = JSON.parse(e.data);
+    $("#watching").textContent = `Watching ${plural(data.watching, "work folder")}`;
+    if (data.first) { latest.clear(); rows.clear(); list.replaceChildren(); rowPath = null; for (const n of [...files.values(), ...groups.values()]) n.live = null; }
+    for (const change of data.changes) { if (!data.first) change.seen = performance.now(); latest.set(change.path, change); light(change); addRow(change); }
+    $("#empty").hidden = rows.size > 0; list.hidden = !rows.size;
+    markNew(); hover();
+  });
+  events.addEventListener("steps", e => {
+    const data = JSON.parse(e.data);
+    if (data.first) paths.clear();
+    // Some agents report late, so a live step is fresh from the moment it arrives.
+    for (const step of data.steps) addStep(step, data.first ? step.time : Date.now());
+    wakeLights();
+  });
+}
+connect();
+// The page stays open for days: at midnight "today" becomes "yesterday".
+let today = midnight(Date.now());
+setInterval(() => { if (midnight(Date.now()) !== today) { today = midnight(Date.now()); legend(); wake(); } }, 60e3);
+</script>
+</body>
+</html>

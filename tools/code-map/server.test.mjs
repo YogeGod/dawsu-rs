@@ -1,0 +1,327 @@
+// Real git in a throwaway repo, real worktrees and the real file watcher.
+// Run: node --test tools/code-map/server.test.mjs
+
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import { tmpdir, userInfo } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { after, before, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { startServer } from "./server.mjs";
+
+const temp = realpathSync.native(mkdtempSync(join(tmpdir(), "code-map-")));
+const repo = join(temp, "repo");
+const work = join(temp, "work");
+const auditFile = join(temp, "audit.json");
+const PAGE = "<!doctype html>\r\n<style>\r\nb { color: red }\r\n</style>\r\n<script>\r\nlet a = 1;\r\n</script>\r\n";
+let server;
+let page;
+
+function git(folder, ...args) {
+  return execFileSync("git", args, { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true }).trim();
+}
+/** For commands that stop with a conflict. */
+function gitStops(folder, ...args) {
+  assert.throws(() => git(folder, ...args));
+  assert.notEqual(git(folder, "ls-files", "--unmerged"), "");
+}
+function write(folder, path, text) {
+  mkdirSync(dirname(join(folder, path)), { recursive: true });
+  writeFileSync(join(folder, path), text);
+}
+function commit(folder, message = "SECRET-MESSAGE") {
+  git(folder, "add", "-A");
+  git(folder, "commit", "-qm", message);
+}
+
+/** What a visitor of the page gets: every byte, and the events in it. */
+async function visit(url) {
+  const visitor = { bytes: "", events: [] };
+  let rest = "";
+  const answer = await new Promise((done, fail) => request(`${url}events`, done).on("error", fail).end());
+  answer.on("error", () => {});
+  answer.setEncoding("utf8").on("data", (text) => {
+    visitor.bytes += text;
+    const blocks = (rest + text).split("\n\n");
+    rest = blocks.pop();
+    for (const block of blocks) {
+      const [, name, data] = /^event: (.*)\ndata: (.*)$/.exec(block) ?? [];
+      if (name) visitor.events.push({ name, ...JSON.parse(data) });
+    }
+  });
+  visitor.leave = () => answer.destroy();
+  visitor.edits = () => visitor.events.filter((event) => event.name === "changes" && !event.first)
+    .flatMap((event) => event.changes.map((change) => `${change.branch} ${change.path}`));
+  visitor.map = () => visitor.events.findLast((event) => event.name === "map");
+  return visitor;
+}
+
+async function until(what, check) {
+  for (const end = Date.now() + 10_000; Date.now() < end; await sleep(20)) if (check()) return;
+  assert.fail(`waited 10 seconds for: ${what}`);
+}
+
+/** Waits until the server has nothing left to do and the page has got all of it. */
+async function settle() {
+  await server.settle();
+  const fresh = await visit(server.url);
+  await until("both events", () => fresh.events.length >= 2);
+  fresh.leave();
+  await until("the last edits", () => page.edits().length === fresh.events[1].changes.length);
+}
+
+/** Does one thing, and gives the edits the page was told about. */
+async function editsOf(action) {
+  await settle();
+  const from = page.edits().length;
+  await action();
+  await settle();
+  return page.edits().slice(from);
+}
+
+let count = 0;
+/** Only the watcher can see this edit: nothing asks the server to look. */
+async function watcherIsAlive(folder, branch) {
+  const from = page.edits().length;
+  write(folder, "crates/a/src/alive.rs", `alive ${count += 1}\n`);
+  await until("the edit after it", () => page.edits().length > from);
+  assert.deepEqual(page.edits().slice(from), [`${branch} crates/a/src/alive.rs`]);
+}
+
+before(async () => {
+  mkdirSync(repo);
+  git(repo, "init", "-qb", "main");
+  for (const [name, value] of [["user.name", "SECRET-AUTHOR"], ["user.email", "secret@example.com"], ["commit.gpgsign", "false"], ["core.autocrlf", "true"]]) {
+    git(repo, "config", name, value);
+  }
+  write(repo, "crates/a/src/one.rs", "SECRET-CODE\ntwo\nthree\n");
+  for (const path of ["crates/a/src/two.rs", "crates/a/src/alive.rs", "crates/a/src/tests.rs", "crates/a/src/foo_tests.rs",
+    "crates/a/src/contests.rs", "crates/a/tests/x.rs", "crates/dawsu-test-support/src/lib.rs", "crates/dawsu-test-helper/src/lib.rs",
+    "apps/native/src/test_helper/mod.rs", "tools/x.test.mjs", "tools/make-test-build.ps1", "tools/git-hooks/pre-commit", "README.md"]) {
+    write(repo, path, "a\nb\n");
+  }
+  write(repo, "tools/binary.js", Buffer.from([0, 1, 2, 0]));
+  git(repo, "add", "-A");
+  const old = new Date(Date.now() - 30 * 86_400_000).toISOString();
+  execFileSync("git", ["commit", "-qm", "SECRET-MESSAGE"], { cwd: repo, env: { ...process.env, GIT_COMMITTER_DATE: old } });
+  write(repo, "crates/a/src/two.rs", "a\nb\nc\n");
+  commit(repo);
+  git(repo, "update-ref", "refs/remotes/origin/main", "main");
+  git(repo, "worktree", "add", "-qb", "feat/work", work);
+
+  writeFileSync(join(temp, "index.html"), PAGE);
+  writeFileSync(auditFile, JSON.stringify({ findings: [
+    { file: "crates\\a\\src\\one.rs:12", severity: "Critical", text: "SECRET-FINDING" },
+    { path: "crates/a/src/one.rs", severity: "nit" },
+    { path: "crates/a/src/one.rs" },
+    { file: join(repo, "crates/a/src/one.rs"), severity: "high" },
+  ] }));
+  server = await startServer({ repo, port: 0, audit: auditFile, page: join(temp, "index.html") });
+  page = await visit(server.url);
+  await until("both events", () => page.events.length >= 2);
+});
+
+after(async () => {
+  await server?.close();
+  rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+
+test("the map shows the code files of origin/main and follows it", async () => {
+  const map = page.map();
+  const kinds = Object.fromEntries(map.files.map((file) => [file.path, `${file.kind} ${file.lines}`]));
+  assert.deepEqual(kinds, {
+    "crates/a/src/one.rs": "app 3",
+    "crates/a/src/two.rs": "app 3",
+    "crates/a/src/alive.rs": "app 2",
+    "crates/a/src/contests.rs": "app 2",
+    "crates/dawsu-test-helper/src/lib.rs": "app 2",
+    "apps/native/src/test_helper/mod.rs": "app 2",
+    "crates/a/src/tests.rs": "test 2",
+    "crates/a/src/foo_tests.rs": "test 2",
+    "crates/a/tests/x.rs": "test 2",
+    "crates/dawsu-test-support/src/lib.rs": "test 2",
+    "tools/x.test.mjs": "test 2",
+    "tools/make-test-build.ps1": "tool 2",
+    "tools/git-hooks/pre-commit": "tool 2",
+  });
+  const time = Number(git(repo, "log", "-1", "--format=%ct", "main")) * 1000;
+  assert.equal(map.main, time);
+  assert.deepEqual(map.files.filter((file) => file.changed).map((file) => [file.path, file.changed]), [["crates/a/src/two.rs", time]]);
+  assert.deepEqual(map.audit, [{ path: "crates/a/src/one.rs", big: 1, medium: 1, small: 1 }]);
+
+  // A merge counts as one step onto main, with the time of the merge.
+  git(repo, "switch", "-qc", "side");
+  write(repo, "crates/a/src/new.rs", "n\n");
+  commit(repo);
+  git(repo, "switch", "-q", "main");
+  git(repo, "merge", "-q", "--no-ff", "-m", "SECRET-MESSAGE", "side");
+  git(repo, "update-ref", "refs/remotes/origin/main", "main");
+  await until("a new map", () => page.map() !== map);
+  const added = page.map().files.find((file) => file.path === "crates/a/src/new.rs");
+  assert.deepEqual(added, { path: "crates/a/src/new.rs", lines: 1, kind: "app", changed: page.map().main });
+});
+
+test("an edit is reported once, with its branch", async () => {
+  await settle();
+  const from = page.edits().length;
+  write(work, "crates/a/src/one.rs", "edited\n");
+  await until("the edit", () => page.edits().length > from);
+  await settle();
+  assert.deepEqual(page.edits().slice(from), ["feat/work crates/a/src/one.rs"]);
+
+  assert.deepEqual(await editsOf(() => write(work, "crates/a/src/brand new.rs", "x\n")), ["feat/work crates/a/src/brand new.rs"]);
+  assert.deepEqual(await editsOf(() => unlinkSync(join(work, "crates/a/src/contests.rs"))), ["feat/work crates/a/src/contests.rs"]);
+  assert.deepEqual(await editsOf(() => write(work, "README.md", "no code\n")), []);
+  assert.deepEqual(await editsOf(() => commit(work)), [], "committing what was already reported");
+  await watcherIsAlive(work, "feat/work");
+  commit(work);
+
+  assert.deepEqual(await editsOf(() => {
+    write(work, "crates/a/src/two.rs", "committed at once\n");
+    commit(work);
+  }), ["feat/work crates/a/src/two.rs"]);
+
+  assert.deepEqual(await editsOf(() => git(work, "checkout", "-qb", "feat/next")), []);
+  assert.deepEqual(await editsOf(() => write(work, "crates/a/src/two.rs", "after the new branch\n")), ["feat/next crates/a/src/two.rs"]);
+  commit(work);
+});
+
+test("what git writes itself stays silent", async () => {
+  const quiet = async (name, action) => {
+    assert.deepEqual(await editsOf(action), [], name);
+    const branch = git(work, "branch", "--show-current") || "topic"; // only a rebase has none here
+    await watcherIsAlive(work, branch);
+    git(work, "checkout", "-q", "HEAD", "--", "crates/a/src/alive.rs");
+  };
+  const one = "crates/a/src/one.rs";
+  const two = "crates/a/src/two.rs";
+
+  await quiet("checkout", () => git(work, "checkout", "-q", "-b", "topic", "side"));
+  await quiet("fast-forward", () => git(work, "merge", "-q", "--ff-only", "origin/main"));
+  await quiet("reset --hard", () => git(work, "reset", "-q", "--hard", "origin/main"));
+  write(work, "crates/a/src/topic.rs", "topic\n");
+  commit(work);
+  await quiet("reset --soft", () => git(work, "reset", "-q", "--soft", "HEAD~1"));
+  commit(work);
+  await quiet("merge", () => git(work, "merge", "-q", "--no-ff", "-m", "m", "feat/work"));
+  await quiet("undo the merge", () => git(work, "reset", "-q", "--hard", "HEAD~1"));
+  await quiet("rebase", () => git(work, "rebase", "-q", "feat/work"));
+
+  write(work, one, "topic's version\n");
+  write(work, two, "topic's version\n");
+  commit(work);
+  await quiet("a merge solved with their version and committed at once", () => {
+    gitStops(work, "merge", "feat/next");
+    git(work, "checkout", "-q", "--theirs", one, two);
+    commit(work);
+  });
+  git(work, "reset", "-q", "--hard", "HEAD~1");
+  await quiet("conflicted merge", () => gitStops(work, "merge", "feat/next"));
+  assert.deepEqual(await editsOf(() => write(work, two, "both\n")), [`topic ${two}`], "solving the conflict");
+  await quiet("committing the merge", () => commit(work));
+  git(work, "reset", "-q", "--hard", "HEAD~1");
+  await quiet("conflicted rebase", () => gitStops(work, "rebase", "feat/next"));
+  assert.deepEqual(await editsOf(() => write(work, two, "both\n")), [`topic ${two}`], "solving it in a rebase");
+  await quiet("rebase --abort", () => git(work, "rebase", "--abort"));
+
+  assert.deepEqual(await editsOf(() => write(work, one, "to the stash\n")), [`topic ${one}`]);
+  await quiet("stash push", () => git(work, "stash", "push", "-q"));
+  await quiet("stash apply", () => git(work, "stash", "apply", "-q"));
+  await quiet("checkout -- file", () => git(work, "checkout", "-q", "--", one));
+
+  write(work, one, "staged\n");
+  git(work, "add", one);
+  await settle();
+  write(work, one, "not staged\n");
+  await quiet("checkout -- file with a staged version", () => git(work, "checkout", "-q", "--", one));
+
+  await quiet("checkout origin/main -- file, right after a fetch", () => {
+    write(repo, one, "newer main\n");
+    commit(repo);
+    git(repo, "update-ref", "refs/remotes/origin/main", "main");
+    git(work, "checkout", "-q", "origin/main", "--", one);
+  });
+  await quiet("new time stamps", () => utimesSync(join(work, two), new Date(), new Date()));
+
+  const added = join(temp, "added");
+  await quiet("a new worktree", () => git(repo, "worktree", "add", "-qb", "feat/added", added));
+  await watcherIsAlive(added, "feat/added");
+});
+
+test("joining older commits into one at once stays silent", async () => {
+  const folder = join(temp, "joining");
+  git(repo, "worktree", "add", "-qb", "feat/joining", folder);
+  for (const path of ["crates/a/src/one.rs", "crates/a/src/joined.rs"]) {
+    write(folder, path, "joined\n");
+    commit(folder);
+  }
+  assert.deepEqual(await editsOf(() => {
+    git(folder, "reset", "-q", "--soft", "HEAD~2");
+    commit(folder);
+  }), []);
+  await watcherIsAlive(folder, "feat/joining");
+});
+
+test("a watched worktree can be removed", async () => {
+  const folder = join(temp, "leaving");
+  git(repo, "worktree", "add", "-qb", "feat/leaving", folder);
+  await settle();
+  await watcherIsAlive(folder, "feat/leaving");
+  const watching = () => page.events.findLast((event) => event.name === "changes").watching;
+  const many = watching();
+  git(repo, "worktree", "remove", "--force", folder);
+  assert.equal(existsSync(folder), false);
+  await until("one worktree less", () => watching() === many - 1);
+  write(work, "crates/a/src/one.rs", "still here\n");
+  await until("an edit elsewhere", () => page.edits().at(-1) === "topic crates/a/src/one.rs");
+});
+
+test("HTTP gives the page and the events, and nothing private", async () => {
+  const ask = (path, options) => new Promise((done, fail) => request(`${server.url}${path}`, options, (answer) => {
+    let body = "";
+    answer.on("data", (text) => { body += text; }).on("end", () => done({ status: answer.statusCode, headers: answer.headers, body }));
+  }).on("error", fail).end());
+
+  const main = await ask("");
+  assert.equal(main.status, 200);
+  assert.equal(main.body, PAGE.replaceAll("\r\n", "\n"));
+  const hash = (text) => `'sha256-${createHash("sha256").update(text).digest("base64")}'`;
+  assert.equal(main.headers["content-security-policy"], `default-src 'none'; script-src ${hash("\nlet a = 1;\n")}; `
+    + `style-src ${hash("\nb { color: red }\n")}; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`);
+
+  const others = [
+    [404, await ask("server.mjs")],
+    [404, await ask("..%2f..%2fREADME.md")],
+    [405, await ask("", { method: "POST" })],
+    [403, await ask("", { headers: { host: "evil.example" } })],
+    [403, await ask("events", { headers: { host: "127.0.0.1.evil.example" } })],
+    [200, await ask("", { headers: { host: "pc.tail1234.ts.net" } })],
+  ];
+  for (const [status, answer] of others) {
+    assert.equal(answer.status, status);
+    assert.equal(answer.headers["x-content-type-options"], "nosniff");
+    assert.equal(answer.headers["referrer-policy"], "no-referrer");
+    assert.equal(answer.headers["cross-origin-resource-policy"], "same-origin");
+    assert.equal(answer.headers["cache-control"], "no-store");
+    assert.equal(answer.headers["access-control-allow-origin"], undefined);
+  }
+
+  // A broken audit file must not send its error text either.
+  writeFileSync(auditFile, "SECRET-FINDING {");
+  await until("a map without findings", () => page.map().audit === null);
+  const late = await visit(server.url);
+  await until("both events", () => late.events.length >= 2);
+  assert.deepEqual(late.events.map((event) => [event.name, event.first]), [["map", undefined], ["changes", true]]);
+  assert.deepEqual(late.events[1].changes.map((change) => `${change.branch} ${change.path}`), page.edits());
+
+  const everything = [page.bytes, late.bytes, ...[main, ...others.map(([, answer]) => answer)]
+    .map((answer) => JSON.stringify(answer.headers) + answer.body)].join("\n").toLowerCase();
+  for (const secret of [basename(temp), tmpdir(), userInfo().username, "SECRET", git(repo, "rev-parse", "main")]) {
+    for (const form of [secret, secret.replaceAll("\\", "/"), JSON.stringify(secret).slice(1, -1)]) {
+      assert.ok(!everything.includes(form.toLowerCase()), `"${form}" left the server`);
+    }
+  }
+});
