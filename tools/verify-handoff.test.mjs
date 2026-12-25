@@ -179,11 +179,11 @@ test("tools/verify-handoff.mjs --ui-only --with-everyday skips Clippy, Rust test
   assert.match(res.stdout, /ALL CHECKS PASSED/);
 });
 
-test("the full gate checks the workspace and the editor without default features", () => {
+test("the full gate checks the editor and the bug helper without default features", () => {
   const argLists = FEATURE_OFF_CHECKS.map(check => check.args.join(" "));
   assert.deepEqual(argLists, [
-    "check --workspace --no-default-features --locked",
     "check -p dawsu-native --no-default-features --locked",
+    "check -p dawsu-test-helper --no-default-features --locked",
   ]);
   for (const check of FEATURE_OFF_CHECKS) {
     assert.ok(check.label.includes(`cargo ${check.args.join(" ")}`), `label names its command: ${check.label}`);
@@ -478,6 +478,16 @@ test("dawsu-native --no-default-features does not turn on bundle-osu-defaults", 
   const tree = cargoTree(["-e", "features", "--no-default-features"]);
   assert.doesNotMatch(tree, /bundle-osu-defaults/);
   assert.ok(!dawsuApplicationFeatures(["--no-default-features"]).includes("bundle-osu-defaults"));
+});
+
+test("every crate with default features is also checked without them", () => {
+  const res = spawnSync("cargo", ["metadata", "--no-deps", "--format-version", "1", "--locked"], { cwd: repoRoot, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  assert.equal(res.status, 0, `cargo metadata failed (exit ${res.status}): ${res.stderr}`);
+  const withDefaults = JSON.parse(res.stdout).packages.filter(pkg => pkg.features.default?.length > 0).map(pkg => pkg.name);
+  const named = FEATURE_OFF_CHECKS.map(check => check.args[check.args.indexOf("-p") + 1]);
+  // dawsu-application has none of its defaults when the editor is checked without its own.
+  assert.deepEqual(dawsuApplicationFeatures(["--no-default-features"]), []);
+  assert.deepEqual(withDefaults.sort(), [...named, "dawsu-application"].sort(), "give a new crate with default features a check of its own in FEATURE_OFF_CHECKS and checks.yml");
 });
 
 test("the default dawsu-native build still bundles the osu! default sounds", () => {

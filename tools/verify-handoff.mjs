@@ -9,9 +9,9 @@
 //   2. cargo clippy --workspace --all-targets --locked -- -D warnings
 //   3. cargo nextest run --workspace --locked --no-fail-fast (auto-detected; falls back to cargo test or --no-nextest)
 //   4. cargo build -p dawsu-native --profile test --locked (the editor binary)
-//   4b. cargo check --workspace --no-default-features --locked, and
-//       cargo check -p dawsu-native --no-default-features --locked (the editor without osu!'s
-//       CC BY-NC default sounds; the workspace check alone still gets them through ui-workbench)
+//   4b. cargo check -p dawsu-native --no-default-features --locked (the editor without osu!'s
+//       CC BY-NC default sounds), and
+//       cargo check -p dawsu-test-helper --no-default-features --locked (the bug helper of the beta)
 //   4d. cargo clippy of dawsu-native and dawsu-test-helper with --features dawsu-native/test-helper,
 //       and the helper's own tests in dawsu-native with it (the GUI Test Helper, test builds only;
 //       the steps above never build it)
@@ -74,17 +74,18 @@ export function isRustAffectingPath(filePath) {
   return normalized.startsWith("tests/fixtures/") && !normalized.endsWith(".md");
 }
 
-// The builds without default features (step 4b). The workspace check alone is not enough: apps/ui-workbench
-// turns on dawsu-application's defaults, so only the dawsu-native check compiles the editor without
-// osu!'s CC BY-NC default sounds (assets/osu-defaults-cc-by-nc/).
+// The builds without default features (step 4b), one for each crate that has some; the editor's includes
+// dawsu-application. Not `--workspace`: there apps/ui-workbench turns the defaults of both on again, so it
+// repeats what Clippy checks and still compiles no editor without osu!'s CC BY-NC default sounds
+// (assets/osu-defaults-cc-by-nc/).
 export const FEATURE_OFF_CHECKS = [
-  {
-    label: "Feature-off check (cargo check --workspace --no-default-features --locked)",
-    args: ["check", "--workspace", "--no-default-features", "--locked"],
-  },
   {
     label: "Editor without osu! default sounds (cargo check -p dawsu-native --no-default-features --locked)",
     args: ["check", "-p", "dawsu-native", "--no-default-features", "--locked"],
+  },
+  {
+    label: "Bug helper without the recorder (cargo check -p dawsu-test-helper --no-default-features --locked)",
+    args: ["check", "-p", "dawsu-test-helper", "--no-default-features", "--locked"],
   },
 ];
 

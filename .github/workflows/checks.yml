@@ -186,15 +186,15 @@ jobs:
         if: ${{ !cancelled() && matrix.part == 'checks' }}
         run: cargo build -p dawsu-native --profile test --locked
 
-      # Builds without osu!'s CC BY-NC default sounds (assets/osu-defaults-cc-by-nc/). The workspace
-      # check still gets them through apps/ui-workbench, so the editor is checked on its own too.
-      - name: Feature-off check
-        if: ${{ !cancelled() && matrix.part == 'checks' }}
-        run: cargo check --workspace --no-default-features --locked
-
+      # The crates with default features, without them: the editor without osu!'s CC BY-NC default sounds
+      # (assets/osu-defaults-cc-by-nc/), and the bug helper of the beta, which has no recorder.
       - name: Editor without osu! default sounds
         if: ${{ !cancelled() && matrix.part == 'checks' }}
         run: cargo check -p dawsu-native --no-default-features --locked
+
+      - name: Bug helper without the recorder
+        if: ${{ !cancelled() && matrix.part == 'checks' }}
+        run: cargo check -p dawsu-test-helper --no-default-features --locked
 
       # The GUI Test Helper is built only with its feature on (test builds), so the steps above
       # never lint or test its code. Never in a release build (tools/verify-handoff.test.mjs).

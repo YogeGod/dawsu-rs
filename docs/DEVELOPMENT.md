@@ -68,8 +68,8 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo build -p dawsu-native --profile test --locked
-cargo check --workspace --no-default-features --locked
 cargo check -p dawsu-native --no-default-features --locked
+cargo check -p dawsu-test-helper --no-default-features --locked
 node --test tools/verify-handoff.test.mjs
 node --test tools/mv-oracle/oracle.test.mjs
 ```
