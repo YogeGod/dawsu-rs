@@ -137,6 +137,7 @@ impl Application {
                 audio,
                 spectrum_enabled: false,
                 samples: HashMap::new(),
+                drum_sounds: HashMap::new(),
                 song: None,
                 sample_file: None,
                 playback_speed: 1.0,

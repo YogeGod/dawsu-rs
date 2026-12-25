@@ -1,6 +1,6 @@
 //! Offline sample fingerprinting, persistent cache (`.dawsufp`), tag classification, and
 //! acoustic similarity ranking for the Sample Browser.
-use crate::drum_classify::{AcousticFeatures, classify_sample_tag, extract_features};
+use crate::drum_classify::{AcousticFeatures, extract_features, sample_tag};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -10,8 +10,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const MAX_FINGERPRINT_FRAMES: usize = 72_000;
 pub const MAX_QUERY_RESULTS: usize = 500;
 pub const FINGERPRINT_DIM: usize = 11;
-/// 3: the drum tags follow the new rules in `drum_classify`.
-const CACHE_VERSION: u32 = 3;
+/// 4: the drum tags follow the new rules in `drum_classify`.
+const CACHE_VERSION: u32 = 4;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -251,7 +251,8 @@ fn similarity_score(a: &[f32; FINGERPRINT_DIM], b: &[f32; FINGERPRINT_DIM]) -> f
 fn fingerprint_file(path: &Path, rel_path: String, size: u64, mtime_ms: i128) -> SampleFingerprint {
     let clip = dawsu_audio::decode_prefix(path, MAX_FINGERPRINT_FRAMES).ok();
     let features = clip.as_deref().and_then(extract_features);
-    let tag = classify_sample_tag(&rel_path, features).to_owned();
+    let title = dawsu_audio::read_wav_title(path);
+    let tag = sample_tag(title.as_deref(), &rel_path, features).to_owned();
     let duration_ms = clip.as_deref().map_or(0.0, dawsu_audio::AudioClip::duration_ms);
     let vector = features_to_vector(features);
     SampleFingerprint { rel_path, size, mtime_ms, tag, duration_ms, vector }

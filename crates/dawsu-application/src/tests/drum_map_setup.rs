@@ -699,3 +699,59 @@ fn mixer_solo_targets_replaced_backing_lane() {
     crate::presentation::mix_rows(&mut app, &[backing_row], "solo");
     assert!(!app.is_solo(&backing_id));
 }
+
+#[test]
+fn auto_detect_reads_titles_on_the_worker_and_discards_results_after_an_edit() {
+    let scratch = Scratch::new("drum-detection");
+    let folder = scratch.path("mapset");
+    std::fs::create_dir_all(&folder).unwrap();
+    let map = folder.join("drums.osu");
+    let mut text = DRUM_TEST_MAP.to_owned();
+    for i in 0..60 {
+        let name = if i == 0 { "kick.wav".to_owned() } else { format!("sample{i}.wav") };
+        let pcm: Vec<_> = (0..44100).map(|n| (n as f32 * (0.01 + i as f32 * 0.001)).sin()).collect();
+        let mut bytes = crate::bounce_plan::encode_wav16_stereo(&pcm, 44100);
+        if i == 0 {
+            dawsu_audio::add_wav_title(&mut bytes, "China");
+        }
+        std::fs::write(folder.join(&name), bytes).unwrap();
+        text.push_str(&format!("256,192,{},1,0,0:0:0:0:{name}\n", 3000 + 100 * i));
+    }
+    std::fs::write(&map, text).unwrap();
+    let mut app = Application::headless_with_projects(scratch.path("data"));
+    open(&mut app, map);
+    let path = app.document().unwrap().path.clone();
+    let mut drums = DrumView::for_editor();
+    drums.sync_on_document_open(&mut app);
+    let start = Instant::now();
+    drums.open_or_toggle_and_sync(&mut app, &path, None, true).unwrap();
+    eprintln!("60 samples: Drums opened in {:?}", start.elapsed());
+    let start = Instant::now();
+    drums.auto_detect_now(&app, &path).unwrap();
+    eprintln!("60 samples: classification and row creation {:?}", start.elapsed());
+    let rows = &drums.active_map(&app).unwrap().rows;
+    assert!(rows.iter().filter(|r| r.lane.as_deref().is_some_and(|s| s.starts_with("BeatmapFile|"))).count() >= 60);
+    assert!(rows.iter().any(|r| r.name == "China" && r.lane.as_deref() == Some("BeatmapFile|kick.wav")));
+    // A replacement clip invalidates the prepared answer, even for the same path.
+    let kick = folder.join("kick.wav");
+    let mut wav = crate::bounce_plan::encode_wav16_stereo(&[0.5; 256], 44100);
+    dawsu_audio::add_wav_title(&mut wav, "Splash");
+    std::fs::write(&kick, wav).unwrap();
+    app.playback.samples.insert(SampleIdentity::File("kick.wav".into()), dawsu_audio::decode(&kick).unwrap());
+    let start = Instant::now();
+    drums.apply_action_and_sync(&mut app, &path, DrumMapAction::AutoDetect).unwrap();
+    let request = start.elapsed();
+    let mut longest = Duration::ZERO;
+    while !drums.active_map(&app).unwrap().rows.iter().any(|r| r.name == "Splash" && r.lane.as_deref() == Some("BeatmapFile|kick.wav")) {
+        let poll = Instant::now();
+        drums.sync_on_document_open(&mut app);
+        longest = longest.max(poll.elapsed());
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    eprintln!("60 samples: request {request:?}, longest poll {longest:?}, total {:?}", start.elapsed());
+    drums.apply_action_and_sync(&mut app, &path, DrumMapAction::AutoDetect).unwrap();
+    drums.apply_action_and_sync(&mut app, &path, DrumMapAction::RenameRow { row_index: 0, name: "Keep me".into() }).unwrap();
+    drums.sync_on_document_open(&mut app);
+    assert_eq!(drums.active_map(&app).unwrap().rows[0].name, "Keep me");
+}

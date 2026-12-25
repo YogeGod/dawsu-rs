@@ -6,6 +6,12 @@ use crate::{Application, HsStarterMode};
 use dawsu_hitsounding::drums::{BUILTIN_DRUM_MAPS, DEFAULT_OSU_KIT_NAME, DrumMap, default_note, read_dawsudrum};
 use std::{collections::HashSet, path::Path};
 
+pub(super) struct Detection {
+    generation: u64,
+    history: u64,
+    result: std::sync::mpsc::Receiver<DrumMap>,
+}
+
 impl DrumView {
     /// Ensures the active document has an initialized drum kit (e.g. when Drum Map Setup is opened
     /// from the menu while in Hitsounds mode) without forcing the timeline into Drums mode.
@@ -77,7 +83,7 @@ impl DrumView {
             return false;
         }
         if generation == self.last_generation {
-            let mut changed = false;
+            let mut changed = self.finish_detection(app, generation, history_version);
             if attached_vst != self.last_drum_vst_id {
                 self.last_drum_vst_id = attached_vst;
                 self.sync_vst(app);
@@ -199,14 +205,80 @@ impl DrumView {
         Ok(())
     }
 
+    /// Use the analysis from the open worker while the decoded clips still match.
+    /// For replacements, sync_on_document_open collects a fresh analysis from a worker.
     pub fn auto_detect_now(&mut self, app: &Application, expected_map: &Path) -> Result<(), String> {
-        current_mapset(app, expected_map)?;
+        let folder = current_mapset(app, expected_map)?.to_owned();
+        let doc = app.document().ok_or("Open a difficulty first.")?;
         let lanes = visible_lanes(app);
-        let hit_counts = app.document().map(hit_counts_for).unwrap_or_default();
-        let preset = crate::drum_classify::auto_detect_drum_map_with_counts(&lanes, |id| app.lane_clip(id), &hit_counts);
-        self.per_diff.insert(expected_map.to_path_buf(), Kit { preset, enabled: true, auto_detected: true });
-        self.bump_revision();
+        let hit_counts = hit_counts_for(doc);
+        let clips: std::collections::HashMap<_, _> =
+            lanes.iter().filter_map(|l| app.playback.samples.get(&l.plays_as()).map(|clip| (l.identity.clone(), clip.clone()))).collect();
+        let prepared = &app.playback.drum_sounds;
+        if lanes.iter().all(|l| {
+            let key = l.plays_as();
+            match (clips.get(&l.identity), prepared.get(&key)) {
+                (Some(clip), Some(sound)) => sound.matches(clip),
+                (None, None) => true,
+                _ => false,
+            }
+        }) {
+            let preset = crate::drum_classify::auto_detect_drum_map_with_counts(&lanes, |id| clips.get(id).cloned(), &hit_counts, |_| None, Some(prepared));
+            self.per_diff.insert(expected_map.to_path_buf(), Kit { preset, enabled: true, auto_detected: true });
+            self.bump_revision();
+            return Ok(());
+        }
+        // Sounds dropped or replaced since open have no analysis yet.
+        let pending = doc.pending.clone();
+        let defaults = app.shell.preferences.default_samples.clone();
+        let (tx, result) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("drum-names".into())
+            .spawn(move || {
+                let names = if defaults.is_dir() { crate::pending::sample_folder(&defaults) } else { Vec::new() };
+                let preset = crate::drum_classify::auto_detect_drum_map_with_counts(
+                    &lanes,
+                    |id| clips.get(id).cloned(),
+                    &hit_counts,
+                    |lane| {
+                        let path = crate::skin_only::sample_path(lane, &folder, &pending, &defaults, &names).ok()?;
+                        dawsu_audio::read_wav_title(&path)
+                    },
+                    None,
+                );
+                let _ = tx.send(preset);
+            })
+            .map_err(|e| e.to_string())?;
+        self.detection = Some(Detection { generation: app.document_generation(), history: doc.composer.history.version(), result });
         Ok(())
+    }
+
+    fn finish_detection(&mut self, app: &mut Application, generation: u64, history: u64) -> bool {
+        let Some(job) = &self.detection else { return false };
+        if generation != job.generation || history != job.history {
+            self.detection = None;
+            return false;
+        }
+        if app.is_busy() {
+            return false;
+        }
+        let preset = match job.result.try_recv() {
+            Ok(preset) => preset,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+            Err(_) => {
+                self.detection = None;
+                return false;
+            }
+        };
+        self.detection = None;
+        let Some(path) = app.document().map(|d| d.path.clone()) else { return false };
+        let before = self.map_before(app);
+        self.per_diff.insert(path.clone(), Kit { preset, enabled: true, auto_detected: true });
+        self.carry_colors(app, &path, before.as_ref());
+        self.show_active_row_lanes(app);
+        self.persist_per_diff(app);
+        self.sync_app(app);
+        true
     }
 
     pub fn set_auto_detect(&mut self, app: &mut Application, expected_map: &Path, on: bool) -> Result<(), String> {
@@ -231,6 +303,9 @@ impl DrumView {
 
     pub fn toggle(&mut self, app: &Application, expected_map: &Path, on: bool) -> Result<(), String> {
         let folder = current_mapset(app, expected_map)?.to_path_buf();
+        if !on {
+            self.detection = None;
+        }
         if let Some(kit) = self.kit_for_mut(expected_map, &folder) {
             kit.enabled = on;
             self.bump_revision();

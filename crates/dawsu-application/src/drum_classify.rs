@@ -7,21 +7,44 @@ use dawsu_hitsounding::{
     drums::{DrumMap, DrumRow, lane_key},
 };
 pub(crate) use dawsu_sample_analysis::drum_classify::classify_sample_tag;
-use dawsu_sample_analysis::drum_classify::{CORE_SLOTS, ClassifiedRole, DrumRole, classify_audio, extract_features, filename_hint, standard_fallback_role};
+use dawsu_sample_analysis::drum_classify::{
+    AcousticFeatures, CORE_SLOTS, ClassifiedRole, DrumRole, classify_audio, extract_features, filename_hint, name_hint, standard_fallback_role,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
+
+/// Prepared alongside decoding so opening Drums needs neither file reads nor FFTs.
+/// Only valid for the exact decoded clip, never a later replacement in the same lane.
+pub(crate) struct PreparedSound {
+    clip: std::sync::Weak<AudioClip>,
+    title: Option<String>,
+    features: Option<AcousticFeatures>,
+}
+
+impl PreparedSound {
+    pub(crate) fn new(clip: &Arc<AudioClip>, path: &std::path::Path) -> Self {
+        Self { clip: Arc::downgrade(clip), title: dawsu_audio::read_wav_title(path), features: extract_features(clip) }
+    }
+    pub(crate) fn matches(&self, clip: &Arc<AudioClip>) -> bool {
+        self.clip.as_ptr() == Arc::as_ptr(clip)
+    }
+}
+
+pub(crate) type PreparedSounds = HashMap<SampleIdentity, PreparedSound>;
 
 /// Automatically builds a kit `DrumMap` from `lanes` by grouping exact identical sounds,
 /// inspecting custom filenames, and analyzing each unique sound's primary lane audio clip.
 /// Silent samples and slider sounds are left unassigned.
 pub fn auto_detect_drum_map(lanes: &[Lane], clip_for: impl Fn(&SampleIdentity) -> Option<Arc<AudioClip>>) -> DrumMap {
-    auto_detect_drum_map_with_counts(lanes, clip_for, &HashMap::new())
+    auto_detect_drum_map_with_counts(lanes, clip_for, &HashMap::new(), |_| None, None)
 }
 
 pub(crate) fn auto_detect_drum_map_with_counts(
     lanes: &[Lane],
     clip_for: impl Fn(&SampleIdentity) -> Option<Arc<AudioClip>>,
     hit_counts: &HashMap<SampleIdentity, usize>,
+    title_for: impl Fn(&Lane) -> Option<String>,
+    prepared: Option<&PreparedSounds>,
 ) -> DrumMap {
     let lane_refs: Vec<&Lane> = lanes.iter().collect();
     let (groups, _) = crate::sound_groups::group_lanes_by_sound(&lane_refs, &clip_for, hit_counts, false);
@@ -32,24 +55,31 @@ pub(crate) fn auto_detect_drum_map_with_counts(
     for group in groups {
         let lane = lane_refs[group.primary_index];
         let clip = clip_for(&lane.identity);
-        let features = clip.as_deref().and_then(extract_features);
-
-        // If we have audio and it is effectively silent, leave it unassigned.
-        if clip.is_some() && features.is_none() {
+        // A numbered osu! lane may be the primary even when another copy has a useful name.
+        let mut members = group.member_indices.iter().map(|&i| lane_refs[i]);
+        let hint = members
+            .clone()
+            .find_map(|l| {
+                let title = match prepared {
+                    Some(sounds) => sounds.get(&l.plays_as()).and_then(|s| s.title.clone()),
+                    None => title_for(l),
+                };
+                title.as_deref().and_then(name_hint)
+            })
+            // A missing file plays a skin fallback. Its old name does not describe that sound.
+            .or_else(|| members.find_map(|l| filename_hint(&l.plays_as())));
+        if let Some(ClassifiedRole::Fixed(role)) = hint {
+            fixed_buckets.push((role, lane));
             continue;
         }
-
-        if let Some(hint) = filename_hint(&lane.identity) {
-            match hint {
-                ClassifiedRole::Fixed(role) => fixed_buckets.push((role, lane)),
-                ClassifiedRole::GenericTom { pitch_hz } => {
-                    let resolved_pitch = features.map_or(pitch_hz, |f| f.peak_hz);
-                    toms.push((resolved_pitch, lane));
-                }
-            }
+        let features = match prepared {
+            Some(sounds) => sounds.get(&lane.plays_as()).and_then(|s| s.features),
+            None => clip.as_deref().and_then(extract_features),
+        };
+        if let Some(ClassifiedRole::GenericTom { pitch_hz }) = hint {
+            toms.push((features.map_or(pitch_hz, |f| f.peak_hz), lane));
             continue;
         }
-
         if let Some(feat) = features {
             match classify_audio(feat) {
                 ClassifiedRole::Fixed(role) => fixed_buckets.push((role, lane)),
@@ -57,7 +87,9 @@ pub(crate) fn auto_detect_drum_map_with_counts(
             }
             continue;
         }
-
+        if clip.is_some() {
+            continue;
+        }
         if let Some(fallback) = standard_fallback_role(&lane.identity) {
             fixed_buckets.push((fallback, lane));
         }
@@ -89,12 +121,13 @@ pub(crate) fn auto_detect_drum_map_with_counts(
     let mut rows = Vec::new();
     let mut row_num = 1u64;
 
-    let roles_in_order = CORE_SLOTS.into_iter().chain(std::iter::once(DrumRole::Perc));
+    use DrumRole::*;
+    let roles_in_order = [Kick, Snare, Rim, Clap, HighTom, MidTom, FloorTom, ClosedHat, PedalHat, OpenHat, Ride, Crash, China, Splash, Perc];
 
     for role in roles_in_order {
         let matched: Vec<&Lane> = fixed_buckets.iter().filter_map(|&(r, lane)| (r == role).then_some(lane)).collect();
         if matched.is_empty() {
-            if role != DrumRole::Perc {
+            if CORE_SLOTS.contains(&role) {
                 rows.push(DrumRow {
                     id: row_guid(row_num),
                     kind: dawsu_hitsounding::drums::DrumKind::from_name(role.label()),
@@ -518,5 +551,49 @@ mod tests {
         assert_eq!(find("soft-hitclap.wav"), Some("Snare"), "sub-heavy snare must not classify as Kick");
         assert_eq!(find("normal-hitclap.wav"), Some("Snare 2"), "deep low-tuned snare must not classify as Kick");
         assert_eq!(find("drum-hitnormal.wav"), Some("Kick"), "clicky metal kick must stay Kick");
+    }
+
+    #[test]
+    fn missing_kick_filename_does_not_rename_the_skin_sound_it_falls_back_to() {
+        let lanes = [std_lane(SampleSet::Normal, Hitsound::Normal), Lane { identity: SampleIdentity::File("kick-layer.wav".into()), source: LaneSource::Skin }];
+        let clip = snare_clip();
+        let map = auto_detect_drum_map(&lanes, |_| Some(clip.clone()));
+        assert_eq!(map.rows.iter().find(|r| r.lane.is_some()).unwrap().name, "Snare");
+    }
+
+    #[test]
+    fn titles_win_then_filenames_then_audio_and_optional_rows_have_their_own_notes() {
+        use dawsu_hitsounding::drums::DrumKind;
+        let lanes = ["kick.wav", "splash.wav", "pedal.wav", "Side Stick.wav", "soft-hitclap.wav"].map(file_lane);
+        let map = auto_detect_drum_map_with_counts(
+            &lanes,
+            |id| (id == &lanes[4].identity).then(kick_clip),
+            &HashMap::new(),
+            |l| Some(if l.identity == lanes[0].identity { "China" } else { "Take 3" }.into()),
+            None,
+        );
+        let rows: Vec<_> = map.rows.iter().filter(|r| r.lane.is_some()).map(|r| (r.kind, r.midi_note.unwrap())).collect();
+        assert_eq!(rows, [(DrumKind::Kick, 36), (DrumKind::Rim, 37), (DrumKind::PedalHat, 44), (DrumKind::China, 52), (DrumKind::Splash, 55)]);
+        assert_eq!(map.rows[0].lane.as_deref(), Some("BeatmapFile|soft-hitclap.wav"));
+    }
+
+    #[test]
+    #[ignore = "prints what dawsu! calls each sound of a list, checks nothing"]
+    fn label_drum_sounds() {
+        let list = std::fs::read_to_string(std::env::var_os("DAWSU_DRUM_SOUNDS").unwrap()).unwrap();
+        for path in list.trim_start_matches('\u{feff}').lines().filter(|p| !p.is_empty()) {
+            let file = std::path::Path::new(path);
+            let clip = dawsu_audio::decode(file).ok();
+            let audio = match clip.as_deref().and_then(extract_features).map(classify_audio) {
+                Some(ClassifiedRole::Fixed(role)) => Some(role),
+                Some(ClassifiedRole::GenericTom { .. }) => Some(DrumRole::MidTom),
+                None => None,
+            };
+            let audio = audio.map_or("None", |r| dawsu_hitsounding::drums::DrumKind::from_name(r.label()).as_str());
+            let lane = file_lane(&file.file_name().unwrap().to_string_lossy());
+            let map = auto_detect_drum_map_with_counts(&[lane], |_| clip.clone(), &HashMap::new(), |_| dawsu_audio::read_wav_title(file), None);
+            let mapped = map.rows.iter().find(|r| r.lane.is_some()).map_or("None", |r| r.kind.as_str());
+            println!("LABEL\t{path}\t{audio}\t{mapped}");
+        }
     }
 }

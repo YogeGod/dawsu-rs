@@ -311,8 +311,8 @@ pub(crate) fn load(
     // files are named in the open warnings. Every difficulty's song audio is skipped.
     let (root, files, song) = (folder.to_path_buf(), document.files.clone(), document.file.value("General", "AudioFilename"));
     let audit = std::thread::spawn(move || sample_checks::audit_folder(&root, &files, song.as_deref()));
-    type DecodedSamplesMap = (HashMap<SampleIdentity, Arc<AudioClip>>, Vec<String>);
-    let samples_mutex: Mutex<DecodedSamplesMap> = Mutex::new((HashMap::with_capacity(unique_sources.len()), Vec::new()));
+    type DecodedSamplesMap = (HashMap<SampleIdentity, Arc<AudioClip>>, Vec<String>, crate::drum_classify::PreparedSounds);
+    let samples_mutex: Mutex<DecodedSamplesMap> = Mutex::new((HashMap::with_capacity(unique_sources.len()), Vec::new(), HashMap::new()));
 
     if !unique_sources.is_empty() {
         let worker_count = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 6);
@@ -329,6 +329,7 @@ pub(crate) fn load(
                 let cancel_ref = &cancel;
                 scope.spawn(move || {
                     let mut local_clips = Vec::new();
+                    let mut drum_sounds = Vec::new();
                     let mut local_warnings = Vec::new();
                     loop {
                         if cancel_ref.load(Ordering::Relaxed) {
@@ -343,7 +344,12 @@ pub(crate) fn load(
                             .map_err(Clone::clone)
                             .and_then(|path| dawsu_audio::decode_with_cancel(path, &|| cancel_ref.load(Ordering::Relaxed)))
                         {
-                            Ok(clip) => local_clips.push((source.clone(), clip)),
+                            Ok(clip) => {
+                                if let Ok(path) = resolved {
+                                    drum_sounds.push((source.clone(), crate::drum_classify::PreparedSound::new(&clip, path)));
+                                }
+                                local_clips.push((source.clone(), clip));
+                            }
                             // A blank file is meant to be silent.
                             Err(_) if resolved.as_ref().is_ok_and(|path| std::fs::read(path).is_ok_and(|bytes| sample_checks::is_blank_wav(&bytes))) => {}
                             Err(error) => local_warnings.push(error),
@@ -352,6 +358,7 @@ pub(crate) fn load(
                     if let Ok(mut guard) = out_ref.lock() {
                         guard.0.extend(local_clips);
                         guard.1.extend(local_warnings);
+                        guard.2.extend(drum_sounds);
                     }
                 });
             }
@@ -361,7 +368,7 @@ pub(crate) fn load(
     if cancel.load(Ordering::Relaxed) {
         return Err("Open cancelled".into());
     }
-    let (samples, sample_warnings) = samples_mutex.into_inner().unwrap_or_default();
+    let (samples, sample_warnings, drum_sounds) = samples_mutex.into_inner().unwrap_or_default();
     warnings.extend(sample_warnings);
     use sample_checks::SampleHealthIssue::{Mp3ActiveHitsound, SampleRateTooHigh};
     warnings.extend(audit.join().unwrap_or_default().iter().flat_map(|report| {
@@ -386,6 +393,7 @@ pub(crate) fn load(
         song_path,
         stem_path,
         samples,
+        drum_sounds,
         warnings,
         note,
         recovery: recovery.or(only_keysounds),
