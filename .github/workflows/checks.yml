@@ -3,13 +3,20 @@ name: Checks
 
 on:
   pull_request:
+    # `closed` starts no job: it only stops the run of a pull request that was merged or closed
+    # (`concurrency` below). After a merge, the run on main checks everything again.
+    types: [opened, synchronize, reopened, closed]
     paths-ignore:
       - "**.md"
+      - "docs/media/**"
+      - "docs/screenshots/**"
   # Runs on main after a merge to save the Rust cache that every new pull request starts from.
   push:
     branches: [main]
     paths-ignore:
       - "**.md"
+      - "docs/media/**"
+      - "docs/screenshots/**"
   workflow_dispatch:
 
 # A new push to the same pull request stops the run that is still going.
@@ -22,6 +29,7 @@ permissions:
 
 jobs:
   checks:
+    if: ${{ github.event.action != 'closed' }}
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
