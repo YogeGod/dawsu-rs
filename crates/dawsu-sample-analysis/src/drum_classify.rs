@@ -3,7 +3,7 @@
 //! `dawsu-application` builds the auto-detected Drum Map from these roles; the Sample Browser
 //! tags samples with [`classify_sample_tag`].
 use dawsu_audio::AudioClip;
-use dawsu_foundation::SampleIdentity;
+use dawsu_foundation::{SampleIdentity, drum_kind::DrumKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DrumRole {
@@ -17,6 +17,10 @@ pub enum DrumRole {
     OpenHat,
     Ride,
     Crash,
+    Rim,
+    PedalHat,
+    China,
+    Splash,
     Perc,
 }
 
@@ -33,6 +37,10 @@ impl DrumRole {
             Self::FloorTom => "Floor Tom",
             Self::Crash => "Crash",
             Self::Ride => "Ride",
+            Self::Rim => "Side Stick",
+            Self::PedalHat => "Pedal Hat",
+            Self::China => "China",
+            Self::Splash => "Splash",
             Self::Perc => "Perc",
         }
     }
@@ -49,6 +57,10 @@ impl DrumRole {
             Self::FloorTom => 41,
             Self::Crash => 49,
             Self::Ride => 51,
+            Self::Rim => 37,
+            Self::PedalHat => 44,
+            Self::China => 52,
+            Self::Splash => 55,
             Self::Perc => 56,
         }
     }
@@ -101,80 +113,61 @@ pub fn filename_hint(identity: &SampleIdentity) -> Option<ClassifiedRole> {
         SampleIdentity::File(name) => name.as_str(),
         SampleIdentity::Standard { .. } => return None,
     };
-    filename_hint_for_name(raw, true)
+    name_hint(raw)
 }
 
-fn filename_hint_for_name(raw: &str, ignore_generic_osu: bool) -> Option<ClassifiedRole> {
-    let stem = raw.rsplit(['/', '\\']).next().unwrap_or(raw).split('.').next().unwrap_or(raw).to_ascii_lowercase();
+pub fn name_hint(raw: &str) -> Option<ClassifiedRole> {
+    hint_for_name(raw, true)
+}
 
-    if stem.starts_with("dawsu-mix") || (ignore_generic_osu && is_generic_osu_sample(&stem)) {
+fn hint_for_name(raw: &str, ignore_osu_names: bool) -> Option<ClassifiedRole> {
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw);
+    let stem = base.rsplit_once('.').map_or(base, |(stem, _)| stem).to_ascii_lowercase();
+
+    if stem.starts_with("dawsu-mix") || (ignore_osu_names && is_generic_osu_sample(&stem)) {
         return None;
     }
 
-    let tokens: Vec<&str> = stem.split(|c: char| !c.is_ascii_alphanumeric()).filter(|t| !t.is_empty()).collect();
-    let has_token = |word: &str| tokens.iter().any(|t| *t == word || t.trim_end_matches(|c: char| c.is_ascii_digit()) == word);
+    role_hint(&stem, DrumKind::from_sample_name(&stem))
+}
 
-    if stem.contains("kick") || stem.contains("bassdrum") || has_token("bd") {
-        return Some(ClassifiedRole::Fixed(DrumRole::Kick));
-    }
-    if stem.contains("clap") {
-        return Some(ClassifiedRole::Fixed(DrumRole::Clap));
-    }
-    if stem.contains("snare")
-        || stem.contains("sidestick")
-        || stem.contains("crossstick")
-        || stem.contains("rimshot")
-        || has_token("snr")
-        || has_token("sd")
-        || has_token("sn")
-        || has_token("rim")
-    {
-        return Some(ClassifiedRole::Fixed(DrumRole::Snare));
-    }
-    if (stem.contains("open") && stem.contains("hat")) || stem.contains("openhat") || has_token("oh") {
-        return Some(ClassifiedRole::Fixed(DrumRole::OpenHat));
-    }
-    if stem.contains("hihat")
-        || stem.contains("hi-hat")
-        || stem.contains("hi_hat")
-        || stem.contains("closedhat")
-        || has_token("hat")
-        || has_token("hh")
-        || has_token("chh")
-        || has_token("pedal")
-    {
-        return Some(ClassifiedRole::Fixed(DrumRole::ClosedHat));
-    }
-    if stem.contains("floortom") || (stem.contains("floor") && stem.contains("tom")) || has_token("ftom") {
-        return Some(ClassifiedRole::Fixed(DrumRole::FloorTom));
-    }
-    if stem.contains("midtom") || (stem.contains("mid") && stem.contains("tom")) || has_token("mtom") {
-        return Some(ClassifiedRole::Fixed(DrumRole::MidTom));
-    }
-    if stem.contains("hightom") || stem.contains("hitom") || (stem.contains("high") && stem.contains("tom")) || stem.contains("racktom") {
-        return Some(ClassifiedRole::Fixed(DrumRole::HighTom));
-    }
-    if has_token("tom") || stem.contains("tom") {
-        return Some(ClassifiedRole::GenericTom { pitch_hz: 160.0 });
-    }
-    if stem.contains("crash") || stem.contains("china") || stem.contains("splash") || stem.contains("cym") {
-        return Some(ClassifiedRole::Fixed(DrumRole::Crash));
-    }
-    if stem.contains("ride") || stem.contains("bell") {
-        return Some(ClassifiedRole::Fixed(DrumRole::Ride));
-    }
-    if stem.contains("perc")
-        || stem.contains("shaker")
-        || stem.contains("tamb")
-        || stem.contains("cowbell")
-        || stem.contains("woodblock")
-        || stem.contains("clave")
-        || stem.contains("bongo")
-        || stem.contains("conga")
-    {
-        return Some(ClassifiedRole::Fixed(DrumRole::Perc));
-    }
-    None
+/// A dawsu! WAV title is a complete drum row name, including fractions and drum sizes.
+pub fn title_hint(title: &str) -> Option<ClassifiedRole> {
+    role_hint(&title.to_ascii_lowercase(), DrumKind::from_name(title))
+}
+
+fn role_hint(name: &str, kind: DrumKind) -> Option<ClassifiedRole> {
+    let word = |words: &[&str]| name.split(|c: char| !c.is_ascii_alphanumeric()).any(|s| words.contains(&s.trim_end_matches(|c: char| c.is_ascii_digit())));
+    let role = match kind {
+        DrumKind::Other | DrumKind::HighTom | DrumKind::MidTom
+            if word(&["lowtom", "lotom", "ltom", "tomlow"]) || (word(&["tom"]) && word(&["low", "lo"]) && !word(&["mid", "high", "hi", "rack"])) =>
+        {
+            DrumRole::FloorTom
+        }
+        DrumKind::Other | DrumKind::Fx => return None,
+        DrumKind::HighTom if name.contains("rack") && name.split(|c: char| !c.is_ascii_digit()).any(|n| matches!(n.trim_start_matches('0'), "2" | "3")) => {
+            DrumRole::MidTom
+        }
+        DrumKind::HighTom | DrumKind::MidTom if word(&["tom", "toms"]) && !word(&["rack", "high", "mid", "hi"]) => {
+            return Some(ClassifiedRole::GenericTom { pitch_hz: 160.0 });
+        }
+        DrumKind::Kick => DrumRole::Kick,
+        DrumKind::Snare => DrumRole::Snare,
+        DrumKind::Rim => DrumRole::Rim,
+        DrumKind::Clap => DrumRole::Clap,
+        DrumKind::HighTom => DrumRole::HighTom,
+        DrumKind::MidTom => DrumRole::MidTom,
+        DrumKind::FloorTom => DrumRole::FloorTom,
+        DrumKind::ClosedHat => DrumRole::ClosedHat,
+        DrumKind::OpenHat => DrumRole::OpenHat,
+        DrumKind::PedalHat => DrumRole::PedalHat,
+        DrumKind::Ride => DrumRole::Ride,
+        DrumKind::Crash => DrumRole::Crash,
+        DrumKind::China => DrumRole::China,
+        DrumKind::Splash => DrumRole::Splash,
+        DrumKind::Perc => DrumRole::Perc,
+    };
+    Some(ClassifiedRole::Fixed(role))
 }
 
 fn is_generic_osu_sample(stem: &str) -> bool {
@@ -437,8 +430,16 @@ pub fn classify_audio(f: AcousticFeatures) -> ClassifiedRole {
 
     // A bare drum shell: no wires, no metal. Toms ring longer than kicks and above a kick's pitch.
     let bare_shell = snare_wire < 0.02 && f.tail_wire < 0.02 && f.tail_zcr < 0.03;
-    if bare_shell && f.peak_hz >= 80.0 && f.decay_ms >= 290.0 {
+    // A floor tom can be tuned as low as a kick. Even in a clipped attack the shell
+    // has a steady, full envelope; a kick generally has a much sharper initial peak.
+    let clipped_shell = f.decay_ms <= 55.0 && f.crest_factor < 2.5 && f.low_mid > 0.12;
+    if bare_shell && f.peak_hz >= 60.0 && (f.decay_ms >= 290.0 || clipped_shell) {
         return ClassifiedRole::GenericTom { pitch_hz: f.peak_hz };
+    }
+
+    // A short electronic kick sweeps down from a high attack into a very clean sine.
+    if bare_shell && f.peak_hz < 150.0 && f.decay_ms < 280.0 && f.zcr > 2.0 * f.tail_zcr && f.zcr > 0.025 && f.tail_wire < 0.002 {
+        return ClassifiedRole::Fixed(DrumRole::Kick);
     }
 
     let strong_sub_kick = f.sub_low >= 0.42 && !sustained_wire && !(f.sub_low < 0.60 && f.centroid_hz >= 900.0 && snare_wire >= 0.10);
@@ -458,19 +459,37 @@ pub fn classify_audio(f: AcousticFeatures) -> ClassifiedRole {
     let ringing = f.decay_ms >= 550.0 && f.tail_wire >= 0.5;
     let pedal_hat = f.high >= 0.35 && f.zcr >= 0.25 && f.decay_ms < 140.0;
     if metal || ringing || pedal_hat {
-        if f.clap_peaks >= 2 && f.mid >= 0.25 && f.high < 0.40 && f.decay_ms < 320.0 {
+        // A foot closing the hats leaves a low thump underneath the hiss.
+        if pedal_hat && body > 0.12 || (f.high > 0.5 && body > 0.025 && f.peak_hz < 230.0 && f.clap_peaks == 1) {
+            return ClassifiedRole::Fixed(DrumRole::PedalHat);
+        }
+        // A truncated wash still has broad midrange energy. Do not treat the file end
+        // as a quick close when the initial attack is nearly as loud as the body.
+        let cut = f.decay_ms <= 55.0 && f.crest_factor < 5.0;
+        if f.clap_peaks >= 2 && f.mid >= 0.25 && f.high < 0.40 && f.decay_ms < 320.0 && !cut {
             return ClassifiedRole::Fixed(DrumRole::Clap);
         }
-        if f.decay_ms < 190.0 {
+        if f.decay_ms < 190.0 && !(cut && f.centroid_hz < 8000.0) {
             return ClassifiedRole::Fixed(DrumRole::ClosedHat);
         }
-        // An open hat hisses higher and more evenly than a crash.
-        let open_hat = if f.centroid_hz < 12_500.0 { f.centroid_hz >= 7200.0 && f.flatness >= 0.41 } else { f.decay_ms < 520.0 };
+        // A ride has a distinct stick attack over a sustained ring, or a narrow bell tone.
+        if f.centroid_hz < 12_500.0 && (f.flatness < 0.20 || (f.clap_peaks <= 1 && f.crest_factor >= 8.0)) {
+            return ClassifiedRole::Fixed(DrumRole::Ride);
+        }
+        // Small cymbals bloom brightly but die away sooner than a large crash.
+        if f.decay_ms < 500.0 && f.high > 0.55 && f.low_mid < 0.01 && f.peak_hz > 600.0 && f.centroid_hz < 12_500.0 {
+            return ClassifiedRole::Fixed(DrumRole::Splash);
+        }
+        if f.decay_ms < 280.0 && f.high > 0.75 {
+            return ClassifiedRole::Fixed(DrumRole::ClosedHat);
+        }
+        let open_hat = if f.centroid_hz < 12_500.0 { f.centroid_hz >= 7200.0 && f.flatness >= 0.32 } else { f.decay_ms < 520.0 };
         if open_hat {
             return ClassifiedRole::Fixed(DrumRole::OpenHat);
         }
-        if f.flatness < 0.14 || (9000.0..12_500.0).contains(&f.centroid_hz) {
-            return ClassifiedRole::Fixed(DrumRole::Ride);
+        // A china has a noisy, mid-heavy wash with a higher resonance than most crashes.
+        if (f.peak_hz > 900.0 && f.mid > 0.10 && f.low_mid < 0.02 && f.high < 0.45) || (f.decay_ms < 500.0 && f.flatness > 0.5 && f.high_mid > 0.4) {
+            return ClassifiedRole::Fixed(DrumRole::China);
         }
         return ClassifiedRole::Fixed(DrumRole::Crash);
     }
@@ -511,14 +530,18 @@ pub fn classify_audio(f: AcousticFeatures) -> ClassifiedRole {
 }
 
 pub fn classify_sample_tag(filename: &str, features: Option<AcousticFeatures>) -> &'static str {
-    let role = filename_hint_for_name(filename, false).or_else(|| features.map(classify_audio));
+    sample_tag(None, filename, features)
+}
+
+pub(crate) fn sample_tag(title: Option<&str>, filename: &str, features: Option<AcousticFeatures>) -> &'static str {
+    let role = title.and_then(title_hint).or_else(|| hint_for_name(filename, features.is_some())).or_else(|| features.map(classify_audio));
     match role {
         Some(ClassifiedRole::Fixed(DrumRole::Kick)) => "Kick",
-        Some(ClassifiedRole::Fixed(DrumRole::Snare)) => "Snare",
+        Some(ClassifiedRole::Fixed(DrumRole::Snare | DrumRole::Rim)) => "Snare",
         Some(ClassifiedRole::Fixed(DrumRole::Clap)) => "Clap",
-        Some(ClassifiedRole::Fixed(DrumRole::ClosedHat | DrumRole::OpenHat)) => "Hat",
+        Some(ClassifiedRole::Fixed(DrumRole::ClosedHat | DrumRole::OpenHat | DrumRole::PedalHat)) => "Hat",
         Some(ClassifiedRole::Fixed(DrumRole::HighTom | DrumRole::MidTom | DrumRole::FloorTom) | ClassifiedRole::GenericTom { .. }) => "Tom",
-        Some(ClassifiedRole::Fixed(DrumRole::Crash | DrumRole::Ride)) => "Cymbal",
+        Some(ClassifiedRole::Fixed(DrumRole::Crash | DrumRole::Ride | DrumRole::China | DrumRole::Splash)) => "Cymbal",
         Some(ClassifiedRole::Fixed(DrumRole::Perc)) => "Perc",
         None => "Other",
     }
@@ -562,6 +585,117 @@ mod tests {
                 peak_hz: v[7], flatness: v[8], zcr: v[9], clap_peaks: v[10] as usize, crest_factor: v[11], tail_wire: v[12], tail_zcr: v[13],
             };
             assert_eq!(classify_sample_tag("x", Some(features)), drum, "{name}");
+        }
+    }
+
+    #[test]
+    #[rustfmt::skip]
+    fn acoustic_rules_recognize_kit_articulations() {
+        type Row = (&'static str, &'static str, [f32; 14]);
+        const SOUNDS: [Row; 8] = [
+            ("electronic kick*", "Kick", [164.6, 0.06448, 0.9238, 0.008363, 0.002117, 0.001284, 161.6, 129.2, 0.2728, 0.03991, 4.0, 2.073, 0.001163, 0.009506]),
+            ("low ringing floor tom*", "Tom", [987.8, 0.9359, 0.06014, 0.002319, 0.001462, 0.0001857, 86.0, 64.6, 0.1681, 0.01678, 7.0, 2.742, 0.001149, 0.004753]),
+            ("cut floor tom*", "Tom", [39.91, 0.8269, 0.1701, 0.001958, 0.0008961, 0.0001888, 92.67, 86.13, 0.1812, 0.01333, 7.0, 1.86, 0.001154, 0.003615]),
+            ("open hat*", "OpenHat", [424.0, 0.00149, 0.004245, 0.2081, 0.1297, 0.6565, 8350.0, 495.3, 0.3567, 0.39274377, 2.0, 5.417, 0.948, 0.4099]),
+            ("pedal chick", "PedalHat", [49.89, 0.009611, 0.2627, 0.09313, 0.1674, 0.4671, 6548.0, 301.5, 0.6357, 0.3389, 1.0, 4.682, 0.4294, 0.3438]),
+            ("ride cup*", "Ride", [528.8, 0.0001132, 0.0332, 0.1178, 0.5738, 0.2751, 5098.0, 538.3, 0.182, 0.2803, 1.0, 6.519, 0.8934, 0.2377]),
+            ("splash*", "Splash", [394.1, 0.0005337, 0.0003811, 0.1675, 0.1471, 0.6845, 6330.0, 947.5, 0.4054, 0.2571, 3.0, 4.857, 0.935, 0.309]),
+            ("china*", "China", [848.1, 2.287e-05, 0.003333, 0.2151, 0.6141, 0.1674, 3854.0, 990.5, 0.3072, 0.1873, 2.0, 3.825, 0.9659, 0.1945]),
+        ];
+        for (name, drum, v) in SOUNDS {
+            let features = AcousticFeatures {
+                decay_ms: v[0], sub_low: v[1], low_mid: v[2], mid: v[3], high_mid: v[4], high: v[5], centroid_hz: v[6],
+                peak_hz: v[7], flatness: v[8], zcr: v[9], clap_peaks: v[10] as usize, crest_factor: v[11], tail_wire: v[12], tail_zcr: v[13],
+            };
+            let actual = match classify_audio(features) {
+                ClassifiedRole::Fixed(role) => role.label().replace(' ', ""),
+                ClassifiedRole::GenericTom { .. } => "Tom".to_owned(),
+            };
+            assert_eq!(actual, drum, "{name}");
+        }
+    }
+
+    #[test]
+    fn kit_names_identify_articulations() {
+        for name in ["opening_01.wav", "that_chord.wav"] {
+            assert!(name_hint(name).is_none(), "{name}");
+        }
+        for (name, label) in [
+            ("Rack Tom 2", "Mid Tom"),
+            ("T1-01.wav", "High Tom"),
+            ("HHOpen.wav", "Open Hat"),
+            ("HHClose.wav", "Closed Hat"),
+            ("RideCup.wav", "Ride"),
+            ("China", "China"),
+            ("Splash", "Splash"),
+            ("Hats Pedal Chick", "Pedal Hat"),
+            ("Side Stick", "Side Stick"),
+        ] {
+            let Some(ClassifiedRole::Fixed(role)) = name_hint(name) else { panic!("{name}") };
+            assert_eq!(role.label(), label, "{name}");
+        }
+    }
+
+    #[test]
+    fn media_keeps_osu_claps_only_when_audio_is_unavailable() {
+        let clip = AudioClip { samples: (0..4410).map(|i| (i as f32 * 0.008).sin()).collect(), sample_rate: 44100, channels: 1 };
+        assert_eq!(classify_sample_tag("soft-hitclap.wav", None), "Clap");
+        assert_eq!(classify_sample_tag("soft-hitclap.wav", extract_features(&clip)), "Kick");
+    }
+
+    #[test]
+    fn unknown_titles_fall_through_to_the_filename() {
+        assert_eq!(sample_tag(Some("Hats Pedal Chick"), "kick.wav", None), "Hat");
+        assert_eq!(sample_tag(Some("Take 1"), "kick.wav", None), "Kick");
+        assert_eq!(sample_tag(None, "soft-hitclap2.wav", None), "Clap");
+        assert_eq!(sample_tag(None, "custom.wav", None), "Other");
+    }
+
+    #[test]
+    fn titles_are_whole_row_names() {
+        for (title, tag) in [("Open 1", "Hat"), ("Hi-Hat 1/2 Open", "Hat"), ("14.5\" Snare", "Snare")] {
+            assert_eq!(sample_tag(Some(title), "kick.wav", None), tag, "{title}");
+        }
+    }
+
+    #[test]
+    fn only_drum_filenames_give_hints() {
+        for name in ["synth_stack", "flame_01", "triangle_C4", "chord_block", "sustainpedal", "cc_01", "t1_piano", "ruff", "wires"] {
+            assert!(name_hint(name).is_none(), "{name}");
+        }
+        for (name, role) in [
+            ("rim_shot", DrumRole::Snare),
+            ("rim-shot", DrumRole::Snare),
+            ("T1-01", DrumRole::HighTom),
+            ("Tom Low-Mid", DrumRole::MidTom),
+            ("Rack Tom 3", DrumRole::MidTom),
+        ] {
+            assert!(matches!(name_hint(name), Some(ClassifiedRole::Fixed(r)) if r == role), "{name}");
+        }
+    }
+
+    #[test]
+    fn tom_and_hat_filename_spellings() {
+        let label = |hint| match hint {
+            Some(ClassifiedRole::Fixed(role)) => role.label(),
+            Some(ClassifiedRole::GenericTom { .. }) => "By pitch",
+            None => "None",
+        };
+        for (expected, names) in [
+            ("High Tom", &["Hi Tom", "Hi_Tom_01", "Tom Hi", "HTom", "TomHi", "High Tom Low", "Rack Tom 1 Low"][..]),
+            ("Floor Tom", &["LowTom", "LoTom", "LTom", "TomLow", "Low Tom", "Tom Low", "Lo Tom"]),
+            ("By pitch", &["Toms", "Toms_02", "Tom", "Tom 1"]),
+            ("Mid Tom", &["Rack Tom 02", "Rack_Tom_03"]),
+            ("Open Hat", &["HH Open", "HH_Open_01", "Open HH", "HH Loose", "HiHat_Loose"]),
+            ("Pedal Hat", &["HH Foot", "Foot Hat", "HH_Pedal2", "Pedal1", "HiHat_Foot"]),
+            ("None", &["custom", "bottom", "phantom", "atom", "sustainpedal"]),
+        ] {
+            for name in names {
+                assert_eq!(label(name_hint(&format!("{name}.wav"))), expected, "{name}");
+                if name.starts_with("Rack") || expected == "Floor Tom" {
+                    assert_eq!(label(title_hint(name)), expected, "title {name}");
+                }
+            }
         }
     }
 }

@@ -29,6 +29,7 @@ pub(crate) struct Loaded {
     pub(crate) song_path: Option<PathBuf>,
     pub(crate) stem_path: Option<PathBuf>,
     pub(crate) samples: HashMap<SampleIdentity, Arc<AudioClip>>,
+    pub(crate) drum_sounds: crate::drum_classify::PreparedSounds,
     pub(crate) warnings: Vec<String>,
     /// What the mapper must see about this open, in a message that stays.
     pub(crate) note: Option<OpenNote>,
@@ -196,6 +197,7 @@ pub(crate) struct PlaybackState {
     pub(crate) audio: Option<AudioEngine>,
     pub(crate) spectrum_enabled: bool,
     pub(crate) samples: HashMap<SampleIdentity, Arc<AudioClip>>,
+    pub(crate) drum_sounds: crate::drum_classify::PreparedSounds,
     pub(crate) song: Option<Arc<AudioClip>>,
     /// The sample file last auditioned or outlined from the Browser, kept while the file is unchanged
     /// so a pick decodes it once for both.

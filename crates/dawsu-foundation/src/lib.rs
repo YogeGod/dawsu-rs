@@ -6,6 +6,7 @@
 
 pub mod cue;
 pub mod digest;
+pub mod drum_kind;
 pub mod error;
 pub mod fft;
 pub mod midi;

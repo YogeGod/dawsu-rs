@@ -319,6 +319,7 @@ impl Application {
                         keysound_session::reset_for_map(self, Some(&path));
                     }
                     self.playback.samples = loaded.samples;
+                    self.playback.drum_sounds = loaded.drum_sounds;
                     self.shell.warnings = loaded.warnings;
                     if unsaved_keysounds.is_some_and(|saved| !keysound_session::restore_unsaved_keysounds(self, &saved)) {
                         restored_id = None;
