@@ -40,10 +40,10 @@ serde_json.workspace = true
 [dev-dependencies]
 dawsu-test-support = { path = "../../crates/dawsu-test-support" }
 # `wgpu`: `Harness::render` for the env-gated docs screenshot harness (smoke_tests/zz_screenshot_capture.rs).
-# This one and `image` only turn on what the whole workspace turns on, so `-p dawsu-native` uses the same
-# copies (see the end of crates/dawsu-application/Cargo.toml).
-dawsu-vst3 = { path = "../../crates/dawsu-vst3", features = ["mock-host"] }
 egui_kittest = { version = "0.37.0", features = ["wgpu"] }
-image = { version = "0.25.10", default-features = false, features = ["bmp", "gif"] }
+# These two only turn on what the whole workspace turns on, so `-p dawsu-native` uses the same copies (see
+# the end of crates/dawsu-application/Cargo.toml). So tests can open GIF pictures; the released editor cannot.
+dawsu-vst3 = { path = "../../crates/dawsu-vst3", features = ["mock-host"] }
+image = { version = "0.25.10", default-features = false, features = ["gif"] }
 # Reads the public beta helper's report zip files back (smoke_tests/test_helper_report.rs).
 zip = { workspace = true }

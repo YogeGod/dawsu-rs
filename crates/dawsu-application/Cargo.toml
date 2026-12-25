@@ -37,12 +37,14 @@ serde_json = { workspace = true }
 dawsu-test-support = { path = "../dawsu-test-support" }
 dawsu-vst3 = { path = "../dawsu-vst3", features = ["mock-host"] }
 
-# Features only, used by no code. Cargo picks the features of shared crates from the crates a command
-# names, so `-p dawsu-application` built its own copy of about 100 crates next to the copies of
+# Used by no code: they only turn features on. Cargo picks the features of shared crates from the crates
+# a command names, so `-p dawsu-application` built its own copy of about 100 crates next to the copies of
 # `--workspace` and `-p dawsu-application -p dawsu-native`. The editor already turns these on; named
 # here, a test build of this crate alone uses the same copies. No shipped build sees them. When
 # "a test run of the big crates uses the builds of the whole workspace" fails
 # (tools/verify-handoff.test.mjs), it prints what to change here.
+# libloading and unicode-ident have no features. Named here, they get the same debug info as in the
+# workspace build; they can go once the root Cargo.toml has `[profile.dev.build-override] debug = false`.
 [target.'cfg(windows)'.dev-dependencies]
 bytemuck = { version = "1", features = ["derive", "extern_crate_alloc", "min_const_generics"] }
 flate2 = { version = "1", features = ["runtime_detection"] }
