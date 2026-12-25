@@ -61,6 +61,12 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 3
 
+# Build tools (build scripts and what they use) get no debug info. Without this line cargo leaves it out
+# too, except for a crate that the program being built also uses. Tests and Clippy differ in that, so each
+# compiled the C libraries again: over a minute for the HTTPS one (aws-lc-sys), in every build folder.
+[profile.dev.build-override]
+debug = false
+
 # The two biggest crates take minutes to compile. Tests build them without optimization, which makes
 # compiling and running their tests 5.6 min instead of 8.8 min (2026-12-23). Keep the other crates
 # optimized: with every crate at 0, three tests on whole maps and one speed test run out of time.
