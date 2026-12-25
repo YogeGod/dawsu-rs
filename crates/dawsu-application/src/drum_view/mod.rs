@@ -145,7 +145,6 @@ pub struct DrumView {
     pub(super) auto_detect: bool,
     pub(super) hide_unassigned: bool,
     pub(super) revision: u64,
-    detection: Option<kit::Detection>,
     generated_lanes: HashMap<PathBuf, rebuild::GeneratedLanes>,
     pub(super) color_memory: colors::ColorMemory,
     picked_lanes: window_edits::PickedLanes,
@@ -168,7 +167,6 @@ impl Default for DrumView {
             auto_detect: true,
             hide_unassigned: false,
             revision: 0,
-            detection: None,
             generated_lanes: HashMap::new(),
             color_memory: Default::default(),
             picked_lanes: Default::default(),
@@ -193,7 +191,6 @@ impl DrumView {
             auto_detect: true,
             hide_unassigned: true,
             revision: 0,
-            detection: None,
             generated_lanes: HashMap::new(),
             color_memory: HashMap::new(),
             picked_lanes: Default::default(),
@@ -207,8 +204,6 @@ impl DrumView {
     }
 
     pub(crate) fn bump_revision(&mut self) {
-        // An edit, a different preset or a toggle supersedes any unfinished auto-detection.
-        self.detection = None;
         self.revision = self.revision.wrapping_add(1);
     }
 

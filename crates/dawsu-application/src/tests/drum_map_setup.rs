@@ -701,7 +701,7 @@ fn mixer_solo_targets_replaced_backing_lane() {
 }
 
 #[test]
-fn auto_detect_reads_titles_on_the_worker_and_discards_results_after_an_edit() {
+fn auto_detect_uses_prepared_sounds_and_reads_replacements_immediately() {
     let scratch = Scratch::new("drum-detection");
     let folder = scratch.path("mapset");
     std::fs::create_dir_all(&folder).unwrap();
@@ -724,34 +724,25 @@ fn auto_detect_reads_titles_on_the_worker_and_discards_results_after_an_edit() {
     let mut drums = DrumView::for_editor();
     drums.sync_on_document_open(&mut app);
     let start = Instant::now();
-    drums.open_or_toggle_and_sync(&mut app, &path, None, true).unwrap();
-    eprintln!("60 samples: Drums opened in {:?}", start.elapsed());
-    let start = Instant::now();
     drums.auto_detect_now(&app, &path).unwrap();
-    eprintln!("60 samples: classification and row creation {:?}", start.elapsed());
+    eprintln!("60 samples prepared: {:?}", start.elapsed());
     let rows = &drums.active_map(&app).unwrap().rows;
     assert!(rows.iter().filter(|r| r.lane.as_deref().is_some_and(|s| s.starts_with("BeatmapFile|"))).count() >= 60);
     assert!(rows.iter().any(|r| r.name == "China" && r.lane.as_deref() == Some("BeatmapFile|kick.wav")));
+    let prepared = drums.active_map(&app).unwrap().clone();
+    let sounds = std::mem::take(&mut app.playback.drum_sounds);
+    let start = Instant::now();
+    drums.auto_detect_now(&app, &path).unwrap();
+    eprintln!("60 samples unprepared: {:?}", start.elapsed());
+    assert_eq!(drums.active_map(&app).unwrap(), &prepared);
+    app.playback.drum_sounds = sounds;
     // A replacement clip invalidates the prepared answer, even for the same path.
     let kick = folder.join("kick.wav");
     let mut wav = crate::bounce_plan::encode_wav16_stereo(&[0.5; 256], 44100);
     dawsu_audio::add_wav_title(&mut wav, "Splash");
     std::fs::write(&kick, wav).unwrap();
     app.playback.samples.insert(SampleIdentity::File("kick.wav".into()), dawsu_audio::decode(&kick).unwrap());
-    let start = Instant::now();
     drums.apply_action_and_sync(&mut app, &path, DrumMapAction::AutoDetect).unwrap();
-    let request = start.elapsed();
-    let mut longest = Duration::ZERO;
-    while !drums.active_map(&app).unwrap().rows.iter().any(|r| r.name == "Splash" && r.lane.as_deref() == Some("BeatmapFile|kick.wav")) {
-        let poll = Instant::now();
-        drums.sync_on_document_open(&mut app);
-        longest = longest.max(poll.elapsed());
-        assert!(start.elapsed() < Duration::from_secs(10));
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    eprintln!("60 samples: request {request:?}, longest poll {longest:?}, total {:?}", start.elapsed());
-    drums.apply_action_and_sync(&mut app, &path, DrumMapAction::AutoDetect).unwrap();
-    drums.apply_action_and_sync(&mut app, &path, DrumMapAction::RenameRow { row_index: 0, name: "Keep me".into() }).unwrap();
-    drums.sync_on_document_open(&mut app);
-    assert_eq!(drums.active_map(&app).unwrap().rows[0].name, "Keep me");
+    let replaced = drums.active_map(&app).unwrap().clone();
+    assert!(replaced.rows.iter().any(|r| r.name == "Splash" && r.lane.as_deref() == Some("BeatmapFile|kick.wav")));
 }

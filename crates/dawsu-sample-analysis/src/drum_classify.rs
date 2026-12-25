@@ -117,10 +117,14 @@ pub fn filename_hint(identity: &SampleIdentity) -> Option<ClassifiedRole> {
 }
 
 pub fn name_hint(raw: &str) -> Option<ClassifiedRole> {
+    hint_for_name(raw, true)
+}
+
+fn hint_for_name(raw: &str, ignore_osu_names: bool) -> Option<ClassifiedRole> {
     let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw);
     let stem = base.rsplit_once('.').map_or(base, |(stem, _)| stem).to_ascii_lowercase();
 
-    if stem.starts_with("dawsu-mix") || is_generic_osu_sample(&stem) {
+    if stem.starts_with("dawsu-mix") || (ignore_osu_names && is_generic_osu_sample(&stem)) {
         return None;
     }
 
@@ -517,7 +521,7 @@ pub fn classify_sample_tag(filename: &str, features: Option<AcousticFeatures>) -
 }
 
 pub(crate) fn sample_tag(title: Option<&str>, filename: &str, features: Option<AcousticFeatures>) -> &'static str {
-    let role = title.and_then(name_hint).or_else(|| name_hint(filename)).or_else(|| features.map(classify_audio));
+    let role = title.and_then(name_hint).or_else(|| hint_for_name(filename, features.is_some())).or_else(|| features.map(classify_audio));
     match role {
         Some(ClassifiedRole::Fixed(DrumRole::Kick)) => "Kick",
         Some(ClassifiedRole::Fixed(DrumRole::Snare | DrumRole::Rim)) => "Snare",
@@ -539,7 +543,7 @@ mod tests {
     #[rustfmt::skip]
     fn real_kit_sounds_get_their_own_drum() {
         type Row = (&'static str, &'static str, [f32; 14]);
-        const SOUNDS: [Row; 29] = [
+        const SOUNDS: [Row; 21] = [
             ("kick", "Kick", [49.89, 0.9043, 0.09097, 0.004261, 0.0004381, 0.0000642, 70.63, 64.6, 0.1089, 0.008163, 3.0, 2.772, 0.001763, 0.008775]),
             ("clicky kick", "Kick", [94.78, 0.9293, 0.04838, 0.005868, 0.014, 0.002489, 134.8, 43.07, 0.3241, 0.02086, 4.0, 2.447, 0.007984, 0.01974]),
             ("rim shot", "Snare", [59.86, 0.001375, 0.1064, 0.7096, 0.1553, 0.02727, 1516.0, 387.6, 0.1324, 0.09252, 1.0, 9.458, 0.6502, 0.1141]),
@@ -561,6 +565,21 @@ mod tests {
             ("short china*", "Cymbal", [364.2, 0.00002552, 0.004351, 0.05374, 0.5266, 0.4153, 5796.0, 495.3, 0.5699, 0.2658, 2.0, 5.074, 0.9746, 0.2808]),
             ("ride bow", "Cymbal", [798.2, 0.00002317, 0.04402, 0.04652, 0.1239, 0.7856, 9227.0, 301.5, 0.2948, 0.458, 1.0, 8.633, 0.9251, 0.3993]),
             ("ride bell", "Cymbal", [738.3, 0.00001505, 0.04519, 0.07366, 0.6475, 0.2336, 4967.0, 215.3, 0.2562, 0.2776, 1.0, 14.54, 0.925, 0.2537]),
+        ];
+        for (name, drum, v) in SOUNDS {
+            let features = AcousticFeatures {
+                decay_ms: v[0], sub_low: v[1], low_mid: v[2], mid: v[3], high_mid: v[4], high: v[5], centroid_hz: v[6],
+                peak_hz: v[7], flatness: v[8], zcr: v[9], clap_peaks: v[10] as usize, crest_factor: v[11], tail_wire: v[12], tail_zcr: v[13],
+            };
+            assert_eq!(classify_sample_tag("x", Some(features)), drum, "{name}");
+        }
+    }
+
+    #[test]
+    #[rustfmt::skip]
+    fn acoustic_rules_recognize_kit_articulations() {
+        type Row = (&'static str, &'static str, [f32; 14]);
+        const SOUNDS: [Row; 8] = [
             ("electronic kick*", "Kick", [164.6, 0.06448, 0.9238, 0.008363, 0.002117, 0.001284, 161.6, 129.2, 0.2728, 0.03991, 4.0, 2.073, 0.001163, 0.009506]),
             ("low ringing floor tom*", "Tom", [987.8, 0.9359, 0.06014, 0.002319, 0.001462, 0.0001857, 86.0, 64.6, 0.1681, 0.01678, 7.0, 2.742, 0.001149, 0.004753]),
             ("cut floor tom*", "Tom", [39.91, 0.8269, 0.1701, 0.001958, 0.0008961, 0.0001888, 92.67, 86.13, 0.1812, 0.01333, 7.0, 1.86, 0.001154, 0.003615]),
@@ -576,8 +595,8 @@ mod tests {
                 peak_hz: v[7], flatness: v[8], zcr: v[9], clap_peaks: v[10] as usize, crest_factor: v[11], tail_wire: v[12], tail_zcr: v[13],
             };
             let actual = match classify_audio(features) {
-                ClassifiedRole::Fixed(role) if matches!(drum, "OpenHat" | "PedalHat" | "Ride" | "Splash" | "China") => role.label().replace(' ', ""),
-                _ => classify_sample_tag("x", Some(features)).to_owned(),
+                ClassifiedRole::Fixed(role) => role.label().replace(' ', ""),
+                ClassifiedRole::GenericTom { .. } => "Tom".to_owned(),
             };
             assert_eq!(actual, drum, "{name}");
         }
@@ -585,6 +604,9 @@ mod tests {
 
     #[test]
     fn kit_names_identify_articulations() {
+        for name in ["opening_01.wav", "that_chord.wav"] {
+            assert!(name_hint(name).is_none(), "{name}");
+        }
         for (name, label) in [
             ("Rack Tom 2", "Mid Tom"),
             ("T1-01.wav", "High Tom"),
@@ -602,10 +624,17 @@ mod tests {
     }
 
     #[test]
-    fn unknown_titles_fall_through_and_osu_names_are_not_instruments() {
+    fn media_keeps_osu_claps_only_when_audio_is_unavailable() {
+        let clip = AudioClip { samples: (0..4410).map(|i| (i as f32 * 0.008).sin()).collect(), sample_rate: 44100, channels: 1 };
+        assert_eq!(classify_sample_tag("soft-hitclap.wav", None), "Clap");
+        assert_eq!(classify_sample_tag("soft-hitclap.wav", extract_features(&clip)), "Kick");
+    }
+
+    #[test]
+    fn unknown_titles_fall_through_to_the_filename() {
         assert_eq!(sample_tag(Some("Hats Pedal Chick"), "kick.wav", None), "Hat");
         assert_eq!(sample_tag(Some("Take 1"), "kick.wav", None), "Kick");
-        assert_eq!(sample_tag(None, "soft-hitclap2.wav", None), "Other");
+        assert_eq!(sample_tag(None, "soft-hitclap2.wav", None), "Clap");
         assert_eq!(sample_tag(None, "custom.wav", None), "Other");
     }
 }

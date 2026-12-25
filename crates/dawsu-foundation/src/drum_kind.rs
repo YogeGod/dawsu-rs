@@ -101,10 +101,12 @@ impl DrumKind {
             DrumKind::Ride
         } else if has(&["crash", "stack", "cymbal"]) {
             if words(&["fx", "sfx", "reverse"]) { DrumKind::Fx } else { DrumKind::Crash }
-        } else if has(&["hat", "pedal", "tip tight", "edge tight", "tip closed", "edge closed", "tight tip", "tight edge", "closed tip", "closed edge"])
-            || lower.starts_with("open")
+        } else if (!sample && (has(&["hat"]) || lower.starts_with("open")))
+            || has(&["pedal", "tip tight", "edge tight", "tip closed", "edge closed", "tight tip", "tight edge", "closed tip", "closed edge"])
             || words(&["hh", "cc"])
-            || (sample && (words(&["chh", "oh", "ohh", "hhc", "hho"]) || has(&["hhopen", "hhclose", "hhpedal"])))
+            || (sample
+                && (words(&["hat", "hats", "chh", "oh", "ohh", "hhc", "hho"])
+                    || has(&["hihat", "openhat", "closedhat", "pedalhat", "hhopen", "hhclose", "hhpedal"])))
         {
             if has(&["pedal", "foot"]) {
                 DrumKind::PedalHat

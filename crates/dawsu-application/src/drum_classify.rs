@@ -17,8 +17,8 @@ use std::sync::Arc;
 /// Only valid for the exact decoded clip, never a later replacement in the same lane.
 pub(crate) struct PreparedSound {
     clip: std::sync::Weak<AudioClip>,
-    title: Option<String>,
-    features: Option<AcousticFeatures>,
+    pub(crate) title: Option<String>,
+    pub(crate) features: Option<AcousticFeatures>,
 }
 
 impl PreparedSound {
@@ -36,15 +36,14 @@ pub(crate) type PreparedSounds = HashMap<SampleIdentity, PreparedSound>;
 /// inspecting custom filenames, and analyzing each unique sound's primary lane audio clip.
 /// Silent samples and slider sounds are left unassigned.
 pub fn auto_detect_drum_map(lanes: &[Lane], clip_for: impl Fn(&SampleIdentity) -> Option<Arc<AudioClip>>) -> DrumMap {
-    auto_detect_drum_map_with_counts(lanes, clip_for, &HashMap::new(), |_| None, None)
+    auto_detect_drum_map_with_counts(lanes, clip_for, &HashMap::new(), |_, clip| (None, clip.and_then(|c| extract_features(c))))
 }
 
 pub(crate) fn auto_detect_drum_map_with_counts(
     lanes: &[Lane],
     clip_for: impl Fn(&SampleIdentity) -> Option<Arc<AudioClip>>,
     hit_counts: &HashMap<SampleIdentity, usize>,
-    title_for: impl Fn(&Lane) -> Option<String>,
-    prepared: Option<&PreparedSounds>,
+    analyze: impl Fn(&Lane, Option<&Arc<AudioClip>>) -> (Option<String>, Option<AcousticFeatures>),
 ) -> DrumMap {
     let lane_refs: Vec<&Lane> = lanes.iter().collect();
     let (groups, _) = crate::sound_groups::group_lanes_by_sound(&lane_refs, &clip_for, hit_counts, false);
@@ -55,27 +54,21 @@ pub(crate) fn auto_detect_drum_map_with_counts(
     for group in groups {
         let lane = lane_refs[group.primary_index];
         let clip = clip_for(&lane.identity);
-        // A numbered osu! lane may be the primary even when another copy has a useful name.
+        let (title, features) = analyze(lane, clip.as_ref());
+        if clip.is_some() && features.is_none() {
+            continue;
+        }
+        // Identical copies share a row. Check their titles before any filename.
         let mut members = group.member_indices.iter().map(|&i| lane_refs[i]);
-        let hint = members
-            .clone()
-            .find_map(|l| {
-                let title = match prepared {
-                    Some(sounds) => sounds.get(&l.plays_as()).and_then(|s| s.title.clone()),
-                    None => title_for(l),
-                };
-                title.as_deref().and_then(name_hint)
-            })
-            // A missing file plays a skin fallback. Its old name does not describe that sound.
+        let hint = title
+            .as_deref()
+            .and_then(name_hint)
+            .or_else(|| members.clone().skip(1).find_map(|l| analyze(l, clip_for(&l.identity).as_ref()).0.as_deref().and_then(name_hint)))
             .or_else(|| members.find_map(|l| filename_hint(&l.plays_as())));
         if let Some(ClassifiedRole::Fixed(role)) = hint {
             fixed_buckets.push((role, lane));
             continue;
         }
-        let features = match prepared {
-            Some(sounds) => sounds.get(&lane.plays_as()).and_then(|s| s.features),
-            None => clip.as_deref().and_then(extract_features),
-        };
         if let Some(ClassifiedRole::GenericTom { pitch_hz }) = hint {
             toms.push((features.map_or(pitch_hz, |f| f.peak_hz), lane));
             continue;
@@ -85,9 +78,6 @@ pub(crate) fn auto_detect_drum_map_with_counts(
                 ClassifiedRole::Fixed(role) => fixed_buckets.push((role, lane)),
                 ClassifiedRole::GenericTom { pitch_hz } => toms.push((pitch_hz, lane)),
             }
-            continue;
-        }
-        if clip.is_some() {
             continue;
         }
         if let Some(fallback) = standard_fallback_role(&lane.identity) {
@@ -554,6 +544,15 @@ mod tests {
     }
 
     #[test]
+    fn named_sounds_that_are_silent_after_downmix_stay_unassigned() {
+        let cancelled = Arc::new(AudioClip { samples: [0.5, -0.5].repeat(1024), channels: 2, sample_rate: SR });
+        for clip in [silent_clip(), cancelled] {
+            let map = auto_detect_drum_map(&[file_lane("kick.wav")], |_| Some(clip.clone()));
+            assert!(map.rows.iter().all(|r| r.lane.is_none()));
+        }
+    }
+
+    #[test]
     fn missing_kick_filename_does_not_rename_the_skin_sound_it_falls_back_to() {
         let lanes = [std_lane(SampleSet::Normal, Hitsound::Normal), Lane { identity: SampleIdentity::File("kick-layer.wav".into()), source: LaneSource::Skin }];
         let clip = snare_clip();
@@ -569,8 +568,7 @@ mod tests {
             &lanes,
             |id| (id == &lanes[4].identity).then(kick_clip),
             &HashMap::new(),
-            |l| Some(if l.identity == lanes[0].identity { "China" } else { "Take 3" }.into()),
-            None,
+            |l, clip| (Some(if l.identity == lanes[0].identity { "China" } else { "Take 3" }.into()), clip.and_then(|c| extract_features(c))),
         );
         let rows: Vec<_> = map.rows.iter().filter(|r| r.lane.is_some()).map(|r| (r.kind, r.midi_note.unwrap())).collect();
         assert_eq!(rows, [(DrumKind::Kick, 36), (DrumKind::Rim, 37), (DrumKind::PedalHat, 44), (DrumKind::China, 52), (DrumKind::Splash, 55)]);
@@ -591,7 +589,12 @@ mod tests {
             };
             let audio = audio.map_or("None", |r| dawsu_hitsounding::drums::DrumKind::from_name(r.label()).as_str());
             let lane = file_lane(&file.file_name().unwrap().to_string_lossy());
-            let map = auto_detect_drum_map_with_counts(&[lane], |_| clip.clone(), &HashMap::new(), |_| dawsu_audio::read_wav_title(file), None);
+            let map = auto_detect_drum_map_with_counts(
+                &[lane],
+                |_| clip.clone(),
+                &HashMap::new(),
+                |_, clip| (dawsu_audio::read_wav_title(file), clip.and_then(|c| extract_features(c))),
+            );
             let mapped = map.rows.iter().find(|r| r.lane.is_some()).map_or("None", |r| r.kind.as_str());
             println!("LABEL\t{path}\t{audio}\t{mapped}");
         }
