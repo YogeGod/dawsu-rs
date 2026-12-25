@@ -3,7 +3,7 @@
 use super::*;
 use crate::Native;
 use crate::smoke_tests::{build_harness_with_size, step_until};
-use dawsu_application::songs_filter::GroupMode;
+use dawsu_application::songs_filter::{GroupMode, SortMode};
 use dawsu_test_support::Scratch;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -36,8 +36,10 @@ fn three(scratch: &Scratch) -> PathBuf {
     songs
 }
 
+/// The songs from A to Z: the folders of a test are all as new, so by date their order could change.
 fn list(scratch: &Scratch, songs: PathBuf, recent: Vec<PathBuf>) -> Harness<'static, Native> {
     let mut harness = build_harness_with_size(scratch, SIZE);
+    harness.state_mut().start.filters.sort = SortMode::Artist;
     harness.state_mut().app.update_preferences(|p| {
         p.songs_folder = songs;
         p.recent = recent;
@@ -82,6 +84,15 @@ fn open(harness: &Harness<'_, Native>) -> Option<String> {
 
 fn row_top(harness: &Harness<'_, Native>, song: &str) -> f32 {
     harness.get_by_label(&format!("Song: {song}")).rect().min.y
+}
+
+#[test]
+fn the_newest_songs_come_first_until_another_order_is_picked() {
+    let mut filters = Filters::default();
+    assert_eq!(filters.request().sort, SortMode::DateAdded);
+    filters.sort = SortMode::Title;
+    filters.clear();
+    assert_eq!(filters.request().sort, SortMode::DateAdded, "Clear goes back to it");
 }
 
 #[test]

@@ -120,6 +120,8 @@ pub(super) fn fader_in_rect(
         painter.hline(cap.x_range(), center.y, edge);
     }
     let mut next = None;
+    // The smallest move that counts. A drag that hardly moves is left out.
+    let mut least = 0.0005;
     if let Some(q) = response.interact_pointer_pos().filter(|_| response.dragged() || response.clicked()) {
         next = Some(position_gain(f64::from(if horizontal { (slot.right() - 7. - q.x) / travel } else { (q.y - slot.top() - 7.) / travel }), min, max));
     }
@@ -138,9 +140,11 @@ pub(super) fn fader_in_rect(
         });
         if pressed.is_some() {
             next = pressed;
+            // Near silence a whole key or wheel step is smaller than that.
+            least = 1e-6;
         }
     }
-    let next = next.filter(|g| (g - gain).abs() >= 0.0005).map(|g| g.clamp(min, max));
+    let next = next.filter(|g| (g - gain).abs() >= least).map(|g| g.clamp(min, max));
     let committed = response.drag_stopped() || (next.is_some() && !response.dragged());
     (next, committed)
 }

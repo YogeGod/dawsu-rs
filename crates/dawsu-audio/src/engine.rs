@@ -454,7 +454,7 @@ impl AudioEngine {
     }
 
     pub fn gains(&self, song: f32, master: f32) {
-        self.send_command(Command::Gains(song.clamp(0.0, 1.0), master.clamp(0.2, 1.0)), false);
+        self.send_command(Command::Gains(song.clamp(0.0, 1.0), master.clamp(0.0, 1.0)), false);
     }
 
     pub fn hitsound_gain(&self, hitsound: f32) {

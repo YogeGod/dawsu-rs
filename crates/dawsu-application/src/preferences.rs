@@ -288,7 +288,7 @@ impl Preferences {
     /// Clamps and normalizes loaded preferences so every entry point (`with_data_root`,
     /// `headless_persistent`, legacy import) observes identical invariants.
     pub(crate) fn normalize(&mut self) {
-        self.master_gain = self.master_gain.clamp(0.2, 1.0);
+        self.master_gain = self.master_gain.clamp(0.0, 1.0);
         self.autosave_interval_secs = normalize_autosave_interval_secs(self.autosave_interval_secs);
         self.right_zone_tab = normalize_right_zone_tab(&self.right_zone_tab).into();
         self.custom_media_folders = crate::media_pool::normalize_custom_folders(std::mem::take(&mut self.custom_media_folders));

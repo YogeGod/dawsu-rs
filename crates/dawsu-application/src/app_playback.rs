@@ -500,7 +500,7 @@ impl Application {
     }
 
     fn apply_bus_gains(&mut self) {
-        self.shell.preferences.master_gain = self.shell.preferences.master_gain.clamp(0.2, 1.0);
+        self.shell.preferences.master_gain = self.shell.preferences.master_gain.clamp(0.0, 1.0);
         self.shell.preferences.hitsound_gain = self.shell.preferences.hitsound_gain.clamp(0.0, 2.0);
         if let Some(a) = &self.playback.audio {
             a.gains(self.playback_song_gain(), self.shell.preferences.master_gain);
