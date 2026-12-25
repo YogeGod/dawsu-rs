@@ -32,7 +32,7 @@ fn help_lists_overview_wheel_and_lane_navigation_gestures() {
 fn legacy_map_and_filter_shortcuts_request_existing_editor_controls() {
     let scratch = dawsu_test_support::Scratch::new("legacy-window-keys");
     let map = scratch.path("Test.osu");
-    std::fs::write(&map, include_bytes!("project-fixture.osu")).unwrap();
+    std::fs::write(&map, include_bytes!("../project-fixture.osu")).unwrap();
     let mut app = Application::headless();
     app.request_open(map);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
@@ -65,7 +65,7 @@ fn imported_legacy_archive_library_and_export_keys_route_to_their_actions() {
     assert!(app.requested_edit().is_none(), "export settings need an open difficulty");
 
     let map = scratch.path("Test.osu");
-    std::fs::write(&map, include_bytes!("project-fixture.osu")).unwrap();
+    std::fs::write(&map, include_bytes!("../project-fixture.osu")).unwrap();
     app.request_open(map);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while app.is_busy() {

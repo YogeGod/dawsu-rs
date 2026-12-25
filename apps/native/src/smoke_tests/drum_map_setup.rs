@@ -494,7 +494,7 @@ fn applies_a_seeded_sample_preset(scratch_name: &str, via_drums_mode: bool) {
     assert!(harness.state().drum_ui.setup, "Escape in the field leaves Drum Map Setup open");
 }
 
-/// GATE-7 follow-up (UI side of `crates/dawsu-application/tests/stale_job_status.rs`): a Delete
+/// GATE-7 follow-up (UI side of `crates/dawsu-application/tests/it/stale_job_status.rs`): a Delete
 /// that finishes after Drum Map Setup closes leaves its status in the app unread. Reopening the
 /// window lists the presets again (Refresh) before it reads a job result, and the closed window's
 /// state is reset, so the old "Deleted sample preset" line never shows. Fails if

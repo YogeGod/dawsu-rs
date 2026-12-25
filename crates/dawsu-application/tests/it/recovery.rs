@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const FIXTURE: &[u8] = include_bytes!("project-fixture.osu");
+const FIXTURE: &[u8] = include_bytes!("../project-fixture.osu");
 
 struct TestMap {
     _scratch: Scratch,

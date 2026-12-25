@@ -9,7 +9,7 @@ Authoritative schemas, case catalogs, and env/flag defaults live in the repo's t
 
 ## 1. Author `tests/fixtures/oracle-cases/*.osu`
 
-Every `.osu` under `tests/fixtures/oracle-cases/` is marked `-text` in `.gitattributes`, uses CRLF line endings, and is auto-discovered by `crates/dawsu-hitsounding/tests/oracle.rs`, `crates/dawsu-hitsounding/tests/generate.rs`, and `crates/dawsu-application/tests/mv_cases.rs`.
+Every `.osu` under `tests/fixtures/oracle-cases/` is marked `-text` in `.gitattributes`, uses CRLF line endings, and is auto-discovered by `crates/dawsu-hitsounding/tests/oracle.rs`, `crates/dawsu-hitsounding/tests/generate.rs`, and `crates/dawsu-application/tests/it/mv_cases.rs`.
 
 ### Hand-made cases
 
@@ -106,7 +106,7 @@ Mapset Verifier (MV) is GPL-3.0. Run it strictly as an external local process ov
    ```
 2. **Generate before/after cases** (`save`, `edit`, and `hsspread` write paths; wipe guards refuse non-empty `MV_CASES_DIR` without `manifest.txt` or non-empty sibling `work/` without `inputs/`):
    ```
-   cargo test -p dawsu-application --locked --test mv_cases -- --ignored --nocapture
+   cargo test -p dawsu-application --locked --test it -- mv_cases --ignored --nocapture
    ```
 3. **Run the oracle and its unit tests:**
    ```

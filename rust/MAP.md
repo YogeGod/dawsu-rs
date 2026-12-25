@@ -69,7 +69,7 @@ dependency (ADR-006).
 ## Out of scope
 
 - The C++ VST3 host (ADR-004).
-- `tools/everyday-check`: it tested the Tauri app and retired with it. `tools/mv-oracle` stays live: `crates/dawsu-application/tests/mv_cases.rs` feeds it.
+- `tools/everyday-check`: it tested the Tauri app and retired with it. `tools/mv-oracle` stays live: `crates/dawsu-application/tests/it/mv_cases.rs` feeds it.
 
 ## Open questions
 
