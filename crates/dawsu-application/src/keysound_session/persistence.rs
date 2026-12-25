@@ -132,6 +132,7 @@ pub(crate) fn reset_for_map(app: &mut Application, map_path: Option<&Path>) {
     let audio_hint = map_path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     app.keysound.keysounds = KeysoundProject::new(audio_hint, "Keysounds");
     app.keysound.keysound_history = KeysoundUndoHistory::default();
+    app.keysound.keysound_live.forget_samples();
 
     if let Some(path) = map_path {
         let bound = default_dawsuks_path_for(&app.shell.data_root, path);
