@@ -579,8 +579,8 @@ impl Application {
     }
 
     /// Moves every second selected hit on `from_lane` (chronologically) onto `to_lane`
-    /// as a single undoable edit.
-    pub fn alternate_variants(&mut self, from_lane: usize, to_lane: usize) -> Result<usize, String> {
+    /// as a single undoable edit. Returns how many moved and how many stayed.
+    pub fn alternate_variants(&mut self, from_lane: usize, to_lane: usize) -> Result<(usize, usize), String> {
         if self.jobs.busy || self.is_stroke_open() {
             return Err("Finish the current operation before alternating variants.".into());
         }
@@ -599,14 +599,16 @@ impl Application {
         }
         let from_name = lane_label(doc, &from_id);
         let to_name = lane_label(doc, &to_id);
-        let stayed = match selected / 2 - moved {
+        let stayed = selected / 2 - moved;
+        let hits = if moved == 1 { "hit" } else { "hits" };
+        let note = match stayed {
             0 => String::new(),
             1 => format!(" 1 stayed: {to_name} already has a hit there."),
             n => format!(" {n} stayed: {to_name} already has hits there."),
         };
-        self.shell.status = format!("Alternated {moved} hits from {from_name} to {to_name}.{stayed}");
+        self.shell.status = format!("Alternated {moved} {hits} from {from_name} to {to_name}.{note}");
         self.bump_view_revision();
-        Ok(moved)
+        Ok((moved, stayed))
     }
 }
 

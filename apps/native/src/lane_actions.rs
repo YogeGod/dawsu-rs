@@ -84,7 +84,12 @@ impl Native {
                 Ok(())
             }
             Item::Clone => self.app.clone_sample_variant(lane.scene_row).map(|_| ()),
-            Item::Alternate => self.app.alternate_variants(lane.scene_row, lane.scene_row + 1).map(|_| ()),
+            Item::Alternate => self.app.alternate_variants(lane.scene_row, lane.scene_row + 1).map(|(_, stayed)| {
+                // The mouse hints cover the status line while the pointer is over the window.
+                if stayed > 0 {
+                    crate::toasts::show(crate::toasts::Input { title: "Some hits stayed".into(), body: self.app.status().to_owned(), ..Default::default() });
+                }
+            }),
             Item::AddLane => {
                 self.add_lane.open(&mut self.app);
                 Ok(())

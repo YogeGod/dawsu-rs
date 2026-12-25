@@ -92,6 +92,7 @@ impl SliderEditHistory {
         let mut out = file.clone();
         let offset = offset_for(file.format_version());
         let tps: Vec<TimingPoint> = out.timing_points();
+        let beat_length_text = |tp: &TimingPoint| file.line_text(tp.line()).and_then(|text| text.split(',').nth(1).map(str::to_owned));
         let mut to_remove = Vec::new();
         for (i, tp) in tps.iter().enumerate() {
             if tp.uninherited() {
@@ -101,12 +102,13 @@ impl SliderEditHistory {
             let t_ms = (tp.time() + offset).round() as i64;
             if self.tick_indices.contains(&idx) && (known_times.is_empty() || known_times.contains(&t_ms)) {
                 to_remove.push(tp.line());
-                // The restore line sits 5 ms later (6 by rounding) with the tick line's velocity and
-                // effects. Its volume says nothing: the one before the tick may have changed since.
+                // The restore line sits 5 ms later (6 by rounding) with the tick line's effects and the
+                // same beat length text: a mapper's `-100` is not dawsu!'s `-100.000000`, and osu! saves
+                // both lines alike. Its volume says nothing: the one before the tick may have changed.
                 if let Some(next) = tps.get(i + 1)
                     && !next.uninherited()
-                    && (TICK_REVERT_MS..=TICK_REVERT_MS + 1.0).contains(&(next.time() - tp.time()))
-                    && same_velocity(next.beat_length(), tp.beat_length())
+                    && [TICK_REVERT_MS, TICK_REVERT_MS + 1.0].contains(&(next.time() - tp.time()))
+                    && beat_length_text(next) == beat_length_text(tp)
                     && next.effects().unwrap_or(0) == tp.effects().unwrap_or(0)
                     && !self.tick_indices.contains(&(next.sample_index().unwrap_or(0).max(0) as u32))
                 {
@@ -614,6 +616,7 @@ mod tests {
             ("volume at 1504", "1504,-100,4,2,1,60,0,0"),
             ("SV at 1505", "1505,-50,4,2,1,80,0,0"),
             ("kiai at 1505", "1505,-100,4,2,1,80,0,1"),
+            ("volume at 1505", "1505,-100,4,2,1,60,0,0"),
         ] {
             let file = read(&format!("0,500,4,2,1,80,1,0\r\n{line}\r\n"));
             let (patched, _) = apply_tick_greenlines(&file, &writes);
@@ -622,6 +625,20 @@ mod tests {
             let (restored, _) = history.restore_ticks("Hard.osu", &patched);
             assert_eq!(String::from_utf8(restored.to_bytes()), String::from_utf8(file.to_bytes()), "{what}");
         }
+    }
+
+    #[test]
+    fn restore_takes_a_pair_that_osu_saved_with_its_own_digits() {
+        let file = read("0,500,4,2,1,60,1,0\r\n");
+        let writes = [TickWrite { time_ms: 1500.0, sample_set: SampleSet::Drum, custom_index: 100, volume: 90 }];
+        let (patched, _) = apply_tick_greenlines(&file, &writes);
+        let saved = String::from_utf8(patched.to_bytes()).unwrap().replace("-100.000000", "-100");
+        assert_eq!(saved.matches(",-100,").count(), 2);
+        let mut history = SliderEditHistory::default();
+        history.record_ticks("Hard.osu", &writes);
+        let (restored, removed) = history.restore_ticks("Hard.osu", &OsuFile::read(saved.into_bytes()).file);
+        assert_eq!(removed, 2);
+        assert_eq!(restored.to_bytes(), file.to_bytes());
     }
 
     #[test]

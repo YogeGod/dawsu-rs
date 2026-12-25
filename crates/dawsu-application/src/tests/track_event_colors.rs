@@ -273,9 +273,9 @@ fn alternate_says_which_hits_stayed_and_why_nothing_moved() {
 
     let nothing = "Nothing moved. Select two or more hits on this lane, at times where the next lane is empty.";
     assert_eq!(alternate(&mut app, &[1000.0, 1500.0]), Err(nothing.into()));
-    assert_eq!(alternate(&mut app, &[1000.0, 1500.0, 2000.0, 2500.0]), Ok(1));
-    assert_eq!(app.shell.status, "Alternated 1 hits from Clap to Whistle. 1 stayed: Whistle already has a hit there.");
+    assert_eq!(alternate(&mut app, &[1000.0, 1500.0, 2000.0, 2500.0]), Ok((1, 1)));
+    assert_eq!(app.shell.status, "Alternated 1 hit from Clap to Whistle. 1 stayed: Whistle already has a hit there.");
     app.command("undo");
-    assert_eq!(alternate(&mut app, &[1000.0, 1500.0, 2000.0, 2500.0, 3000.0, 3500.0]), Ok(1));
-    assert_eq!(app.shell.status, "Alternated 1 hits from Clap to Whistle. 2 stayed: Whistle already has hits there.");
+    assert_eq!(alternate(&mut app, &[1000.0, 1500.0, 2000.0, 2500.0, 3000.0, 3500.0]), Ok((1, 2)));
+    assert_eq!(app.shell.status, "Alternated 1 hit from Clap to Whistle. 2 stayed: Whistle already has hits there.");
 }

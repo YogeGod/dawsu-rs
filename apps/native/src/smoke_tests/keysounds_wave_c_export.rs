@@ -497,3 +497,29 @@ fn shift_up_and_q_change_only_the_selected_note_with_snap_off() {
     assert_eq!(notes(&harness), [(1000.0, 72), (1510.0, 60)]);
     assert_eq!(harness.state().roll.selected_note_indices(), [0]);
 }
+
+#[test]
+fn a_note_moved_above_the_shown_rows_stays_selected_and_comes_back() {
+    let scratch = Scratch::new("keysounds-keys-above-c6");
+    let (mut harness, tid) = open_keysounds_with_track(&scratch);
+    roll_send(
+        &mut harness,
+        serde_json::json!({
+            "kind": "add_notes",
+            "trackId": tid,
+            "notes": [
+                { "startMs": 1000.0, "endMs": 1200.0, "pitch": 80, "velocity": 90 },
+                { "startMs": 1500.0, "endMs": 1700.0, "pitch": 60, "velocity": 90 },
+            ]
+        }),
+    );
+    harness.run_steps(2);
+    harness.state_mut().roll.set_single_selection(Some(0));
+    for (key, pitch) in [(Key::ArrowUp, 92), (Key::ArrowDown, 80)] {
+        harness.key_press_modifiers(Modifiers::SHIFT, key);
+        harness.run_steps(2);
+        let pitches: Vec<u8> = harness.state().roll.summary.as_ref().unwrap().tracks[0].notes.iter().map(|n| n.pitch).collect();
+        assert_eq!(pitches, [pitch, 60]);
+        assert_eq!(harness.state().roll.selected_note_indices(), [0], "still selected at {pitch}");
+    }
+}

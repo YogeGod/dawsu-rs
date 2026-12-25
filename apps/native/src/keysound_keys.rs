@@ -372,13 +372,7 @@ fn transpose_selected_notes(app: &mut Application, roll: &mut roll::Roll, semito
         .summary
         .as_deref()
         .and_then(keysounds::Summary::active)
-        .map(|t| {
-            t.notes
-                .iter()
-                .filter(|n| indices.contains(&n.index))
-                .map(|n| (n.start_ms, (i32::from(n.pitch) + semitones).clamp(i32::from(keysounds::ROLL_LOW), i32::from(keysounds::ROLL_HIGH)) as u8))
-                .collect()
-        })
+        .map(|t| t.notes.iter().filter(|n| indices.contains(&n.index)).map(|n| (n.start_ms, (i32::from(n.pitch) + semitones).clamp(0, 127) as u8)).collect())
         .unwrap_or_default();
     if roll.send(app, serde_json::json!({ "kind": "transpose_notes", "trackId": track_id, "noteIndices": indices, "semitones": semitones })) {
         select_matching_notes(roll, &placed);
