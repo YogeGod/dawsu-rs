@@ -195,6 +195,20 @@ pub fn catalogue() -> CommandCatalog<Application> {
             );
         };
     }
+    // A command on the application that cannot fail.
+    macro_rules! act {
+        ($definition:expr, $area:expr, |$app:ident| $body:expr, $can_run:expr) => {
+            registry.bind(
+                &$definition,
+                $area,
+                |$app| {
+                    $body;
+                    Ok(())
+                },
+                $can_run,
+            );
+        };
+    }
     registry.bind(&kernel::undo(), areas::HS_HIT_EDITING, Application::undo_with_layout, Some(|app| app.doc_session.document.is_some() && !app.jobs.busy));
     registry.bind(&kernel::redo(), areas::HS_HIT_EDITING, Application::redo_with_layout, Some(|app| app.doc_session.document.is_some() && !app.jobs.busy));
     doc!(kernel::copy(), d, { d.composer.copy() });
@@ -258,42 +272,30 @@ pub fn catalogue() -> CommandCatalog<Application> {
         |app| request_edit(app, "scale"),
         Some(can_edit),
     );
-    registry.bind(
-        &CommandDefinition::new("volumeUp", "Increase volume by 5").keys(&[K::new(Key::Up, Mods::ALT)]),
+    act!(
+        CommandDefinition::new("volumeUp", "Increase volume by 5").keys(&[K::new(Key::Up, Mods::ALT)]),
         areas::HS_HIT_EDITING,
-        |app| {
-            app.selection_volume(5, true);
-            Ok(())
-        },
-        Some(can_edit),
+        |app| app.selection_volume(5, true),
+        Some(can_edit)
     );
-    registry.bind(
-        &CommandDefinition::new("volumeDown", "Decrease volume by 5").keys(&[K::new(Key::Down, Mods::ALT)]),
+    act!(
+        CommandDefinition::new("volumeDown", "Decrease volume by 5").keys(&[K::new(Key::Down, Mods::ALT)]),
         areas::HS_HIT_EDITING,
-        |app| {
-            app.selection_volume(-5, true);
-            Ok(())
-        },
-        Some(can_edit),
+        |app| app.selection_volume(-5, true),
+        Some(can_edit)
     );
     let fine_volume = Mods::ALT.union(Mods::SHIFT);
-    registry.bind(
-        &CommandDefinition::new("volumeUpFine", "Increase selected volume by 1%").keys(&[K::new(Key::Up, fine_volume)]),
+    act!(
+        CommandDefinition::new("volumeUpFine", "Increase selected volume by 1%").keys(&[K::new(Key::Up, fine_volume)]),
         areas::HS_VOLUME,
-        |app| {
-            app.selection_volume(1, true);
-            Ok(())
-        },
-        Some(can_edit_selection),
+        |app| app.selection_volume(1, true),
+        Some(can_edit_selection)
     );
-    registry.bind(
-        &CommandDefinition::new("volumeDownFine", "Decrease selected volume by 1%").keys(&[K::new(Key::Down, fine_volume)]),
+    act!(
+        CommandDefinition::new("volumeDownFine", "Decrease selected volume by 1%").keys(&[K::new(Key::Down, fine_volume)]),
         areas::HS_VOLUME,
-        |app| {
-            app.selection_volume(-1, true);
-            Ok(())
-        },
-        Some(can_edit_selection),
+        |app| app.selection_volume(-1, true),
+        Some(can_edit_selection)
     );
     registry.bind(
         &CommandDefinition::new("jumpToSelection", "Play from the start of the selection").keys(&[K::new(Key::Space, Mods::ALT)]),
@@ -428,63 +430,15 @@ pub fn catalogue() -> CommandCatalog<Application> {
         },
         None,
     );
-    registry.bind(
-        &kernel::seek_back(),
-        areas::HS_TIMELINE,
-        |a| {
-            a.grid_seek(-1);
-            Ok(())
-        },
-        None,
-    );
-    registry.bind(
-        &kernel::seek_forward(),
-        areas::HS_TIMELINE,
-        |a| {
-            a.grid_seek(1);
-            Ok(())
-        },
-        None,
-    );
-    registry.bind(
-        &kernel::seek_back_far(),
-        areas::HS_TIMELINE,
-        |app| {
-            app.grid_seek_steps(-1, 4);
-            Ok(())
-        },
-        None,
-    );
-    registry.bind(
-        &kernel::seek_forward_far(),
-        areas::HS_TIMELINE,
-        |app| {
-            app.grid_seek_steps(1, 4);
-            Ok(())
-        },
-        None,
-    );
+    act!(kernel::seek_back(), areas::HS_TIMELINE, |app| app.grid_seek(-1), None);
+    act!(kernel::seek_forward(), areas::HS_TIMELINE, |app| app.grid_seek(1), None);
+    act!(kernel::seek_back_far(), areas::HS_TIMELINE, |app| app.grid_seek_steps(-1, 4), None);
+    act!(kernel::seek_forward_far(), areas::HS_TIMELINE, |app| app.grid_seek_steps(1, 4), None);
     let can_bookmark: Option<fn(&Application) -> bool> = Some(|app| app.doc_session.document.is_some() && !app.jobs.busy);
     registry.bind(&kernel::add_bookmark(), areas::HS_TIMELINE, |app| app.add_bookmark(None), can_bookmark);
     registry.bind(&kernel::remove_bookmark(), areas::HS_TIMELINE, |app| app.remove_bookmark(app.position_ms()), can_bookmark);
-    registry.bind(
-        &kernel::previous_bookmark(),
-        areas::HS_TIMELINE,
-        |app| {
-            app.step_bookmark(false);
-            Ok(())
-        },
-        can_bookmark,
-    );
-    registry.bind(
-        &kernel::next_bookmark(),
-        areas::HS_TIMELINE,
-        |app| {
-            app.step_bookmark(true);
-            Ok(())
-        },
-        can_bookmark,
-    );
+    act!(kernel::previous_bookmark(), areas::HS_TIMELINE, |app| app.step_bookmark(false), can_bookmark);
+    act!(kernel::next_bookmark(), areas::HS_TIMELINE, |app| app.step_bookmark(true), can_bookmark);
     registry.bind_family(
         &kernel::SNAP_TO,
         areas::HS_TIMELINE,
@@ -610,63 +564,36 @@ pub fn catalogue() -> CommandCatalog<Application> {
         |app| jump_to_endpoint(app, false),
         Some(|app| app.doc_session.document.is_some()),
     );
-    registry.bind(
-        &kernel::cycle(),
+    act!(
+        kernel::cycle(),
         areas::HS_PLAYBACK,
         |app| {
             app.editor_view.cycle = !app.editor_view.cycle;
-            app.cycle_changed();
-            Ok(())
+            app.cycle_changed()
         },
-        None,
+        None
     );
-    registry.bind(
-        &kernel::jump_left(),
-        areas::HS_TIMELINE,
-        |app| {
-            app.seek(app.editor_view.locator_left);
-            Ok(())
-        },
-        None,
-    );
-    registry.bind(
-        &kernel::jump_right(),
-        areas::HS_TIMELINE,
-        |app| {
-            app.seek(app.editor_view.locator_right);
-            Ok(())
-        },
-        None,
-    );
-    registry.bind(
-        &kernel::set_left(),
+    act!(kernel::jump_left(), areas::HS_TIMELINE, |app| app.seek(app.editor_view.locator_left), None);
+    act!(kernel::jump_right(), areas::HS_TIMELINE, |app| app.seek(app.editor_view.locator_right), None);
+    act!(
+        kernel::set_left(),
         areas::HS_TIMELINE,
         |app| {
             app.editor_view.locator_left = app.position_ms();
-            app.cycle_changed();
-            Ok(())
+            app.cycle_changed()
         },
-        None,
+        None
     );
-    registry.bind(
-        &kernel::set_right(),
+    act!(
+        kernel::set_right(),
         areas::HS_TIMELINE,
         |app| {
             app.editor_view.locator_right = app.position_ms();
-            app.cycle_changed();
-            Ok(())
+            app.cycle_changed()
         },
-        None,
+        None
     );
-    registry.bind(
-        &kernel::locators_to_selection(),
-        areas::HS_TIMELINE,
-        |app| {
-            locators_to_selection(app);
-            Ok(())
-        },
-        Some(|app| app.doc_session.document.is_some()),
-    );
+    act!(kernel::locators_to_selection(), areas::HS_TIMELINE, |app| locators_to_selection(app), Some(|app| app.doc_session.document.is_some()));
     registry.bind(
         &kernel::play_locator_range(),
         areas::HS_PLAYBACK,

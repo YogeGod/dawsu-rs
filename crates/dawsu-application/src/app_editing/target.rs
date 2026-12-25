@@ -1,5 +1,5 @@
-use dawsu_editor::Selection;
-use dawsu_editor::tools::{PointerInput, PointerSurface, TimeRange, ToolPreview, ToolTarget};
+use crate::drum_editing::pass_to_composer;
+use dawsu_editor::tools::{PointerInput, PointerSurface, ToolTarget};
 use dawsu_editor_composer::{Composer, HitKey};
 use dawsu_foundation::{SampleIdentity, SongTime};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -60,29 +60,7 @@ impl ToolTarget for SamplesRowTarget<'_> {
         keys
     }
 
-    fn item_time(&self, item: &HitKey) -> SongTime {
-        ToolTarget::item_time(self.composer, item)
-    }
-
-    fn selection(&mut self) -> &mut Selection<HitKey> {
-        ToolTarget::selection(self.composer)
-    }
-
-    fn snap(&self, time: SongTime) -> SongTime {
-        ToolTarget::snap(self.composer, time)
-    }
-
-    fn snap_steps(&self, from: SongTime, to: SongTime) -> Vec<SongTime> {
-        ToolTarget::snap_steps(self.composer, from, to)
-    }
-
-    fn snap_offset(&self, from: SongTime, raw_ms: f64) -> f64 {
-        ToolTarget::snap_offset(self.composer, from, raw_ms)
-    }
-
-    fn snap_offset_relative(&self, from: SongTime, raw_ms: f64) -> f64 {
-        ToolTarget::snap_offset_relative(self.composer, from, raw_ms)
-    }
+    pass_to_composer!();
 
     fn begin(&mut self, label: &str) {
         ToolTarget::begin(self.composer, label);
@@ -118,40 +96,12 @@ impl ToolTarget for SamplesRowTarget<'_> {
         self.composer.reset_move_anchor();
     }
 
-    fn set_values(&mut self, values: &[(HitKey, i32)]) {
-        ToolTarget::set_values(self.composer, values);
-    }
-
     fn set_hit_values(&mut self, values: &[(HitKey, i32)]) {
         ToolTarget::set_hit_values(self.composer, values);
     }
 
-    fn insert_value(&self) -> i32 {
-        ToolTarget::insert_value(self.composer)
-    }
-
     fn toggle_listen_mute(&mut self, item: &HitKey) {
         ToolTarget::toggle_listen_mute(self.composer, item);
-    }
-
-    fn audition(&mut self, item: &HitKey) {
-        ToolTarget::audition(self.composer, item);
-    }
-
-    fn pan(&mut self, delta_ms: f64, delta_rows: f64) {
-        ToolTarget::pan(self.composer, delta_ms, delta_rows);
-    }
-
-    fn set_range(&mut self, range: Option<TimeRange>) {
-        ToolTarget::set_range(self.composer, range);
-    }
-
-    fn open_tool_picker(&mut self, at: &PointerInput) {
-        ToolTarget::open_tool_picker(self.composer, at);
-    }
-
-    fn show_preview(&mut self, preview: ToolPreview) {
-        ToolTarget::show_preview(self.composer, preview);
     }
 }
 

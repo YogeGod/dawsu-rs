@@ -357,15 +357,7 @@ impl Composer {
         }
         let selected_moments: HashSet<_> = self.selected.items().iter().map(|hit| hit.moment).collect();
         let selected_lanes: HashSet<_> = self.selected.items().iter().map(|hit| &hit.lane).collect();
-        // A silent sound stays silent. Scale never takes a sound under 5% (R15); one that was
-        // already quieter is not pushed lower.
-        let scale = |volume: i32| {
-            if volume == 0 {
-                return 0;
-            }
-            let floor = f64::from(volume.min(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR));
-            (f64::from(volume) * percent / 100.0).round().clamp(floor, 100.0) as i32
-        };
+        let scale = |volume: i32| scaled_volume(volume, percent);
         // "Lanes of selected hits" changes only those lanes, each picked by its own volume.
         let lanes_only = matches!(scope, VolumeScope::SelectedLanes);
         let default_mode = self.default_hitsound_mode;
@@ -437,47 +429,7 @@ impl Composer {
         if !percent.is_finite() || percent < 0.0 {
             return false;
         }
-        let scale = |volume: i32| {
-            if volume == 0 {
-                return 0;
-            }
-            let floor = f64::from(volume.min(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR));
-            (f64::from(volume) * percent / 100.0).round().clamp(floor, 100.0) as i32
-        };
-        let hits = self.hitsounds();
-        let updates: Vec<(MomentId, SampleIdentity, i32)> = self
-            .selected
-            .items()
-            .iter()
-            .filter_map(|key| {
-                let moment = hits.moments().get(key.moment)?;
-                if !moment.has_hit(&key.lane) {
-                    return None;
-                }
-                let before = moment.hit_volume(&key.lane);
-                let after = scale(before);
-                (after != before).then(|| (MomentId(key.moment), key.lane.clone(), after))
-            })
-            .collect();
-        if updates.is_empty() {
-            return false;
-        }
-        let default_mode = self.default_hitsound_mode;
-        self.apply("Scale volume", |hits| {
-            let mut touched = BTreeSet::new();
-            for (moment, lane, target) in &updates {
-                if default_mode {
-                    crate::default_mode::set_default_volume(hits, *moment, Some(lane), *target);
-                } else {
-                    hits.set_hit_volume(*moment, lane, *target);
-                    touched.insert(moment.0);
-                }
-            }
-            for idx in touched {
-                collapse_uniform_moment_volume(hits, MomentId(idx));
-            }
-        });
-        true
+        self.change_selected_volumes("Scale volume", |before| scaled_volume(before, percent))
     }
 
     /// Scales volume by `percent` (`0..=400%`) at ONLY the selected timestamps — either across
@@ -487,13 +439,6 @@ impl Composer {
         if !percent.is_finite() || percent < 0.0 {
             return false;
         }
-        let scale = |volume: i32| {
-            if volume == 0 {
-                return 0;
-            }
-            let floor = f64::from(volume.min(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR));
-            (f64::from(volume) * percent / 100.0).round().clamp(floor, 100.0) as i32
-        };
         let hits = self.hitsounds();
         let moments: BTreeSet<_> =
             self.selected.items().iter().filter_map(|key| hits.moments().get(key.moment)?.has_hit(&key.lane).then_some(key.moment)).collect();
@@ -514,7 +459,7 @@ impl Composer {
             };
             for lane in &targets {
                 let before = moment.hit_volume(lane);
-                let after = scale(before);
+                let after = scaled_volume(before, percent);
                 if after != before {
                     updates.push((id, lane.clone(), after));
                 }
@@ -539,6 +484,16 @@ impl Composer {
         });
         true
     }
+}
+
+/// A silent sound stays silent. Scaling never takes a sound under 5% (R15); one that was
+/// already quieter is not pushed lower.
+fn scaled_volume(volume: i32, percent: f64) -> i32 {
+    if volume == 0 {
+        return 0;
+    }
+    let floor = f64::from(volume.min(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR));
+    (f64::from(volume) * percent / 100.0).round().clamp(floor, 100.0) as i32
 }
 
 /// An ordered index lets large repeats reuse nearby objects without rescanning every moment for each hit.

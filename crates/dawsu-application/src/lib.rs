@@ -62,7 +62,6 @@ mod lane_bulk;
 mod lane_edit;
 pub mod lane_selection;
 mod layers;
-pub mod library;
 mod live_sync;
 mod live_sync_live_edits;
 mod live_sync_merge;
@@ -154,7 +153,7 @@ pub use midi_import::{
 };
 pub use project::lane_key as lane_layout_key;
 pub use slider_body::{SliderBodyInfo, SliderBodyPreview, SliderDrawerSnapshot};
-pub use stem_separation::{StemSeparationJobState, StemSeparationStartOptions, StemSeparationStatus};
+pub use stem_separation::{StemSeparationJobState, StemSeparationStatus};
 use tick_sounds::compile_pass;
 pub use view_token::ViewStateToken;
 

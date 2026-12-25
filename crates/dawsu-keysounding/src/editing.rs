@@ -181,47 +181,19 @@ pub fn quantize_notes(notes: &[KeysoundNote], indices: Option<&[usize]>, grid_ms
         return notes.to_vec();
     }
     let strength = strength.clamp(0.0, 1.0);
-    let selected: Option<BTreeSet<usize>> = indices.map(|s| s.iter().copied().collect());
-
-    notes
-        .iter()
-        .enumerate()
-        .map(|(i, note)| {
-            let apply = selected.as_ref().is_none_or(|s| s.contains(&i));
-            if !apply {
-                return note.clone();
-            }
-            let duration = note.duration_ms();
-            let step = ((note.start_ms - origin_ms) / grid_ms).round();
-            let snapped = origin_ms + step * grid_ms;
-            let new_start = (note.start_ms + (snapped - note.start_ms) * strength).max(0.0);
-            let mut updated = note.clone();
-            updated.start_ms = new_start;
-            updated.end_ms = new_start + duration;
-            updated
-        })
-        .collect()
+    change_selected(notes, indices, |note| {
+        let duration = note.duration_ms();
+        let step = ((note.start_ms - origin_ms) / grid_ms).round();
+        let snapped = origin_ms + step * grid_ms;
+        note.start_ms = (note.start_ms + (snapped - note.start_ms) * strength).max(0.0);
+        note.end_ms = note.start_ms + duration;
+    })
 }
 
 /// Transposes selected notes (or all notes when `indices` is `None`) by `semitones`,
 /// clamping pitch to valid MIDI range `0..=127`.
 pub fn transpose_notes(notes: &[KeysoundNote], indices: Option<&[usize]>, semitones: i8) -> Vec<KeysoundNote> {
-    let selected: Option<BTreeSet<usize>> = indices.map(|s| s.iter().copied().collect());
-
-    notes
-        .iter()
-        .enumerate()
-        .map(|(i, note)| {
-            let apply = selected.as_ref().is_none_or(|s| s.contains(&i));
-            if !apply {
-                return note.clone();
-            }
-            let mut updated = note.clone();
-            let shifted = (i16::from(note.pitch) + i16::from(semitones)).clamp(0, 127) as u8;
-            updated.pitch = shifted;
-            updated
-        })
-        .collect()
+    change_selected(notes, indices, |note| note.pitch = (i16::from(note.pitch) + i16::from(semitones)).clamp(0, 127) as u8)
 }
 
 /// Trims overlapping notes of the same pitch so an earlier note ends no later than the start
@@ -256,21 +228,7 @@ pub fn trim_overlaps(notes: &[KeysoundNote]) -> Vec<KeysoundNote> {
 /// clamped to `1..=127` (TDD Responsibility 3a: modifies only note velocity).
 pub fn set_velocity(notes: &[KeysoundNote], indices: Option<&[usize]>, velocity: u8) -> Vec<KeysoundNote> {
     let clamped = velocity.clamp(1, 127);
-    let selected: Option<BTreeSet<usize>> = indices.map(|s| s.iter().copied().collect());
-
-    notes
-        .iter()
-        .enumerate()
-        .map(|(i, note)| {
-            let apply = selected.as_ref().is_none_or(|s| s.contains(&i));
-            if !apply {
-                return note.clone();
-            }
-            let mut updated = note.clone();
-            updated.velocity = clamped;
-            updated
-        })
-        .collect()
+    change_selected(notes, indices, |note| note.velocity = clamped)
 }
 
 /// Applies per-note velocity updates in `O(N + U)` time (`1..=127` clamped, out-of-bounds indices
@@ -440,43 +398,10 @@ pub fn split_notes_at(notes: &[KeysoundNote], indices: &[usize], split_ms: f64, 
         return notes.to_vec();
     }
     let min_len = min_length_ms.max(1.0);
-    let selected: BTreeSet<usize> = indices.iter().copied().filter(|&i| i < notes.len()).collect();
-    if selected.is_empty() {
-        return notes.to_vec();
-    }
-
-    let mut next_group = next_split_group;
-    let mut out = Vec::with_capacity(notes.len() + selected.len());
-    let mut changed = false;
-
-    for (i, note) in notes.iter().enumerate() {
-        if selected.contains(&i) && split_ms >= note.start_ms + min_len && split_ms <= note.end_ms - min_len {
-            let group = note.split_group.unwrap_or_else(|| {
-                let g = next_group;
-                next_group = next_group.saturating_add(1);
-                g
-            });
-            let mut left = note.clone();
-            left.end_ms = split_ms;
-            left.split_group = Some(group);
-
-            let mut right = note.clone();
-            right.start_ms = split_ms;
-            right.split_group = Some(group);
-
-            out.push(left);
-            out.push(right);
-            changed = true;
-        } else {
-            out.push(note.clone());
-        }
-    }
-
-    if !changed {
-        return notes.to_vec();
-    }
-    sort_notes(&mut out);
-    out
+    split_notes_by(notes, indices, next_split_group, |note| {
+        let fits = split_ms >= note.start_ms + min_len && split_ms <= note.end_ms - min_len;
+        if fits { vec![split_ms] } else { Vec::new() }
+    })
 }
 
 /// Computes repeated cut timestamps spaced by `step_ms` across `[start_ms, end_ms]` such that every
@@ -504,9 +429,17 @@ pub fn repeated_split_cuts(start_ms: f64, end_ms: f64, step_ms: f64, min_length_
 
 /// Splits all notes listed in `indices` repeatedly at intervals of `step_ms` (Cubase `Split` + `Alt`).
 pub fn split_notes_repeated(notes: &[KeysoundNote], indices: &[usize], step_ms: f64, next_split_group: u64, min_length_ms: f64) -> Vec<KeysoundNote> {
-    let min_len = min_length_ms.max(1.0);
+    if !step_ms.is_finite() {
+        return notes.to_vec();
+    }
+    split_notes_by(notes, indices, next_split_group, |note| repeated_split_cuts(note.start_ms, note.end_ms, step_ms, min_length_ms))
+}
+
+/// Splits each note listed in `indices` at the times `cuts_of` gives for it, in ascending order.
+/// The pieces share a `split_group`. Without any cut the notes come back unsorted.
+fn split_notes_by(notes: &[KeysoundNote], indices: &[usize], next_split_group: u64, cuts_of: impl Fn(&KeysoundNote) -> Vec<f64>) -> Vec<KeysoundNote> {
     let selected: BTreeSet<usize> = indices.iter().copied().filter(|&i| i < notes.len()).collect();
-    if selected.is_empty() || !step_ms.is_finite() {
+    if selected.is_empty() {
         return notes.to_vec();
     }
 
@@ -519,7 +452,7 @@ pub fn split_notes_repeated(notes: &[KeysoundNote], indices: &[usize], step_ms: 
             out.push(note.clone());
             continue;
         }
-        let cuts = repeated_split_cuts(note.start_ms, note.end_ms, step_ms, min_len);
+        let cuts = cuts_of(note);
         if cuts.is_empty() {
             out.push(note.clone());
             continue;
@@ -586,19 +519,19 @@ pub fn nudge_note_edges(notes: &[KeysoundNote], indices: &[usize], delta_start_m
 /// Adds signed `delta` to velocities of selected notes (or all notes when `indices` is `None`),
 /// clamping results to `1..=127`.
 pub fn adjust_velocities(notes: &[KeysoundNote], indices: Option<&[usize]>, delta: i16) -> Vec<KeysoundNote> {
+    change_selected(notes, indices, |note| note.velocity = (i16::from(note.velocity) + delta).clamp(1, 127) as u8)
+}
+
+/// Copies `notes` in order and applies `change` to the selected ones (all when `indices` is `None`).
+fn change_selected(notes: &[KeysoundNote], indices: Option<&[usize]>, change: impl Fn(&mut KeysoundNote)) -> Vec<KeysoundNote> {
     let selected: Option<BTreeSet<usize>> = indices.map(|s| s.iter().copied().collect());
-    notes
-        .iter()
-        .enumerate()
-        .map(|(i, note)| {
-            if !selected.as_ref().is_none_or(|s| s.contains(&i)) {
-                return note.clone();
-            }
-            let mut updated = note.clone();
-            updated.velocity = (i16::from(note.velocity) + delta).clamp(1, 127) as u8;
-            updated
-        })
-        .collect()
+    let mut out = notes.to_vec();
+    for (i, note) in out.iter_mut().enumerate() {
+        if selected.as_ref().is_none_or(|s| s.contains(&i)) {
+            change(note);
+        }
+    }
+    out
 }
 
 fn sort_notes(notes: &mut [KeysoundNote]) {

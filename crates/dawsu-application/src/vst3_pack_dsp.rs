@@ -108,11 +108,6 @@ pub fn db_to_linear(db: f32) -> f32 {
     if db.is_finite() { 10.0f32.powf(db / 20.0) } else { 1.0 }
 }
 
-/// Converts linear amplitude to dBFS (`<= 0` or non-finite -> `-inf`).
-pub fn linear_to_dbfs(linear: f32) -> f32 {
-    if linear.is_finite() && linear > 0.0 { 20.0 * linear.log10() } else { f32::NEG_INFINITY }
-}
-
 /// Ensures stereo pair alignment and replaces any `NaN`/`Inf` samples with `0.0`.
 pub fn sanitize_stereo(stereo: &mut Vec<f32>) {
     if !stereo.len().is_multiple_of(2) {
@@ -128,21 +123,6 @@ pub fn sanitize_stereo(stereo: &mut Vec<f32>) {
 /// Peak absolute sample amplitude across an interleaved stereo buffer (ignoring non-finite values).
 pub fn clip_peak(stereo: &[f32]) -> f32 {
     stereo.iter().fold(0.0f32, |acc, &s| if s.is_finite() { acc.max(s.abs()) } else { acc })
-}
-
-/// RMS amplitude across an interleaved stereo buffer (treating non-finite values as `0.0`).
-pub fn clip_rms(stereo: &[f32]) -> f32 {
-    if stereo.is_empty() {
-        return 0.0;
-    }
-    let sum_sq: f64 = stereo
-        .iter()
-        .map(|&s| {
-            let v = if s.is_finite() { f64::from(s) } else { 0.0 };
-            v * v
-        })
-        .sum();
-    (sum_sq / stereo.len() as f64).sqrt() as f32
 }
 
 /// Replaces any non-finite samples with `0.0` and clamps every sample to `[-1.0, 1.0]`.

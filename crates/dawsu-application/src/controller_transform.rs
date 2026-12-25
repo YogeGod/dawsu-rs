@@ -2,7 +2,8 @@
 //! Stored inside `ControllerStroke::Transform` so `is_stroke_open()`, `cancel_controller_stroke()`,
 //! `cancel_open_tool_stroke()`, and menu busy gating automatically cover active handle drags.
 
-use crate::{Application, controller};
+use crate::Application;
+use crate::controller::{self, VolumeBar};
 use dawsu_editor::volume_transform::{TransformMode, ValueBounds, normalized_u, selection_mean, transform_value};
 use dawsu_editor_composer::Composer;
 use dawsu_foundation::SampleIdentity;
@@ -11,13 +12,10 @@ use std::collections::BTreeSet;
 use std::convert::Infallible;
 
 struct TransformBar {
-    moment: MomentId,
+    bar: VolumeBar,
     time_ms: f64,
-    shared: i32,
-    gains: Vec<(SampleIdentity, i32)>,
-    scoped_only: bool,
-    primary_vol: i32,
-    default_mode: bool,
+    /// The bar's height when the transform began.
+    height: i32,
 }
 
 impl TransformBar {
@@ -30,26 +28,12 @@ impl TransformBar {
         default_mode: bool,
         selected: &BTreeSet<SampleIdentity>,
     ) -> Option<Self> {
-        let time_ms = moment.time().ms();
-        if scope.is_some() || default_mode {
-            // Default mode: a kept hit outside the scope is not a bar hit, so it keeps its volume.
-            let gains = controller::stroke_gains(hits, id, scope, default_mode, selected);
-            if gains.is_empty() {
-                return None;
-            }
-            let primary_vol = active_lane
-                .and_then(|active| gains.iter().find(|(lane, _)| lane == active || hits.lane_slot(lane).unwrap_or(lane) == active))
-                .or_else(|| gains.first())
-                .map(|(_, gain)| *gain)
-                .unwrap_or_else(|| moment.reference_volume());
-            Some(Self { moment: id, time_ms, shared: primary_vol, gains, scoped_only: true, primary_vol, default_mode })
-        } else {
-            let gains: Vec<_> = moment.hits().map(|lane| (lane.clone(), moment.hit_volume(lane))).collect();
-            if gains.is_empty() {
-                return None;
-            }
-            Some(Self { moment: id, time_ms, shared: moment.volume(), gains, scoped_only: false, primary_vol: moment.reference_volume(), default_mode })
+        let bar = VolumeBar::new(id, moment, scope, active_lane, hits, default_mode, selected)?;
+        if bar.gains.is_empty() {
+            return None;
         }
+        let height = bar.current_reference(moment);
+        Some(Self { bar, time_ms: moment.time().ms(), height })
     }
 }
 
@@ -80,7 +64,7 @@ impl VolumeTransformStroke {
         }
         let t_min = bars.iter().map(|b| b.time_ms).fold(f64::INFINITY, f64::min);
         let t_max = bars.iter().map(|b| b.time_ms).fold(f64::NEG_INFINITY, f64::max);
-        let mean = selection_mean(bars.iter().map(|b| b.primary_vol), ValueBounds::HITSOUNDS);
+        let mean = selection_mean(bars.iter().map(|b| b.height), ValueBounds::HITSOUNDS);
         Some(Self { bars, t_min, t_max, mean })
     }
 
@@ -90,7 +74,7 @@ impl VolumeTransformStroke {
 
     fn matches_original(&self, composer: &Composer) -> bool {
         let moments = composer.hitsounds().moments();
-        self.bars.iter().all(|bar| {
+        self.bars.iter().all(|TransformBar { bar, .. }| {
             let Some(current) = moments.get(bar.moment.0) else {
                 return false;
             };
@@ -110,11 +94,11 @@ impl VolumeTransformStroke {
         let bounds = ValueBounds::HITSOUNDS;
         let moments = composer.hitsounds().moments();
         let mut any_diff = false;
-        for bar in &self.bars {
+        for TransformBar { bar, time_ms, .. } in &self.bars {
             let Some(current) = moments.get(bar.moment.0) else {
                 continue;
             };
-            let u = normalized_u(bar.time_ms, self.t_min, self.t_max);
+            let u = normalized_u(*time_ms, self.t_min, self.t_max);
             if !bar.scoped_only {
                 let next_shared = transform_value(bar.shared, u, self.mean, mode, delta_v, bounds);
                 if current.volume() != next_shared {
@@ -137,8 +121,8 @@ impl VolumeTransformStroke {
             return false;
         }
         let _ = composer.history.edit(true, |hits| {
-            for bar in &self.bars {
-                let u = normalized_u(bar.time_ms, self.t_min, self.t_max);
+            for TransformBar { bar, time_ms, .. } in &self.bars {
+                let u = normalized_u(*time_ms, self.t_min, self.t_max);
                 if !bar.scoped_only {
                     let next_shared = transform_value(bar.shared, u, self.mean, mode, delta_v, bounds);
                     hits.set_volume(bar.moment, next_shared);

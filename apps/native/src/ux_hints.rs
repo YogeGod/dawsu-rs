@@ -15,29 +15,37 @@ pub struct HintContext<'a> {
 
 /// Plain-English consequence tooltip for an enabled control, when its label alone is not enough.
 pub fn enabled_hover(id: &str, ctx: &HintContext<'_>) -> Option<String> {
-    match id {
-        "save" => Some(match ctx.diff_label {
+    if id == "save" {
+        return Some(match ctx.diff_label {
             Some(diff) => format!("Writes your edits into {diff} only. Other difficulties stay unchanged."),
             None => "Writes your edits into the open .osu file only. Other difficulties stay unchanged.".into(),
-        }),
-        "export" => Some("Copies hitsounds into other difficulties with a preview and automatic backups. In a project, it writes to the map in osu!.".into()),
-        "exportToDifficulties" => Some("Copies the hitsounds of this difficulty into the other ones.".into()),
-        "saveProjectAs" => Some("Puts the whole map and everything dawsu! knows about it in one .dawsuhs file. The map in osu! stays as it is.".into()),
-        "exportOsz" => Some("Packages the saved mapset folder into a .osz archive for sharing or upload.".into()),
-        "exportMidi" => Some("Exports the open difficulty's hitsounds to a standard .mid file.".into()),
-        "copyHitsounds" => Some("Copies hitsounds between difficulties with custom matching options.".into()),
-        "generate" => Some("Generates a dedicated [Hitsounds] difficulty from this mapset.".into()),
-        "revert" => Some("Discards unsaved edits and reloads the last saved .osu file.".into()),
-        "revertOriginal" => Some("Restores the mapset from the pre-edit original backup snapshot.".into()),
-        "undoRevert" => Some("Restores the files that were replaced by the last mapset revert.".into()),
-        "reloadInOsu" => Some("Asks osu! to reload the last saved beatmap. Check for unsaved changes before confirming.".into()),
-        "skinSoundsOnly" => Some("Plays default skin sounds, like osu!'s 'Ignore beatmap hitsounds'. Saved files do not change.".into()),
-        "toggleStemMonitor" => Some("Flips playback between the full song and the separated drum stem (T).".into()),
-        "clearDrumStem" => Some("Unloads the attached drum stem from this session. Cached files stay on disk.".into()),
-        "sharedBase" => Some("Edits hitsounds shared across every difficulty in this mapset.".into()),
-        "deleteActiveLane" => Some("Removes the active custom sample lane and its hits (Undoable).".into()),
-        _ => crate::menus_data::HOVER.iter().find(|(row, _)| *row == id).map(|(_, text)| (*text).to_string()),
+        });
     }
+    static_hover(id).map(str::to_string)
+}
+
+/// The tooltips of [`enabled_hover`] that are the same for every map: all but "save".
+fn static_hover(id: &str) -> Option<&'static str> {
+    let text = match id {
+        "export" => "Copies hitsounds into other difficulties with a preview and automatic backups. In a project, it writes to the map in osu!.",
+        "exportToDifficulties" => "Copies the hitsounds of this difficulty into the other ones.",
+        "saveProjectAs" => "Puts the whole map and everything dawsu! knows about it in one .dawsuhs file. The map in osu! stays as it is.",
+        "exportOsz" => "Packages the saved mapset folder into a .osz archive for sharing or upload.",
+        "exportMidi" => "Exports the open difficulty's hitsounds to a standard .mid file.",
+        "copyHitsounds" => "Copies hitsounds between difficulties with custom matching options.",
+        "generate" => "Generates a dedicated [Hitsounds] difficulty from this mapset.",
+        "revert" => "Discards unsaved edits and reloads the last saved .osu file.",
+        "revertOriginal" => "Restores the mapset from the pre-edit original backup snapshot.",
+        "undoRevert" => "Restores the files that were replaced by the last mapset revert.",
+        "reloadInOsu" => "Asks osu! to reload the last saved beatmap. Check for unsaved changes before confirming.",
+        "skinSoundsOnly" => "Plays default skin sounds, like osu!'s 'Ignore beatmap hitsounds'. Saved files do not change.",
+        "toggleStemMonitor" => "Flips playback between the full song and the separated drum stem (T).",
+        "clearDrumStem" => "Unloads the attached drum stem from this session. Cached files stay on disk.",
+        "sharedBase" => "Edits hitsounds shared across every difficulty in this mapset.",
+        "deleteActiveLane" => "Removes the active custom sample lane and its hits (Undoable).",
+        _ => return crate::menus_data::HOVER.iter().find(|(row, _)| *row == id).map(|(_, text)| *text),
+    };
+    Some(text)
 }
 
 /// Plain-English prerequisite explanation for a disabled menu/ribbon control.
@@ -54,66 +62,42 @@ pub fn disabled_reason(id: &str, ctx: &HintContext<'_>) -> Option<&'static str> 
     if !ctx.has_map {
         return Some("Open a map difficulty first.");
     }
+    // Keysounds mode comes first: leaving it is the first step, whatever else is missing.
+    let needs = |leave_keysounds: &'static str, ready: bool, missing: &'static str| {
+        if ctx.rules.keys_mode {
+            Some(leave_keysounds)
+        } else if !ready {
+            Some(missing)
+        } else {
+            None
+        }
+    };
     match id {
         "toggleStemMonitor" | "clearDrumStem" if !ctx.rules.stem_loaded => {
             Some("No drum stem yet. Click Drums on the Song header or Playback › Separate drums (AI)…")
         }
         "cut" | "copy" | "delete" | "duplicate" | "quantize" | "repeat" | "saveSoundSet" => {
-            if ctx.rules.keys_mode {
-                Some("Switch out of Keysounds mode to edit hitsound hits.")
-            } else if ctx.rules.selection == 0 {
-                Some("Select one or more hits on the timeline first.")
-            } else {
-                None
-            }
+            needs("Switch out of Keysounds mode to edit hitsound hits.", ctx.rules.selection != 0, "Select one or more hits on the timeline first.")
         }
         "editRange" => {
-            if ctx.rules.keys_mode {
-                Some("Switch out of Keysounds mode to edit a time range.")
-            } else if !ctx.rules.range {
-                Some("Set Left and Right locators on the ruler to define a range first.")
-            } else {
-                None
-            }
+            needs("Switch out of Keysounds mode to edit a time range.", ctx.rules.range, "Set Left and Right locators on the ruler to define a range first.")
         }
         "soundSetPlacement" => {
-            if ctx.rules.keys_mode {
-                Some("Switch out of Keysounds mode to edit saved hit placements.")
-            } else if !ctx.rules.placement {
-                Some("Place a saved hit on the timeline first.")
-            } else {
-                None
-            }
+            needs("Switch out of Keysounds mode to edit saved hit placements.", ctx.rules.placement, "Place a saved hit on the timeline first.")
         }
         "undo" => Some("Nothing to undo yet."),
         "redo" => Some("Nothing to redo."),
-        "deleteActiveLane" => {
-            if ctx.rules.keys_mode {
-                Some("Switch out of Keysounds mode to delete a lane.")
-            } else if !ctx.rules.active_lane_deletable {
-                Some("Built-in lanes cannot be deleted. Select a custom sample lane.")
-            } else {
-                None
-            }
-        }
-        "revertOriginal" => {
-            if ctx.rules.keys_mode {
-                Some("Switch out of Keysounds mode to revert the mapset.")
-            } else if !ctx.rules.original_snapshot {
-                Some("No original backup yet. One is saved on your first save or export.")
-            } else {
-                None
-            }
-        }
-        "undoRevert" => {
-            if ctx.rules.keys_mode {
-                Some("Switch out of Keysounds mode to undo a mapset revert.")
-            } else if !ctx.rules.undo_revert {
-                Some("Only available right after reverting a mapset.")
-            } else {
-                None
-            }
-        }
+        "deleteActiveLane" => needs(
+            "Switch out of Keysounds mode to delete a lane.",
+            ctx.rules.active_lane_deletable,
+            "Built-in lanes cannot be deleted. Select a custom sample lane.",
+        ),
+        "revertOriginal" => needs(
+            "Switch out of Keysounds mode to revert the mapset.",
+            ctx.rules.original_snapshot,
+            "No original backup yet. One is saved on your first save or export.",
+        ),
+        "undoRevert" => needs("Switch out of Keysounds mode to undo a mapset revert.", ctx.rules.undo_revert, "Only available right after reverting a mapset."),
         "mapsetOverview" | "sharedBase" if ctx.rules.keys_mode => Some("Exit Keysounds mode first."),
         _ if ctx.rules.keys_mode => Some("Unavailable in Keysounds mode. Switch back to Hitsounds or Drums."),
         _ => None,
@@ -140,26 +124,7 @@ pub fn attach(response: egui::Response, id: &str, is_enabled: bool, ctx: &HintCo
 }
 
 fn has_enabled_hover(id: &str) -> bool {
-    matches!(
-        id,
-        "save"
-            | "export"
-            | "exportToDifficulties"
-            | "saveProjectAs"
-            | "exportOsz"
-            | "exportMidi"
-            | "copyHitsounds"
-            | "generate"
-            | "revert"
-            | "revertOriginal"
-            | "undoRevert"
-            | "reloadInOsu"
-            | "skinSoundsOnly"
-            | "toggleStemMonitor"
-            | "clearDrumStem"
-            | "sharedBase"
-            | "deleteActiveLane"
-    ) || crate::menus_data::HOVER.iter().any(|(row, _)| *row == id)
+    id == "save" || static_hover(id).is_some()
 }
 
 #[cfg(test)]

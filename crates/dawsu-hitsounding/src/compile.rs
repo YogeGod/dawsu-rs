@@ -13,8 +13,8 @@
 use crate::compile_green::{Green, GreenState, PendingRestore, Point, place_green, try_inherit_pending};
 use crate::lazer::control_points::{ControlPoints, offset_for};
 use crate::lazer::samples::bank_of;
-use crate::model::{Hitsounds, Moment, ObjectId, Place, SliderBody, set_name};
-use crate::rules::{self, Answer, ObjectAnswer, saved_volume};
+use crate::model::{Hitsounds, Moment, ObjectId, Place, SliderBody};
+use crate::rules::{self, Answer, ObjectAnswer, saved_volume, set_word};
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, SongTime, Sound};
 use dawsu_osu_format::number::try_parse_int;
 use dawsu_osu_format::{FolderIndex, HitObject, HitSample, LineId, ObjectKind, OsuFile, SliderFields};
@@ -436,13 +436,13 @@ fn set_number(set: SampleSet) -> i32 {
 fn encode_banks(n_raw: i32, a_raw: i32, normal: Option<SampleSet>, addition: Option<SampleSet>, point_bank: &str) -> (i32, i32) {
     let eff_normal = |n: i32| bank_of(n).unwrap_or_else(|| point_bank.to_string());
     let n = match normal {
-        Some(s) if n_raw == 0 || eff_normal(n_raw) != set_name(s) => set_number(s),
+        Some(s) if n_raw == 0 || eff_normal(n_raw) != set_word(s) => set_number(s),
         _ => n_raw,
     };
     let eff_addition = bank_of(a_raw).or_else(|| bank_of(n)).unwrap_or_else(|| point_bank.to_string());
     let a = match addition {
-        Some(s) if eff_addition != set_name(s) => {
-            if eff_normal(n) == set_name(s) {
+        Some(s) if eff_addition != set_word(s) => {
+            if eff_normal(n) == set_word(s) {
                 0
             } else {
                 set_number(s)

@@ -155,19 +155,9 @@ impl DebugDrawer {
                 let mut pal = theme::palette();
                 let mut pal_changed = false;
                 egui::Grid::new("debug-palette-grid").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-                    pal_changed |= color_row(ui, "canvas", &mut pal.canvas);
-                    pal_changed |= color_row(ui, "panel", &mut pal.panel);
-                    pal_changed |= color_row(ui, "chrome", &mut pal.chrome);
-                    pal_changed |= color_row(ui, "control", &mut pal.control);
-                    pal_changed |= color_row(ui, "border", &mut pal.border);
-                    pal_changed |= color_row(ui, "text", &mut pal.text);
-                    pal_changed |= color_row(ui, "secondary", &mut pal.secondary);
-                    pal_changed |= color_row(ui, "muted", &mut pal.muted);
-                    pal_changed |= color_row(ui, "disabled", &mut pal.disabled);
-                    pal_changed |= color_row(ui, "accent", &mut pal.accent);
-                    pal_changed |= color_row(ui, "accent_ink", &mut pal.accent_ink);
-                    pal_changed |= color_row(ui, "error", &mut pal.error);
-                    pal_changed |= color_row(ui, "warning", &mut pal.warning);
+                    for (name, color) in theme_tokens(&mut pal) {
+                        pal_changed |= color_row(ui, name, color);
+                    }
                 });
                 if pal_changed {
                     theme::set_palette(ctx, pal);
@@ -240,37 +230,33 @@ fn parse_hex(raw: &str) -> Option<Color32> {
     Some(Color32::from_rgb(r, g, b))
 }
 
+/// The colours the drawer edits, by their name in `theme.ron`, in the order of the rows and the file.
+fn theme_tokens(p: &mut Palette) -> [(&'static str, &mut Color32); 13] {
+    [
+        ("canvas", &mut p.canvas),
+        ("panel", &mut p.panel),
+        ("chrome", &mut p.chrome),
+        ("control", &mut p.control),
+        ("border", &mut p.border),
+        ("text", &mut p.text),
+        ("secondary", &mut p.secondary),
+        ("muted", &mut p.muted),
+        ("disabled", &mut p.disabled),
+        ("accent", &mut p.accent),
+        ("accent_ink", &mut p.accent_ink),
+        ("error", &mut p.error),
+        ("warning", &mut p.warning),
+    ]
+}
+
 pub fn serialize_theme_ron(p: &Palette) -> String {
-    format!(
-        "(\n\
-         \x20\x20canvas: \"{}\",\n\
-         \x20\x20panel: \"{}\",\n\
-         \x20\x20chrome: \"{}\",\n\
-         \x20\x20control: \"{}\",\n\
-         \x20\x20border: \"{}\",\n\
-         \x20\x20text: \"{}\",\n\
-         \x20\x20secondary: \"{}\",\n\
-         \x20\x20muted: \"{}\",\n\
-         \x20\x20disabled: \"{}\",\n\
-         \x20\x20accent: \"{}\",\n\
-         \x20\x20accent_ink: \"{}\",\n\
-         \x20\x20error: \"{}\",\n\
-         \x20\x20warning: \"{}\",\n\
-         )\n",
-        hex_of(p.canvas),
-        hex_of(p.panel),
-        hex_of(p.chrome),
-        hex_of(p.control),
-        hex_of(p.border),
-        hex_of(p.text),
-        hex_of(p.secondary),
-        hex_of(p.muted),
-        hex_of(p.disabled),
-        hex_of(p.accent),
-        hex_of(p.accent_ink),
-        hex_of(p.error),
-        hex_of(p.warning),
-    )
+    let mut p = *p;
+    let mut text = String::from("(\n");
+    for (name, color) in theme_tokens(&mut p) {
+        text.push_str(&format!("  {name}: \"{}\",\n", hex_of(*color)));
+    }
+    text.push_str(")\n");
+    text
 }
 
 pub fn parse_theme_ron(text: &str, base: Palette) -> Palette {
@@ -284,21 +270,8 @@ pub fn parse_theme_ron(text: &str, base: Palette) -> Palette {
         let Some(c) = parse_hex(val) else {
             continue;
         };
-        match key {
-            "canvas" => out.canvas = c,
-            "panel" => out.panel = c,
-            "chrome" => out.chrome = c,
-            "control" => out.control = c,
-            "border" => out.border = c,
-            "text" => out.text = c,
-            "secondary" => out.secondary = c,
-            "muted" => out.muted = c,
-            "disabled" => out.disabled = c,
-            "accent" => out.accent = c,
-            "accent_ink" => out.accent_ink = c,
-            "error" => out.error = c,
-            "warning" => out.warning = c,
-            _ => {}
+        if let Some((_, color)) = theme_tokens(&mut out).into_iter().find(|(name, _)| *name == key) {
+            *color = c;
         }
     }
     out

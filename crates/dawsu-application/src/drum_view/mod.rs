@@ -132,9 +132,7 @@ pub(crate) struct Kit {
 }
 
 pub struct DrumView {
-    pub(super) mapsets: HashMap<PathBuf, Kit>,
-    /// Per-difficulty auto-activated kits (e.g. Path 2 `Default osu! kit`, VST3 kits), kept
-    /// separate from mapset-wide user presets so they never bleed into sibling gameplay diffs.
+    /// Each difficulty's own drum map, by the difficulty's path.
     pub(crate) per_diff: HashMap<PathBuf, Kit>,
     pub(super) library: DrumMapLibrary,
     pub(super) last_generation: u64,
@@ -153,34 +151,10 @@ pub struct DrumView {
     last_folded: Vec<String>,
 }
 
-impl Default for DrumView {
-    fn default() -> Self {
-        Self {
-            mapsets: HashMap::new(),
-            per_diff: HashMap::new(),
-            library: DrumMapLibrary::default(),
-            last_generation: 0,
-            last_history_version: 0,
-            last_drum_vst_id: None,
-            last_default_hitsound_mode: false,
-            default_mode_saved_kit: HashMap::new(),
-            auto_detect: true,
-            hide_unassigned: false,
-            revision: 0,
-            generated_lanes: HashMap::new(),
-            color_memory: Default::default(),
-            picked_lanes: Default::default(),
-            window_edits: None,
-            last_folded: Vec::new(),
-        }
-    }
-}
-
 impl DrumView {
     /// Editor startup configuration: automatically detects kits from sounds and hides unassigned lanes.
     pub fn for_editor() -> Self {
         Self {
-            mapsets: HashMap::new(),
             per_diff: HashMap::new(),
             library: DrumMapLibrary::default(),
             last_generation: 0,
@@ -208,11 +182,11 @@ impl DrumView {
     }
 
     pub(super) fn kit_for(&self, document: &Document) -> Option<&Kit> {
-        self.per_diff.get(&document.path).or_else(|| document.path.parent().and_then(|folder| self.mapsets.get(folder)))
+        self.per_diff.get(&document.path)
     }
 
-    pub(super) fn kit_for_mut(&mut self, expected_map: &Path, folder: &Path) -> Option<&mut Kit> {
-        if self.per_diff.contains_key(expected_map) { self.per_diff.get_mut(expected_map) } else { self.mapsets.get_mut(folder) }
+    pub(super) fn kit_for_mut(&mut self, expected_map: &Path) -> Option<&mut Kit> {
+        self.per_diff.get_mut(expected_map)
     }
 
     /// Syncs Drum VST3 routing and choke groups from the active kit onto `app`.
@@ -275,18 +249,7 @@ impl DrumView {
         }
     }
 
-    pub(super) fn promote_to_per_diff(&mut self, expected_map: &Path, folder: &Path) {
-        if !self.per_diff.contains_key(expected_map)
-            && let Some(kit) = self.mapsets.get(folder)
-        {
-            self.per_diff.insert(expected_map.to_path_buf(), Kit { preset: kit.preset.clone(), enabled: kit.enabled, auto_detected: kit.auto_detected });
-        }
-    }
-
     pub(super) fn persist_edit(&mut self, app: &mut Application, expected_map: &Path) {
-        if let Some(folder) = expected_map.parent() {
-            self.promote_to_per_diff(expected_map, folder);
-        }
         self.persist_per_diff(app);
         if let Some(kit) = self.per_diff.get(expected_map)
             && self.library.contains_id(&kit.preset.id)

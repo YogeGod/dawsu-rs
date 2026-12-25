@@ -496,9 +496,7 @@ fn updates(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs, update_s
     caption(ui, &format!("{install_kind} · {source}"));
     ui.add_space(6.0);
     let mut auto = app.preferences().auto_check_updates;
-    let was = auto;
-    crate::chrome::switch_row(ui, &mut auto, "Check for updates automatically", true);
-    if auto != was {
+    if crate::chrome::switch_row(ui, &mut auto, "Check for updates automatically", true).changed() {
         app.set_auto_check_updates(auto);
     }
     if let Some(Err(error)) = privacy_note(ui).then(|| dawsu_application::folders::open_external_url(PRIVACY_URL)) {
@@ -625,9 +623,7 @@ fn this_map(ui: &mut egui::Ui, app: &mut Application) {
         }
     });
     let mut hs = app.document().is_some_and(|d| d.hs_mode);
-    let was = hs;
-    crate::chrome::switch_row(ui, &mut hs, "Hitsounding mode (show drawn hits as live circles)", true);
-    if hs != was {
+    if crate::chrome::switch_row(ui, &mut hs, "Hitsounding mode (show drawn hits as live circles)", true).changed() {
         app.set_hs_mode(hs);
     }
     ui.separator();
@@ -683,9 +679,7 @@ fn general(ui: &mut egui::Ui, app: &mut Application) {
     ui.separator();
     ui.label(RichText::new("Save & Export").strong());
     let mut clean = app.preferences().clean_redundant_greenlines;
-    let was_clean = clean;
-    crate::chrome::switch_row(ui, &mut clean, "Clean redundant greenlines on Save & Export", true);
-    if clean != was_clean {
+    if crate::chrome::switch_row(ui, &mut clean, "Clean redundant greenlines on Save & Export", true).changed() {
         app.update_preferences(|p| p.clean_redundant_greenlines = clean);
         app.save_preferences();
     }
@@ -694,9 +688,7 @@ fn general(ui: &mut egui::Ui, app: &mut Application) {
         "Removes extra green timing lines that don't change sample set, volume, slider velocity, or kiai. Off by default so untouched .osu lines stay identical.",
     );
     let mut reload = app.preferences().reload_osu_after_save;
-    let was_reload = reload;
-    crate::chrome::switch_row(ui, &mut reload, "Remind me to reload osu! after Save", true);
-    if reload != was_reload {
+    if crate::chrome::switch_row(ui, &mut reload, "Remind me to reload osu! after Save", true).changed() {
         app.set_reload_osu_after_save(reload);
     }
     caption(ui, "Shows a reminder after saving. Reload manually in osu!stable with Ctrl+L only after checking for unsaved changes.");
@@ -846,16 +838,12 @@ fn audio(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
         }
     });
     let mut back = app.preferences().return_on_stop;
-    let was_back = back;
-    crate::chrome::switch_row(ui, &mut back, "Return playhead to start position on Stop", true);
-    if back != was_back {
+    if crate::chrome::switch_row(ui, &mut back, "Return playhead to start position on Stop", true).changed() {
         app.update_preferences(|p| p.return_on_stop = back);
         app.save_preferences();
     }
     let mut pitch = app.preferences().keep_pitch;
-    let was_pitch = pitch;
-    crate::chrome::switch_row(ui, &mut pitch, "Keep song pitch when playback speed is slowed or sped up", true);
-    if pitch != was_pitch {
+    if crate::chrome::switch_row(ui, &mut pitch, "Keep song pitch when playback speed is slowed or sped up", true).changed() {
         app.set_keep_pitch(pitch);
     }
 }
@@ -863,34 +851,27 @@ fn audio(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
 fn editor_view(ui: &mut egui::Ui, app: &mut Application) {
     ui.label(RichText::new("Panels and overlays").strong());
     let mut lane_names = app.preferences().lane_names;
-    let was_lane_names = lane_names;
-    crate::chrome::switch_row(ui, &mut lane_names, "Show lane names", true);
-    if lane_names != was_lane_names {
+    if crate::chrome::switch_row(ui, &mut lane_names, "Show lane names", true).changed() {
         app.update_preferences(|p| p.lane_names = lane_names);
         app.save_preferences();
     }
     // Snap mode Objects: the object lines are always on, so the switch shows on, grayed out.
     let forced = crate::grid::object_lines_forced(app);
     let mut object_lines = app.preferences().object_lines || forced;
-    let was_object_lines = object_lines;
-    let row = crate::chrome::switch_row(ui, &mut object_lines, "Show object lines", !forced);
+    let mut row = crate::chrome::switch_row(ui, &mut object_lines, "Show object lines", !forced);
     if forced {
-        row.on_disabled_hover_text(crate::grid::OBJECT_LINES_FORCED_TIP);
+        row = row.on_disabled_hover_text(crate::grid::OBJECT_LINES_FORCED_TIP);
     }
-    if object_lines != was_object_lines {
+    if row.changed() {
         app.update_preferences(|p| p.object_lines = object_lines);
         app.save_preferences();
     }
     let mut show_set_merges = app.preferences().show_set_merges;
-    let was_merges = show_set_merges;
-    crate::chrome::switch_row(ui, &mut show_set_merges, "Show sample set merges", true);
-    if show_set_merges != was_merges {
+    if crate::chrome::switch_row(ui, &mut show_set_merges, "Show sample set merges", true).changed() {
         app.set_show_set_merges(show_set_merges);
     }
     let mut reduced_motion = app.preferences().reduced_motion;
-    let was_reduced_motion = reduced_motion;
-    crate::chrome::switch_row(ui, &mut reduced_motion, "Reduce motion (keep Return-to-Playback anchor steady)", true);
-    if reduced_motion != was_reduced_motion {
+    if crate::chrome::switch_row(ui, &mut reduced_motion, "Reduce motion (keep Return-to-Playback anchor steady)", true).changed() {
         app.update_preferences(|p| p.reduced_motion = reduced_motion);
         app.save_preferences();
     }
@@ -901,30 +882,22 @@ fn editor_view(ui: &mut egui::Ui, app: &mut Application) {
     ui.separator();
     ui.label(RichText::new("Panels").strong());
     let mut show_browser = app.preferences().show_browser;
-    let was_browser = show_browser;
-    crate::chrome::switch_row(ui, &mut show_browser, "Show Side Panel", true);
-    if show_browser != was_browser {
+    if crate::chrome::switch_row(ui, &mut show_browser, "Show Side Panel", true).changed() {
         app.update_preferences(|p| p.show_browser = show_browser);
         app.save_preferences();
     }
     let mut show_inspector = app.preferences().show_inspector;
-    let was_inspector = show_inspector;
-    crate::chrome::switch_row(ui, &mut show_inspector, "Show Left Inspector panel", true);
-    if show_inspector != was_inspector {
+    if crate::chrome::switch_row(ui, &mut show_inspector, "Show Left Inspector panel", true).changed() {
         app.update_preferences(|p| p.show_inspector = show_inspector);
         app.save_preferences();
     }
     let mut show_controller = app.preferences().show_controller;
-    let was_controller = show_controller;
-    crate::chrome::switch_row(ui, &mut show_controller, "Show Volume and Mixer panel", true);
-    if show_controller != was_controller {
+    if crate::chrome::switch_row(ui, &mut show_controller, "Show Volume and Mixer panel", true).changed() {
         app.update_preferences(|p| p.show_controller = show_controller);
         app.save_preferences();
     }
     let mut in_overview = app.preferences().open_mapset_in_overview;
-    let was_overview = in_overview;
-    crate::chrome::switch_row(ui, &mut in_overview, "Open new mapsets in the Overview", true);
-    if in_overview != was_overview {
+    if crate::chrome::switch_row(ui, &mut in_overview, "Open new mapsets in the Overview", true).changed() {
         app.update_preferences(|p| p.open_mapset_in_overview = in_overview);
         app.save_preferences();
     }

@@ -192,6 +192,48 @@ impl Application {
         if self.is_mapset_busy() || self.has_disk_write_in_flight() {
             return;
         }
+        self.stop_open_map();
+        // A cleanup still running after a Save finishes first. One still running past the wait
+        // finishes in the background, and this close cleans up nothing: the next one does.
+        self.poll_sweep(true);
+        let keep = if self.jobs.sweep.is_none() {
+            self.start_sweep(true);
+            self.poll_sweep(true).flatten()
+        } else {
+            None
+        };
+        self.forget_unneeded_pending(keep);
+        self.forget_open_map();
+    }
+
+    /// Closes the difficulty without waiting synchronously for the unused-sample cleanup sweep;
+    /// any started sweep runs detached in the background and finishes in [`Self::poll`].
+    pub fn close_document_nonblocking(&mut self) {
+        if self.is_mapset_busy() || self.has_disk_write_in_flight() {
+            return;
+        }
+        self.close_without_waiting(true);
+    }
+
+    pub(crate) fn close_without_waiting(&mut self, sweep: bool) {
+        self.stop_open_map();
+        self.poll_sweep(false);
+        if sweep && self.jobs.sweep.is_none() {
+            self.start_sweep(true);
+        }
+        if self.jobs.sweep.is_some() {
+            self.jobs.sweep_detached = true;
+            self.jobs.busy = false;
+        }
+        // As `close_document` does when its sweep outlives the wait: the records on disk say
+        // which pending names to keep, so the unused numbers free up.
+        self.forget_unneeded_pending(None);
+        self.forget_open_map();
+    }
+
+    /// First part of a close: stops the jobs and the sound of the open map. The cleanup of unused
+    /// samples comes after it.
+    fn stop_open_map(&mut self) {
         self.remember_vst3_instruments();
         self.cancel_media_preview();
         self.close_sample_editor();
@@ -225,85 +267,10 @@ impl Application {
         self.playback.waveform_revision += 1;
         // The timed copy goes before cleanup reads the recovery copies: what it names is kept.
         self.drop_autosave();
-        // A cleanup still running after a Save finishes first. One still running past the wait
-        // finishes in the background, and this close cleans up nothing: the next one does.
-        self.poll_sweep(true);
-        let keep = if self.jobs.sweep.is_none() {
-            self.start_sweep(true);
-            self.poll_sweep(true).flatten()
-        } else {
-            None
-        };
-        self.forget_unneeded_pending(keep);
-        self.close_project();
-        self.doc_session.document = None;
-        self.clear_lane_selection();
-        self.invalidate_shared_base();
-        self.doc_session.base_layer.guide.reset();
-        self.recovery.checkpoint = None;
-        self.doc_session.osu_watch.clear();
-        self.doc_session.external_osu_changed = false;
-        self.plugins.live_sync.on_document_changed(&self.shell.preferences, None);
-        self.keysound.tap_recording_armed = false;
-        self.drop_take();
-        self.editor_view.selection_volume_scope = crate::SelectionVolumeScope::SelectedHits;
-        keysound_session::reset_for_map(self, None);
-        self.bump_view_revision();
     }
 
-    /// Closes the difficulty without waiting synchronously for the unused-sample cleanup sweep;
-    /// any started sweep runs detached in the background and finishes in [`Self::poll`].
-    pub fn close_document_nonblocking(&mut self) {
-        if self.is_mapset_busy() || self.has_disk_write_in_flight() {
-            return;
-        }
-        self.close_without_waiting(true);
-    }
-
-    pub(crate) fn close_without_waiting(&mut self, sweep: bool) {
-        self.remember_vst3_instruments();
-        self.cancel_media_preview();
-        self.close_sample_editor();
-        self.jobs.song_cancel.store(true, Ordering::Relaxed);
-        self.jobs.song_job = None;
-        self.jobs.song_loading = false;
-        self.jobs.pending_play_on_song = false;
-        self.editor_view.pending_locators = None;
-        self.jobs.song_generation += 1;
-        self.playback.song = None;
-        self.playback.drum_stem_cancel.store(true, Ordering::Relaxed);
-        self.playback.drum_stem_job = None;
-        self.playback.drum_stem_loading = false;
-        self.playback.drum_stem_auto_monitor = false;
-        self.playback.drum_stem_generation += 1;
-        self.playback.drum_stem_path = None;
-        self.playback.drum_stem = None;
-        self.playback.drum_stem_waveform = None;
-        self.playback.drum_stem_wave_levels = None;
-        self.playback.monitor_stem = false;
-        self.plugins.drum_vst_cancel.store(true, Ordering::Relaxed);
-        self.plugins.drum_vst_job = None;
-        self.plugins.drum_vst_loading = false;
-        self.plugins.drum_vst_generation = self.plugins.drum_vst_generation.wrapping_add(1);
-        self.jobs.async_jobs.drum_vst_load_result = None;
-        self.plugins.drum_vst_saved = None;
-        self.clear_live_drum_vst();
-        self.unload_all_mixer_fx();
-        self.playback.waveform.clear();
-        self.playback.song_wave_levels = None;
-        self.playback.waveform_revision += 1;
-        self.drop_autosave();
-        self.poll_sweep(false);
-        if sweep && self.jobs.sweep.is_none() {
-            self.start_sweep(true);
-        }
-        if self.jobs.sweep.is_some() {
-            self.jobs.sweep_detached = true;
-            self.jobs.busy = false;
-        }
-        // As `close_document` does when its sweep outlives the wait: the records on disk say
-        // which pending names to keep, so the unused numbers free up.
-        self.forget_unneeded_pending(None);
+    /// Last part of a close, after the cleanup of unused samples: no map is open any more.
+    fn forget_open_map(&mut self) {
         self.close_project();
         self.doc_session.document = None;
         self.clear_lane_selection();

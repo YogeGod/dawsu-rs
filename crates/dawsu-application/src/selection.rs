@@ -67,22 +67,12 @@ pub struct SelectionSummary {
     pub object: String,
     #[serde(rename = "sampleSet", skip_serializing_if = "Option::is_none")]
     pub sample_set: Option<&'static str>,
+    /// The index of the one slider body every selected hit is on.
     #[serde(rename = "sliderBody", skip_serializing_if = "Option::is_none")]
-    pub slider_body: Option<SliderBodySelection>,
+    pub slider_body: Option<usize>,
     #[serde(rename = "playbackSummary", skip_serializing_if = "Option::is_none")]
     pub playback_summary: Option<MomentPlaybackSummary>,
     pub start: f64,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SliderBodySelection {
-    pub index: usize,
-    pub set: Option<&'static str>,
-    pub start: f64,
-    pub volume: i32,
-    pub whistle: bool,
-    pub whistle_set: &'static str,
 }
 
 pub fn summary<'a>(hits: &Hitsounds, selection: impl Iterator<Item = (usize, &'a SampleIdentity)>) -> Option<SelectionSummary> {
@@ -172,14 +162,6 @@ fn standard_skin_name(set: SampleSet, sound: Sound) -> String {
     rules::sample_file_name(set, sound, CustomIndex::new(1)).unwrap_or_else(|| "normal-hitnormal.wav".into())
 }
 
-fn sample_set_label(set: SampleSet) -> &'static str {
-    match set {
-        SampleSet::Normal => "normal",
-        SampleSet::Soft => "soft",
-        SampleSet::Drum => "drum",
-    }
-}
-
 /// Builds the full [`SelectionSummary`] for `SceneSnapshot`, including `"What plays here?"`
 /// live playback resolution and any selected slider-body state.
 pub(crate) fn build_view_selection<'a>(
@@ -191,17 +173,7 @@ pub(crate) fn build_view_selection<'a>(
 ) -> Option<SelectionSummary> {
     let mut selection = summary(hits, selected.iter().copied())?;
     selection.playback_summary = moment_playback_for_app(app, hits, selected.iter().copied(), listen_muted);
-    if let Some(index) = doc.selected_slider_body_index() {
-        let body = &hits.bodies()[index];
-        selection.slider_body = Some(SliderBodySelection {
-            index,
-            set: body.set().map(sample_set_label),
-            start: body.start().ms(),
-            volume: body.volume(),
-            whistle: body.whistle(),
-            whistle_set: body.whistle_set().map_or("auto", sample_set_label),
-        });
-    }
+    selection.slider_body = doc.selected_slider_body_index();
     Some(selection)
 }
 

@@ -26,101 +26,22 @@ fn stroke(s: egui::Stroke) -> Stroke {
 
 /// Every field of `p`, by its name in `theme.rs`.
 fn palette_tokens(p: &Palette) -> BTreeMap<String, Colour> {
-    let Palette {
-        canvas,
-        panel,
-        chrome,
-        control,
-        hover,
-        selected,
-        border,
-        grid,
-        grid_bg,
-        major,
-        ruler,
-        ruler_bar,
-        alternate_row,
-        active_row,
-        group,
-        volume,
-        overview,
-        grid_sub,
-        grid_beat,
-        grid_bar,
-        song_grid_sub,
-        song_grid_beat,
-        song_grid_bar,
-        playhead,
-        text,
-        secondary,
-        muted,
-        disabled,
-        outline,
-        accent,
-        accent_ink,
-        focus,
-        play,
-        error,
-        warning,
-        kick,
-        hat,
-        percussion,
-        clap,
-        teal,
-        locator,
-        cycle,
-        reverse,
-        cycle_tint,
-    } = *p;
-    [
-        ("canvas", canvas),
-        ("panel", panel),
-        ("chrome", chrome),
-        ("control", control),
-        ("hover", hover),
-        ("selected", selected),
-        ("border", border),
-        ("grid", grid),
-        ("grid_bg", grid_bg),
-        ("major", major),
-        ("ruler", ruler),
-        ("ruler_bar", ruler_bar),
-        ("alternate_row", alternate_row),
-        ("active_row", active_row),
-        ("group", group),
-        ("volume", volume),
-        ("overview", overview),
-        ("grid_sub", grid_sub),
-        ("grid_beat", grid_beat),
-        ("grid_bar", grid_bar),
-        ("song_grid_sub", song_grid_sub),
-        ("song_grid_beat", song_grid_beat),
-        ("song_grid_bar", song_grid_bar),
-        ("playhead", playhead),
-        ("text", text),
-        ("secondary", secondary),
-        ("muted", muted),
-        ("disabled", disabled),
-        ("outline", outline),
-        ("accent", accent),
-        ("accent_ink", accent_ink),
-        ("focus", focus),
-        ("play", play),
-        ("error", error),
-        ("warning", warning),
-        ("kick", kick),
-        ("hat", hat),
-        ("percussion", percussion),
-        ("clap", clap),
-        ("teal", teal),
-        ("locator", locator),
-        ("cycle", cycle),
-        ("reverse", reverse),
-        ("cycle_tint", cycle_tint),
-    ]
-    .into_iter()
-    .map(|(name, c)| (name.to_owned(), colour(c)))
-    .collect()
+    // The named fields as (name, colour) pairs. No `..`: a field left out stops the build.
+    macro_rules! named_fields {
+        ($palette:expr, $($field:ident),+ $(,)?) => {{
+            let Palette { $($field),+ } = $palette;
+            [$((stringify!($field), $field)),+]
+        }};
+    }
+    let fields = named_fields! {
+        *p,
+        canvas, panel, chrome, control, hover, selected, border,
+        grid, grid_bg, major, ruler, ruler_bar, alternate_row, active_row, group, volume, overview,
+        grid_sub, grid_beat, grid_bar, song_grid_sub, song_grid_beat, song_grid_bar, playhead,
+        text, secondary, muted, disabled, outline, accent, accent_ink, focus, play, error, warning,
+        kick, hat, percussion, clap, teal, locator, cycle, reverse, cycle_tint,
+    };
+    fields.into_iter().map(|(name, c)| (name.to_owned(), colour(c))).collect()
 }
 
 fn family_name(family: &egui::FontFamily) -> String {

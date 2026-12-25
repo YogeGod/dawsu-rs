@@ -32,19 +32,19 @@ fn moment_in_scope(hits: &Hitsounds, moment: &Moment, scope: Option<&BTreeSet<Sa
 }
 
 pub(super) struct VolumeBar {
-    moment: MomentId,
-    shared: i32,
-    gains: Vec<(SampleIdentity, i32)>,
-    scoped_only: bool,
+    pub(super) moment: MomentId,
+    pub(super) shared: i32,
+    pub(super) gains: Vec<(SampleIdentity, i32)>,
+    pub(super) scoped_only: bool,
     primary_lane: Option<SampleIdentity>,
     /// Default mode: the bar sets its hits with `default_mode::set_default_volumes`.
-    default_mode: bool,
+    pub(super) default_mode: bool,
 }
 
 /// The `(lane, volume)` of each hit a Volume-lane stroke on moment `id` sets: the hits in `scope`
 /// (all hits when `None`). In Default mode the skin hits go as one group and a kept hit only when
 /// `scope` names its row or, with no scope, `selected` (the hits selected on the moment) has it.
-pub(super) fn stroke_gains(
+fn stroke_gains(
     hits: &Hitsounds,
     id: MomentId,
     scope: Option<&BTreeSet<SampleIdentity>>,
@@ -80,7 +80,7 @@ pub(super) fn selected_lanes(composer: &Composer) -> BTreeMap<usize, BTreeSet<Sa
 }
 
 impl VolumeBar {
-    fn new(
+    pub(super) fn new(
         id: MomentId,
         moment: &Moment,
         scope: Option<&BTreeSet<SampleIdentity>>,
@@ -114,7 +114,7 @@ impl VolumeBar {
         }
     }
 
-    fn current_reference(&self, moment: &Moment) -> i32 {
+    pub(super) fn current_reference(&self, moment: &Moment) -> i32 {
         if !self.scoped_only {
             return moment.reference_volume();
         }

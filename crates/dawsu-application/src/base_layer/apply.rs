@@ -350,7 +350,6 @@ impl Application {
         self.sync_shared_base_track_from_cache();
         self.sync_audio();
         self.refresh_recovery_edit();
-        self.recompute_scan_cache();
 
         let status = self.doc_session.document.as_ref().map(|doc| build_status(doc, Some(&layer))).unwrap_or_default();
         self.shell.status = format!(
@@ -599,7 +598,6 @@ impl Application {
                 } else if let Err(err) = &outcome {
                     self.shell.status = err.clone();
                 }
-                self.recompute_scan_cache();
                 self.jobs.async_jobs.shared_base_apply_all_result = Some(outcome);
                 self.bump_view_revision();
             }

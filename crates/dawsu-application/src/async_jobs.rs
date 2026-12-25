@@ -13,8 +13,8 @@ use crate::app_drum_vst::{DrumVstBounceOutcome, DrumVstProcessedSample, build_dr
 use crate::bounce_plan::BounceAudioFormat;
 use crate::keysound_export::build_keysounds_preview_value;
 use crate::keysound_session::{
-    StagedKeysoundGenerate, commit_staged_keysounds, export_settings_from_payload_pub, mapset_disk_bytes_pub, prepare_and_write_wavs_pub,
-    prepare_keysound_render_job, render_manifest_clips_standalone, resolve_apply_batch_norm_pub, summary as keysounds_summary_json,
+    StagedKeysoundGenerate, commit_staged_keysounds, export_settings_from_payload, prepare_and_write_wavs, prepare_keysound_render_job,
+    render_manifest_clips_standalone, resolve_apply_batch_norm, summary as keysounds_summary_json,
 };
 use crate::mixer_fx::{FxSlotConfig, MixerFxSession, MixerFxSnapshot};
 use crate::sound_sets::{SaveSetError, execute_save_sound_set};
@@ -177,7 +177,8 @@ impl AsyncJobsState {
     }
 }
 
-fn try_take_channel<T>(slot: &mut Option<mpsc::Receiver<T>>) -> Option<Result<T, ()>> {
+/// Takes the result of a finished worker and clears its slot; `Err` when the worker stopped without one.
+pub(crate) fn try_take_channel<T>(slot: &mut Option<mpsc::Receiver<T>>) -> Option<Result<T, ()>> {
     let rx = slot.as_ref()?;
     match rx.try_recv() {
         Ok(val) => {

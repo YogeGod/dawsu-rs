@@ -17,8 +17,8 @@ pub(super) const MAX_OSU_INDEX: u32 = 99;
 
 impl DrumView {
     pub fn move_row(&mut self, app: &Application, expected_map: &Path, from_index: usize, to_index: usize) -> Result<(), String> {
-        let folder = current_mapset(app, expected_map)?.to_path_buf();
-        let kit = self.kit_for_mut(expected_map, &folder).ok_or("Open a drum map first.")?;
+        current_mapset(app, expected_map)?;
+        let kit = self.kit_for_mut(expected_map).ok_or("Open a drum map first.")?;
         let len = kit.preset.rows.len();
         if from_index >= len || to_index >= len {
             return Err("That drum row does not exist.".into());
@@ -32,7 +32,7 @@ impl DrumView {
     }
 
     pub fn assign_row(&mut self, app: &Application, expected_map: &Path, row_index: usize, target_lane_key: Option<&str>) -> Result<(), String> {
-        let folder = current_mapset(app, expected_map)?.to_path_buf();
+        current_mapset(app, expected_map)?;
         let document = app.document().ok_or("Open a difficulty first.")?;
         let model = document.composer.hitsounds();
         let resolved = match target_lane_key.map(str::trim).filter(|s| !s.is_empty()) {
@@ -45,7 +45,7 @@ impl DrumView {
                 }
             }
         };
-        let kit = self.kit_for_mut(expected_map, &folder).ok_or("Open a drum map first.")?;
+        let kit = self.kit_for_mut(expected_map).ok_or("Open a drum map first.")?;
         let row = kit.preset.rows.get_mut(row_index).ok_or("That drum row does not exist.")?;
         let previous = row.lane.clone();
         row.lane = resolved;
@@ -79,8 +79,8 @@ impl DrumView {
     }
 
     pub fn set_midi_note(&mut self, app: &Application, expected_map: &Path, row_index: usize, midi_note: Option<u8>) -> Result<(), String> {
-        let folder = current_mapset(app, expected_map)?.to_path_buf();
-        let kit = self.kit_for_mut(expected_map, &folder).ok_or("Open a drum map first.")?;
+        current_mapset(app, expected_map)?;
+        let kit = self.kit_for_mut(expected_map).ok_or("Open a drum map first.")?;
         let row = kit.preset.rows.get_mut(row_index).ok_or("That drum row does not exist.")?;
         row.midi_note = midi_note.map(|n| n.min(127));
         self.bump_revision();
@@ -88,8 +88,8 @@ impl DrumView {
     }
 
     pub fn set_row_choke_group(&mut self, app: &Application, expected_map: &Path, row_index: usize, choke_group: Option<u8>) -> Result<(), String> {
-        let folder = current_mapset(app, expected_map)?.to_path_buf();
-        let kit = self.kit_for_mut(expected_map, &folder).ok_or("Open a drum map first.")?;
+        current_mapset(app, expected_map)?;
+        let kit = self.kit_for_mut(expected_map).ok_or("Open a drum map first.")?;
         let row = kit.preset.rows.get_mut(row_index).ok_or("That drum row does not exist.")?;
         row.choke_group = choke_group.filter(|&g| g > 0);
         self.bump_revision();
@@ -103,17 +103,8 @@ impl DrumView {
         row_index: usize,
         choke_group: Option<u8>,
     ) -> Result<(), String> {
-        let folder = current_mapset(app, expected_map)?.to_path_buf();
-        let promoted_now = !self.per_diff.contains_key(expected_map);
-        if promoted_now {
-            self.promote_to_per_diff(expected_map, &folder);
-        }
-        if let Err(err) = self.set_row_choke_group(app, expected_map, row_index, choke_group) {
-            if promoted_now {
-                self.per_diff.remove(expected_map);
-            }
-            return Err(err);
-        }
+        current_mapset(app, expected_map)?;
+        self.set_row_choke_group(app, expected_map, row_index, choke_group)?;
         self.persist_edit(app, expected_map);
         app.set_drum_vst_choke_groups(self.choke_groups(app));
         Ok(())
@@ -128,11 +119,10 @@ impl DrumView {
         strength: Option<u8>,
         input_velocity: Option<[u8; 2]>,
     ) -> Result<(), String> {
-        let folder = current_mapset(app, expected_map)?.to_path_buf();
+        current_mapset(app, expected_map)?;
         if strength.is_some_and(|v| !(1..=127).contains(&v)) || input_velocity.is_some_and(|[lo, hi]| lo == 0 || hi > 127 || lo > hi) {
             return Err("Choose a MIDI strength and ordered input range between 1 and 127.".into());
         }
-        self.promote_to_per_diff(expected_map, &folder);
         let row = self.per_diff.get_mut(expected_map).and_then(|kit| kit.preset.rows.get_mut(row_index)).ok_or("That drum row does not exist.")?;
         row.strength = strength;
         row.input_velocity = input_velocity;
@@ -217,17 +207,17 @@ impl DrumView {
     }
 
     fn toggle_row_mute(&mut self, app: &mut Application, expected_map: &Path, row_index: usize) -> Result<(), String> {
-        let folder = current_mapset(app, expected_map)?.to_path_buf();
+        current_mapset(app, expected_map)?;
         let lanes = visible_lanes(app);
         let member_ids: Vec<SampleIdentity> = {
-            let kit = self.kit_for_mut(expected_map, &folder).ok_or("Open a drum map first.")?;
+            let kit = self.kit_for_mut(expected_map).ok_or("Open a drum map first.")?;
             if row_index >= kit.preset.rows.len() {
                 return Err("That drum row does not exist.".into());
             }
             let members_by_row = drum_library::row_member_lane_indices(app, &kit.preset, &lanes);
             members_by_row[row_index].iter().map(|&idx| lanes[idx].identity.clone()).collect()
         };
-        let kit = self.kit_for_mut(expected_map, &folder).ok_or("Open a drum map first.")?;
+        let kit = self.kit_for_mut(expected_map).ok_or("Open a drum map first.")?;
         let row = kit.preset.rows.get_mut(row_index).ok_or("That drum row does not exist.")?;
         let currently_muted = if member_ids.is_empty() { row.muted } else { member_ids.iter().all(|id| app.is_muted(id)) };
         let next = !currently_muted;
@@ -261,17 +251,7 @@ impl DrumView {
                 | DrumMapAction::MakeMainRow { .. }
         );
         let before = if is_row_edit { None } else { self.map_before(app) };
-        let promoted_now = if is_row_edit && !self.per_diff.contains_key(expected_map) {
-            if let Ok(folder) = current_mapset(app, expected_map).map(Path::to_path_buf) {
-                self.promote_to_per_diff(expected_map, &folder);
-                self.per_diff.contains_key(expected_map)
-            } else {
-                false
-            }
-        } else {
-            false
-        };
-        let outcome: Result<bool, String> = (|| match action {
+        let outcome: Result<(), String> = (|| match action {
             DrumMapAction::LoadBuiltin { name } => {
                 if let Some(art) = instrument_kit_by_name(&name) {
                     current_mapset(app, expected_map)?;
@@ -290,12 +270,12 @@ impl DrumView {
                 } else {
                     self.load_builtin(app, expected_map, &name)?;
                 }
-                Ok(false)
+                Ok(())
             }
             DrumMapAction::SelectMap { id } => {
                 if let Some(builtin_name) = parse_builtin_id(&id) {
                     self.apply_action_and_sync(app, expected_map, DrumMapAction::LoadBuiltin { name: builtin_name.to_string() })?;
-                    return Ok(false);
+                    return Ok(());
                 }
                 current_mapset(app, expected_map)?;
                 let mut preset = self.library.get(&id).cloned().ok_or("That drum map is no longer in the library.")?;
@@ -305,7 +285,7 @@ impl DrumView {
                 let enabled = self.kit_for(app.document().ok_or("Open a difficulty first.")?).is_none_or(|k| k.enabled);
                 self.per_diff.insert(expected_map.to_path_buf(), Kit { preset, enabled, auto_detected: false });
                 self.bump_revision();
-                Ok(false)
+                Ok(())
             }
             DrumMapAction::NewMap => {
                 current_mapset(app, expected_map)?;
@@ -314,69 +294,51 @@ impl DrumView {
                 bind_preset_lanes(&mut preset, &lanes);
                 self.per_diff.insert(expected_map.to_path_buf(), Kit { preset, enabled: true, auto_detected: false });
                 self.bump_revision();
-                Ok(false)
+                Ok(())
             }
             DrumMapAction::CopyActiveMap => {
-                let folder = current_mapset(app, expected_map)?.to_path_buf();
-                let source = self.kit_for_mut(expected_map, &folder).ok_or("Open a drum map first.")?.preset.clone();
+                current_mapset(app, expected_map)?;
+                let source = self.kit_for_mut(expected_map).ok_or("Open a drum map first.")?.preset.clone();
                 let mut preset = self.library.duplicate(app.data_root(), &source)?;
                 let lanes = visible_lanes(app);
                 bind_preset_lanes(&mut preset, &lanes);
                 self.per_diff.insert(expected_map.to_path_buf(), Kit { preset, enabled: true, auto_detected: false });
                 self.bump_revision();
-                Ok(false)
+                Ok(())
             }
             DrumMapAction::RemoveMap { id } => {
-                let folder = current_mapset(app, expected_map)?.to_path_buf();
-                let was_active = self.kit_for_mut(expected_map, &folder).is_some_and(|k| k.preset.id == id);
+                current_mapset(app, expected_map)?;
+                let was_active = self.kit_for_mut(expected_map).is_some_and(|k| k.preset.id == id);
                 self.library.remove(app.data_root(), &id)?;
                 if was_active {
                     if let Some(next_id) = self.library.first_id().map(str::to_owned) {
                         self.apply_action_and_sync(app, expected_map, DrumMapAction::SelectMap { id: next_id })?;
-                        return Ok(false);
+                        return Ok(());
                     }
                     self.load_builtin(app, expected_map, DEFAULT_OSU_KIT_NAME)?;
                 } else {
                     self.bump_revision();
                 }
-                Ok(false)
+                Ok(())
             }
-            DrumMapAction::AssignRow { row_index, lane_key } => {
-                self.assign_row(app, expected_map, row_index, lane_key.as_deref())?;
-                Ok(true)
-            }
+            DrumMapAction::AssignRow { row_index, lane_key } => self.assign_row(app, expected_map, row_index, lane_key.as_deref()),
             DrumMapAction::AssignRows { lanes } => {
                 for (row_index, lane_key) in lanes {
                     self.assign_row(app, expected_map, row_index, lane_key.as_deref())?;
                 }
-                Ok(true)
+                Ok(())
             }
-            DrumMapAction::SetMidiNote { row_index, midi_note } => {
-                self.set_midi_note(app, expected_map, row_index, midi_note)?;
-                Ok(true)
-            }
-            DrumMapAction::AutoDetect => {
-                self.auto_detect_now(app, expected_map)?;
-                Ok(false)
-            }
-            DrumMapAction::SetAutoDetect { on } => {
-                self.set_auto_detect(app, expected_map, on)?;
-                Ok(false)
-            }
-            DrumMapAction::SetHideUnassigned { on } => {
-                self.set_hide_unassigned(app, expected_map, on)?;
-                Ok(false)
-            }
-            DrumMapAction::MoveRow { from_index, to_index } => {
-                self.move_row(app, expected_map, from_index, to_index)?;
-                Ok(true)
-            }
+            DrumMapAction::SetMidiNote { row_index, midi_note } => self.set_midi_note(app, expected_map, row_index, midi_note),
+            DrumMapAction::AutoDetect => self.auto_detect_now(app, expected_map),
+            DrumMapAction::SetAutoDetect { on } => self.set_auto_detect(app, expected_map, on),
+            DrumMapAction::SetHideUnassigned { on } => self.set_hide_unassigned(app, expected_map, on),
+            DrumMapAction::MoveRow { from_index, to_index } => self.move_row(app, expected_map, from_index, to_index),
             DrumMapAction::AddRow => {
                 current_mapset(app, expected_map)?;
                 let kit = self.per_diff.get_mut(expected_map).ok_or("Open a drum map first.")?;
                 drum_library::add_row(&mut kit.preset, &mut self.library)?;
                 self.bump_revision();
-                Ok(true)
+                Ok(())
             }
             DrumMapAction::RemoveRows { .. }
             | DrumMapAction::RenameRow { .. }
@@ -384,8 +346,8 @@ impl DrumView {
             | DrumMapAction::SetMidiChannel { .. }
             | DrumMapAction::SetSnapDivisor { .. }
             | DrumMapAction::SetRowColor { .. } => {
-                let folder = current_mapset(app, expected_map)?.to_path_buf();
-                let kit = self.kit_for_mut(expected_map, &folder).ok_or("Open a drum map first.")?;
+                current_mapset(app, expected_map)?;
+                let kit = self.kit_for_mut(expected_map).ok_or("Open a drum map first.")?;
                 match action {
                     DrumMapAction::RemoveRows { row_indexes } => drum_library::remove_rows(&mut kit.preset, &row_indexes)?,
                     DrumMapAction::RenameRow { row_index, name } => drum_library::rename_row(&mut kit.preset, row_index, &name)?,
@@ -396,33 +358,19 @@ impl DrumView {
                     _ => unreachable!(),
                 }
                 self.bump_revision();
-                Ok(true)
+                Ok(())
             }
-            DrumMapAction::ToggleRowMute { row_index } => {
-                self.toggle_row_mute(app, expected_map, row_index)?;
-                Ok(true)
-            }
+            DrumMapAction::ToggleRowMute { row_index } => self.toggle_row_mute(app, expected_map, row_index),
             action @ (DrumMapAction::MoveRows { .. }
             | DrumMapAction::GroupRows { .. }
             | DrumMapAction::UngroupRow { .. }
-            | DrumMapAction::MakeMainRow { .. }) => {
-                self.arrange_rows(app, expected_map, action)?;
-                Ok(true)
-            }
+            | DrumMapAction::MakeMainRow { .. }) => self.arrange_rows(app, expected_map, action),
             DrumMapAction::Preset(action) => self.preset_action_with_groups(app, expected_map, action),
         })();
-        let edited = match outcome {
-            Ok(edited) => edited,
-            Err(err) => {
-                if promoted_now {
-                    self.per_diff.remove(expected_map);
-                }
-                return Err(err);
-            }
-        };
+        outcome?;
         self.carry_colors(app, expected_map, before.as_ref());
-        if edited {
-            if is_row_edit && let Some(kit) = self.per_diff.get_mut(expected_map) {
+        if is_row_edit {
+            if let Some(kit) = self.per_diff.get_mut(expected_map) {
                 kit.auto_detected = false;
             }
             self.persist_edit(app, expected_map);

@@ -20,18 +20,6 @@ impl DrumView {
         let table = DrumFamily::sound_table(app.drum_sound_choices());
         let apply = |map: &mut DrumMap| DrumFamily::apply_sound_defaults_to_closed_difficulty(map, replace, &table) > 0;
         let mut changed = 0;
-        // The mapset-wide kit: the other difficulties without a drum map of their own use it.
-        if let Some(kit) = self.mapsets.get(&folder) {
-            let mut preset = kit.preset.clone();
-            if apply(&mut preset) {
-                // The open difficulty keeps the rows it has (its notes are on them).
-                self.promote_to_per_diff(&current, &folder);
-                if let Some(kit) = self.mapsets.get_mut(&folder) {
-                    kit.preset = preset;
-                }
-                changed += 1;
-            }
-        }
         for sibling in other_difficulties(&folder, &current) {
             let cached = self.per_diff.get_mut(&sibling).map(|kit: &mut Kit| (apply(&mut kit.preset), write_dawsudrum(&kit.preset)));
             let Some(root) = app.doc_session.project_root.as_deref() else {

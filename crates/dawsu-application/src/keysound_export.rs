@@ -6,9 +6,8 @@ use crate::Application;
 use crate::async_jobs::KeysoundsBounceWorkerDone;
 use crate::bounce_plan::{BounceAudioFormat, BounceCancelToken, calculate_osz_budget, encode_vorbis_ogg, uniform_batch_normalize};
 use crate::keysound_session::{
-    KEYSOUND_RENDER_RATE, PreparedKeysoundRenderJob, candidate_stem_taken_elsewhere, encode_clip_wav, export_settings_from_payload_pub, mapset_disk_bytes_pub,
-    numbered_sample_name, prepare_keysound_render_job, render_manifest_clips, render_manifest_clips_standalone, resolve_apply_batch_norm_pub,
-    summary as keysounds_summary_json,
+    KEYSOUND_RENDER_RATE, PreparedKeysoundRenderJob, candidate_stem_taken_elsewhere, encode_clip_wav, export_settings_from_payload, numbered_sample_name,
+    prepare_keysound_render_job, render_manifest_clips, render_manifest_clips_standalone, resolve_apply_batch_norm, summary as keysounds_summary_json,
 };
 use dawsu_audio::AudioClip;
 use dawsu_audio_instruments::SampleInstrument;
@@ -135,9 +134,9 @@ fn prepare_singular_export(app: &mut Application, payload: &Value, preview_only:
     if !preview_only && (app.jobs.busy || app.is_stroke_open()) {
         return Err("Finish the current operation before exporting to Hitsounds.".into());
     }
-    let mut settings = export_settings_from_payload_pub(payload);
+    let mut settings = export_settings_from_payload(payload);
     settings.flatten_chords = false;
-    let apply_batch_norm = resolve_apply_batch_norm_pub(payload);
+    let apply_batch_norm = resolve_apply_batch_norm(payload);
     let generation = app.doc_session.document_generation;
     let (open_path, folder, pending_taken, pending_hashes) = {
         let document = app.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
@@ -152,7 +151,7 @@ fn prepare_singular_export(app: &mut Application, payload: &Value, preview_only:
         return Err("No audible notes to export on any Keysounds track.".into());
     }
     let is_ogg = settings.sample_extension.eq_ignore_ascii_case("ogg");
-    let base_bytes = if preview_only { mapset_disk_bytes_pub(&folder) } else { 0 };
+    let base_bytes = if preview_only { crate::osz_budget::mapset_osz_uncompressed_bytes(&folder) } else { 0 };
     let render_job = prepare_keysound_render_job(app, &plan.manifest)?;
     Ok(ExportPrep { generation, open_path, folder, pending_hashes, pending_taken, plan, render_job, apply_batch_norm, is_ogg, base_bytes })
 }

@@ -4,7 +4,7 @@
 //! thread.
 
 use super::recorder::{Counters, Shot};
-use dawsu_test_helper::bug::{self, AppState, BugError, SavedBug};
+use dawsu_test_helper::bug::{self, AppState, SavedBug};
 use dawsu_test_helper::protocol::Rect as WireRect;
 use dawsu_test_helper::recording::{EndReason, RawFrame, Recorder};
 use std::path::Path;
@@ -61,7 +61,7 @@ impl Clip {
     }
 
     /// Writes the bug folder under `bugs_root`.
-    pub(crate) fn save(&self, bugs_root: &Path, note: &str, state: &AppState) -> Result<SavedBug, BugError> {
+    pub(crate) fn save(&self, bugs_root: &Path, note: &str, state: &AppState) -> Result<SavedBug, String> {
         let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
         bug::write_bug(bugs_root, now_ms, &self.rec, note, state)
     }

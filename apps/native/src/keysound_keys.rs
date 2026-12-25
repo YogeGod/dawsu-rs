@@ -301,9 +301,7 @@ fn duplicate_selected_notes(app: &mut Application, roll: &mut roll::Roll) {
     }
 }
 
-type TargetNotes = (u64, Vec<usize>, Vec<(f64, u8)>);
-
-fn target_notes_preserving_selection(roll: &roll::Roll, fallback_all: bool) -> Option<TargetNotes> {
+fn target_notes_preserving_selection(roll: &roll::Roll, fallback_all: bool) -> Option<(u64, Vec<usize>)> {
     let track_id = roll.track_id()?;
     let track = roll.summary.as_deref().and_then(keysounds::Summary::active)?;
     let selected = roll.selected_indices();
@@ -317,45 +315,37 @@ fn target_notes_preserving_selection(roll: &roll::Roll, fallback_all: bool) -> O
     if indices.is_empty() {
         return None;
     }
-    let pairs = track.notes.iter().filter(|n| indices.contains(&n.index)).map(|n| (n.start_ms, n.pitch)).collect();
-    Some((track_id, indices, pairs))
+    Some((track_id, indices))
+}
+
+/// The start and pitch each note of `indices` will have after an edit, so [`select_matching_notes`]
+/// finds it again.
+fn placed_notes(roll: &roll::Roll, indices: &[usize], after_edit: impl Fn(&keysounds::Note) -> (f64, u8)) -> Vec<(f64, u8)> {
+    let Some(track) = roll.summary.as_deref().and_then(keysounds::Summary::active) else {
+        return Vec::new();
+    };
+    track.notes.iter().filter(|n| indices.contains(&n.index)).map(after_edit).collect()
 }
 
 fn nudge_selected_notes(app: &mut Application, roll: &mut roll::Roll, delta_ms: f64) {
-    let Some((track_id, indices, _)) = target_notes_preserving_selection(roll, false) else {
+    let Some((track_id, indices)) = target_notes_preserving_selection(roll, false) else {
         return;
     };
-    let placed: Vec<(f64, u8)> = roll
-        .summary
-        .as_deref()
-        .and_then(keysounds::Summary::active)
-        .map(|t| t.notes.iter().filter(|n| indices.contains(&n.index)).map(|n| ((n.start_ms + delta_ms).round().max(0.0), n.pitch)).collect())
-        .unwrap_or_default();
+    let placed = placed_notes(roll, &indices, |n| ((n.start_ms + delta_ms).round().max(0.0), n.pitch));
     if roll.send(app, serde_json::json!({ "kind": "nudge_notes", "trackId": track_id, "noteIndices": indices, "deltaMs": delta_ms })) {
         select_matching_notes(roll, &placed);
     }
 }
 
 fn nudge_selected_edges(app: &mut Application, roll: &mut roll::Roll, delta_start_ms: f64, delta_end_ms: f64) {
-    let Some((track_id, indices, _)) = target_notes_preserving_selection(roll, false) else {
+    let Some((track_id, indices)) = target_notes_preserving_selection(roll, false) else {
         return;
     };
-    let placed: Vec<(f64, u8)> = roll
-        .summary
-        .as_deref()
-        .and_then(keysounds::Summary::active)
-        .map(|t| {
-            t.notes
-                .iter()
-                .filter(|n| indices.contains(&n.index))
-                .map(|n| {
-                    let max_start = (n.end_ms - keysounds::NOTE_FLOOR_MS).max(0.0);
-                    let start = if delta_start_ms != 0.0 { (n.start_ms + delta_start_ms).round().clamp(0.0, max_start) } else { n.start_ms };
-                    (start, n.pitch)
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let placed = placed_notes(roll, &indices, |n| {
+        let max_start = (n.end_ms - keysounds::NOTE_FLOOR_MS).max(0.0);
+        let start = if delta_start_ms != 0.0 { (n.start_ms + delta_start_ms).round().clamp(0.0, max_start) } else { n.start_ms };
+        (start, n.pitch)
+    });
     if roll.send(
         app,
         serde_json::json!({ "kind": "nudge_note_edges", "trackId": track_id, "noteIndices": indices, "deltaStartMs": delta_start_ms, "deltaEndMs": delta_end_ms }),
@@ -365,15 +355,10 @@ fn nudge_selected_edges(app: &mut Application, roll: &mut roll::Roll, delta_star
 }
 
 fn transpose_selected_notes(app: &mut Application, roll: &mut roll::Roll, semitones: i32) {
-    let Some((track_id, indices, _)) = target_notes_preserving_selection(roll, false) else {
+    let Some((track_id, indices)) = target_notes_preserving_selection(roll, false) else {
         return;
     };
-    let placed: Vec<(f64, u8)> = roll
-        .summary
-        .as_deref()
-        .and_then(keysounds::Summary::active)
-        .map(|t| t.notes.iter().filter(|n| indices.contains(&n.index)).map(|n| (n.start_ms, (i32::from(n.pitch) + semitones).clamp(0, 127) as u8)).collect())
-        .unwrap_or_default();
+    let placed = placed_notes(roll, &indices, |n| (n.start_ms, (i32::from(n.pitch) + semitones).clamp(0, 127) as u8));
     if roll.send(app, serde_json::json!({ "kind": "transpose_notes", "trackId": track_id, "noteIndices": indices, "semitones": semitones })) {
         select_matching_notes(roll, &placed);
         if app.preferences().audition
@@ -386,34 +371,30 @@ fn transpose_selected_notes(app: &mut Application, roll: &mut roll::Roll, semito
 }
 
 fn adjust_selected_velocities(app: &mut Application, roll: &mut roll::Roll, delta: i32) {
-    let Some((track_id, indices, pairs)) = target_notes_preserving_selection(roll, false) else {
+    let Some((track_id, indices)) = target_notes_preserving_selection(roll, false) else {
         return;
     };
+    let placed = placed_notes(roll, &indices, |n| (n.start_ms, n.pitch));
     if roll.send(app, serde_json::json!({ "kind": "adjust_velocities", "trackId": track_id, "noteIndices": indices, "delta": delta })) {
-        select_matching_notes(roll, &pairs);
+        select_matching_notes(roll, &placed);
     }
 }
 
 fn quantize_notes_at_snap(app: &mut Application, roll: &mut roll::Roll, snap: &keysounds::SnapScene) {
-    let Some((track_id, indices, _)) = target_notes_preserving_selection(roll, true) else {
+    let Some((track_id, indices)) = target_notes_preserving_selection(roll, true) else {
         return;
     };
     // Q snaps with Snap off too.
     let snap = keysounds::SnapScene { snap: true, ..snap.clone() };
     let had_selection = !roll.selected_indices().is_empty();
-    let placed: Vec<(f64, u8)> = roll
-        .summary
-        .as_deref()
-        .and_then(keysounds::Summary::active)
-        .map(|t| t.notes.iter().filter(|n| indices.contains(&n.index)).map(|n| (snap.nearest(n.start_ms), n.pitch)).collect())
-        .unwrap_or_default();
+    let placed = placed_notes(roll, &indices, |n| (snap.nearest(n.start_ms), n.pitch));
     if roll.send(app, serde_json::json!({ "kind": "quantize_notes", "trackId": track_id, "noteIndices": indices })) && had_selection {
         select_matching_notes(roll, &placed);
     }
 }
 
 fn split_at_playhead(app: &mut Application, roll: &mut roll::Roll) {
-    let Some((track_id, indices, _)) = target_notes_preserving_selection(roll, true) else {
+    let Some((track_id, indices)) = target_notes_preserving_selection(roll, true) else {
         return;
     };
     let split_ms = app.position_ms().round().max(0.0);

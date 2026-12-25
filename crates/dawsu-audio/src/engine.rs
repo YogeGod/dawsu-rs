@@ -16,7 +16,7 @@ use crate::output::{OutputBackend, OutputDevice, OutputStream, UNSUPPORTED_SAMPL
 use crate::ring::{SpscConsumer, SpscProducer};
 use crate::stream_render::{CMD_RING_CAPACITY, Command, RETIRE_FX_CAPACITY, RETIRE_LIVE_CAPACITY, Retired, SpectrumTap, build_render_parts};
 use crate::stretcher::clamp_sync_rate_ratio;
-use crate::telemetry::{AudioTelemetry, AudioTelemetryHandle, LISTEN_PROGRESS_IDLE, pack_listen_progress, unpack_f32_pair, unpack_listen_progress};
+use crate::telemetry::{AudioTelemetry, AudioTelemetryHandle, LISTEN_PROGRESS_IDLE, pack_listen_progress, unpack_listen_progress};
 #[cfg(windows)]
 use crate::wasapi_low_latency;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -387,10 +387,6 @@ impl AudioEngine {
         self.set_fx_graph(None);
     }
 
-    pub fn pdc_latency_samples(&self) -> u32 {
-        self.telemetry.pdc_latency_samples.load(Ordering::Relaxed)
-    }
-
     /// Plays `clip` in place of the current Listen clip; `None` stops Listen.
     pub fn listen(&self, clip: Option<Arc<AudioClip>>) {
         self.listen_from(clip, 0.0, false);
@@ -488,18 +484,6 @@ impl AudioEngine {
         (master, song, hitsounds)
     }
 
-    pub fn stereo_peaks(&self) -> (f32, f32) {
-        unpack_f32_pair(self.telemetry.master_peak_lr.load(Ordering::Relaxed))
-    }
-
-    pub fn stereo_rms(&self) -> (f32, f32) {
-        unpack_f32_pair(self.telemetry.master_rms_lr.load(Ordering::Relaxed))
-    }
-
-    pub fn phase_correlation(&self) -> f32 {
-        f32::from_bits(self.telemetry.phase_corr.load(Ordering::Relaxed))
-    }
-
     pub fn underruns(&self) -> u64 {
         self.telemetry.underruns.load(Ordering::Relaxed)
     }
@@ -514,10 +498,6 @@ impl AudioEngine {
 
     pub fn output_latency_ms(&self) -> f64 {
         self.telemetry.output_latency_ms()
-    }
-
-    pub fn callback_samples(&self) -> u64 {
-        self.telemetry.callback_samples.load(Ordering::Relaxed)
     }
 
     pub fn is_playing(&self) -> bool {

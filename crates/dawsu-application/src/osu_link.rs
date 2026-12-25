@@ -267,41 +267,7 @@ fn try_read_mtipc() -> Option<(String, String)> {
 /// The first visible osu!stable window: its handle and title.
 #[cfg(windows)]
 fn find_osu_window() -> Option<(isize, String)> {
-    use std::ffi::OsString;
-    use std::os::windows::ffi::OsStringExt;
-
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        fn EnumWindows(cb: unsafe extern "system" fn(isize, isize) -> i32, lparam: isize) -> i32;
-        fn GetWindowTextW(hwnd: isize, buf: *mut u16, max: i32) -> i32;
-        fn IsWindowVisible(hwnd: isize) -> i32;
-    }
-
-    unsafe extern "system" fn callback(hwnd: isize, lparam: isize) -> i32 {
-        unsafe {
-            if IsWindowVisible(hwnd) == 0 {
-                return 1;
-            }
-            let mut buf = [0u16; 512];
-            let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
-            if len <= 0 {
-                return 1;
-            }
-            let title = OsString::from_wide(&buf[..len as usize]).to_string_lossy().into_owned();
-            if title.starts_with("osu!  - ") || title.starts_with("osu! - ") {
-                let slot = &mut *(lparam as *mut Option<(isize, String)>);
-                *slot = Some((hwnd, title));
-                return 0;
-            }
-            1
-        }
-    }
-
-    let mut found: Option<(isize, String)> = None;
-    unsafe {
-        EnumWindows(callback, (&mut found as *mut Option<(isize, String)>) as isize);
-    }
-    found
+    Win32Windows.windows().into_iter().find(|(_, title)| strip_osu_window_prefix(title).is_some())
 }
 
 /// A window title is another process's text: never let it name a path outside one set folder.

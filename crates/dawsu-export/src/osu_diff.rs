@@ -290,37 +290,18 @@ where
 }
 
 fn push_myers_or_fallback(a: &[String], b: &[String], offset_a: usize, offset_b: usize, out: &mut Vec<RawEdit>) {
-    let mut p = 0usize;
-    let min_len = a.len().min(b.len());
-    while p < min_len && a[p] == b[p] {
-        p += 1;
-    }
-    let mut s = 0usize;
-    while s < (a.len() - p) && s < (b.len() - p) && a[a.len() - 1 - s] == b[b.len() - 1 - s] {
-        s += 1;
-    }
-    let ra = &a[p..a.len() - s];
-    let rb = &b[p..b.len() - s];
-    let oa = offset_a + p;
-    let ob = offset_b + p;
-    if ra.is_empty() {
-        out.extend((0..rb.len()).map(|j| RawEdit::Added(ob + j)));
-        return;
-    }
-    if rb.is_empty() {
-        out.extend((0..ra.len()).map(|i| RawEdit::Removed(oa + i)));
-        return;
-    }
     const MAX_MYERS_D: usize = 512;
-    let edits = myers_diff(ra, rb, MAX_MYERS_D).unwrap_or_else(|| fallback_diff(ra, rb));
+    let edits = myers_diff(a, b, MAX_MYERS_D).unwrap_or_else(|| fallback_diff(a, b));
     for edit in edits {
         match edit {
-            RawEdit::Removed(i) => out.push(RawEdit::Removed(oa + i)),
-            RawEdit::Added(j) => out.push(RawEdit::Added(ob + j)),
+            RawEdit::Removed(i) => out.push(RawEdit::Removed(offset_a + i)),
+            RawEdit::Added(j) => out.push(RawEdit::Added(offset_b + j)),
         }
     }
 }
 
+/// Skips equal lines at both ends, splits the rest at lines whose key occurs once on each side,
+/// and diffs the gaps between them the same way. Below `MAX_ANCHOR_DEPTH` a gap is compared directly.
 fn diff_with_patience<'a, F>(a: &'a [String], b: &'a [String], offset_a: usize, offset_b: usize, depth: u8, key: F, out: &mut Vec<RawEdit>)
 where
     F: Copy + Fn(&'a str) -> &'a str,
@@ -346,22 +327,15 @@ where
         out.extend((0..ra.len()).map(|i| RawEdit::Removed(oa + i)));
         return;
     }
-    let anchors = patience_anchors(ra, rb, key);
+    const MAX_ANCHOR_DEPTH: u8 = 2;
+    let anchors = if depth <= MAX_ANCHOR_DEPTH { patience_anchors(ra, rb, key) } else { Vec::new() };
     if anchors.is_empty() {
         push_myers_or_fallback(ra, rb, oa, ob, out);
         return;
     }
     let (mut prev_a, mut prev_b) = (0usize, 0usize);
     for (ai, bj) in anchors {
-        let gap_a = &ra[prev_a..ai];
-        let gap_b = &rb[prev_b..bj];
-        if !gap_a.is_empty() || !gap_b.is_empty() {
-            if depth < 2 && !gap_a.is_empty() && !gap_b.is_empty() {
-                diff_with_patience(gap_a, gap_b, oa + prev_a, ob + prev_b, depth + 1, key, out);
-            } else {
-                push_myers_or_fallback(gap_a, gap_b, oa + prev_a, ob + prev_b, out);
-            }
-        }
+        diff_with_patience(&ra[prev_a..ai], &rb[prev_b..bj], oa + prev_a, ob + prev_b, depth + 1, key, out);
         if ra[ai] != rb[bj] {
             out.push(RawEdit::Removed(oa + ai));
             out.push(RawEdit::Added(ob + bj));
@@ -369,15 +343,7 @@ where
         prev_a = ai + 1;
         prev_b = bj + 1;
     }
-    let tail_a = &ra[prev_a..];
-    let tail_b = &rb[prev_b..];
-    if !tail_a.is_empty() || !tail_b.is_empty() {
-        if depth < 2 && !tail_a.is_empty() && !tail_b.is_empty() {
-            diff_with_patience(tail_a, tail_b, oa + prev_a, ob + prev_b, depth + 1, key, out);
-        } else {
-            push_myers_or_fallback(tail_a, tail_b, oa + prev_a, ob + prev_b, out);
-        }
-    }
+    diff_with_patience(&ra[prev_a..], &rb[prev_b..], oa + prev_a, ob + prev_b, depth + 1, key, out);
 }
 
 struct SectionBucket {
