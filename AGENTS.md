@@ -24,6 +24,11 @@ Repo rules for coding agents. Cross-platform (Windows, macOS, Linux), LF line en
 - **One-command gate:** `node tools/verify-handoff.mjs --auto`. It lints the workspace and tests only the crates the change can break. After a green run on a clean commit, the next run on that branch checks only what changed since. GitHub runs every step in full on each PR and on `main`. For a release, leave out `--auto` to check everything. See `.agents/skills/verify-dawsu/SKILL.md` for individual commands and corpus rules.
 - **Single gate owner:** Implementer runs targeted tests during TDD + the gate once before handoff; `/ready-review` runs touched tests only unless editing code; orchestrator skips re-running an unchanged green gate.
 - **Save waiting time (owner, 2026-12-23).** Commit first, then start the review while the gate runs. Collect all review fixes into one commit before the next gate run. Merge `main` into a branch only for a conflict or a change you need, never just to be up to date.
+- **Fewer, bigger test runs.** From 11 to 25 December, test commands took about 55 hours and full gates 21. In the runs that reported it, the tests themselves ran for 4.8 of 49.7 hours; most of the rest was compiling, linking and waiting.
+  1. Finish the edits that belong together, then run one command with every changed crate in it (`cargo nextest run -p <a> -p <b>`), not one command per edit or per crate.
+  2. Between edits to one crate, add `--lib` (or `--test <name>`), so only that test program is linked. Run the crate's full tests once before the gate.
+  3. Start the gate when those tests pass and the format check is clean: 40 of 186 gates failed and cost about 7 hours.
+  4. Do not poll a running build with `sleep`. Wait for its notification.
 - **At most two reviews per merge (owner, 2026-12-23).** This replaces the re-review rules of the global `AGENTS.md` and of `/ready-review` in this repo.
   1. **One full review**, when the code compiles and the tests of the changed parts pass, not earlier.
   2. **One short second review** that reads only the fixes. Skip it when the fixes change only tests, comments or wording.
