@@ -109,7 +109,7 @@ fn slot_key(row_slot: Option<&str>, slot: &SampleIdentity) -> Option<String> {
 }
 
 impl DrumView {
-    pub(crate) fn preset_action(&mut self, app: &mut Application, expected_map: &Path, action: PresetAction) -> Result<bool, String> {
+    pub(crate) fn preset_action(&mut self, app: &mut Application, expected_map: &Path, action: PresetAction) -> Result<(), String> {
         match action {
             PresetAction::Refresh => app.refresh_sample_presets()?,
             PresetAction::Apply { id } => {
@@ -150,7 +150,7 @@ impl DrumView {
                 app.request_preset_write(move |root| export_with_samples(root, map, &rows, &id, &path))?;
             }
         }
-        Ok(false)
+        Ok(())
     }
 
     /// The active drum map with no samples, and each of its rows with a lane as (lane key,

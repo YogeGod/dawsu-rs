@@ -6,6 +6,7 @@
 //! and shuts down cleanly within 250 ms on [`Drop`].
 
 use crate::protocol::{ExternalHitDelta, TosuSnapshot, parse_precise_json, parse_v2_json};
+use dawsu_hitsounding::drums::base64_encode;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -557,29 +558,6 @@ fn sha1(bytes: &[u8]) -> [u8; 20] {
     let mut out = [0u8; 20];
     for (dst, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(h) {
         *dst = word.to_be_bytes();
-    }
-    out
-}
-
-fn base64_encode(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let b0 = usize::from(chunk[0]);
-        let b1 = usize::from(chunk.get(1).copied().unwrap_or(0));
-        let b2 = usize::from(chunk.get(2).copied().unwrap_or(0));
-        out.push(TABLE[b0 >> 2] as char);
-        out.push(TABLE[((b0 & 0x03) << 4) | (b1 >> 4)] as char);
-        if chunk.len() > 1 {
-            out.push(TABLE[((b1 & 0x0f) << 2) | (b2 >> 6)] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(TABLE[b2 & 0x3f] as char);
-        } else {
-            out.push('=');
-        }
     }
     out
 }

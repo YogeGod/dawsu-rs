@@ -4,8 +4,10 @@
 
 use crate::decompile::{Decompiled, decompile};
 use crate::model::{Hitsounds, LaneSource, Moment, ObjectId, Place, SliderBody, TickOwner, legacy_sample};
-use crate::rules::{resolve_one, saved_volume};
-use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, SliderSound, Sound};
+use crate::rules::{resolve_one, saved_volume, set_word, sound_word};
+#[cfg(test)]
+use dawsu_foundation::Hitsound;
+use dawsu_foundation::{SampleIdentity, SampleSet, Sound};
 use dawsu_osu_format::{FolderIndex, OsuFile};
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
@@ -63,22 +65,9 @@ fn format_sample(sample: &SampleIdentity) -> String {
     match sample {
         SampleIdentity::File(name) => name.clone(),
         SampleIdentity::Standard { set, sound, index } => {
-            let set_name = match set {
-                SampleSet::Normal => "normal",
-                SampleSet::Soft => "soft",
-                SampleSet::Drum => "drum",
-            };
-            let sound_name = match sound {
-                Sound::Hit(Hitsound::Normal) => "hitnormal",
-                Sound::Hit(Hitsound::Whistle) => "hitwhistle",
-                Sound::Hit(Hitsound::Finish) => "hitfinish",
-                Sound::Hit(Hitsound::Clap) => "hitclap",
-                Sound::Slider(SliderSound::Slide) => "sliderslide",
-                Sound::Slider(SliderSound::Whistle) => "sliderwhistle",
-                Sound::Slider(SliderSound::Tick) => "slidertick",
-            };
+            let (set, sound) = (set_word(*set), sound_word(*sound));
             let idx = index.get();
-            if idx == 0 { format!("{set_name}-{sound_name}") } else { format!("{set_name}-{sound_name}{idx}") }
+            if idx == 0 { format!("{set}-{sound}") } else { format!("{set}-{sound}{idx}") }
         }
     }
 }

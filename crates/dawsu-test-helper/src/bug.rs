@@ -13,7 +13,7 @@ use dawsu_foundation::safe_write;
 use image::codecs::gif::{GifEncoder, Repeat};
 use image::{Delay, Frame, RgbaImage, imageops};
 use serde::{Deserialize, Serialize};
-use std::fmt;
+use std::fmt::Display;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -81,28 +81,12 @@ pub struct BugMeta {
     pub gif: Option<[u32; 2]>,
 }
 
-/// Why a bug folder could not be written.
-#[derive(Debug)]
-pub enum BugError {
-    Io(String),
-    Image(String),
+fn folder_error(e: impl Display) -> String {
+    format!("the bug folder could not be written: {e}")
 }
 
-impl fmt::Display for BugError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            BugError::Io(e) => write!(f, "the bug folder could not be written: {e}"),
-            BugError::Image(e) => write!(f, "the GIF could not be made: {e}"),
-        }
-    }
-}
-
-impl std::error::Error for BugError {}
-
-impl From<dawsu_foundation::Error> for BugError {
-    fn from(e: dawsu_foundation::Error) -> BugError {
-        BugError::Io(e.to_string())
-    }
+fn gif_error(e: impl Display) -> String {
+    format!("the GIF could not be made: {e}")
 }
 
 /// A saved bug: its id (the folder name) and folder.
@@ -114,25 +98,25 @@ pub struct SavedBug {
 
 /// Makes a new folder `bugs_root\<utc-ms>` (13 digits) from `now_ms`, one millisecond later
 /// while the name is taken; an existing folder is never reused.
-fn new_bug_dir(bugs_root: &Path, now_ms: u64) -> Result<SavedBug, BugError> {
-    std::fs::create_dir_all(bugs_root).map_err(|e| BugError::Io(e.to_string()))?;
+fn new_bug_dir(bugs_root: &Path, now_ms: u64) -> Result<SavedBug, String> {
+    std::fs::create_dir_all(bugs_root).map_err(folder_error)?;
     for ms in now_ms..now_ms + 1000 {
         let id = format!("{ms:013}");
         let dir = bugs_root.join(&id);
         match std::fs::create_dir(&dir) {
             Ok(()) => return Ok(SavedBug { id, dir }),
             Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(BugError::Io(e.to_string())),
+            Err(e) => return Err(folder_error(e)),
         }
     }
-    Err(BugError::Io("no free bug folder name".into()))
+    Err(folder_error("no free bug folder name"))
 }
 
 /// The GIF of the pictures: 4 per second, looping, downscaled to [`GIF_MAX_WIDTH`] only when
 /// wider. Pictures of another size than the first (the window was resized) are scaled to it.
 /// Returns the bytes and the GIF's size.
-pub fn make_gif(frames: &[ClipFrame]) -> Result<(Vec<u8>, [u32; 2]), BugError> {
-    let first = frames.first().ok_or_else(|| BugError::Image("no pictures".into()))?;
+pub fn make_gif(frames: &[ClipFrame]) -> Result<(Vec<u8>, [u32; 2]), String> {
+    let first = frames.first().ok_or_else(|| gif_error("no pictures"))?;
     let size = if first.width > GIF_MAX_WIDTH {
         [GIF_MAX_WIDTH, ((first.height as u64 * GIF_MAX_WIDTH as u64) / first.width as u64).max(1) as u32]
     } else {
@@ -141,13 +125,13 @@ pub fn make_gif(frames: &[ClipFrame]) -> Result<(Vec<u8>, [u32; 2]), BugError> {
     let mut bytes = Vec::new();
     {
         let mut encoder = GifEncoder::new_with_speed(&mut bytes, GIF_SPEED);
-        encoder.set_repeat(Repeat::Infinite).map_err(|e| BugError::Image(e.to_string()))?;
+        encoder.set_repeat(Repeat::Infinite).map_err(gif_error)?;
         for frame in frames {
-            let img = image::load_from_memory_with_format(&frame.png, image::ImageFormat::Png).map_err(|e| BugError::Image(e.to_string()))?.to_rgba8();
+            let img = image::load_from_memory_with_format(&frame.png, image::ImageFormat::Png).map_err(gif_error)?.to_rgba8();
             let img: RgbaImage =
                 if img.dimensions() == (size[0], size[1]) { img } else { imageops::resize(&img, size[0], size[1], imageops::FilterType::Triangle) };
             let delay = Delay::from_numer_denom_ms(SHOT_EVERY_MS as u32, 1);
-            encoder.encode_frame(Frame::from_parts(img, 0, 0, delay)).map_err(|e| BugError::Image(e.to_string()))?;
+            encoder.encode_frame(Frame::from_parts(img, 0, 0, delay)).map_err(gif_error)?;
         }
     }
     Ok((bytes, size))
@@ -167,14 +151,14 @@ fn note_text(id: &str, note: &str, end: Option<EndReason>) -> String {
 
 /// Writes the recording `rec` with the owner's `note` and the app `state` into a new folder
 /// under `bugs_root` (named from `now_ms`). Writes only pictures, the GIF and three text files.
-pub fn write_bug(bugs_root: &Path, now_ms: u64, rec: &Recorder, note: &str, state: &AppState) -> Result<SavedBug, BugError> {
+pub fn write_bug(bugs_root: &Path, now_ms: u64, rec: &Recorder, note: &str, state: &AppState) -> Result<SavedBug, String> {
     let gif = if rec.frames().is_empty() { None } else { Some(make_gif(rec.frames())?) };
     let saved = new_bug_dir(bugs_root, now_ms)?;
     let dir = &saved.dir;
     let mut frames = Vec::with_capacity(rec.frames().len());
     for (i, frame) in rec.frames().iter().enumerate() {
         let file = frame_file(i);
-        safe_write::create(&dir.join(&file), &frame.png)?;
+        safe_write::create(&dir.join(&file), &frame.png).map_err(folder_error)?;
         frames.push(FrameMeta {
             file,
             width: frame.width,
@@ -185,7 +169,7 @@ pub fn write_bug(bugs_root: &Path, now_ms: u64, rec: &Recorder, note: &str, stat
         });
     }
     if let Some((bytes, _)) = &gif {
-        safe_write::create(&dir.join("clip.gif"), bytes)?;
+        safe_write::create(&dir.join("clip.gif"), bytes).map_err(folder_error)?;
     }
     let box_pixels = rec.frames().first().and_then(|f| pixel_box(rec.box_points(), f.pixels_per_point, [u32::MAX, u32::MAX]));
     let meta = BugMeta {
@@ -201,9 +185,9 @@ pub fn write_bug(bugs_root: &Path, now_ms: u64, rec: &Recorder, note: &str, stat
         frames,
         gif: gif.as_ref().map(|(_, size)| *size),
     };
-    safe_write::create(&dir.join("note.md"), note_text(&saved.id, note, rec.end()).as_bytes())?;
-    safe_write::create(&dir.join("state.json"), &serde_json::to_vec_pretty(state).expect("state serializes"))?;
-    safe_write::create(&dir.join("meta.json"), &serde_json::to_vec_pretty(&meta).expect("meta serializes"))?;
+    safe_write::create(&dir.join("note.md"), note_text(&saved.id, note, rec.end()).as_bytes()).map_err(folder_error)?;
+    safe_write::create(&dir.join("state.json"), &serde_json::to_vec_pretty(state).expect("state serializes")).map_err(folder_error)?;
+    safe_write::create(&dir.join("meta.json"), &serde_json::to_vec_pretty(&meta).expect("meta serializes")).map_err(folder_error)?;
     Ok(saved)
 }
 

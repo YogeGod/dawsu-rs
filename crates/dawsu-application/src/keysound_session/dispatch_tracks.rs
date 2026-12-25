@@ -68,34 +68,10 @@ pub(super) fn handle_track_action(app: &mut Application, kind: &str, track_id: O
         "toggle_solo" => crate::keysound_color::toggle_track_flag(app, track_id, true)?,
         "set_track_color" => crate::keysound_color::set_track_color(app, track_id, payload)?,
         "set_note_colors" => crate::keysound_color::set_note_colors(app, track_id, payload)?,
-        "scan_vst3" => {
-            app.scan_vst3_plugins(&[])?;
-        }
         "open_editor" => {
             let id = track_id.ok_or("Missing trackId")?;
             let instance = app.keysound.keysound_history.track_instances.get(&id).cloned().ok_or("Load a VST3 instrument on this track first.")?;
             app.plugins.vst3.open_editor(&instance).map_err(|e| e.to_string())?;
-        }
-        "load_vst3" => {
-            let id = track_id.ok_or("Missing trackId")?;
-            let plugin_path = payload.get("pluginPath").and_then(|v| v.as_str()).ok_or("Missing pluginPath")?;
-            let plugin_uid = payload.get("pluginUid").and_then(|v| v.as_str()).map(|s| s.to_string());
-            let plugin_name = payload.get("pluginName").and_then(|v| v.as_str()).unwrap_or("VST3 Instrument");
-            let sr = app.live_sample_rate();
-            let loaded = app.plugins.vst3.load_instrument_at_rate(PathBuf::from(plugin_path), plugin_uid.clone(), sr).map_err(|e| e.to_string())?;
-            if let Some(prev_inst) = app.keysound.keysound_history.track_instances.insert(id, loaded.id.clone()) {
-                app.detach_keysound_vst_track(id);
-                let _ = app.plugins.vst3.unload_plugin(&prev_inst);
-            }
-            app.attach_keysound_vst3_slot(id, &loaded.id);
-            let state = app.plugins.vst3.get_plugin_state(&loaded.id).ok();
-            if let Some(track) = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id) {
-                track.instrument.name = format!("{plugin_name} ({})", loaded.id);
-                track.instrument.soundfont_path = Some(plugin_path.to_string());
-                track.instrument.vst3_plugin_uid = plugin_uid;
-                track.instrument.vst3_state_b64 = state;
-            }
-            app.keysound.keysound_history.active_track_id = Some(id);
         }
         "load_soundfont" => {
             let id = track_id.ok_or("Missing trackId")?;

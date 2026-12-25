@@ -2,8 +2,7 @@
 //! operations for merged rows in Drums view.
 
 use crate::drum_view::DrumRowGroups;
-use dawsu_editor::Selection;
-use dawsu_editor::tools::{PointerInput, PointerSurface, TimeRange, ToolPreview, ToolTarget};
+use dawsu_editor::tools::{PointerInput, PointerSurface, ToolTarget};
 use dawsu_editor_composer::{Composer, HitKey};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SongTime, Sound};
 use dawsu_hitsounding::lazer::control_points::{CONTROL_POINT_LENIENCY, ControlPoints};
@@ -239,6 +238,65 @@ pub(crate) struct DrumRowTarget<'a> {
     pub move_stroke: &'a mut Option<DrumMoveStroke>,
 }
 
+/// The `ToolTarget` methods that rows do not change: they go straight to `self.composer`. Shared
+/// with the Hitsounds view's `SamplesRowTarget`.
+macro_rules! pass_to_composer {
+    () => {
+        fn item_time(&self, item: &HitKey) -> SongTime {
+            ToolTarget::item_time(self.composer, item)
+        }
+
+        fn selection(&mut self) -> &mut dawsu_editor::Selection<HitKey> {
+            ToolTarget::selection(self.composer)
+        }
+
+        fn snap(&self, time: SongTime) -> SongTime {
+            ToolTarget::snap(self.composer, time)
+        }
+
+        fn snap_steps(&self, from: SongTime, to: SongTime) -> Vec<SongTime> {
+            ToolTarget::snap_steps(self.composer, from, to)
+        }
+
+        fn snap_offset(&self, from: SongTime, raw_ms: f64) -> f64 {
+            ToolTarget::snap_offset(self.composer, from, raw_ms)
+        }
+
+        fn snap_offset_relative(&self, from: SongTime, raw_ms: f64) -> f64 {
+            ToolTarget::snap_offset_relative(self.composer, from, raw_ms)
+        }
+
+        fn set_values(&mut self, values: &[(HitKey, i32)]) {
+            ToolTarget::set_values(self.composer, values);
+        }
+
+        fn insert_value(&self) -> i32 {
+            ToolTarget::insert_value(self.composer)
+        }
+
+        fn audition(&mut self, item: &HitKey) {
+            ToolTarget::audition(self.composer, item);
+        }
+
+        fn pan(&mut self, delta_ms: f64, delta_rows: f64) {
+            ToolTarget::pan(self.composer, delta_ms, delta_rows);
+        }
+
+        fn set_range(&mut self, range: Option<dawsu_editor::tools::TimeRange>) {
+            ToolTarget::set_range(self.composer, range);
+        }
+
+        fn open_tool_picker(&mut self, at: &PointerInput) {
+            ToolTarget::open_tool_picker(self.composer, at);
+        }
+
+        fn show_preview(&mut self, preview: dawsu_editor::tools::ToolPreview) {
+            ToolTarget::show_preview(self.composer, preview);
+        }
+    };
+}
+pub(crate) use pass_to_composer;
+
 impl ToolTarget for DrumRowTarget<'_> {
     type Item = HitKey;
 
@@ -304,29 +362,7 @@ impl ToolTarget for DrumRowTarget<'_> {
         keys
     }
 
-    fn item_time(&self, item: &HitKey) -> SongTime {
-        ToolTarget::item_time(self.composer, item)
-    }
-
-    fn selection(&mut self) -> &mut Selection<HitKey> {
-        ToolTarget::selection(self.composer)
-    }
-
-    fn snap(&self, time: SongTime) -> SongTime {
-        ToolTarget::snap(self.composer, time)
-    }
-
-    fn snap_steps(&self, from: SongTime, to: SongTime) -> Vec<SongTime> {
-        ToolTarget::snap_steps(self.composer, from, to)
-    }
-
-    fn snap_offset(&self, from: SongTime, raw_ms: f64) -> f64 {
-        ToolTarget::snap_offset(self.composer, from, raw_ms)
-    }
-
-    fn snap_offset_relative(&self, from: SongTime, raw_ms: f64) -> f64 {
-        ToolTarget::snap_offset_relative(self.composer, from, raw_ms)
-    }
+    pass_to_composer!();
 
     fn begin(&mut self, label: &str) {
         *self.move_stroke = None;
@@ -528,17 +564,9 @@ impl ToolTarget for DrumRowTarget<'_> {
         *self.move_stroke = None;
     }
 
-    fn set_values(&mut self, values: &[(HitKey, i32)]) {
-        ToolTarget::set_values(self.composer, values);
-    }
-
     fn set_hit_values(&mut self, values: &[(HitKey, i32)]) {
         *self.move_stroke = None;
         ToolTarget::set_hit_values(self.composer, values);
-    }
-
-    fn insert_value(&self) -> i32 {
-        ToolTarget::insert_value(self.composer)
     }
 
     fn toggle_listen_mute(&mut self, item: &HitKey) {
@@ -564,26 +592,6 @@ impl ToolTarget for DrumRowTarget<'_> {
             }
         }
         self.composer.listen_version += 1;
-    }
-
-    fn audition(&mut self, item: &HitKey) {
-        ToolTarget::audition(self.composer, item);
-    }
-
-    fn pan(&mut self, delta_ms: f64, delta_rows: f64) {
-        ToolTarget::pan(self.composer, delta_ms, delta_rows);
-    }
-
-    fn set_range(&mut self, range: Option<TimeRange>) {
-        ToolTarget::set_range(self.composer, range);
-    }
-
-    fn open_tool_picker(&mut self, at: &PointerInput) {
-        ToolTarget::open_tool_picker(self.composer, at);
-    }
-
-    fn show_preview(&mut self, preview: ToolPreview) {
-        ToolTarget::show_preview(self.composer, preview);
     }
 }
 

@@ -254,51 +254,39 @@ fn try_bump_same_pitch_note_on_shm(events: &mut [ShmEvent], i: usize, ch: u8, pi
     let Some(first_offset) = events[i].offset.checked_add(1).filter(|&o| o <= max_offset) else {
         return;
     };
-    let mut prev_offset = first_offset;
-    let mut prev_is_on = true;
-    for ev in &events[i + 1..] {
-        if (ev.status & 0x0F) != ch || (ev.data1 & 0x7F) != pitch {
-            continue;
+    // The first round only checks that everything fits; the second one writes.
+    for write in [false, true] {
+        if write {
+            events[i].offset = first_offset;
         }
-        let cur_is_off = is_note_off(ev.status, ev.data2);
-        let cur_is_on = is_note_on(ev.status, ev.data2);
-        if !cur_is_off && !cur_is_on {
-            continue;
-        }
-        let min_cur = if prev_is_on && cur_is_off {
-            match prev_offset.checked_add(1) {
-                Some(v) if v <= max_offset => v,
-                _ => return,
+        let mut prev_offset = first_offset;
+        let mut prev_is_on = true;
+        for ev in &mut events[i + 1..] {
+            if (ev.status & 0x0F) != ch || (ev.data1 & 0x7F) != pitch {
+                continue;
             }
-        } else {
-            prev_offset
-        };
-        if ev.offset >= min_cur {
-            break;
+            let cur_is_off = is_note_off(ev.status, ev.data2);
+            let cur_is_on = is_note_on(ev.status, ev.data2);
+            if !cur_is_off && !cur_is_on {
+                continue;
+            }
+            let min_cur = if prev_is_on && cur_is_off {
+                match prev_offset.checked_add(1) {
+                    Some(v) if v <= max_offset => v,
+                    _ => return,
+                }
+            } else {
+                prev_offset
+            };
+            if ev.offset >= min_cur {
+                break;
+            }
+            if write {
+                ev.offset = min_cur;
+            }
+            prev_offset = min_cur;
+            prev_is_on = cur_is_on;
         }
-        prev_offset = min_cur;
-        prev_is_on = cur_is_on;
-    }
-
-    let mut prev_offset = first_offset;
-    events[i].offset = prev_offset;
-    let mut prev_is_on = true;
-    for ev in &mut events[i + 1..] {
-        if (ev.status & 0x0F) != ch || (ev.data1 & 0x7F) != pitch {
-            continue;
-        }
-        let cur_is_off = is_note_off(ev.status, ev.data2);
-        let cur_is_on = is_note_on(ev.status, ev.data2);
-        if !cur_is_off && !cur_is_on {
-            continue;
-        }
-        let min_cur = if prev_is_on && cur_is_off { prev_offset + 1 } else { prev_offset };
-        if ev.offset >= min_cur {
-            break;
-        }
-        ev.offset = min_cur;
-        prev_offset = min_cur;
-        prev_is_on = cur_is_on;
     }
 }
 
@@ -306,51 +294,39 @@ fn try_bump_same_pitch_note_on_frames(events: &mut [crate::MidiEvent], i: usize,
     let Some(first_frame) = events[i].frame.checked_add(1) else {
         return;
     };
-    let mut prev_frame = first_frame;
-    let mut prev_is_on = true;
-    for ev in &events[i + 1..] {
-        if (ev.status & 0x0F) != ch || (ev.data1 & 0x7F) != pitch {
-            continue;
+    // The first round only checks that everything fits; the second one writes.
+    for write in [false, true] {
+        if write {
+            events[i].frame = first_frame;
         }
-        let cur_is_off = is_note_off(ev.status, ev.data2);
-        let cur_is_on = is_note_on(ev.status, ev.data2);
-        if !cur_is_off && !cur_is_on {
-            continue;
-        }
-        let min_cur = if prev_is_on && cur_is_off {
-            match prev_frame.checked_add(1) {
-                Some(v) => v,
-                None => return,
+        let mut prev_frame = first_frame;
+        let mut prev_is_on = true;
+        for ev in &mut events[i + 1..] {
+            if (ev.status & 0x0F) != ch || (ev.data1 & 0x7F) != pitch {
+                continue;
             }
-        } else {
-            prev_frame
-        };
-        if ev.frame >= min_cur {
-            break;
+            let cur_is_off = is_note_off(ev.status, ev.data2);
+            let cur_is_on = is_note_on(ev.status, ev.data2);
+            if !cur_is_off && !cur_is_on {
+                continue;
+            }
+            let min_cur = if prev_is_on && cur_is_off {
+                match prev_frame.checked_add(1) {
+                    Some(v) => v,
+                    None => return,
+                }
+            } else {
+                prev_frame
+            };
+            if ev.frame >= min_cur {
+                break;
+            }
+            if write {
+                ev.frame = min_cur;
+            }
+            prev_frame = min_cur;
+            prev_is_on = cur_is_on;
         }
-        prev_frame = min_cur;
-        prev_is_on = cur_is_on;
-    }
-
-    let mut prev_frame = first_frame;
-    events[i].frame = prev_frame;
-    let mut prev_is_on = true;
-    for ev in &mut events[i + 1..] {
-        if (ev.status & 0x0F) != ch || (ev.data1 & 0x7F) != pitch {
-            continue;
-        }
-        let cur_is_off = is_note_off(ev.status, ev.data2);
-        let cur_is_on = is_note_on(ev.status, ev.data2);
-        if !cur_is_off && !cur_is_on {
-            continue;
-        }
-        let min_cur = if prev_is_on && cur_is_off { prev_frame + 1 } else { prev_frame };
-        if ev.frame >= min_cur {
-            break;
-        }
-        ev.frame = min_cur;
-        prev_frame = min_cur;
-        prev_is_on = cur_is_on;
     }
 }
 

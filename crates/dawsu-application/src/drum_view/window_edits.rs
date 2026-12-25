@@ -91,9 +91,8 @@ impl DrumView {
     /// Takes the window's last change of the rows back, or with `redo` makes it again. `None`
     /// when there is no step, else whether rows came, went or moved.
     pub fn step_window_edits(&mut self, app: &mut Application, expected_map: &Path, redo: bool) -> Result<Option<bool>, String> {
-        let folder = current_mapset(app, expected_map)?.to_path_buf();
+        current_mapset(app, expected_map)?;
         self.track_window_edits(app);
-        self.promote_to_per_diff(expected_map, &folder);
         let Some(edits) = self.window_edits.as_mut() else { return Ok(None) };
         let Some(kit) = self.per_diff.get_mut(expected_map) else { return Ok(None) };
         let (from, to) = if redo { (&mut edits.undone, &mut edits.done) } else { (&mut edits.done, &mut edits.undone) };

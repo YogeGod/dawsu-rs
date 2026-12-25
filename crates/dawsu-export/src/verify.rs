@@ -246,6 +246,110 @@ pub struct VerificationInput<'a> {
     pub check_samples: SampleChecker<'a>,
 }
 
+const HEADER_REQUIRED: &str = "Skipped: valid .osu file header required first.";
+
+/// One line of the report: `Ok` passed and `Err` failed, each with its text.
+fn check(id: &str, label: &str, result: Result<String, String>) -> VerificationCheckItem {
+    let passed = result.is_ok();
+    let (Ok(detail) | Err(detail)) = result;
+    VerificationCheckItem { id: id.into(), label: label.into(), passed, detail }
+}
+
+fn check_parse(planned: &PlannedFile, reparsed: &dawsu_osu_format::Read, bytes: &[u8]) -> Result<String, String> {
+    let Some(version) = reparsed.file.format_version() else {
+        return Err("Planned .osu text is missing a valid osu file format header.".into());
+    };
+    if reparsed.file.to_bytes() != bytes {
+        return Err("Re-reading planned .osu produced different bytes.".into());
+    }
+    let new_counts = warning_counts_from_slice(&reparsed.warnings);
+    let extra_warning = reparsed.warnings.iter().find(|w| {
+        let key = (w.section.clone(), w.reason.clone());
+        let new_n = new_counts.get(&key).copied().unwrap_or(0);
+        let old_n = planned.source_warning_counts.get(&key).copied().unwrap_or(0);
+        new_n > old_n
+    });
+    match extra_warning {
+        Some(w) => Err(format!("Re-reading planned .osu raised a new {} warning (line {}): {}", w.section, w.line_number, w.reason)),
+        None => Ok(format!("Parsed osu file format v{version} cleanly.")),
+    }
+}
+
+fn check_structure(planned: &PlannedFile, reparsed: &OsuFile) -> Result<String, String> {
+    if reparsed.format_version().is_none() {
+        return Err(HEADER_REQUIRED.into());
+    }
+    let reparsed_reds = red_line_signatures(reparsed);
+    let expected_objects = planned.file.hit_objects().len();
+    let actual_objects = reparsed.hit_objects().len();
+    if reparsed_reds != planned.source_red_lines {
+        return Err("Uninherited timing red lines changed or went missing when re-reading planned .osu.".into());
+    }
+    if planned.source_objects.as_ref().is_some_and(|expected| object_signatures(reparsed) != *expected) {
+        return Err("Gameplay hit objects changed count, timestamp, or type in planned .osu.".into());
+    }
+    if actual_objects != expected_objects {
+        return Err(format!("Hit object count mismatch ({expected_objects} planned, {actual_objects} re-read)."));
+    }
+    if planned.is_generated_base && !reparsed.value("Metadata", "Version").is_some_and(|v| !v.trim().is_empty()) {
+        return Err("Base hitsound difficulty is missing its Version name.".into());
+    }
+    Ok(format!("{actual_objects} hit object(s), {} red line(s) verified.", reparsed_reds.len()))
+}
+
+/// A failure also carries the time of the first mismatch, when there is one.
+fn check_hitsounds(planned: &PlannedFile, reparsed: &OsuFile, bytes: &[u8], folder_files: &[String]) -> Result<String, (Option<f64>, String)> {
+    if reparsed.format_version().is_none() {
+        return Err((None, HEADER_REQUIRED.into()));
+    }
+    match &planned.verify_expectation {
+        VerifyExpectation::Hitsounds(expected) => match dawsu_hitsounding::verify_compiled_osu(bytes, expected, folder_files) {
+            Ok(()) => Ok(format!("Matched {} hit moment(s) and {} slider body(s).", expected.moments().len(), expected.bodies().len())),
+            Err(mismatch) => {
+                let detail = match mismatch.time_ms {
+                    Some(t) => format!("Mismatch at {t:.0} ms: {}", mismatch.detail),
+                    None => mismatch.detail,
+                };
+                Err((mismatch.time_ms, detail))
+            }
+        },
+        VerifyExpectation::NewEmptyDiff => match dawsu_hitsounding::decompile(reparsed, folder_files, &|| false, &mut |_, _| {}) {
+            dawsu_hitsounding::Decompiled::Done(done) if done.moments().is_empty() && done.bodies().is_empty() => {
+                Ok("Empty difficulty verified with 0 hitsounds.".into())
+            }
+            dawsu_hitsounding::Decompiled::Done(done) => {
+                let (moments, bodies) = (done.moments().len(), done.bodies().len());
+                Err((None, format!("Expected an empty difficulty, but re-reading found {moments} hit moment(s) and {bodies} slider body(s).")))
+            }
+            dawsu_hitsounding::Decompiled::UnsupportedMode { mode } => Err((None, format!("Compiled output parsed as unsupported game mode {mode}."))),
+            dawsu_hitsounding::Decompiled::Cancelled => {
+                unreachable!("read-back verification does not cancel")
+            }
+        },
+    }
+}
+
+fn check_samples(reparsed: &OsuFile, input: &VerificationInput<'_>) -> Result<String, String> {
+    if reparsed.format_version().is_none() {
+        return Err(HEADER_REQUIRED.into());
+    }
+    let Some(root) = input.root.filter(|root| root.exists()) else {
+        return Err("Missing mapset folder for sample verification.".into());
+    };
+    (input.check_samples)(root, reparsed, &input.planned_write_names)?;
+    let played = dawsu_hitsounding::rules::played_beatmap_files(reparsed, &input.after_disk_files);
+    if !input.is_hitsound_only {
+        return Ok(format!("Verified {} played sample reference(s) and custom sample indexes.", played.len()));
+    }
+    let (references, staged) = (played.len(), input.planned_write_names.len());
+    let existing_custom_count = played.iter().filter(|n| !input.planned_write_lower.contains(&n.to_ascii_lowercase())).count();
+    Ok(if existing_custom_count > 0 {
+        format!("Checked {staged} staged sample(s) for isolated hitsound-only export ({existing_custom_count} existing mapset sample(s) are copied along).")
+    } else {
+        format!("Checked {references} sample reference(s) for isolated hitsound-only export ({staged} staged file(s); sibling mapset index check skipped).")
+    })
+}
+
 pub fn verify_single_planned_file(
     planned: &PlannedFile,
     pre_envelope_error: Option<&(Option<f64>, String)>,
@@ -253,214 +357,29 @@ pub fn verify_single_planned_file(
 ) -> FileVerificationReport {
     let bytes = planned.file.to_bytes();
     let reparsed = OsuFile::read(bytes.clone());
-    let mut checks = Vec::with_capacity(4);
-    let mut failure_time_ms: Option<f64> = None;
-
-    let parse_check = match reparsed.file.format_version() {
-        None => VerificationCheckItem {
-            id: "parse".into(),
-            label: "Valid .osu file".into(),
-            passed: false,
-            detail: "Planned .osu text is missing a valid osu file format header.".into(),
-        },
-        Some(version) => {
-            if reparsed.file.to_bytes() != bytes {
-                VerificationCheckItem {
-                    id: "parse".into(),
-                    label: "Valid .osu file".into(),
-                    passed: false,
-                    detail: "Re-reading planned .osu produced different bytes.".into(),
-                }
-            } else {
-                let new_counts = warning_counts_from_slice(&reparsed.warnings);
-                let extra_warning = reparsed.warnings.iter().find(|w| {
-                    let key = (w.section.clone(), w.reason.clone());
-                    let new_n = new_counts.get(&key).copied().unwrap_or(0);
-                    let old_n = planned.source_warning_counts.get(&key).copied().unwrap_or(0);
-                    new_n > old_n
-                });
-                if let Some(w) = extra_warning {
-                    VerificationCheckItem {
-                        id: "parse".into(),
-                        label: "Valid .osu file".into(),
-                        passed: false,
-                        detail: format!("Re-reading planned .osu raised a new {} warning (line {}): {}", w.section, w.line_number, w.reason),
-                    }
-                } else {
-                    VerificationCheckItem {
-                        id: "parse".into(),
-                        label: "Valid .osu file".into(),
-                        passed: true,
-                        detail: format!("Parsed osu file format v{version} cleanly."),
-                    }
-                }
-            }
-        }
-    };
-    checks.push(parse_check);
-
-    let structure_check = if reparsed.file.format_version().is_none() {
-        VerificationCheckItem {
-            id: "structure".into(),
-            label: "Hit objects & red lines".into(),
-            passed: false,
-            detail: "Skipped: valid .osu file header required first.".into(),
-        }
-    } else {
-        let reparsed_reds = red_line_signatures(&reparsed.file);
-        let expected_objects = planned.file.hit_objects().len();
-        let actual_objects = reparsed.file.hit_objects().len();
-        if reparsed_reds != planned.source_red_lines {
-            VerificationCheckItem {
-                id: "structure".into(),
-                label: "Hit objects & red lines".into(),
-                passed: false,
-                detail: "Uninherited timing red lines changed or went missing when re-reading planned .osu.".into(),
-            }
-        } else if let Some(ref expected_sigs) = planned.source_objects
-            && object_signatures(&reparsed.file) != *expected_sigs
-        {
-            VerificationCheckItem {
-                id: "structure".into(),
-                label: "Hit objects & red lines".into(),
-                passed: false,
-                detail: "Gameplay hit objects changed count, timestamp, or type in planned .osu.".into(),
-            }
-        } else if actual_objects != expected_objects {
-            VerificationCheckItem {
-                id: "structure".into(),
-                label: "Hit objects & red lines".into(),
-                passed: false,
-                detail: format!("Hit object count mismatch ({expected_objects} planned, {actual_objects} re-read)."),
-            }
-        } else if planned.is_generated_base && !reparsed.file.value("Metadata", "Version").is_some_and(|v| !v.trim().is_empty()) {
-            VerificationCheckItem {
-                id: "structure".into(),
-                label: "Hit objects & red lines".into(),
-                passed: false,
-                detail: "Base hitsound difficulty is missing its Version name.".into(),
-            }
-        } else {
-            VerificationCheckItem {
-                id: "structure".into(),
-                label: "Hit objects & red lines".into(),
-                passed: true,
-                detail: format!("{actual_objects} hit object(s), {} red line(s) verified.", reparsed_reds.len()),
-            }
-        }
-    };
-    checks.push(structure_check);
-
     let (moments_checked, bodies_checked) = match &planned.verify_expectation {
         VerifyExpectation::Hitsounds(expected) => (expected.moments().len(), expected.bodies().len()),
         VerifyExpectation::NewEmptyDiff => (0, 0),
     };
-    let hitsounds_check = if let Some((err_time, err)) = pre_envelope_error {
-        failure_time_ms = *err_time;
-        VerificationCheckItem { id: "hitsounds".into(), label: "Hitsounds & volumes".into(), passed: false, detail: err.clone() }
-    } else if reparsed.file.format_version().is_none() {
-        VerificationCheckItem {
-            id: "hitsounds".into(),
-            label: "Hitsounds & volumes".into(),
-            passed: false,
-            detail: "Skipped: valid .osu file header required first.".into(),
-        }
-    } else {
-        match &planned.verify_expectation {
-            VerifyExpectation::Hitsounds(expected_hits) => match dawsu_hitsounding::verify_compiled_osu(&bytes, expected_hits, &input.after_disk_files) {
-                Ok(()) => VerificationCheckItem {
-                    id: "hitsounds".into(),
-                    label: "Hitsounds & volumes".into(),
-                    passed: true,
-                    detail: format!("Matched {moments_checked} hit moment(s) and {bodies_checked} slider body(s)."),
-                },
-                Err(mismatch) => {
-                    failure_time_ms = mismatch.time_ms;
-                    let detail = match mismatch.time_ms {
-                        Some(t) => format!("Mismatch at {t:.0} ms: {}", mismatch.detail),
-                        None => mismatch.detail,
-                    };
-                    VerificationCheckItem { id: "hitsounds".into(), label: "Hitsounds & volumes".into(), passed: false, detail }
-                }
-            },
-            VerifyExpectation::NewEmptyDiff => match dawsu_hitsounding::decompile(&reparsed.file, &input.after_disk_files, &|| false, &mut |_, _| {}) {
-                dawsu_hitsounding::Decompiled::Done(done) => {
-                    if done.moments().is_empty() && done.bodies().is_empty() {
-                        VerificationCheckItem {
-                            id: "hitsounds".into(),
-                            label: "Hitsounds & volumes".into(),
-                            passed: true,
-                            detail: "Empty difficulty verified with 0 hitsounds.".into(),
-                        }
-                    } else {
-                        VerificationCheckItem {
-                            id: "hitsounds".into(),
-                            label: "Hitsounds & volumes".into(),
-                            passed: false,
-                            detail: format!(
-                                "Expected an empty difficulty, but re-reading found {} hit moment(s) and {} slider body(s).",
-                                done.moments().len(),
-                                done.bodies().len(),
-                            ),
-                        }
-                    }
-                }
-                dawsu_hitsounding::Decompiled::UnsupportedMode { mode } => VerificationCheckItem {
-                    id: "hitsounds".into(),
-                    label: "Hitsounds & volumes".into(),
-                    passed: false,
-                    detail: format!("Compiled output parsed as unsupported game mode {mode}."),
-                },
-                dawsu_hitsounding::Decompiled::Cancelled => {
-                    unreachable!("read-back verification does not cancel")
-                }
-            },
-        }
-    };
-    checks.push(hitsounds_check);
 
-    let samples_check = if reparsed.file.format_version().is_none() {
-        VerificationCheckItem {
-            id: "samples".into(),
-            label: "Sample files".into(),
-            passed: false,
-            detail: "Skipped: valid .osu file header required first.".into(),
-        }
-    } else {
-        match input.root {
-            Some(root) if root.exists() => match (input.check_samples)(root, &reparsed.file, &input.planned_write_names) {
-                Ok(()) => {
-                    let played = dawsu_hitsounding::rules::played_beatmap_files(&reparsed.file, &input.after_disk_files);
-                    let detail = if input.is_hitsound_only {
-                        let existing_custom_count = played.iter().filter(|n| !input.planned_write_lower.contains(&n.to_ascii_lowercase())).count();
-                        if existing_custom_count > 0 {
-                            format!(
-                                "Checked {} staged sample(s) for isolated hitsound-only export ({existing_custom_count} existing mapset sample(s) are copied along).",
-                                input.planned_write_names.len()
-                            )
-                        } else {
-                            format!(
-                                "Checked {} sample reference(s) for isolated hitsound-only export ({} staged file(s); sibling mapset index check skipped).",
-                                played.len(),
-                                input.planned_write_names.len()
-                            )
-                        }
-                    } else {
-                        format!("Verified {} played sample reference(s) and custom sample indexes.", played.len())
-                    };
-                    VerificationCheckItem { id: "samples".into(), label: "Sample files".into(), passed: true, detail }
-                }
-                Err(err) => VerificationCheckItem { id: "samples".into(), label: "Sample files".into(), passed: false, detail: err },
-            },
-            _ => VerificationCheckItem {
-                id: "samples".into(),
-                label: "Sample files".into(),
-                passed: false,
-                detail: "Missing mapset folder for sample verification.".into(),
-            },
-        }
-    };
-    checks.push(samples_check);
+    let mut failure_time_ms: Option<f64> = None;
+    let parse = check_parse(planned, &reparsed, &bytes);
+    let structure = check_structure(planned, &reparsed.file);
+    let hitsounds = match pre_envelope_error {
+        Some(error) => Err(error.clone()),
+        None => check_hitsounds(planned, &reparsed.file, &bytes, &input.after_disk_files),
+    }
+    .map_err(|(time_ms, detail)| {
+        failure_time_ms = time_ms;
+        detail
+    });
+    let samples = check_samples(&reparsed.file, input);
+    let checks = vec![
+        check("parse", "Valid .osu file", parse),
+        check("structure", "Hit objects & red lines", structure),
+        check("hitsounds", "Hitsounds & volumes", hitsounds),
+        check("samples", "Sample files", samples),
+    ];
 
     let first_failed = checks.iter().find(|c| !c.passed);
     let passed = first_failed.is_none();

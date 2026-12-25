@@ -98,7 +98,7 @@ impl Application {
             cancel.reset();
             std::thread::spawn(move || {
                 let result = (|| {
-                    let base = mapset_disk_bytes_pub(&inputs.root);
+                    let base = crate::osz_budget::mapset_osz_uncompressed_bytes(&inputs.root);
                     let (mut plan, hit_sources, names) = inputs.plan(mode)?;
                     if expected.as_ref().is_some_and(|review| review != &plan) {
                         return Err("Sample destinations changed. Check the file list again.".into());

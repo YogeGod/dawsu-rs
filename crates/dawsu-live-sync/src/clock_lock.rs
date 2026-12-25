@@ -177,27 +177,7 @@ impl ClockLock {
 
     /// Resets PLL and transport state (for example on disconnect, map switch, or Live Sync toggle).
     pub fn reset(&mut self) {
-        self.transport = TransportState::Paused;
-        self.observation = confirmation::Observation::default();
-        self.rate = 1.0;
-        self.pll_initialized = false;
-        self.anchor_wall_s = 0.0;
-        self.anchor_song_ms = 0.0;
-        self.filtered_rate_ms_per_s = 1000.0;
-        self.last_raw_ns = None;
-        self.last_raw_live_ms = None;
-        self.advance_streak = 0;
-        self.stationary_since_ns = None;
-        self.rate_window.clear();
-        self.suppress_until_ns = None;
-        self.awaiting_seek_target_ms = None;
-        self.superseded_seek_ms = None;
-        self.parked_for_cycle = false;
-        self.expected_play = None;
-        self.awaiting_play_ack = false;
-        self.last_hard_seek_ns = None;
-        self.observed_tick_ns = None;
-        self.last_drift_ms = 0.0;
+        *self = Self::new();
     }
 
     /// Suppresses inbound transport actions until `now_ns + duration_ns` (prevents outbound seek echo).

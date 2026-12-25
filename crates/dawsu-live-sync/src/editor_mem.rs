@@ -200,13 +200,9 @@ pub fn validate_osu_sample_set(raw: i32) -> Option<i32> {
 #[cfg(windows)]
 pub(crate) mod win {
     use super::{LiveEdgeSound, LiveHitObject, LiveObjectKind, valid_osu_beat_divisor, validate_osu_sample_set};
-    use crate::aob::{AobPattern, scan_chunked_region};
-    use crate::stable_reader::win::{WOW64_MAX_ADDR, query_region, read_bytes, read_i32, read_u32};
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    const CHUNK_BYTES: usize = 1024 * 1024;
-    const MAX_REGION_BYTES: usize = 64 * 1024 * 1024;
-    const MAX_TOTAL_SCAN_BYTES: usize = 512 * 1024 * 1024;
+    use crate::aob::AobPattern;
+    use crate::stable_reader::win::{read_bytes, read_i32, read_u32, scan_executable_memory};
+    use std::sync::atomic::AtomicBool;
 
     const MAX_LIVE_OBJECTS: usize = 30_000;
     const MAX_LIVE_ARRAY_LEN: usize = 60_000;
@@ -307,89 +303,57 @@ pub(crate) mod win {
         let mut slots = existing;
         let mut ed_primary_candidates: Vec<usize> = Vec::new();
         let mut ed_alt_candidates: Vec<usize> = Vec::new();
-        let mut addr = 0usize;
-        let mut total_scanned = 0usize;
-        let mut scratch = Vec::new();
-        while addr < WOW64_MAX_ADDR && total_scanned < MAX_TOTAL_SCAN_BYTES && !stop.load(Ordering::Acquire) {
-            let Some((base_address, region_size, readable_exec)) = query_region(handle, addr) else {
-                break;
-            };
-            let Some(next) = base_address.checked_add(region_size) else {
-                break;
-            };
-            if next <= addr {
-                break;
+        scan_executable_memory(handle, stop, max_pat.saturating_sub(1), |chunk_addr, chunk| {
+            if slots.hom_static_slot.is_none() {
+                p_hom.find_all(chunk, |rel| {
+                    let Some(slot_addr) = chunk_addr.checked_add(rel).and_then(|c| c.checked_add(11)) else {
+                        return false;
+                    };
+                    if let Some(slot) = read_u32(handle, slot_addr).filter(|&p| p >= 0x10000)
+                        && let Some(hom) = read_u32(handle, slot as usize)
+                        && let Some(hom_bm_addr) = ptr_add(hom, OFF_HOM_BEATMAP)
+                        && read_u32(handle, hom_bm_addr).is_some_and(|b| b as usize == beatmap_ptr)
+                    {
+                        slots.hom_static_slot = Some(slot as usize);
+                        return true;
+                    }
+                    false
+                });
             }
-
-            if readable_exec && region_size <= MAX_REGION_BYTES {
-                let remaining = MAX_TOTAL_SCAN_BYTES.saturating_sub(total_scanned);
-                let scan_len = region_size.min(remaining);
-                total_scanned = total_scanned.saturating_add(scan_len);
-                scan_chunked_region(
-                    base_address,
-                    scan_len,
-                    CHUNK_BYTES,
-                    max_pat.saturating_sub(1),
-                    &mut scratch,
-                    |a, dst| read_bytes(handle, a, dst),
-                    |chunk_addr, chunk| {
-                        if slots.hom_static_slot.is_none() {
-                            p_hom.find_all(chunk, |rel| {
-                                let Some(slot_addr) = chunk_addr.checked_add(rel).and_then(|c| c.checked_add(11)) else {
-                                    return false;
-                                };
-                                if let Some(slot) = read_u32(handle, slot_addr).filter(|&p| p >= 0x10000)
-                                    && let Some(hom) = read_u32(handle, slot as usize)
-                                    && let Some(hom_bm_addr) = ptr_add(hom, OFF_HOM_BEATMAP)
-                                    && read_u32(handle, hom_bm_addr).is_some_and(|b| b as usize == beatmap_ptr)
-                                {
-                                    slots.hom_static_slot = Some(slot as usize);
-                                    return true;
-                                }
-                                false
-                            });
+            if slots.editor_static_slot.is_none() {
+                p_ed_primary.find_all(chunk, |rel| {
+                    let Some(slot_addr) = chunk_addr.checked_add(rel).and_then(|c| c.checked_add(11)) else {
+                        return false;
+                    };
+                    if let Some(slot) = read_u32(handle, slot_addr).filter(|&p| p >= 0x10000) {
+                        let s = slot as usize;
+                        if verify_editor_slot(handle, s, slots.hom_static_slot) {
+                            slots.editor_static_slot = Some(s);
+                            return true;
                         }
-                        if slots.editor_static_slot.is_none() {
-                            p_ed_primary.find_all(chunk, |rel| {
-                                let Some(slot_addr) = chunk_addr.checked_add(rel).and_then(|c| c.checked_add(11)) else {
-                                    return false;
-                                };
-                                if let Some(slot) = read_u32(handle, slot_addr).filter(|&p| p >= 0x10000) {
-                                    let s = slot as usize;
-                                    if verify_editor_slot(handle, s, slots.hom_static_slot) {
-                                        slots.editor_static_slot = Some(s);
-                                        return true;
-                                    }
-                                    if !ed_primary_candidates.contains(&s) && ed_primary_candidates.len() < 8 {
-                                        ed_primary_candidates.push(s);
-                                    }
-                                }
-                                false
-                            });
+                        if !ed_primary_candidates.contains(&s) && ed_primary_candidates.len() < 8 {
+                            ed_primary_candidates.push(s);
                         }
-                        if slots.editor_static_slot.is_none() {
-                            p_ed_alt.find_all(chunk, |rel| {
-                                let Some(slot_addr) = chunk_addr.checked_add(rel).and_then(|c| c.checked_add(1)) else {
-                                    return false;
-                                };
-                                if let Some(slot) = read_u32(handle, slot_addr).filter(|&p| p >= 0x10000) {
-                                    let s = slot as usize;
-                                    if !ed_alt_candidates.contains(&s) && ed_alt_candidates.len() < 8 {
-                                        ed_alt_candidates.push(s);
-                                    }
-                                }
-                                false
-                            });
-                        }
-                        slots.is_complete()
-                    },
-                );
-                if slots.is_complete() {
-                    break;
-                }
+                    }
+                    false
+                });
             }
-            addr = next;
-        }
+            if slots.editor_static_slot.is_none() {
+                p_ed_alt.find_all(chunk, |rel| {
+                    let Some(slot_addr) = chunk_addr.checked_add(rel).and_then(|c| c.checked_add(1)) else {
+                        return false;
+                    };
+                    if let Some(slot) = read_u32(handle, slot_addr).filter(|&p| p >= 0x10000) {
+                        let s = slot as usize;
+                        if !ed_alt_candidates.contains(&s) && ed_alt_candidates.len() < 8 {
+                            ed_alt_candidates.push(s);
+                        }
+                    }
+                    false
+                });
+            }
+            slots.is_complete()
+        });
 
         if slots.editor_static_slot.is_none() && slots.hom_static_slot.is_some() {
             for cand in ed_primary_candidates.into_iter().chain(ed_alt_candidates) {

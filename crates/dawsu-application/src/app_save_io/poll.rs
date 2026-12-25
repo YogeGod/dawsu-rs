@@ -1,3 +1,4 @@
+use crate::async_jobs::try_take_channel;
 use crate::project_file::moved::is_same_path;
 use crate::{Application, DEFAULT_SONG_OFFSET_MS, JobResult, MIN_ZOOM, keysound_session, recovery, sample_watch, sweep};
 use dawsu_foundation::SampleIdentity;
@@ -65,59 +66,37 @@ impl Application {
         self.poll_export();
         self.poll_export_on_save();
         self.poll_cut_off();
-        let song_result = match self.jobs.song_job.as_ref().map(|r| r.try_recv()) {
-            Some(Ok(result)) => {
-                self.jobs.song_job = None;
-                Some(result)
-            }
-            Some(Err(mpsc::TryRecvError::Disconnected)) => {
-                self.jobs.song_job = None;
+        match try_take_channel(&mut self.jobs.song_job) {
+            Some(Ok(result)) => self.apply_song_job_result(result),
+            Some(Err(())) => {
                 self.jobs.song_loading = false;
                 self.jobs.pending_play_on_song = false;
                 self.editor_view.pending_locators = None;
                 self.bump_view_revision();
-                None
             }
-            _ => None,
-        };
-        if let Some(result) = song_result {
-            self.apply_song_job_result(result);
+            None => {}
         }
-        let stem_result = match self.playback.drum_stem_job.as_ref().map(|r| r.try_recv()) {
-            Some(Ok(result)) => {
-                self.playback.drum_stem_job = None;
-                Some(result)
-            }
-            Some(Err(mpsc::TryRecvError::Disconnected)) => {
-                self.playback.drum_stem_job = None;
+        match try_take_channel(&mut self.playback.drum_stem_job) {
+            Some(Ok(result)) => self.apply_drum_stem_job_result(result),
+            Some(Err(())) => {
                 self.playback.drum_stem_loading = false;
                 self.playback.drum_stem_auto_monitor = false;
                 self.bump_view_revision();
-                None
             }
-            _ => None,
-        };
-        if let Some(result) = stem_result {
-            self.apply_drum_stem_job_result(result);
+            None => {}
         }
-        let drum_vst_result = match self.plugins.drum_vst_job.as_ref().map(|r| r.try_recv()) {
+        match try_take_channel(&mut self.plugins.drum_vst_job) {
             Some(Ok(result)) => {
-                self.plugins.drum_vst_job = None;
-                Some(result)
+                self.apply_drum_vst_job_result(result);
+                self.bump_view_revision();
             }
-            Some(Err(mpsc::TryRecvError::Disconnected)) => {
-                self.plugins.drum_vst_job = None;
+            Some(Err(())) => {
                 self.plugins.drum_vst_loading = false;
                 self.set_drum_vst_unavailable_status("background load stopped");
                 self.jobs.async_jobs.drum_vst_load_result = Some(Err("background load stopped".into()));
                 self.bump_view_revision();
-                None
             }
-            _ => None,
-        };
-        if let Some(result) = drum_vst_result {
-            self.apply_drum_vst_job_result(result);
-            self.bump_view_revision();
+            None => {}
         }
         if !self.jobs.cancel.load(Ordering::Relaxed)
             && let Some((done, total, label, unit)) = self

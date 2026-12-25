@@ -54,33 +54,6 @@ pub enum LiveSyncStatus {
     Synced,
 }
 
-/// Persisted user configuration for `osu!stable` Live Sync.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct LiveSyncConfig {
-    pub enabled: bool,
-    pub direction: SyncDirection,
-    pub audio_routing: SyncAudioRouting,
-    pub offset_ms: f64,
-    pub auto_switch_when_clean: bool,
-    pub control_osu_play_pause: bool,
-    pub port: u16,
-}
-
-impl Default for LiveSyncConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            direction: SyncDirection::FollowOsu,
-            audio_routing: SyncAudioRouting::SongInOsu,
-            offset_ms: 0.0,
-            auto_switch_when_clean: false,
-            control_osu_play_pause: false,
-            port: DEFAULT_TOSU_PORT,
-        }
-    }
-}
-
 /// Active telemetry transport feeding Live Sync.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum TelemetrySource {

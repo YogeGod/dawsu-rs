@@ -29,8 +29,8 @@ pub use outbound::{
     format_osu_edit_selection_uri, format_osu_edit_uri,
 };
 pub use protocol::{
-    DEFAULT_TOSU_PORT, ExternalHitDelta, LiveSyncConfig, LiveSyncStatus, ProtocolError, SyncAudioRouting, SyncDirection, TelemetrySource, TosuClientKind,
-    TosuSnapshot, parse_precise_json, parse_v2_json, validate_songs_beatmap_path,
+    DEFAULT_TOSU_PORT, ExternalHitDelta, LiveSyncStatus, ProtocolError, SyncAudioRouting, SyncDirection, TelemetrySource, TosuClientKind, TosuSnapshot,
+    parse_precise_json, parse_v2_json, validate_songs_beatmap_path,
 };
 pub use source::{LiveSyncEvent, LiveSyncSource};
 pub use stable_reader::{DirectEvent, DirectOsuReader};

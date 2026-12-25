@@ -25,7 +25,6 @@ impl Application {
         layer.enabled = enabled;
         self.save_base_and_update_cache(mapset_root, path, layer.clone())?;
         self.sync_shared_base_track_from_cache();
-        self.recompute_scan_cache();
         self.bump_view_revision();
         let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
         Ok(build_status(document, Some(&layer)))
@@ -48,7 +47,6 @@ impl Application {
         layer.overrides_by_diff.remove(&key);
         self.save_base_and_update_cache(mapset_root, path, layer.clone())?;
         self.sync_shared_base_track_from_cache();
-        self.recompute_scan_cache();
         let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
         let status = build_status(document, Some(&layer));
         self.shell.status =
@@ -73,7 +71,6 @@ impl Application {
             self.bump_view_revision();
         }
         self.sync_shared_base_track_from_cache();
-        self.recompute_scan_cache();
         let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
         Ok(build_status(document, Some(&layer)))
     }
@@ -85,7 +82,6 @@ impl Application {
         let (mapset_root, path) = self.shared_base_location()?;
         self.delete_base_and_update_cache(mapset_root, path)?;
         self.doc_session.base_layer.track = None;
-        self.recompute_scan_cache();
         self.shell.status = "Cleared Shared Base for this mapset.".into();
         self.bump_view_revision();
         Ok(SharedBaseStatus::default())
@@ -124,7 +120,6 @@ impl Application {
         }
         let result = rules.clone();
         self.save_base_and_update_cache(mapset_root, path, layer)?;
-        self.recompute_scan_cache();
         self.shell.status = format!("Added per-difficulty lane rule ({} total).", result.len());
         self.bump_view_revision();
         Ok(result)
@@ -155,7 +150,6 @@ impl Application {
             Vec::new()
         };
         self.save_base_and_update_cache(mapset_root, path, layer)?;
-        self.recompute_scan_cache();
         self.bump_view_revision();
         Ok(remaining)
     }
@@ -198,7 +192,6 @@ impl Application {
             layer.volume_envelope = normalized.clone();
         }
         self.save_base_and_update_cache(mapset_root, path, layer)?;
-        self.recompute_scan_cache();
         self.record_output_save(if normalized.is_empty() {
             "Cleared master volume curve.".into()
         } else {

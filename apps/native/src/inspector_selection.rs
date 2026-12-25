@@ -557,7 +557,7 @@ pub fn show(
             });
 
             // Conditional Slider body sounds editor (single or multi-slider group controls).
-            show_slider_body_section(ui, app, selection.slider_body.as_ref().map(|b| b.index), selected_slider_bodies, state, busy);
+            show_slider_body_section(ui, app, selection.slider_body, selected_slider_bodies, state, busy);
         },
     );
 

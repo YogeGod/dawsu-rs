@@ -56,15 +56,6 @@ impl StemSeparationJobState {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct StemSeparationStartOptions {
-    #[serde(default)]
-    pub force_rerun: bool,
-    #[serde(default)]
-    pub custom_model_path: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct StemSeparationStatus {
     pub job: StemSeparationJobState,
     pub model_ready: bool,
@@ -83,7 +74,7 @@ pub struct StemSeparationStatus {
 
 #[cfg(feature = "stem-separation")]
 mod enabled {
-    use super::{StemSeparationJobState, StemSeparationStartOptions, StemSeparationStatus};
+    use super::{StemSeparationJobState, StemSeparationStatus};
     use crate::Application;
     use dawsu_audio::AudioClip;
     pub use dawsu_stems::{
@@ -300,7 +291,7 @@ mod enabled {
         }
 
         /// Starts background on-demand drum stem separation for the currently open song.
-        pub fn stem_separation_start(&mut self, options: StemSeparationStartOptions) -> Result<StemSeparationStatus, String> {
+        pub fn stem_separation_start(&mut self, force_rerun: bool) -> Result<StemSeparationStatus, String> {
             if self.plugins.stem_separation.is_running() {
                 return Ok(self.build_stem_separation_status());
             }
@@ -311,7 +302,7 @@ mod enabled {
             let out_stem_path = stem_cache_path(&self.shell.data_root, &song_hash);
 
             let song_key = self.open_song_key();
-            if !options.force_rerun && out_stem_path.is_file() {
+            if !force_rerun && out_stem_path.is_file() {
                 self.plugins.stem_separation.generation += 1;
                 let generation = self.plugins.stem_separation.generation;
                 self.plugins.stem_separation.applied_generation = generation;
@@ -324,13 +315,6 @@ mod enabled {
                 }));
                 self.load_drum_stem(out_stem_path);
                 return Ok(self.build_stem_separation_status());
-            }
-
-            let custom_model = options.custom_model_path.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(PathBuf::from);
-            if let Some(ref custom) = custom_model
-                && !custom.is_file()
-            {
-                return Err(format!("Model file not found: {}", custom.display()));
             }
 
             self.plugins.stem_separation.generation += 1;
@@ -358,27 +342,21 @@ mod enabled {
                             return Err("Cancelled".into());
                         }
 
-                        let model_path = match custom_model {
-                            Some(p) => p,
-                            None => {
-                                let default_path = default_model_path(&data_root);
-                                // A cached model is used only when it is the pinned file; an older
-                                // unchecked or damaged download is fetched again.
-                                if !file_matches_sha256(&default_path, DEFAULT_MODEL_SHA256) {
-                                    set_job_state(&job, StemSeparationJobState::DownloadingModel { downloaded_bytes: 0, total_bytes: None });
-                                    download_file_atomic(
-                                        DEFAULT_MODEL_URL,
-                                        &default_path,
-                                        (DEFAULT_MODEL_SHA256, DEFAULT_MODEL_SIZE),
-                                        &cancel,
-                                        |downloaded_bytes, total_bytes| {
-                                            set_job_state(&job, StemSeparationJobState::DownloadingModel { downloaded_bytes, total_bytes });
-                                        },
-                                    )?;
-                                }
-                                default_path
-                            }
-                        };
+                        let model_path = default_model_path(&data_root);
+                        // A cached model is used only when it is the pinned file; an older
+                        // unchecked or damaged download is fetched again.
+                        if !file_matches_sha256(&model_path, DEFAULT_MODEL_SHA256) {
+                            set_job_state(&job, StemSeparationJobState::DownloadingModel { downloaded_bytes: 0, total_bytes: None });
+                            download_file_atomic(
+                                DEFAULT_MODEL_URL,
+                                &model_path,
+                                (DEFAULT_MODEL_SHA256, DEFAULT_MODEL_SIZE),
+                                &cancel,
+                                |downloaded_bytes, total_bytes| {
+                                    set_job_state(&job, StemSeparationJobState::DownloadingModel { downloaded_bytes, total_bytes });
+                                },
+                            )?;
+                        }
                         if cancel.load(Ordering::SeqCst) {
                             return Err("Cancelled".into());
                         }
@@ -689,7 +667,7 @@ pub use enabled::*;
 
 #[cfg(not(feature = "stem-separation"))]
 mod disabled {
-    use super::{StemSeparationJobState, StemSeparationStartOptions, StemSeparationStatus};
+    use super::{StemSeparationJobState, StemSeparationStatus};
     use crate::Application;
 
     const STEM_SEPARATION_DISABLED_MESSAGE: &str = "Drum stem separation is not included in this build.";
@@ -733,7 +711,7 @@ mod disabled {
             }
         }
 
-        pub fn stem_separation_start(&mut self, _options: StemSeparationStartOptions) -> Result<StemSeparationStatus, String> {
+        pub fn stem_separation_start(&mut self, _force_rerun: bool) -> Result<StemSeparationStatus, String> {
             Err(STEM_SEPARATION_DISABLED_MESSAGE.into())
         }
 

@@ -2,7 +2,7 @@
 //! model and download state, the job's progress, and the cached stem.
 
 use dawsu_application::Application;
-use dawsu_application::stem_separation::{StemSeparationJobState as Job, StemSeparationStartOptions, StemSeparationStatus as Status};
+use dawsu_application::stem_separation::{StemSeparationJobState as Job, StemSeparationStatus as Status};
 use eframe::egui::{self, RichText};
 
 /// The pinned HT-Demucs model's size (`DEFAULT_MODEL_SIZE` in the backend).
@@ -294,7 +294,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut StemWindow
     if let Some(force_rerun) = start {
         state.error.clear();
         state.notice.clear();
-        match app.stem_separation_start(StemSeparationStartOptions { force_rerun, custom_model_path: None }) {
+        match app.stem_separation_start(force_rerun) {
             Ok(next) => {
                 if matches!(next.job, Job::Done { .. }) {
                     state.notice = "Drum stem loaded from cache. Press T to flip between Song and Drums.".into();

@@ -136,13 +136,13 @@ impl DrumView {
         app: &mut Application,
         expected_map: &Path,
         action: crate::drum_view_presets::PresetAction,
-    ) -> Result<bool, String> {
+    ) -> Result<(), String> {
         let apply = matches!(action, crate::drum_view_presets::PresetAction::Apply { .. });
-        let edited = self.preset_action(app, expected_map, action)?;
+        self.preset_action(app, expected_map, action)?;
         if apply {
             app.set_apply_row_groups(self.apply_row_groups(app));
         }
-        Ok(edited)
+        Ok(())
     }
 }
 

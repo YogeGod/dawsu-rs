@@ -1,5 +1,6 @@
 //! The mapset panel: continue its hitsound difficulty, start one, or open any difficulty.
 
+use super::open_song::STARTERS;
 use super::{Start, is_hitsound_version};
 use dawsu_application::Application;
 use eframe::egui::{self, RichText};
@@ -32,7 +33,6 @@ pub(super) fn mapset_panel(
     reference: &mut Option<String>,
     busy: bool,
 ) -> Option<Pick> {
-    use dawsu_application::HsStarterMode as M;
     let p = &crate::theme::palette();
     let mut pick = None;
     // The difficulties in name order, as the panel lists them.
@@ -68,32 +68,11 @@ pub(super) fn mapset_panel(
             });
         }
         let enabled = !busy && reference.is_some();
-        if crate::controls::add_enabled(
-            ui,
-            enabled,
-            egui::Button::new("Custom samples only\nStarts with 0 lanes. Add your own .wav files or drop them onto the timeline.").wrap(),
-        )
-        .clicked()
-        {
-            pick = reference.clone().map(|r| Pick::Create(PathBuf::from(r), M::CustomOnly));
-        }
-        if crate::controls::add_enabled(
-            ui,
-            enabled,
-            egui::Button::new("12 osu! default lanes\nStarts with osu!'s 12 default skin sounds in Drum Map order.").wrap(),
-        )
-        .clicked()
-        {
-            pick = reference.clone().map(|r| Pick::Create(PathBuf::from(r), M::Default12));
-        }
-        if crate::controls::add_enabled(
-            ui,
-            enabled,
-            egui::Button::new("Drum VST3 kit\nBlank [Hitsounds] diff ready for a drum plugin like GGD P5. Auto-builds the full kit map.").wrap(),
-        )
-        .clicked()
-        {
-            pick = reference.clone().map(|r| Pick::Create(PathBuf::from(r), M::Vst3Kit));
+        for (mode, name, explanation) in STARTERS {
+            let button = egui::Button::new(format!("{name}\n{explanation}")).wrap();
+            if crate::controls::add_enabled(ui, enabled, button).clicked() {
+                pick = reference.clone().map(|r| Pick::Create(PathBuf::from(r), mode));
+            }
         }
     };
     if let Some(hs) = hs {

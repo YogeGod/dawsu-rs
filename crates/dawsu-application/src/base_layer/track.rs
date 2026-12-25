@@ -211,7 +211,6 @@ impl Application {
                 prune_matching_overrides(&mut layer, &key, doc.composer.hitsounds())
             };
             if pruned && self.save_base_and_update_cache(mapset_root, path, layer).is_ok() {
-                self.recompute_scan_cache();
                 self.bump_view_revision();
             }
         }
@@ -281,7 +280,6 @@ impl Application {
                 inserted_or_removed
             };
             if dirty && self.save_base_and_update_cache(mapset_root, path, layer).is_ok() {
-                self.recompute_scan_cache();
                 self.bump_view_revision();
             }
         }

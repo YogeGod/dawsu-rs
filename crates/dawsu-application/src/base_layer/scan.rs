@@ -93,34 +93,24 @@ pub(crate) struct SharedBaseScanOutcome {
 
 pub(crate) struct SharedBaseScanJobs {
     rx: Option<mpsc::Receiver<SharedBaseScanOutcome>>,
-    pending_generation: u64,
     rerun_pending: bool,
     modal_open: bool,
     pub(super) desired_leniency_ms: f64,
     last_doc_gen: u64,
     last_siblings_revision: u64,
-    last_layer_revision: u64,
-    last_history_version: u64,
-    last_leniency_bits: u64,
     pub(crate) sibling_cache: SiblingObjectCache,
-    pub(super) cached_status: Option<SharedBaseStatus>,
 }
 
 impl Default for SharedBaseScanJobs {
     fn default() -> Self {
         Self {
             rx: None,
-            pending_generation: 0,
             rerun_pending: false,
             modal_open: false,
             desired_leniency_ms: DEFAULT_LENIENCY_MS,
             last_doc_gen: 0,
             last_siblings_revision: 0,
-            last_layer_revision: 0,
-            last_history_version: 0,
-            last_leniency_bits: DEFAULT_LENIENCY_MS.to_bits(),
             sibling_cache: SiblingObjectCache::default(),
-            cached_status: None,
         }
     }
 }
@@ -132,14 +122,10 @@ impl SharedBaseScanJobs {
 
     pub(crate) fn clear(&mut self) {
         self.rx = None;
-        self.pending_generation = 0;
         self.rerun_pending = false;
         self.last_doc_gen = 0;
         self.last_siblings_revision = 0;
-        self.last_layer_revision = 0;
-        self.last_history_version = 0;
         self.sibling_cache.clear();
-        self.cached_status = None;
     }
 }
 
@@ -355,7 +341,6 @@ impl Application {
     pub fn request_shared_base_scan(&mut self, leniency_ms: f64) {
         let clamped = clamp_leniency(leniency_ms);
         self.jobs.async_jobs.shared_base_scan.desired_leniency_ms = clamped;
-        self.recompute_scan_cache();
         if self.doc_session.document.is_none() {
             return;
         }
@@ -364,18 +349,6 @@ impl Application {
             return;
         }
         self.spawn_shared_base_scan_worker();
-    }
-
-    pub(super) fn recompute_scan_cache(&mut self) {
-        let Some(document) = self.doc_session.document.as_ref() else {
-            self.jobs.async_jobs.shared_base_scan.cached_status = None;
-            return;
-        };
-        // Only the status is kept: the difficulty projections are computed where they are shown
-        // (`shared_base_diff_projections`). Computing them here on every edit cost ~7 ms a time on
-        // a 7,000-hit map and nothing read them (perf/hit-placement).
-        let status = build_status(document, self.doc_session.base_layer.cache.cached_layer.as_ref());
-        self.jobs.async_jobs.shared_base_scan.cached_status = Some(status);
     }
 
     fn spawn_shared_base_scan_worker(&mut self) {
@@ -388,18 +361,12 @@ impl Application {
         let active_path = document.path.clone();
         let doc_gen = self.doc_session.document_generation;
         let siblings_rev = self.doc_session.osu_watch.siblings_revision();
-        let layer_rev = self.doc_session.base_layer.cache.layer_revision;
-        let history_ver = document.composer.history.version();
         let scan = &mut self.jobs.async_jobs.shared_base_scan;
         scan.last_doc_gen = doc_gen;
         scan.last_siblings_revision = siblings_rev;
-        scan.last_layer_revision = layer_rev;
-        scan.last_history_version = history_ver;
-        scan.last_leniency_bits = scan.desired_leniency_ms.to_bits();
         scan.sibling_cache.reset_for(mapset_root.clone());
         let existing_stamps: BTreeMap<PathBuf, (u64, Option<SystemTime>)> =
             scan.sibling_cache.entries.iter().map(|(p, e)| (p.clone(), (e.file_len, e.modified))).collect();
-        scan.pending_generation = doc_gen;
         scan.rerun_pending = false;
         let (send, recv) = mpsc::channel();
         scan.rx = Some(recv);
@@ -432,7 +399,6 @@ impl Application {
                     {
                         doc.set_difficulties(outcome.discovered_difficulties, outcome.discovered_hs_difficulties);
                     }
-                    self.recompute_scan_cache();
                     self.bump_view_revision();
                 }
                 if self.jobs.async_jobs.shared_base_scan.rerun_pending && self.doc_session.document.is_some() {
@@ -451,37 +417,13 @@ impl Application {
     }
 
     fn maybe_trigger_shared_base_scan(&mut self) {
-        let Some(document) = self.doc_session.document.as_ref() else {
-            if self.jobs.async_jobs.shared_base_scan.cached_status.is_some()
-                || !self.jobs.async_jobs.shared_base_scan.sibling_cache.entries.is_empty()
-                || !self.jobs.async_jobs.shared_base_scan.sibling_cache.skipped_large_paths.is_empty()
-            {
-                self.jobs.async_jobs.shared_base_scan.clear();
-            }
-            return;
-        };
-        let doc_gen = self.doc_session.document_generation;
-        let siblings_rev = self.doc_session.osu_watch.siblings_revision();
-        let layer_rev = self.doc_session.base_layer.cache.layer_revision;
-        let history_ver = document.composer.history.version();
-        let leniency_bits = self.jobs.async_jobs.shared_base_scan.desired_leniency_ms.to_bits();
-        let scan = &self.jobs.async_jobs.shared_base_scan;
-        let folder_changed = doc_gen != scan.last_doc_gen || siblings_rev != scan.last_siblings_revision;
-        let view_changed =
-            folder_changed || layer_rev != scan.last_layer_revision || history_ver != scan.last_history_version || leniency_bits != scan.last_leniency_bits;
-
-        if !view_changed {
+        let session = &self.doc_session;
+        let scan = &mut self.jobs.async_jobs.shared_base_scan;
+        if session.document.is_none() {
+            scan.clear();
             return;
         }
-        let scan = &mut self.jobs.async_jobs.shared_base_scan;
-        scan.last_doc_gen = doc_gen;
-        scan.last_siblings_revision = siblings_rev;
-        scan.last_layer_revision = layer_rev;
-        scan.last_history_version = history_ver;
-        scan.last_leniency_bits = leniency_bits;
-        self.recompute_scan_cache();
-
-        if folder_changed {
+        if session.document_generation != scan.last_doc_gen || session.osu_watch.siblings_revision() != scan.last_siblings_revision {
             self.spawn_shared_base_scan_worker();
         }
     }

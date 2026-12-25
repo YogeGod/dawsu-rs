@@ -315,19 +315,21 @@ impl<'a> LuaParser<'a> {
         Some(ch)
     }
 
+    /// Walks on while the next character fits and returns how many bytes were skipped.
+    fn skip_while(&mut self, fits: impl Fn(char) -> bool) -> usize {
+        let rest = self.rest();
+        let skipped = rest.find(|ch: char| !fits(ch)).unwrap_or(rest.len());
+        self.pos += skipped;
+        skipped
+    }
+
     fn starts_with(&self, s: &str) -> bool {
         self.rest().starts_with(s)
     }
 
     fn skip_ws_and_comments(&mut self) {
         loop {
-            while let Some(ch) = self.peek_char() {
-                if ch.is_whitespace() {
-                    self.advance_char();
-                } else {
-                    break;
-                }
-            }
+            self.skip_while(char::is_whitespace);
             if self.starts_with("--") {
                 self.pos += 2;
                 if self.starts_with("[[") {
@@ -376,9 +378,6 @@ impl<'a> LuaParser<'a> {
                     'n' => out.push('\n'),
                     'r' => out.push('\r'),
                     't' => out.push('\t'),
-                    '\\' => out.push('\\'),
-                    '"' => out.push('"'),
-                    '\'' => out.push('\''),
                     other => out.push(other),
                 }
             } else {
@@ -396,13 +395,7 @@ impl<'a> LuaParser<'a> {
             return None;
         }
         self.advance_char();
-        while let Some(ch) = self.peek_char() {
-            if ch.is_ascii_alphanumeric() || ch == '_' {
-                self.advance_char();
-            } else {
-                break;
-            }
-        }
+        self.skip_while(|ch| ch.is_ascii_alphanumeric() || ch == '_');
         Some(&self.src[start..self.pos])
     }
 
@@ -412,27 +405,12 @@ impl<'a> LuaParser<'a> {
         if self.peek_char() == Some('-') {
             self.advance_char();
         }
-        let mut has_digit = false;
-        while let Some(ch) = self.peek_char() {
-            if ch.is_ascii_digit() {
-                has_digit = true;
-                self.advance_char();
-            } else {
-                break;
-            }
-        }
+        let mut digits = self.skip_while(|ch| ch.is_ascii_digit());
         if self.peek_char() == Some('.') {
             self.advance_char();
-            while let Some(ch) = self.peek_char() {
-                if ch.is_ascii_digit() {
-                    has_digit = true;
-                    self.advance_char();
-                } else {
-                    break;
-                }
-            }
+            digits += self.skip_while(|ch| ch.is_ascii_digit());
         }
-        if !has_digit {
+        if digits == 0 {
             self.pos = start;
             return None;
         }
@@ -441,13 +419,7 @@ impl<'a> LuaParser<'a> {
             if matches!(self.peek_char(), Some('+' | '-')) {
                 self.advance_char();
             }
-            while let Some(ch) = self.peek_char() {
-                if ch.is_ascii_digit() {
-                    self.advance_char();
-                } else {
-                    break;
-                }
-            }
+            self.skip_while(|ch| ch.is_ascii_digit());
         }
         Some(&self.src[start..self.pos])
     }

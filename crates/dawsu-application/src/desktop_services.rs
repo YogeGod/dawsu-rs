@@ -204,10 +204,7 @@ impl BackgroundPathCache {
 #[serde(rename_all = "camelCase")]
 pub struct MapsetInspectEntry {
     pub path: PathBuf,
-    pub name: String,
     pub version: String,
-    pub file_name: String,
-    pub is_hs: bool,
     pub mode: u8,
 }
 
@@ -241,8 +238,6 @@ pub fn inspect_mapset_folder(path: &Path) -> Result<MapsetInspectResult, String>
     let entries: Vec<MapsetInspectEntry> = diffs
         .iter()
         .map(|p| {
-            let file_name = p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
-            let fallback_name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
             let mut version = String::new();
             let mut mode: u8 = 0;
             if let Ok(bytes) = std::fs::read(p) {
@@ -284,9 +279,10 @@ pub fn inspect_mapset_folder(path: &Path) -> Result<MapsetInspectResult, String>
                     }
                 }
             }
-            let version = if version.is_empty() { fallback_name.clone() } else { version };
-            let is_hs = is_osu_hs_diff(p);
-            MapsetInspectEntry { path: p.clone(), name: fallback_name, version, file_name, is_hs, mode }
+            if version.is_empty() {
+                version = p.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
+            }
+            MapsetInspectEntry { path: p.clone(), version, mode }
         })
         .collect();
     Ok(MapsetInspectResult::Choose { folder: path.to_path_buf(), artist, title, creator, difficulties: entries })

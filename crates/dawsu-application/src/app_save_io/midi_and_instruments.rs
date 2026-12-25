@@ -1,7 +1,7 @@
 use crate::project_file::moved::Notice;
-use crate::{Application, ManiaImportReport, MidiImportOptions, MidiImportOutcome, keysound_session, midi_import, midi_record, vst3};
+use crate::{Application, ManiaImportReport, MidiImportOptions, MidiImportOutcome, keysound_session, midi_import, midi_record};
 use dawsu_foundation::{SampleIdentity, SongTime};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// `12 notes` for a take in the keysound track, `12 hits` for one on the lanes.
 fn recorded_count(count: usize, keysounds: bool) -> String {
@@ -588,16 +588,6 @@ impl Application {
         }
         self.shell.preferences.reload_osu_after_save = enabled;
         self.save_preferences();
-    }
-
-    /// Scans the standard system VST3 folders (plus `extra_folders`) for instrument/FX plugins.
-    pub fn scan_vst3_plugins(&mut self, extra_folders: &[PathBuf]) -> Result<vst3::Vst3ScanReport, String> {
-        if !extra_folders.is_empty() {
-            let mut dirs = self.plugins.vst3.search_dirs().to_vec();
-            dirs.extend(extra_folders.iter().cloned());
-            self.plugins.vst3.set_search_dirs(dirs);
-        }
-        self.plugins.vst3.scan_plugins().map_err(|e| e.to_string())
     }
 
     /// Parses and inspects an `.sfz` or `.sf2` SoundFont file, caching it for fast playback.

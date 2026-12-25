@@ -1,11 +1,10 @@
-//! Piano Roll note, chord, snap, transform, and object-sync action handlers.
+//! Piano Roll note, snap, transform, and object-sync action handlers.
 
 use super::dispatch_export::export_settings_from_payload;
 use crate::Application;
 use dawsu_editor::tempo::Snap;
 use dawsu_foundation::SongTime;
 use dawsu_hitsounding::Place;
-use dawsu_keysounding::chords::{ChordResolution, detect_chords, resolve_all_chords, resolve_chord};
 use dawsu_keysounding::generate::preview_sync;
 use dawsu_keysounding::{KeysoundNote, StrumDirection, editing};
 use serde_json::{Value, json};
@@ -16,40 +15,11 @@ fn note_indices(payload: &Value) -> Option<Vec<usize>> {
     payload.get("noteIndices").and_then(|v| v.as_array()).map(|arr| arr.iter().filter_map(|n| n.as_u64().map(|i| i as usize)).collect())
 }
 
-/// Handles note-editing and chord/sync actions. Returns `Ok(Some(opt_sync_result))` if handled,
+/// Handles note-editing and sync actions. Returns `Ok(Some(opt_sync_result))` if handled,
 /// or `Ok(None)` if `kind` belongs to another dispatcher.
 pub(super) fn handle_note_action(app: &mut Application, kind: &str, track_id: Option<u64>, payload: &Value) -> Result<Option<Option<Value>>, String> {
     let mut sync_result_json: Option<Value> = None;
     match kind {
-        "resolve_chord" => {
-            let policy = match payload.get("policy").and_then(|v| v.as_str()).unwrap_or("flatten_polyphonic") {
-                "top_note_only" | "top_only" => ChordResolution::TopNoteOnly,
-                _ => ChordResolution::FlattenPolyphonic,
-            };
-            let target_time = payload.get("timeMs").and_then(|v| v.as_f64());
-            let target_track = track_id;
-            if let Some(doc) = app.doc_session.document.as_ref() {
-                let conflicts = detect_chords(&app.keysound.keysounds.document, &doc.file, 10.0);
-                if let Some(conflict) =
-                    conflicts.iter().find(|c| target_time.is_none_or(|t| (c.time_ms - t).abs() <= 2.0) && target_track.is_none_or(|tid| c.track_id == tid))
-                    && resolve_chord(&mut app.keysound.keysounds.document, conflict, policy)
-                {
-                    app.shell.status = format!("Resolved chord {}.", conflict.suggested_name);
-                }
-            }
-        }
-        "resolve_all_chords" => {
-            let policy = match payload.get("policy").and_then(|v| v.as_str()).unwrap_or("flatten_polyphonic") {
-                "top_note_only" | "top_only" => ChordResolution::TopNoteOnly,
-                _ => ChordResolution::FlattenPolyphonic,
-            };
-            if let Some(doc) = app.doc_session.document.as_ref() {
-                let count = resolve_all_chords(&mut app.keysound.keysounds.document, &doc.file, 10.0, policy);
-                if count > 0 {
-                    app.shell.status = format!("Resolved {count} chord conflict(s).");
-                }
-            }
-        }
         // Q (`quantize_notes`) snaps with Snap off too, as it does for hits.
         "snap_notes_to_grid" | "quantize_notes" => {
             let id = track_id.ok_or("Missing trackId")?;

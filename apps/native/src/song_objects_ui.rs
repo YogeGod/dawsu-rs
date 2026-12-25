@@ -233,44 +233,15 @@ pub fn handle_song_object_keys(app: &mut Application, view: &mut View, timeline_
     let mut rest = Vec::with_capacity(presses.len());
     for chord in presses {
         let consumed = match (chord.key, chord.mods) {
-            (Key::Left, Mods::NONE) => {
-                if let Some(ms) = app.step_song_object_selection(-1, false) {
-                    view.selected_song_points.clear();
-                    reveal_ms(view, ms, timeline_width_px);
-                    if app.live_sync_osu_scroll_active() {
-                        app.seek_timeline(ms);
-                        app.queue_outbound_selection();
+            (key @ (Key::Left | Key::Right), mods @ (Mods::NONE | Mods::SHIFT)) => {
+                let dir = if key == Key::Left { -1 } else { 1 };
+                let extend = mods == Mods::SHIFT;
+                let prev = extend.then(|| app.selected_song_objects().clone());
+                if let Some(ms) = app.step_song_object_selection(dir, extend) {
+                    match prev {
+                        Some(prev) => view.selected_song_points.retain(|&(o, _)| app.selected_song_objects().contains(&o) && prev.contains(&o)),
+                        None => view.selected_song_points.clear(),
                     }
-                }
-                true
-            }
-            (Key::Right, Mods::NONE) => {
-                if let Some(ms) = app.step_song_object_selection(1, false) {
-                    view.selected_song_points.clear();
-                    reveal_ms(view, ms, timeline_width_px);
-                    if app.live_sync_osu_scroll_active() {
-                        app.seek_timeline(ms);
-                        app.queue_outbound_selection();
-                    }
-                }
-                true
-            }
-            (Key::Left, Mods::SHIFT) => {
-                let prev = app.selected_song_objects().clone();
-                if let Some(ms) = app.step_song_object_selection(-1, true) {
-                    view.selected_song_points.retain(|&(o, _)| app.selected_song_objects().contains(&o) && prev.contains(&o));
-                    reveal_ms(view, ms, timeline_width_px);
-                    if app.live_sync_osu_scroll_active() {
-                        app.seek_timeline(ms);
-                        app.queue_outbound_selection();
-                    }
-                }
-                true
-            }
-            (Key::Right, Mods::SHIFT) => {
-                let prev = app.selected_song_objects().clone();
-                if let Some(ms) = app.step_song_object_selection(1, true) {
-                    view.selected_song_points.retain(|&(o, _)| app.selected_song_objects().contains(&o) && prev.contains(&o));
                     reveal_ms(view, ms, timeline_width_px);
                     if app.live_sync_osu_scroll_active() {
                         app.seek_timeline(ms);

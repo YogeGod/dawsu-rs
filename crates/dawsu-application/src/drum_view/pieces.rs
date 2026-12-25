@@ -105,11 +105,11 @@ pub(super) fn folded_keys(app: &Application) -> Vec<String> {
 impl DrumView {
     /// Groups, ungroups or reorders drum rows as one Undo step. A new group starts folded.
     pub(super) fn arrange_rows(&mut self, app: &mut Application, expected_map: &Path, action: DrumMapAction) -> Result<(), String> {
-        let folder = current_mapset(app, expected_map)?.to_path_buf();
+        current_mapset(app, expected_map)?;
         if app.is_stroke_open() {
             return Err("Finish the edit before changing the drum lanes.".into());
         }
-        let kit = self.kit_for_mut(expected_map, &folder).ok_or("Open a drum map first.")?;
+        let kit = self.kit_for_mut(expected_map).ok_or("Open a drum map first.")?;
         let before = kit.clone();
         let mut map = kit.preset.clone();
         let mut fold = None;
@@ -142,7 +142,7 @@ impl DrumView {
             return Ok(());
         }
         let after = Kit { preset: map, auto_detected: false, ..before.clone() };
-        *self.kit_for_mut(expected_map, &folder).expect("found above") = after.clone();
+        *self.kit_for_mut(expected_map).expect("found above") = after.clone();
         app.record_layout_step(label, before, after);
         self.bump_revision();
         if let Some(piece) = fold {

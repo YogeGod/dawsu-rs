@@ -32,10 +32,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub(crate) use dispatch_export::{
-    candidate_stem_taken_elsewhere, encode_clip_wav, export_settings_from_payload_pub, mapset_disk_bytes_pub, numbered_sample_name, prepare_and_write_wavs_pub,
-    resolve_apply_batch_norm_pub,
+    candidate_stem_taken_elsewhere, encode_clip_wav, export_settings_from_payload, numbered_sample_name, prepare_and_write_wavs, resolve_apply_batch_norm,
 };
-use dispatch_export::{export_settings_from_payload, prepare_and_write_wavs, resolve_apply_batch_norm};
 pub use history::KeysoundUndoHistory;
 use persistence::load_cached_soundfont;
 pub(crate) use persistence::{
@@ -181,14 +179,11 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 | "toggle_solo"
                 | "set_track_color"
                 | "set_note_colors"
-                | "resolve_chord"
-                | "resolve_all_chords"
-                | "load_vst3"
                 | "load_soundfont"
                 | "set_soundfont_preset"
                 | "clear_instrument"
         );
-    let stops_a_plug_in = matches!(kind, "load_vst3" | "load_soundfont" | "clear_instrument" | "delete_track")
+    let stops_a_plug_in = matches!(kind, "load_soundfont" | "clear_instrument" | "delete_track")
         && track_id.is_some_and(|id| app.keysound.keysound_history.track_instances.contains_key(&id));
     if stops_a_plug_in {
         // Undo starts it again with the sound it has now.
@@ -262,17 +257,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
         app.keysound.keysound_history.record(before);
         crate::keysound_ops::on_document_changed(app, matches!(kind, "toggle_mute" | "toggle_solo" | "delete_track" | "clear_instrument"));
         app.bump_view_revision();
-    } else if matches!(
-        kind,
-        "load_vst3"
-            | "load_soundfont"
-            | "set_soundfont_preset"
-            | "clear_instrument"
-            | "sync_to_objects"
-            | "resolve_chord"
-            | "resolve_all_chords"
-            | "preview_bounce"
-    ) {
+    } else if matches!(kind, "load_soundfont" | "set_soundfont_preset" | "clear_instrument" | "sync_to_objects" | "preview_bounce") {
         app.bump_view_revision();
     }
 

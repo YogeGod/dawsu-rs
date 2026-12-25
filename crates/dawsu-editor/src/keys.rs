@@ -2,99 +2,36 @@
 
 use std::fmt;
 
-/// A key. Names follow what is printed on a US keyboard.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Key {
-    A,
-    B,
-    C,
-    D,
-    E,
-    F,
-    G,
-    H,
-    I,
-    J,
-    K,
-    L,
-    M,
-    N,
-    O,
-    P,
-    Q,
-    R,
-    S,
-    T,
-    U,
-    V,
-    W,
-    X,
-    Y,
-    Z,
-    D0,
-    D1,
-    D2,
-    D3,
-    D4,
-    D5,
-    D6,
-    D7,
-    D8,
-    D9,
-    NumPad0,
-    NumPad1,
-    NumPad2,
-    NumPad3,
-    NumPad4,
-    NumPad5,
-    NumPad6,
-    NumPad7,
-    NumPad8,
-    NumPad9,
-    NumPadDivide,
-    NumPadMultiply,
-    NumPadSubtract,
-    NumPadAdd,
-    NumPadDecimal,
-    NumPadEnter,
-    F1,
-    F2,
-    F3,
-    F4,
-    F5,
-    F6,
-    F7,
-    F8,
-    F9,
-    F10,
-    F11,
-    F12,
-    Space,
-    Enter,
-    Tab,
-    Escape,
-    Backspace,
-    Delete,
-    Insert,
-    Home,
-    End,
-    PageUp,
-    PageDown,
-    Left,
-    Right,
-    Up,
-    Down,
-    Comma,
-    Period,
-    Minus,
-    Equals,
-    Slash,
-    Backslash,
-    Semicolon,
-    Quote,
-    OpenBracket,
-    CloseBracket,
-    Grave,
+/// Makes the enum `Key` and finds a key by its variant's name, from one list of names.
+macro_rules! define_keys {
+    ($(#[$attribute:meta])* pub enum Key { $($key:ident),+ $(,)? }) => {
+        $(#[$attribute])*
+        pub enum Key { $($key),+ }
+
+        impl Key {
+            /// The key whose variant is called `name`: "OpenBracket", "D1". Saved shortcuts hold these names.
+            pub fn from_variant_name(name: &str) -> Option<Key> {
+                match name {
+                    $(stringify!($key) => Some(Key::$key),)+
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+define_keys! {
+    /// A key. Names follow what is printed on a US keyboard.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+    pub enum Key {
+        A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
+        D0, D1, D2, D3, D4, D5, D6, D7, D8, D9,
+        NumPad0, NumPad1, NumPad2, NumPad3, NumPad4, NumPad5, NumPad6, NumPad7, NumPad8, NumPad9,
+        NumPadDivide, NumPadMultiply, NumPadSubtract, NumPadAdd, NumPadDecimal, NumPadEnter,
+        F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
+        Space, Enter, Tab, Escape, Backspace, Delete, Insert, Home, End, PageUp, PageDown, Left, Right, Up, Down,
+        Comma, Period, Minus, Equals, Slash, Backslash, Semicolon, Quote, OpenBracket, CloseBracket, Grave,
+    }
 }
 
 impl Key {

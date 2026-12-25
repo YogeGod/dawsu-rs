@@ -4,7 +4,7 @@
 
 use crate::lazer::samples::LegacySample;
 use crate::rules::{self, Plays};
-use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, SongTime, Sound};
+use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SongTime, Sound};
 use dawsu_osu_format::LineId;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -765,30 +765,12 @@ fn is_hitnormal(lane: &SampleIdentity) -> bool {
     matches!(lane, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. })
 }
 
-pub(crate) fn sound_name(sound: Sound) -> &'static str {
-    match sound {
-        Sound::Hit(Hitsound::Normal) => "hitnormal",
-        Sound::Hit(Hitsound::Whistle) => "hitwhistle",
-        Sound::Hit(Hitsound::Finish) => "hitfinish",
-        Sound::Hit(Hitsound::Clap) => "hitclap",
-        Sound::Slider(SliderSound::Slide) => "sliderslide",
-        Sound::Slider(SliderSound::Whistle) => "sliderwhistle",
-        Sound::Slider(SliderSound::Tick) => "slidertick",
-    }
-}
-
-pub(crate) fn set_name(set: SampleSet) -> &'static str {
-    match set {
-        SampleSet::Normal => "normal",
-        SampleSet::Soft => "soft",
-        SampleSet::Drum => "drum",
-    }
-}
-
 /// The sample lazer would hold for a lane, to ask the rules what plays for it.
 pub(crate) fn legacy_sample(identity: &SampleIdentity) -> LegacySample {
     match identity {
-        SampleIdentity::Standard { set, sound, index } => LegacySample::legacy(sound_name(*sound), Some(set_name(*set)), 100, false, index.get() as i32, false),
+        SampleIdentity::Standard { set, sound, index } => {
+            LegacySample::legacy(rules::sound_word(*sound), Some(rules::set_word(*set)), 100, false, index.get() as i32, false)
+        }
         SampleIdentity::File(name) => LegacySample::file(name, 100),
     }
 }

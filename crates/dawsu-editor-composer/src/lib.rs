@@ -414,7 +414,15 @@ impl Composer {
 
     /// Sets or shifts volume for the currently selected hits only, leaving sibling hits untouched.
     pub fn volume_for_selected_hits(&mut self, value: i32, relative: bool) -> bool {
-        let floor = dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR;
+        self.change_selected_volumes("Change volume", |before| {
+            let desired = if relative { before.saturating_add(value) } else { value };
+            desired.clamp(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR, 100)
+        })
+    }
+
+    /// Gives each selected hit the volume `new_volume` makes of its old one, as one undo step
+    /// named `label`. Returns `false` when no volume changes.
+    fn change_selected_volumes(&mut self, label: &str, new_volume: impl Fn(i32) -> i32) -> bool {
         let hits = self.hitsounds();
         let updates: Vec<(MomentId, SampleIdentity, i32)> = self
             .selected
@@ -426,8 +434,7 @@ impl Composer {
                     return None;
                 }
                 let before = moment.hit_volume(&key.lane);
-                let desired = if relative { before.saturating_add(value) } else { value };
-                let after = desired.clamp(floor, 100);
+                let after = new_volume(before);
                 (after != before).then(|| (MomentId(key.moment), key.lane.clone(), after))
             })
             .collect();
@@ -435,7 +442,7 @@ impl Composer {
             return false;
         }
         let default_mode = self.default_hitsound_mode;
-        self.apply("Change volume", |hits| {
+        self.apply(label, |hits| {
             let mut touched = BTreeSet::new();
             for (moment, lane, target) in &updates {
                 if default_mode {

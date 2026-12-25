@@ -32,8 +32,8 @@ impl Application {
         if payload.get("kind").and_then(|v| v.as_str()).is_some_and(crate::keysound_export::is_hitsound_export_kind) {
             return crate::keysound_export::spawn_keysounds_hitsound_export(self, &payload, preview_only);
         }
-        let settings = export_settings_from_payload_pub(&payload);
-        let apply_batch_norm = resolve_apply_batch_norm_pub(&payload);
+        let settings = export_settings_from_payload(&payload);
+        let apply_batch_norm = resolve_apply_batch_norm(&payload);
         let generation = self.doc_session.document_generation;
         let (open_path, file_name, folder, pending_taken, ledger, plan) = {
             let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
@@ -74,7 +74,7 @@ impl Application {
                     return Err("Render cancelled.".into());
                 }
                 if preview_only {
-                    let base_bytes = mapset_disk_bytes_pub(&folder);
+                    let base_bytes = crate::osz_budget::mapset_osz_uncompressed_bytes(&folder);
                     let mut preview = build_keysounds_preview_value(&plan, raw_clips, base_bytes, apply_batch_norm, is_ogg, &cancel)?;
                     // The `[Keysounds]` file Commit writes and what is there (PL-FINDING-48).
                     preview["targetFile"] =
@@ -92,7 +92,7 @@ impl Application {
                     }
                     let mut plan = plan;
                     let (written_names, guard) =
-                        prepare_and_write_wavs_pub(&folder, &backup_root, &mut plan, raw_clips, &pending_taken, ledger.as_ref(), apply_batch_norm)?;
+                        prepare_and_write_wavs(&folder, &backup_root, &mut plan, raw_clips, &pending_taken, ledger.as_ref(), apply_batch_norm)?;
                     if !permitted() {
                         return Err("Render cancelled or difficulty changed.".into());
                     }

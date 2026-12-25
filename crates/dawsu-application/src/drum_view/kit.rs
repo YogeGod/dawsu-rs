@@ -11,8 +11,8 @@ impl DrumView {
     /// from the menu while in Hitsounds mode) without forcing the timeline into Drums mode.
     pub fn ensure_initialized(&mut self, app: &mut Application, expected_map: &Path) -> Result<(), String> {
         self.library.ensure_loaded(app.data_root());
-        let folder = current_mapset(app, expected_map)?.to_path_buf();
-        if self.kit_for_mut(expected_map, &folder).is_some() {
+        current_mapset(app, expected_map)?;
+        if self.per_diff.contains_key(expected_map) {
             return Ok(());
         }
         let lanes = visible_lanes(app);
@@ -102,9 +102,7 @@ impl DrumView {
         self.last_generation = generation;
         self.last_history_version = history_version;
         self.last_drum_vst_id = attached_vst;
-        if let Some((path, starter_mode, has_mapset_preset)) =
-            app.document().map(|doc| (doc.path.clone(), doc.starter_mode, doc.path.parent().is_some_and(|folder| self.mapsets.contains_key(folder))))
-        {
+        if let Some((path, starter_mode)) = app.document().map(|doc| (doc.path.clone(), doc.starter_mode)) {
             if !self.per_diff.contains_key(&path)
                 && let (Some(saved_json), saved_enabled) = app.saved_drum_map()
                 && let Ok(mut preset) = read_dawsudrum(saved_json)
@@ -117,7 +115,6 @@ impl DrumView {
                 self.per_diff.insert(path.clone(), Kit { preset, enabled: saved_enabled.unwrap_or(true), auto_detected: false });
             } else if starter_mode == Some(HsStarterMode::Default12)
                 && !self.per_diff.contains_key(&path)
-                && !has_mapset_preset
                 && let Some((_, text)) = BUILTIN_DRUM_MAPS.iter().find(|(name, _)| *name == DEFAULT_OSU_KIT_NAME)
                 && let Ok(mut preset) = read_dawsudrum(text)
             {
@@ -176,7 +173,7 @@ impl DrumView {
         Ok(())
     }
 
-    /// Takes a drum file `path` read on the worker in as the mapset's drum map (Drums panel
+    /// Takes a drum file `path` read on the worker in as the difficulty's drum map (Drums panel
     /// Import), making virtual VST3 kit lanes for a `.nka`/`.drm` file when the map needs them.
     pub(crate) fn load_imported_and_sync(&mut self, app: &mut Application, expected_map: &Path, path: &Path, preset: DrumMap) -> Result<(), String> {
         let should_create_virtual = matches!(path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(), Some("nka" | "drm"))
@@ -229,11 +226,11 @@ impl DrumView {
     }
 
     pub fn set_auto_detect(&mut self, app: &mut Application, expected_map: &Path, on: bool) -> Result<(), String> {
-        let folder = current_mapset(app, expected_map)?.to_path_buf();
+        current_mapset(app, expected_map)?;
         self.auto_detect = on;
         if on {
             self.auto_detect_now(app, expected_map)?;
-        } else if self.per_diff.get(expected_map).or_else(|| self.mapsets.get(&folder)).is_some_and(|kit| kit.auto_detected) {
+        } else if self.per_diff.get(expected_map).is_some_and(|kit| kit.auto_detected) {
             self.load_builtin(app, expected_map, BUILTIN_DRUM_MAPS[0].0)?;
         } else {
             self.bump_revision();
@@ -249,8 +246,8 @@ impl DrumView {
     }
 
     pub fn toggle(&mut self, app: &Application, expected_map: &Path, on: bool) -> Result<(), String> {
-        let folder = current_mapset(app, expected_map)?.to_path_buf();
-        if let Some(kit) = self.kit_for_mut(expected_map, &folder) {
+        current_mapset(app, expected_map)?;
+        if let Some(kit) = self.kit_for_mut(expected_map) {
             kit.enabled = on;
             self.bump_revision();
         } else if on {

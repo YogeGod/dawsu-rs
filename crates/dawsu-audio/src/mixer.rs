@@ -185,6 +185,15 @@ pub(crate) fn sanitize_live_sample(sample: f32) -> f32 {
     if sample.is_finite() { sample } else { 0.0 }
 }
 
+/// What the song does in one output frame.
+struct SongFrame {
+    render_song: bool,
+    /// The song at its original pitch. `None` reads the clip directly.
+    stretched_song_frame: Option<[f32; 2]>,
+    /// Ramps from 0 to 1 after a jump.
+    song_fade: f32,
+}
+
 pub struct Mixer {
     pub song: Option<Arc<AudioClip>>,
     pub cues: Vec<ScheduledSound>,
@@ -414,49 +423,7 @@ impl Mixer {
                     graph.clear_buffers(block_frames);
                 }
                 for frame_idx in 0..block_frames {
-                    if self.playing {
-                        if !self.indexed {
-                            self.active_cues.clear();
-                            self.next_cue = self.cues.partition_point(|cue| cue.at_ms <= self.position_ms);
-                            if self.cue_index.leaves == 0 {
-                                // Direct mixer users may supply their own cue vector.
-                                self.active_cues.extend(
-                                    (0..self.next_cue)
-                                        .filter(|&i| self.position_ms < cue_end(&self.cues[i], nominal_speed))
-                                        .map(|i| active_cue_at(&self.cues, i, self.position_ms, nominal_speed)),
-                                );
-                            } else {
-                                self.cue_index.overlaps(&self.cues, self.next_cue, self.position_ms, nominal_speed, &mut self.active_cues);
-                            }
-                            self.indexed = true;
-                        }
-                        while self.next_cue < self.cues.len() && self.cues[self.next_cue].at_ms <= self.position_ms {
-                            self.active_cues.push(active_cue_at(&self.cues, self.next_cue, self.position_ms, nominal_speed));
-                            self.next_cue += 1;
-                        }
-                        let position = self.position_ms;
-                        let cues = &self.cues;
-                        self.active_cues.retain(|active| {
-                            let cue = &cues[active.index];
-                            still_plays(cue, active, position)
-                        });
-                    }
-                    let render_song = self.playing && self.song_gain > 0.0;
-                    let stretched_song_frame = if render_song && self.keep_pitch && ((effective_speed - 1.0).abs() >= 1e-6 || self.stretcher.is_primed()) {
-                        self.song.as_ref().map(|song| self.stretcher.next_frame(song, self.position_ms - self.song_offset, effective_speed))
-                    } else {
-                        None
-                    };
-                    let song_fade = if self.seek_fade_active {
-                        self.seek_fade_pos += 1;
-                        let factor = (self.seek_fade_pos as f32 / self.seek_fade_frames as f32).min(1.0);
-                        if self.seek_fade_pos >= self.seek_fade_frames {
-                            self.seek_fade_active = false;
-                        }
-                        factor
-                    } else {
-                        1.0
-                    };
+                    let SongFrame { render_song, stretched_song_frame, song_fade } = self.begin_frame(nominal_speed, effective_speed);
 
                     if let Some(graph) = self.fx_graph.as_mut() {
                         if self.playing {
@@ -488,38 +455,7 @@ impl Mixer {
                         }
                     }
 
-                    let out_rate = self.sample_rate.max(1) as f64;
-                    if self.playing {
-                        for active in &mut self.active_cues {
-                            let cue = &self.cues[active.index];
-                            active.source_frame += cue.clip.sample_rate as f64 / out_rate;
-                            if cue.end_ms.is_some() {
-                                let len = cue.clip.samples.len() / cue.clip.channels.max(1);
-                                if len > 0 && active.source_frame >= len as f64 {
-                                    active.source_frame %= len as f64;
-                                }
-                            }
-                        }
-                    }
-                    for voice in self.voices.iter_mut().chain(&mut self.listen) {
-                        voice.frame += voice.clip.sample_rate as f64 / out_rate;
-                    }
-                    self.voices.retain(|v| v.frame < (v.clip.samples.len() / v.clip.channels.max(1)) as f64);
-                    if let Some(v) = self.listen.as_mut() {
-                        let len = v.clip.samples.len() / v.clip.channels.max(1);
-                        if len == 0 {
-                            self.listen = None;
-                        } else if v.frame >= len as f64 {
-                            if v.looping {
-                                v.frame %= len as f64;
-                            } else {
-                                self.listen = None;
-                            }
-                        }
-                    }
-                    if self.playing {
-                        self.position_ms += ms_per_frame;
-                    }
+                    self.end_frame(ms_per_frame);
                 }
 
                 if let Some(graph) = self.fx_graph.as_mut() {
@@ -560,49 +496,7 @@ impl Mixer {
                 continue;
             }
             for (frame_idx, frame) in block.chunks_mut(out_channels).enumerate() {
-                if self.playing {
-                    if !self.indexed {
-                        self.active_cues.clear();
-                        self.next_cue = self.cues.partition_point(|cue| cue.at_ms <= self.position_ms);
-                        if self.cue_index.leaves == 0 {
-                            // Direct mixer users may supply their own cue vector.
-                            self.active_cues.extend(
-                                (0..self.next_cue)
-                                    .filter(|&i| self.position_ms < cue_end(&self.cues[i], nominal_speed))
-                                    .map(|i| active_cue_at(&self.cues, i, self.position_ms, nominal_speed)),
-                            );
-                        } else {
-                            self.cue_index.overlaps(&self.cues, self.next_cue, self.position_ms, nominal_speed, &mut self.active_cues);
-                        }
-                        self.indexed = true;
-                    }
-                    while self.next_cue < self.cues.len() && self.cues[self.next_cue].at_ms <= self.position_ms {
-                        self.active_cues.push(active_cue_at(&self.cues, self.next_cue, self.position_ms, nominal_speed));
-                        self.next_cue += 1;
-                    }
-                    let position = self.position_ms;
-                    let cues = &self.cues;
-                    self.active_cues.retain(|active| {
-                        let cue = &cues[active.index];
-                        still_plays(cue, active, position)
-                    });
-                }
-                let render_song = self.playing && self.song_gain > 0.0;
-                let stretched_song_frame = if render_song && self.keep_pitch && ((effective_speed - 1.0).abs() >= 1e-6 || self.stretcher.is_primed()) {
-                    self.song.as_ref().map(|song| self.stretcher.next_frame(song, self.position_ms - self.song_offset, effective_speed))
-                } else {
-                    None
-                };
-                let song_fade = if self.seek_fade_active {
-                    self.seek_fade_pos += 1;
-                    let factor = (self.seek_fade_pos as f32 / self.seek_fade_frames as f32).min(1.0);
-                    if self.seek_fade_pos >= self.seek_fade_frames {
-                        self.seek_fade_active = false;
-                    }
-                    factor
-                } else {
-                    1.0
-                };
+                let SongFrame { render_song, stretched_song_frame, song_fade } = self.begin_frame(nominal_speed, effective_speed);
                 for (channel, value) in frame.iter_mut().enumerate() {
                     if out_channels > 2 && channel >= 2 {
                         *value = 0.0;
@@ -664,40 +558,95 @@ impl Mixer {
                         *value = if value.is_finite() { value.clamp(-1.0, 1.0) } else { 0.0 };
                     }
                 }
-                let out_rate = self.sample_rate.max(1) as f64;
-                if self.playing {
-                    for active in &mut self.active_cues {
-                        let cue = &self.cues[active.index];
-                        active.source_frame += cue.clip.sample_rate as f64 / out_rate;
-                        if cue.end_ms.is_some() {
-                            let len = cue.clip.samples.len() / cue.clip.channels.max(1);
-                            if len > 0 && active.source_frame >= len as f64 {
-                                active.source_frame %= len as f64;
-                            }
-                        }
-                    }
-                }
-                for voice in self.voices.iter_mut().chain(&mut self.listen) {
-                    voice.frame += voice.clip.sample_rate as f64 / out_rate;
-                }
-                self.voices.retain(|v| v.frame < (v.clip.samples.len() / v.clip.channels.max(1)) as f64);
-                if let Some(v) = self.listen.as_mut() {
-                    let len = v.clip.samples.len() / v.clip.channels.max(1);
-                    if len == 0 {
-                        self.listen = None;
-                    } else if v.frame >= len as f64 {
-                        if v.looping {
-                            v.frame %= len as f64;
-                        } else {
-                            self.listen = None;
-                        }
-                    }
-                }
-                if self.playing {
-                    self.position_ms += ms_per_frame;
-                }
+                self.end_frame(ms_per_frame);
             }
             offset_frames += sub_frames;
+        }
+    }
+
+    /// Brings the running sounds up to the position of this frame and picks what the song plays in it.
+    #[inline]
+    fn begin_frame(&mut self, nominal_speed: f64, effective_speed: f64) -> SongFrame {
+        if self.playing {
+            if !self.indexed {
+                self.active_cues.clear();
+                self.next_cue = self.cues.partition_point(|cue| cue.at_ms <= self.position_ms);
+                if self.cue_index.leaves == 0 {
+                    // Direct mixer users may supply their own cue vector.
+                    self.active_cues.extend(
+                        (0..self.next_cue)
+                            .filter(|&i| self.position_ms < cue_end(&self.cues[i], nominal_speed))
+                            .map(|i| active_cue_at(&self.cues, i, self.position_ms, nominal_speed)),
+                    );
+                } else {
+                    self.cue_index.overlaps(&self.cues, self.next_cue, self.position_ms, nominal_speed, &mut self.active_cues);
+                }
+                self.indexed = true;
+            }
+            while self.next_cue < self.cues.len() && self.cues[self.next_cue].at_ms <= self.position_ms {
+                self.active_cues.push(active_cue_at(&self.cues, self.next_cue, self.position_ms, nominal_speed));
+                self.next_cue += 1;
+            }
+            let position = self.position_ms;
+            let cues = &self.cues;
+            self.active_cues.retain(|active| {
+                let cue = &cues[active.index];
+                still_plays(cue, active, position)
+            });
+        }
+        let render_song = self.playing && self.song_gain > 0.0;
+        let stretched_song_frame = if render_song && self.keep_pitch && ((effective_speed - 1.0).abs() >= 1e-6 || self.stretcher.is_primed()) {
+            self.song.as_ref().map(|song| self.stretcher.next_frame(song, self.position_ms - self.song_offset, effective_speed))
+        } else {
+            None
+        };
+        let song_fade = if self.seek_fade_active {
+            self.seek_fade_pos += 1;
+            let factor = (self.seek_fade_pos as f32 / self.seek_fade_frames as f32).min(1.0);
+            if self.seek_fade_pos >= self.seek_fade_frames {
+                self.seek_fade_active = false;
+            }
+            factor
+        } else {
+            1.0
+        };
+        SongFrame { render_song, stretched_song_frame, song_fade }
+    }
+
+    /// Moves every running sound and the position on by one output frame.
+    #[inline]
+    fn end_frame(&mut self, ms_per_frame: f64) {
+        let out_rate = self.sample_rate.max(1) as f64;
+        if self.playing {
+            for active in &mut self.active_cues {
+                let cue = &self.cues[active.index];
+                active.source_frame += cue.clip.sample_rate as f64 / out_rate;
+                if cue.end_ms.is_some() {
+                    let len = cue.clip.samples.len() / cue.clip.channels.max(1);
+                    if len > 0 && active.source_frame >= len as f64 {
+                        active.source_frame %= len as f64;
+                    }
+                }
+            }
+        }
+        for voice in self.voices.iter_mut().chain(&mut self.listen) {
+            voice.frame += voice.clip.sample_rate as f64 / out_rate;
+        }
+        self.voices.retain(|v| v.frame < (v.clip.samples.len() / v.clip.channels.max(1)) as f64);
+        if let Some(v) = self.listen.as_mut() {
+            let len = v.clip.samples.len() / v.clip.channels.max(1);
+            if len == 0 {
+                self.listen = None;
+            } else if v.frame >= len as f64 {
+                if v.looping {
+                    v.frame %= len as f64;
+                } else {
+                    self.listen = None;
+                }
+            }
+        }
+        if self.playing {
+            self.position_ms += ms_per_frame;
         }
     }
 }

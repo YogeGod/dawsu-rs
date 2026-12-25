@@ -24,7 +24,7 @@ pub(super) fn preview_bounce(app: &mut Application, payload: &Value) -> Result<V
         let settings = export_settings_from_payload(payload);
         let file_name = document.path.file_name().and_then(|n| n.to_str()).unwrap_or("map.osu");
         let plan = plan_generate_keysounds(&app.keysound.keysounds.document, &document.file, file_name, &settings);
-        let base_bytes = document.path.parent().map(mapset_disk_bytes).unwrap_or(0);
+        let base_bytes = document.path.parent().map(crate::osz_budget::mapset_osz_uncompressed_bytes).unwrap_or(0);
         let is_ogg = settings.sample_extension.eq_ignore_ascii_case("ogg");
         (plan, base_bytes, is_ogg)
     };
@@ -36,35 +36,11 @@ pub(super) fn preview_bounce(app: &mut Application, payload: &Value) -> Result<V
     Ok(out)
 }
 
-pub(crate) fn export_settings_from_payload_pub(payload: &Value) -> ExportSettings {
-    export_settings_from_payload(payload)
-}
-
-pub(crate) fn resolve_apply_batch_norm_pub(payload: &Value) -> bool {
-    resolve_apply_batch_norm(payload)
-}
-
-pub(crate) fn mapset_disk_bytes_pub(folder: &Path) -> u64 {
-    mapset_disk_bytes(folder)
-}
-
-pub(crate) fn prepare_and_write_wavs_pub(
-    folder: &Path,
-    backup_root: &Path,
-    plan: &mut GeneratePlan,
-    raw_clips: Vec<Vec<f32>>,
-    pending_taken: &BTreeSet<String>,
-    ledger: Option<&Ledger>,
-    apply_batch_norm: bool,
-) -> Result<(Vec<String>, CreatedKeysoundsGuard), String> {
-    prepare_and_write_wavs(folder, backup_root, plan, raw_clips, pending_taken, ledger, apply_batch_norm)
-}
-
-pub(super) fn resolve_apply_batch_norm(payload: &Value) -> bool {
+pub(crate) fn resolve_apply_batch_norm(payload: &Value) -> bool {
     payload.get("normalize").and_then(|v| v.as_bool()).unwrap_or(true)
 }
 
-pub(super) fn export_settings_from_payload(payload: &Value) -> ExportSettings {
+pub(crate) fn export_settings_from_payload(payload: &Value) -> ExportSettings {
     let mut settings = ExportSettings::default();
     if let Some(v) = payload.get("velocityBuckets").and_then(|v| v.as_u64()) {
         settings.velocity_buckets = v.clamp(1, 16) as u8;
@@ -82,10 +58,6 @@ pub(super) fn export_settings_from_payload(payload: &Value) -> ExportSettings {
         settings.sample_extension = if fmt == "ogg_vorbis" || fmt == "ogg" { "ogg".to_string() } else { "wav".to_string() };
     }
     settings
-}
-
-fn mapset_disk_bytes(folder: &Path) -> u64 {
-    crate::osz_budget::mapset_osz_uncompressed_bytes(folder)
 }
 
 pub(crate) fn encode_clip_wav(clip: &AudioClip) -> Vec<u8> {
@@ -136,7 +108,7 @@ pub(crate) fn candidate_stem_taken_elsewhere(candidate: &str, reserved_names: &B
 }
 
 #[allow(clippy::disallowed_methods)]
-pub(super) fn prepare_and_write_wavs(
+pub(crate) fn prepare_and_write_wavs(
     folder: &Path,
     backup_root: &Path,
     plan: &mut GeneratePlan,

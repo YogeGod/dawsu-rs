@@ -116,7 +116,7 @@ pub(crate) mod win {
     const EXEC_MASK: u32 = PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
     const BLOCKED_MASK: u32 = PAGE_NOACCESS | PAGE_GUARD | PAGE_NOCACHE;
 
-    pub(crate) const WOW64_MAX_ADDR: usize = u32::MAX as usize;
+    const WOW64_MAX_ADDR: usize = u32::MAX as usize;
     const CHUNK_BYTES: usize = 1024 * 1024;
     const MAX_REGION_BYTES: usize = 64 * 1024 * 1024;
     const MAX_TOTAL_SCAN_BYTES: usize = 512 * 1024 * 1024;
@@ -263,7 +263,7 @@ pub(crate) mod win {
         ok != 0 && code == STILL_ACTIVE
     }
 
-    pub(crate) fn query_region(handle: isize, addr: usize) -> Option<(usize, usize, bool)> {
+    fn query_region(handle: isize, addr: usize) -> Option<(usize, usize, bool)> {
         let mut mbi = MemoryBasicInformation::default();
         let mbi_size = core::mem::size_of::<MemoryBasicInformation>();
         // SAFETY: `handle` has PROCESS_QUERY_INFORMATION and `mbi` is a writable buffer of `mbi_size` bytes.
@@ -372,22 +372,14 @@ pub(crate) mod win {
         if saw_lazer { FoundOsu::LazerOnly } else { FoundOsu::None }
     }
 
-    fn scan_signatures(handle: isize, stop: &AtomicBool) -> Option<ResolvedAddrs> {
-        let p_base = AobPattern::parse("F8 01 74 04 83 65")?;
-        let p_time = AobPattern::parse("5E 5F 5D C3 A1 ?? ?? ?? ?? 89 ?? 04")?;
-        let p_status = AobPattern::parse("48 83 F8 04 73 1E")?;
-        let p_settings = AobPattern::parse("83 E0 20 85 C0 7E 2F")?;
-        let max_pat = [p_base.len(), p_time.len(), p_status.len(), p_settings.len()].into_iter().max().unwrap_or(16);
-
-        let mut base_addr = None;
-        let mut play_time_addr = None;
-        let mut status_ptr = None;
-        let mut settings_class_addr = None;
-
+    /// Reads osu!'s executable memory in chunks that overlap by `overlap` bytes, within the size
+    /// limits above, until `on_chunk(address, bytes)` answers that everything was found.
+    pub(crate) fn scan_executable_memory(handle: isize, stop: &AtomicBool, overlap: usize, mut on_chunk: impl FnMut(usize, &[u8]) -> bool) {
         let mut addr = 0usize;
         let mut total_scanned = 0usize;
         let mut scratch = Vec::new();
-        while addr < WOW64_MAX_ADDR && total_scanned < MAX_TOTAL_SCAN_BYTES && !stop.load(Ordering::Acquire) {
+        let mut found_all = false;
+        while !found_all && addr < WOW64_MAX_ADDR && total_scanned < MAX_TOTAL_SCAN_BYTES && !stop.load(Ordering::Acquire) {
             let Some((base_address, region_size, readable_exec)) = query_region(handle, addr) else {
                 break;
             };
@@ -406,62 +398,77 @@ pub(crate) mod win {
                     base_address,
                     scan_len,
                     CHUNK_BYTES,
-                    max_pat.saturating_sub(1),
+                    overlap,
                     &mut scratch,
                     |a, dst| read_bytes(handle, a, dst),
                     |chunk_addr, chunk| {
-                        if base_addr.is_none() {
-                            p_base.find_all(chunk, |rel| {
-                                let cand = chunk_addr + rel;
-                                if cand >= 0x1000c && read_u32(handle, cand - 0xc).is_some_and(|p| p >= 0x10000) {
-                                    base_addr = Some(cand);
-                                    return true;
-                                }
-                                false
-                            });
-                        }
-                        if play_time_addr.is_none() {
-                            p_time.find_all(chunk, |rel| {
-                                let cand = chunk_addr + rel;
-                                if read_u32(handle, cand + 0x5).is_some_and(|p| p >= 0x10000) {
-                                    play_time_addr = Some(cand);
-                                    return true;
-                                }
-                                false
-                            });
-                        }
-                        if status_ptr.is_none() {
-                            p_status.find_all(chunk, |rel| {
-                                let cand = chunk_addr + rel;
-                                if cand >= 0x10004
-                                    && let Some(ptr) = read_u32(handle, cand - 0x4).filter(|&p| p >= 0x10000)
-                                    && read_i32(handle, ptr as usize).is_some_and(|s| (0..=25).contains(&s))
-                                {
-                                    status_ptr = Some(cand - 0x4);
-                                    return true;
-                                }
-                                false
-                            });
-                        }
-                        if settings_class_addr.is_none() {
-                            p_settings.find_all(chunk, |rel| {
-                                let cand = chunk_addr + rel;
-                                if read_u32(handle, cand + 0x8).is_some_and(|p| p >= 0x10000) {
-                                    settings_class_addr = Some(cand);
-                                    return true;
-                                }
-                                false
-                            });
-                        }
-                        base_addr.is_some() && play_time_addr.is_some() && status_ptr.is_some() && settings_class_addr.is_some()
+                        found_all = on_chunk(chunk_addr, chunk);
+                        found_all
                     },
                 );
-                if base_addr.is_some() && play_time_addr.is_some() && status_ptr.is_some() && settings_class_addr.is_some() {
-                    break;
-                }
             }
             addr = next;
         }
+    }
+
+    fn scan_signatures(handle: isize, stop: &AtomicBool) -> Option<ResolvedAddrs> {
+        let p_base = AobPattern::parse("F8 01 74 04 83 65")?;
+        let p_time = AobPattern::parse("5E 5F 5D C3 A1 ?? ?? ?? ?? 89 ?? 04")?;
+        let p_status = AobPattern::parse("48 83 F8 04 73 1E")?;
+        let p_settings = AobPattern::parse("83 E0 20 85 C0 7E 2F")?;
+        let max_pat = [p_base.len(), p_time.len(), p_status.len(), p_settings.len()].into_iter().max().unwrap_or(16);
+
+        let mut base_addr = None;
+        let mut play_time_addr = None;
+        let mut status_ptr = None;
+        let mut settings_class_addr = None;
+
+        scan_executable_memory(handle, stop, max_pat.saturating_sub(1), |chunk_addr, chunk| {
+            if base_addr.is_none() {
+                p_base.find_all(chunk, |rel| {
+                    let cand = chunk_addr + rel;
+                    if cand >= 0x1000c && read_u32(handle, cand - 0xc).is_some_and(|p| p >= 0x10000) {
+                        base_addr = Some(cand);
+                        return true;
+                    }
+                    false
+                });
+            }
+            if play_time_addr.is_none() {
+                p_time.find_all(chunk, |rel| {
+                    let cand = chunk_addr + rel;
+                    if read_u32(handle, cand + 0x5).is_some_and(|p| p >= 0x10000) {
+                        play_time_addr = Some(cand);
+                        return true;
+                    }
+                    false
+                });
+            }
+            if status_ptr.is_none() {
+                p_status.find_all(chunk, |rel| {
+                    let cand = chunk_addr + rel;
+                    if cand >= 0x10004
+                        && let Some(ptr) = read_u32(handle, cand - 0x4).filter(|&p| p >= 0x10000)
+                        && read_i32(handle, ptr as usize).is_some_and(|s| (0..=25).contains(&s))
+                    {
+                        status_ptr = Some(cand - 0x4);
+                        return true;
+                    }
+                    false
+                });
+            }
+            if settings_class_addr.is_none() {
+                p_settings.find_all(chunk, |rel| {
+                    let cand = chunk_addr + rel;
+                    if read_u32(handle, cand + 0x8).is_some_and(|p| p >= 0x10000) {
+                        settings_class_addr = Some(cand);
+                        return true;
+                    }
+                    false
+                });
+            }
+            base_addr.is_some() && play_time_addr.is_some() && status_ptr.is_some() && settings_class_addr.is_some()
+        });
 
         Some(ResolvedAddrs { base_addr: base_addr?, play_time_addr: play_time_addr?, status_ptr: status_ptr?, settings_class_addr })
     }

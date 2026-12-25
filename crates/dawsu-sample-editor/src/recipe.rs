@@ -55,7 +55,7 @@ impl NormalizeMode {
 }
 
 /// Phase D3 two-sample layering mix controls (Layer A + Layer B).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LayerBRecipe {
     pub gain_db: f32,
@@ -65,12 +65,6 @@ pub struct LayerBRecipe {
     pub solo: bool,
     pub layer_a_mute: bool,
     pub layer_a_solo: bool,
-}
-
-impl Default for LayerBRecipe {
-    fn default() -> Self {
-        Self { gain_db: 0.0, offset_ms: 0.0, invert_polarity: false, mute: false, solo: false, layer_a_mute: false, layer_a_solo: false }
-    }
 }
 
 impl LayerBRecipe {

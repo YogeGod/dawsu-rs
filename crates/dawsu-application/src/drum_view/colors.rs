@@ -38,19 +38,20 @@ impl DrumView {
     pub(super) fn carry_colors(&mut self, app: &Application, expected_map: &Path, before: Option<&DrumMap>) {
         // Row edits pass no `before`: a cleared color must not come back from the memory.
         let Some(before) = before else { return };
-        let Ok(folder) = current_mapset(app, expected_map).map(Path::to_path_buf) else { return };
+        if current_mapset(app, expected_map).is_err() {
+            return;
+        }
         let old = self.remember_colors(expected_map, before);
         if old.rows.iter().all(|r| r.color.is_none()) {
             return;
         }
         // Runs after every action that is not a row edit; on an unchanged map it changes nothing.
         // A reloaded map (same ids, fresh rows) takes the colors back too.
-        let Some(kit) = self.kit_for_mut(expected_map, &folder) else { return };
+        let Some(kit) = self.kit_for_mut(expected_map) else { return };
         let mut preset = kit.preset.clone();
         carry_row_colors(&old, &mut preset);
         if preset != kit.preset {
             kit.preset = preset;
-            self.promote_to_per_diff(expected_map, &folder);
             self.bump_revision();
         }
     }
@@ -116,8 +117,7 @@ impl DrumView {
     }
 
     /// Sets or clears drum row `row_index`'s own instrument color (`None`: its standard color) on
-    /// the open difficulty's drum map, promoting a built-in/auto-detected mapset kit to per-diff
-    /// and persisting it.
+    /// the open difficulty's drum map, and saves it.
     pub fn set_row_color_by_index(&mut self, app: &mut Application, row_index: usize, color: Option<&str>) -> Result<(), String> {
         let map = app.document().ok_or("Open a difficulty first.")?.path.clone();
         self.apply_action_and_sync(app, &map, DrumMapAction::SetRowColor { row_index, color: color.map(str::to_string) })

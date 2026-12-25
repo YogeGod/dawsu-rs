@@ -22,40 +22,18 @@ pub(super) struct SemVer {
     pre: Vec<PreId>,
 }
 
-/// A dot-separated pre-release identifier per SemVer 2.0.0.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A dot-separated pre-release identifier per SemVer 2.0.0. The order of the variants matters:
+/// numeric identifiers always have lower precedence than non-numeric (§11.4.3).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum PreId {
     Numeric(u64),
     Alpha(String),
 }
 
-impl Ord for PreId {
-    fn cmp(&self, other: &Self) -> Ordering {
-        match (self, other) {
-            (Self::Numeric(a), Self::Numeric(b)) => a.cmp(b),
-            // SemVer 2.0.0 §11.4.3: numeric identifiers always have lower precedence than non-numeric.
-            (Self::Numeric(_), Self::Alpha(_)) => Ordering::Less,
-            (Self::Alpha(_), Self::Numeric(_)) => Ordering::Greater,
-            (Self::Alpha(a), Self::Alpha(b)) => a.cmp(b),
-        }
-    }
-}
-
-impl PartialOrd for PreId {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
 impl Ord for SemVer {
     fn cmp(&self, other: &Self) -> Ordering {
-        (self.major, self.minor, self.patch).cmp(&(other.major, other.minor, other.patch)).then_with(|| match (self.pre.is_empty(), other.pre.is_empty()) {
-            (true, true) => Ordering::Equal,
-            // Stable release has higher precedence than a pre-release of the same core version.
-            (true, false) => Ordering::Greater,
-            (false, true) => Ordering::Less,
-            (false, false) => self.pre.cmp(&other.pre),
-        })
+        // `is_empty`: a stable release has higher precedence than a pre-release of the same core version.
+        (self.major, self.minor, self.patch, self.pre.is_empty(), &self.pre).cmp(&(other.major, other.minor, other.patch, other.pre.is_empty(), &other.pre))
     }
 }
 
