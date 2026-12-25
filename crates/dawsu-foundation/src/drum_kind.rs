@@ -150,9 +150,13 @@ impl DrumKind {
             Self::Rim
         } else if has(&["snare"]) || word(&["snr", "sd", "sn"]) {
             Self::Snare
-        } else if word(&["pedal"]) || has(&["hhpedal"]) || (word(&["foot"]) && word(&["hh", "hat"])) {
+        } else if word(&["pedal"]) || has(&["hhpedal"]) || (word(&["foot"]) && word(&["hh", "hat", "hihat"])) {
             Self::PedalHat
-        } else if (has(&["open"]) && has(&["hat"])) || (word(&["hh"]) && word(&["open", "loose"])) || has(&["hhopen"]) || word(&["oh", "ohh", "hho"]) {
+        } else if (has(&["open"]) && has(&["hat"]))
+            || (word(&["hh", "hat", "hihat"]) && word(&["open", "loose"]))
+            || has(&["hhopen"])
+            || word(&["oh", "ohh", "hho"])
+        {
             Self::OpenHat
         } else if has(&["hihat", "hi-hat", "hi_hat", "closedhat", "hhclose"]) || word(&["hat", "hh", "chh", "hhc"]) {
             Self::ClosedHat

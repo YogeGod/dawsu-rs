@@ -140,7 +140,7 @@ fn role_hint(name: &str, kind: DrumKind) -> Option<ClassifiedRole> {
     let word = |words: &[&str]| name.split(|c: char| !c.is_ascii_alphanumeric()).any(|s| words.contains(&s.trim_end_matches(|c: char| c.is_ascii_digit())));
     let role = match kind {
         DrumKind::Other | DrumKind::HighTom | DrumKind::MidTom
-            if word(&["lowtom", "lotom", "ltom", "tomlow"]) || (word(&["tom"]) && word(&["low", "lo"]) && !word(&["mid"])) =>
+            if word(&["lowtom", "lotom", "ltom", "tomlow"]) || (word(&["tom"]) && word(&["low", "lo"]) && !word(&["mid", "high", "hi", "rack"])) =>
         {
             DrumRole::FloorTom
         }
@@ -682,12 +682,12 @@ mod tests {
             None => "None",
         };
         for (expected, names) in [
-            ("High Tom", &["Hi Tom", "Hi_Tom_01", "Tom Hi", "HTom", "TomHi"][..]),
+            ("High Tom", &["Hi Tom", "Hi_Tom_01", "Tom Hi", "HTom", "TomHi", "High Tom Low", "Rack Tom 1 Low"][..]),
             ("Floor Tom", &["LowTom", "LoTom", "LTom", "TomLow", "Low Tom", "Tom Low", "Lo Tom"]),
             ("By pitch", &["Toms", "Toms_02", "Tom", "Tom 1"]),
             ("Mid Tom", &["Rack Tom 02", "Rack_Tom_03"]),
-            ("Open Hat", &["HH Open", "HH_Open_01", "Open HH", "HH Loose"]),
-            ("Pedal Hat", &["HH Foot", "Foot Hat", "HH_Pedal2", "Pedal1"]),
+            ("Open Hat", &["HH Open", "HH_Open_01", "Open HH", "HH Loose", "HiHat_Loose"]),
+            ("Pedal Hat", &["HH Foot", "Foot Hat", "HH_Pedal2", "Pedal1", "HiHat_Foot"]),
             ("None", &["custom", "bottom", "phantom", "atom", "sustainpedal"]),
         ] {
             for name in names {
