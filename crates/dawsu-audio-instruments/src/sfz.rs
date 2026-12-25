@@ -9,6 +9,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// One musical note to render through an SFZ or SF2 sampler instrument.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -478,13 +479,13 @@ impl SfzInstrument {
 
     /// Renders `notes` into stereo interleaved `f32` audio using the built-in pure-Rust WAV decoder.
     pub fn render_notes(&self, notes: &[SamplerNote], sample_rate: u32) -> Result<SamplerAudio, String> {
-        self.render_notes_with(notes, sample_rate, decode_wav_file)
+        self.render_notes_with(notes, sample_rate, |path| decode_wav_file(path).map(Arc::new))
     }
 
     /// Renders `notes` using a custom sample decoder (e.g. `dawsu_audio::decode` for `.wav`/`.ogg`/`.flac`/`.mp3`).
     pub fn render_notes_with<F>(&self, notes: &[SamplerNote], sample_rate: u32, mut load_sample: F) -> Result<SamplerAudio, String>
     where
-        F: FnMut(&Path) -> Result<SamplerClip, String>,
+        F: FnMut(&Path) -> Result<Arc<SamplerClip>, String>,
     {
         let sr = sample_rate.max(8_000);
         if notes.is_empty() {
@@ -493,7 +494,7 @@ impl SfzInstrument {
         let mut sorted: Vec<SamplerNote> = notes.to_vec();
         sorted.sort_by(|a, b| a.start_ms.total_cmp(&b.start_ms));
 
-        let mut clip_cache: HashMap<PathBuf, SamplerClip> = HashMap::new();
+        let mut clip_cache: HashMap<PathBuf, Arc<SamplerClip>> = HashMap::new();
         let mut voices: Vec<ScheduledVoice> = Vec::new();
 
         for note in &sorted {

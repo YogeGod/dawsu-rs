@@ -253,7 +253,7 @@ mod tests {
             let instrument = dawsu_audio_instruments::SampleInstrument::load(&path).unwrap();
             let (low, high) = (summary.key_low.unwrap(), summary.key_high.unwrap());
             for pitch in [low, low.midpoint(high), high] {
-                let sound = crate::keysound_session::render_soundfont_chord(&instrument, 0, &[pitch], 100, 400.0, 44_100).unwrap();
+                let sound = crate::keysound_session::render_soundfont_chord(&instrument, 0, &[pitch], 100, 400.0, 44_100, &mut Default::default()).unwrap();
                 let peak = sound.iter().fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
                 eprintln!("{}: {} regions, key {pitch} peaks at {peak:.2}", font.name, summary.region_count);
                 assert!(peak > 0.01 && peak <= 2.0, "{}: key {pitch} peaks at {peak}", font.name);
