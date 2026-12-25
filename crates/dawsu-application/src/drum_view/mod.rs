@@ -249,7 +249,11 @@ impl DrumView {
         }
     }
 
+    /// Saves an edit of the mapper: from now on the kit is theirs, not a guess.
     pub(super) fn persist_edit(&mut self, app: &mut Application, expected_map: &Path) {
+        if let Some(kit) = self.per_diff.get_mut(expected_map) {
+            kit.auto_detected = false;
+        }
         self.persist_per_diff(app);
         if let Some(kit) = self.per_diff.get(expected_map)
             && self.library.contains_id(&kit.preset.id)

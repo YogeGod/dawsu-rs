@@ -188,6 +188,23 @@ fn text_typed_while_a_report_is_sent_stays_in_the_box() {
 }
 
 #[test]
+fn text_typed_while_the_issue_is_saved_stays_in_the_box() {
+    let scratch = Scratch::new("helper-issue-typing");
+    let mut h = tester(&scratch, Sender::with(cfg(false, false), Arc::new(Fake::default()), Arc::new(MemoryStore::default()), false));
+    with_helper(&h, |p| p.panel.report.keep_shot = false);
+    write(&mut h, "The metronome clicks late");
+    h.get_by_label(ISSUE_LABEL).scroll_to_me();
+    h.run_steps(2);
+    h.get_by_label(ISSUE_LABEL).click();
+    // The click starts the save. Its result is looked at in the next frame.
+    h.step();
+    with_helper(&h, |p| p.panel.report.text.push_str(", and Undo forgets the volume"));
+    step_until_helper(&mut h, Duration::from_secs(20), "the report saved", |p| p.panel.report.saved.is_some());
+    h.run_steps(2);
+    assert_eq!(with_helper(&h, |p| p.panel.report.text.clone()), "The metronome clicks late, and Undo forgets the volume");
+}
+
+#[test]
 fn the_public_upload_tick_changes_nothing_when_the_report_is_only_saved() {
     let scratch = Scratch::new("helper-send-tick-save");
     let fake = Fake::answering(&[]);

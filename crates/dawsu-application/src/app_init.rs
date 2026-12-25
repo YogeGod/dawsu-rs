@@ -26,16 +26,17 @@ impl Application {
     pub fn with_data_root(data_root: PathBuf) -> Self {
         let file = data_root.join("preferences.json");
         let legacy = data_folder::legacy_editor_folder().map(|base| base.join("preferences.json"));
-        let (mut preferences, first_launch) = preferences::load(&file, legacy.as_deref());
-        preferences::detect_songs_folder_if_empty(&mut preferences);
+        let mut startup = preferences::Startup::load(&file, legacy.as_deref());
+        let preferences = &mut startup.preferences;
+        preferences::detect_songs_folder_if_empty(preferences);
         preferences.master_gain = preferences.master_gain.clamp(0.0, 1.0);
         preferences.autosave_interval_secs = normalize_autosave_interval_secs(preferences.autosave_interval_secs);
-        preferences.custom_media_folders = media_pool::normalize_custom_folders(preferences.custom_media_folders);
-        let output = open_preferred_audio(&preferences, preferences.audio_buffer_ms);
+        preferences.custom_media_folders = media_pool::normalize_custom_folders(std::mem::take(&mut preferences.custom_media_folders));
+        let output = open_preferred_audio(preferences, preferences.audio_buffer_ms);
         let (audio, error) = match output {
             Ok(engine) => (Some(engine), None),
             Err(error) => {
-                let same_device = preferences.audio_buffer_ms.is_some().then(|| open_preferred_audio(&preferences, None));
+                let same_device = preferences.audio_buffer_ms.is_some().then(|| open_preferred_audio(preferences, None));
                 match same_device {
                     Some(Ok(engine)) => (Some(engine), Some(format!("Using the default audio buffer. {error}"))),
                     _ if preferences.audio_backend != OutputBackend::System || preferences.audio_device_id.is_some() || preferences.device.is_some() => {
@@ -53,7 +54,7 @@ impl Application {
             a.gains(preferences.effective_song_gain(), preferences.master_gain);
             a.hitsound_gain(preferences.effective_hitsound_gain());
         }
-        Self::create(preferences, first_launch, audio, error, true, data_root)
+        startup.into_app(audio, error, data_root)
     }
 
     /// An application with no audio and no saved preferences. Its data folder is a temporary
@@ -291,6 +292,7 @@ impl Application {
                 keymap,
                 help_requested: false,
                 persist_preferences,
+                keep_settings_file: false,
                 data_root,
             },
         }

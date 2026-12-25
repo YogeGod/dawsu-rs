@@ -388,5 +388,7 @@ pub(crate) struct ShellState {
     pub(crate) keymap: KeyMap,
     pub(crate) help_requested: bool,
     pub(crate) persist_preferences: bool,
+    /// The settings file could not be read at the start: nothing is written over it.
+    pub(crate) keep_settings_file: bool,
     pub(crate) data_root: PathBuf,
 }

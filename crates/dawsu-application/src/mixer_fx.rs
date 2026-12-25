@@ -202,6 +202,7 @@ impl Application {
 
     pub fn mixer_fx_remove_insert(&mut self, strip: &str, slot_id: &str) -> Result<MixerFxSnapshot, String> {
         self.ensure_fx_doc_ready()?;
+        self.plugins.mixer_fx.keep_open_window_settings(&mut self.plugins.vst3);
         let mutation = self.plugins.mixer_fx.remove_insert(strip, slot_id)?;
         Ok(self.apply_mixer_fx_mutation(mutation))
     }

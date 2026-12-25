@@ -4,7 +4,10 @@
 //! The ruler's cycle strip uses `locator` for the flags and an inactive range, `cycle` for a loop
 //! and `reverse` for a skip range (also the error colour); `loop` is the faint band over the lanes.
 
+mod earlier_colors;
+
 use crate::theme::{DARK, Palette};
+use earlier_colors::EarlierColors;
 use eframe::egui::{self, Color32, RichText};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -628,20 +631,6 @@ fn load_theme(path: &std::path::Path) -> Result<ColorConfig, String> {
     Ok(sanitize_config(file.colors))
 }
 
-/// The colors that "Back to my colors" brings back.
-#[derive(Clone, Default)]
-struct EarlierColors(Vec<ColorConfig>);
-
-impl EarlierColors {
-    fn load(&mut self, now: &ColorConfig, _theme: &ColorConfig) {
-        self.0 = vec![now.clone()];
-    }
-
-    fn back(&mut self) -> Option<ColorConfig> {
-        self.0.pop()
-    }
-}
-
 /// The buttons to share the colors as a file, and to get the own ones back after loading one.
 fn theme_buttons(ui: &mut egui::Ui, config: &ColorConfig) -> Option<ColorConfig> {
     let before = egui::Id::unique("colors-before-theme");
@@ -667,7 +656,7 @@ fn theme_buttons(ui: &mut egui::Ui, config: &ColorConfig) -> Option<ColorConfig>
                 Err(why) => theme_toast("error", "Theme not loaded", why),
             }
         }
-        if ui.data(|d| d.get_temp::<EarlierColors>(before)).is_some_and(|earlier| !earlier.0.is_empty())
+        if ui.data(|d| d.get_temp::<EarlierColors>(before)).is_some_and(|earlier| !earlier.is_empty())
             && ui.button("Back to my colors").on_hover_text("The colors you had before you loaded the theme").clicked()
         {
             next = ui.data_mut(|d| d.get_temp_mut_or_default::<EarlierColors>(before).back());

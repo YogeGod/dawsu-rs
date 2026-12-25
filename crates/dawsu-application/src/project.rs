@@ -523,13 +523,14 @@ impl Project {
     pub(super) fn save_and_finish(&mut self, mut settings: SessionSettings, finish: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
         settings.song_offset_v2 = Some(true);
         settings.song_offset_v3 = Some(true);
-        if self.settings == settings {
+        let gone = self.expected.is_some() && matches!(self.path.try_exists(), Ok(false));
+        if self.settings == settings && !gone {
             return finish();
         }
         let bytes = encode_for(Some(&self.map), &settings)?;
         let folder = self.path.parent().expect("project path has a folder");
         fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-        if let Some(expected) = self.expected.as_ref().filter(|_| !matches!(self.path.try_exists(), Ok(false))) {
+        if let Some(expected) = self.expected.as_ref().filter(|_| !gone) {
             match safe_write::replace(&self.path, expected, &bytes, &BackupPolicy::new(folder.join("backups"), 5)).map_err(|e| e.to_string())? {
                 WriteOutcome::Saved { .. } => {}
                 WriteOutcome::ChangedOnDisk => {

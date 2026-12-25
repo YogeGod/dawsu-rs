@@ -44,6 +44,8 @@ struct Inner {
     revision: u64,
     pending: Option<Vec<u8>>,
     writing: bool,
+    /// Why the last write failed; `None` after one that worked.
+    save_problem: Option<String>,
 }
 
 /// The store. Clones share it.
@@ -53,11 +55,25 @@ pub struct SampleTagStore {
     inner: Arc<Mutex<Inner>>,
 }
 
+/// Only for a writer that panics. One that ends normally clears `writing` itself, and a new one may run by now.
 struct WriterGuard(Arc<Mutex<Inner>>);
 impl Drop for WriterGuard {
     fn drop(&mut self) {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).writing = false;
+        if std::thread::panicking() {
+            self.0.lock().unwrap_or_else(|e| e.into_inner()).writing = false;
+        }
     }
+}
+
+fn save_problem(error: impl std::fmt::Display) -> String {
+    format!("Stars and tags could not be saved: {error}. Your next star or tag tries again.")
+}
+
+fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(save_problem)?;
+    }
+    dawsu_foundation::safe_write::write_new(path, bytes).map_err(save_problem)
 }
 
 fn key(root_key: &str, rel_path: &str) -> String {
@@ -118,7 +134,7 @@ impl SampleTagStore {
 
     /// Why the last star or tag is not in the file yet.
     pub fn save_problem(&self) -> Option<String> {
-        None
+        self.lock().save_problem.clone()
     }
 
     /// Changes whenever the tags change (load included): part of the browser's cache key.
@@ -188,17 +204,20 @@ impl SampleTagStore {
             let (path, shared) = (self.path.clone(), Arc::clone(&self.inner));
             let spawned = std::thread::Builder::new().name("dawsu-tags-save".into()).spawn(move || {
                 let _guard = WriterGuard(Arc::clone(&shared));
-                loop {
-                    // The newest snapshot wins; older ones waiting are dropped.
-                    let Some(bytes) = shared.lock().unwrap_or_else(|e| e.into_inner()).pending.take() else { return };
-                    if let Some(parent) = path.parent() {
-                        let _ = std::fs::create_dir_all(parent);
-                    }
-                    let _ = dawsu_foundation::safe_write::write_new(&path, &bytes);
+                let mut inner = shared.lock().unwrap_or_else(|e| e.into_inner());
+                // The newest snapshot wins; older ones waiting are dropped.
+                while let Some(bytes) = inner.pending.take() {
+                    drop(inner);
+                    let problem = write(&path, &bytes).err();
+                    inner = shared.lock().unwrap_or_else(|e| e.into_inner());
+                    inner.save_problem = problem;
                 }
-            });
-            if spawned.is_err() {
+                // Under the lock that saw nothing waiting: the next edit starts a new writer.
                 inner.writing = false;
+            });
+            if let Err(error) = spawned {
+                inner.writing = false;
+                inner.save_problem = Some(save_problem(error));
             }
         }
         true

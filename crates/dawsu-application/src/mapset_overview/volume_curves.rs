@@ -311,6 +311,23 @@ impl VolumeCurvesState {
         self.write = Some(InFlight { revision: self.revision, recv, handle });
     }
 
+    /// Records how the write of `revision` ended.
+    fn finish_write(&mut self, revision: u64, result: Result<(), String>) -> Result<(), String> {
+        match &result {
+            Ok(()) => {
+                self.persisted = revision;
+                if self.failed.take().is_some() {
+                    self.status = None;
+                }
+            }
+            Err(e) => {
+                self.failed = Some(revision);
+                self.status = Some(e.clone());
+            }
+        }
+        result
+    }
+
     /// Records a change of `curves`: one undo step, redo cleared.
     fn push_history(&mut self, before: Curves) {
         self.history.push(before);
@@ -423,8 +440,8 @@ fn load_for_editing(path: PathBuf) -> LoadMsg {
     LoadMsg { path, curves, read_only, status }
 }
 
-/// Renames `volume-curves-<hash>.json` to a free `volume-curves-<hash>.corrupt-<unix seconds>.json`.
-fn keep_aside(path: &Path) -> Option<String> {
+/// Renames `<name>.json` to a free `<name>.corrupt-<unix seconds>.json` and returns the new name.
+pub(crate) fn keep_aside(path: &Path) -> Option<String> {
     let stem = path.file_stem()?.to_string_lossy().into_owned();
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     // A rename replaces an existing target on Windows: only a free name is used.
@@ -554,13 +571,8 @@ impl Application {
             if let Some(result) = result {
                 let revision = write.revision;
                 vc.write = None;
-                match result {
-                    Ok(()) => vc.persisted = revision,
-                    Err(e) => {
-                        vc.failed = Some(revision);
-                        vc.status = Some(e.clone());
-                        status = Some(e);
-                    }
+                if let Err(e) = vc.finish_write(revision, result) {
+                    status = Some(e);
                 }
                 changed = true;
             }
@@ -573,6 +585,33 @@ impl Application {
         } else if changed {
             self.bump_view_revision();
         }
+    }
+
+    /// Before the window closes: waits for a write that runs, then writes what is still not on disk
+    /// on this thread, also after a failed write.
+    pub fn save_volume_curves_now(&mut self) -> Result<(), String> {
+        let vc = &mut self.jobs.async_jobs.mapset_overview.volume_curves;
+        for earlier in vc.pending.drain(..) {
+            let _ = earlier.join();
+        }
+        let running = vc.write.take();
+        let unsaved = vc.loaded == Some(false) && vc.is_dirty();
+        if running.is_none() && !unsaved {
+            return Ok(());
+        }
+        if let Some(write) = running {
+            // A writer that died sends nothing, and then `recv` ends with an error.
+            let result = write.recv.recv().unwrap_or_else(|_| Err("Could not save volume curves.".to_string()));
+            // A failure is tried again below.
+            let _ = vc.finish_write(write.revision, result);
+        }
+        let mut result = Ok(());
+        if let Some(path) = vc.path.clone().filter(|_| vc.loaded == Some(false) && vc.is_dirty()) {
+            let written = write_curves(&path, &vc.curves);
+            result = vc.finish_write(vc.revision, written);
+        }
+        self.bump_view_revision();
+        result
     }
 
     #[cfg(test)]

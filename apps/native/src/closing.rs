@@ -15,6 +15,8 @@ pub struct Closing {
     pub(crate) pending_close_after_save: bool,
     /// That close waits for the export after a Save. Edits made since get the question.
     waits_for_export: bool,
+    /// The window stayed because the volume curves could not be saved. The next close goes through.
+    curves_not_saved: bool,
     /// Where the question was drawn last frame (layout checks).
     pub(crate) dialog_rect: Option<egui::Rect>,
 }
@@ -25,6 +27,8 @@ fn tidy(app: &mut Application) {
         app.set_status(format!("Session not saved: {error}"));
     }
     app.cancel_export_preview();
+    // `guard` already said why when this fails.
+    let _ = app.save_volume_curves_now();
     app.close_document();
     if !app.first_launch() {
         app.save_preferences();
@@ -57,14 +61,25 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
             }
         }
     }
+    // Once the curves are saved after all, a later failure is told again.
+    state.curves_not_saved &= app.volume_curves().is_dirty();
     if ctx.input(|i| i.viewport().close_requested()) && !state.allowed {
         let unsaved = !app.is_busy() && app.would_lose_work();
-        // A bounce or sound set save still writes files: `is_busy` does not count them.
-        if app.exports_after_save() || app.is_saving_project() {
+        // Before everything else, so no way of closing forgets the curves.
+        if !state.curves_not_saved
+            && let Err(error) = app.save_volume_curves_now()
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            update_state.clear();
+            *update_armed = false;
+            state.curves_not_saved = true;
+            app.set_error(Some(format!("{error} Close dawsu! again to quit without your last volume curve changes.")));
+        } else if app.exports_after_save() || app.is_saving_project() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             state.pending_close_after_save = true;
             state.waits_for_export = true;
         } else if app.is_busy() || app.has_disk_write_in_flight() {
+            // A bounce or sound set save still writes files: `is_busy` does not count them.
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             update_state.clear();
             *update_armed = false;
@@ -351,5 +366,27 @@ mod tests {
         let curves = files.find(|p| p.file_name().unwrap().to_string_lossy().starts_with("volume-curves-")).expect("the curves are saved");
         let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(curves).unwrap()).unwrap();
         assert_eq!(saved["curves"]["normal.osu"]["points"][0]["volume"], 37);
+    }
+
+    /// With unsaved hits as well, the curves are named first. The question about the hits comes at the next close.
+    #[test]
+    fn close_names_the_curves_before_it_asks_about_unsaved_hits() {
+        let ctx = egui::Context::default();
+        let scratch = Scratch::new("closing-curves-and-hits");
+        let mut app = with_a_new_curve_point(&scratch);
+        let rows: Vec<usize> = (0..app.document().unwrap().composer.lanes.len()).collect();
+        app.select_box(-1.0, 1000.0, &rows, false, None);
+        assert!(app.toggle_selection_addition(dawsu_foundation::Hitsound::Clap));
+        let projects = scratch.path("data").join("projects");
+        if projects.exists() {
+            std::fs::remove_dir_all(&projects).unwrap();
+        }
+        std::fs::write(&projects, b"in the way").unwrap();
+        let mut state = Closing::default();
+        request_close(&ctx, &mut app, &mut state);
+        let error = app.error().unwrap_or_default();
+        assert!(!state.asking && error.starts_with("Could not save volume curves: "), "asking: {}, {error}", state.asking);
+        request_close(&ctx, &mut app, &mut state);
+        assert!(state.asking && !state.allowed, "then the question about the hits");
     }
 }

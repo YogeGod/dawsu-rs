@@ -247,7 +247,8 @@ impl Worker {
         self.check_listener(&mut listener);
         let mut next_poll = Instant::now();
         let mut clip: Option<Clip> = None;
-        while !self.stopped() {
+        // Until `Stop`, which comes behind everything the panel sent: what waits in the queue is still done.
+        loop {
             // While a recording runs, pictures are taken every few ms (one full picture at a time).
             let wake = match clip.as_ref() {
                 Some(c) if c.running() => next_poll.min(Instant::now() + clip::PUMP_EVERY),
@@ -296,13 +297,23 @@ impl Worker {
                     continue;
                 }
                 Ok(ToWorker::Tick(c)) => {
-                    if ticks.set_mark(&c.item, c.mark, &c.note, &c.now)
-                        && let Err(e) = ticks.save(&dirs.ticks())
-                    {
+                    if ticks.is_err() {
+                        ticks = Ticks::read(&dirs.ticks());
+                    }
+                    let saved = match &mut ticks {
+                        Ok(ticks) => {
+                            let changed = ticks.set_mark(&c.item, c.mark, &c.note, &c.now);
+                            if changed { ticks.save(&dirs.ticks()).map_err(|e| e.to_string()) } else { Ok(()) }
+                        }
+                        Err(e) => Err(e.clone()),
+                    };
+                    if let Err(e) = saved {
                         self.notice(&mut notice, format!("The tick could not be saved: {e}"));
                     }
                     continue;
                 }
+                // Nobody looks at these pictures any more.
+                Ok(ToWorker::Idea(IdeaCmd::Thumb { .. } | IdeaCmd::Picture { .. })) if self.stopped() => continue,
                 Ok(ToWorker::Idea(cmd)) => {
                     self.idea(cmd, &outbox, &session, &mut notice);
                     continue;
@@ -321,7 +332,8 @@ impl Worker {
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
             if self.stopped() {
-                break;
+                // `Stop` is on its way; the inbox waits for the next start.
+                continue;
             }
             if Instant::now() < next_poll {
                 // Woken early to take pictures; the inbox waits for its tick.
@@ -335,11 +347,6 @@ impl Worker {
                 self.check_listener(&mut listener);
             }
         }
-        // The loop checks the stop flag before it reads the queue, so a save still queued when the
-        // app closes (a drop just before exit) is not read there: the last one is written here.
-        if let Some(last) = self.rx.try_iter().filter_map(|m| if let ToWorker::SaveLayout(l) = m { Some(l) } else { None }).last() {
-            let _ = layout::save(&self.root, &last);
-        }
     }
 
     /// Reads `listener.json` and tells the panel when "Claude: listening" changed (also by the
@@ -350,10 +357,10 @@ impl Worker {
         }
     }
 
-    /// Reads `checklist.json` and `ticks.json` and hands both to the panel; returns the ticks.
-    fn load_checklist(&self, dirs: &HelperDirs) -> Ticks {
-        let ticks = Ticks::load(&dirs.ticks());
-        self.tell(FromWorker::Checklist { list: Checklist::load(&dirs.checklist()), ticks: ticks.clone() });
+    /// Reads `checklist.json` and `ticks.json` and hands both to the panel; returns the ticks, or why they could not be read.
+    fn load_checklist(&self, dirs: &HelperDirs) -> Result<Ticks, String> {
+        let ticks = Ticks::read(&dirs.ticks());
+        self.tell(FromWorker::Checklist { list: Checklist::load(&dirs.checklist()), ticks: ticks.clone().unwrap_or_default() });
         ticks
     }
 

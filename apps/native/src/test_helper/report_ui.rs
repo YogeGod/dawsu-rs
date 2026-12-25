@@ -90,6 +90,8 @@ pub(crate) struct ReportView {
     log: LogState,
     picture: Picture,
     saving: Option<(Then, Receiver<Saved>)>,
+    /// What the box held when the report that goes out was made.
+    sent_text: String,
     /// The issue link made when "Open GitHub issue" was clicked, opened once the zip file is saved.
     last_url: Option<String>,
     pub(crate) saved: Option<PathBuf>,
@@ -117,6 +119,7 @@ impl Default for ReportView {
             log: LogState::Unread,
             picture: Picture::Off,
             saving: None,
+            sent_text: String::new(),
             last_url: None,
             saved: None,
             status: None,
@@ -260,7 +263,7 @@ impl ReportView {
                     // The text stays, so "Open GitHub issue" and "Copy report" stay enabled with it.
                     Then::Nothing => {}
                     Then::OpenIssue => {
-                        self.text.clear();
+                        self.clear_sent_text();
                         self.open_issue_after_save();
                     }
                     // The text stays until GitHub has it: a failed send can be tried again.
@@ -287,7 +290,7 @@ impl ReportView {
             Happened::SignedIn(login) => (format!("Signed in as @{login}. Now click \"Send to GitHub\"."), false),
             Happened::SignInFailed(e) => (e, true),
             Happened::Sent(sent) => {
-                self.text.clear();
+                self.clear_sent_text();
                 if sent.number == 0 {
                     ("Dry run done: nothing was sent.".into(), false)
                 } else {
@@ -296,6 +299,13 @@ impl ReportView {
             }
             Happened::SendFailed(e) => (format!("Not sent: {} The report is saved in the zip file.", e.plain()), true),
         });
+    }
+
+    /// Empties the box, unless something was typed since the report was made.
+    fn clear_sent_text(&mut self) {
+        if self.text == self.sent_text {
+            self.text.clear();
+        }
     }
 
     fn open_issue_after_save(&mut self) {
@@ -318,6 +328,9 @@ impl ReportView {
         };
         self.sender.log_dry_run_to(&dir);
         let report = self.report(None, then == Then::Send(Route::NoAccount));
+        if then != Then::Nothing {
+            self.sent_text = self.text.clone();
+        }
         let (tx, rx) = sync_channel(1);
         std::thread::spawn(move || {
             let png = shot.and_then(|shot| {

@@ -599,6 +599,9 @@ pub(crate) fn preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&S
     if let Some(TagsState::Refused(reason)) = state.services.tags.as_ref().map(|t| t.state()) {
         notes.push((reason, p.warning));
     }
+    if let Some(problem) = state.services.tags.as_ref().and_then(|t| t.save_problem()) {
+        notes.push((problem, p.warning));
+    }
     let footer = PreviewFooterState {
         auto_play: app.preferences().media_auto_play,
         similar_active: state.query.similar_to.is_some(),
