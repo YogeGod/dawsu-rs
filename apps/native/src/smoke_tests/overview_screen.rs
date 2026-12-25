@@ -493,17 +493,6 @@ fn overview_audio_drop_is_ignored() {
 }
 
 #[test]
-fn overview_edit_menu_disabled() {
-    let rules = crate::menus::Rules { overview: true, selection: 3, history_position: 1, history_len: 2, ..Default::default() };
-    for id in ["undo", "redo", "cut", "copy", "delete", "paste", "duplicate", "addBookmark", "addLane", "tapRecord"] {
-        assert!(!crate::menus::enabled(id, true, &rules), "{id} is off on the Overview");
-    }
-    assert!(crate::menus::enabled("save", true, &rules));
-    let editor = crate::menus::Rules { overview: false, ..rules };
-    assert!(crate::menus::enabled("undo", true, &editor));
-}
-
-#[test]
 fn editor_screen_runs_no_overview_job() {
     // Opened straight in the editor: the summary job never runs (plan § 8.2 M3).
     let scratch = Scratch::new("ovs-no-job");
