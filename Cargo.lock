@@ -1139,6 +1139,7 @@ dependencies = [
 name = "dawsu-application"
 version = "2.5.0-beta.2"
 dependencies = [
+ "bytemuck",
  "dawsu-audio",
  "dawsu-audio-instruments",
  "dawsu-editor",
@@ -1158,8 +1159,20 @@ dependencies = [
  "dawsu-stems",
  "dawsu-test-support",
  "dawsu-vst3",
+ "flate2",
+ "foldhash 0.2.0",
+ "hashbrown 0.17.1",
+ "libloading 0.8.9",
+ "log",
+ "num-traits",
  "serde",
  "serde_json",
+ "simd-adler32",
+ "smallvec",
+ "unicode-ident",
+ "windows",
+ "windows-sys 0.61.2",
+ "zlib-rs",
 ]
 
 [[package]]
@@ -1285,6 +1298,7 @@ dependencies = [
  "dawsu-test-helper",
  "dawsu-test-support",
  "dawsu-updater",
+ "dawsu-vst3",
  "eframe",
  "egui_kittest",
  "image",

@@ -36,3 +36,52 @@ serde_json = { workspace = true }
 [dev-dependencies]
 dawsu-test-support = { path = "../dawsu-test-support" }
 dawsu-vst3 = { path = "../dawsu-vst3", features = ["mock-host"] }
+
+# Features only, used by no code. Cargo picks the features of shared crates from the crates a command
+# names, so `-p dawsu-application` built its own copy of about 100 crates next to the copies of
+# `--workspace` and `-p dawsu-application -p dawsu-native`. The editor already turns these on; named
+# here, a test build of this crate alone uses the same copies. No shipped build sees them. When
+# "a test run of the big crates uses the builds of the whole workspace" fails
+# (tools/verify-handoff.test.mjs), it prints what to change here.
+[target.'cfg(windows)'.dev-dependencies]
+bytemuck = { version = "1", features = ["derive", "extern_crate_alloc", "min_const_generics"] }
+flate2 = { version = "1", features = ["runtime_detection"] }
+foldhash = { version = "0.2", default-features = false, features = ["std"] }
+hashbrown = { version = "0.17", default-features = false, features = ["default-hasher", "inline-more", "raw-entry"] }
+libloading = "0.8"
+log = { version = "0.4", features = ["std"] }
+num-traits = { version = "0.2", features = ["libm"] }
+simd-adler32 = "0.3"
+smallvec = { version = "1", features = ["union"] }
+unicode-ident = "1"
+zlib-rs = { version = "0.6", default-features = false, features = ["std"] }
+windows = { version = "0.62", features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Display",
+    "Win32_Globalization",
+    "Win32_Graphics_Direct3D_Dxc",
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_DirectComposition",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_OpenGL",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Input_KeyboardAndMouse",
+] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
