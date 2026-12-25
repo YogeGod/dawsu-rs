@@ -305,8 +305,7 @@ impl DrumView {
         )
     }
 
-    /// Convenience helper for UI shells (like `apps/native`) that render directly from `Application`
-    /// without building a full JSON scene first.
+    /// `include_scene` matches the rows to the open difficulty's lanes and their header order.
     pub fn build_view(&self, app: &Application, include_scene: bool) -> Option<DecoratedDrumView> {
         self.build_view_with(app, include_scene, false)
     }

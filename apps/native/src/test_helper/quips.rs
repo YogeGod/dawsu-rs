@@ -1,14 +1,10 @@
-//! The mascot's speech-bubble lines (owner decision 2026-12-11, "Tsundere mascot voice"): a
-//! tsundere drum that roasts the developer ("Yoge") whenever something happens in the helper.
+//! The mascot's speech-bubble lines: a tsundere drum that roasts the developer ("Yoge"), never the
+//! person who reports the bug.
 //! Lines are built in; no AI runs for them. They show as pink speech bubbles next to the mascot
 //! (`bubble.rs`); the bubbles have no audio. (Two short voice clips, `voice.rs`, play on the
 //! greeting and on a saved bug; they are not these lines.)
 //!
-//! Two sets ([`LineSet`]). The TEST set is for the owner's test builds and talks to the developer
-//! directly. The PUBLIC set is for beta builds: it reuses the owner's tested TEST lines that talk
-//! ABOUT Yoge, plus a few new ones (owner decision, step 2). Every line roasts the developer,
-//! never the person who reports the bug. Lines stay ASCII and at most [`MAX_CHARS`] characters, so
-//! each fits a bubble.
+//! Lines stay ASCII and at most [`MAX_CHARS`] characters, so each fits a bubble.
 
 /// The longest line, in characters.
 #[cfg(test)]
@@ -37,7 +33,6 @@ pub(crate) enum Event {
     StepFailed,
 }
 
-/// Which lines the mascot says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum LineSet {
     /// The owner's test builds: lines talk to the developer ("Yoge") directly.
@@ -148,9 +143,6 @@ const STEP_FAILED: &[&str] = &[
     "Broken on arrival. Yoge, the steps file is not a wish list!",
 ];
 
-// The PUBLIC set (beta builds). Most lines are the owner's tested TEST lines, word for word; the
-// rest are new. Each talks to the tester ABOUT Yoge (the developer), never to the tester as
-// Yoge.
 const PUBLIC_BUG_SAVED: &[&str] = &[
     "Bug filed. Yoge's Save button has more bugs than a slider has ticks!",
     "I saved it! N-not for Yoge. For the poor hitsounders. Obviously.",
@@ -234,7 +226,6 @@ impl Event {
         self as usize
     }
 
-    /// This event's lines in `set`.
     pub(crate) fn lines(self, set: LineSet) -> &'static [&'static str] {
         match (set, self) {
             (LineSet::Test, Event::BugSaved) => BUG_SAVED,

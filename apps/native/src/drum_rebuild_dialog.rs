@@ -201,7 +201,6 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
         m.body(|ui| {
             let p = crate::theme::palette();
 
-            // Detected source banner.
             let (source_text, source_color) = match dialog.preview.source {
                 RebuildKitSource::Confirmed => (format!("Confirmed mapping · {}", dialog.preview.source_label), p.accent_text()),
                 RebuildKitSource::PluginNotes => (format!("Detected live from {} (VST3 note names)", dialog.preview.source_label), p.accent_text()),
@@ -212,7 +211,6 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
             };
             ui.label(RichText::new(source_text).size(12.0).color(source_color));
 
-            // Preset name + Save to Drum Maps presets checkbox + live upsert hint.
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Preset name").size(12.0).color(p.secondary));
                 ui.add(egui::TextEdit::singleline(&mut dialog.preset_name).desired_width((ui.available_width() - 4.0).max(160.0)));
@@ -243,7 +241,6 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
             if crate::controls::pick_value(ui, crate::controls::Pick::ROW, &mut dialog.mode, &choices) {
                 dialog.confirmed = false;
             }
-            // Quick selection buttons + choke / misc. snare toggles.
             ui.horizontal_wrapped(|ui| {
                 if ui.button("All").clicked() {
                     dialog.preview.set_all(true);
@@ -285,7 +282,6 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
 
             dialog.list.controls(ui);
             let list = &dialog.list;
-            // Scrollable checklist of kit-piece groups.
             egui::Frame::new()
                 .fill(p.canvas)
                 .stroke(Stroke::new(1.0, p.border))

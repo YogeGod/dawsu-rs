@@ -216,7 +216,7 @@ impl State {
         Some(transform_value(orig, u, drag.mean, drag.last_mode, drag.last_delta_v, bounds))
     }
 
-    /// Pre-check run BEFORE existing Volume/Velocity pointer handlers (C4).
+    /// Pre-check run BEFORE existing Volume/Velocity pointer handlers.
     #[expect(clippy::too_many_arguments, reason = "stateless pre-paint hit test")]
     pub fn owns_pointer(
         &self,
@@ -249,7 +249,7 @@ pub fn delta_v_from_drag(start_y: f32, current_y: f32, lane_height: f32, bounds:
     f64::from(start_y - current_y) / usable * bounds.range()
 }
 
-/// Pass 1 (M5): paints translucent pre-drag ghost bars behind the live Volume/Velocity bars.
+/// Pass 1: paints translucent pre-drag ghost bars behind the live Volume/Velocity bars.
 pub fn paint_ghosts(painter: &egui::Painter, state: &State, lane: Rect, centered_bars: bool, x_of: impl Fn(f64) -> f32, y_of: impl Fn(f32) -> f32) {
     if !lane.is_positive() {
         return;
@@ -270,8 +270,7 @@ pub fn paint_ghosts(painter: &egui::Painter, state: &State, lane: Rect, centered
     }
 }
 
-/// Pass 2 (M5): updates handle/marquee gestures and paints the selection box, 5 handle pills,
-/// Option X narrow rail, Option A pivot/mean line & HUD pill, and active marquee rectangle.
+/// Pass 2: updates the handle and marquee gestures and paints their overlay over the live bars.
 pub fn show_overlay(
     ui: &mut egui::Ui,
     painter: &egui::Painter,
@@ -310,7 +309,7 @@ pub fn show_overlay(
             || ui.ctx().layer_id_at(pt).is_some_and(|l| l.order != egui::Order::Background)
     };
 
-    // 1. Update active handle drag (unclamped outside `lane` — C1/C4).
+    // A handle drag is not clamped to `lane`.
     if state.active_drag.is_some() {
         if pressed_right {
             state.active_drag = None;
@@ -336,7 +335,6 @@ pub fn show_overlay(
         }
     }
 
-    // 2. Update active marquee drag.
     if state.marquee.is_some() {
         if pressed_right {
             state.marquee = None;
@@ -362,7 +360,6 @@ pub fn show_overlay(
         }
     }
 
-    // 3. Selection box, pivot guide, Option X rail, upper-border strips, and 5 fixed-slot pills.
     let look = paint::Look::of(&crate::theme::palette());
     let geom = OverlayGeometry::compute(lane, bars, &x_of);
     state.last_geometry = geom;
@@ -456,7 +453,6 @@ pub fn show_overlay(
         }
     }
 
-    // 4. Empty-background Volume/Velocity marquee selection.
     if !started_drag
         && !state.is_active()
         && cfg.allow_marquee
@@ -476,7 +472,6 @@ pub fn show_overlay(
         }
     }
 
-    // 5. Paint active marquee rectangle.
     if let Some(m) = &state.marquee
         && ((m.current_pos.x - m.start_pos.x).abs() >= 3.0 || (m.current_pos.y - m.start_pos.y).abs() >= 3.0)
     {

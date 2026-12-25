@@ -1,7 +1,6 @@
 //! `F12` runtime debug drawer (`UI-INFRA-01`): egui `DebugOptions` toggles and
 //! live `theme::Palette` token editor with `theme.ron` save/reload.
 
-// GUI Test Helper (test builds only); mounted here so lib.rs stays unchanged (plan 3.2).
 #[cfg(feature = "beta-helper")]
 #[path = "test_helper/mod.rs"]
 pub(crate) mod test_helper;
@@ -17,8 +16,7 @@ pub struct DebugDrawer {
     was_focused: Option<bool>,
 }
 
-/// Startup hook with the creation context: binds the main window and, in test builds, adds the
-/// GUI Test Helper plugin (plan 3.2; mounted here so lib.rs stays unchanged).
+/// Startup hook: binds the main window and, in beta and test builds, adds the GUI Test Helper plugin.
 pub(crate) fn bind_main_window_hwnd(cc: &eframe::CreationContext<'_>, app: &mut dawsu_application::Application) {
     #[cfg(feature = "beta-helper")]
     test_helper::install(&cc.egui_ctx, &test_helper::profile::helper_data_root(app.data_root()), app.preferences().helper);
@@ -63,12 +61,11 @@ impl crate::Native {
         self.start.home = false;
     }
 
-    /// Toggles the `F12` debug drawer programmatically.
     pub fn toggle_debug_drawer(&mut self) {
         self.debug_drawer.toggle();
     }
 
-    /// Captures the active UI mode tuple for frame-boundary transition detection (`FIX-03`).
+    /// The active UI mode, so `finish_frame` can tell when it changed during the frame.
     pub(crate) fn mode_tuple(&self) -> (bool, bool) {
         (self.keys_mode, self.start.home)
     }

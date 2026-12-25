@@ -9,8 +9,6 @@ use dawsu_osu_format::{LineId, OsuFile};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
-// ---------------------------------------------------------------- the links in the project
-
 /// The sound set links of the last Save, kept in dawsu!'s project (`SessionSettings.sound_sets`;
 /// older builds drop the field, so the links are lost but the hits stay). Like the left-out
 /// moments, a record is staged before the `.osu` write and promoted after it, and names each

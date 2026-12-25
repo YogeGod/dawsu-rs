@@ -1,6 +1,5 @@
-//! dawsu!'s look in egui (MAP.md W0-3): the dark palette and sizes from
-//! `apps/tauri/ui/src/tokens.css`, the Design C fonts (Lato, Roboto Mono), and the sound-family colours the
-//! timeline draws hits in. A test keeps the palette equal to the CSS while both apps exist.
+//! dawsu!'s look in egui: the palette and sizes, the fonts (Lato, Roboto Mono), and the colours the
+//! timeline draws hits in.
 
 use eframe::egui::theme::{DefaultStyle, StyleProvider};
 use eframe::egui::widget_style::{CheckboxStyle, StyleArgs, WidgetState};
@@ -152,8 +151,7 @@ impl Palette {
         sum(self.text) > sum(self.panel)
     }
 
-    /// Top bar (Control Bar / Transport Bar): deep jet black on Obsidian (`#08080a`) so the
-    /// elevated charcoal toolbar below reads as a distinct plane.
+    /// The Mixer's wells, and the top bar except with [`DARK`] (`header.rs` has its own colour there).
     pub fn top_bar_bg(&self) -> Color32 {
         if self.is_obsidian_chrome() {
             hex(0x08080a)
@@ -169,8 +167,7 @@ impl Palette {
         if self.is_obsidian_chrome() { hex(0x2c2c32) } else { self.border.lerp_to_gamma(self.major, 0.35) }
     }
 
-    /// Elevated charcoal toolbar / workspace ribbon (`#1e1e24` on Obsidian, +22..26 RGB above the
-    /// jet-black top bar so both bars are unmistakably distinct).
+    /// The difficulty strip's buttons, and the background that toolbar text is made readable on.
     pub fn toolbar_bg(&self) -> Color32 {
         if self.is_obsidian_chrome() {
             hex(0x1e1e24)
@@ -228,7 +225,6 @@ impl Palette {
 /// The palette the app draws with now: `DARK` until a colour scheme replaces it.
 static CURRENT: std::sync::RwLock<Palette> = std::sync::RwLock::new(DARK);
 
-/// The palette every part draws with.
 pub fn palette() -> Palette {
     SCOPED.get().unwrap_or_else(|| *CURRENT.read().unwrap_or_else(|e| e.into_inner()))
 }
@@ -256,8 +252,7 @@ pub fn set_palette(ctx: &egui::Context, next: Palette) {
     apply_visuals(ctx);
 }
 
-/// A hit diamond's colour from its volume (Yoge, 2026-11-19: hit diamonds keep the volume colours):
-/// blue at 0, purple at 50, red at 100. Ported from `volumePalette` in `ui/src/editor/helpers.js`.
+/// A hit diamond's colour from its volume: blue at 0, purple at 50, red at 100.
 pub fn volume_colour(volume: i32) -> Color32 {
     const LEVELS: [[f64; 3]; 3] = [[58.0, 108.0, 240.0], [154.0, 72.0, 216.0], [236.0, 58.0, 58.0]];
     let v = volume.clamp(0, 100);
@@ -268,7 +263,6 @@ pub fn volume_colour(volume: i32) -> Color32 {
     Color32::from_rgb(channel(0), channel(1), channel(2))
 }
 
-/// A muted hit (`#858585` in the Tauri timeline).
 pub const MUTED_HIT: Color32 = hex(0x858585);
 
 /// Lato Semibold (brand, titles, lane names, M and S...).
@@ -285,8 +279,7 @@ pub fn medium(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("medium".into()))
 }
 
-// One corner radius (owner, 2026-12-12: the rounding was "all over the place"). Every rounded
-// rect in the app takes one of these three; `smoke_tests::one_radius` fails on a literal radius.
+// Rounded rects take one of these three; `smoke_tests::one_radius` fails on a literal radius.
 /// The corner radius of small controls: buttons, pills, toolbar groups, tiles, switches.
 pub const RADIUS_SMALL: u8 = 6;
 /// The corner radius of panels, cards, menus, popovers and dialogs.
@@ -302,7 +295,6 @@ pub const SPACE_L: f32 = 16.0;
 pub const GROUP_GAP: f32 = SPACE_S;
 /// The room between controls inside one toolbar group (at least 6 px, owner).
 pub const CONTROL_GAP: f32 = 6.0;
-/// A panel's inner padding.
 pub const PANEL_PAD: i8 = 12;
 /// The radius that rounds `rect` fully (half its shorter side): stadium shapes that are round on
 /// purpose, such as slider bodies and their selection outline, and progress bars.
@@ -468,7 +460,6 @@ fn apply_visuals(ctx: &egui::Context) {
 
     ctx.all_styles_mut(|style| {
         style.visuals = visuals.clone();
-        // --text-sm 12, --text-md 13, --text-lg 16, --text-xl 20; --space-4/-6/-8.
         style.text_styles = [
             (TextStyle::Small, FontId::proportional(11.0)),
             (TextStyle::Body, FontId::proportional(13.0)),

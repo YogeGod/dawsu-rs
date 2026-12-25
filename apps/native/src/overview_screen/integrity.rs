@@ -1,13 +1,6 @@
 //! How each difficulty's hitsounds compare with the main difficulty's (P3-03 S6), as worked out
 //! off-thread by `dawsu_application`'s overview job.
 //!
-//! - **Words** in each row ("6 differences", "107 missing", "Matches"), with the whole story on
-//!   hover. The marks in the lanes are `marks`.
-//! - **Main difficulty** picker beside the ruler ("Automatic" goes back to the automatic pick), and
-//!   a notice over the picture when nothing can be compared.
-//! - **Copy to N difficulties…**: opens Copy hitsounds in import mode, the open main difficulty as
-//!   the source and the flagged difficulties ticked (OD5). The write is Copy's own reviewed one.
-//!
 //! The list of differences is `differences`. Read-only: nothing here edits a map or writes a file
 //! (osu! Ranking Criteria).
 

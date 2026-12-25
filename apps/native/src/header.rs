@@ -1,7 +1,5 @@
-//! The header row as Tauri draws it (`#editor-header`, measured in `rust/LOOK.md`): 52 px on the
-//! jet-black top bar with the ◆ dawsu! mark, the menus in a panel-coloured pill, the read-only
-//! song title chip, the transport, then Export…, Save on the right, with
-//! 1 × 24 px dividers between the groups.
+//! The header row: the dawsu! mark, the menus, the read-only song title chip, the transport, then
+//! Export… and Save on the right.
 
 use crate::chrome;
 use dawsu_application::{Application, view::SceneSnapshot};
@@ -247,8 +245,7 @@ pub struct Right {
 }
 
 /// Export… and Save are laid out right to left.
-/// Zone switches (`Left Inspector`, `Volume and Mixer`, `Right Zone`) live on the pinned right
-/// edge of `ribbon.rs` (`W2-Q4`) to prevent duplicate controls and give Transport more room.
+/// The zone switches are only on the ribbon's right edge, which leaves the transport more room.
 /// `editor` is false on the Overview screen, which hides Export…; `overview` shows the Overview
 /// button (the editor outside Keysounds mode). `level` is the header's narrow-window step
 /// (`top_bar::header_fit_level`): from `1` Export and Overview use icons with tooltips, from `3` the

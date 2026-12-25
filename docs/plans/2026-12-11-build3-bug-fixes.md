@@ -71,17 +71,7 @@ Picked by: blocks a core workflow, or changes or hides map data without telling 
 - **Fix:** one word per count, used everywhere: "moments" (a time with one or more sounds) and "sounds" (one lane at one moment). Status bar: "15 sounds · 10 moments · 4 lanes shown". Tab label tooltip: "9 objects match the Shared Base". Export: "10 moments · 17 lanes (4 shown)". Find and fix the 9 vs 6 gap: the dialog and the tab use the same leniency and refresh after edits.
 - **Test first:** a test that the tab and the dialog give the same matched count for one map and one leniency.
 
-## Track plan for the top 10
-
-Four queue tracks with no shared files, plus T9 on the helper branch:
-
-| Track | Items | Main files |
-|---|---|---|
-| R-B3-OSU-LINK | T1, plus the export test below | crates/dawsu-application/src/osu_link.rs, crates/dawsu-songs (filter message), apps/native browser filter row, export test |
-| R-B3-HIDDEN-HITS | T2, T3, T4 | crates/dawsu-application/src/presentation.rs, crates/dawsu-editor-composer/src/lib.rs, crates/dawsu-hitsounding/src/drums.rs, apps/native toast |
-| R-B3-CHROME | T7, T8, T10 | apps/native/src/workspace_preset.rs, ribbon.rs, lib.rs (keys), status.rs, overview_screen.rs, strip.rs, export.rs labels, shared_base.rs |
-| R-B3-SLIDER-SAMPLE | T5, T6 | crates/dawsu-application/src/slider_body.rs, apps/native/src/slider_lanes.rs, apps/native/src/sample_editor/, crates/dawsu-application/src/sample_editor.rs |
-| (helper branch) | T9 | apps/native/src/test_helper/ on `feat/gui-test-helper` |
+## Export check
 
 **Export test (owner, 2026-12-11):** an automated test that Export with unsaved edits writes the same `.osu` bytes that Save would write. Then on test build 4, check by hand in osu! stable: Export before Save (unsaved edits) and after Save, import both, compare hitsounds.
 
@@ -105,16 +95,16 @@ Four queue tracks with no shared files, plus T9 on the helper branch:
 | 87 | Export coverage strip shows 4 red cells but "1 unmatched"; "Outside Match within · 500 ms" next to a 5.0 ms field. | Count and strip from one list; write the distance as "0.5 s away". | assumed |
 | 90 | Copy hitsounds review says "Editing ...[Normal].osu" but writes [Hard].osu. | prompts.rs:525 uses the open document; show "Copy from Normal to Hard" (measured). | measured |
 | 91 | Playback menu shows the Tap record shortcut as "(A~;)". | Wrong key name for a non-ASCII key; fix the shortcut label. | assumed |
-| 97 | Helper checklist: a row scrolled out of view keeps its accessibility box over the "More" button, so a screen-reader click toggles a step. | Do not register a widget for rows outside the scroll clip (helper branch). | measured (seen twice) |
 | 98 | Add bookmark dialog: Cancel, X and Add are missing from the accessibility tree. | Use real egui buttons with labels in that dialog. | measured |
 | (no id) | Drum Map Setup in default mode shows every row "Unassigned"; "Hide unassigned rows" does nothing. | Check the row binding in default mode (likely the same cause as T2). | assumed |
-| (no id) | Helper: panel and mascot hide during recording; bubble says "Recording?!" before Record is pressed. | Show the recording quip only after Record starts (helper branch). | assumed |
 
 ## Index: every finding and its home
 
-Bug plan (this doc): 1, 3, 8, 9, 10, 11, 12, 14, 15, 22, 23, 24, 29, 35, 39, 40, 41, 42, 43, 54, 57, 64, 65, 69, 70, 73, 75, 76, 77, 79, 86, 87, 90, 91, 94, 97, 98, the T9 overlap items (4, 5, 32, 49, 82 overlap parts), the unnumbered Drum Map Setup and helper items.
+Bug plan (this doc): 1, 3, 8, 9, 10, 11, 12, 14, 15, 22, 23, 24, 29, 35, 39, 40, 41, 42, 43, 54, 57, 64, 65, 69, 70, 73, 75, 76, 77, 79, 86, 87, 90, 91, 94, 98, the T9 overlap items (4, 5, 32, 49, 82 overlap parts), the unnumbered Drum Map Setup item.
 
-UI findings doc: 2, 6, 7, 13, 16, 17, 18, 19, 20, 21, 25, 26, 27, 28, 30, 31, 33, 34, 36, 37, 38, 44, 45, 46, 47, 48, 50, 51, 52, 53, 55, 56, 58, 59, 60, 61, 62, 63, 66, 67, 68, 72, 74, 78, 80, 81, 83, 84, 85, 88, 89, 92, 93, 95, 96, 99, 100, 101, 102, the UI-feel list, the unnumbered Updates page and helper items.
+UI findings doc: 2, 6, 7, 13, 16, 17, 18, 19, 20, 21, 25, 26, 27, 28, 30, 31, 33, 34, 36, 37, 38, 44, 47, 50, 51, 52, 53, 55, 56, 58, 59, 60, 61, 62, 63, 66, 67, 68, 72, 74, 78, 80, 81, 83, 84, 85, 88, 89, 92, 93, 95, 96, 99, 100, 101, 102, the UI-feel list, the unnumbered Updates page item.
+
+Fixed in the test helper and taken out of both docs: 45, 46, 48, 97, the recording bubble, the mockup thumbnail and the thinking dots.
 
 Retracted: 71 (an invisible Claude window ate the clicks, not a dawsu! bug).
 

@@ -12,7 +12,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Same limit as `preview_diff::MAX_SIBLING_OSU_BYTES`: larger `.osu` files get no row.
 const MAX_SIBLING_OSU_BYTES: u64 = 32 * 1024 * 1024;
 
-/// One difficulty of the folder.
 pub(crate) enum RowRead<'a> {
     /// The file is as it was: the caller's previous row still holds.
     Unchanged(&'a DiffSummary),

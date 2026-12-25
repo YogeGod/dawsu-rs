@@ -159,7 +159,6 @@ impl<'a> RotaryKnob<'a> {
             let outer_r = self.diameter * 0.5;
             let dial_r = outer_r - 3.5;
 
-            // Label above knob
             let off = crate::theme::off_ink(ui);
             let label_color = if enabled { p.secondary } else { off };
             painter.text(pos2(rect.center().x, rect.top() + label_h * 0.5), Align2::CENTER_CENTER, self.label, FontId::proportional(10.0), label_color);
@@ -168,7 +167,6 @@ impl<'a> RotaryKnob<'a> {
             let track_color = if enabled { p.border.gamma_multiply(1.25) } else { p.border.gamma_multiply(0.55) };
             paint_arc(painter, center, outer_r - 1.2, 0.0, 1.0, Stroke::new(2.4, track_color));
 
-            // Active value arc
             let norm = self.value_to_norm(*self.value);
             let active_color = if enabled { self.color } else { off };
             let (arc_start, arc_end) = if self.bipolar {
@@ -181,7 +179,6 @@ impl<'a> RotaryKnob<'a> {
                 paint_arc(painter, center, outer_r - 1.2, arc_start, arc_end, Stroke::new(2.6, active_color));
             }
 
-            // Dial body
             let dial_fill = if !enabled {
                 p.panel.gamma_multiply(0.7)
             } else if response.dragged() {
@@ -194,7 +191,6 @@ impl<'a> RotaryKnob<'a> {
             let rim_stroke = if enabled && (response.hovered() || response.dragged()) { Stroke::new(1.2, active_color) } else { Stroke::new(1.0, p.border) };
             painter.circle(center, dial_r, dial_fill, rim_stroke);
 
-            // Pointer notch
             let angle = START_ANGLE + norm * SWEEP_ANGLE;
             let dir = Vec2::angled(angle);
             let inner = center + dir * (dial_r * 0.28);
@@ -202,7 +198,6 @@ impl<'a> RotaryKnob<'a> {
             let notch_color = if enabled { Color32::WHITE } else { off };
             painter.line_segment([inner, tip], Stroke::new(1.8, notch_color));
 
-            // Numeric readout below knob
             let value_color = if enabled { p.text } else { off };
             painter.text(pos2(rect.center().x, rect.bottom() - readout_h * 0.5), Align2::CENTER_CENTER, &formatted, FontId::monospace(9.5), value_color);
         }

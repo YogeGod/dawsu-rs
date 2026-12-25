@@ -426,7 +426,6 @@ fn set_drag_payload(
 fn header_cell(ui: &mut egui::Ui, title: &str, width: f32, align: egui::Align, col: Option<SortColumn>, query: &mut MediaQuery) {
     let p = crate::theme::palette();
     let active = col.is_some_and(|c| query.sort_column == c);
-    // The arrow stands after the title.
     let arrow_w = if active { 13.0 } else { 0.0 };
     let color = if active { p.accent_text_on(p.hover) } else { p.muted };
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(width.max(20.0), 20.0), if col.is_some() { Sense::click() } else { Sense::hover() });
@@ -522,7 +521,6 @@ fn sample_table_row(
     let file_tags = data.tags.get(&entry.rel_path);
     let mut x = rect.left() + 4.0;
 
-    // Star (window only).
     let mut star_clicked = false;
     if l.wide {
         let fav = file_tags.is_some_and(|t| t.favorite);
@@ -535,7 +533,6 @@ fn sample_table_row(
         x += STAR_COL_W + 4.0;
     }
 
-    // Waveform thumbnail.
     let wave_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top() + 4.0), egui::vec2(l.wave_w, row_h - 8.0));
     if l.wide {
         ui.painter().rect_filled(wave_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.panel);

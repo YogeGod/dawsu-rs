@@ -1,6 +1,5 @@
 //! The setup steps at the bottom of the song list: audio, Songs folder, shortcuts, first map.
 
-/// One setup checklist step: id, label, done, state, detail, the action it runs.
 pub struct Step {
     pub id: &'static str,
     pub label: &'static str,
@@ -10,7 +9,6 @@ pub struct Step {
     pub action: &'static str,
 }
 
-/// What the checklist reads.
 pub struct Setup<'a> {
     pub output_device: &'a str,
     pub songs_folder: &'a str,

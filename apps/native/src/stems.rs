@@ -1,5 +1,4 @@
-//! Playback › Separate drums (AI)… (MAP.md W4-2, Tauri `StemSeparationModal.svelte` and
-//! `lib/stemSeparation.js`): the optional on-demand HT-Demucs drum separation on the CPU, its
+//! Playback › Separate drums (AI)…: the optional on-demand HT-Demucs drum separation on the CPU, its
 //! model and download state, the job's progress, and the cached stem.
 
 use dawsu_application::Application;
@@ -140,7 +139,7 @@ fn poll(app: &mut Application, state: &mut StemWindow) {
 
 /// Draws the window while it is open. A job keeps being read every 400 ms while the window shows
 /// it, and every 2 s after it closes mid-job; when that job ends the window opens again with the
-/// result (Tauri raises a toast; the native app has none).
+/// result.
 pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut StemWindow) {
     let now = ctx.input(|i| i.time);
     if !state.open {

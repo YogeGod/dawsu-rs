@@ -1,8 +1,4 @@
-//! High-throughput batched `egui::Mesh` painters for the timeline canvas (`FIX-11`).
-//!
-//! Batches all visible hit diamond fills into a single `egui::Mesh` (zero per-hit `Vec`
-//! allocations) and all visible waveform peak/RMS/clip bars into a single `egui::Mesh`
-//! driven by power-of-2 `WaveMipmap` LOD queries.
+//! High-throughput batched `egui::Mesh` painters for the timeline canvas.
 
 #[path = "drum_guides.rs"]
 pub(crate) mod drum_guides;
@@ -26,7 +22,7 @@ pub fn push_quad(mesh: &mut Mesh, rect: Rect, color: Color32) {
     mesh.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
 }
 
-/// A hit diamond's half-width in px: 8 px when zoomed out, growing with zoom up to 14 px (FIX-07).
+/// A hit diamond's half-width in px: 8 px when zoomed out, growing with zoom up to 14 px.
 pub fn hit_diamond_radius(ms_per_px: f64) -> f32 {
     (8.0 * (5.0 / ms_per_px.max(f64::EPSILON)).sqrt()).clamp(8.0, 14.0) as f32
 }
@@ -73,8 +69,7 @@ impl DiamondBatch {
         }
     }
 
-    /// Submits the batched fill mesh, then every outline as one anti-aliased mesh (P2-05: one shape
-    /// instead of a `closed_line` per selected or problem hit).
+    /// Submits the batched fill mesh, then every outline as one anti-aliased mesh.
     pub fn finish(self, painter: &Painter) {
         if !self.fills.vertices.is_empty() {
             painter.add(Shape::mesh(self.fills));
@@ -228,12 +223,11 @@ pub fn paint_song_row_wave(
     }
 }
 
-/// Paints the Song row waveform in the sample browser's Cubase-style look (owner request
-/// 2026-12-12): the true min/max of each pixel column as a light peak band, a stronger RMS core,
-/// light outlines and a flat line where the song is silent. Each column takes its drum color
-/// (kick, snare, hats) from `bins`, onset columns are brighter and clipped columns get red caps.
-/// `gain` is the vertical zoom (0.25x-8x). Without `levels` (still building) it paints the
-/// band bars of `paint_waveform_lod_gain`.
+/// Paints the Song row waveform in the sample browser's Cubase-style look: the true min/max of each
+/// pixel column as a light peak band, a stronger RMS core, light outlines and a flat line where the
+/// song is silent. Each column takes its drum color (kick, snare, hats) from `bins`, onset columns
+/// are brighter and clipped columns get red caps. `gain` is the vertical zoom (0.25x-8x). Without
+/// `levels` (still building) it paints the band bars of `paint_waveform_lod_gain`.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_song_wave(
     painter: &Painter,

@@ -121,8 +121,7 @@ pub(crate) mod win {
     const MAX_REGION_BYTES: usize = 64 * 1024 * 1024;
     const MAX_TOTAL_SCAN_BYTES: usize = 512 * 1024 * 1024;
 
-    // ClockLock requires strictly more than the threshold. Use the first
-    // eligible poll instead of waiting another 15 ms for the same reading.
+    // ClockLock requires strictly more than the threshold.
     const STATIONARY_HOLD: Duration = Duration::from_nanos(PAUSE_HYSTERESIS_NS as u64 + 1);
     const POLL_PERIOD: Duration = Duration::from_millis(8);
     const SNAPSHOT_REFRESH: Duration = Duration::from_millis(250);

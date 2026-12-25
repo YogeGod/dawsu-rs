@@ -1,16 +1,11 @@
-//! Export's volume step (P3-05 S5b, `docs/plans/2026-12-04-p3-05-volume-automation.md` § 3.5
-//! "Export hook", § 8.1 M3 and M6, § 8.2 m7).
+//! Export's volume step, only with "Apply volume envelope" on. A Copy target with a non-empty Level
+//! curve (`volume-curves-<hash>.json` of the mapset) gets that curve after Copy instead of the Scale
+//! envelopes. Copy keeps that target's own volumes, so repeated Exports give the same bytes. Every other
+//! planned file gets the Scale envelopes.
 //!
-//! With "Apply volume envelope" on, a Copy target that has a non-empty Level curve (the volume
-//! curves file of the mapset, `volume-curves-<hash>.json`) is rasterized after Copy, and both the
-//! shared and the per-difficulty Scale envelopes are skipped for it. Copy keeps that target's own
-//! volumes (owner answer OD11-A), so repeated Exports give the same bytes. Every other planned
-//! file takes the legacy Shared Base "Scale" path unchanged. With the checkbox off, neither runs.
-//!
-//! The Export worker reads the curves file itself (the overview state runs no jobs while its
-//! panel is hidden) and never writes or renames it: an unreadable or newer file means no Level
-//! curves in this Export, and the review says so. Encoder only: nothing adds, moves or removes a
-//! hit object.
+//! The Export worker reads the curves file itself (the overview runs no jobs while its panel is
+//! hidden) and never writes or renames it: an unreadable or newer file means no Level curves in this
+//! Export, and the review says so. Nothing here adds, moves or removes a hit object.
 
 use crate::mapset_overview::volume_curves::{Curves, Loaded, curve_key, load, storage_path};
 use crate::output::{PlannedFile, WritePlan};

@@ -1,5 +1,3 @@
-//! Hit diamonds for one timeline row (P2-05 S2, FIX-11), moved out of `timeline.rs`.
-//!
 //! Visible hits are culled with `partition_point`, then hits that fall in the same pixel column
 //! draw as one diamond (owner decision): the column is `floor(ms / ms_per_px)` from absolute time,
 //! so it does not change while the view scrolls. The loudest hit stands for the column (muted

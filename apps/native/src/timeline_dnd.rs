@@ -1,6 +1,4 @@
-//! Timeline drag-and-drop & lane drag-to-reorder helpers (Wave 1 items 2 & 3).
-//!
-//! Extracted from `timeline.rs` and `main.rs` so legacy files stay within the workspace LOC cap:
+//! Timeline drag-and-drop and lane drag-to-reorder:
 //! - OS audio file drop hit-testing (`.wav`, `.ogg`, `.mp3`, `.flac`) onto lane rows or empty space.
 //! - Reliable Browser `SampleDrag` hover highlight and drop commit across both lane headers and grid.
 //! - Vertical lane-header drag-to-reorder with a Cyan drop-insertion line.
@@ -11,12 +9,10 @@ use crate::timeline::{Action, Lanes};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke};
 use std::path::{Path, PathBuf};
 
-/// Supported OS audio file extensions for timeline drag-and-drop.
 pub fn is_audio_file(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "wav" | "ogg" | "mp3" | "flac"))
 }
 
-/// Filters dropped OS paths to supported audio files.
 pub fn audio_files_in(paths: &[PathBuf]) -> Vec<PathBuf> {
     paths.iter().filter(|p| is_audio_file(p)).cloned().collect()
 }

@@ -1,5 +1,4 @@
-//! Value ramps for the Ramp tool, ported from the old app's `OsuHitsound.Lanes/VolumeRamp.cs` at
-//! `c81774e` (dawsu!'s own code). Values are osu! volumes 5-100 (saved-volume floor; Keysound: velocities).
+//! Value ramps for the Ramp tool, in osu! volumes 5-100 (saved-volume floor; Keysound: velocities).
 
 /// The curve of a ramp.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

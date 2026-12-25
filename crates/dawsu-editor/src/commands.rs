@@ -1,11 +1,7 @@
-//! The command catalogue (Responsibilities 7-9, 11, 12; invariants 6-10, 12).
-//!
-//! A command is declared once, as a `CommandDefinition` beside the feature that owns it. Features
-//! bind handlers through a `CommandRegistry`; the catalogue built from it is the only list help,
-//! Preferences > Keys and menus read. Handlers are plain `fn` pointers that receive the
-//! application context when they run, so they cannot hold on to a document (invariant 9 of the
-//! design details; Responsibility 9). Lookups go through the definitions, never through a table
-//! from id strings to areas or handlers (invariant 9).
+//! The command catalogue. A command is declared once, as a `CommandDefinition` beside the feature
+//! that owns it. Features bind handlers through a `CommandRegistry`; the catalogue built from it is
+//! the only list help, Preferences > Keys and menus read. Handlers are plain `fn` pointers that
+//! receive the application context when they run, so they cannot hold on to a document.
 
 use crate::keys::{KeyChord, KeyCombination};
 use std::fmt;
@@ -40,7 +36,6 @@ impl CommandArea {
     }
 }
 
-/// The areas, with the 3.1.x names and order (`Areas` in the old `EditorCommands.cs`).
 pub mod areas {
     use super::{CommandArea, EditorScope};
 
@@ -279,7 +274,6 @@ impl fmt::Display for CatalogProblem {
     }
 }
 
-/// What running a command did.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RunOutcome {
     Ran,
@@ -296,7 +290,6 @@ pub enum RunOutcome {
     Unknown,
 }
 
-/// What a key press did.
 #[derive(Debug, Clone, PartialEq)]
 pub enum KeyOutcome {
     /// No command in the focused scope or Global handles the key: it goes back to the UI (invariant 10).
@@ -478,7 +471,6 @@ impl<C> CommandCatalog<C> {
 
     /// The command a key press runs in the focused scope (the focused editor first, then Global).
     pub fn resolve(&self, keys: &KeyMap, chord: KeyChord, focused: EditorScope) -> Option<&CommandDefinition> {
-        // The focused scope wins over Global when a key sits on commands of both.
         let ids: Vec<&str> = keys.commands_for(chord.combination()).collect();
         let in_scope = |scope: EditorScope| {
             ids.iter().find_map(|id| self.binding_for(id, focused).filter(|b| b.area.scope == scope).map(|b| &self.definitions[b.definition]))

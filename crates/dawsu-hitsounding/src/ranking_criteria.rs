@@ -1,5 +1,5 @@
 //! Behavioral reference: Mapset Verifier 7a4c18d by Naxesss and Mapset Verifier contributors (GPL-3.0).
-//! Read-only estimates for osu!standard. Reference: Mapset Verifier 7a4c18d.
+//! Read-only estimates for osu!standard.
 use crate::{Hitsounds, Place, rules::played_volume};
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, Sound};
 use dawsu_osu_format::OsuFile;

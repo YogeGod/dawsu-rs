@@ -11,7 +11,6 @@ pub(super) const HEIGHT: f32 = 43.0;
 const PAD: f32 = 8.0;
 const CONTROL_H: f32 = 30.0;
 
-/// What the toolbar asks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Ask {
     Resume,

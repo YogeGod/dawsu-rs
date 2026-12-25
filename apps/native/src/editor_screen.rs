@@ -1,5 +1,5 @@
-//! The editor screen body (P3-02b SCR-1a step 0): ribbon, status bar, workspace zones and the
-//! editor central panel with its timeline asks, moved out of `lib.rs` unchanged.
+//! The editor screen body: ribbon, status bar, workspace zones and the central panel with its
+//! timeline asks.
 
 use crate::*;
 
@@ -49,7 +49,6 @@ impl Native {
                 self.mixer.open();
             }
         }
-        // The status bar, with the hover hints for where the pointer is (Tauri `hintZoneFromTarget`).
         let pointer = ctx.input(|i| i.pointer.hover_pos());
         let right_tab = workspace_zones::RightZoneTab::from_pref(&self.app.preferences().right_zone_tab);
         let zone = workspace_zones::hover_zone(pointer, self.mixer_rect, self.zones, right_tab);
@@ -142,7 +141,6 @@ impl Native {
         self.mixer.keysounds = self.keys_mode;
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            // The Base and difficulty strip above the timeline (Tauri `BaseDiffStrip`), visible across Hitsounds, Drums, and Keysounds.
             crate::perf_probe::probe!(strip_probe = "editor.strip");
             if let Some(scene) = self.scene.as_ref() {
                 let ask = if panel_row { compact_ask } else { strip::show(ui, scene, self.app.is_busy(), self.app.shared_base_enabled(), &self.strip_matched) };
@@ -150,7 +148,6 @@ impl Native {
                     Some(strip::Ask::NewHs) => self.inspector.open_hs_starter(&self.app),
                     Some(strip::Ask::Open(path)) => self.app.request_open(path),
                     Some(strip::Ask::Studio) => self.shared_base.show_window(),
-                    // Tauri `captureBase`: ask first when a Base is already there, else capture and say how many moments.
                     Some(strip::Ask::Capture) if self.app.shared_base_status().has_base => self.shared_base.confirm(shared_base::Ask::Capture),
                     Some(strip::Ask::Capture) => toasts::show(match self.app.shared_base_capture_current() {
                         Ok(status) => toasts::Input {
@@ -161,7 +158,7 @@ impl Native {
                         },
                         Err(error) => toasts::Input { tone: "error", title: "Shared Base".into(), body: error, ..Default::default() },
                     }),
-                    // Tauri `applyBase(false)`: 5 ms leniency, the difficulty's overrides kept.
+                    // 5 ms leniency, the difficulty's overrides kept.
                     Some(strip::Ask::Apply) => toasts::show(match self.app.shared_base_apply_to_current(5.0, false) {
                         Ok(r) => toasts::Input {
                             tone: "success",
@@ -324,7 +321,7 @@ impl Native {
                     }
                     timeline::Action::Ruler { gesture, from, to, bypass } => gesture.apply(&mut self.app, from, to, bypass),
                     timeline::Action::Snap(divisor) => {
-                        // The wheel keeps snap on or off and its mode, as the Tauri `stepWheelSnap` does.
+                        // The wheel keeps snap on or off and its mode.
                         if let Some((on, mode)) = self.app.document().map(|d| (d.composer.snap_enabled, d.composer.snap_mode)) {
                             self.app.set_snap_options(on, 1, divisor, mode);
                         }
@@ -340,7 +337,7 @@ impl Native {
                     }
                     timeline::Action::SetGuideDifficulty(choice) => self.app.set_guide_choice(choice),
                     timeline::Action::AddLayer(row) => {
-                        // As Tauri's lane `add_layer`: the lane becomes active, then Add numbered layer runs.
+                        // Add numbered layer works on the active lane, so the lane becomes active first.
                         if !self.app.is_busy() {
                             self.app.set_active_lane(row);
                             self.app.command("addNumberedLayer");
@@ -439,7 +436,6 @@ impl Native {
                         }
                     }
                     timeline::Action::ToggleFamily(family) => {
-                        // The fold is kept with the lane layout, as Tauri's `saveLaneLayout` keeps it.
                         let mut layout = self.app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();
                         if !layout.collapsed_families.remove(&family) {
                             layout.collapsed_families.insert(family);
@@ -450,7 +446,7 @@ impl Native {
                         }
                     }
                     timeline::Action::ToggleVst(row) => {
-                        // As Tauri's `toggle_lane`: the drum map goes to the app first.
+                        // The drum map goes to the app first.
                         self.drums.sync_app(&mut self.app);
                         if let Err(error) = self.app.toggle_drum_vst_lane(row) {
                             self.app.set_error(Some(error));
@@ -512,8 +508,7 @@ impl Native {
                     timeline::Action::OpenTrackColor { keys, label, current, at } => {
                         self.color_popover.open_at(ctx, at, color_popover::ColorTarget::HitsoundTracks { keys, label, current })
                     }
-                    // Mute and solo toggle the lane as the Tauri lane headers do, then the rows show it.
-                    // Mute and solo the row's lanes together, as the Tauri lane headers do (`mix_lanes`).
+                    // Mutes or solos the row's lanes together.
                     timeline::Action::RowMix { keys, mute } => {
                         let lanes = keys.iter().filter_map(|k| dawsu_application::presentation::lane_by_key(&self.app, k).ok()).collect();
                         self.app.mix_row_from_header(lanes, if mute { "mute" } else { "solo" });
@@ -563,8 +558,7 @@ impl Native {
                     timeline::Action::DropSample { row, drag } => {
                         let lane = self.scene.as_ref().and_then(|s| s.lanes.get(row)).map(|l| (l.source_key.clone(), l.can_replace));
                         let map = self.app.document().map(|d| d.path.clone());
-                        // The backend replaces the active lane's sample, so the lane under the drop is made active
-                        // first, as Tauri's drop does.
+                        // The replace works on the active lane, so the lane under the drop is made active first.
                         if lane.as_ref().is_some_and(|(_, can_replace)| *can_replace) {
                             self.app.set_active_lane(row);
                         }

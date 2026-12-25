@@ -1,8 +1,5 @@
-//! Cubase-style 8×2 color swatch popover (`W3-Q2` Option A) and toolbar Event Color well.
-//!
-//! Used for:
-//! - Track colorizing via `Alt/Opt`-click on lane left color bar, track header, or Left Inspector
-//! - Independent event/note colorizing via the top ribbon `Color` swatch picker
+//! Cubase-style 8×2 color swatch popover and the ribbon's Event Color well. Lanes, tracks and folders
+//! take a color of their own; the well colors single hits and notes, independent of their lane.
 
 use crate::event_color::{NoteColors, parse_hex_color32, rgb_to_hex};
 use dawsu_application::{Application, drum_view::DrumView, view::SceneSnapshot};
@@ -91,7 +88,6 @@ impl ColorTarget {
     }
 }
 
-/// Persistent state for the floating Cubase 8×2 color swatch popover.
 #[derive(Default)]
 pub struct ColorPopoverState {
     pub open: Option<(Pos2, ColorTarget, u64)>,
@@ -115,9 +111,7 @@ impl ColorPopoverState {
     }
 }
 
-/// Renders the compact top-ribbon `Color` swatch well for independent Event/Note colorizing.
-/// When `compact` is `true`, renders only the swatch chip inside a `26×26` button while
-/// preserving the `"Event Color"` AccessKit label and hover tooltip.
+/// `compact` draws only the swatch chip and keeps the `"Event Color"` AccessKit label and tooltip.
 pub fn toolbar_event_color_well(
     ui: &mut egui::Ui,
     app: &Application,

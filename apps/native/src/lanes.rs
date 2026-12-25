@@ -1,6 +1,4 @@
-//! Lane headers (MAP.md W1-3): how a lane is named and which sample-set folder it sits in, ported
-//! from `ui/src/editor/lanes.js` (`laneSound`, `groupedLaneRows`) and `editor/helpers.js`
-//! (`mixSampleName`, `laneSounds`, `sampleFolderNames`).
+//! Lane headers: how a lane is named and which sample-set folder it sits in.
 
 use dawsu_application::view::{SceneLane, SceneSnapshot};
 
@@ -139,7 +137,6 @@ fn capitalise(word: &str) -> String {
     chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
-/// `sampleFolderNames`.
 pub fn folder_name(group: &str) -> &str {
     match group {
         "normal" => "Normal set",

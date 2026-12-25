@@ -353,8 +353,6 @@ impl Application {
                 }
             })
             .collect();
-        // Only a tick sound dawsu! wrote counts as a custom tick: a mapper's own green line with
-        // index 2+ at a tick (one that also changes SV or kiai) is not shown as one (`find_tick_pair`).
         let tick_times: Vec<f64> = bodies.iter().flat_map(|body| body.tick_times_ms.iter().copied()).collect();
         let tick_overrides = tick_pairs_at(&doc.file, &tick_times)
             .into_iter()
@@ -572,8 +570,6 @@ impl Application {
         let info = self.slider_body_info(body_index).ok_or("Slider body not found")?;
         self.editor_view.tick_overrides.sync_doc(self.doc_session.opens);
 
-        // Only a tick sound dawsu! wrote is replaced or cleared: a line that also changes SV or
-        // kiai is the mapper's own and stays (`find_tick_pair`).
         let before = self.doc_session.document.as_ref().and_then(|doc| find_tick_pair(&doc.file, time_ms)).map(|pair| pair.sound);
         let after = custom.filter(|&(_, custom_index)| custom_index >= 2).map(|(sample_set, custom_index)| TickSound {
             sample_set,

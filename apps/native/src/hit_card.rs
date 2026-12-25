@@ -1,6 +1,5 @@
-//! The hit card (MAP.md W5-1, Tauri `lib/hitCard.js`, `HitCard.svelte` and `hitCardAt` in
-//! `editor/timeline.js`): hovering a hit on a lane shows its lane and set, its time, its volume and
-//! the object it sits on, above the hit, after the usual tooltip wait.
+//! The hit card: hovering a hit on a lane shows its lane and set, its time, its volume and the object
+//! it sits on, above the hit, after the usual tooltip wait.
 
 use eframe::egui::{self, RichText};
 

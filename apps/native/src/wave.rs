@@ -1,6 +1,4 @@
-//! The song row as Tauri paints it (`waveform`, `blendWaveColour`, `nodeRadii` and `drawGameplay`
-//! in `ui/src/editor/canvas.js`; `trackShade` and the object constants in `helpers.js`): the pure
-//! parts, so they are tested apart from the painter.
+//! The Song row's waveform and object geometry, kept pure so it is tested apart from the painter.
 
 use dawsu_application::WaveBin;
 use eframe::egui::Color32;
@@ -108,8 +106,7 @@ pub fn is_onset(prev_height: f32, height: f32) -> bool {
     height >= 4.0 && height > prev_height * 1.6 + 2.0
 }
 
-/// Minimum pixel-column spacing between two discrete transient lines so one attack never smears
-/// across adjacent columns.
+/// Minimum spacing between two transient lines, in waveform bins, so one attack gives one line.
 pub const TRANSIENT_COOLDOWN_COLS: usize = 5;
 
 /// Vivid, full-alpha transient line colors (`[Kick, Snare, Hats]`): punchier and higher-contrast
@@ -474,8 +471,8 @@ impl MipBin {
     }
 }
 
-/// Power-of-2 LOD mipmap pyramid over `WaveBin`s for O(1) zoomed-out waveform queries, plus
-/// song-time-locked precomputed drum transients (`transients`).
+/// Power-of-2 pyramid over `WaveBin`s, so a zoomed-out column merges a few buckets plus the raw
+/// bins at its edges, and the drum transients precomputed in song time.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WaveMipmap {
     len: usize,
@@ -591,7 +588,7 @@ impl WaveMipmap {
         if span <= 4 || self.levels.is_empty() || self.len != bins.len() {
             return column(&bins[a..end], height);
         }
-        // Pick the largest power-of-2 stride <= span / 2 (so we scan <= 4 mip buckets + tiny edges).
+        // The largest power-of-2 stride <= span / 2: at most 4 buckets, plus under one stride of raw bins per edge.
         let target_shift = (usize::BITS - 1 - (span / 2).leading_zeros()) as usize;
         let level_idx = target_shift.saturating_sub(1).min(self.levels.len() - 1);
         let stride = 1usize << (level_idx + 1);

@@ -153,8 +153,7 @@ fn comparable_hits(hits: &Hitsounds, m: &Moment) -> BTreeSet<ComparableSample> {
 }
 
 /// Two slider body lanes are the same sound when they are equal, or differ only in custom index
-/// and play the same thing at both: a slider head's new index can move its body's line too
-/// (compile, owner 2026-12-11).
+/// and play the same thing at both: a slider head's new index can move its body's line too.
 fn same_body_sound(a: &SampleIdentity, b: &SampleIdentity, folder_files: &[String]) -> bool {
     let plays = |lane: &SampleIdentity| resolve_one(&legacy_sample(lane), folder_files).plays;
     let same_slot =

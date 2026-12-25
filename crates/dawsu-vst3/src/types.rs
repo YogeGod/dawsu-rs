@@ -227,7 +227,6 @@ pub struct Vst3DrumExportPlan {
     pub saved_files_vs_exact: usize,
 }
 
-/// Loads a VST3 instrument in a dedicated sidecar process.
 pub struct Vst3RenderTarget<'a> {
     pub live_instance_id: Option<&'a str>,
     pub plugin_path: &'a Path,
@@ -338,7 +337,6 @@ pub fn plan_vst3_drum_export(hits: &[Vst3DrumHit], mode: VelocityExportMode) -> 
     Vst3DrumExportPlan { mode, jobs, assignments, saved_files_vs_exact }
 }
 
-/// Errors returned by [`crate::Vst3Manager`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Vst3Error {
     /// The isolated `dawsu-vst3-host` sidecar binary is not built or installed yet.

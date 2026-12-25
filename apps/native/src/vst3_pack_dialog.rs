@@ -22,14 +22,12 @@ use vst3_pack_editor::{EditorKey, PreviewCache, RenderRequest};
 
 const MAX_UNDO: usize = 100;
 
-/// What Undo brings back.
 #[derive(Debug, Clone, PartialEq)]
 struct Edited {
     rows: Vec<PackRow>,
     edits: BTreeMap<String, SampleEditRecipe>,
 }
 
-/// The open pack maker.
 pub struct PackDialog {
     pub name: String,
     pub rows: Vec<PackRow>,
@@ -43,7 +41,6 @@ pub struct PackDialog {
     pub export_settings: PackExportSettings,
     exporting: bool,
     preview_cache: PreviewCache,
-    /// The render under way.
     rendering: Option<RenderRequest>,
     /// The last failed render and its message.
     failed: Vec<(RenderRequest, String)>,
@@ -103,7 +100,6 @@ impl PackDialog {
         Some(PackDialog { kit: instrument_groups(app), ..Self::new(&name, rows) })
     }
 
-    /// Current planned pack files with their edits.
     pub fn live_plan(&self) -> Vec<PackFile> {
         vst3_pack::plan_pack_with_edits(&self.rows, &self.edits)
     }
@@ -114,7 +110,6 @@ impl PackDialog {
         row.target.as_ref().and_then(vst3_pack::target_file_name)
     }
 
-    /// The file the Sample Editor shows.
     fn current_file(&self) -> Option<PackFile> {
         let name = self.file_of(self.selected_row?)?;
         self.live_plan().into_iter().find(|f| f.file_name == name)
@@ -185,7 +180,6 @@ impl PackDialog {
         self.commit();
     }
 
-    /// Makes what changed since the last step an undo step of its own.
     fn commit(&mut self) {
         if self.rows == self.last.rows && self.edits == self.last.edits {
             return;
@@ -249,7 +243,6 @@ fn pick_folder() -> Option<PathBuf> {
     rfd::FileDialog::new().set_title("Folder for the hitsound pack").pick_folder()
 }
 
-/// The pack name, normalization and the two sides.
 fn body_contents(ui: &mut egui::Ui, app: &mut Application, dialog: &mut PackDialog) {
     let p = crate::theme::palette();
     ui.horizontal(|ui| {

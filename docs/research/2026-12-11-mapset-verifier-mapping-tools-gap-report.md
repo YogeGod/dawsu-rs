@@ -86,16 +86,8 @@ These are pure C# with no UI or I/O. Each one translates to Rust almost line for
 4. **Pre-export gate.** The Export review shows a count of MV-equivalent Problems before writing `.osz`. It reuses `APP/verdict.rs`.
 5. **"Why is this line here?" inspector.** It uses the same resolution as gap #3 (which samples resolve to this green line) and turns the unused-lines check into teaching.
 
-## Suggested order
+## Corrections (2026-12-22 port audit)
 
-```mermaid
-flowchart TD
-  A[1. Wire integrity check into overview] --> B[2. RC panel: volume, lines, storyboard, 0-byte, HS diff]
-  B --> C[4. Missing custom-sample warning]
-  B --> D[5/9/10. Audio rules: imbalance, loud ticks, common finish]
-  C --> E[3. Map Cleaner port: unused green lines]
-  E --> F[7. SHA-256 duplicate samples]
-  F --> G[6. Wire CustomIndexPool + Prune]
-  G --> H[12. osu! volume curve in mixdown]
-  B --> I[8. Unused-files warning]
-```
+- **#6:** the export already packs indexes, through `allocate_roles_packed` in `mix_index.rs`. Wiring up `CustomIndexPool` with a Prune step is low value: Prune helped in 1.2% of made-up cases (no real maps were tried).
+- **#12:** do not change the volume curve without a recording from osu!. Which curve osu!stable uses is still open.
+- **#3:** port it as delete-only. Map Cleaner rebuilds all timing lines, which breaks the rule that untouched lines stay byte-identical.

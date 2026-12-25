@@ -1,9 +1,7 @@
-//! Copy hitsounds (design doc "Generate and Copy hitsounds", Responsibilities 7-12; the Generate
-//! and Copy plan, Task 3). Follows the old app's `HitsoundCopier`, which follows Mapping Tools 2.0's
-//! Hitsound Copier (OliBomby, MIT), except nearby source hits in the leniency window merge by default
-//! (`CopyCollisionPolicy::Merge`, DECISIONS.md) instead of letting the later moment win. Each target is
-//! decompiled, its moments are set from the source's as the options say, and compile writes them
-//! with green lines (ADR 0037, ADR 0042). Planning opens and writes no file.
+//! Copy hitsounds. Follows Mapping Tools 2.0's Hitsound Copier (OliBomby, MIT), except nearby source
+//! hits in the leniency window merge by default (`CopyCollisionPolicy::Merge`) instead of letting the
+//! later moment win. Each target is decompiled, its moments are set from the source's as the options
+//! say, and compile writes them with green lines (ADR 0037, ADR 0042). Planning opens and writes no file.
 //!
 //! A pile-up of source moments that needs a new sample is a save problem with its mix as data.
 //! Application chooses sample indexes and identifies silent mapset files.
@@ -285,7 +283,6 @@ pub struct CopyCollision {
     pub displaced_source_times: Vec<SongTime>,
 }
 
-/// One target's plan.
 #[derive(Debug, Clone)]
 pub struct TargetPlan {
     /// The target with its new hitsounds: write it over the target's own file (`save_over`).

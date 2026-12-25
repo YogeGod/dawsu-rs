@@ -41,7 +41,6 @@ impl Roots {
     }
 }
 
-/// The open project.
 pub(crate) struct OpenProject {
     folder: WorkingFolder,
     state: State,

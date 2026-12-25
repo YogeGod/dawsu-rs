@@ -1,6 +1,6 @@
-//! Ranking Criteria mastering for the mix files dawsu! makes (owner decisions 2026-12-10, Q3,
-//! Q10, Q12): headroom instead of clipping, the official 44-byte blank for a silent file, and
-//! each file's own leading silence trimmed, with notes for what could not be fixed.
+//! Ranking Criteria mastering for the mix files dawsu! makes: headroom instead of clipping, the
+//! official 44-byte blank for a silent file, and each file's own leading silence trimmed, with
+//! notes for what could not be fixed.
 //!
 //! Default osu! sounds and files passed through as they are never come here: they stay byte copies.
 
@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 /// Below -90 dBFS a mix is silent and becomes the 44-byte blank.
 pub const SILENCE_PEAK: f32 = 3.162_277_7e-5;
-/// Below this peak (-40 dBFS, Mapset Verifier's silence line) a mix is kept but noted (Q12).
+/// Below this peak (-40 dBFS, Mapset Verifier's silence line) a mix is kept but noted.
 pub const QUIET_PEAK: f32 = 0.01;
 /// Leading samples under -60 dBFS count as silence for the trim.
 pub const TRIM_THRESHOLD: f32 = 1.0e-3;
@@ -33,7 +33,7 @@ pub struct MixNotes {
     pub trimmed_ms: f64,
     /// Where the file first reaches half its peak, when that is still later than 5 ms.
     pub late_impact_ms: Option<f64>,
-    /// The file peaks below 1 % (Q12): kept, not swapped for the blank.
+    /// The file peaks below 1 %: kept, not swapped for the blank.
     pub quiet: bool,
     /// How much quieter than drawn the sound plays, after headroom the volume could not make up.
     pub quieter_db: f32,

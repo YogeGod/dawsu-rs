@@ -23,7 +23,6 @@ use std::path::{Path, PathBuf};
 /// Draws not-yet-built UI on top of the real app, every frame, with `crate::theme::palette()`.
 pub(crate) type Overlay = fn(&mut egui::Ui, &Native);
 
-/// One gallery image.
 pub(crate) struct Mockup {
     /// File stem and `DAWSU_MOCKUP` value (`target/mockups/<name>.png`).
     pub name: &'static str,
@@ -43,7 +42,6 @@ pub(crate) fn selector() -> Option<String> {
     std::env::var(ENV).ok().filter(|v| !v.trim().is_empty())
 }
 
-/// Whether `selector` asks for the mockup `name`.
 pub(crate) fn wanted(selector: Option<&str>, name: &str) -> bool {
     selector.is_some_and(|s| s.trim() == "all" || s.split(',').any(|n| n.trim() == name))
 }

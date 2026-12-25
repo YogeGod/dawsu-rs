@@ -17,10 +17,6 @@ mod parser;
 
 pub use parser::{Criteria, MatchMode, Operator, Range, StatusSet, TextFilter, parse_query};
 
-// ---------------------------------------------------------------------------------------------
-// Options from the UI
-// ---------------------------------------------------------------------------------------------
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SortMode {
@@ -144,10 +140,6 @@ pub struct FilterOutcome {
     pub needs_osu_db: bool,
 }
 
-// ---------------------------------------------------------------------------------------------
-// Dates: unix ms, with .NET's DateTimeOffset range
-// ---------------------------------------------------------------------------------------------
-
 /// `DateTimeOffset.MinValue` (0001-01-01) as unix ms.
 pub const DATE_MIN: i64 = -62_135_596_800_000;
 /// `DateTimeOffset.MaxValue` (9999-12-31 23:59:59.999) as unix ms.
@@ -208,10 +200,6 @@ fn add_ms(ms: i64, delta: f64) -> Option<i64> {
 pub(crate) fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
-
-// ---------------------------------------------------------------------------------------------
-// Matching (BeatmapCarouselFilterMatching.cs)
-// ---------------------------------------------------------------------------------------------
 
 /// Native star rating of a difficulty (lazer filters and sorts converts by it too).
 pub fn native_stars(mode: u8, stats: &DiffStats) -> f64 {
@@ -322,10 +310,6 @@ impl MatchContext<'_> {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Sorting (BeatmapCarouselFilterSorting.cs)
-// ---------------------------------------------------------------------------------------------
-
 /// `OrdinalSortByCaseStringComparer`: ordinal ignore-case, then lowercase before uppercase.
 fn compare_text(a: &str, b: &str) -> Ordering {
     a.chars().flat_map(char::to_uppercase).cmp(b.chars().flat_map(char::to_uppercase)).then_with(|| b.cmp(a))
@@ -393,10 +377,6 @@ fn compare_cards(index: &SongsIndex, a: &Card, b: &Card, sort: SortMode, split: 
         // dawsu's stand-in for lazer's set GUID: a stable order by folder name.
         .then_with(|| sa.lower.folder.cmp(&sb.lower.folder))
 }
-
-// ---------------------------------------------------------------------------------------------
-// Grouping (BeatmapCarouselFilterGrouping.cs)
-// ---------------------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct GroupDef {
@@ -559,10 +539,6 @@ fn groups_of(g: &GroupInputs, set: &IndexedMapset, i: usize) -> Vec<GroupDef> {
         }
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// Entry point
-// ---------------------------------------------------------------------------------------------
 
 impl SongsIndex {
     /// osu!lazer song-select filtering: matches difficulties, sorts and groups cards and returns

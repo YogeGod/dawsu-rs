@@ -1,11 +1,7 @@
-//! The status bar (MAP.md W5-1, Tauri `StatusBar.svelte`, `lib/statusbar.js`, `lib/hints.js` and
-//! `lib/controls.js`): playback speed and Keep pitch, Playing or Stopped, the selection, the status
-//! line or the hover hints, a changed .osu on disk, Save's problems with Next problem, audio
-//! warnings, Cancel job; on the right the hit and lane counts, Fit, the zoom slider and the audio
-//! device.
-//!
-//! Not here: Tauri's Pads toggle (beat step pads on the lane rows, removed by owner decision
-//! 2026-12-07).
+//! The status bar: playback speed and Keep pitch, Playing or Stopped, the selection, a changed .osu
+//! on disk, Save's problems with Next problem, Cancel job, audio warnings, the status line or the
+//! hover hints; on the right the hit and lane counts, the signs for recording, Skin sounds only and
+//! Musical Typing, and the audio device.
 
 use dawsu_application::Application;
 use dawsu_application::view::SceneSnapshot;

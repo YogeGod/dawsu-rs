@@ -1,5 +1,3 @@
-//! `Application` constructors and `Default` implementation.
-
 use crate::app_state::{DocSessionState, EditorViewState, JobsState, KeysoundState, PlaybackState, PluginsState, RecoveryState, SaveExportState, ShellState};
 use crate::{
     Application, DEFAULT_SONG_OFFSET_MS, OutputBackend, Preferences, SelectionVolumeScope, bounce_plan, commands, data_folder, export, keysound_session,
@@ -76,9 +74,7 @@ impl Application {
         app
     }
 
-    /// Resets first-open Path 3 view defaults (Objects snap + hidden empty lanes) back to Grid
-    /// snap with all lanes visible and a clean undo stack. Used by integration tests that open
-    /// fixtures expecting the legacy Grid + all-12-lanes baseline.
+    /// Sets Grid snap and shows the lanes a first open hides, for integration tests.
     #[doc(hidden)]
     pub fn reset_fresh_open_for_tests(&mut self) {
         if let Some(doc) = self.doc_session.document.as_mut() {

@@ -1,8 +1,7 @@
-//! VST3 kit to hitsound pack (R-VST3-PACK-MAKER): the user picks which osu! sample file each
-//! instrument of the loaded Drum VST3 becomes; each file is rendered once offline (rows that pick
-//! the same file are layered at their own velocities), capped at 10 s, peak-normalized to -1 dBFS,
-//! written as 16-bit WAV to a folder the user picked and saved as a sample preset, so the kit
-//! works later without the VST3. It makes sample files only; it never places hits (osu! RC).
+//! VST3 kit to hitsound pack: the user picks which osu! sample file each instrument of the loaded
+//! Drum VST3 becomes. Instruments are rendered offline and layered when they share a file. Files are
+//! capped at 10 s, normalized as chosen (per file, whole kit or off) and written as 16-bit WAV plus
+//! a sample preset, so the kit works without the VST3. It never places hits (osu! RC).
 
 use crate::Application;
 use crate::bounce_plan;
@@ -40,7 +39,6 @@ const NOTE_MS: u64 = 100;
 /// One instrument row of the kit in the pack dialog.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PackRow {
-    /// The instrument's name.
     pub name: String,
     /// The note it renders with; `None` cannot be rendered and is always skipped.
     pub note: Option<u8>,
@@ -668,7 +666,6 @@ impl Application {
         self.jobs.async_jobs.vst3_pack_preview.ready.take()
     }
 
-    /// Whether an offline VST3 pack preview render is currently running in the background.
     pub fn vst3_pack_preview_running(&self) -> bool {
         self.jobs.async_jobs.vst3_pack_preview.is_active()
     }

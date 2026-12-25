@@ -88,7 +88,6 @@ pub fn render_pre_fx(source: &AudioClip, layer_b: Option<&AudioClip>, recipe: &S
     let ch = prepared.clip.channels;
     let total_frames = prepared.clip.samples.len() / ch;
 
-    // 1. Leading-silence trim + manual trim + ±5 ms stereo zero-crossing snap.
     let (mut start_frame, mut end_frame) = compute_trim_bounds(&prepared.clip, &recipe);
     if recipe.zero_cross_snap {
         let radius = ((ZERO_CROSS_RADIUS_MS * sr as f64) / 1000.0).round() as usize;
@@ -117,32 +116,25 @@ pub fn render_pre_fx(source: &AudioClip, layer_b: Option<&AudioClip>, recipe: &S
         }
     }
 
-    // 3. Pitch & Time Stretch (identity bypass when 0 st / 0 cents / 1.0x).
     let stretched =
         apply_pitch_and_time(AudioClip { samples, channels: ch, sample_rate: sr }, recipe.pitch_semitones, recipe.pitch_cents, recipe.time_stretch)?;
 
-    // 4. Phase D3 Layer B blend (auto-resample, offset, gain/invert/mute/solo).
     let blended = blend_layers(stretched, layer_b, &recipe.layer_b)?;
     let mut samples = blended.clip.samples;
     let ch = blended.clip.channels;
     let sr = blended.clip.sample_rate;
     let out_frames = samples.len() / ch;
 
-    // 5. DC offset removal — strictly BEFORE fades & EQ so endpoints stay exact 0.0.
     if recipe.dc_remove && out_frames > 0 {
         remove_dc_offset(&mut samples, ch, out_frames);
     }
 
-    // 6. Phase D2 HP/LP filters & 3-band RBJ EQ.
     apply_filters_and_eq(&mut samples, ch, sr, &recipe);
 
-    // 7. Phase D2 Dual-envelope transient/punch shaper.
     apply_transient_shaper(&mut samples, ch, sr, recipe.transient_attack, recipe.transient_sustain);
 
-    // 8. Phase D2 Single-band compressor.
     let comp_metrics = apply_compressor(&mut samples, ch, sr, &recipe);
 
-    // 9. Fade-In / Fade-Out (runs after DC/EQ/dynamics so endpoints stay exact 0.0).
     let fade_in_frames = ((f64::from(recipe.fade_in_ms) * sr as f64) / 1000.0).round() as usize;
     let fade_out_frames = ((f64::from(recipe.fade_out_ms) * sr as f64) / 1000.0).round() as usize;
     apply_fade_in(&mut samples, ch, out_frames, fade_in_frames, recipe.fade_in_curve);

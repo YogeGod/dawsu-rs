@@ -34,7 +34,6 @@ pub struct RebuildChanges {
 }
 
 impl DrumView {
-    /// Called when the selection changes, never during timeline painting.
     /// The MIDI notes of the drum map rows that have hits in the open difficulty.
     pub fn notes_with_hits(&self, app: &Application) -> HashSet<u8> {
         let Some(doc) = app.document() else { return HashSet::new() };

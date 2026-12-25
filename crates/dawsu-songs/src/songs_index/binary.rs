@@ -582,10 +582,6 @@ impl<'a> DbReader<'a> {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// collection.db
-// ---------------------------------------------------------------------------------------------
-
 /// Parses osu!stable's `collection.db`: version, count, then per collection a name and its
 /// difficulty MD5s.
 pub fn parse_collection_db(bytes: &[u8]) -> Result<Vec<crate::songs_filter::Collection>, String> {

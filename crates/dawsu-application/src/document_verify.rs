@@ -6,7 +6,6 @@ use dawsu_hitsounding::{Decompiled, Hitsounds, decompile};
 use dawsu_osu_format::{LineId, OsuFile};
 use std::collections::{BTreeSet, HashMap};
 
-/// Builds the expected hitsound state for read-back verification of a compiled Save output.
 pub(crate) fn build_verify_expected(
     compile_base: &OsuFile,
     effective: &Hitsounds,
@@ -75,10 +74,8 @@ pub(crate) fn build_verify_expected(
             ));
         }
         for (i, m) in mix_target.moments().iter().enumerate() {
-            // The first pass already applied edits by place. HS circle insertions
-            // and removals can shift every subsequent index in the mix pass.
-            // Reusing an existing mix can leave the mix target unchanged.
-            // Check the edited row in the aligned model, not the pre-insertion list.
+            // Check the aligned `expected` row too: HS circles added or removed shift the indexes, and
+            // a reused mix can leave the mix target unchanged.
             if m.is_changed() || expected.moments()[i].is_changed() {
                 let id = dawsu_hitsounding::MomentId(i);
                 let hits: Vec<_> = m.hits().map(|lane| (lane.clone(), m.hit_volume(lane))).collect();

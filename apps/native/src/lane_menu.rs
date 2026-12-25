@@ -1,11 +1,10 @@
-//! The lane header's right-click menu (Tauri `commands.js` lane rows and `menus.js` lane rules): its
-//! items in order, which are enabled, and the pure parts of moving and renaming a lane.
+//! The lane header's right-click menu: its items in order, which are enabled, its dialogs, and the
+//! pure parts of moving and renaming a lane.
 
 use crate::lanes::HeaderRow;
 use crate::timeline::Lanes;
 use dawsu_application::{drum_view::DrumView, view::SceneSnapshot};
 
-/// One row of the lane menu, in Tauri's order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
     Rename,
@@ -151,9 +150,8 @@ pub fn move_order(saved: &[String], old: &[String], moving: &str, adjacent: &str
     move_group_order(saved, old, &[moving.to_string()], adjacent, dir)
 }
 
-/// Tauri `renameLane`'s apply, with `LaneLayout::normalise`'s rules: the trimmed name without control
-/// characters, at most 120 characters; `None` (back to the sample's own name) when blank or equal to
-/// `default_name`.
+/// `LaneLayout::normalise`'s rules: trimmed, no control characters, at most 120 characters; `None`
+/// (back to the sample's own name) when blank or equal to `default_name`.
 pub fn lane_name(input: &str, default_name: &str) -> Option<String> {
     let name: String = input.chars().filter(|c| !c.is_control()).collect::<String>().trim().chars().take(120).collect();
     (!name.is_empty() && name != default_name).then_some(name)

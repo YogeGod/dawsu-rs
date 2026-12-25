@@ -225,7 +225,6 @@ impl Application {
         self.open_sample_editor_with_clip(target, clip, SampleEditRecipe::default())
     }
 
-    /// Opens the floating Sample Editor for a standalone audio file on disk.
     pub fn open_sample_editor_for_file(&mut self, path: &Path) -> Result<(), String> {
         let clip = dawsu_audio::decode(path)?;
         let label = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());

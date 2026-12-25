@@ -10,7 +10,6 @@ use eframe::egui::{self, Align2, Order, RichText, vec2};
 pub(crate) const WELCOME_TITLE: &str = "Use the test helper?";
 pub(crate) const WELCOME_YES: &str = "Yes";
 pub(crate) const WELCOME_NO: &str = "No";
-/// The one line that says the choice is not final.
 pub(crate) const WELCOME_LATER: &str = "You can change this later in Preferences or in the Help menu.";
 const WIDTH: f32 = 300.0;
 const MARGIN: f32 = 12.0;

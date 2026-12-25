@@ -1,6 +1,4 @@
-//! `.osz` import and export (osu format design doc Responsibilities 10 and 13, invariants 10, 13
-//! and 14; ADR 0011; the last-four-parts plan, part C), after the old app's `OszImport` and
-//! `SafeFile.FreeFolder` at c81774e. Refusals are outcomes; only file-system failures are errors
+//! `.osz` import and export (ADR 0011). Refusals are outcomes; only file-system failures are errors
 //! (ADR 0034). Both calls block, take a stop check between entries and report entries done out of
 //! the total (ADR 0035).
 
@@ -160,8 +158,6 @@ pub fn import_osz(
             Ok(e) => e,
             Err(e) => return Ok(OszImport::NotAnArchive(e.to_string())),
         };
-        // Prefer valid UTF-8 even when legacy `.osz` tools omitted ZIP bit 11; fall back to ZIP's
-        // codepage decoding before refusing unreadable names.
         let name = match decode_entry_name(&entry) {
             Ok(n) => n,
             Err(bad) => return Ok(OszImport::UnsafeName(bad)),

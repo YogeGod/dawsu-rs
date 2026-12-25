@@ -5,7 +5,6 @@ use dawsu_application::Application;
 use eframe::egui::{self, RichText};
 use std::path::PathBuf;
 
-/// Opens or creates what a mapset panel picked.
 pub(super) fn open_pick(app: &mut Application, start: &mut Start, pick: Pick) {
     match pick {
         Pick::Open(path) => {
@@ -19,7 +18,6 @@ pub(super) fn open_pick(app: &mut Application, start: &mut Start, pick: Pick) {
     }
 }
 
-/// What the mapset panel picked.
 pub(super) enum Pick {
     Open(PathBuf),
     /// A new [Hitsounds] difficulty timed from this difficulty, with these starter lanes.

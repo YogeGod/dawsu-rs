@@ -572,8 +572,6 @@ impl OsuFile {
         self.records_in("TimingPoints").into_iter().filter_map(|(_, id, t)| records::parse_timing_point(id, &t).ok()).collect()
     }
 
-    // ---------------------------------------------------------------- editing (Responsibility 4)
-
     /// Sets field `index` (0-based, comma-separated) of a line, filling any missing fields
     /// before it with what osu! played for them (invariant 6).
     pub fn set_field(&mut self, id: LineId, index: usize, text: &str) -> Result<SetOutcome, Refusal> {
@@ -662,8 +660,6 @@ impl OsuFile {
             None => 0,
         }
     }
-
-    // ---------------------------------------------------------------- inserting and removing (Responsibility 5)
 
     fn first_ending(&self) -> LineEnding {
         self.lines.iter().map(|l| l.ending).find(|e| *e != LineEnding::None).unwrap_or(LineEnding::CrLf)
@@ -889,8 +885,6 @@ impl OsuFile {
         self.insert_after(Some(after), text)
     }
 
-    // ---------------------------------------------------------------- the change summary (Responsibility 6)
-
     pub fn change_summary(&self) -> ChangeSummary {
         let mut s = ChangeSummary::default();
         let sections = self.sections();
@@ -933,8 +927,6 @@ impl OsuFile {
         }
         s
     }
-
-    // ---------------------------------------------------------------- the one write (Responsibility 14)
 
     /// Writes this difficulty over the file it was read from, in one step (ADR 0038).
     pub fn save_over(&self, target: &Path, backups: &BackupPolicy) -> Result<SaveOutcome, Error> {

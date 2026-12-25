@@ -1,8 +1,5 @@
-//! The Drums view (MAP.md W3-1): the drum rows on the timeline, the drum instrument slot (the piano
-//! button with its list, and the Edit instrument icon beside it, as in Cubase), Drum Map Setup and
-//! the Drum Map Editor. The drum logic is `dawsu_application::drum_view`'s; this draws it and sends
-//! the same calls the Tauri app makes. The helpers below are ported from `lib/drumVst3.js` and
-//! `lib/drumMapEditor.js`.
+//! The Drums view: the drum rows on the timeline, the drum instrument slot, Drum Map Setup and the
+//! Drum Map Editor. The drum logic is `dawsu_application::drum_view`'s; this draws it and calls it.
 
 /// General MIDI drum notes (channel 10).
 mod gm {
@@ -198,7 +195,6 @@ impl DrumVstLoad {
                 });
                 Ok(())
             }
-            // UX review L1: this error was dropped.
             Err(error) => Err(format!("Build the drum map from {name}: {error}")),
         })
     }
@@ -360,8 +356,7 @@ fn open_submenu(ui: &egui::Ui) {
 fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, live: Option<(String, String, String, bool, usize)>, state: &mut DrumUi) {
     let active = live.as_ref().filter(|l| l.3);
     let name = active.map_or(LANE_SAMPLES.to_string(), |l| l.0.clone());
-    // Tauri's instrument chip: the piano icon and the name in 12 px semibold accent, cut at about
-    // 140 px, then ▾; lit while an instrument plays the kit.
+    // The instrument chip: the name cut to 18 characters, lit while an instrument plays the kit.
     let p = crate::theme::palette();
     let short = if name.chars().count() > 18 { format!("{}…", name.chars().take(17).collect::<String>()) } else { name.clone() };
     let ink = if active.is_some() { crate::ribbon::active_face(&p).2 } else { p.text };
@@ -388,8 +383,7 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
         ui.label(RichText::new(status).weak().small());
         ui.separator();
         ui.label(RichText::new("Built-in").strong().small());
-        // The lanes' own samples play: the loaded VST3 is switched off, not unloaded. (UX review M7:
-        // "Custom Multi-Sampler" was the same thing under a second name and is gone.)
+        // The lanes' own samples play: the loaded VST3 is switched off, not unloaded.
         if ui.add(egui::Button::selectable(active.is_none(), LANE_SAMPLES)).clicked() {
             if live.is_some() {
                 app.set_drum_vst_enabled(false);
@@ -628,7 +622,7 @@ fn preset_picker(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView,
     });
 }
 
-/// MIDI notes, choke groups, presets and .dawsudrum files (the Tauri Drum Map Editor).
+/// MIDI notes, choke groups, presets and .dawsudrum files.
 /// Returns `true` when the user clicked "Rebuild from instrument".
 fn map_editor(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, view: &DrumViewSnapshot) -> bool {
     let map = app.document().map(|d| d.path.clone());
@@ -696,7 +690,6 @@ fn map_editor(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, vi
     open_rebuild
 }
 
-/// Saves the active drum map as a .dawsudrum file, as the Tauri `export_dawsudrum` action does.
 fn export(app: &Application, drums: &DrumView, suggested_name: &str) -> Result<(), String> {
     let Some(path) = rfd::FileDialog::new()
         .set_title("Save drum map")
@@ -707,7 +700,6 @@ fn export(app: &Application, drums: &DrumView, suggested_name: &str) -> Result<(
         return Ok(());
     };
     drums.export_active_to_path(app, Path::new(&path))?;
-    // Tauri `DrumStudioHost`'s toast for a saved map.
     crate::toasts::show(crate::toasts::Input {
         tone: "success",
         title: "Saved drum map".into(),

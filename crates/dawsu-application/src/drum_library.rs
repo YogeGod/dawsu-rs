@@ -59,8 +59,7 @@ impl DrumMapLibrary {
         if self.loaded_root.as_deref() == Some(data_root) && self.loaded_generation == generation {
             return;
         }
-        // An empty discovery is cached too. Probing the filesystem before the
-        // generation check used to repeat the search on every pointer frame.
+        // An empty discovery is cached too, so the disk is not searched again every frame.
         let pack_dir = discover(data_root);
         self.loaded_root = Some(data_root.to_path_buf());
         self.loaded_generation = generation;

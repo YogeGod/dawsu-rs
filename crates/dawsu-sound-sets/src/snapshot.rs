@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 
 const MAX_RECORD_BYTES: u64 = 16 * 1024 * 1024;
 
-/// The snapshots made in one mapset, so placing a set again reuses its files.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SnapshotRecord {
     pub entries: Vec<SnapshotEntry>,

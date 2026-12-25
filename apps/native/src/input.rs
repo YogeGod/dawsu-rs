@@ -1,6 +1,4 @@
-//! Keys and pointer input in dawsu!'s own terms (MAP.md W2-1): an egui key press becomes the
-//! `KeyChord` the editor's keymap reads (the same commands the Tauri app's keys run), and egui's
-//! modifiers become the editor's `Mods`.
+//! Turns egui key presses into the `KeyChord` and `Mods` the editor's keymap reads.
 
 use dawsu_editor::keys::{Key, KeyChord, Mods};
 use eframe::egui;
@@ -97,10 +95,8 @@ pub fn mods(m: egui::Modifiers) -> Mods {
     mods
 }
 
-/// The chord an egui key press makes, for `Application::key`.
-/// `tapLaneSlotForKey`'s home row: while Tap record is armed, A to L tap lanes 1 to 9 (no
-/// modifiers). Tauri's Numpad 1–9 taps are not here: egui reads Numpad 1 and the 1 above the
-/// letters as the same key, and 1 to 4 pick the tools.
+/// While `armed`, A to L and Semicolon tap lanes 1 to 10 (no modifiers). The Numpad cannot tap: egui
+/// reads Numpad 1 and the 1 above the letters as the same key, and 1 to 4 pick the tools.
 pub fn tap_slot(key: egui::Key, modifiers: egui::Modifiers, armed: bool) -> Option<usize> {
     use egui::Key as K;
     if !armed || modifiers.ctrl || modifiers.shift || modifiers.alt || modifiers.command {
@@ -114,6 +110,7 @@ pub fn tap_slot_chord(chord: &KeyChord) -> bool {
     chord.mods == Mods::NONE && [Key::A, Key::S, Key::D, Key::F, Key::G, Key::H, Key::J, Key::K, Key::L, Key::Semicolon].contains(&chord.key)
 }
 
+/// The chord an egui key press makes, for `Application::key`.
 pub fn chord(pressed: egui::Key, modifiers: egui::Modifiers) -> Option<KeyChord> {
     key(pressed).map(|k| KeyChord::new(k, mods(modifiers)))
 }
@@ -192,7 +189,6 @@ pub fn collect_editor_chords(
                 modifiers,
                 ..
             } if browser_keys && !(modifiers.ctrl || modifiers.alt || modifiers.shift || modifiers.command) => None,
-            // A focused problem-strip mark takes Left, Right, Home and End (Tauri `problemMarkHandlers`).
             egui::Event::Key { key: egui::Key::ArrowLeft | egui::Key::ArrowRight | egui::Key::Home | egui::Key::End, pressed: true, .. } if mark_keys => None,
             egui::Event::Key { key, pressed: true, modifiers, .. }
                 if taken.contains(key) && !(modifiers.ctrl || modifiers.shift || modifiers.alt || modifiers.command) =>

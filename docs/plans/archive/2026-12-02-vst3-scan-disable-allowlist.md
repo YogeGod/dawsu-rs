@@ -2,8 +2,6 @@
 
 Status: **archived unbuilt.** It was never approved or implemented: no `disabled_vst3_paths` exists in the code. The crash/timeout blacklist (`crates/dawsu-audio-instruments/src/scanner.rs`) is the only scan filter. It had been revised after 2 independent `/plan-review` passes (0 Critical remaining).
 
-Base branch: `t3/vst3-scan-disable-allowlist` at `origin/main` (`cd18589`, post-PR #189).
-
 ## 1. Goal and non-goals
 
 **Goal.** Let users choose which installed `.vst3` bundles are scanned before `dawsu-vst3-host` or `moduleinfo.json` probing ever touches them, in one small, focused PR:
@@ -21,26 +19,9 @@ Base branch: `t3/vst3-scan-disable-allowlist` at `origin/main` (`cd18589`, post-
 - Redesigning `DrumVstWindow` (`apps/native/src/drum_vst.rs`), `drums.rs`, `drum_detect.rs`, or `roll.rs` UIs beyond their existing `app.spawn_vst3_scan(false)` calls automatically honoring `disabled_vst3_paths`.
 - Adding any new third-party crate dependencies.
 
-## 2. Current state
-
-- **Preferences (`crates/dawsu-application/src/lib.rs`, `crates/dawsu-application/src/preferences.rs`, `crates/dawsu-application/src/app_save_io.rs`):**
-  - `Preferences` is defined in `crates/dawsu-application/src/lib.rs:184-258` with `#[serde(default)]` and `Default` at `:312-357`.
-  - Startup loading and normalization live in `Application::with_data_root` (`crates/dawsu-application/src/lib.rs:681-715`) calling `preferences::load` (`crates/dawsu-application/src/preferences.rs:6-21`).
-  - Persistence uses `Application::save_preferences` (`crates/dawsu-application/src/app_save_io.rs:434-451`), which bumps `view_revision` (even when `persist_preferences == false`) and writes `preferences.json` atomically via `dawsu_foundation::safe_write::write_new`.
-- **Discovery & scanning (`crates/dawsu-audio-instruments/src/scanner.rs`, `crates/dawsu-application/src/vst3.rs`, `crates/dawsu-application/src/async_jobs.rs`):**
-  - `scanner.rs` (707 non-test LOC, hard cap 800) implements disk-only discovery via `discover_vst3_paths_in` (`scanner.rs:534-542`) and sorted/disambiguated listing via `list_installed_vst3_in` (`scanner.rs:482-522`, returning `InstalledVst3 { label, path }`).
-  - `vst3.rs` (baseline 1,352, ceiling 1,377 in `crates/dawsu-application/tests/architecture.rs:56`) runs the scan loop in `scan_dirs_with_blacklist` (`vst3.rs:1155-1225`).
-  - `scanner.rs:14,630-645,700-703` captures up to `MAX_PIPE_CAPTURE_BYTES = 4 MiB` of stderr verbatim into `ScanError::HostExited` -> `ScanSkip.reason` / `BlacklistEntry.reason`.
-  - `async_jobs.rs` (baseline 862, ceiling 887) hosts `spawn_vst3_scan`, `take_vst3_scan_result`, and `poll_vst3_scan` (`async_jobs.rs:144-183`). `app_save_io.rs` (baseline 3,296, ceiling 3,321) hosts sync `scan_vst3_plugins` and `retry_blocked_vst3_plugins` (`app_save_io.rs:922-935`).
-  - `drums::instrument_slot` (`apps/native/src/drums.rs:320-322`) calls `poll_scan` -> `app.poll_vst3_scan()` whenever its popup opens (even if `!state.scanning`), which consumes `async_jobs.vst3_scan_result` and surfaces any `Err` via `app.set_error`.
-  - `Application::set_drum_vst_search_dirs` (`app_drum_vst.rs:518-521`) updates `self.vst3.set_search_dirs(dirs)`.
-- **Native Preferences UI & smoke harness (`apps/native/src/prefs.rs`, `apps/native/src/main.rs`, `apps/native/src/smoke_tests.rs`):**
-  - `prefs.rs` (baseline 1,013, ceiling 1,038) renders `midi_and_vst3` (`prefs.rs:785-939`) inside `prefs-body` (`max_height <= 476 px`) and already has a MIDI `"Refresh"` button at `prefs.rs:792`.
-  - `Native::draw_ui` calls `self.app.poll()` (`main.rs:627`) and requests 16 ms repaints while `self.app.has_active_background_jobs()` is true (`main.rs:1568-1572`).
-  - `apps/native/tests/architecture.rs:36-63` forbids any reference to `dawsu_audio_instruments` in `apps/native/src/*.rs`.
-  - `smoke_tests::build_harness` (`smoke_tests.rs:17-18`) uses `Application::headless_with_projects`, which sets `persist_preferences = false` (`lib.rs:723`) and defaults `Vst3Manager` to `default_vst3_dirs()` (`lib.rs:844`).
-
 ## 3. Design
+
+File names, line numbers and size limits below are from 2 December 2026. The scan loop is now in `crates/dawsu-vst3/src/offline.rs`.
 
 ```mermaid
 flowchart TD
@@ -193,24 +174,6 @@ Touch zero lines of `scanner.rs`. Export via `pub mod allowlist;` and `pub use a
        - Else `show_rows(ui, ui.spacing().interact_size.y, matching.len(), |ui, row_range| ...)`, wrapping each row in `ui.push_id((row_idx, &bundle.path), ...)`, rendering `ui.checkbox(&mut enabled, &bundle.label).on_hover_text(bundle.path.display().to_string())`, and recording any toggle for deferred `set_vst3_bundles_disabled`.
   4. **Drum map VST3 switch:** Moved cleanly from `prefs.rs:893-905`.
 
-### 3.5 Exact files expected to touch or create
-
-- **Create:**
-  - `crates/dawsu-audio-instruments/src/allowlist.rs`
-  - `crates/dawsu-application/src/vst3_allowlist.rs`
-  - `apps/native/src/vst3_prefs.rs`
-- **Edit:**
-  - `crates/dawsu-audio-instruments/src/lib.rs` (export `allowlist`)
-  - `crates/dawsu-application/src/lib.rs` (`mod vst3_allowlist;`, `disabled_vst3_paths` on `Preferences`, load normalization call, re-exports of `DiscoveredVst3Bundle`, `BlacklistEntry`, `normalize_vst3_path_lexical`)
-  - `crates/dawsu-application/src/preferences.rs` (`normalize_disabled_vst3_paths` + round-trip tests)
-  - `crates/dawsu-application/src/vst3.rs` (`disabled` field on `Vst3ScanReport`, `last_scan_report`, `blacklist_entries()`, `*_excluding` scan methods, remove moved `scan_dirs_with_blacklist`)
-  - `crates/dawsu-application/src/async_jobs.rs` (make `vst3_scan`/`vst3_scan_result` `pub(crate)`, add `vst3_discovery` & `last_vst3_scan_error`, update `is_active()` & `poll_async_jobs()`, remove moved `spawn_vst3_scan`/`take_vst3_scan_result`/`poll_vst3_scan`, update `:1443`)
-  - `crates/dawsu-application/src/app_save_io.rs` (remove moved `scan_vst3_plugins` & `retry_blocked_vst3_plugins`)
-  - `crates/dawsu-application/src/app_drum_vst.rs` (call `self.invalidate_vst3_bundle_discovery()` in `set_drum_vst_search_dirs`)
-  - `apps/native/src/main.rs` (`mod vst3_prefs;`)
-  - `apps/native/src/prefs.rs` (replace `scanning`/`scan` with `vst3: vst3_prefs::Vst3PrefsState`, expose `pub(crate) fn caption`, delegate VST3 section to `vst3_prefs::section`)
-  - `apps/native/src/smoke_tests.rs` (add `egui_kittest` test covering discovery, vendor filtering, toggles, bulk & matching enable/disable, scan, quick-Disable + follow-up re-scan, and reopen persistence)
-
 ## 4. Tasks
 
 1. **Pre-scan discovery & path filter (`crates/dawsu-audio-instruments/src/allowlist.rs`, `lib.rs`):**
@@ -240,11 +203,6 @@ Touch zero lines of `scanner.rs`. Export via `pub mod allowlist;` and `pub use a
    - Headless `egui_kittest` test in `apps/native/src/smoke_tests.rs`: use cross-arch inner-binary helper; call `set_drum_vst_search_dirs(vec![scratch_vst_dir])` before `prefs.show_tab("midi")`; seed `VendorA/Alpha.vst3`, `VendorB/Beta.vst3`, and empty `Broken.vst3/`; verify off-thread discovery, checkbox toggle, vendor filter (`"vendora"`) + **Disable matching** / **Enable matching** + empty-match state, **Disable all** / **Enable all**, scan + quick-**Disable** on `Broken.vst3` + follow-up scan confirming `Broken.vst3` moves to `report.disabled`, drained `take_vst3_scan_result()`, and closing/reopening Preferences preserving scan results.
    - *Verify:* `cargo test -p dawsu-native`.
 
-5. **Full verification gate, manual native check & PR:**
-   - Run `node tools/verify-handoff.mjs --auto` (Clippy `-D warnings` + `cargo test --workspace --locked` + `cargo build -p dawsu-native --locked`).
-   - Run the manual `dawsu-native` UI checklist on a copied map and record results + commit SHA in the PR.
-   - Commit on `t3/vst3-scan-disable-allowlist`, push, open PR, and run mandatory independent `/ready-review` before merge.
-
 ## 5. Risks and mitigations
 
 - **60 Hz UI stalls from filesystem calls (`fs::canonicalize` / `read_dir`) or 4 MiB stderr reasons:**
@@ -255,8 +213,6 @@ Touch zero lines of `scanner.rs`. Export via `pub mod allowlist;` and `pub use a
   - *Mitigation:* `poll_vst3_bundle_discovery` uses `try_take_channel` (clearing `rx = None` on both `Ok` and `Disconnected`) and sets terminal `bundles = Some(Vec::new())` on disconnect; user retries via **Refresh list**.
 - **Cross-platform path normalization & alias mismatches (Windows `\\?\`, UNC, 8.3 short names, symlinks, `..`, casing, Unix `//...`):**
   - *Mitigation:* Stack-based lexical normalizer gating Windows prefixes/`\` strictly on `windows_rules == true` + dual `(normalized_path, lexical_path)` tracking and alias deduplication in mutators.
-- **LOC ratchet regressions on legacy files (`vst3.rs`, `async_jobs.rs`, `app_save_io.rs`, `prefs.rs`):**
-  - *Mitigation:* Moving scan/discovery logic into `vst3_allowlist.rs` and VST3 prefs UI into `vst3_prefs.rs` shrinks all four legacy files below baseline (verified live by `architecture` tests).
 - **Backward compatibility & rollback:** Both `Preferences::disabled_vst3_paths` and `Vst3ScanReport::disabled` use `#[serde(default)]`; reverting the PR leaves `preferences.json` forward-compatible.
 
 ## 6. Open assumptions & remaining risks

@@ -1,7 +1,5 @@
-//! Grid options and Lane options (MAP.md W5-1, Tauri `GridOptions.svelte`, `LaneOptions.svelte`,
-//! `lib/popovers.js` and boot.js's `popoverAction`): the snap's mode, beats and divisor and the
-//! triplet group; the lanes' height, which lanes show (used only, a filter), sample-set folders and
-//! folding every layer family.
+//! Grid options (the snap's mode, beats and divisor and the triplet group) and Lane options (the
+//! lanes' height, which lanes show, sample-set folders and folding every layer family).
 
 use dawsu_application::{Application, view::SceneSnapshot};
 use dawsu_editor::tempo::SnapMode;

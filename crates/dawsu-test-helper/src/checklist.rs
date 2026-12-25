@@ -1,10 +1,5 @@
 //! "What to test" (plan 3.6): the checklist of what changed since the last test build.
 //!
-//! `tools/make-test-build.ps1` runs `dawsu-helper checklist build` after the build and the copy
-//! both worked. It reads the last entry of `builds.json`, collects items (see [`sources`] and
-//! [`builder`]), carries over every item the owner has not ticked, writes `checklist.json`, and
-//! only then appends the build to `builds.json`.
-//!
 //! The owner sees only plain test steps: the bullets added to `docs/testing/what-to-test.md`
 //! since the last test build, grouped under their `## <Area>` heading. CHANGELOG bullets,
 //! `feat`/`fix` commit subjects and numbered steps under "manual test" headings in agent run logs
@@ -14,9 +9,6 @@
 //! The app reads `checklist.json` and writes `ticks.json` (only the app writes it). A tick is
 //! keyed by the item's own `(build, hash)`: `build` is the key of the test build the item first
 //! came with, so a recurring step that shows up again in a later build is a new, unticked item.
-//! A tick is a pass (✓) or a fail (✗, with the owner's note of what is broken); a failed item
-//! carries over like an untested one. A dirty build's key carries the working-tree fingerprint (`<sha>-dirty-<fp8>`), so two
-//! different dirty builds of one commit never share ticks.
 
 pub mod builder;
 pub mod sources;
@@ -100,7 +92,6 @@ impl Item {
     }
 }
 
-/// The label of a plain step.
 pub const STEPS_LABEL: &str = "what-to-test.md";
 
 /// Words that mark a developer-only step (case-insensitive). "Actions" (GitHub Actions) is
@@ -349,8 +340,6 @@ pub fn dedupe(items: Vec<Item>) -> Vec<Item> {
     items.into_iter().filter(|i| seen.insert(i.hash.clone())).collect()
 }
 
-/// The next list (owner decision Q-B).
-///
 /// - Same build (`same_build` and the current list is this build's): the current list is kept
 ///   as it is, ticked items included, and only items it does not have yet are added.
 /// - Another build: the new items (deduplicated), then every item of the current list that did

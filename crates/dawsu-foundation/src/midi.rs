@@ -8,7 +8,6 @@ use std::fmt;
 /// Default MIDI tempo when no Set Tempo meta-event is present (500,000 µs/quarter = 120 BPM).
 pub const DEFAULT_US_PER_QUARTER: u32 = 500_000;
 
-/// Errors returned while parsing a Standard MIDI File.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MidiError {
     UnexpectedEof,
@@ -59,7 +58,6 @@ pub struct MidiEvent {
     pub kind: MidiEventKind,
 }
 
-/// Payload of a MIDI event.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MidiEventKind {
     NoteOff { channel: u8, pitch: u8, velocity: u8 },
@@ -87,14 +85,12 @@ pub struct TimeSignature {
     pub thirty_seconds_per_quarter: u8,
 }
 
-/// One parsed raw MIDI track.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MidiTrack {
     pub name: Option<String>,
     pub events: Vec<MidiEvent>,
 }
 
-/// A parsed Standard MIDI File.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MidiFile {
     pub format: MidiFormat,
@@ -364,7 +360,6 @@ impl TempoMap {
         }
     }
 
-    /// Returns the BPM in effect at `tick`.
     pub fn bpm_at_tick(&self, tick: u64) -> f64 {
         let idx = match self.changes.binary_search_by_key(&tick, |c| c.tick) {
             Ok(i) => i,

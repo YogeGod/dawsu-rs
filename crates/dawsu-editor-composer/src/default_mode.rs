@@ -9,10 +9,9 @@
 //!   onto such a row makes that lane's hit (owner decision, 2026-12-11). Placing a skin hit on a
 //!   moment never strips them; the rules below apply to the skin hits of the moment only.
 //!   Such a kept hit stays unchanged, its own volume and color too: placing, nudging, moving or
-//!   pasting a skin hit onto its moment never resets it to the moment volume (orchestrator
-//!   reading of the owner's "keep the other hit", 2026-12-11). A volume edit on the moment or on
-//!   its skin hits sets the skin hits only; a kept hit takes a volume edit only when the edit names
-//!   it (its row in the scope, or the hit selected) (`volume_targets`, `set_default_volume`).
+//!   pasting a skin hit onto its moment never resets it to the moment volume. A volume edit on the
+//!   moment or on its skin hits sets the skin hits only; a kept hit takes one only when the edit
+//!   names it (its row in the scope, or the hit selected) (`volume_targets`, `set_default_volume`).
 //! - At most one `hitnormal` bank per moment: placing a different `hitnormal` smart-swaps the old
 //!   one (even when `protect_normals == true`, since a `hitnormal` stays on the moment).
 //! - At most one addition bank shared across `hitwhistle`, `hitfinish`, and `hitclap` on a moment:
@@ -287,8 +286,7 @@ pub fn put_back(hits: &mut Hitsounds, items: &[(MomentId, SampleIdentity, i32, O
 pub fn enforce_default_moment(hits: &mut Hitsounds, id: MomentId, preferred_addition_set: Option<SampleSet>, target_volume: i32) {
     let floor = dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR;
     let vol = target_volume.clamp(floor, 100);
-    // Only the skin hits are rebuilt; hits on other lanes stay as they are (owner decision,
-    // 2026-12-11).
+    // Only the skin hits are rebuilt; hits on other lanes stay as they are.
     let existing: Vec<SampleIdentity> = hits.moment(id).hits().filter(|h| is_default_skin_lane(hits, h)).cloned().collect();
     if existing.is_empty() {
         return;

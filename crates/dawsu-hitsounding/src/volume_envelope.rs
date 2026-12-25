@@ -188,9 +188,7 @@ pub fn apply_envelope_to_osu(file: &OsuFile, envelope: &VolumeEnvelope) -> (OsuF
     tp_times.sort_unstable();
     tp_times.dedup();
 
-    // 2. Collect candidate timestamps where a new green line may be needed:
-    //    - every envelope node itself (to establish step jumps & ramp anchors),
-    //    - every hit object time that falls inside a non-flat linear ramp segment.
+    // 2. Collect timestamps that may need a new green line. Nodes anchor the steps and ramps.
     let mut candidates: Vec<i64> = envelope.points.iter().map(|p| p.time_ms).collect();
     for obj in file.hit_objects() {
         let t = (obj.time() + offset).round() as i64;

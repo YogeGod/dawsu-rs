@@ -1,6 +1,4 @@
-//! dawsu-native: dawsu! with a native egui UI, built beside the Tauri app until it covers every
-//! feature (rust/DECISIONS.md ADR-002, ADR-003; rust/MAP.md). W0-1: open a map, see its hitsound
-//! lanes, play it.
+//! dawsu!'s egui window.
 //!
 //! `dawsu-native [path/to/map.osu]`
 
@@ -167,8 +165,7 @@ pub fn run_app() -> eframe::Result {
             theme::set_palette(&cc.egui_ctx, schemes::native_palette(&schemes::read()));
             let initial_zoom = prefs::read_scale();
             cc.egui_ctx.set_zoom_factor(initial_zoom);
-            // egui quits on Ctrl+Q by default, with no question about unsaved edits; the Tauri app
-            // has no quit key.
+            // egui quits on Ctrl+Q by default, with no question about unsaved edits.
             cc.egui_ctx.options_mut(|o| o.quit_shortcuts.clear());
             debug_drawer::bind_main_window_hwnd(cc, &mut app);
             let wake_ctx = cc.egui_ctx.clone();
@@ -224,24 +221,18 @@ pub struct Native {
     slider_popover: slider_popover::SliderPopoverState,
     /// Floating sample-set folder right-click context menu.
     folder_menu: folder_dnd::FolderMenuState,
-    /// The Export window.
     export: export::Export,
     /// Playback › Separate drums (AI)….
     stem_window: stems::StemWindow,
-    /// The bounce dialogs.
     kit_bounce: bounce::KitBounce,
     key_bounce: bounce::KeyBounce,
-    /// Preferences.
     prefs: prefs::Prefs,
-    /// The start screen.
     start: start::Start,
     /// The zoom between the song list, the Overview and the editor.
     zoom: Option<zoom::Zoom>,
-    /// The Quick start tour.
     quick: quick_start::QuickStart,
     /// The window's close, held for unsaved changes.
     closing: closing::Closing,
-    /// VST3 Settings & State.
     drum_vst: drum_vst::DrumVstWindow,
     /// Revert mapset to original's question.
     revert: revert::Revert,
@@ -261,13 +252,10 @@ pub struct Native {
     toasts: toasts::Stack,
     /// Edit › Add lane… and the lane column's Add lane row.
     add_lane: add_lane::AddLane,
-    /// The lane header's right-click menu and its dialogs (Tauri `openLaneMenu`).
     lane_menu: lane_menu::LaneMenu,
     /// The confirm for removing the selected lanes (P2-04 S2).
     bulk_delete: Option<lane_select::BulkDelete>,
-    /// Map › Copy hitsounds… (Tauri `openCopy`).
     copy: copy_dialog::CopyDialog,
-    /// Map › Generate hitsound difficulty… (Tauri `openGenerate`).
     generate: prompts::GenerateDialog,
     /// File › Export .osz… confirmation & post-save export handoff.
     pub(crate) export_osz: prompts::ExportOszDialog,
@@ -281,9 +269,7 @@ pub struct Native {
     stroke: bool,
     /// Musical Typing (Alt+K) in Hitsounds/Drums: A to ; play the visible rows without Tap record armed.
     musical_typing: bool,
-    /// The toast a finished Save or Export write gets (Tauri `announceWrite`).
     writes: announce::Seen,
-    /// Playback › Start playing from (Tauri `PlaybackStart`).
     playback_start: dawsu_application::presentation::PlaybackStart,
     /// Sound sets: Place, Save selection, Placement.
     sound_sets: sound_sets::SoundSets,
@@ -507,7 +493,6 @@ impl Native {
             self.scene = dawsu_application::view::snapshot_native_scene(&self.app);
             self.selection_stamp = dawsu_application::presentation::selection_timestamp(&self.app);
             self.transport.selection_summary = self.scene.as_ref().and_then(|s| s.selection.as_ref()).map(|s| (s.count, s.start));
-            // The drum rows decorate the scene as the Tauri `DrumView::decorate` does.
             let keys: Vec<(String, String)> =
                 self.scene.as_ref().map(|s| s.lanes.iter().map(|l| (l.key.clone(), l.source_key.clone())).collect()).unwrap_or_default();
             let decorated = self.scene.as_ref().and_then(|s| self.drums.build_decorated_view(&self.app, Some((s.lane_order.as_slice(), keys.as_slice()))));
@@ -590,7 +575,7 @@ impl Native {
         }
         self.zoom_frame(&ctx);
         let editor = self.overview.is_editor();
-        // PR #174: auto-open drum instrument picker once when opening a `vst3_kit` starter map with no VST3 loaded.
+        // Opens the drum instrument picker once for a `vst3_kit` starter map with no VST3 loaded.
         if let Some(scene) = self.scene.as_ref()
             && scene.starter_mode == Some("vst3_kit")
             && self.app.drum_vst().is_none()
@@ -892,8 +877,7 @@ impl Native {
                 // Set again by their parts this frame when they still have the keyboard.
                 let mark_keys = problems::take_mark_focused();
                 let presses = ctx.input(|i| input::collect_editor_chords(&i.events, over_graph, browser_keys, mark_keys, over_mixer, &taken));
-                // Tap record: while armed, A to L tap (and record) the visible lanes 1 to 9 instead of their
-                // commands (Tauri `tapLaneSlotForKey`, `resolveVisibleTapRow`).
+                // While armed, A to L and Semicolon tap the visible lanes instead of running their commands.
                 if !over_graph && ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::K)) {
                     self.musical_typing = !self.musical_typing;
                 }
@@ -984,7 +968,6 @@ impl Native {
             }
         }
 
-        // The header row as Tauri's (`header.rs`): mark, menus, map chip, transport, Export…, Save, panels.
         // On the Start screen (no open map or File › Start screen), show only brand + menus pill.
         perf_probe::probe_end!(shortcuts);
         perf_probe::probe!(menu_bar = "menu_bar");
@@ -1151,7 +1134,7 @@ impl Native {
                     self.roll.send(&mut self.app, serde_json::json!({ "kind": if undo { "undo" } else { "redo" } }));
                 }
                 Some(menus::Ask::Window("separateDrumsAi")) => self.stem_window.show(),
-                // View › Map preview: on or off for this window only, as Tauri keeps it.
+                // View › Map preview: on or off for this window only.
                 Some(menus::Ask::Window("mapPreview")) => self.map_preview = !self.map_preview,
                 Some(menus::Ask::Window("sampleBrowser")) => self.browser.window_open = !self.browser.window_open,
                 Some(menus::Ask::Window("preferences")) => self.prefs.show(),
@@ -1195,7 +1178,6 @@ impl Native {
                         _ => (HelpLink::BugReport, "Bug Report"),
                     };
                     if let Err(error) = dawsu_application::folders::open_external_url(link.url()) {
-                        // Tauri `openHelpLink`: the status says it and a toast too.
                         toasts::show(toasts::Input { tone: "error", title: format!("Could not open {label}"), body: error.clone(), ..Default::default() });
                         self.app.set_error(Some(error));
                     }
@@ -1219,7 +1201,7 @@ impl Native {
                 Some(menus::Ask::Window("soundFirst")) => self.view.sound_first = !self.view.sound_first,
                 Some(menus::Ask::Window("fit")) => self.fit_timeline(&ctx),
                 Some(menus::Ask::Window("deleteActiveLane")) => {
-                    // As Tauri's `deleteActiveLane`: at once without hits, else after a question.
+                    // At once without hits, else after a question.
                     // The scene's lane, so a lane the filter, Used only or a fold hides still goes.
                     let active = self.app.active_lane();
                     match self.scene.as_ref().and_then(|s| s.lanes.get(active)).map(|l| (l.source_key.clone(), l.name.clone(), l.hit_count, l.can_delete)) {

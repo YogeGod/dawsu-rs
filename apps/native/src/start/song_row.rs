@@ -19,7 +19,6 @@ const THUMB: Vec2 = vec2(58.0, 34.0);
 const FULL_MS: f64 = 6.0 * 60_000.0;
 /// The room for the length after a full strip.
 const LENGTH_W: f32 = 50.0;
-/// The most difficulty bars.
 const MAX_BARS: usize = 12;
 const INSET: f32 = 16.0;
 

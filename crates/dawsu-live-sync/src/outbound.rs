@@ -1,8 +1,6 @@
 //! Outbound `dawsu! -> osu!stable` seek URI builder and OS protocol-handler verification.
 //!
-//! OS shell execution and Windows registry queries live in `dawsu-application` (which already
-//! owns `windows-sys` and `ShellExecuteW`); this module provides pure, auditable formatting and
-//! validation helpers with zero arbitrary string interpolation.
+//! `dawsu-application` opens the URI and reads the Windows registry.
 
 /// Maximum timestamp accepted by [`format_osu_edit_uri`] (24 hours in milliseconds).
 pub const MAX_OSU_EDIT_MS: u64 = 86_400_000;

@@ -1,12 +1,8 @@
-//! The map preview (MAP.md W5-1, Tauri `lib/preview.js`, `MapPreview.svelte`, `PreviewCanvas.svelte`):
-//! the open difficulty's objects on an osu! playfield at the playhead, in plain shapes: circles with
-//! their combo numbers and approach circles, sliders snaking in with their ball, ticks and reverse
-//! arrows, spinners, and follow points. The objects come from the backend's `map_preview_data`
-//! (stacked places, paths and timings as osu!lazer works them out). `catch` draws an osu!catch
-//! difficulty.
-//!
-//! Tauri's `clock` (which runs the time on between the editor's updates) is not ported: native
-//! reads the playback position every frame.
+//! The map preview: the open difficulty's objects on an osu! playfield at the playback position,
+//! read every frame. Plain shapes: circles with their combo numbers and approach circles, sliders
+//! snaking in with their ball, ticks and reverse arrows, spinners, and follow points. The objects
+//! come from the backend's `map_preview_data` (stacked places, paths and timings as osu!lazer works
+//! them out). `catch` draws an osu!catch difficulty.
 
 mod catch;
 pub mod slider_render;
@@ -247,7 +243,6 @@ pub fn reverse_arrow(o: &Object, time: f64) -> Option<(f64, f64, f64)> {
     Some((at.0, at.1, (before.1 - at.1).atan2(before.0 - at.0)))
 }
 
-/// `comboColour`.
 pub fn combo_colour<'a>(model: &'a Model, o: &Object) -> &'a str {
     model.colours.get(o.colour).map_or("#a0a0a0", String::as_str)
 }
@@ -354,8 +349,8 @@ fn white(alpha: f64) -> Color32 {
 }
 
 /// Draws the preview into a 4:3 box the width of `ui`, at the playhead.
-/// `max_width` caps the playfield (Tauri's Inspector frame is at most 176 px wide; its own window
-/// is not capped). The skin row follows it; returns the newly selected skin ID when changed.
+/// `max_width` caps the playfield. The skin row follows it; returns the newly selected skin ID when
+/// changed.
 pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &mut Preview, max_width: f32) -> Option<String> {
     let Some(doc) = app.document() else {
         ui.label(egui::RichText::new("Open a difficulty to see its objects").weak());
@@ -524,7 +519,7 @@ pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &m
     }
     ui.add_space(8.0);
     preview.skin.picker(ui, app)
-    // No repaint request here: `repaint::repaint_policy` already paces playback (P2-05).
+    // No repaint request here: `repaint::repaint_policy` already paces playback.
 }
 
 #[cfg(test)]

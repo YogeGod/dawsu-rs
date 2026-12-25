@@ -1,7 +1,7 @@
-//! Which file a lane plays (`sample_path`, moved here from lib.rs to keep it under its LOC
-//! ceiling), and Playback › Skin sounds only (IDEA-7): hear the map as players with osu!'s "Ignore beatmap
-//! hitsounds" do. Every hit keeps its sampleset, addition and volume, but custom indices and
-//! custom filenames are ignored, so each sound plays the skin's sound for its set and addition.
+//! Which file a lane plays (`sample_path`), and Playback › Skin sounds only: hear the map as
+//! players with osu!'s "Ignore beatmap hitsounds" do. Every hit keeps its sampleset, addition and
+//! volume, but custom indices and custom filenames are ignored, so each sound plays the skin's
+//! sound for its set and addition.
 //!
 //! Only the playback clip lookup reads the flag. Save, Export, bounce and checks never do, and
 //! the skin clips it decodes live here, apart from the document's own clips.
@@ -79,7 +79,6 @@ pub(crate) fn sample_path(lane: &Lane, folder: &Path, pending: &pending::Pending
 }
 
 impl Application {
-    /// Playback › Skin sounds only is on.
     pub fn skin_sounds_only(&self) -> bool {
         self.playback.skin_only.on
     }

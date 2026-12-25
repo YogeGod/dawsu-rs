@@ -1,8 +1,7 @@
 # Sample Editor Redesign: VST3 FX Inserts, Channel Strip, Parametric EQ, Fades Tab, Bottom Waveform & Mixer `"e"` Button
 
 **Date:** 2026-12-17
-**Target release:** v2.2.0 beta (final feature before v2.2.0 screenshot/docs refresh)
-**Status:** Approved & finalized after `/plan-review` (all C1–C3, M1–M4, m1–m2 mitigations folded in)
+**Status:** Built. See `apps/native/src/sample_editor/`, `crates/dawsu-application/src/sample_editor_vst.rs`, `crates/dawsu-sample-editor/src/` and the `e` button in `apps/native/src/mixer.rs`.
 
 ---
 
@@ -23,18 +22,6 @@ Upgrade `dawsu-native`'s floating Sample Editor into a Cubase-inspired channel-s
 - No persistence of Sample Editor VST3 chains into `.osu` files or project files (Sample Editor sessions remain ephemeral non-destructive edit sessions until bounced).
 - No real-time audio-thread routing of Sample Editor VST3 inserts during main timeline playback (auditioning plays the offline-rendered `edited_clip` through `audio.listen_from`, preserving the 60 Hz UI and RT audio guarantees).
 - `Undo`/`Redo` track `SampleEditRecipe` only (not ephemeral VST3 rack mutations).
-
----
-
-## 2. Current State
-
-| Area | Files & Lines | Current Behaviour |
-|---|---|---|
-| Pure-Rust Sample Editor DSP | [`crates/dawsu-sample-editor/src/recipe.rs`](../../crates/dawsu-sample-editor/src/recipe.rs#L94-L141), [`cleanup.rs`](../../crates/dawsu-sample-editor/src/cleanup.rs#L56-L200), [`eq.rs`](../../crates/dawsu-sample-editor/src/eq.rs#L1-L125), [`dynamics.rs`](../../crates/dawsu-sample-editor/src/dynamics.rs#L1-L125) | Monolithic `render_sample_with_layer` running Trim -> Reverse -> Pitch/Stretch -> Layer B -> DC Remove -> HP/LP + fixed 3-band EQ -> Transient Shaper -> Compressor -> Fades -> Gain/Normalize -> Safety Limiter. |
-| Sample Editor session state | [`crates/dawsu-application/src/sample_editor.rs`](../../crates/dawsu-application/src/sample_editor.rs#L44-L121), [`L548-L747`](../../crates/dawsu-application/src/sample_editor.rs#L548-L747) | Background `dawsu-sample-editor` render thread, coalesced rerenders, undo/redo, A/B toggle, audition via `audio.listen_from`, and synchronous `render_and_encode_current` for bounces. Already ~747 non-test LOC (hard cap is 800 in `crates/dawsu-application/tests/architecture.rs`). |
-| Sample Editor UI | [`apps/native/src/sample_editor/mod.rs`](../../apps/native/src/sample_editor/mod.rs#L20-L137), [`L387-L458`](../../apps/native/src/sample_editor/mod.rs#L387-L458), [`controls.rs`](../../apps/native/src/sample_editor/controls.rs#L11-L121), [`tone_dynamics.rs`](../../apps/native/src/sample_editor/tone_dynamics.rs#L9-L186) | Waveform at top; 4 tabs (`Cleanup`, `Pitch & Tone`, `Dynamics`, `Layer B`); flat slider groups; no VST3 inserts; 3 `egui_kittest` unit tests in `mod.rs` assume default tab is `Cleanup`. |
-| VST3 Effect Hosting | [`crates/dawsu-application/src/vst3.rs`](../../crates/dawsu-application/src/vst3.rs#L23-L58), [`async_jobs.rs`](../../crates/dawsu-application/src/async_jobs.rs#L294-L329), [`mixer_fx.rs`](../../crates/dawsu-application/src/mixer_fx.rs#L469-L650), [`crates/dawsu-audio-instruments/src/shm.rs`](../../crates/dawsu-audio-instruments/src/shm.rs#L53-L190) | Non-blocking `mixer_fx::spawn_effect_session` + `vst3.insert_loaded_session`, `take_shm`, `open_editor`, `close_editor`, `unload_plugin`. `ShmChannel::process_audio_block` supports stereo audio-in -> audio-out (`SHM_FLAG_HAS_AUDIO_IN`), `set_timeout_override_ms`, and `take_restart_flags`. |
-| Mixer channel strips | [`apps/native/src/mixer.rs`](../../apps/native/src/mixer.rs#L224-L233), [`L414-L463`](../../apps/native/src/mixer.rs#L414-L463), [`apps/native/src/mixer/controls.rs`](../../apps/native/src/mixer/controls.rs#L213-L268) | Each lane strip has `M`, `S`, and `FX` buttons plus fader/meter/select plate, with no button to open the Sample Editor. |
 
 ---
 
@@ -145,45 +132,11 @@ flowchart LR
 
 ---
 
-## 4. Tasks
+## 4. What must hold
 
-### Task 1: Pure-Rust 4-Band Parametric EQ + Pre HP/LP & Split Pre/Post-FX Pipeline (`dawsu-sample-editor`)
-- **Files**: `crates/dawsu-sample-editor/src/recipe.rs`, `eq.rs`, `cleanup.rs`, `lib.rs`.
-- **Acceptance Criteria**:
-  - All 6 band filter kinds + 12/24 dB/oct `PRE` HP/LP attenuate/boost expected sine frequencies and match `evaluate_eq_response_db` within ±0.5 dB.
-  - Extreme Q/gain (`q = 0.1` / `16.0`, `gain_db = ±24.0`, `freq_hz = 20` / `20_000`) remain finite (zero `NaN`/`Inf`).
-  - Default recipe is an exact zero-op bypass for EQ.
-  - `render_pre_fx` -> `finalize_post_fx` is bit-identical to `render_sample_with_layer`, and EQ + Compressor + Fades keeps exact `0.0` first/last samples.
-- **Verification**: `cargo test -p dawsu-sample-editor --locked`
-
-### Task 2: Sample Editor VST3 FX Insert Hosting & Async Offline Bounce (`dawsu-application`)
-- **Files**: Create `crates/dawsu-application/src/sample_editor_vst.rs`; minimally update `crates/dawsu-application/src/lib.rs`, `sample_editor.rs` (keeping `sample_editor.rs` <= 780 non-test LOC), and `mixer_fx.rs` (shared `available_effects_from` helper).
-- **Acceptance Criteria**:
-  - Trait seam `SampleFxProcessor` allows full deterministic unit tests without a real VST3 binary.
-  - Unit tests verify: async add/load + stale-spawn discard on close/reopen; silence settle/flush draining prior reverb bleed before frame 0; latency alignment; tail capture up to 4 s + `-60 dB` trim; abort-on-first-timeout falling back to dry input + per-slot error; cancellation stopping mid-chain; `is_dirty` + `Reset` with VST3 slots; async bounce (`ReplaceLane`, `NewLane`, `SaveWav`) including FX output; `sample_editor_target_lane()`.
-  - `crates/dawsu-application/tests/architecture.rs` passes.
-- **Verification**: `cargo test -p dawsu-application sample_editor --locked && cargo test -p dawsu-application --test architecture --locked`
-
-### Task 3: Redesigned Sample Editor UI (`apps/native/src/sample_editor/`)
-- **Files**: Create `inserts.rs`, `channel_strip.rs`, `eq_ui.rs`, `fades_trim.rs`; update `mod.rs` (including its 3 existing `egui_kittest` tests); remove superseded `tone_dynamics.rs` and `controls.rs`.
-- **Acceptance Criteria**:
-  - Left VST3 Inserts rack, 4 center tabs (`Channel Strip`, `Equalizer`, `Fades & Trim`, `Layer B`), and bottom Waveform analyser render cleanly without clipping.
-  - Dragging EQ handles updates freq/gain with single coalesced undo; scroll wheel on hovered handle adjusts Q; `PRE` HP/LP and band controls update the curve immediately.
-  - Keyboard shortcuts (`Space`, `Ctrl+Z`, `Ctrl+Shift+Z`, `Escape`) work; every file <= 600 non-test LOC.
-  - Existing smoke tests (`sample_editor_d1.rs`, `sample_editor_d2_d3.rs`, `mod.rs` tests) updated and passing, plus new `egui_kittest` tests for Channel Strip, Equalizer, Fades & Trim, Inserts rack, and bottom Waveform.
-- **Verification**: `cargo test -p dawsu-native --lib --locked sample_editor`
-
-### Task 4: Mixer `"e"` Button (`apps/native/src/mixer/`)
-- **Files**: `apps/native/src/mixer.rs`, `apps/native/src/mixer/controls.rs`, `apps/native/src/smoke_tests/mixer_volume_fx_menu.rs`.
-- **Acceptance Criteria**:
-  - Every lane strip shows `"e"` in normal, shallow, and narrow-compact layouts without overlapping `FX` or `Select lane`; clicking `"e"` opens the Sample Editor for that lane and highlights `"e"` in cyan.
-  - Song, Hitsounds, and Master strips do not show `"e"`.
-  - Errors route to `app.set_error(Some(err))`.
-- **Verification**: `cargo test -p dawsu-native --lib --locked mixer`
-
-### Task 5: Full Verification Gate & Pre-Merge Review
-- Run `node tools/verify-handoff.mjs --auto` (Clippy `-D warnings`, `cargo test --workspace --locked`, `cargo build -p dawsu-native --locked`).
-- Run `/ready-review` in a fresh reviewer subagent on the final diff.
+- Every lane strip shows `"e"` in normal, shallow, and narrow-compact layouts without overlapping `FX` or `Select lane`; clicking `"e"` opens the Sample Editor for that lane and highlights `"e"` in cyan.
+- Song, Hitsounds, and Master strips do not show `"e"`.
+- Errors route to `app.set_error(Some(err))`.
 - Manual live checklist on a copied map in built `dawsu-native` with at least two real VST3 effects (an EQ/compressor and a reverb/delay with latency).
 
 ---

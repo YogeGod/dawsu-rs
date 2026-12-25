@@ -128,7 +128,6 @@ pub fn show(parent: &mut egui::Ui, app: &mut Application, state: &mut SampleEdit
         // Keep the bottom health + bounce footer pinned in view even at 125%-150% DPI.
         let body_max_h = (height - 148.0).max(75.0);
         egui::ScrollArea::vertical().id_salt("sample-editor-body").max_height(body_max_h).auto_shrink([false, true]).show(ui, |ui| {
-            // Middle workspace: Left VST3 Inserts rack + Center Tabbed Strip/EQ/Fades/Layer B
             ui.horizontal_top(|ui| {
                 inserts::show(ui, app, snap);
                 ui.add_space(8.0);

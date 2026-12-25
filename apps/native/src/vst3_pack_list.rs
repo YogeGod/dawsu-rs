@@ -12,7 +12,6 @@ const ROW_H: f32 = 32.0;
 const PLAY_W: f32 = 30.0;
 const CHECK_W: f32 = 28.0;
 const ARROW_W: f32 = 18.0;
-/// How hard a new ghost note plays.
 pub(super) const GHOST_VELOCITY: u8 = 40;
 /// Below this list width the columns tighten, so names stay readable.
 const ROOMY_W: f32 = 460.0;
@@ -32,7 +31,6 @@ fn columns(rect: egui::Rect) -> [egui::Rect; 6] {
     [check, name, file, vel, gain, play]
 }
 
-/// The actions for the whole selection.
 pub(super) fn selection_bar(ui: &mut egui::Ui, dialog: &mut PackDialog) {
     let p = crate::theme::palette();
     ui.horizontal(|ui| {
@@ -301,7 +299,6 @@ fn file_combo(ui: &mut egui::Ui, dialog: &PackDialog, i: usize, target: &mut Opt
         .response
 }
 
-/// Selection and group edits of the list.
 impl PackDialog {
     /// A click on row `i`: alone, added with Ctrl, or a range with Shift.
     pub(super) fn click(&mut self, i: usize, modifiers: egui::Modifiers) {
@@ -338,7 +335,6 @@ impl PackDialog {
         self.selected = if on { (0..self.rows.len()).collect() } else { self.selected_row.into_iter().collect() };
     }
 
-    /// Up and Down in the list.
     pub(super) fn step_row(&mut self, down: bool) {
         let shown = |i: &usize| self.is_visible(*i);
         let next = match self.selected_row {

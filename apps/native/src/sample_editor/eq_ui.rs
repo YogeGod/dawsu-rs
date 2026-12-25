@@ -25,7 +25,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
 
     let sr = snap.metrics.map_or(48_000, |m| m.sample_rate.max(1));
 
-    // 1. Interactive log-frequency EQ curve canvas with draggable band nodes.
     let desired = vec2(ui.available_width().max(320.0), CANVAS_HEIGHT);
     let (rect, resp) = ui.allocate_exact_size(desired, Sense::click_and_drag());
     let painter = ui.painter_at(rect);
@@ -53,7 +52,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
         (t * MAX_GAIN_DB).clamp(-MAX_GAIN_DB, MAX_GAIN_DB)
     };
 
-    // Gridlines: frequency & dB
     let grid_stroke = Stroke::new(0.5, Color32::from_rgba_unmultiplied(120, 130, 150, 40));
     let zero_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(150, 165, 190, 90));
     for (f, label) in [(50.0, "50"), (100.0, "100"), (200.0, "200"), (500.0, "500"), (1_000.0, "1k"), (2_000.0, "2k"), (5_000.0, "5k"), (10_000.0, "10k")] {
@@ -70,7 +68,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
         }
     }
 
-    // Composite EQ response curve + fill
     let freqs: Vec<f32> = (0..CURVE_POINTS)
         .map(|i| {
             let t = i as f32 / (CURVE_POINTS - 1) as f32;
@@ -90,7 +87,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
     let line_col = if recipe.eq_enabled { Color32::from_rgb(80, 185, 255) } else { p.muted };
     painter.add(egui::Shape::line(curve_pts, Stroke::new(1.8, line_col)));
 
-    // Compute handle centers and handle pointer interactions
     let centers: [Pos2; 4] = std::array::from_fn(|i| {
         let b = recipe.eq_bands[i];
         let y_db = if b.kind.uses_gain() { b.gain_db } else { 0.0 };
@@ -156,7 +152,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
         }
     }
 
-    // Draw 4 numbered handles
     for (i, &c) in centers.iter().enumerate() {
         let b = recipe.eq_bands[i];
         let active = recipe.eq_enabled && b.enabled;
@@ -170,10 +165,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
 
     ui.add_space(6.0);
 
-    // 2. Bottom row: PRE HP/LP strip + 4 compact band cards
     const EQ_CARD_MIN_H: f32 = 108.0;
     ui.columns(5, |cols| {
-        // PRE Cut Filters + Master EQ toggle
         egui::Frame::new()
             .fill(p.chrome)
             .stroke(Stroke::new(1.0, p.border))
@@ -245,7 +238,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
                 });
             });
 
-        // 4 Band Cards
         for i in 0..4 {
             let band = &mut recipe.eq_bands[i];
             let enabled = recipe.eq_enabled && band.enabled;

@@ -257,8 +257,7 @@ impl ReportView {
                 self.status = Some((format!("Saved: {}", dawsu_foundation::display_path(&path)), false));
                 self.saved = Some(path.clone());
                 match then {
-                    // Keep the text after saving a local zip so "Open GitHub issue" and "Copy report"
-                    // stay enabled with the same description (issue #291 beta feedback).
+                    // The text stays, so "Open GitHub issue" and "Copy report" stay enabled with it.
                     Then::Nothing => {}
                     Then::OpenIssue => {
                         self.text.clear();

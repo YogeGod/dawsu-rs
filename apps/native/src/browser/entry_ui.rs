@@ -1,6 +1,5 @@
-//! The sidebar's way into the sample browser window (owner request 2026-12-13: "make it a bit
-//! more obvious where the advanced sample folder is"): one clear "Open sample browser" button, the
-//! place's folder as a breadcrumb that opens the window at that folder, and a hint shown once.
+//! The sidebar's way into the sample browser window: an "Open sample browser" button, the place's
+//! folder as a breadcrumb that opens the window at that folder, and a hint shown once.
 
 use super::{Browser, tree_ui};
 use dawsu_application::Application;

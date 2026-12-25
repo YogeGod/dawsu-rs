@@ -1,6 +1,5 @@
-//! Transport meter (Tauri `openTimeSignatures` in
-//! `editor/dialogs-edit.js`): one change per line ("33 7/8" for 7/8 from bar 33), applied to the
-//! editor ruler (`set_time_signatures`).
+//! Transport meter: one change per line ("33 7/8" for 7/8 from bar 33), applied to the editor ruler
+//! (`set_time_signatures`).
 
 use dawsu_application::{Application, EditorTimeSignature};
 use eframe::egui::{self, RichText};

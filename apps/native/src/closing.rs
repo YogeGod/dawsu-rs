@@ -1,6 +1,5 @@
-//! Closing the window (Tauri `close_editor` and its `Request::Close`): a running job waits;
-//! unsaved changes ask first; otherwise the session is saved and the document closed, as the
-//! Tauri shell does, before the window goes.
+//! Closing the window: a running job or save holds it open, then unsaved changes ask first;
+//! otherwise the session is saved and the document closed before the window goes.
 
 use dawsu_application::Application;
 use eframe::egui;
@@ -20,8 +19,7 @@ pub struct Closing {
     pub(crate) dialog_rect: Option<egui::Rect>,
 }
 
-/// Tauri's close: save the session, stop the background jobs, close the document, keep the
-/// preferences.
+/// Saves the session while the document is still open, then closes it and saves the preferences.
 fn tidy(app: &mut Application) {
     if let Err(error) = app.save_session() {
         app.set_status(format!("Session not saved: {error}"));

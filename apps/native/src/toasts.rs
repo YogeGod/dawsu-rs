@@ -1,9 +1,6 @@
-//! Toasts (Tauri `lib/toasts.js`, `ToastStack.svelte`): short notices in a stack at the bottom
-//! right, newest first, errors above the rest. A timed toast goes after five seconds, its clock
-//! stopped while the pointer is over the stack; errors and sticky toasts stay until dismissed.
-//! Any part queues one with `show`, as Tauri's parts call `bridge.showToast`.
-//!
-//! Not here: toast action buttons (no native caller has one yet; add them with the first that does).
+//! Toasts: short notices in a stack at the bottom right, newest first, errors above the rest. A timed
+//! toast goes after five seconds, its clock stopped while the pointer is over the stack; errors and
+//! sticky toasts stay until dismissed. Any part queues one with `show`.
 
 use eframe::egui::{self, RichText};
 #[cfg(not(test))]
@@ -11,7 +8,7 @@ use std::sync::Mutex;
 
 pub const DEFAULT_TOAST_MS: f64 = 5000.0;
 
-/// What a part asks for (`showToast`'s argument).
+/// What a part asks for.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Input {
     /// `info` when empty; `success`, `warning` or `error`.
@@ -41,7 +38,7 @@ pub(crate) fn error_tone(error: &str) -> &'static str {
     if error.ends_with(" first.") { "warning" } else { "error" }
 }
 
-/// `makeToast`: errors stay until the user dismisses them.
+/// Errors stay until the user dismisses them.
 pub fn make_toast(input: &Input, id: u64) -> Toast {
     let tone = if input.tone.is_empty() { "info" } else { input.tone };
     let sticky = input.sticky || tone == "error";
@@ -57,9 +54,9 @@ pub fn make_toast(input: &Input, id: u64) -> Toast {
     }
 }
 
-/// `pushToast`: newest first; the same message again replaces its card, and duplicate non-sticky
-/// `"Saved"` toasts coalesce so a single save plus its post-save sweep never stacks two `"Saved"`
-/// cards; over the cap the oldest timed toast goes, a sticky one never.
+/// Newest first; the same message again replaces its card, and duplicate non-sticky `"Saved"` toasts
+/// coalesce so a single save plus its post-save sweep never stacks two `"Saved"` cards; over the cap
+/// the oldest timed toast goes, a sticky one never.
 pub fn push_toast(list: &[Toast], item: Toast, cap: usize) -> Vec<Toast> {
     let coalesce_saved = !item.sticky && item.title == "Saved";
     let same = |t: &Toast| (t.tone, &t.title, &t.body) == (item.tone, &item.title, &item.body);
@@ -72,7 +69,7 @@ pub fn push_toast(list: &[Toast], item: Toast, cap: usize) -> Vec<Toast> {
     next
 }
 
-/// `resumeToast`: starts (or restarts) a timed toast's clock at `now`.
+/// Starts (or restarts) a timed toast's clock at `now`.
 pub fn resume_toast(toast: &Toast, now: f64) -> Toast {
     if toast.sticky {
         return toast.clone();
@@ -80,7 +77,7 @@ pub fn resume_toast(toast: &Toast, now: f64) -> Toast {
     Toast { started_at: Some(now), ..toast.clone() }
 }
 
-/// `pauseToast`: stops a timed toast's clock, keeping only the time it has left.
+/// Stops a timed toast's clock, keeping only the time it has left.
 pub fn pause_toast(toast: &Toast, now: f64) -> Toast {
     match (toast.sticky, toast.started_at, toast.remaining_ms) {
         (false, Some(started), Some(left)) => Toast { remaining_ms: Some((left - (now - started)).max(0.0)), started_at: None, ..toast.clone() },

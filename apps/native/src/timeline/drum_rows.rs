@@ -117,9 +117,8 @@ fn drum_row(all: &[Row], drum: &DrumRowSnapshot) -> Option<Row> {
     let primary = drum.row.filter(|&r| r < all.len())?;
     let members: Vec<usize> = if drum.rows.is_empty() { vec![primary] } else { drum.rows.iter().copied().filter(|&r| r < all.len()).collect() };
     let lane = &all[primary];
-    // The drum row's own color, else its kind's standard color: the Drums view ignores the
-    // osu! lane color (owner decision R-DRUM-KIT-COLORS-r3). Non-drum "Other lanes" keep
-    // their own osu! lane color so Ctrl+Alt+wheel stays visible on them too.
+    // A drum row's own color, else its kind's standard color, never the osu! lane color. "Other
+    // lanes" keep their osu! lane color, so Ctrl+Alt+wheel stays visible on them too.
     let colour = if drum.drum_row_index.is_some() { drum.color.clone().or_else(|| drum.standard_color.clone()) } else { lane.colour.clone() };
     let lanes: Vec<&Row> = members.iter().map(|&m| &all[m]).collect();
     Some(Row { name: drum.name.clone().unwrap_or_else(|| lane.name.clone()), colour, ..joined(lane, &lanes).0 })

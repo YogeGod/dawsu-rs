@@ -1,8 +1,6 @@
-//! The Mixer (MAP.md W3-3, the bottom panel's Mixer tab: Tauri `Mixer`, `MixerStrip`, `Fader`,
-//! `PluginWrapperBar`): the Song and Hitsounds buses, a strip per lane with hits, the master output,
-//! each with a fader, a meter, mute and solo, and the VST3 insert effects of a strip. Gains go
-//! through the same `Application` calls the Tauri `act` actions make; the FX through the
-//! `mixer_fx_*` calls. The helpers are ported from `lib/mixer.js` and `lib/mixerFx.js`.
+//! The Mixer (the bottom panel's Mixer tab): the Song and Hitsounds buses, a strip per lane with
+//! hits and the master output, with their faders, meters, mute and solo, and the VST3 insert effects
+//! of a strip (the `mixer_fx_*` calls).
 
 mod controls;
 mod fader;

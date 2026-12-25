@@ -1,5 +1,4 @@
-//! Which of the three screens fills the window under the top bar: Start, the Overview or the
-//! editor (moved out of `lib.rs`).
+//! Which of the three screens fills the window under the top bar: Start, the Overview or the editor.
 
 use crate::{Native, overview_screen, perf_probe, start, theme, workspace_zones};
 use eframe::egui;
@@ -41,7 +40,6 @@ impl Native {
             }
             false
         } else if !self.overview.is_editor() {
-            // The Overview screen in place of the editor body (plan § 8.2 M3, M5).
             self.mixer_rect = None;
             self.zones = workspace_zones::ZoneRects::default();
             let screen = ui.available_rect_before_wrap();

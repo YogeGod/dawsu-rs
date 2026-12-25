@@ -1,7 +1,6 @@
-//! The editor's own questions as dialogs (MAP.md W4-1, Tauri `modal.js`'s state dialogs): an error,
-//! the save problems, Review Save, unsaved changes before opening another map, Revert, the files an
-//! action will write, Generate hitsound difficulty options, and the first launch's keyboard preset.
-//! One shows at a time, in the Tauri order; each answer is the call the Tauri `act` action makes.
+//! The editor's own questions as dialogs: an error, the save problems, Review Save, unsaved changes
+//! before opening another map, Revert, the files an action will write, Generate hitsound difficulty
+//! options, and the first launch's keyboard preset. One shows at a time, in the order `show` checks.
 
 mod cut_off;
 mod moved;
@@ -26,9 +25,8 @@ pub fn display_path(raw: &str) -> String {
     dawsu_foundation::display_path(raw)
 }
 
-/// Map › Generate hitsound difficulty… (Tauri `openGenerate` in `editor/dialogs-copy.js`): makes a
-/// `[Hitsounds]` copy of the saved difficulty that plays exactly like it, with no mixes and no review.
-/// Unsaved edits ask to save first.
+/// Map › Generate hitsound difficulty…: makes a `[Hitsounds]` copy of the saved difficulty that plays
+/// exactly like it, with no mixes and no review. Unsaved edits ask to save first.
 #[derive(Default)]
 pub struct GenerateDialog {
     pub open: bool,
@@ -402,7 +400,7 @@ fn draw_output_review(
             for line in details {
                 ui.add(egui::Label::new(RichText::new(line).small().color(p.secondary)).wrap_mode(egui::TextWrapMode::Wrap));
             }
-            // Default sound copies: Leave it out unless chosen (R-DEFAULT-COPY-COPY-GENERATE).
+            // Default sound copies are left out unless chosen.
             if !copies.0.is_empty() {
                 ui.add_space(4.0);
                 asked = section_with(ui, copies.0, copies.1, COPIES_INTRO);
@@ -429,8 +427,8 @@ pub fn recording_waits(app: &Application) -> &'static str {
     " Your last recording is not in it yet, because a note needs a drum row. To keep it, press Cancel and select the row."
 }
 
-/// Shows the question the editor is waiting on, if any. True while one is open (the timeline's
-/// keys wait, as Tauri's open modal holds them).
+/// Shows the question the editor is waiting on, if any. True while one is open: the timeline's keys
+/// wait.
 pub fn show(ctx: &egui::Context, app: &mut Application, cache: &mut PromptCache) -> bool {
     let p = &crate::theme::palette();
     if cut_off::show(ctx, app) || moved::show(ctx, app) {

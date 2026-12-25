@@ -1,7 +1,6 @@
-//! Map › Shared Base layer… (MAP.md W5-1, Tauri `SharedBaseModal.svelte` and `lib/sharedBase.js`):
-//! capture this difficulty's hitsounds as the mapset's Shared Base, apply it here or to every
-//! difficulty, and per difficulty keep lane rules and a volume envelope on top of it. Every change
-//! goes through the backend's `shared_base_*` calls; this file only words and lays it out.
+//! Map › Shared Base layer…: capture this difficulty's hitsounds as the mapset's Shared Base, apply
+//! it here or to every difficulty, and per difficulty keep lane rules and a volume envelope on top.
+//! Every change goes through the backend's `shared_base_*` calls; this file only words and lays it out.
 
 use crate::theme::{RADIUS_PANEL, RADIUS_SMALL};
 use dawsu_application::{
@@ -16,7 +15,7 @@ fn plural(count: usize, word: &str) -> String {
     format!("{count} {word}{}", if count == 1 { "" } else { "s" })
 }
 
-/// `clampLeniency`: 0 to 50 ms, 5 ms when it is no number.
+/// 0 to 50 ms, 5 ms when it is no number.
 pub fn clamp_leniency(value: &str) -> f64 {
     match value.trim().parse::<f64>() {
         Ok(v) if v.is_finite() => v.clamp(0.0, MAX_LENIENCY_MS),
@@ -35,7 +34,6 @@ pub fn leniency_note(value: &str) -> Option<String> {
     }
 }
 
-/// `formatStatusLine`.
 pub fn status_line(status: &SharedBaseStatus) -> String {
     if !status.has_base {
         return "No Shared Base captured for this mapset yet.".into();
@@ -43,7 +41,6 @@ pub fn status_line(status: &SharedBaseStatus) -> String {
     format!("Base from {} · {}", status.source_difficulty.as_deref().unwrap_or("Unknown difficulty"), plural(status.base_moment_count, "moment"))
 }
 
-/// `formatApplySummary`.
 pub fn apply_summary(applied: usize, skipped: usize, unmatched: usize) -> String {
     let mut parts = vec![format!("Applied to {}", plural(applied, "moment"))];
     if skipped > 0 {
@@ -55,7 +52,6 @@ pub fn apply_summary(applied: usize, skipped: usize, unmatched: usize) -> String
     format!("{}. Press Ctrl+Z to undo in one step.", parts.join(" · "))
 }
 
-/// `formatApplyAllSummary`.
 pub fn apply_all_summary(updated: usize, moments: usize, skipped: usize, failed: usize) -> String {
     let mut parts = vec![format!("Updated {} ({})", plural(updated, "diff"), plural(moments, "moment"))];
     if skipped > 0 {
@@ -84,7 +80,7 @@ pub fn apply_all_toast(result: Result<SharedBaseApplyAllResult, String>) -> crat
     }
 }
 
-/// A question asked before a step that writes or forgets something (Tauri's confirms).
+/// A question asked before a step that writes or forgets something.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ask {
     Capture,
@@ -654,7 +650,7 @@ impl SharedBase {
         }
     }
 
-    /// The rule the form describes (Tauri `addRule`), or what to fix in the form first.
+    /// The rule the form describes, or what to fix in the form first.
     fn rule(&self) -> Result<BaseRule, String> {
         let ms = |s: &str, field: &str| -> Result<i64, String> {
             s.trim().parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v.round() as i64).ok_or_else(|| format!("Type {field} in ms, such as 1500."))
@@ -709,7 +705,7 @@ fn rule_text(rule: &BaseRule) -> String {
     }
 }
 
-/// `uniqueLaneOptions`: each lane name once, in the scene's order.
+/// Each lane name once, in the scene's order.
 pub fn unique_lane_names(names: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for name in names {

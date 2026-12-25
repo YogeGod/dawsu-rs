@@ -1,9 +1,8 @@
 //! The parsed `[HitObjects]` of an [`crate::OsuFile`], kept until the file is next edited.
 //!
-//! The editor reads a difficulty's objects many times per edit (selection timestamp, slider
-//! drawer, song row); parsing every `[HitObjects]` line again for each read cost ~3 ms per call
-//! on a 4,000-object map (perf/hit-placement). Every `&mut` method of `OsuFile` clears the memo,
-//! so a read after an edit parses the edited lines.
+//! The editor reads a difficulty's objects many times per edit, and parsing every `[HitObjects]`
+//! line takes ~3 ms on a 4,000-object map. Every `&mut` method of `OsuFile` clears the memo, so a
+//! read after an edit parses the edited lines.
 
 use crate::OsuFile;
 use crate::records::{self, HitObject};

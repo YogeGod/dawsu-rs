@@ -11,15 +11,10 @@
 //! - otherwise sounds the plan plays and the child does not are Missing, the reverse are Extra,
 //!   and the same sounds at other gains are VolumeOnly.
 //!
-//! Uncovered child object moments (no master moment matched to them) are not in the plan's reach
-//! under Keep unmatched hits (OD4 A), so they are never compared. They are split (8.1 M2):
-//! - **neutral** when the moment plays at most one sound and that is a hitnormal (any sample set,
-//!   index or volume): a plain slider tail the master leaves out. Counted only; never blocks clean;
-//! - **child-only** otherwise (an addition, a custom file, or more than one sound): an Extra the
-//!   Import keeps (OD3 A). It blocks clean, but Import cannot fix it (`import_would_change`).
-//!
-//! The clean rule (8.2 items 16-17) lives on `IntegrityReport`. Every pile-up here is unresolved;
-//! the application resolves them by rendering (slice S5).
+//! Uncovered child object moments (no master moment matched to them) are never compared, only
+//! counted: as neutral (at most one plain hitnormal), or as child-only, which blocks clean but which
+//! Import cannot fix, because it keeps unmatched hits. Every pile-up here is unresolved: only
+//! rendering its mix can resolve it, and this crate renders nothing.
 
 use crate::compile::{Placement, ProblemKind, SaveProblem, problem_is_mixable};
 use crate::copy::{CopyMode, CopyOptions, CopyOutcome, MomentOutcome, MomentReport, TargetOutcome, copy_hitsounds};

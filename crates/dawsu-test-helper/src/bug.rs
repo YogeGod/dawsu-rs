@@ -153,12 +153,10 @@ pub fn make_gif(frames: &[ClipFrame]) -> Result<(Vec<u8>, [u32; 2]), BugError> {
     Ok((bytes, size))
 }
 
-/// The file name of picture `i`.
 pub fn frame_file(i: usize) -> String {
     format!("frame_{i:03}.png")
 }
 
-/// The text of `note.md`.
 fn note_text(id: &str, note: &str, end: Option<EndReason>) -> String {
     let mut text = format!("# Bug {id}\n\n{}\n", note.trim());
     if end == Some(EndReason::Hidden) {

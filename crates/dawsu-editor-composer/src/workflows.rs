@@ -125,8 +125,8 @@ impl Composer {
         offset.abs() >= 0.5 && self.offset_hits(&keys, &[offset], true, "Move selection start")
     }
 
-    /// Ctrl+Enter on the Inspector's Start (P2-04): every selected hit moves to `position`, in one
-    /// undo step. Refused when two selected hits share a lane, as they would stack on one moment.
+    /// Ctrl+Enter on the Inspector's Start, one undo step. Refused when two selected hits share a
+    /// lane, as they would stack on one moment.
     pub fn move_selection_to(&mut self, position: f64) -> Result<bool, &'static str> {
         if !position.is_finite() {
             return Ok(false);

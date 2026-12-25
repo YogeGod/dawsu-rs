@@ -1,9 +1,5 @@
-//! Drum maps (hitsound domain design doc Responsibilities 17-20a, invariants 9 and 10; the
-//! drum-map plan). Ported from the old app's `OsuHitsound.Lanes` at c81774e: `DrumMaps.cs`,
-//! `DrumKitMapping.cs`, `GgdMapFile.cs`, `DrumRender.cs`, and the lane-to-note map and view rows of
-//! `MainWindow.DrumVst.cs` and `ArrangeModel.DrumMaps.cs`. The module reads no file: it is given
-//! a file's text and gives text back. A file that cannot be read is a refusal, an expected outcome
-//! (ADR 0034 point 2), never a half-read map.
+//! Drum maps. The module reads no file: it is given a file's text and gives text back. Text that
+//! cannot be read is a refusal, an expected outcome (ADR 0034 point 2), never a half-read map.
 
 pub use crate::drums_cradle::{
     ArticulationFlags, CradleArticulation, CradleKit, CradleKitGroup, classify_articulation, parse_cradle_lua_text, parse_cradle_state_b64,
@@ -22,8 +18,6 @@ use crate::rules::{read_sample_file_name, set_word, sound_word};
 use dawsu_foundation::{Hitsound, SampleIdentity, Sound};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
-
-// ---------------------------------------------------------------- the model (Responsibility 17)
 
 /// One named drum map: a flat list of instrument rows, each assigned to one sample lane.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -272,14 +266,11 @@ pub(crate) fn check_id(id: &str, what: &str) -> Result<(), DrumFileRefusal> {
     Ok(())
 }
 
-// ---------------------------------------------------------------- lane keys
-
 /// The old app's text for a lane, `Source|Name`, which drum-map rows store: `Skin|drum-hitnormal`
 /// for a skin sound, `BeatmapFile|drum-hitclap2.wav` for a file in the folder. A lane whose file
 /// is missing from the folder keeps the key the old app gave it: a named file stays
-/// `BeatmapFile|<name>`. A numbered file that is missing is a lane of its own here (Responsibility
-/// 3), which the old app folded into the skin's sound; it gets `Skin|<set>-<sound><index>`, which
-/// no old row names (an assumption of the drum-map plan).
+/// `BeatmapFile|<name>`. A numbered file that is missing is a lane of its own,
+/// `Skin|<set>-<sound><index>`.
 pub fn lane_key(lane: &Lane) -> String {
     match (&lane.source, &lane.identity) {
         (LaneSource::File(name), _) | (LaneSource::Skin, SampleIdentity::File(name)) => format!("BeatmapFile|{name}"),
@@ -368,8 +359,6 @@ fn check_key(key: &str) -> Result<(), DrumFileRefusal> {
         _ => Ok(()),
     }
 }
-
-// ---------------------------------------------------------------- the .dawsudrum file (Responsibility 18)
 
 /// The General MIDI note an instrument name starts with (old `DrumMapMidi.DefaultNote`); a row in
 /// an old file with no note field gets it.
@@ -476,8 +465,6 @@ pub fn default_drum_maps(new_id: &mut dyn FnMut() -> String) -> DrumMaps {
 pub fn built_in_drum_maps() -> Vec<DrumMap> {
     BUILT_IN_DRUM_MAPS.iter().map(|(file, text)| read_dawsudrum(text).unwrap_or_else(|e| panic!("the built-in drum map {file}: {e}"))).collect()
 }
-
-// ---------------------------------------------------------------- rows from a kit (Responsibility 19)
 
 /// One articulation as a drum instrument lists it: its group ("SNARE"), its item ("Flam",
 /// "Rack Tom 1: Hit") and its note, `None` when the instrument leaves it unmapped.
@@ -705,7 +692,6 @@ pub fn drum_map_from_kit(name: &str, kit: &[Articulation], include_chokes: bool,
         .collect();
     DrumMap { id: new_id(), name: map_name, rows, audio: Vec::new() }
 }
-// ---------------------------------------------------------------- the view rows (invariant 9)
 
 /// One row of the drum-map view.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -722,9 +708,7 @@ pub enum DrumViewRow<'a> {
 /// row names, in the lanes' own order. A row names its lane as [`lane_for_key`] finds it. Applying
 /// a drum map never adds, removes or renames a lane (invariant 9): the view's lanes are exactly
 /// `lanes`, and turning the map off (`None`) shows the lanes as they are. A lane several rows name
-/// (an alias) is listed here once per row; the editor's view (`apps/tauri/src/drum_view.rs`)
-/// shows it once, at the first such row, under the joined names ("Kick / Subkick") (Yoge,
-/// 2026-11-19).
+/// (an alias) is listed here once per row.
 pub fn drum_rows<'a>(map: Option<&'a DrumMap>, lanes: &'a [Lane]) -> Vec<DrumViewRow<'a>> {
     let keys = LaneKeys::new(lanes);
     let find = |key: &Option<String>| key.as_deref().and_then(|k| keys.find(k));
@@ -743,8 +727,6 @@ pub fn drum_rows<'a>(map: Option<&'a DrumMap>, lanes: &'a [Lane]) -> Vec<DrumVie
     out.extend(lanes.iter().zip(named).filter(|(_, n)| !n).map(|(l, _)| DrumViewRow::Other(l)));
     out
 }
-
-// ---------------------------------------------------------------- the render plan (Responsibility 20)
 
 /// The instrument note each lane renders with: a skin lane's sound starts on its General MIDI
 /// note (hitnormal 36, hitclap 38, hitwhistle 42, hitfinish 49), then the map's rows override

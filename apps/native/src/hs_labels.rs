@@ -1,5 +1,4 @@
-//! Option words shared by Export, Copy hitsounds and Shared Base (P3-01 S4, owner decision Q1).
-//! Options that work the same share one label; options that differ keep their own honest name.
+//! Labels Export, Copy hitsounds and Shared Base share, only for options that work the same in each.
 
 use eframe::egui;
 

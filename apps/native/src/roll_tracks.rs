@@ -1,5 +1,5 @@
 //! Keysounds piano-roll side column: piano keyboard keys + track list with Alt-click
-//! Track Color strip (`W3-Q2` Option A).
+//! Track Color strip.
 
 use crate::keysounds::{self as ks, RollAxis};
 use crate::roll::{Ask, Frame, Roll};
@@ -19,7 +19,7 @@ fn no_tracks_hint(draw_key: Option<&str>) -> String {
     format!("No keysound tracks yet. Add a track below, then double-click in the roll, or pick {draw}, to place notes.")
 }
 
-/// The lane column: the track list (matching `KeysoundTrackList.svelte`), then the 44 px keys.
+/// The lane column: the track list, then the 44 px keys.
 pub(crate) fn show_side(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, axis: &RollAxis, asks: &mut Vec<Ask>) {
     let p = &crate::theme::palette();
     let keys = Rect::from_min_max(Pos2::new(frame.side.right() - KEYS_W, frame.side.top()), frame.side.max);
@@ -102,7 +102,6 @@ pub(crate) fn show_side(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, axis:
         let bg = if active { Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), 36) } else { p.panel };
         painter.rect_filled(row, 0.0, bg);
 
-        // Left 24 px full-height number/color block (custom track color when set, else accent/selected).
         let num_rect = Rect::from_min_size(row.min, egui::vec2(24.0, TRACK_H - 1.0));
         let custom_num = track.color.as_deref().and_then(crate::event_color::parse_hex_color32);
         let num_fill = custom_num.unwrap_or(if active && audible {
@@ -129,7 +128,6 @@ pub(crate) fn show_side(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, axis:
             },
         );
 
-        // Right 24×25 M / S buttons (`gap: 3 px`, right margin `6 px`).
         let s_rect = Rect::from_min_size(Pos2::new(row.right() - 6.0 - 24.0, row.center().y - 12.5), egui::vec2(24.0, 25.0));
         let m_rect = Rect::from_min_size(Pos2::new(s_rect.left() - 3.0 - 24.0, row.center().y - 12.5), egui::vec2(24.0, 25.0));
         for (slot, (btn_rect, label, on, on_fill, kind, tip)) in [
@@ -190,7 +188,6 @@ pub(crate) fn show_side(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, axis:
             }
         }
 
-        // Bottom 1 px `#0e0e10` separator and 1 px inset `#5ac8fa` active border.
         painter.hline(row.left()..=row.right(), row.bottom() - 0.5, Stroke::new(1.0, p.canvas));
         if active {
             painter.rect_stroke(
@@ -202,7 +199,6 @@ pub(crate) fn show_side(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, axis:
         }
         y += TRACK_H;
     }
-    // 34 px full-width Add track / Import .mid… action rows (`14×14` Plus icon + 13 px medium).
     for (id_tag, label, ask) in [("add", "Add track", Ask::AddTrack), ("import", "Import .mid…", Ask::ImportMidi)] {
         let row = Rect::from_min_size(Pos2::new(list.left(), y), egui::vec2(list.width(), 34.0));
         if row.top() > list.bottom() {

@@ -1,17 +1,14 @@
-//! File › Revert mapset to original… and Undo revert (Tauri `dialogs-edit.js`
-//! `confirmRevertToOriginal` and `undoMapsetRevert`): puts every .osu file in the mapset folder
-//! back the way it was when dawsu! first opened it, after asking, with a backup first.
+//! File › Revert mapset to original… and Undo revert: puts every .osu file in the mapset folder back
+//! the way it was when dawsu! first opened it, after asking, with a backup first.
 
 use dawsu_application::Application;
 use eframe::egui::{self, RichText};
 
-/// What the revert takes away and what brings it back: Edit > Undo cannot, File > Undo revert
-/// restores the saved files from the pre-revert backup (`undo_mapset_revert`), unsaved edits not.
+/// Undo revert restores the saved files from the pre-revert backup.
 const LOSS_LINE: &str = "This undoes all changes since then, saved and unsaved, in every difficulty of this mapset. \
      Edit › Undo can't bring them back. File › Undo revert brings back the saved files, not unsaved changes.";
 
-/// What the pre-revert backup keeps: the saved files (`revert_mapset_to_original` drops in-memory
-/// edits; `LOSS_LINE` already says so, the dialog says it once).
+/// Only the saved files: the backup has no unsaved edits.
 const BACKUP_LINE: &str = "dawsu! saves a backup of the current saved files first.";
 
 #[derive(Default)]

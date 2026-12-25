@@ -1,10 +1,5 @@
-//! Context-aware consequence and prerequisite tooltip catalog (Wave 1 UX polish).
-//!
-//! Keeps menu, header, and ribbon explanations in one pure lookup table so:
-//! - Consequence actions (`Save`, `Export…`, `Export .osz…`, `Revert…`, etc.) tell mappers
-//!   exactly what files they touch before clicking.
-//! - Disabled controls explain *why* they are unavailable and how to unlock them.
-//! - Unhovered frames perform zero heap allocations (`on_hover_ui` / `&'static str`).
+//! Tooltips that say which files an action touches, or why a control is disabled and how to unlock
+//! it. Dynamic text is only built on hover, so other frames allocate nothing.
 
 use crate::menus::{self, Rules};
 use eframe::egui;
@@ -126,10 +121,8 @@ pub fn disabled_reason(id: &str, ctx: &HintContext<'_>) -> Option<&'static str> 
 }
 
 /// Attaches the matching consequence or prerequisite tooltip to a menu/control response.
-/// Performs zero heap allocations when the widget is not hovered.
 pub fn attach(response: egui::Response, id: &str, is_enabled: bool, ctx: &HintContext<'_>) -> egui::Response {
     if is_enabled {
-        // Check hover before allocating any dynamic tooltip string.
         if has_enabled_hover(id) {
             let owned = *ctx;
             return response.on_hover_ui(move |ui| {

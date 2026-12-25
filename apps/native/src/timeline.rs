@@ -80,9 +80,9 @@ pub struct View {
     pub(crate) cycle_drag: Option<crate::cycle_ruler::CycleDrag>,
     /// Latches after one retry repaint on a degenerate (`<= 1 px`) viewport rect to avoid a spin loop.
     pub(crate) zero_rect_retried: bool,
-    /// Zoom in/out steps (G/H, View menu, palette) still to apply, like the corner − / + buttons.
     /// Cached per-frame flag: true while Follow + Center (`StationaryCursor`) is active so zoom anchors on the centered playhead.
     pub(crate) center_on_playhead: bool,
+    /// Zoom in/out steps (G/H, View menu, palette) still to apply, like the corner − / + buttons.
     pub(crate) zoom_steps: i32,
     /// Per-window UI state for the collapsible `SliderSamples` drawer below `Song · objects`.
     pub(crate) slider_lanes: crate::slider_lanes::SliderLanesState,
@@ -262,9 +262,8 @@ fn overview_moments(scene: &SceneSnapshot) -> Vec<(f64, i32, Vec<usize>)> {
     scene.moments.hits_by_time().map(|(time, volume, hits)| (time, volume, hits.map(|h| h.row).collect())).collect()
 }
 
-/// Tauri's overview lane dots (`overviewLaneDots`): the lanes with hits, in the order they first
-/// sound, spread over at most 10 rows; one dot per row and column, in its moment's volume band.
-/// Returns (column, row, row count, volume).
+/// The overview's lane dots: the lanes with hits, in the order they first sound, spread over at most
+/// 10 rows; one dot per row and column. Returns (column, row, row count, volume).
 pub fn overview_dots(moments: &[(f64, i32, Vec<usize>)], duration_ms: f64, columns: usize) -> Vec<(usize, usize, usize, i32)> {
     let mut slots: Vec<usize> = Vec::new();
     for (_, _, rows) in moments {
@@ -310,7 +309,6 @@ pub fn overview_bins(points: &[(&'static str, f64, usize)], duration_ms: f64) ->
     counts.iter().enumerate().filter(|(_, c)| **c > 0).map(|(i, c)| (i, 0.3 + 0.7 * *c as f32 / most)).collect()
 }
 
-/// `overviewColumns` in ui/src/editor/helpers.js.
 const OVERVIEW_COLUMNS: usize = 300;
 
 /// The lanes that have at least one hit, in the scene's order (the same view snapshot the Tauri app
@@ -390,9 +388,8 @@ pub fn family_mains(lanes: &[(Option<&str>, Option<u32>)]) -> Vec<(String, usize
     mains
 }
 
-/// Marks each family's main lane and its layers (Tauri `groupedLaneRows`): a family of two or
-/// more shown lanes under a shown main lane. A folded family's layers leave the list and their
-/// hits show on the main lane.
+/// Marks each family's main lane and its layers: a family of two or more shown lanes under a shown
+/// main lane. A folded family's layers leave the list and their hits show on the main lane.
 fn fold_families(scene: &SceneSnapshot, rows: &mut Vec<Row>) {
     let info: Vec<(Option<&str>, Option<u32>)> = rows.iter().map(|r| (r.family.as_deref(), scene.lanes[r.scene_row].index)).collect();
     let mains = family_mains(&info);
@@ -455,7 +452,6 @@ pub use crate::lanes::{family_order, saved_order};
 pub use drum_rows::drum_lanes_of;
 pub use drum_rows::{PieceHits, drum_lanes_with};
 
-/// One row per scene lane, in scene order, with its hits.
 /// The lanes' rows with their hits: those that show (`visible`, Tauri `laneOrder`) or every lane in
 /// scene order (the Drums view looks lanes up by scene row).
 fn lane_rows(scene: &SceneSnapshot, visible: bool) -> Vec<Row> {
@@ -530,7 +526,6 @@ fn lane_rows(scene: &SceneSnapshot, visible: bool) -> Vec<Row> {
     rows
 }
 
-/// Each time with a hit, and its loudest unmuted hit's volume, for the volume lane.
 /// Whether the volume panel shows a row's hits: a row with a selected hit while any is selected,
 /// else the active lane's row (Tauri `visibleVolumeLanes`).
 fn shows_volume(row: &Row, any_selected: bool, active: usize) -> bool {
@@ -604,9 +599,8 @@ pub struct VolumeBar {
     pub color: Option<[u8; 3]>,
 }
 
-/// The volume panel's bars as Tauri shows them (`visibleVolumeLanes` and `paint`): the lanes with a
-/// selected hit, else the active lane; at each moment the active lane's hit (else the first shown)
-/// gives the bar.
+/// The volume panel's bars: the lanes with a selected hit, else the active lane; at each moment the
+/// active lane's hit (else the first shown) gives the bar.
 pub fn volume_bars(lanes: &Lanes, active: usize) -> Vec<VolumeBar> {
     let any_selected = lanes.rows.iter().any(|r| r.selected.contains(&true));
     let mut hits = Vec::new();
@@ -765,8 +759,7 @@ pub enum Action {
         value: Option<f64>,
         volume_lanes: Vec<usize>,
     },
-    /// A click or drag in the volume lane: the moment at `ms` takes `value` on the shown `lanes`
-    /// (the Tauri MomentVolume with its `volume_lanes`).
+    /// A click or drag in the volume lane: the moment at `ms` takes `value` on the shown `lanes`.
     MomentVolume {
         ms: f64,
         value: i32,
@@ -1053,8 +1046,8 @@ pub fn show(
         actions.push(Action::WaveGain(g));
     }
 
-    // Ctrl+Alt+wheel over the lane headers cycles that lane's colour (down: the next swatch); Ctrl
-    // alone no longer does, as Ctrl+wheel zooms over the timeline (UX review L9).
+    // Ctrl+Alt+wheel over the lane headers cycles that lane's colour (down: the next swatch);
+    // Ctrl+wheel zooms.
     let mut header_wheel = None;
     // The timeline takes the wheel anywhere over its rect, also over its own child widgets (the
     // lane scroll bar, volume handles) that would otherwise un-hover `response` (FIX-05).
@@ -1508,7 +1501,6 @@ pub fn show(
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, p.canvas);
     painter.rect_filled(Rect::from_min_max(main.min, Pos2::new(time_left, main.bottom())), 0.0, p.panel);
-    // Timeline bands themed from `theme::palette()`.
     let ruler_band = Rect::from_min_max(Pos2::new(time_left, main.top()), Pos2::new(main.right(), main.top() + RULER_H));
     painter.rect_filled(ruler_band, 0.0, p.ruler);
     painter.rect_filled(song_row, 0.0, crate::timeline_ux::blend(p.canvas, p.teal, 0.08));
@@ -1517,7 +1509,6 @@ pub fn show(
     if song_splitter_active {
         actions.truncate(pre_drawer_actions);
     }
-    // Rows across the timeline: active lane, striped canvas/alternate_row, folder group, border divider.
     if keys.is_none() {
         let rows_painter = painter.with_clip_rect(lanes);
         rows_painter.rect_filled(lanes, 0.0, p.grid_bg);
@@ -1557,9 +1548,7 @@ pub fn show(
     crate::bookmark_pins::paint_pins(&painter.with_clip_rect(ruler_band), ruler_band, shown_marks, |ms| time_left + view.x_of(ms), p.accent);
     crate::bookmark_pins::hover_pin(ui, ruler_band, shown_marks, |ms| time_left + view.x_of(ms));
 
-    // The song row: the waveform, slider bodies and spinners as bands, circles and slider heads.
-    // The ruler's corner in the lane column, on the active ruler colour: the column's name and the
-    // lane buttons. Its zoom and lane-height buttons moved to the corner sliders (P2-02 S3).
+    // The ruler's corner in the lane column: the column's name and the lane buttons.
     let tools = Rect::from_min_max(Pos2::new(rect.left(), main.top()), Pos2::new(time_left, main.top() + RULER_H));
     corner::show(ui, &painter, tools, keys.is_none(), &mut actions);
     // The song row's header (Tauri `.song-row`), adapting cleanly from 44..=220 px.
@@ -1902,7 +1891,7 @@ pub fn show(
             }
         }
         // The name gives way to the buttons at the header's end (hidden when View › Lane names is off).
-        // One line (declutter, owner 2026-12-13): the sample file name is in the name's tooltip.
+        // The sample file name is in the name's tooltip.
         if app.preferences().lane_names {
             let ink = if row.muted {
                 p.muted
@@ -1942,7 +1931,6 @@ pub fn show(
     // 'Show N default lanes' (Tauri `show-default-skin-lanes`) when the map hides some of osu!'s
     // default lanes, then the lane column's last row: Add lane (Tauri `LaneHeaders`' add-lane row).
     let show_top = rows_top + lanes_data.header.len() as f32 * ROW_H;
-    // Tauri's text rows under the lanes: a 14 px + at 23 px, the 13 px label from 38 px.
     let busy = app.is_busy();
     let row_button = |ui: &mut egui::Ui, top: f32, label: &str, tip: &str| {
         let r = Rect::from_min_size(Pos2::new(rect.left() + 4.0, top + 2.0), egui::vec2(HEADER_W - 8.0, ROW_H - 4.0));
@@ -2029,8 +2017,6 @@ pub fn show(
             volume_line::show_panel_header(ui, &painter, app, view, keys.as_ref(), rect.left(), HEADER_W, volume_lane, line_mode, &mut actions);
         }
         if !view.mixer && keys.is_none() {
-            // Tauri's guides: 100, 50 and 0 in #2b2b30, 75 and 25 fainter, each numbered under its line in
-            // 10 px #a3a3a3 (0 above it).
             let lane_h = volume_lane.height();
             let y_of = |volume: f32| volume_lane.top() + lane_h - 1.0 - volume.clamp(0.0, 100.0) * (lane_h - 3.0) / 100.0;
             let volume_painter = painter.with_clip_rect(volume_lane);
@@ -2173,9 +2159,7 @@ pub fn show(
     }
 
     // The box-select (and Range) rectangle while the editor's tool draws one, from the press to the
-    // pointer, as the Tauri canvas draws it.
-    // The bottom panel's tabs: the lane shown here, or the Mixer in its place.
-
+    // pointer.
     let marquee = keys.is_none()
         && matches!(
             app.document().map(|d| d.composer.preview),

@@ -26,7 +26,6 @@ use dawsu_foundation::safe_write;
 use std::io::{Read, Write};
 use std::time::Duration;
 
-/// Exit codes.
 pub const EXIT_OK: i32 = 0;
 pub const EXIT_ERROR: i32 = 1;
 pub const EXIT_USAGE: i32 = 2;

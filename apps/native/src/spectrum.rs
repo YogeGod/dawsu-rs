@@ -1,7 +1,6 @@
-//! The Mixer's spectrum panel (MAP.md W5-1, Tauri `SpectrumPanel.svelte` and `lib/spectrum.js`):
-//! the master output's spectrum on a log frequency axis with a calibrated tilt, octave marks, a
-//! scrolling magma waterfall, and the strongest pitch. The analysis is the backend's
-//! `SpectrumAnalyzer` fed from the audio engine's tap, as Tauri's scene thread feeds it.
+//! The Mixer's spectrum panel: the master output's spectrum on a log frequency axis with a
+//! calibrated tilt, octave marks, a scrolling magma waterfall, and the strongest pitch. The backend's
+//! `SpectrumAnalyzer` does the analysis, fed from the audio engine's tap.
 
 use dawsu_application::Application;
 use dawsu_application::spectrum::{SPECTRUM_BINS, SpectrumAnalyzer, SpectrumFrame};
@@ -17,7 +16,6 @@ pub fn bin_to_freq(index: usize, count: usize) -> f64 {
     MIN_HZ * (MAX_HZ / MIN_HZ).powf(t)
 }
 
-/// `freqToX`.
 pub fn freq_to_x(hz: f64, width: f64) -> f64 {
     // JS `!(hz > 0 && width > 0)`: a NaN also returns 0.
     if hz.is_nan() || width.is_nan() || hz <= 0.0 || width <= 0.0 {
@@ -26,7 +24,6 @@ pub fn freq_to_x(hz: f64, width: f64) -> f64 {
     (hz.clamp(MIN_HZ, MAX_HZ) / MIN_HZ).log2() / (MAX_HZ / MIN_HZ).log2() * width
 }
 
-/// `xToFreq`.
 pub fn x_to_freq(x: f64, width: f64) -> f64 {
     if width.is_nan() || width <= 0.0 {
         return MIN_HZ;
@@ -65,7 +62,6 @@ const MAGMA: [(f64, [f64; 3]); 6] = [
     (1.0, [252.0, 253.0, 191.0]),
 ];
 
-/// `magmaRgb`.
 pub fn magma_rgb(norm: f64) -> [u8; 3] {
     let t = if norm.is_finite() { norm.clamp(0.0, 1.0) } else { 0.0 };
     let mut hi = 1;
@@ -117,10 +113,10 @@ impl Spectrum {
         self.frame = SpectrumFrame::default();
     }
 
-    /// Reads the samples the tap gathered since the last frame (Tauri's scene thread does this).
+    /// Reads the samples the tap gathered since the last frame.
     fn update(&mut self, app: &Application) -> bool {
         let Some(tap) = app.spectrum_tap() else { return false };
-        // `drain_into` appends, so the buffer starts empty each time (as Tauri's `tap_buf.clear()`).
+        // `drain_into` appends, so the buffer starts empty each time.
         self.buffer.clear();
         let (count, rate) = tap.drain_into(&mut self.buffer, 8192);
         if count == 0 {

@@ -104,7 +104,6 @@ impl FollowState {
         self.mode = self.mode.on_timeline_interaction(playing);
     }
 
-    /// Handles clicking the Follow button in the Playhead toolbar.
     pub fn on_follow_clicked(&mut self, app: &mut Application) {
         let style = self.style();
         let (next_mode, next_pref) = self.mode.on_toggle_button(style);
@@ -117,7 +116,6 @@ impl FollowState {
         }
     }
 
-    /// Handles clicking the Centre (`StationaryCursor`) button in the Playhead toolbar.
     pub fn on_centre_clicked(&mut self) {
         self.centre = !self.centre;
         let style = self.style();

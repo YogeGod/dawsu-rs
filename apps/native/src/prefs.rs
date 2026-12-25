@@ -1,9 +1,5 @@
-//! Preferences (MAP.md W4-4, Tauri `PreferencesModal.svelte` and `parts/preferences/`): the App
-//! scope's General, Folders, Audio output, Editor view, Colours, Shortcuts, MIDI Input & VST3, and
-//! Updates tabs, plus the This map scope. Every choice applies the moment it is made, as in Tauri;
-//! Close only closes.
-//!
-//! Colours lives in `schemes.rs`.
+//! Preferences: the tabs of the App scope, plus the This map scope. Every choice applies the moment
+//! it is made; Close only closes. Colours lives in `schemes.rs`.
 
 use crate::colour::js_number;
 use dawsu_application::desktop_services::{AudioOutputSettingsSnapshot, audio_output_settings};
@@ -82,7 +78,6 @@ pub fn selected_midi_port_index(saved: Option<&str>, ports: &[String]) -> Option
     ports.iter().position(|p| p == wanted)
 }
 
-/// Display label for the MIDI input port picker.
 pub fn midi_port_label(saved: Option<&str>, ports: &[String]) -> String {
     if let Some(idx) = selected_midi_port_index(saved, ports) {
         return ports[idx].clone();
@@ -290,14 +285,12 @@ pub(crate) fn open_folder(app: &mut Application, folder: Folder) {
     }
 }
 
-/// A key preset picked, with Tauri's `pickPreset` toast.
 fn pick_preset(app: &mut Application, preset: &str) {
     app.choose_key_preset(preset);
     let body = if preset == "osu!" { "Switched to osu! editor controls." } else { "Switched to DAW-like keys." };
     toast("success", "Controls updated", body.into());
 }
 
-/// Tauri's Preferences toasts (`PreferencesModal.svelte`).
 fn toast(tone: &'static str, title: &str, body: String) {
     crate::toasts::show(crate::toasts::Input { tone, title: title.into(), body, ..Default::default() });
 }
@@ -867,7 +860,6 @@ fn audio(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
     }
 }
 
-/// Editor view preferences (Tauri `PreferencesModal.svelte` `tab === "view"`).
 fn editor_view(ui: &mut egui::Ui, app: &mut Application) {
     ui.label(RichText::new("Panels and overlays").strong());
     let mut lane_names = app.preferences().lane_names;

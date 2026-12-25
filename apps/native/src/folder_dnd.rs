@@ -103,7 +103,6 @@ pub fn moved_order(shown: &[String], group: &str, at: usize) -> Vec<String> {
     order
 }
 
-/// Returns the shown folder order from `lanes.header`.
 pub fn shown_folder_order(lanes: &Lanes) -> Vec<String> {
     lanes
         .header
@@ -312,10 +311,8 @@ pub fn resolved_lane_timeline_tint(row_colour: Option<&str>, group: Option<&str>
     Some(crate::colour::colour32(folder_hex, if active { 0x1A } else { 0x0D }))
 }
 
-/// Paints the Logic Pro-style folder strip across the timeline editing area (`time_left..right`)
-/// for a sample-set folder row: optional folder color tint with top/left accents (or a subtle
-/// neutral band when uncolored), plus a left-pinned sample-set label pill (`"Normal"`, `"Soft"`,
-/// `"Drum"`) clipped strictly to the folder's timeline lane so it stays visible at any scroll.
+/// Paints a folder's band across the timeline, neutral when the folder has no color. Its label is
+/// pinned left, so it shows at any scroll, and clipped to the band.
 pub fn paint_folder_timeline_lane(painter: &egui::Painter, time_left: f32, right: f32, top: f32, row_h: f32, lanes_data: &Lanes, group: &str) {
     if right <= time_left + 1.0 || row_h <= 1.0 {
         return;

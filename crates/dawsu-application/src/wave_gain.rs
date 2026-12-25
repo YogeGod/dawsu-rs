@@ -1,6 +1,5 @@
-//! The Song row's vertical waveform zoom (R-SONG-WAVE-CUBASE): an amplitude gain from 0.25x to
-//! 8x, so a very loud song can be zoomed out and a quiet one zoomed in. Saved per map in the
-//! session settings (`wave_gain`). A listening aid only: it never changes the audio or the hits.
+//! The Song row's vertical waveform zoom: an amplitude gain from 0.25x to 8x, saved per map in the
+//! session settings (`wave_gain`). Display only: it never changes the audio or the hits.
 
 use crate::Application;
 

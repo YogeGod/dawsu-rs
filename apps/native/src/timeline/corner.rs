@@ -1,6 +1,5 @@
-//! The ruler's corner in the lane column (left of the ruler, above the lane headers). It was empty
-//! space (owner, 2026-12-12); it now names the column and holds the lane buttons: Lane options
-//! (the Ctrl+F popover, opened under this button) and Add lane.
+//! The ruler's corner in the lane column (left of the ruler, above the lane headers): the column's
+//! name, Lane options (the Ctrl+F popover, opened under this button) and Add lane.
 
 use super::Action;
 use crate::theme;

@@ -1,7 +1,4 @@
-//! Compact Inspector summary helpers extracted from `inspector_selection.rs` and `inspector.rs`
-//! (keeping both well within the workspace LOC cap):
-//! - "What plays here?" resolved playback summary card for the selected moment.
-//! - Difficulty tab 1-click "Mute empty slider ends" action (wired in Task 4).
+//! The Inspector's "What plays here?" card and the Difficulty tab's "Mute empty slider ends" button.
 
 use dawsu_application::selection::{MomentPlaybackSummary, ResolvedSoundSummary, SoundOrigin};
 use dawsu_application::{Application, ViewStateToken};
@@ -26,7 +23,6 @@ impl SliderMuteCache {
     }
 }
 
-/// Renders the Difficulty tab's 1-click "Mute empty slider ends (N)" action.
 pub fn show_difficulty_mute_slider_ends(ui: &mut egui::Ui, app: &mut Application, cache: &mut SliderMuteCache, ready: bool) {
     let hs_mode = app.document().is_some_and(|d| d.hs_mode);
     let count = if hs_mode { 0 } else { cache.count(app) };
@@ -62,7 +58,6 @@ pub fn show_difficulty_mute_slider_ends(ui: &mut egui::Ui, app: &mut Application
     }
 }
 
-/// Formats one resolved sound line in plain osu! mapper language.
 pub fn format_sound_line(sound: &ResolvedSoundSummary) -> String {
     let origin = match sound.origin {
         SoundOrigin::Custom => "",
@@ -79,7 +74,6 @@ pub fn format_sound_line(sound: &ResolvedSoundSummary) -> String {
     line
 }
 
-/// Formats the concise 1-line summary header for "What plays here?".
 pub fn format_summary_line(summary: &MomentPlaybackSummary) -> String {
     if summary.sounds.is_empty() {
         return "Plays: (silent)".into();

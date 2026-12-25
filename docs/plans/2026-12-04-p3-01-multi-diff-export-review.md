@@ -1,6 +1,6 @@
 # P3-01: Multi-diff workflow, Export Review clarity, F8 (plan)
 
-Status: owner-approved 2026-12-04; /plan-review Changes requested, folded in as section 7 (section 7 wins where it differs from sections 3-4). Roadmap slice `P3-01` (`roadmap-tasks.json`), plan entry `PL-P3-01`.
+Status: **built** (S0-S5 merged). Owner-approved 2026-12-04; /plan-review Changes requested, folded in as section 7 (section 7 wins where it differs from sections 3-4). Roadmap slice `P3-01` (`roadmap-tasks.json`), plan entry `PL-P3-01`.
 Owner decisions: vault `DECISIONS.md`, entry "2026-12-04 P3-01 scope".
 
 ## 1. Goal and non-goals
@@ -21,56 +21,9 @@ Owner decisions: vault `DECISIONS.md`, entry "2026-12-04 P3-01 scope".
 - removing `Copy hitsounds…`, which stays as a secondary tool;
 - a Shared Base redesign.
 
-## 2. Current state
+## 2. State before the build
 
-### Entry points
-- **Export…:** `apps/native/src/header.rs:106` and File menu `menus_data.rs:27`. Both call `request_export_preview` / `run_export` (`crates/dawsu-application/src/export.rs:449`, `:567`).
-- **Copy hitsounds…:** `menus_data.rs:88`, then `apps/native/src/copy_dialog.rs:175`, then `app.copy_hitsounds` (`app_save_io.rs:2599`).
-- **Shared Base layer…:** `menus_data.rs:89`, then `apps/native/src/shared_base.rs:190-208` (`base_layer.rs:553/590/741`).
-- **New / Generate hitsound difficulty:** `menus_data.rs:85/87`.
-
-### Shared engine
-Export and Copy both use `dawsu_hitsounding::copy` (`CopyOptions`; app `export.rs:4,99,467`). Only the UI and labels differ.
-
-### Labels
-The same option has different names (native files):
-
-| Option | Copy dialog | Export | Shared Base |
-|---|---|---|---|
-| Tolerance | "Timing tolerance (ms)" (`copy_dialog.rs:212`) | "Match within" (`export.rs:1197`) | "Leniency (ms)" (`shared_base.rs:199`) |
-| Later wins | "Later moment wins on nearby hits" (`:225`) | "Later moment wins" (`:1200`) | – |
-| Slider and spinner ends | "Mute unmatched slider and spinner ends" (`:244`) | "Mute un-hit slider ends" (`:1241`) + "Spinner ends" (`:1289`) | – |
-| Slider audio | "Add timed samples at slider ticks / during slides" (`:238-239`) | "Slider slide, whistle and tick audio" (`:1422`) | – |
-
-### Status badges
-- The "Read-back check passed" card (`apps/native/src/export.rs:1633-1645`) depends only on `verification.passed` (`crates/dawsu-application/src/output.rs:707`).
-- The "✓ Verified" badges (`:1383`, `:1492`) depend on the same value.
-- Neither checks the matched count. "Match coverage" (`:1616-1629`) is hidden when matched + unmatched = 0.
-
-### Per-moment data
-- `match_moments` (`crates/dawsu-hitsounding/src/copy.rs:440`) pushes source indexes into `dropped` in two cases (`:448`, `:453`): when there is no target moment, and when the nearest one is outside `leniency`.
-- `slider::plan` (`:811`) later saves some of the dropped moments onto slider bodies.
-- `TargetPlan.dropped: Vec<SongTime>` (`:278`) keeps only the times: no distance, no reason.
-- Displaced moments under LaterWins are counted in `collisions` (`:263`).
-
-### F8 and next problem
-- F8 has no default binding. Only a legacy keymap entry, `"reviewOutput":["None+F8"]`, maps it to "Open export settings" (`crates/dawsu-application/src/commands.rs:586`; test `crates/dawsu-application/tests/commands.rs:67-90`).
-- "Next problem" exists only as a status-bar button (`apps/native/src/status.rs:188-192`).
-
-### Dead stub
-The "Generate export style" submenu (`apps/native/src/menus.rs:333-340`, `menus_data.rs:91`) has one radio item that does nothing.
-
-### Size
-Non-test lines against the 800 cap:
-
-| File | Non-test lines | Over the cap? |
-|---|---|---|
-| `crates/dawsu-hitsounding/src/copy.rs` | 1092 | yes |
-| `crates/dawsu-application/src/export.rs` | 1037 | yes |
-| `apps/native/src/export.rs` | 1921 | yes |
-| `copy_dialog.rs` | 304 | no |
-
-The three files over the cap may not grow. New code goes in extracted submodules.
+Older text: this file at commit edda3c21.
 
 ## 3. Design
 

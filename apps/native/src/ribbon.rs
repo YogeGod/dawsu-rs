@@ -381,8 +381,7 @@ pub(crate) struct RibbonFit {
     /// `1`: the Playhead controls go to `…`; `2`: also Event Color and Object lines (with Playhead,
     /// Studio's extras); `3`: also Default hitsounding, Audition and Keysounds Ghosts / Typing;
     /// `4`: also the Drum VST3 slot; `5`: also the Compact toolbar button from the pinned right (the
-    /// labels are icons already at that step). `Vol` never moves: it stays in the row at every
-    /// width.
+    /// labels are icons already at that step).
     pub overflow: u8,
 }
 

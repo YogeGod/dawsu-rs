@@ -1,5 +1,4 @@
-//! Segments, runs and line placement for the volume-curve rasterizer (plan P3-05 § 3.3 with
-//! § 8.1 M2 and M4 and § 8.2 m1-m3).
+//! Segments, runs and line placement for the volume-curve rasterizer.
 //!
 //! Every timing line starts a segment; a sound belongs to the last line at or before its lookup.
 //! Inside a segment the sounds are walked in lookup order. Before each sound there is one

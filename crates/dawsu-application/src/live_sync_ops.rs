@@ -82,15 +82,12 @@ pub(crate) fn live_sync_cycle_target(leader_ms: f64, left: f64, right: f64) -> O
 
 impl Application {
     /// True while Live Sync actively locks transport with `osu!stable` (`Synced` and not `EditsOnly`).
-    /// Used by `apps/native` to mimic `osu!`'s centered beat-snapped scroll ONLY while Live Sync is
-    /// active, leaving saved preferences and offline editor behavior completely untouched.
     pub fn live_sync_osu_scroll_active(&self) -> bool {
         self.plugins.live_sync.is_transport_synced(&self.shell.preferences)
     }
 
     /// Cycle range forwarded to `dawsu-audio`. Suppressed while Live Sync is transport-synced so
-    /// `dawsu-audio` never wraps independently against `osu!stable`; restored immediately when Sync
-    /// turns off or enters `EditsOnly`.
+    /// `dawsu-audio` never wraps independently against `osu!stable`.
     pub(crate) fn effective_audio_cycle(&self) -> Option<(f64, f64)> {
         if self.plugins.live_sync.is_transport_synced(&self.shell.preferences) {
             None

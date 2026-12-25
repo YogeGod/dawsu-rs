@@ -1,5 +1,4 @@
-//! Focused Keysounds editing and audio helpers extracted from `keysound_session.rs`
-//! to respect the workspace non-test LOC cap.
+//! Keysounds solo and mute rules, playback cues and batch note edits.
 
 use crate::Application;
 use dawsu_audio::{AudioClip, STRIP_HITSOUNDS, ScheduledSound};
@@ -15,7 +14,6 @@ pub(crate) fn has_keysound_solo(app: &Application) -> bool {
     app.keysound.keysounds_playback && app.keysound.keysounds.document.tracks.iter().any(|t| t.solo)
 }
 
-/// Returns whether transport playback should mute the song due to active solos.
 pub(crate) fn song_muted_by_solo(app: &Application) -> bool {
     (!app.playback.solo.is_empty() || app.playback.hitsounds_solo || has_keysound_solo(app)) && !app.playback.song_solo
 }
@@ -35,7 +33,6 @@ pub(crate) fn transport_cue_visibility(app: &Application) -> (bool, bool) {
     (include_hitsounds, include_keysounds)
 }
 
-/// Returns whether `track_id` is audible under current Mute and Solo rules.
 pub(crate) fn is_track_audible(doc: &KeysoundDocument, track_id: u64) -> bool {
     let Some(track) = doc.tracks.iter().find(|t| t.id == track_id) else {
         return false;
@@ -288,17 +285,14 @@ impl CueClipCache {
         }
     }
 
-    /// Whether a worker is still running.
     fn busy(&self) -> bool {
         !self.batches.is_empty()
     }
 }
 
 /// Builds scheduled transport playback cues for all audible, non-muted keysound notes when
-/// Keysounds playback is active. Never synthesizes or does disk/VST3 I/O on the calling thread:
-/// full-velocity normalized clips keyed by `(pitch, dur_bucket)` come from `CueClipCache`, and a
-/// note whose clip is not ready yet is left out while a background worker synthesizes it
-/// (`Application::poll_keysound_cue_clips` resyncs when it is done). Note velocity is applied
+/// Keysounds playback is active. The clips are at full velocity and come from [`CueClipCache`], which
+/// says what happens to a note whose clip is not ready. Note velocity is applied
 /// once via `ScheduledSound::gain`, as one-shots (`end_ms: None`, never looped).
 pub(crate) fn scheduled_keysound_cues(app: &Application) -> Vec<ScheduledSound> {
     if !app.keysound.keysounds_playback {

@@ -1,8 +1,5 @@
 //! Plain-words warnings for VST3 plug-ins that reject their saved settings, cannot hand over
 //! their settings, or render nothing but silence (for example an unlicensed sampler library).
-//!
-//! Each [`crate::Vst3Manager`] owns an `Arc<PluginWarningQueue>` shared with its worker threads,
-//! so parallel tests and separate managers never leak warnings into one another.
 
 use crate::types::{PluginRole, Vst3Error};
 use dawsu_audio_instruments::host::{HostError, HostSession, ProcessTransport, RenderResult, Vst3HostConfig};

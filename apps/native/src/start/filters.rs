@@ -73,7 +73,6 @@ pub(super) fn grouped_label(total: usize) -> String {
     format!("{} mapset{}", grouped(total), if total == 1 { "" } else { "s" })
 }
 
-/// `songsCountLabel`.
 pub fn songs_count_label(total: usize, online: usize, hide_offline: bool) -> String {
     let all = format!("{} mapsets", grouped(total));
     if hide_offline { format!("{} online of {all}", grouped(online)) } else { all }
@@ -87,14 +86,12 @@ pub fn star_value(v: f64) -> f64 {
     ((v.clamp(0.0, STARS_MAX) * 10.0) + 0.5).floor() / 10.0
 }
 
-/// The star bounds as `normalizeSongsFilters` keeps them: tenths, and the defaults when they
-/// cross or touch.
+/// The star bounds in tenths, or the defaults when they cross or touch.
 pub fn star_bounds(min: f64, max: f64) -> (f64, f64) {
     let (min, max) = (star_value(min), star_value(max));
     if ((max - min) * 10.0 + 0.5).floor() < 1.0 { (0.0, STARS_MAX) } else { (min, max) }
 }
 
-/// `starsRangeLabel`.
 pub fn stars_range_label(min: f64, max: f64) -> String {
     let fixed = crate::colour::fixed;
     format!("{} to {}", fixed(min, 1), if max >= STARS_MAX { "no limit".to_string() } else { fixed(max, 1) })

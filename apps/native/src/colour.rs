@@ -1,6 +1,5 @@
-//! Lane and folder colours (ported from `ui/src/lib/colour.js`, v3 §4, ADR 0068): a lane is grey
-//! until the mapper picks a colour; its header, tile and row shades are that colour mixed into the
-//! canvas in OKLCH, so the hue stays.
+//! Lane and folder colours: a lane is grey until the mapper picks a colour; its header, tile and row
+//! shades are that colour mixed into the canvas in OKLCH, so the hue stays.
 
 use eframe::egui::Color32;
 

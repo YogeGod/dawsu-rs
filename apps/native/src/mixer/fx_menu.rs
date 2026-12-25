@@ -1,7 +1,6 @@
-//! A strip's FX drop-down menu under its FX button (the Tauri `PluginWrapperBar` content): each
-//! insert's power, name, latency, order, A/B bank, mix and window; Add effect from the scanned
-//! effects; the FX undo and redo. It stays open while you work in it; a click outside, Escape or
-//! the FX button again closes it.
+//! A strip's FX drop-down menu under its FX button: each insert's power, name, latency, order, A/B
+//! bank, mix and window; Add effect from the scanned effects; the FX undo and redo. It stays open
+//! while you work in it; a click outside, Escape or the FX button again closes it.
 
 use super::{Mixer, StripAsk, latency_label, wet_dry_percent};
 use dawsu_application::{Application, MixerFxSnapshot};

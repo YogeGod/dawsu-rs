@@ -577,6 +577,7 @@
 
 Notes for the 2026-12-05 run:
 
+- Line numbers are from that day. Some of the plans and research notes were shortened on 2026-12-25 or are gone; their older text is in commit edda3c21.
 - Group ids: SRC-2026-12-05-1 is the community research doc; A = repo root docs and wiki, B = `docs/plans/`, C = `docs/research/`, `rust/`, `tools/` READMEs and crate `AGENTS.md`, D = agent rules, agents, skills and `docs/queue/`.
 - E/Q/K/A ids in the Where / why column point at that run's scratch lists (not in repo). The easy wins were applied on branch `docs/idea-mine-2026-12-05`.
 - In groups A and B, `dup` means an existing queue task or plan entry already owns the tactic; `dup (parallel list)` in group C means a gap already listed by a parallel session.

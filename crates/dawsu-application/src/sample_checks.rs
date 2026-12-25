@@ -1,8 +1,6 @@
-//! osu! Ranking Criteria (RC) and playback health checks for hitsound samples, plus opt-in
-//! auto-fix for newly staged PCM WAV mixes.
-//!
-//! Existing mapset files are never mutated without explicit consent: checks surface plain-English
-//! warnings during output review or on-demand mapset audits, and auto-fix is strictly opt-in.
+//! osu! Ranking Criteria (RC) and playback health checks for hitsound samples. They only report.
+//! `auto_fix_wav_pcm` rebuilds the bytes older versions wrote, so `mixes/keep.rs` can recognise
+//! those files.
 
 use serde::Serialize;
 use std::fs;

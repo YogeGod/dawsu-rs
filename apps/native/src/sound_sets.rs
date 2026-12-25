@@ -1,5 +1,5 @@
-//! Sound sets (MAP.md W5-1): Place sound set…, Save selection as sound set…, Sound set placement…,
-//! and pending library-update prompts, directly over `Application`'s sound-set API.
+//! Sound sets: Place sound set…, Save selection as sound set…, Sound set placement…, and pending
+//! library-update prompts.
 
 use dawsu_application::{Application, PlacementView, SaveSetError, SoundSetLibrary, view::SceneSnapshot};
 use eframe::egui::{self, RichText};

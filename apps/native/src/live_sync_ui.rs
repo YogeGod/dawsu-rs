@@ -104,7 +104,6 @@ pub fn popover_contents(ui: &mut egui::Ui, app: &mut Application) {
     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
     ui.spacing_mut().item_spacing.y = crate::theme::SPACE_S;
 
-    // Header + master enable toggle.
     ui.horizontal(|ui| {
         ui.label(RichText::new("osu!stable Live Sync").font(crate::theme::semibold(13.5)).color(p.text));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -115,13 +114,11 @@ pub fn popover_contents(ui: &mut egui::Ui, app: &mut Application) {
         });
     });
 
-    // Live status summary + drift readout when synced.
     status_section(ui, app, &view);
     if let Some(message) = view.delivery_status {
         ui.label(message);
     }
 
-    // Inline conflict actions if any moments were edited on both sides.
     if view.pending_conflict_count > 0 {
         ui.separator();
         conflict_inline_card(ui, app, view.pending_conflict_count);
@@ -129,7 +126,6 @@ pub fn popover_contents(ui: &mut egui::Ui, app: &mut Application) {
 
     ui.separator();
 
-    // Direction selector.
     ui.label(RichText::new("Sync direction").small().strong().color(p.secondary));
     let mut direction = view.direction;
     let choices = [
@@ -143,7 +139,6 @@ pub fn popover_contents(ui: &mut egui::Ui, app: &mut Application) {
 
     ui.add_space(2.0);
 
-    // Audio routing selector (all 3 explicit modes).
     ui.label(RichText::new("Audio routing").small().strong().color(p.secondary));
     let mut routing = view.audio_routing;
     let choices = [
@@ -160,7 +155,6 @@ pub fn popover_contents(ui: &mut egui::Ui, app: &mut Application) {
 
     ui.separator();
 
-    // Manual static offset slider (-150..+150 ms) + Reset.
     ui.horizontal(|ui| {
         ui.label(RichText::new("Sync offset").small().strong().color(p.secondary));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -178,7 +172,6 @@ pub fn popover_contents(ui: &mut egui::Ui, app: &mut Application) {
 
     ui.separator();
 
-    // Bidirectional control & automation toggles.
     let mut control_play = view.control_osu_play;
     if crate::chrome::switch_row(ui, &mut control_play, "Control osu! Play/Pause (focuses osu!)", true)
         .on_hover_text("Focuses the matching osu!stable editor window, sends Space, and restores focus to dawsu!.")

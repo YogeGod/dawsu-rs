@@ -189,7 +189,6 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
                     Ok(dawsu_application::DrumVstBounceOutcome::Rendered { .. }) => {
                         let text = app.status().split(" Files: ").next().unwrap_or_default().to_owned();
                         drums.sync_app(app);
-                        // A toast as for the keysounds Commit (Q-REV-1), and the status line keeps it.
                         crate::toasts::show(crate::toasts::Input {
                             tone: "success",
                             title: "Drum kit committed".into(),

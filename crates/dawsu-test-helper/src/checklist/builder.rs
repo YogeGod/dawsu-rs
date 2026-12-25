@@ -5,9 +5,6 @@
 //! when `<prev>` is not an ancestor of HEAD (a branch switch, a squash merge, a deleted
 //! branch), from `git log --since=<prev time>`. The first build has no anchor and uses the last
 //! [`FIRST_BUILD_COMMITS`] commits.
-//!
-//! The plain test steps come from [`STEPS_FILE`]: the bullets added since the last build's
-//! commit, or every bullet on the first build and when that commit is gone.
 
 use super::sources::{added_steps, changelog_bullets, is_feat_or_fix, parse_run_log, step_areas};
 use super::{BuildEntry, Builds, Checklist, Item, Source, Ticks, build_key, merge};
@@ -27,7 +24,6 @@ pub const STEPS_FILE: &str = "docs/testing/what-to-test.md";
 /// Context lines asked of `git diff` for the steps file, so every added line sees its heading.
 const WHOLE_FILE_CONTEXT: &str = "--unified=1000000";
 
-/// What `checklist build` needs.
 pub struct BuildInput<'a> {
     pub repo: &'a Path,
     /// `<vault>\agents\runs`; `None` skips run logs.
@@ -38,7 +34,6 @@ pub struct BuildInput<'a> {
     pub now_ms: u64,
 }
 
-/// What `checklist build` did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BuildReport {
     pub key: String,

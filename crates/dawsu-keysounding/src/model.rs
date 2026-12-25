@@ -366,7 +366,6 @@ impl KeysoundDocument {
         }
     }
 
-    /// Deletes the track with `track_id`, returning the removed track if found.
     pub fn delete_track(&mut self, track_id: u64) -> Option<KeysoundTrack> {
         let pos = self.tracks.iter().position(|t| t.id == track_id)?;
         Some(self.tracks.remove(pos))

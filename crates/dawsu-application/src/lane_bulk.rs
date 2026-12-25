@@ -1,7 +1,4 @@
-//! Bulk lane edits on the lane selection (P2-04 S2): a header's M / S / colour / remove applies to
-//! every selected lane when the clicked lane is one of them, else to that lane only. Bulk remove
-//! checks the history version once and removes every lane that may go in one undo step, so a lane
-//! that cannot go (a slider lane, protected hitnormals) is skipped without leaving history open.
+//! Edits on several lanes or sample files at once: lane header actions, dropped samples, deleting.
 
 use crate::Application;
 use crate::lane_edit::lane_label;

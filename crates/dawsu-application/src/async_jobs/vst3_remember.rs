@@ -1,10 +1,8 @@
 //! Remembers the loaded VST3 instruments and what was picked inside them (for example a
 //! Kontakt patch), and loads each keysound track's instrument again when its map opens.
 //!
-//! The Drum VST3 already reloads from the map's session (`spawn_drum_vst_restore`). Here the
-//! keysound tracks get the same: one background job loads only the saved plug-in files (no
-//! library scan) and gives them their saved state. A failed load leaves the saved choice alone.
-//! The result calls for an explicit keysound VST3 load live here too.
+//! A failed load leaves the saved choice alone. The Drum VST3 reloads through
+//! `spawn_drum_vst_restore`.
 
 use crate::Application;
 use crate::keysound_session;

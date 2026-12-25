@@ -131,7 +131,6 @@ pub struct SetupState {
     pub pending_delete: Option<Vec<usize>>,
     /// "Show MIDI columns" (P2-02 S5): In note, Out note and Channel. Off by default, session only.
     pub show_midi_columns: bool,
-    /// The "Sample presets" section (issue #129).
     pub presets: drum_setup_presets::PresetsUi,
     /// The "Drum sound defaults" window.
     pub defaults: drum_defaults::DefaultsUi,

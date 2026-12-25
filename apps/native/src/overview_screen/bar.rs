@@ -11,7 +11,6 @@ use std::path::Path;
 /// The volume colors by name, each with a volume that has it (`timeline::overview_colour`) and its
 /// range (OD3, SD4).
 pub(crate) const LEGEND: [(i32, &str, &str); 3] = [(20, "Soft", "Volume below 45%"), (60, "Medium", "Volume 45% to 74%"), (100, "Loud", "Volume 75% and up")];
-/// Goes back to the songs.
 const SONGS: &str = "Songs";
 /// The room the legend needs at the bar's right.
 const LEGEND_W: f32 = 430.0;

@@ -394,7 +394,6 @@ pub fn in_folder(rel_path: &str, folder: &str, only: bool) -> bool {
     !only || !rel[folder.len() + 1..].contains('/')
 }
 
-/// Compares two entries using the selected metadata column and direction.
 pub fn compare_media_entries(query: &MediaQuery, a: &MediaSampleEntry, b: &MediaSampleEntry) -> Ordering {
     let order = match query.sort_column {
         SortColumn::Name => compare_names(&a.file_name, &b.file_name).then_with(|| a.rel_path.cmp(&b.rel_path)),

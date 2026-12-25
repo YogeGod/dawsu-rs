@@ -517,7 +517,6 @@ impl GeneratePlan {
 }
 
 fn apply_sync_filenames(file: &mut OsuFile, synced: &[SyncedNote]) {
-    // Index existing hit objects by LineId for patching.
     let objects_by_line: BTreeMap<LineId, HitObject> = file.hit_objects().into_iter().map(|o| (o.line(), o)).collect();
 
     // Collect slider node updates grouped by slider LineId so multi-node sliders are written in one pass.

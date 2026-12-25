@@ -22,7 +22,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
     let mut drag_stopped = false;
 
     ui.columns(4, |cols| {
-        // Module 1: Pitch & Stretch
         module_frame(&mut cols[0], COL_PITCH, "Pitch & Stretch", None, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let st = RotaryKnob::new(&mut recipe.pitch_semitones, -24.0..=24.0, "Pitch")
@@ -67,7 +66,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
             });
         });
 
-        // Module 2: Env Shaper (Transient Designer)
         module_frame(&mut cols[1], COL_ENV, "Env Shaper", None, |ui| {
             draw_transient_preview(ui, recipe.transient_attack, recipe.transient_sustain);
             ui.add_space(4.0);
@@ -100,7 +98,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
             });
         });
 
-        // Module 3: Compressor (+ Transfer Curve & GR Meter)
         let mut comp_on = recipe.comp_enabled;
         let comp_was_on = recipe.comp_enabled;
         module_frame(&mut cols[2], COL_COMP, "Compressor", Some(&mut comp_on), |ui| {
@@ -155,7 +152,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
             immediate_commit = true;
         }
 
-        // Module 4: Output & Limiter
         module_frame(&mut cols[3], COL_OUT, "Output & Limiter", None, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let gain = RotaryKnob::new(&mut recipe.gain_db, -24.0..=24.0, "Gain")

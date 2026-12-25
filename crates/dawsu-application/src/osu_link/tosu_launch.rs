@@ -11,7 +11,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-/// Outcome returned by the background `tosu` launch worker.
 pub(crate) enum TosuLaunchOutcome {
     /// `tosu` was already listening on `127.0.0.1:<port>`.
     AlreadyRunning,
@@ -23,7 +22,6 @@ pub(crate) enum TosuLaunchOutcome {
     Failed(String),
 }
 
-/// Checks whether `127.0.0.1:<port>` is already accepting TCP connections.
 pub(crate) fn is_tosu_listening(port: u16) -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     TcpStream::connect_timeout(&addr, Duration::from_millis(120)).is_ok()

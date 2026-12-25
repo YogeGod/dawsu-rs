@@ -308,7 +308,6 @@ impl Worker {
                     continue;
                 }
                 Ok(ToWorker::Tokens(json)) => {
-                    // A failure only means no mockup tokens; `tokens-css` says the file is missing.
                     let _ = super::tokens::save(&self.root, &json);
                     continue;
                 }
@@ -336,10 +335,8 @@ impl Worker {
                 self.check_listener(&mut listener);
             }
         }
-        // Saves the loop read are written in order. But `stop()` raises the stop flag before it
-        // sends Stop, and the loop checks the flag before it reads the queue, so a save still
-        // queued when the app closes (a drop just before exit) is not read there: the last one
-        // is written here.
+        // The loop checks the stop flag before it reads the queue, so a save still queued when the
+        // app closes (a drop just before exit) is not read there: the last one is written here.
         if let Some(last) = self.rx.try_iter().filter_map(|m| if let ToWorker::SaveLayout(l) = m { Some(l) } else { None }).last() {
             let _ = layout::save(&self.root, &last);
         }

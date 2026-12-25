@@ -310,7 +310,6 @@ pub(super) fn asset_filename_from_url(url: &str) -> Option<String> {
     validate_safe_filename(name).ok()
 }
 
-/// Builds the UI-facing update check result from the current version and parsed release.
 pub(super) fn build_update_result(current_version: &str, release: ParsedRelease) -> UpdateCheckResult {
     let update_available = is_newer_version(current_version, &release.version);
     let installer_name = release.installer_url.as_deref().and_then(asset_filename_from_url);

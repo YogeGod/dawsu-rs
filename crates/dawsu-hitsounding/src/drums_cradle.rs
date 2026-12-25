@@ -103,7 +103,6 @@ pub fn parse_cradle_state_bytes(bytes: &[u8]) -> Option<CradleKit> {
     parse_cradle_lua_text(&text)
 }
 
-/// Parses a Cradle Lua snapshot from plain Lua snapshot text.
 pub fn parse_cradle_lua_text(text: &str) -> Option<CradleKit> {
     if text.is_empty() || text.len() > MAX_CRADLE_BYTES {
         return None;
@@ -287,8 +286,6 @@ fn derive_display_name(sampler_name: &str, raw_key: &str, single_main_hit: bool)
     }
     format!("{piece} {suffix}")
 }
-
-// ---------------------------------------------------------------- Selective Lua table parser
 
 struct LuaParser<'a> {
     src: &'a str,

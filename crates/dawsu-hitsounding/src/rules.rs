@@ -453,8 +453,6 @@ fn slider_answer(
     })
 }
 
-// ---------------------------------------------------------------- sample file names (Responsibility 4)
-
 pub fn set_word(set: SampleSet) -> &'static str {
     match set {
         SampleSet::Normal => "normal",

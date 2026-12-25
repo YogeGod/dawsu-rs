@@ -1,7 +1,5 @@
 # Plan: Cubase-Style Volume & Velocity Lane Smart Controls
 
-**Branch:** `t3/cubase-volume-smart-controls` (base: `origin/release/v1.4.0-alpha.1`, `68201a2`)  
-**Date:** 2026-12-02  
 **Visual spec locked via `/grill-with-pics`:** Round 1 Option B + Round 2A Option A + Round 2B Option X
 
 ---
@@ -28,15 +26,6 @@ Add Cubase Pro 16-style **Controller Display Selection Smart Controls** to both 
 - **No file-format, schema, or saved-data migrations.**
 - **No new third-party dependencies.**
 - **No Tauri UI changes** (`dawsu-native` pure-Rust desktop app only).
-
----
-
-## 2. Current State
-
-- **Pure ramp math:** `crates/dawsu-editor/src/volume_ramp.rs:1-76` implements `RampShape`, `ramp_at`, and `ramp` with `SAVED_VOLUME_FLOOR = 5`.
-- **Hitsounds controller strokes:** `crates/dawsu-application/src/controller.rs:9-360` implements `ControllerStroke::{Drag, Paint, Spread}` with `VolumeBar` (preserving per-hit differences and `SAVED_VOLUME_FLOOR = 5` under R15 so sounds already quieter than 5% are not pushed lower; silent 0% stays unchanged). `Application::select_box` (`crates/dawsu-application/src/app_editing.rs:281-340`) already supports selecting hits by `(from_ms, to_ms, rows, additive, active_lane)`.
-- **Hitsounds Volume lane UI:** `apps/native/src/timeline.rs:1058-1117, 1783-1905` draws bars via `volume_bars(lanes_data, active_lane)` (`timeline.rs:516`), handles plain bar click/drag via `Action::MomentVolume` (`timeline.rs:1067-1070`), `Shift+drag` / `Ramp` tool via `Action::Pointer` (`timeline.rs:1071-1091`), and double-click numeric entry via `crate::volume_bubble::show` (`timeline.rs:1897`). Legacy LOC ratchet for `timeline.rs` is `1980` (`+25` margin in `crates/dawsu-application/tests/architecture.rs:31`).
-- **Keysounds Velocity lane UI & backend:** `apps/native/src/roll.rs:35, 651-741` currently tracks single selection (`roll.selected: Option<usize>`), single-bar drag (`roll.velocity`), and `Shift+drag` ramp (`roll.ramp`). `crates/dawsu-keysounding/src/editing.rs:284-305` provides `set_velocity` (single value for selected indices); `crates/dawsu-application/src/keysound_session.rs:1598-1610` dispatches `"set_velocity"` and `"velocity_ramp"` with single-step undo snapshots. Legacy LOC ratchets: `roll.rs` `1140`, `main.rs` `1548`, `keysound_session.rs` `2488` (`+25` margin each).
 
 ---
 
@@ -162,38 +151,6 @@ Rounding & clamping: `v'_i.round_ties_even().clamp(item_floor as f64, bounds.max
   - Add pure `pub fn set_velocities(notes: &[KeysoundNote], updates: &[(usize, u8)]) -> Vec<KeysoundNote>` (clamps each to `1..=127`, ignores out-of-bounds indices, leaves all other fields untouched).
   - Add `"set_velocities"` arm in `keysound_session.rs` (one atomic undo snapshot, updates track notes from JSON array `updates: [[index, velocity], ...]`).
   - In `Roll` (`apps/native/src/roll.rs`): add `pub selected_notes: std::collections::BTreeSet<usize>` (synced when `selected` changes or notes are deleted/refreshed). While dragging a handle in Velocity lane, `volume_handles` previews transformed velocities directly over `roll`'s painted bars (with zero backend chatter mid-drag!), and on release emits one `Ask::Send(json!({ "kind": "set_velocities", "trackId": track, "updates": [...] }))` -> single undo step!
-
----
-
-## 4. Tasks (Ordered, with Acceptance Criteria & Verification)
-
-1. **Task 1 — Pure 8-mode transform engine (`crates/dawsu-editor/src/volume_transform.rs`, exported in `crates/dawsu-editor/src/lib.rs`)**
-   - *AC:* All 8 `TransformMode` variants, `ValueBounds::HITSOUNDS` and `ValueBounds::KEYSOUNDS`, `apply_transform`, `transform_mean`, `hud_readout`, and edge cases (`N < 2`, equal timestamps `S == 0`, `NaN`/`Inf`, silent `0%`, sub-5% R15 preservation, clamping `[5..=100]` and `[1..=127]`, `delta_v == 0` identity).
-   - *Verify:* `cargo test -p dawsu-editor volume_transform` (unit tests for every mode & edge case).
-
-2. **Task 2 — Hitsounds backend stroke (`crates/dawsu-application/src/controller_transform.rs` + thin `Application` methods in `app_editing.rs` / `lib.rs`)**
-   - *AC:* `begin_volume_transform` / `update_volume_transform` / `finish_volume_transform` / `cancel_volume_transform` apply live previews from immutable pre-drag snapshot, respect lane scope and R15 5% floor, commit as **1 undo step** (so single `Ctrl+Z` restores exact pre-drag volumes), cancel cleanly on no-op or `Esc`, and bump `view_revision`.
-   - *Verify:* `cargo test -p dawsu-application controller_transform` (integration tests covering all 8 modes, multi-lane scope, 5% floor, no-op cancel, single-step undo/redo).
-
-3. **Task 3 — Keysounds batch velocity mutation (`crates/dawsu-keysounding/src/editing.rs` + `crates/dawsu-application/src/keysound_session.rs`)**
-   - *AC:* `set_velocities` updates arbitrary `(noteIndex, velocity)` pairs clamped to `1..=127`; `"set_velocities"` JSON action commits in **1 Keysounds undo step** (`undo` restores all notes at once).
-   - *Verify:* `cargo test -p dawsu-keysounding set_velocities` and `cargo test -p dawsu-application keysound_session` (unit + session undo/redo test).
-
-4. **Task 4 — Shared Smart Handles UI (`apps/native/src/volume_handles.rs`) + thin hooks in `timeline.rs`, `roll.rs`, `main.rs`**
-   - *AC:* Renders Option B full-lane box + 5 dark handle pills, Option X floating top rail for `< 116 px` boxes, Option A ghost bars + dashed pivot/mean line + floating numeric HUD pill during drag, `Alt` live glyph & mode switching, `Esc`/right-click cancel, marquee selection in both Volume and Velocity lanes, AccessKit labels on all 5 handle pills, and zero regression to `Shift+drag` Ramp, plain bar drag, or double-click volume bubble. All legacy files remain under `architecture.rs` LOC ratchets.
-   - *Verify:* `cargo test -p dawsu-native volume_handles` + `cargo test -p dawsu-application --test architecture`.
-
-5. **Task 5 — Strict `egui_kittest` user-journey suite (`apps/native/src/smoke_tests/volume_handles.rs`)**
-   - *AC:* Drives real UI pointers/modifiers (never bypassing via `Application` mutators):
-     - Marquee drag in Volume lane selects 2+ bars and reveals all 5 accessible handle pills.
-     - Real pointer drags on **Tilt Left**, **Alt + Compress Left**, **Scale Vertically**, **Move Vertically**, **Tilt Right**, **Alt + Compress Right**, **Scale Around Absolute Center**, **Alt + Scale Around Relative Center** produce the exact expected directional volume changes, single `Ctrl+Z` undoes cleanly, and `Esc` mid-drag cancels with clean dirty flag.
-     - Narrow selection (`< 116 px`) renders the floating exterior rail with all 5 handle pills non-overlapping inside viewport bounds.
-     - Keysounds Velocity lane marquee selection + handle drag commits batch velocity update and `Ctrl+Z` undoes cleanly.
-     - Cramped `1024x640` viewport keeps selection box and all 5 handle pills inside bounds with zero error banners.
-   - *Verify:* `cargo test -p dawsu-native --bin dawsu-native smoke_tests::volume_handles -- --nocapture`.
-
-6. **Task 6 — Independent `/ready-review` & full workspace verification gate**
-   - *AC:* Fresh independent reviewer subagent audits diff + untracked files; `node tools/verify-handoff.mjs --auto` passes 100% (Clippy `-D warnings`, all workspace tests + architecture LOC ratchets, `dawsu-native` build).
 
 ---
 

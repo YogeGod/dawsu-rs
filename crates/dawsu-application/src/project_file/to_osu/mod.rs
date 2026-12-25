@@ -154,7 +154,6 @@ impl Plan {
         !self.blocked() && self.difficulties.iter().any(|row| row.chosen)
     }
 
-    /// How many difficulties change in osu!.
     pub fn changed_difficulties(&self) -> usize {
         self.difficulties.iter().filter(|row| row.chosen && row.changes).count()
     }

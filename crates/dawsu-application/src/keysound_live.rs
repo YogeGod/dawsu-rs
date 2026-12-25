@@ -728,7 +728,6 @@ impl Application {
         self.keysound.keysound_live.push_cmd(LiveNoteCmd::SynthNoteOn { track_id: tid, pitch, velocity, clear_prior: true });
     }
 
-    /// Releases a sustained live note on `track_id` (sending NoteOff or release envelope).
     pub(crate) fn live_keysound_note_off(&mut self, track_id: Option<u64>, pitch: u8) {
         let Some(tid) = track_id.or(self.keysound.keysound_history.active_track_id) else { return };
         let pitch = pitch.min(127);
@@ -736,7 +735,6 @@ impl Application {
         self.keysound.keysound_live.push_cmd(LiveNoteCmd::NoteOff { track_id: tid, pitch });
     }
 
-    /// Immediately releases every sustained live Keysounds note across VST3 and built-in/SF engines.
     pub(crate) fn live_keysound_all_notes_off(&mut self) {
         self.live_keysound_vst_all_notes_off();
         self.keysound.keysound_live.push_cmd(LiveNoteCmd::AllNotesOff);

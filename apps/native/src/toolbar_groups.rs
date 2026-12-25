@@ -1,21 +1,12 @@
-//! Resizable toolbar groups (owner, 2026-12-12). Each group in the workspace toolbar has a dotted
-//! grip on its right edge:
-//!
-//! - Drag the grip to the left: the group gets narrower and its labels go (icons with tooltips
-//!   only). Drag it back to the right: the labels come back.
-//! - Double-click the grip: the group shows its labels again.
-//! - The narrow groups are UI settings, not map data: they are saved on release to
-//!   `<data_root>/toolbar-groups.json` with `safe_write`, next to `panel-sizes.json`.
-//!
-//! A narrow group is always icons; a wide one follows the toolbar (Compact toolbar and the
-//! narrow-window steps still make it icons).
+//! Resizable toolbar groups: dragging a group's grip makes it narrow (icons only) or wide, and a
+//! double-click makes it wide. Saved on release in the data folder. A wide group still turns to
+//! icons when the toolbar is compact or the window narrow.
 
 use eframe::egui::{self, Pos2, Rect, Sense, vec2};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// The file the narrow groups are kept in, under the data folder.
 pub const FILE: &str = "toolbar-groups.json";
 /// The grip's hit width; the dotted line is drawn in its middle.
 const GRIP_W: f32 = 6.0;
@@ -91,7 +82,6 @@ pub fn fit_hash(ctx: &egui::Context) -> u64 {
     h.finish()
 }
 
-/// Whether the user made the group `key` narrow (icons only).
 pub fn is_narrow(ctx: &egui::Context, key: &str) -> bool {
     with_state(ctx, |s| s.groups.narrow.contains_key(key))
 }

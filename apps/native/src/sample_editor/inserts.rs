@@ -11,7 +11,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
     ui.vertical(|ui| {
         ui.set_width(INSERTS_WIDTH);
 
-        // Header bar
         ui.horizontal(|ui| {
             let title = ui.label(RichText::new("Inserts (VST3)").strong().size(12.0).color(p.text));
             if snap.shared_with_mixer {
@@ -149,7 +148,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
 
         ui.add_space(4.0);
 
-        // "+ Add VST3 FX" picker
         let can_add = snap.vst3_sidecar_available && !snap.vst3_loading && snap.vst3_slots.len() < MAX_SAMPLE_EDITOR_VST3;
         if snap.available_effects.is_empty() {
             crate::controls::add_enabled(ui, false, egui::Button::new("+ Add VST3 FX").min_size(vec2(INSERTS_WIDTH, 24.0)))

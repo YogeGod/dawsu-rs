@@ -326,7 +326,6 @@ struct FileData {
     settings: SessionSettings,
 }
 
-/// Reads the bytes of a session file.
 pub(crate) fn parse(bytes: &[u8]) -> Result<SessionSettings, String> {
     let data: FileData = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     if data.version != file_version(&data.settings) {
@@ -530,7 +529,6 @@ impl Project {
         let bytes = encode_for(Some(&self.map), &settings)?;
         let folder = self.path.parent().expect("project path has a folder");
         fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-        // A file that is gone holds nothing to protect: it is made again.
         if let Some(expected) = self.expected.as_ref().filter(|_| !matches!(self.path.try_exists(), Ok(false))) {
             match safe_write::replace(&self.path, expected, &bytes, &BackupPolicy::new(folder.join("backups"), 5)).map_err(|e| e.to_string())? {
                 WriteOutcome::Saved { .. } => {}

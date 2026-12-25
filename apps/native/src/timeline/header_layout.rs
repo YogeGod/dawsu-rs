@@ -1,13 +1,6 @@
 //! The lane header's row of controls (Tauri `LaneHeaders`): one layout function both the painter
 //! (`timeline::show`) and the header drag zone (`timeline_dnd::in_lane_reorder_zone`) use, so the
 //! two never drift apart, and the controls at the header's end that it places.
-//!
-//! The header's start is fixed: the number strip, the kind tile, M and S, and a family's fold
-//! arrow. Its end is filled right to left: −, + and the VST tag. The VST tag always shows, and −
-//! on every lane but a family's main lane too narrow for −, the tag and the fold arrow (there −
-//! gives way). + shows only when it fits before the fixed start. On a narrow header a control is
-//! left out rather than drawn over M and S (UX review M1). The + button and then the − button give
-//! way to a lane name that would be cut to a bare "…".
 
 use super::{Action, Row};
 use dawsu_application::Application;
@@ -99,10 +92,9 @@ pub fn header_slots_with_merge(left: f32, time_left: f32, row: &Row, merge_count
 ///
 /// The VST tag is always shown: it is the lane's only drum VST3 bypass control and its only routed
 /// or bypassed sign. − shows too, except on a family's main lane too narrow for −, the tag and the
-/// fold arrow: there − gives way, as the lane menu removes the lane too (owner decision
-/// R-UX-TIMELINE, 2026-12-06). Only a header too narrow for the tag and the arrow alone loses the
-/// arrow (View › Collapse sample layers still folds the layers). + comes next when it fits (the
-/// lane menu adds a layer too).
+/// fold arrow: there − gives way, as the lane menu removes the lane too. Only a header too narrow
+/// for the tag and the arrow alone loses the arrow (View › Collapse sample layers still folds the
+/// layers). + comes next when it fits (the lane menu adds a layer too).
 ///
 /// The lane name comes before + and −: on a row whose name span is under
 /// `NAME_W` (at a 180 px header every name was cut to a bare "…"), + gives way, then −. A
@@ -219,8 +211,7 @@ pub fn mute_solo(
 }
 
 /// The colour step a Ctrl+Alt+wheel notch over a lane, folder, or drum header asks for (down: the
-/// next swatch), or `None`. Ctrl alone zooms elsewhere, so a zoom that strays over the headers no
-/// longer recolors a lane without a word (UX review L9).
+/// next swatch), or `None`. Ctrl alone is `None`, as it zooms over the timeline.
 pub fn header_wheel_step(modifiers: egui::Modifiers, delta_y: f32) -> Option<i32> {
     ((modifiers.ctrl || modifiers.command) && modifiers.alt && delta_y != 0.0).then_some(if delta_y < 0.0 { 1 } else { -1 })
 }

@@ -1,7 +1,6 @@
 # Hitsound pack presets and drum maps (report)
 
-Date: 2026-12-12. Branch `feat/hitsound-pack-presets` (worktree `E:\dev-caches\wt-hs-pack-presets`),
-not merged, not pushed.
+Date: 2026-12-12.
 
 ## TL;DR
 
@@ -22,8 +21,8 @@ not merged, not pushed.
   follows it. dawsu! chose the slots only for Drum-Hitnormal's set, which is keysounds.
 - **No audio is copied.** No pack states a licence, so a preset holds only the mapping, the
   credits and the download link. A test fails if any audio file lands in the preset folder.
-- **Not yet in the app.** The data and its loader live in `dawsu-sound-sets` with tests. Showing
-  them in Drum Map Setup is a separate step and needs your call (open question 1).
+- **In the app:** the sample browser uses the presets for pack names, credits, roles and slots
+  (`crates/dawsu-application/src/media_facets.rs`). A preset list in Drum Map Setup is open question 1.
 
 ## Where it lives and in what format
 
@@ -415,24 +414,3 @@ both Lasse presets find every file in a folder laid out like his starter pack;
    only the `redistribution` field.
 6. **Kick school by default.** There are three kick schools. Recommend: no default; the preset list
    shows each pack's own layout line.
-
-## Plan register
-
-Registered as `PL-HS-PACK-PRESETS` with no source, because the register only accepts a path that
-exists on `main`. After the branch merges, run:
-
-```
-ravenseat plan edit PL-HS-PACK-PRESETS --set '{"sources":[{"path":"docs/plans/2026-12-12-hitsound-pack-presets.md"}]}'
-```
-
-## Next steps
-
-```mermaid
-flowchart TD
-  A[Owner reads this report] --> B{Q1: pack presets in the app?}
-  B -- yes --> C[Queue a task: Apply pack preset in Drum Map Setup]
-  B -- no --> D[Keep data only; open drum maps by hand]
-  A --> G{Q5: ask authors?}
-  G -- yes --> H[Owner contacts midorijeon and Drum-Hitnormal]
-  C --> I[Review and merge feat/hitsound-pack-presets first]
-```

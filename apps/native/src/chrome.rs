@@ -1,6 +1,5 @@
-//! Tauri's chrome pieces in egui, measured from the running Tauri app (`rust/LOOK.md`): the icons,
-//! the black "well" that groups pills, the 26 px pill and icon toggles inside it, the 32 px header
-//! buttons and the 1 × 24 px dividers.
+//! The window's shared pieces: icons, the "well" that groups pills, pill and icon toggles, header
+//! buttons, dividers, switches and dialog frames.
 
 use eframe::egui::{self, Color32, CornerRadius, Sense, Vec2, vec2};
 use std::collections::HashMap;
@@ -164,8 +163,7 @@ pub fn well<R>(ui: &mut egui::Ui, height: f32, add: impl FnOnce(&mut egui::Ui) -
         .inner
 }
 
-/// Tauri's toggle switch (an `input[type=checkbox]` styled as a switch): 28 × 16, grey off, the
-/// light accent on, with a white knob.
+/// A toggle switch, read out as a checkbox.
 pub fn switch(ui: &mut egui::Ui, on: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(28.0, 16.0), Sense::click());
     paint_switch(ui.painter(), rect, on, true);
@@ -210,8 +208,7 @@ impl<'a> Pill<'a> {
     }
 }
 
-/// A pill inside a well (Tauri `.ui-pill`): 4 px corners, `#3a3a41` and the accent when on, the
-/// hover grey under the pointer, 12 px padding with 6 px between icon and text.
+/// A pill inside a [`well`].
 pub fn pill(ui: &mut egui::Ui, p: Pill<'_>) -> egui::Response {
     pill_compact(ui, p, false)
 }
@@ -293,9 +290,8 @@ pub fn icon_button_radius(
     let pal = crate::theme::palette();
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let enabled = ui.is_enabled();
-    // Every state keeps the button's own rect (owner, 2026-12-13: a lit transport button stood out
-    // past the well): the base fill takes `radius`, and lit or hovered only adds a fill inset 2 px
-    // inside it, with the small radius. No stroke, no expansion.
+    // Every state keeps the button's own rect, so a lit button never stands out past the well: lit or
+    // hovered only adds a fill inset 2 px, with no stroke and no expansion.
     squircle_filled(ui.painter(), rect, radius, fill);
     let lit = if on {
         Some(on_fill)
@@ -312,7 +308,6 @@ pub fn icon_button_radius(
     response
 }
 
-/// Configuration for `modal_frame`, matching Tauri's modal/dialog CSS tokens.
 pub struct ModalSpec<'a> {
     pub id: &'a str,
     pub title: &'a str,

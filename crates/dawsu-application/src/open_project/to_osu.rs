@@ -104,7 +104,6 @@ impl Application {
         self.doc_session.project_to_osu.as_ref()
     }
 
-    /// Opens the window for the open project.
     pub fn open_to_osu(&mut self) {
         // A change that was made a moment ago is unsaved work, too.
         self.check_project_now();

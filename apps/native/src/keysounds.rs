@@ -1,7 +1,5 @@
-//! Keysounds mode (MAP.md W3-2): the keysound tracks the backend keeps for the map as a piano roll.
-//! The data is the backend's own summary (`Application::keysounds_action`, the call the Tauri
-//! `keysounds_action` command makes), cached and replaced by each action's answer. The helpers
-//! below are ported from `lib/midi.js`, `lib/rollPaint.js`, `lib/rollSnap.js` and `lib/keysounds.js`.
+//! Keysounds mode: the map's keysound tracks as a piano roll. The data is the backend's own summary,
+//! cached and replaced by each action's answer (`Application::keysounds_action`).
 
 use crate::colour::js_round;
 use eframe::egui::Color32;
@@ -450,7 +448,6 @@ impl SnapScene {
         best.1
     }
 
-    /// helpers.js `snapToActiveGridInScene` (Rust's `TempoMap::snap`).
     fn snap_to_grid(&self, ms: f64) -> f64 {
         let clamped = ms.max(0.0);
         if !self.snap || self.sections.is_empty() {
@@ -481,7 +478,6 @@ impl SnapScene {
         snapped
     }
 
-    /// helpers.js `snapTimeInScene`.
     fn snap_time(&self, ms: f64) -> f64 {
         let clamped = ms.max(0.0);
         if !self.snap {

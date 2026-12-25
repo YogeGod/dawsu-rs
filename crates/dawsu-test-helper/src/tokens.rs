@@ -22,7 +22,6 @@ pub const TOKENS_FILE: &str = "design-tokens.json";
 /// The file `dawsu-helper tokens-css` writes by default.
 pub const CSS_FILE: &str = "dawsu-tokens.css";
 
-/// One colour.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Colour {
     /// `#rrggbb`, or `#rrggbbaa` when not opaque (unmultiplied).
@@ -212,9 +211,8 @@ pub fn base64(bytes: &[u8]) -> String {
     out
 }
 
-/// The first network URL form in `text` (`http://`, `https://`, or a scheme-relative `//` after a
-/// quote or a parenthesis), lowercased; `None` when there is none. A mockup must not load
-/// anything from the network.
+/// A network URL form found in `text` (`http://`, `https://`, or a scheme-relative `//` after a
+/// quote or a parenthesis). A mockup must not load anything from the network.
 pub fn find_network_url(text: &str) -> Option<&'static str> {
     let lower = text.to_ascii_lowercase();
     ["http://", "https://", "\"//", "'//", "(//"].into_iter().find(|form| lower.contains(form))

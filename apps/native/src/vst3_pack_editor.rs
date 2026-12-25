@@ -38,7 +38,6 @@ struct RawCacheEntry {
     raw_layers: Vec<Vec<f32>>,
 }
 
-/// Instrument renders by output file.
 #[derive(Debug, Default)]
 pub struct PreviewCache {
     raw: Vec<RawCacheEntry>,
@@ -114,7 +113,6 @@ pub(super) fn next_render(dialog: &PackDialog) -> Option<PackFile> {
     current.or_else(|| dialog.preview_cache.has_room().then(|| dialog.live_plan().into_iter().find(missing)).flatten())
 }
 
-/// Renders one more sound in the background when nothing else runs.
 pub(super) fn render_next(app: &mut Application, dialog: &mut PackDialog) {
     if app.drum_vst().is_none() || app.vst3_pack_preview_running() || app.sample_preset_job_running() {
         return;
@@ -145,7 +143,6 @@ pub(super) fn audition(app: &mut Application, dialog: &mut PackDialog) {
     dialog.play_when_ready = true;
 }
 
-/// Keeps the Sample Editor on the current sound once it is rendered.
 pub(super) fn sync(ctx: &egui::Context, app: &mut Application, dialog: &mut PackDialog) {
     let Some(file) = dialog.current_file() else {
         dialog.play_when_ready = false;

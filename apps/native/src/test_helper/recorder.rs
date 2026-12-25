@@ -1,6 +1,5 @@
-//! "Record a bug" on the egui side (plan 3.5, S4). The owner drags a box first, then presses
-//! Record (owner decision Q-A); only that box is recorded, for the next 5 s. There is no
-//! always-on buffer.
+//! "Record a bug" on the egui side. The user drags a box first, then presses Record; only that box is
+//! recorded, for the next 5 s. There is no always-on buffer.
 //!
 //! The egui thread only asks for pictures and hands them on: each screenshot callback does one
 //! `try_send` into a `sync_channel(4)` and counts a picture that finds no room as dropped. The
@@ -175,7 +174,6 @@ pub(crate) enum Refused {
     TooLarge,
 }
 
-/// A recording in progress.
 #[cfg(feature = "test-helper")]
 pub(crate) struct Recording {
     pub(crate) box_points: Rect,

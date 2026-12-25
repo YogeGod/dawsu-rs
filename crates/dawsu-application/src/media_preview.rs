@@ -335,7 +335,6 @@ impl Application {
         (elapsed_ms < dur_ms).then_some((elapsed_ms, dur_ms))
     }
 
-    /// Current snapshot of the Media Previewer for UI rendering.
     pub fn media_preview_snapshot(&self) -> Option<MediaPreviewSnapshot> {
         let key = self.playback.media_preview.active_key.clone()?;
         let playback = self.media_preview_playback();

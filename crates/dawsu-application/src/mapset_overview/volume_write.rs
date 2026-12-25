@@ -1,5 +1,4 @@
-//! P3-05 S5a: the reviewed "Write volume curves" path
-//! (`docs/plans/2026-12-04-p3-05-volume-automation.md` § 3.5 "Write" and § 8.1 M4, M5, M8).
+//! The reviewed "Write volume curves" path.
 //!
 //! Curves reach the `.osu` files only here, through the existing output review: the plan is built
 //! on the review worker (`Application::review_job`), shown in the change review, and written by
@@ -161,7 +160,7 @@ pub(crate) fn plan_volume_write(
 
 /// The review line of one written difficulty: its counts, then every sound too close to the
 /// sound before by raw time, split into those that play their cluster's first volume and those
-/// that keep their volume (owner decision 2026-12-05, R-RV-PACK1 choice 2).
+/// that keep their volume.
 fn raster_detail(name: &str, out: &Raster) -> String {
     let mut line = format!(
         "{name}: {} green lines added, {} green lines edited, {} object lines changed; {} sounds before the first timing line keep their volume.",

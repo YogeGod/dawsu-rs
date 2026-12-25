@@ -2,7 +2,7 @@
 
 Source: four computer-use test runs on test build 3 (commit 0b316302, branch `feat/gui-test-helper`), 2026-12-11 15:46-16:58. Full log: the findings file (`build3-test-findings.md`, items 1-102).
 
-This doc holds the **look, wording and feel** findings: things that work, but confuse, hide or slow the user. Broken behaviour is in the bug plan: [2026-12-11-build3-bug-fixes.md](2026-12-11-build3-bug-fixes.md). Every finding id is in exactly one of the two docs. The index at the end of the bug plan lists all ids.
+This doc holds the **look, wording and feel** findings: things that work, but confuse, hide or slow the user. Broken behaviour is in the bug plan: [2026-12-11-build3-bug-fixes.md](2026-12-11-build3-bug-fixes.md). Every open finding id is in exactly one of the two docs. The index at the end of the bug plan lists all ids.
 
 Status words: **idea** (not planned yet), **queued** (a queue task exists), **owner** (needs an owner decision first).
 
@@ -63,7 +63,6 @@ Helper and mascot overlap (4, 5, 22, 32, 49, 82 and the UI-feel list) is in the 
 | 26 | Drums mode lane names "Kick 2", "Snare 2", "Closed Hat 2" with no "1" lanes. | Number only when there are two of one kind; otherwise "Kick". | idea |
 | 16 | After "Show 12 default lanes": "* Normal" and "Normal" side by side, the second ones have no icon. | Add a tooltip and a small label: "* = used in this map", "(default)" for the default lane. | idea |
 | 29 | The Revert confirm does not say unsaved changes are lost. | "Revert to the last save? Your unsaved changes are lost." (The grey "Revert mapset to original" is in the bug plan.) | idea |
-| 46 (helper) | After a pick, status says `Pointing at: Unknown "Snap 1/4"`. | Drop the raw role name: `Pointing at: "Snap 1/4"`. | idea |
 
 ## D. Controls that look like something else
 
@@ -92,17 +91,11 @@ Helper and mascot overlap (4, 5, 22, 32, 49, 82 and the UI-feel list) is in the 
 | 51 | Quantize dialog shows only "Strength (%)", not the grid it snaps to. | Add "Grid: 1/4 (from the snap setting)". | idea |
 | 25 | After "Used lanes only", the "Show 12 default lanes" link is gone; the way back is only in View > Lanes. | Keep a "Show all lanes" link at the lane list bottom in both states. | idea |
 
-## F. Test helper (test builds and the planned beta helper)
-
-These live on branch `feat/gui-test-helper`.
+## F. Test helper
 
 | Id | Finding | Fix idea | Status |
 |---|---|---|---|
-| 45 | "What to test" list shows about 2 steps at a time. | Already an idea in the queue: R-HELPER-LIST-HEIGHT (with a mockup). | queued |
-| 48 | The ✗ fail mark gets no mascot reaction (a ✓ does). | Add a "step failed" quip set (sympathetic tsundere). | idea |
-| 47 | The first click on "Point at it" at its top edge did nothing. | Use the full button rect for the click area. | idea |
-| (no id) | Mockup thumbnail is about 120 px wide and does not open bigger on click. | Click opens the PNG in a larger window. | idea |
-| (no id) | No pink thinking dots above the mascot. | Add three bouncing dots while Claude is thinking. | idea |
+| 47 | The first click on "Point at it" at its top edge did nothing. Not reproduced later: a click at every edge worked at 1x, 1.25x and 1.5x. | Use the full button rect for the click area. | idea |
 
 ## G. Not confirmed (check by eye before planning)
 

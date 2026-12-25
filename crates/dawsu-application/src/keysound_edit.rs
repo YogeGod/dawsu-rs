@@ -1,5 +1,4 @@
-//! Focused Keysounds note-editing handlers for Cubase Key Editor shortcuts and Scissor split,
-//! extracted from `keysound_session.rs` to stay cleanly under the workspace LOC cap.
+//! Note edits of the Keysounds roll: Scissor split, and the nudge and velocity shortcuts.
 
 use crate::Application;
 use dawsu_keysounding::editing;

@@ -1,6 +1,5 @@
-//! osu!catch in the map preview, the simple version (owner decision, 22 December 2026): fruits,
-//! droplets and bananas fall to the line where the catcher stands, and each one lights up there
-//! when its hitsound plays. No skin and no catcher.
+//! osu!catch in the map preview: fruits, droplets and bananas fall to the line where the catcher
+//! stands, and each one lights up there when its hitsound plays. No skin and no catcher.
 
 use super::{Model, Object, PLAYFIELD, SCREEN, clamp01, colour, combo_colour, white};
 use eframe::egui::{self, Pos2, Stroke};

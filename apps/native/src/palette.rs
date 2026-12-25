@@ -1,6 +1,5 @@
-//! The command palette (MAP.md W2-3), opened with Ctrl+K as in the Tauri app: every command of the
-//! editor's catalogue, found by label, menu or shortcut, ranked by `scoreMatch` ported from
-//! `ui/src/lib/commandPalette.js`.
+//! The command palette, opened with Ctrl+K: every command of the editor's catalogue, found by label,
+//! menu or shortcut, ranked by `score_match`.
 
 use dawsu_application::Application;
 use eframe::egui;
@@ -77,8 +76,7 @@ fn score_token(label: &[char], group: &[char], shortcuts: &str, token: &str) -> 
 /// `scoreMatch`: how well `query` finds the command `label` in menu `group` with shortcuts `keys`;
 /// 0 when it does not. An empty query matches everything (1).
 pub fn score_match(label: &str, group: &str, keys: &[&str], query: &str) -> i64 {
-    // JS `toLowerCase` and `\s` both cover Unicode; the palette's text is BMP-only, so one JS index
-    // is one char here.
+    // Lowercase and whitespace follow Unicode; label and group positions count chars, not bytes.
     let query = query.trim().to_lowercase();
     if query.is_empty() {
         return 1;
@@ -105,7 +103,6 @@ pub fn score_match(label: &str, group: &str, keys: &[&str], query: &str) -> i64 
         }
         total += score;
     }
-    // JS `Math.round` on a positive value.
     (total as f64 / tokens.len() as f64).round() as i64 + bonus
 }
 
@@ -132,9 +129,8 @@ pub fn entries(app: &Application) -> Vec<Entry> {
 /// `MAX_RECENT`: the palette remembers this many commands.
 pub const MAX_RECENT: usize = 8;
 
-/// `filterAndRank`: with no query, the recent commands first (most recent first), then the rest
-/// in catalogue order; with one, the matches best first, a recent one before an equal match.
-/// (Every native entry can run, so Tauri's enabled-first tie-break never applies.)
+/// With no query, the recent commands first (most recent first), then the rest in catalogue order;
+/// with one, the matches best first, a recent one before an equal match.
 pub fn rank<'a>(entries: &'a [Entry], query: &str, recent: &[String]) -> Vec<&'a Entry> {
     let query = query.trim();
     let recent_pos = |id: &str| recent.iter().position(|r| r == id).unwrap_or(usize::MAX);
@@ -159,7 +155,6 @@ pub fn record_recent(recent: &[String], id: &str) -> Vec<String> {
     std::iter::once(id.to_string()).chain(recent.iter().filter(|r| *r != id).cloned()).take(MAX_RECENT).collect()
 }
 
-/// Where the recent commands are kept (Tauri keeps them in its localStorage).
 fn recent_file() -> std::path::PathBuf {
     crate::prefs::data::folder().join("palette-recent.json")
 }
@@ -231,7 +226,6 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
             ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 0.0;
 
-            // Search bar (#1c1c1f, padding 12 14, 16x16 Search icon, 14 px input, Esc chip).
             let search_resp = egui::Frame::new()
                 .fill(p.chrome)
                 .corner_radius(egui::CornerRadius { nw: crate::theme::DIALOG, ne: crate::theme::DIALOG, sw: 0, se: 0 })
@@ -281,7 +275,6 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
             let sr = search_resp.response.rect;
             ui.painter().line_segment([egui::pos2(sr.left(), sr.bottom() - 0.5), egui::pos2(sr.right(), sr.bottom() - 0.5)], egui::Stroke::new(1.0, p.border));
 
-            // Command list (padding 6, gap 2, 34 px rows, active accent-tinted panel + 1 px #5ac8fa + 6x6 dot).
             egui::Frame::NONE.inner_margin(egui::Margin::same(6)).show(ui, |ui| {
                 ui.set_width((width - 12.0).max(160.0));
                 egui::ScrollArea::vertical().id_salt("command-palette-list").max_height(list_max_h).auto_shrink([false, true]).show(ui, |ui| {

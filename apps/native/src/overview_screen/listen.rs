@@ -11,9 +11,7 @@ use dawsu_application::mapset_overview::{DiffSummary, RowStatus};
 use eframe::egui::{self, Pos2, Rect, Sense, vec2};
 use std::path::Path;
 
-/// The speaker button's size.
 const SIZE: f32 = 26.0;
-/// The speaker's hover text.
 pub(crate) const S_TOOLTIP: &str =
     "Listen to this difficulty only. Plays the saved file. A lane solo in the editor also silences its other lanes. Key: S on the selected row.";
 /// The speaker's hover text on the open row, where it is off.
@@ -54,9 +52,8 @@ fn toggle(app: &Application, path: &Path, is_open: bool) -> Option<Ask> {
     Some(Ask::Solo((solo != Some(path)).then(|| path.to_path_buf())))
 }
 
-/// Draws the speaker button around `centre` and returns a solo ask:
-/// `Some(path)` solos the row, `None` (on the lit row) goes back to the open difficulty. It is off
-/// on the open row, which is heard with its unsaved edits whenever nothing is soloed.
+/// Draws the speaker button around `centre` and returns its solo ask (see `toggle`). It is off on
+/// the open row.
 pub(crate) fn button(ui: &egui::Ui, app: &Application, centre: Pos2, diff: &DiffSummary, is_open: bool) -> Option<Ask> {
     let p = crate::theme::palette();
     let rect = Rect::from_center_size(centre, vec2(SIZE, SIZE));

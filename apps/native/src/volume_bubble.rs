@@ -1,9 +1,6 @@
-//! The volume bubble (Tauri `lib/volumeBubble.js`, `VolumeBubble.svelte`): over the volume lane,
-//! the bar under the pointer shows its volume and time above it; a double-click on a bar opens a
-//! box to type the volume, Enter (or a click away) sets it, Escape leaves it.
-//!
-//! The bubble reads the bar native draws, each moment's loudest hit; Tauri's picks the hit of the
-//! visible or active lane (`visibleVolumeLanes`), which native's volume lane does not split by.
+//! The volume bubble: the bar under the pointer (each moment's loudest hit) shows its volume and
+//! time above it. A double-click opens a box to type the volume: Enter or a click away sets it,
+//! Escape leaves it.
 
 use crate::colour::js_round;
 use eframe::egui::{self, Align2, Pos2, Rect, RichText};
@@ -47,7 +44,6 @@ pub fn nearest(bars: &[(f64, i32)], ms: f64, tolerance: f64) -> Option<(f64, i32
     bars.iter().copied().filter(|(t, _)| (t - ms).abs() < tolerance).min_by(|a, b| (a.0 - ms).abs().total_cmp(&(b.0 - ms).abs()))
 }
 
-/// The box being typed in: the moment, its volume and the text.
 #[derive(Clone, Default)]
 struct Editing {
     bar: Option<(f64, i32)>,
@@ -100,7 +96,6 @@ pub fn show(
                                 }
                                 ui.label("%");
                                 if edit.lost_focus() {
-                                    // Escape leaves the volume; Enter or a click away sets it (Tauri's blur commits).
                                     if !ui.input(|i| i.key_pressed(egui::Key::Escape))
                                         && let Some(value) = parse_volume_input(&editing.draft).filter(|v| *v != volume)
                                     {

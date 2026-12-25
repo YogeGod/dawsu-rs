@@ -1,16 +1,6 @@
-//! The helper's mascot: the owner's drum (owner design 2026-12-11, `dawsu-mascot.zip`). Every
-//! helper state has its own face (owner decision 2026-12-11, six cutouts). At rest the drawn arms
-//! alternate strikes. The pointer on it rolls its eyes up (tongue out), it holds a magnifier
-//! while Claude answers, cries while a bug records, is angry while "Point at it" waits, and shows
-//! two short reactions over the state's face, happy tears when a bug is saved and a grin when a
-//! "What to test" step passes ([`Reaction`]).
-//! On top of the face, small code motion keeps it alive and a bit goofy (owner request 2026-12-11,
-//! "Konosuba-like, tiny movements in between"): it bobs to the stick beat, squashes on each hit and
-//! springs back, breathes, leans toward the hitting stick, sways slowly, and every few seconds does
-//! a random little double hop. Every state moves in its own way ([`Mood`]): a slow beat with a
-//! tilting head while thinking, fast drumming while a bug records, tiptoes toward the pointer while
-//! "Point at it" waits. Hovering perks it up after a wiggle, a click makes it jump, dragging swings
-//! it, a reply bounces it, and a reaction hops, squashes and settles.
+//! The helper's mascot, a drum. Every helper state has its own face and its own way of moving
+//! ([`Mood`]); a [`Reaction`] shows over it for a moment. Hovering, clicking, dragging and a reply
+//! move it too.
 //! It moves on every frame the app draws anyway (mouse, playback) and asks for 60 frames per second
 //! of its own only while the owner is active, the helper is open or Claude is thinking; an idle app
 //! stays idle. Pictures load with the `image` crate the app already uses (no `egui_extras`), once
@@ -133,7 +123,6 @@ pub(crate) enum Reaction {
 }
 
 impl Reaction {
-    /// This reaction's face.
     pub(crate) fn face(self) -> Face {
         match self {
             Reaction::BugSaved => Face::BugSaved,

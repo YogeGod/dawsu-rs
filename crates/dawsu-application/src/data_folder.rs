@@ -1,6 +1,5 @@
 //! Where dawsu! keeps its own data (`%LOCALAPPDATA%\dawsu-rs` on Windows), and the one override
-//! a test build sets so that it runs on its own profile (owner decision 2026-12-11, "Reset once
-//! per new build"). Without the override nothing changes.
+//! a test build sets so that it runs on its own profile.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

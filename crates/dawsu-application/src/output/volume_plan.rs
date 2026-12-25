@@ -1,7 +1,5 @@
-//! P3-05 S5a: the volume-only `WritePlan` the reviewed "Write volume curves" path applies
-//! (`docs/plans/2026-12-04-p3-05-volume-automation.md` § 8.1 M8).
+//! The volume-only `WritePlan` of the reviewed "Write volume curves" path.
 //!
-//! A child module of `output` so it can build `PlannedFile`s and reach the plan's private fields.
 //! Each file's `expected` bytes and baseline are the on-disk file read at plan time, so the
 //! pre-write verification in `WritePlan::apply` checks the rasterizer's output against the disk:
 //! red lines and hit objects unchanged, the file re-reads byte-identical, and it plays what the

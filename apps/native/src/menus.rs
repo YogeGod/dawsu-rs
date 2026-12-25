@@ -17,7 +17,6 @@ pub enum Ask {
     PlaybackStart(dawsu_application::presentation::PlaybackStart),
     /// Undo (`true`) or Redo (`false`) routed to the Keysounds piano roll while in Keysounds mode.
     KeysHistory(bool),
-    /// A row whose Tauri version opens a window the native app has: its id.
     Window(&'static str),
 }
 
@@ -143,8 +142,7 @@ const KEYSOUNDS_SAFE: [&str; 34] = [
 /// Tauri's `PLAYBACK_SPEEDS`.
 const SPEEDS: [f64; 6] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5];
 
-/// A menu row that switches a setting on or off (Tauri's `["toggle", ...]` and `["panel", ...]`
-/// rows): its state now, or `None` for any other row.
+/// The state now of a menu row that switches a setting on or off, or `None` for any other row.
 pub(crate) fn toggle(app: &Application, id: &str) -> Option<bool> {
     let p = app.preferences();
     Some(match id {
@@ -176,7 +174,6 @@ pub(crate) fn toggle(app: &Application, id: &str) -> Option<bool> {
     })
 }
 
-/// Sets a toggle row's setting as the Tauri action of the same name does.
 pub(crate) fn set_toggle(app: &mut Application, id: &str, on: bool) {
     match id {
         "defaultHitsoundMode" => app.set_default_hitsound_mode(on),
@@ -282,7 +279,6 @@ pub struct Rules {
     pub overview: bool,
 }
 
-/// Whether a menu row is enabled (Tauri `menuRules`, `keysoundsSafe` and `keysoundsOff` in `menus.js` / `commands.js`).
 pub fn enabled(id: &str, has_map: bool, r: &Rules) -> bool {
     if r.overview && !overview_allows(id) {
         return false;
@@ -400,7 +396,6 @@ pub fn bar_width(ui: &egui::Ui) -> f32 {
     (labels + gaps + 2.0).ceil()
 }
 
-/// Renders the menu bar.
 pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<Ask> {
     let mut ask = None;
     for (title, rows) in MENUS {

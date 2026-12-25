@@ -1,6 +1,4 @@
-//! The timing grid as Tauri draws it (`drawTimingGrid`, `sectionBars` and `musicalBarStride` in
-//! `ui/src/editor/canvas.js`; `snapColours`, `snapTickHeights` and `reducedDivisor` in
-//! `helpers.js`): the marks one pass makes over a band, for the ruler or for the rows under it.
+//! The timing grid: the marks one pass makes over a band, for the ruler or for the rows under it.
 
 use dawsu_application::Document;
 use eframe::egui::Color32;

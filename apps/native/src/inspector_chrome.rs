@@ -1,9 +1,6 @@
-//! Cubase-inspired Inspector chrome primitives styled to `shadcn-egui` `byHD6g8iA` dark tokens
-//! derived dynamically from [`crate::theme::palette()`]:
-//! - Full-width elevated collapsible section bars ([`cubase_section`]) with stable persistence IDs
-//!   and integrated [`crate::dock::Dock`] drag initiation (no floating `⠿` grip overlap).
-//! - Single-undo-step custom sliders ([`hit_volume_slider`], [`cyan_slider_f32`],
-//!   [`cyan_slider_u8`]) with zero-width NaN guards, AccessKit `Role::Slider`, and keyboard steps.
+//! The Inspector's section bars and sliders. Section bars keep a stable ID, so their open state
+//! survives a changing title. A slider drag is one undo step; sliders guard against zero width
+//! (NaN), take keyboard steps and tell AccessKit they are sliders.
 
 use crate::dock::{Dock, Section};
 use crate::theme;
@@ -39,7 +36,6 @@ impl InspectorMode {
     }
 }
 
-/// Configuration for one Cubase-style collapsible Inspector section bar.
 pub struct SectionHeaderSpec<'a> {
     /// Stable persistence ID (never embed dynamic hit counts here).
     pub id: &'a str,
@@ -97,7 +93,6 @@ pub fn cubase_section(ui: &mut egui::Ui, spec: SectionHeaderSpec<'_>, mut dock: 
         ui.painter().vline(bar_rect.left() + 1., bar_rect.top() + 6. ..=card.bottom() - 6., Stroke::new(if selected { 3. } else { 2. }, accent));
     }
 
-    // Left chevron indicator.
     let chev_name = if open { "ChevronDown" } else { "ChevronRight" };
     let chev_tint = if open { accent } else { p.secondary };
     if selected && open && !resp.hovered() {
@@ -108,7 +103,6 @@ pub fn cubase_section(ui: &mut egui::Ui, spec: SectionHeaderSpec<'_>, mut dock: 
         ui.painter().image(tex.id(), chev_r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), chev_tint);
     }
 
-    // Right-aligned section icon (optional).
     let right_reserve = if let Some(icon_name) = spec.icon
         && let Some(tex) = crate::chrome::icon(ui.ctx(), icon_name)
     {

@@ -42,7 +42,6 @@ impl MomentState {
     }
 }
 
-/// What a part holds.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Held {
     Moment(MomentState),
@@ -119,7 +118,6 @@ pub(crate) struct Inputs<'a> {
     pub roll_back: bool,
 }
 
-/// The result of Save's compile with roll-back.
 pub(crate) struct Rolled {
     pub out: OsuFile,
     /// The final compile input: the drawn hits with every left-out part rolled back.

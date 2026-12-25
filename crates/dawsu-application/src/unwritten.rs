@@ -1,6 +1,6 @@
-//! The moments Save left out of the `.osu`, kept in dawsu!'s project so they come back on reopen
-//! (F052; Yoge, 2026-11-19/20). Like gain recovery, a record is staged before the `.osu` write and
-//! promoted after it, and names each part by its object's ordinal in the written file.
+//! The moments Save left out of the `.osu`, kept in dawsu!'s project so they come back on reopen.
+//! Like gain recovery, a record is staged before the `.osu` write and promoted after it, and names
+//! each part by its object's ordinal in the written file.
 
 use super::Document;
 use super::gain_recovery::follow::{Key, Plays, Point, hit_points, matched, numbers, times_now};

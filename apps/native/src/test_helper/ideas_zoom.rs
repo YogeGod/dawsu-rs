@@ -26,8 +26,7 @@ pub(crate) fn area_id() -> egui::Id {
     egui::Id::unique("dawsu-test-helper-idea-zoom")
 }
 
-/// The dimmed layer under the picture, over the whole window. It takes the clicks outside the
-/// picture, so they never reach the editor.
+/// The dimmed layer under the picture, which takes the clicks outside it.
 pub(crate) fn backdrop_id() -> egui::Id {
     egui::Id::unique("dawsu-test-helper-idea-zoom-backdrop")
 }

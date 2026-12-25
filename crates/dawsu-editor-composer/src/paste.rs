@@ -1,5 +1,3 @@
-//! Copy and paste of hits.
-
 use crate::{Composer, HitKey, default_mode, destination_at};
 use dawsu_foundation::{CustomIndex, SampleIdentity, SongTime, Sound};
 use dawsu_hitsounding::{Hitsounds, MomentId};

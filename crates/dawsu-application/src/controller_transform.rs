@@ -1,6 +1,4 @@
 //! Hitsounds Volume-lane smart-handle transform stroke (Cubase 8 vertical modes).
-//!
-//! Lives in its own module so `controller.rs` and `app_editing.rs` stay within LOC budgets.
 //! Stored inside `ControllerStroke::Transform` so `is_stroke_open()`, `cancel_controller_stroke()`,
 //! `cancel_open_tool_stroke()`, and menu busy gating automatically cover active handle drags.
 

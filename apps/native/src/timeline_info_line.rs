@@ -35,7 +35,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         ui.set_min_height(20.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
-            // Time / count
             ui.label(RichText::new("Time").size(10.5).color(p.muted));
             let time_text = match sel {
                 Some(s) if s.count == 1 => format_clock(s.start),
@@ -45,7 +44,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             ui.label(RichText::new(time_text).size(11.0).monospace().color(if sel.is_some() { p.text } else { p.muted }));
             ui.separator();
 
-            // Lane
             ui.label(RichText::new("Lane").size(10.5).color(p.muted));
             ui.label(RichText::new(&lane_label).size(11.0).strong().color(p.text));
             ui.separator();
@@ -74,7 +72,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             }
             ui.separator();
 
-            // Set & Sample
             ui.label(RichText::new("Set").size(10.5).color(p.muted));
             ui.label(RichText::new(set_label).size(11.0).color(p.secondary));
             ui.separator();

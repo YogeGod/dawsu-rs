@@ -15,7 +15,6 @@ fn def(id: &str, description: &str) -> CommandDefinition {
     CommandDefinition::new(id, description)
 }
 
-// History (Responsibilities 1-2).
 pub fn undo() -> CommandDefinition {
     def("undo", "Undo").keys(&[K::new(Key::Z, CTRL)]).cubase("Edit|Undo")
 }
@@ -23,7 +22,6 @@ pub fn redo() -> CommandDefinition {
     def("redo", "Redo").keys(&[K::new(Key::Y, CTRL), K::new(Key::Z, CTRL | SHIFT)]).cubase("Edit|Redo")
 }
 
-// Clipboard and selection (Responsibilities 3, 3a).
 pub fn copy() -> CommandDefinition {
     def("copy", "Copy").keys(&[K::new(Key::C, CTRL)]).cubase("Edit|Copy")
 }
@@ -46,7 +44,6 @@ pub fn deselect() -> CommandDefinition {
     def("deselect", "Select nothing").keys(&[K::new(Key::A, CTRL | SHIFT), K::plain(Key::Escape)]).cubase("Edit|Select None")
 }
 
-// Snap (Responsibilities 4, 4a).
 pub fn snap_toggle() -> CommandDefinition {
     def("snap", "Snapping on / off").keys(&[K::plain(Key::J)]).cubase("Edit|Snap On/Off")
 }
@@ -59,7 +56,6 @@ fn snap_to(n: u32) -> CommandDefinition {
 /// "snap1" to "snap9": snap to 1/N, one handler taking N (CS-17).
 pub const SNAP_TO: CommandFamily = CommandFamily { prefix: "snap", from: 1, to: 9, define: snap_to };
 
-// Zoom and grid seeking (Responsibility 4).
 pub fn zoom_in() -> CommandDefinition {
     def("zoomIn", "Zoom in").keys(&[K::plain(Key::H)]).cubase("Zoom|Zoom In")
 }
@@ -79,7 +75,6 @@ pub fn seek_forward_far() -> CommandDefinition {
     def("seekForwardFar", "Playhead forward four grid lines (osu! keys: Shift+Right, Shift+wheel down)").osu(&[K::new(Key::Right, SHIFT)])
 }
 
-// Locators (Responsibility 5).
 pub fn cycle() -> CommandDefinition {
     def("cycle", "Cycle between the L and R locators").keys(&[K::plain(Key::L), K::plain(Key::NumPadDivide), K::plain(Key::Slash)]).cubase("Transport|Cycle")
 }
@@ -102,7 +97,6 @@ pub fn set_right() -> CommandDefinition {
     def("setRight", "Set the right locator at the playhead").keys(&[K::new(Key::NumPad2, CTRL)]).cubase("Transport|Set Right Locator")
 }
 
-// Bookmarks (Responsibility 5).
 pub fn add_bookmark() -> CommandDefinition {
     def("addBookmark", "Add a bookmark at the playhead").keys(&[K::new(Key::B, CTRL)]).cubase("Transport|Insert Marker")
 }

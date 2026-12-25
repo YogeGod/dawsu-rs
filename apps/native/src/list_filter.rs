@@ -303,7 +303,6 @@ pub fn empty_notice(ui: &mut egui::Ui, query: &str) {
     ui.label(RichText::new(format!("No matches for \"{query}\"")).small().color(p.muted));
 }
 
-/// Ensure PopupCloseBehavior is easy to keep aligned across menu call sites.
 pub fn stay_open_menu_config() -> egui::containers::menu::MenuConfig {
     egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
 }

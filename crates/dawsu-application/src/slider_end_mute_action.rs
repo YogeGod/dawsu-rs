@@ -1,8 +1,5 @@
-//! Open-difficulty 1-click "Mute empty slider ends" action (Wave 2 Task 4).
-//!
-//! Kept in its own focused module so `app_editing.rs` stays under the workspace LOC ratchet.
-//! Delegates eligibility & muting to `dawsu_hitsounding::slider_end_mute` so Export and the
-//! Difficulty Inspector share one source of truth.
+//! "Mute empty slider ends" for the open difficulty, by the rule Export also uses
+//! (`dawsu_hitsounding::slider_end_mute`).
 
 use crate::Application;
 use dawsu_hitsounding::slider_end_mute::{apply_slider_end_mutes, default_open_diff_mute_options, find_unmuted_empty_slider_ends};

@@ -1,8 +1,7 @@
-//! P3-05 S6: the volume curve under the unfolded Overview row. The row's Volume button unfolds it;
-//! there the mapper draws that difficulty's volume by hand: click to add a point, drag to move it
-//! (`Shift` keeps its time, `Escape` cancels), right-click to delete, double-click to switch Ramp
-//! and Step. Values stay in 6-100 % (P3-05 § 8.1 M1). Behind the curve stand the hits with the
-//! volume they play at, and the main difficulty's curve as a dashed line.
+//! The volume curve under the unfolded Overview row. The row's Volume button unfolds it; there the
+//! mapper draws that difficulty's volume by hand (gestures: `HINT`). Values stay in 6-100 %. Behind
+//! the curve stand the hits with the volume they play at, and the main difficulty's curve as a
+//! dashed line.
 //!
 //! The lane only edits the curves state in `dawsu-application` (one `CurveEdit` per gesture, one
 //! undo step); no `.osu` file changes. Every point is placed by hand: nothing is read from the

@@ -165,8 +165,7 @@ impl RebuildKitPreview {
 }
 
 impl DrumView {
-    /// Inspects the loaded Drum VST3 (preferring live `NOTENAMES`, then live Cradle/GGD state
-    /// snapshot, then bundled preset fallback) and returns a grouped checklist preview.
+    /// Reads the loaded Drum VST3's kit pieces as a grouped checklist, without changing the drum map.
     pub fn preview_rebuild_from_instrument(
         &mut self,
         app: &mut Application,
@@ -190,7 +189,6 @@ impl DrumView {
         {
             return Ok(super::confirmed::checklist(map, plugin_name));
         }
-        // Tier 1: Live VST3 `NOTENAMES`.
         let note_names: Vec<(u8, String)> = if refresh_live {
             app.drum_vst_note_names().unwrap_or_else(|_| app.cached_drum_vst_note_names().to_vec())
         } else {
@@ -209,7 +207,6 @@ impl DrumView {
             }
         }
 
-        // Tier 2: Live Cradle/GGD VST3 component state snapshot.
         let state_b64 = fresh_state.or_else(|| app.cached_drum_vst_state_b64().map(str::to_owned));
         if let Some(b64) = state_b64.as_deref()
             && let Some(cradle) = parse_cradle_state_b64(b64)
@@ -228,7 +225,6 @@ impl DrumView {
             });
         }
 
-        // Tier 3: Bundled fallback preset (`match_instrument_kit`).
         let (matched_name, art) = match_instrument_kit(&plugin_name);
         let groups = groups_from_articulations(&art);
         let suggested_preset_name = if plugin_name == "Drum VST3" { matched_name.to_string() } else { plugin_name.clone() };
@@ -419,9 +415,8 @@ impl DrumView {
         Ok(BuiltKitSummary { source: preview.source.as_str(), kit_name, row_count })
     }
 
-    /// Builds and activates a full per-diff `DrumMap` from the loaded VST3 drum instrument using
-    /// the 3-tier source priority (live `NOTENAMES` -> live Cradle/GGD state -> bundled preset)
-    /// and default exclusion filtering (omitting chokes unless requested, misc. snare, and flex).
+    /// Builds and activates this difficulty's `DrumMap` from the loaded Drum VST3, leaving out misc.
+    /// snare, flex and (unless `include_chokes`) chokes.
     pub fn build_from_instrument(
         &mut self,
         app: &mut Application,
