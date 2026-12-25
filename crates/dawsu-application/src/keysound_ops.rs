@@ -220,6 +220,7 @@ impl CueClipCache {
         let (tx, rx) = mpsc::channel();
         let work = keys.clone();
         let spawned = std::thread::Builder::new().name("keysound-cue-synth".into()).spawn(move || {
+            let mut decoded = crate::keysound_session::DecodedSamples::default();
             for key in work {
                 let clip = match &key.source {
                     ClipSource::Synth => crate::keysound_session::synth_note_clip(key.pitch, 127, f64::from(key.len_ms)),
@@ -232,7 +233,8 @@ impl CueClipCache {
                             })
                         });
                         inst.and_then(|i| {
-                            crate::keysound_session::render_soundfont_chord(&i, *preset_index, &[key.pitch], 127, f64::from(key.len_ms), 48_000).ok()
+                            crate::keysound_session::render_soundfont_chord(&i, *preset_index, &[key.pitch], 127, f64::from(key.len_ms), 48_000, &mut decoded)
+                                .ok()
                         })
                         .filter(|samples| !samples.is_empty())
                         .map(|samples| Arc::new(AudioClip { samples, channels: 2, sample_rate: 48_000 }))

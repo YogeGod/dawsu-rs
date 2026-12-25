@@ -160,7 +160,7 @@ fn preview_note(app: &mut Application, track_id: Option<u64>, payload: &Value) -
     {
         let preset_index = track_meta.as_ref().map_or(0, |m| m.4);
         if let Ok(inst) = load_cached_soundfont(app, Path::new(sf_path_str))
-            && let Ok(samples) = render_soundfont_chord(&inst, preset_index, &[pitch], velocity, duration_ms, KEYSOUND_RENDER_RATE)
+            && let Ok(samples) = render_soundfont_chord(&inst, preset_index, &[pitch], velocity, duration_ms, KEYSOUND_RENDER_RATE, &mut Default::default())
             && !samples.is_empty()
         {
             if let Some(audio) = app.playback.audio.as_ref() {
