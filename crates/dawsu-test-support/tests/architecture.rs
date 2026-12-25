@@ -865,18 +865,13 @@ fn vst3_mock_host_feature_stays_out_of_production_dependencies() {
     );
 }
 
-/// `safe_write::flush_to_disk` waits for the disk only without debug assertions. Every profile that
-/// ships leaves them off, so a power cut right after a save cannot lose the user's file.
+/// A power cut right after a save must not lose the file, so a dawsu! that a user starts waits for the disk.
+/// Only programs that cargo starts here skip it (.cargo/config.toml): no release script and no other code may.
 #[test]
-fn shipped_builds_wait_for_the_disk() {
-    let root = workspace_root();
-    let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
-    for profile in ["[profile.release]", "[profile.testbuild]"] {
-        let section = manifest.split(profile).nth(1).unwrap_or_else(|| panic!("no {profile} in Cargo.toml"));
-        assert!(!section.split("\n[").next().unwrap().contains("debug-assertions"), "{profile} sets debug-assertions");
-    }
-    for file in [".cargo/config.toml", "tools/package-release.ps1", "tools/make-test-build.ps1", ".github/workflows/release.yml"] {
-        let text = fs::read_to_string(root.join(file)).unwrap();
-        assert!(!text.contains("debug-assertions") && !text.contains("DEBUG_ASSERTIONS"), "{file} sets debug assertions");
-    }
+fn only_programs_started_by_cargo_skip_the_disk_wait() {
+    const SKIP: &str = "DAWSU_SKIP_DISK_FLUSH";
+    assert!(fs::read_to_string(workspace_root().join(".cargo/config.toml")).unwrap().contains(SKIP));
+    let files = release_path_files().into_iter().chain(production_sources());
+    let named: Vec<String> = files.filter(|(_, text)| text.contains(SKIP)).map(|(path, _)| path).collect();
+    assert_eq!(named, ["crates/dawsu-foundation/src/safe_write.rs"]);
 }

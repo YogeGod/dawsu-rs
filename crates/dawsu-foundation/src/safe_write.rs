@@ -50,11 +50,12 @@ pub enum WriteOutcome {
 
 /// Waits until `file` is on the disk, so a power cut right after a save cannot lose it.
 ///
-/// Builds with debug assertions (tests, `cargo run`) skip the wait: without a power cut it changes
-/// nothing, and the tests write thousands of files. Everything that ships has them off; a test in
-/// `dawsu-test-support` keeps it that way.
+/// Tests and `cargo run` skip the wait: without a power cut it changes nothing, and the tests write
+/// thousands of files. `.cargo/config.toml` sets the variable for what cargo starts in this repository. It
+/// counts only in builds with debug assertions, so an installed dawsu! always waits.
 pub fn flush_to_disk(file: &File) -> std::io::Result<()> {
-    if cfg!(debug_assertions) { Ok(()) } else { file.sync_all() }
+    let skip = cfg!(debug_assertions) && std::env::var_os("DAWSU_SKIP_DISK_FLUSH").is_some();
+    if skip { Ok(()) } else { file.sync_all() }
 }
 
 /// Writes a file that is new or that only dawsu! writes: temporary file first, then rename.
