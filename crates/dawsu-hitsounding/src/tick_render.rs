@@ -602,4 +602,38 @@ mod tests {
         assert_eq!(restored.timing_points().len(), 1);
         assert_eq!(restored.to_bytes(), file.to_bytes());
     }
+
+    #[test]
+    fn restore_keeps_a_mapper_line_right_after_the_tick() {
+        let writes = [TickWrite { time_ms: 1500.0, sample_set: SampleSet::Drum, custom_index: 100, volume: 90 }];
+        for (what, line) in [
+            ("SV at 1504", "1504,-50,4,2,1,80,0,0"),
+            ("kiai at 1504", "1504,-100,4,2,1,80,0,1"),
+            ("volume at 1504", "1504,-100,4,2,1,60,0,0"),
+            ("SV at 1505", "1505,-50,4,2,1,80,0,0"),
+            ("kiai at 1505", "1505,-100,4,2,1,80,0,1"),
+        ] {
+            let file = read(&format!("0,500,4,2,1,80,1,0\r\n{line}\r\n"));
+            let (patched, _) = apply_tick_greenlines(&file, &writes);
+            let mut history = SliderEditHistory::default();
+            history.record_ticks("Hard.osu", &writes);
+            let (restored, _) = history.restore_ticks("Hard.osu", &patched);
+            assert_eq!(String::from_utf8(restored.to_bytes()), String::from_utf8(file.to_bytes()), "{what}");
+        }
+    }
+
+    #[test]
+    fn restore_takes_dawsus_own_restore_line_after_the_volume_before_the_tick_changed() {
+        let mut file = read("0,500,4,2,1,60,1,0\r\n");
+        let writes = [TickWrite { time_ms: 1500.0, sample_set: SampleSet::Drum, custom_index: 100, volume: 90 }];
+        let (mut patched, _) = apply_tick_greenlines(&file, &writes);
+        for map in [&mut file, &mut patched] {
+            map.insert_green_line("1000,-100,4,2,1,80,0,0");
+        }
+        let mut history = SliderEditHistory::default();
+        history.record_ticks("Hard.osu", &writes);
+        let (restored, removed) = history.restore_ticks("Hard.osu", &patched);
+        assert_eq!(removed, 2);
+        assert_eq!(restored.to_bytes(), file.to_bytes());
+    }
 }

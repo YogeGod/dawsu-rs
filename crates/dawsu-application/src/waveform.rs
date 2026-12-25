@@ -426,4 +426,11 @@ mod tests {
         assert!(mid_bin.peak < 0.80, "discrete peak expected ~0.749, got {}", mid_bin.peak);
         assert!(mid_bin.true_peak >= 1.04 && (mid_bin.true_peak - amp).abs() < 0.02, "true_peak expected near +0.5 dBTP ({amp:.4}), got {}", mid_bin.true_peak);
     }
+
+    #[test]
+    fn a_very_low_sample_rate_gives_one_bin_per_sample() {
+        for sample_rate in [1, 40, 200, 1000] {
+            assert_eq!(analyse(&AudioClip { sample_rate, channels: 1, samples: vec![0.5; 2_000] }).len(), 2_000, "{sample_rate} Hz");
+        }
+    }
 }

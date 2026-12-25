@@ -462,4 +462,14 @@ mod tests {
         assert!(tps.iter().any(|tp| (tp.time() - 1500.0).abs() < 1.0 && tp.volume() == Some(75)));
         assert!(tps.iter().any(|tp| (tp.time() - 2000.0).abs() < 1.0 && tp.volume() == Some(50)));
     }
+
+    #[test]
+    fn a_step_after_a_line_of_the_map_gets_its_own_line() {
+        let raw = "osu file format v14\n\n[TimingPoints]\n0,500,4,2,1,100,1,0\n1500,-100,4,2,1,50,0,0\n\n[HitObjects]\n";
+        let file = OsuFile::read(raw.as_bytes().to_vec()).file;
+        let env = VolumeEnvelope::new(vec![pt(1000, 50, CurveKind::Step), pt(2000, 100, CurveKind::Step)]);
+        let (patched, _) = apply_envelope_to_osu(&file, &env);
+        let lines: Vec<_> = patched.timing_points().iter().map(|tp| (tp.time(), tp.volume().unwrap())).collect();
+        assert_eq!(lines, [(0.0, 50), (1000.0, 50), (1500.0, 25), (2000.0, 50)]);
+    }
 }

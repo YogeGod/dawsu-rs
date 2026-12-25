@@ -461,4 +461,18 @@ mod tests {
         assert!(scratch.path("mapset/old kick.wav").is_file());
         assert!(!names(&find(&app)).contains(&"old kick.wav".to_owned()));
     }
+
+    #[test]
+    fn a_name_that_starts_with_a_space_never_removes_the_played_file_without_it() {
+        let (scratch, mut app) = mapset("unused-space");
+        let dir = scratch.path("mapset");
+        fs::copy(dir.join("voice.wav"), dir.join(" voice.wav")).unwrap();
+        let found = find(&app);
+        assert!(names(&found).contains(&" voice.wav".to_owned()));
+        app.remove_unused_sounds(&found, &[], &[" voice.wav".into()]).unwrap();
+        let left = dawsu_osu_format::list_folder(&dir).unwrap();
+        assert!(left.contains(&"voice.wav".into()) && !left.contains(&" voice.wav".into()), "{left:?}");
+        let voice = SampleIdentity::File("voice.wav".into());
+        assert!(app.document().unwrap().composer.hitsounds().moments().iter().any(|m| m.has_hit(&voice)), "its hit stays");
+    }
 }
