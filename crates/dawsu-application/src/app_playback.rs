@@ -649,17 +649,25 @@ impl Application {
     }
 
     pub fn set_lane_gain(&mut self, lane: SampleIdentity, gain: f32) {
-        if !gain.is_finite() {
-            return;
+        self.set_lane_gains([(lane, gain)]);
+    }
+
+    /// Sets the gains of lanes that move together, and builds the sounds to play again only once.
+    pub(crate) fn set_lane_gains(&mut self, gains: impl IntoIterator<Item = (SampleIdentity, f32)>) {
+        let mut changed = false;
+        for (lane, gain) in gains.into_iter().filter(|(_, gain)| gain.is_finite()) {
+            let clamped = gain.clamp(0.0, 2.0);
+            if (clamped - 1.0).abs() < 1e-4 {
+                self.playback.lane_gains.remove(&lane);
+            } else {
+                self.playback.lane_gains.insert(lane, clamped);
+            }
+            changed = true;
         }
-        let clamped = gain.clamp(0.0, 2.0);
-        if (clamped - 1.0).abs() < 1e-4 {
-            self.playback.lane_gains.remove(&lane);
-        } else {
-            self.playback.lane_gains.insert(lane, clamped);
+        if changed {
+            self.sync_audio();
+            self.bump_view_revision();
         }
-        self.sync_audio();
-        self.bump_view_revision();
     }
 
     pub fn set_speed(&mut self, speed: f64) {
