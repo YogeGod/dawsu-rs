@@ -11,6 +11,9 @@ Codex and Antigravity (Gemini) keep on the PC. Claude's steps show up within sec
 minute later, and Codex reports a command only when it is done. Other programs show up only when they
 change a file.
 
+Nothing moves while no agent reads or changes the code. Agents that only talk, plan or work on another
+project do not show up. The number at the top right says how many agents are in the code now.
+
 ## On the PC with the work folders (Windows)
 
 1. Double-click `tools\code-map\start.cmd`. A small window opens, then the map in the browser:

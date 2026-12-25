@@ -70,7 +70,7 @@ li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   <span id="size"></span><span id="main"></span><span id="watching"></span>
   <span id="status" role="status">Connecting…</span>
 </header>
-<div id="tools"><fieldset class="pick" id="pick" aria-label="Colors"></fieldset><div id="legend"></div><div id="agents">Agents:</div></div>
+<div id="tools"><fieldset class="pick" id="pick" aria-label="Colors"></fieldset><div id="legend"></div><div id="agents" title="An agent counts for a minute after its last step. Agents that only talk, plan or work on another project do not show up."><span id="count">Agents in the code now: 0</span></div></div>
 <nav aria-label="Where you are"></nav>
 <div id="map"><canvas role="img" aria-label="Map of all code files"></canvas><canvas id="lights" aria-hidden="true"></canvas></div>
 <aside>
@@ -373,12 +373,14 @@ function tag(spot, step, taken) {
 }
 function drawLights() {
   lightFrame = 0;
-  const wall = Date.now(), newest = [], runs = [];
+  const wall = Date.now(), newest = [], runs = [], count = $("#count");
+  let active = 0;
   sky.setTransform(dpr, 0, 0, dpr, 0, 0); sky.globalAlpha = 1; sky.clearRect(0, 0, width, height);
   if (!view || boxes[0]?.to) return;
   for (const [agent, all] of paths) {
     const steps = all.filter(s => wall - s.time < COOL);
     if (steps.length) paths.set(agent, steps); else paths.delete(agent);
+    if (steps.length && wall - steps.at(-1).seen < TAGGED) active++;
     let before = null;
     steps.forEach((step, i) => {
       let node = nodeOf(step.path);
@@ -393,6 +395,8 @@ function drawLights() {
       before = spot;
     });
   }
+  const text = `Agents in the code now: ${active}`;
+  if (count.textContent !== text) count.textContent = text;
   const beat = calm.matches ? 0.6 : 0.5 - 0.5 * Math.cos(wall / LAP * 2 * Math.PI), working = newest.filter(n => n.busy), taken = [];
   for (const n of working) pulse(n.node, n.task, beat);
   if (!calm.matches) for (const { way, task, t } of runs) if (t < 1) runner(way, task, t);
