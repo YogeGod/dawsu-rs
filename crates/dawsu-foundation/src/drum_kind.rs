@@ -150,9 +150,9 @@ impl DrumKind {
             Self::Rim
         } else if has(&["snare"]) || word(&["snr", "sd", "sn"]) {
             Self::Snare
-        } else if tokens.contains(&"pedal") || has(&["hhpedal"]) {
+        } else if word(&["pedal"]) || has(&["hhpedal"]) || (word(&["foot"]) && word(&["hh", "hat"])) {
             Self::PedalHat
-        } else if (has(&["open"]) && has(&["hat"])) || has(&["hhopen"]) || word(&["oh", "ohh", "hho"]) {
+        } else if (has(&["open"]) && has(&["hat"])) || (word(&["hh"]) && word(&["open", "loose"])) || has(&["hhopen"]) || word(&["oh", "ohh", "hho"]) {
             Self::OpenHat
         } else if has(&["hihat", "hi-hat", "hi_hat", "closedhat", "hhclose"]) || word(&["hat", "hh", "chh", "hhc"]) {
             Self::ClosedHat
@@ -160,9 +160,14 @@ impl DrumKind {
             Self::FloorTom
         } else if word(&["mtom"]) || tom_code == "t2" || (has(&["mid"]) && has(&["tom"])) {
             Self::MidTom
-        } else if tom_code == "t1" || has(&["hitom", "racktom"]) || (has(&["high", "rack"]) && has(&["tom"])) {
+        } else if tom_code == "t1"
+            || word(&["htom", "tomhi"])
+            || (word(&["hi"]) && word(&["tom"]))
+            || has(&["hitom", "racktom"])
+            || (has(&["high", "rack"]) && has(&["tom"]))
+        {
             Self::HighTom
-        } else if word(&["tom"]) {
+        } else if word(&["tom", "toms"]) {
             Self::MidTom
         } else if has(&["china"]) {
             Self::China

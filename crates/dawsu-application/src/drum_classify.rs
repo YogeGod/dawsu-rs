@@ -652,4 +652,11 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn low_tom_keeps_the_floor_row_beside_mid_tom() {
+        let map = auto_detect_drum_map(&["Mid Tom.wav", "Low Tom.wav"].map(file_lane), |_| None);
+        let rows: Vec<_> = map.rows.iter().filter(|r| r.lane.is_some()).map(|r| r.name.as_str()).collect();
+        assert_eq!(rows, ["Mid Tom", "Floor Tom"]);
+    }
 }

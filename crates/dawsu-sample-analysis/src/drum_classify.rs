@@ -137,14 +137,18 @@ pub fn title_hint(title: &str) -> Option<ClassifiedRole> {
 }
 
 fn role_hint(name: &str, kind: DrumKind) -> Option<ClassifiedRole> {
+    let word = |words: &[&str]| name.split(|c: char| !c.is_ascii_alphanumeric()).any(|s| words.contains(&s.trim_end_matches(|c: char| c.is_ascii_digit())));
     let role = match kind {
-        DrumKind::Other | DrumKind::Fx => return None,
-        DrumKind::HighTom if name.contains("rack") && name.split(|c: char| !c.is_ascii_digit()).any(|n| matches!(n, "2" | "3")) => DrumRole::MidTom,
-        DrumKind::HighTom | DrumKind::MidTom
-            if name.split(|c: char| !c.is_ascii_alphanumeric()).any(|s| s.trim_end_matches(|c: char| c.is_ascii_digit()) == "tom")
-                && !["rack", "high", "mid"].iter().any(|w| name.contains(w))
-                && !name.split(|c: char| !c.is_ascii_alphanumeric()).any(|s| s == "hi") =>
+        DrumKind::Other | DrumKind::HighTom | DrumKind::MidTom
+            if word(&["lowtom", "lotom", "ltom", "tomlow"]) || (word(&["tom"]) && word(&["low", "lo"]) && !word(&["mid"])) =>
         {
+            DrumRole::FloorTom
+        }
+        DrumKind::Other | DrumKind::Fx => return None,
+        DrumKind::HighTom if name.contains("rack") && name.split(|c: char| !c.is_ascii_digit()).any(|n| matches!(n.trim_start_matches('0'), "2" | "3")) => {
+            DrumRole::MidTom
+        }
+        DrumKind::HighTom | DrumKind::MidTom if word(&["tom", "toms"]) && !word(&["rack", "high", "mid", "hi"]) => {
             return Some(ClassifiedRole::GenericTom { pitch_hz: 160.0 });
         }
         DrumKind::Kick => DrumRole::Kick,
@@ -667,6 +671,31 @@ mod tests {
             ("Rack Tom 3", DrumRole::MidTom),
         ] {
             assert!(matches!(name_hint(name), Some(ClassifiedRole::Fixed(r)) if r == role), "{name}");
+        }
+    }
+
+    #[test]
+    fn tom_and_hat_filename_spellings() {
+        let label = |hint| match hint {
+            Some(ClassifiedRole::Fixed(role)) => role.label(),
+            Some(ClassifiedRole::GenericTom { .. }) => "By pitch",
+            None => "None",
+        };
+        for (expected, names) in [
+            ("High Tom", &["Hi Tom", "Hi_Tom_01", "Tom Hi", "HTom", "TomHi"][..]),
+            ("Floor Tom", &["LowTom", "LoTom", "LTom", "TomLow", "Low Tom", "Tom Low", "Lo Tom"]),
+            ("By pitch", &["Toms", "Toms_02", "Tom", "Tom 1"]),
+            ("Mid Tom", &["Rack Tom 02", "Rack_Tom_03"]),
+            ("Open Hat", &["HH Open", "HH_Open_01", "Open HH", "HH Loose"]),
+            ("Pedal Hat", &["HH Foot", "Foot Hat", "HH_Pedal2", "Pedal1"]),
+            ("None", &["custom", "bottom", "phantom", "atom", "sustainpedal"]),
+        ] {
+            for name in names {
+                assert_eq!(label(name_hint(&format!("{name}.wav"))), expected, "{name}");
+                if name.starts_with("Rack") || expected == "Floor Tom" {
+                    assert_eq!(label(title_hint(name)), expected, "title {name}");
+                }
+            }
         }
     }
 }
