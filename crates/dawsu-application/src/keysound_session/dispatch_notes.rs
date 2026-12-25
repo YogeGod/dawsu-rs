@@ -11,6 +11,11 @@ use dawsu_keysounding::{KeysoundNote, StrumDirection, editing};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
+/// The notes a command is for; `None` is the whole track.
+fn note_indices(payload: &Value) -> Option<Vec<usize>> {
+    payload.get("noteIndices").and_then(|v| v.as_array()).map(|arr| arr.iter().filter_map(|n| n.as_u64().map(|i| i as usize)).collect())
+}
+
 /// Handles note-editing and chord/sync actions. Returns `Ok(Some(opt_sync_result))` if handled,
 /// or `Ok(None)` if `kind` belongs to another dispatcher.
 pub(super) fn handle_note_action(app: &mut Application, kind: &str, track_id: Option<u64>, payload: &Value) -> Result<Option<Option<Value>>, String> {
@@ -45,10 +50,12 @@ pub(super) fn handle_note_action(app: &mut Application, kind: &str, track_id: Op
                 }
             }
         }
-        "snap_notes_to_grid" => {
+        // Q (`quantize_notes`) snaps with Snap off too, as it does for hits.
+        "snap_notes_to_grid" | "quantize_notes" => {
             let id = track_id.ok_or("Missing trackId")?;
+            let indices = note_indices(payload);
             let composer = &app.doc_session.document.as_ref().ok_or("Open a difficulty first")?.composer;
-            if !composer.snap_enabled {
+            if kind == "snap_notes_to_grid" && !composer.snap_enabled {
                 return Err("Snap is off".to_string());
             }
             let snap = Snap { on: true, mode: composer.snap_mode, spacing: composer.spacing };
@@ -57,7 +64,10 @@ pub(super) fn handle_note_action(app: &mut Application, kind: &str, track_id: Op
             objects.sort_by(|a, b| a.ms().total_cmp(&b.ms()));
             let tempo = composer.tempo.clone();
             let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
-            for note in &mut track.notes {
+            for (index, note) in track.notes.iter_mut().enumerate() {
+                if indices.as_ref().is_some_and(|listed| !listed.contains(&index)) {
+                    continue;
+                }
                 let length = note.duration_ms();
                 // Whole milliseconds, as the roll's own drag results are.
                 note.start_ms = snap.time(&tempo, &objects, SongTime::from_ms(note.start_ms)).ms().round();
@@ -150,18 +160,12 @@ pub(super) fn handle_note_action(app: &mut Application, kind: &str, track_id: Op
             let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
             track.notes = editing::set_velocities(&track.notes, &updates);
         }
-        "quantize_notes" => {
-            let id = track_id.ok_or("Missing trackId")?;
-            let step_ms = payload.get("stepMs").and_then(|v| v.as_f64()).unwrap_or(125.0).max(5.0);
-            let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
-            track.notes = editing::quantize_notes(&track.notes, None, step_ms, 0.0, 1.0);
-            track.sort_notes();
-        }
         "transpose_notes" => {
             let id = track_id.ok_or("Missing trackId")?;
             let semitones = payload.get("semitones").and_then(|v| v.as_i64()).unwrap_or(0).clamp(-127, 127) as i8;
             let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
-            track.notes = editing::transpose_notes(&track.notes, None, semitones);
+            track.notes = editing::transpose_notes(&track.notes, note_indices(payload).as_deref(), semitones);
+            track.sort_notes();
         }
         "trim_overlaps" => {
             let id = track_id.ok_or("Missing trackId")?;
@@ -174,8 +178,7 @@ pub(super) fn handle_note_action(app: &mut Application, kind: &str, track_id: Op
             let spread_ms = payload.get("spreadMs").and_then(|v| v.as_f64()).unwrap_or(20.0).clamp(1.0, 250.0);
             let direction = payload.get("direction").and_then(|v| v.as_str()).map(StrumDirection::from_id).unwrap_or_default();
             let tolerance_ms = payload.get("chordToleranceMs").and_then(|v| v.as_f64()).unwrap_or(15.0).clamp(0.0, 100.0);
-            let indices: Option<Vec<usize>> =
-                payload.get("noteIndices").and_then(|v| v.as_array()).map(|arr| arr.iter().filter_map(|n| n.as_u64().map(|i| i as usize)).collect());
+            let indices = note_indices(payload);
             let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
             track.notes = editing::strum_notes(&track.notes, indices.as_deref(), spread_ms, direction, tolerance_ms);
             track.sort_notes();
@@ -185,8 +188,7 @@ pub(super) fn handle_note_action(app: &mut Application, kind: &str, track_id: Op
             let timing_ms = payload.get("timingMs").and_then(|v| v.as_f64()).unwrap_or(10.0).clamp(0.0, 100.0);
             let velocity_range = payload.get("velocityRange").and_then(|v| v.as_u64()).unwrap_or(12).min(64) as u8;
             let seed = payload.get("seed").and_then(|v| v.as_u64()).unwrap_or_else(|| app.keysound.keysound_history.revision.wrapping_add(1));
-            let indices: Option<Vec<usize>> =
-                payload.get("noteIndices").and_then(|v| v.as_array()).map(|arr| arr.iter().filter_map(|n| n.as_u64().map(|i| i as usize)).collect());
+            let indices = note_indices(payload);
             let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
             track.notes = editing::humanise_notes(&track.notes, indices.as_deref(), timing_ms, velocity_range, seed);
             track.sort_notes();

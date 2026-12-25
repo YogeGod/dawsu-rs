@@ -200,8 +200,8 @@ pub fn analyse(audio: &AudioClip) -> Vec<WaveBin> {
     let sample_rate = audio.sample_rate as f32;
     let inv_channels = 1.0 / channels as f32;
     let low_start = ((FFT_BINS as f32 * 2.0 * LOW_MIN_HZ / sample_rate) as usize).clamp(1, FFT_BINS);
-    let mid_start = ((FFT_BINS as f32 * 2.0 * MID_MIN_HZ / sample_rate).round() as usize).clamp(low_start + 1, FFT_BINS);
-    let high_start = ((FFT_BINS as f32 * 2.0 * HIGH_MIN_HZ / sample_rate) as usize).clamp(mid_start + 1, FFT_BINS);
+    let mid_start = ((FFT_BINS as f32 * 2.0 * MID_MIN_HZ / sample_rate).round() as usize).clamp((low_start + 1).min(FFT_BINS), FFT_BINS);
+    let high_start = ((FFT_BINS as f32 * 2.0 * HIGH_MIN_HZ / sample_rate) as usize).clamp((mid_start + 1).min(FFT_BINS), FFT_BINS);
     let high_end = ((FFT_BINS as f32 * 2.0 * HIGH_MAX_HZ / sample_rate) as usize).clamp(high_start, FFT_BINS);
 
     let fft_blocks = frames.div_ceil(FFT_SIZE);

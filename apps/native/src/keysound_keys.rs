@@ -404,7 +404,8 @@ fn quantize_notes_at_snap(app: &mut Application, roll: &mut roll::Roll, snap: &k
     let Some((track_id, indices, _)) = target_notes_preserving_selection(roll, true) else {
         return;
     };
-    let step_ms = snap.step_ms(app.position_ms()).round().max(1.0);
+    // Q snaps with Snap off too.
+    let snap = keysounds::SnapScene { snap: true, ..snap.clone() };
     let had_selection = !roll.selected_indices().is_empty();
     let placed: Vec<(f64, u8)> = roll
         .summary
@@ -412,7 +413,7 @@ fn quantize_notes_at_snap(app: &mut Application, roll: &mut roll::Roll, snap: &k
         .and_then(keysounds::Summary::active)
         .map(|t| t.notes.iter().filter(|n| indices.contains(&n.index)).map(|n| (snap.nearest(n.start_ms), n.pitch)).collect())
         .unwrap_or_default();
-    if roll.send(app, serde_json::json!({ "kind": "quantize_notes", "trackId": track_id, "noteIndices": indices, "stepMs": step_ms })) && had_selection {
+    if roll.send(app, serde_json::json!({ "kind": "quantize_notes", "trackId": track_id, "noteIndices": indices })) && had_selection {
         select_matching_notes(roll, &placed);
     }
 }

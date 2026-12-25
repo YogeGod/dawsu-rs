@@ -101,11 +101,13 @@ impl SliderEditHistory {
             let t_ms = (tp.time() + offset).round() as i64;
             if self.tick_indices.contains(&idx) && (known_times.is_empty() || known_times.contains(&t_ms)) {
                 to_remove.push(tp.line());
-                // Also remove the matching revert green line placed within +5..+6 ms if it
-                // carries the same slider velocity and kiai flag as the previous timing point.
+                // The restore line sits 5 ms later (6 by rounding) with the tick line's velocity and
+                // effects. Its volume says nothing: the one before the tick may have changed since.
                 if let Some(next) = tps.get(i + 1)
                     && !next.uninherited()
-                    && (next.time() - tp.time() - TICK_REVERT_MS).abs() <= 1.5
+                    && (TICK_REVERT_MS..=TICK_REVERT_MS + 1.0).contains(&(next.time() - tp.time()))
+                    && same_velocity(next.beat_length(), tp.beat_length())
+                    && next.effects().unwrap_or(0) == tp.effects().unwrap_or(0)
                     && !self.tick_indices.contains(&(next.sample_index().unwrap_or(0).max(0) as u32))
                 {
                     to_remove.push(next.line());

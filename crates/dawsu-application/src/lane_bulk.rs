@@ -198,8 +198,9 @@ impl Application {
         let mut seen = std::collections::HashSet::new();
         let mut unique: Vec<String> = Vec::new();
         for raw in rel_paths {
-            let norm = raw.trim().replace('\\', "/");
-            if !norm.is_empty() && seen.insert(norm.to_ascii_lowercase()) {
+            // Not trimmed: ` voice.wav` and `voice.wav` are two files.
+            let norm = raw.replace('\\', "/");
+            if !norm.trim().is_empty() && seen.insert(norm.to_ascii_lowercase()) {
                 unique.push(norm);
             }
         }
