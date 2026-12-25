@@ -7,6 +7,8 @@
 - **The start screen shows your newest songs first.** The list is sorted by **Date added** instead of by artist. **Sort by** still has the other orders.
 - **The Master fader in the Mixer goes down to silence.** Before, it stopped at −13.98 dB. A new install still starts there.
 - **Drum Map Setup understands names like `Kick2`, `SD1` and `Tom3`.** A drum without a note of its own shows the note that fits its name. Before, a number right behind the name gave every such drum the same note.
+- **Auto-detect in Drums gets more drums right.** It looks at the name dawsu! saved inside a sound first, then at the file name, and listens to the sound only when neither says which drum it is. China, Splash, Pedal Hat and Side Stick get their own row when your map has one. A drum map you already have stays as it is: click **Auto-detect now** in **Drum Map Setup** to build a new one.
+- **Media sorts `hitclap` files by their sound.** A kick saved as `soft-hitclap.wav` stands under Kick, not under Clap.
 - **On Linux, install dawsu! before you start it.** Extract the download and run `dawsu-install.sh`. It replaces `install-desktop.sh`, and dawsu! no longer starts straight from the extracted folder.
 - **The upload limit is the one of osu!lazer.** It counts to the end of the last object in your longest difficulty, not to the end of the song, and long maps can go up to 200 MB instead of 100 MB. dawsu! shows that as 190.7 MB, because it counts 1024 KB as 1 MB, like osu!. osu!stable may still refuse more than 100 MB.
 
