@@ -98,6 +98,26 @@ fn the_master_fader_goes_down_to_silence_and_stays_there_after_a_restart() {
     }
     let restarted = dawsu_application::Application::headless_persistent(data);
     assert_eq!(restarted.preferences().master_gain, 0.0);
+
+    // The arrow keys and Alt+wheel bring it back up from silence: -60 dB first, then step by step.
+    harness.get_by_role_and_label(Role::Slider, "Master fader").hover();
+    harness.run_steps(2);
+    let level =
+        |harness: &Harness<'_, (dawsu_application::Application, crate::mixer::Mixer)>| 20.0 * f64::from(harness.state().0.preferences().master_gain).log10();
+    for want in [-60.0, -59.0, -58.0] {
+        harness.key_press(egui::Key::ArrowUp);
+        harness.run_steps(2);
+        assert!((level(&harness) - want).abs() < 0.01, "arrow up: {} instead of {want} dB", level(&harness));
+    }
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: egui::vec2(0.0, 1.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: Modifiers::ALT,
+        source: egui::MouseWheelSource::Unknown,
+    });
+    harness.run_steps(2);
+    assert!((level(&harness) + 57.5).abs() < 0.01, "Alt+wheel: {} dB", level(&harness));
 }
 
 #[test]
