@@ -39,11 +39,11 @@ cargo test -p dawsu-native --lib --locked smoke_tests::<module_name>
 
 ## 2. Retake headless wiki screenshots (`DAWSU_SHOTS=1`)
 
-`apps/native/src/smoke_tests/zz_screenshot_capture.rs` renders exact `1600×900` PNGs into `docs/screenshots/`, with the bundled practice mapset and a neutral public data folder (guarded by `.dawsu-shots-harness` so it refuses to delete real user data). The README does not use them any more: its pictures come from recordings and captures of the program with real maps (owner, 2026-12-25). Do not commit the `readme/*.png` and `sample-editor.png` that this module and `ux_wave3.rs` still write.
+`apps/native/src/smoke_tests/zz_screenshot_capture.rs` renders exact `1600×900` PNGs into `docs/screenshots/`, with the bundled practice mapset and a neutral public data folder (guarded by `.dawsu-shots-harness` so it refuses to delete real user data). The README does not use them any more: its pictures come from recordings and captures of the program with real maps (owner, 2026-12-25). Do not commit the `readme/*.png` and `sample-editor.png` that this module still writes.
 
 - Run with `cargo test` (not parallel multi-process without `gpu` serialization) so `warp_snapshot_guard()` serializes the shared neutral data folder:
-  - POSIX: `DAWSU_SHOTS=1 cargo test -p dawsu-native --lib --locked zz_screenshot_capture -- --nocapture`
-  - PowerShell: `try { $env:DAWSU_SHOTS="1"; cargo test -p dawsu-native --lib --locked zz_screenshot_capture -- --nocapture } finally { Remove-Item Env:DAWSU_SHOTS -ErrorAction SilentlyContinue }; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }`
+  - POSIX: `DAWSU_SHOTS=1 cargo test -p dawsu-native --lib --locked zz_screenshot_capture -- --ignored --nocapture`
+  - PowerShell: `try { $env:DAWSU_SHOTS="1"; cargo test -p dawsu-native --lib --locked zz_screenshot_capture -- --ignored --nocapture } finally { Remove-Item Env:DAWSU_SHOTS -ErrorAction SilentlyContinue }; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }`
 - Expected headless artifact: status bar shows `"Audio unavailable"` because headless runs have no audio device or VST3 scan.
 
 **Done when:** All `render_*` tests exit `0`, every generated PNG under `docs/screenshots/` is `1600×900`, and visual inspection confirms no clipping, overlap, or personal paths in rendered text.

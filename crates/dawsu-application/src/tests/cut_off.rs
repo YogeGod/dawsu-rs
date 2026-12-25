@@ -716,7 +716,7 @@ fn putting_the_open_difficulty_back_keeps_unsaved_hits_and_says_it_changed() {
     assert!(app.is_dirty() && app.external_osu_changed());
     // "Keep my edits" puts them on the old version, and Save works.
     app.keep_my_edits();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.external_osu_changed() {
         assert!(Instant::now() < deadline, "{}", app.shell.status);
         app.poll();

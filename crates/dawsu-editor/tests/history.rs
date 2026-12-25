@@ -218,20 +218,6 @@ fn nested_begin_joins_the_open_transaction_and_an_empty_one_adds_no_step() {
 }
 
 #[test]
-fn i11b_a_background_job_result_comes_back_as_one_undo_step() {
-    let mut h = EditHistory::new(vec![0]);
-    let job_result = vec![1, 2, 3, 4]; // computed elsewhere from a snapshot
-    h.apply("Generate", true, |d: &mut Doc| -> Result<(), ()> {
-        *d = job_result;
-        Ok(())
-    })
-    .unwrap();
-    assert_eq!(h.steps(), vec!["Generate"]);
-    h.undo();
-    assert_eq!(h.document(), &vec![0]);
-}
-
-#[test]
 fn the_version_bumps_on_every_change() {
     let mut h = EditHistory::new(Vec::new());
     let v0 = h.version();

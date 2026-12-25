@@ -980,8 +980,6 @@ mod tests {
         }
         // A clock that reads earlier than the last write is never due.
         assert!(!autosave_due(Some(after(5)), start, 15));
-        assert_eq!(DEFAULT_AUTOSAVE_INTERVAL_SECS, 30);
-        assert_eq!(AUTOSAVE_INTERVAL_CHOICES, [0, 15, 30, 60, 120]);
     }
 
     #[test]

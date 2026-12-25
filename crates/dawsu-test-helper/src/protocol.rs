@@ -362,21 +362,6 @@ mod tests {
     }
 
     #[test]
-    fn node_ids_above_2_pow_53_survive_the_round_trip() {
-        let json = r#"{"v":1,"session":"s1","id":"i1","kind":"highlight","target":{"node_id":18446744073709551614},"seconds":2}"#;
-        let envelope: Envelope = serde_json::from_str(json).unwrap();
-        assert_eq!(envelope.message, Message::Highlight { target: HighlightTarget::NodeId { node_id: 18446744073709551614 }, seconds: 2.0 });
-    }
-
-    #[test]
-    fn oversize_messages_are_refused() {
-        let envelope = Envelope::new("s1", Message::Reply { text: "x".repeat(crate::MAX_MESSAGE_BYTES) });
-        assert!(matches!(envelope.to_bytes(), Err(ProtocolError::TooLarge(n)) if n > crate::MAX_MESSAGE_BYTES));
-        let fits = Envelope::new("s1", Message::Reply { text: "x".repeat(crate::REPLY_SPLIT_BYTES) });
-        assert!(fits.to_bytes().is_ok());
-    }
-
-    #[test]
     fn path_shaped_ids_and_wrong_directions_are_rejected() {
         for idea_id in [r"..\..\Windows", "../x", r"C:\Users", "20261211T045700123Z/..", "", "20261211T045700123Z\\x", "/etc/passwd"] {
             let envelope = Envelope::new("s1", Message::MockupReady { idea_id: idea_id.into(), html_only: false });

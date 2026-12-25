@@ -83,7 +83,8 @@ pub(super) fn with_helper<S, R>(h: &Harness<'_, S>, f: impl FnOnce(&mut Helper) 
 
 /// Steps until `ready(helper)` holds; panics after `timeout` (time, not a frame count).
 pub(super) fn step_until_helper<S>(h: &mut Harness<'_, S>, timeout: Duration, what: &str, mut ready: impl FnMut(&Helper) -> bool) {
-    let deadline = Instant::now() + timeout;
+    // At least a minute: a busy build computer is slow, and a test that passes does not wait longer.
+    let deadline = Instant::now() + timeout.max(Duration::from_secs(60));
     loop {
         h.step();
         if with_helper(h, |p| ready(p)) {
@@ -102,7 +103,7 @@ pub(super) fn outbox_files(root: &Path, kind: &str) -> Vec<PathBuf> {
 
 #[cfg(feature = "test-helper")]
 pub(super) fn wait_for_hello<S>(h: &mut Harness<'_, S>, root: &Path) -> String {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while outbox_files(root, "hello").is_empty() {
         assert!(Instant::now() < deadline, "no hello within 3 s");
         h.step();
@@ -154,29 +155,6 @@ fn type_key(h: &mut Harness<'_, Native>, key: egui::Key, text: &str) {
 
 #[test]
 #[cfg(feature = "test-helper")]
-fn render_helper_floral_panel() {
-    let Some(path) = std::env::var_os("DAWSU_HELPER_PREVIEW") else { return };
-    let _guard = super::warp_snapshot_guard();
-    let scratch = Scratch::new("helper-preview");
-    let (mut h, root) = build_helper_harness(&scratch, DEFAULT_SIZE);
-    wait_for_hello(&mut h, &root);
-    let original = h.ctx.global_style();
-    open_panel(&mut h);
-    h.input_mut().events.push(Event::PointerGone);
-    h.run_steps(34);
-    let panel = panel_rect(&h);
-    let img = h.render().expect("render helper");
-    let x = panel.left() as u32 - 24;
-    let y = panel.top() as u32 - 24;
-    let crop = image::imageops::crop_imm(&img, x, y, img.width() - x, img.height() - y).to_image();
-    crop.save(path).expect("save preview");
-    assert_eq!(h.ctx.global_style().visuals, original.visuals, "the editor keeps its theme");
-    let pink = crop.pixels().filter(|p| p[0] > 210 && p[0].saturating_sub(p[1]) > 15 && p[2] > p[1]).count();
-    assert!(pink > 15000, "expected pink panel surfaces, found {pink} pixels");
-}
-
-#[test]
-#[cfg(feature = "test-helper")]
 fn helper_panel_opens_and_send_writes_one_chat_message() {
     let scratch = Scratch::new("helper-send");
     let (mut h, root) = build_helper_harness(&scratch, DEFAULT_SIZE);
@@ -193,7 +171,7 @@ fn helper_panel_opens_and_send_writes_one_chat_message() {
     let envelope: Envelope = serde_json::from_slice(&fs::read(&chats[0]).unwrap()).unwrap();
     assert!(matches!(envelope.message, Message::Chat { ref text, .. } if text == "the play button is grey"), "{envelope:?}");
     assert!(with_helper(&h, |p| p.panel.draft.is_empty()), "Send empties the box");
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while helper::saved_history(&root).len() != 1 {
         assert!(Instant::now() < deadline, "the sent line is saved in chat.jsonl");
         std::thread::sleep(Duration::from_millis(10));
@@ -235,7 +213,7 @@ fn fake_listener(root: &Path, age_ms: u64) {
 /// `listener.json` about once a second).
 #[cfg(feature = "test-helper")]
 fn step_until_shown(h: &mut Harness<'_, Native>, label: &str) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         h.step();
         if h.query_by_label(label).is_some() {

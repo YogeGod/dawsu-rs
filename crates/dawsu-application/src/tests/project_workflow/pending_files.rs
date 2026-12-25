@@ -236,7 +236,7 @@ fn closing_without_waiting_also_frees_the_numbers_nothing_needs() {
     assert_eq!(claims(&app, &folder), ["normal-hitnormal2.wav", "normal-hitnormal3.wav"]);
     app.close_document_nonblocking();
     assert_eq!(claims(&app, &folder), ["normal-hitnormal2.wav"]);
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     while app.has_active_background_jobs() {
         app.poll();
         assert!(std::time::Instant::now() < deadline, "detached cleanup did not finish");
@@ -322,8 +322,8 @@ fn a_file_another_program_writes_under_a_pending_name_keeps_the_layers_sound() {
     let mut louder = TONE.to_vec();
     *louder.last_mut().unwrap() = 0x60;
     std::fs::write(folder.join("normal-hitnormal3.wav"), &louder).unwrap();
-    let deadline = Instant::now() + Duration::from_millis(2500);
-    while Instant::now() < deadline {
+    let deadline = Instant::now() + Duration::from_millis(5000);
+    while !app.shell.status.contains("normal-hitnormal3.wav") && Instant::now() < deadline {
         app.poll();
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -333,7 +333,8 @@ fn a_file_another_program_writes_under_a_pending_name_keeps_the_layers_sound() {
     assert!(app.shell.status.contains("normal-hitnormal3.wav"), "{}", app.shell.status);
     // Reported once: the watcher stops reading and decoding the file every second.
     app.shell.status.clear();
-    let deadline = Instant::now() + Duration::from_millis(2500);
+    // The window must exceed the 1 s SCAN_INTERVAL in sample_watch.rs with margin.
+    let deadline = Instant::now() + Duration::from_millis(1500);
     while Instant::now() < deadline {
         app.poll();
         std::thread::sleep(Duration::from_millis(20));

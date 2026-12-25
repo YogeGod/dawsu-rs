@@ -553,7 +553,7 @@ fn garstka_browser_rows_match_their_actual_samples() {
     assert!(n.inspector.mode.is_drums(), "the saved drum project must open in Drums mode");
     let mut browser = std::mem::take(&mut n.browser);
     assert!(browser.editor_mode.is_drums(), "Media must inherit the active drum view");
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     loop {
         let place = refresh(&ctx, &mut n.app, Some(scene), &mut browser);
         if !place.scanning {

@@ -347,7 +347,7 @@ pub(crate) fn scheduled_keysound_cues(app: &Application) -> Vec<ScheduledSound> 
 #[cfg(test)]
 pub(crate) fn settle_cue_clips(app: &Application) {
     let _ = scheduled_keysound_cues(app);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
         {
             let mut cache = app.keysound.keysound_cue_clips.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -727,7 +727,7 @@ mod tests {
             .unwrap();
         }
         let wait_for_resync = |app: &mut Application| {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
             while !app.poll_keysound_cue_clips() {
                 assert!(std::time::Instant::now() < deadline, "the worker never finished");
                 std::thread::sleep(std::time::Duration::from_millis(1));

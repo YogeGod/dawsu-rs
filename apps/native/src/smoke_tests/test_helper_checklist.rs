@@ -20,7 +20,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use std::time::{Duration, Instant};
 
-const WAIT: Duration = Duration::from_secs(5);
+const WAIT: Duration = Duration::from_secs(60);
 
 const CLICK_STEP: &str = "Click the mascot — it jumps.";
 const SEND_STEP: &str = "Write to Claude and press Send — an answer appears.";

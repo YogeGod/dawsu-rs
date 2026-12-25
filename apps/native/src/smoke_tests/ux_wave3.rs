@@ -249,8 +249,6 @@ fn first_launch_keyboard_and_studio_toolbar_persist_and_fit_1024px() {
     assert!(first_harness.query_by_label("Welcome to dawsu!").is_some(), "combined first-launch modal renders");
     assert!(first_harness.query_by_role_and_label(egui::accesskit::Role::Button, "DAW-like").is_some());
     assert!(first_harness.query_by_role_and_label(egui::accesskit::Role::Button, "osu! Editor").is_some());
-    assert!(first_harness.query_by_role_and_label(egui::accesskit::Role::Button, "Focus mode").is_none());
-    assert!(first_harness.query_by_role_and_label(egui::accesskit::Role::Button, "Studio mode").is_none());
 
     // Picking DAW-like does not dismiss until Continue is clicked.
     first_harness.get_by_role_and_label(egui::accesskit::Role::Button, "DAW-like").click();
@@ -291,9 +289,6 @@ fn first_launch_keyboard_and_studio_toolbar_persist_and_fit_1024px() {
         harness.state_mut().app.set_compact_toolbar(compact);
         harness.run_steps(3);
 
-        for name in ["Focus", "Studio"] {
-            assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, name).is_none());
-        }
         let compact_rect = harness.get_by_label("Compact toolbar").rect();
 
         let visible_without_scroll: &[&str] = if compact {
@@ -349,12 +344,6 @@ fn first_launch_keyboard_and_studio_toolbar_persist_and_fit_1024px() {
         harness.run_steps(2);
     }
 
-    // The retired switch is absent from Preferences too.
-    click_menu_item(&mut harness, "File", "Preferences…");
-    harness.run_steps(2);
-    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Editor view").click();
-    harness.run_steps(2);
-    assert!(harness.query_by_label("Focus mode").is_none());
     let persisted = Application::headless_persistent(data_root);
     assert_eq!(persisted.preferences().workspace_preset, WorkspacePreset::Studio);
 }
@@ -451,172 +440,6 @@ fn guided_tour_is_unskippable_on_first_run_closable_from_help_and_spotlights_all
     let empty_target = crate::quick_start::difficulty_target_ms(&harness.state().app, harness.state().scene.as_ref(), &harness.state().song);
     assert_eq!(empty_target, Some(first_obj_ms.max(0.0)), "difficulty_target_ms seeks directly to the first empty object");
     assert!(harness.state().app.error().is_none());
-}
-
-#[test]
-fn render_guided_tour_shots() {
-    let (Ok(repo_root), Ok(map_dir)) = (std::env::var("DAWSU_TOUR_REPO"), std::env::var("DAWSU_TOUR_MAP")) else {
-        return;
-    };
-    let _guard = super::warp_snapshot_guard();
-    let repo = std::path::PathBuf::from(repo_root);
-    let scratch = Scratch::new("guided-tour-shots");
-    let copy = scratch.path("mapset");
-    std::fs::create_dir_all(&copy).expect("scratch mapset");
-    let mut osu = None;
-    for entry in std::fs::read_dir(&map_dir).expect("read mapset").flatten() {
-        // The tour is about dawsu!, not about the map: without its artwork.
-        let is_picture = entry.path().extension().is_some_and(|e| ["jpg", "jpeg", "png"].iter().any(|p| e.eq_ignore_ascii_case(p)));
-        if is_picture || !entry.file_type().is_ok_and(|t| t.is_file()) {
-            continue;
-        }
-        let dst = copy.join(entry.file_name());
-        std::fs::copy(entry.path(), &dst).expect("copy mapset file");
-        if dst.extension().is_some_and(|e| e == "osu") && osu.is_none() {
-            osu = Some(dst);
-        }
-    }
-    let osu_path = osu.expect("an .osu in the mapset");
-    let packs_opt = std::env::var("DAWSU_TOUR_PACKS").ok().map(std::path::PathBuf::from).filter(|p| p.is_dir());
-    let at_ms = std::env::var("DAWSU_TOUR_AT_MS").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(120_000.0);
-
-    let readme_dir = repo.join("docs/screenshots/readme");
-    std::fs::create_dir_all(&readme_dir).expect("readme shots dir");
-    // `zz_screenshot_capture` takes the README's song list and Overview.
-
-    let mut harness = build_harness_with_size(&scratch, egui::vec2(1440.0, 810.0));
-    if let Some(p) = packs_opt.clone() {
-        harness.state_mut().app.update_preferences(|pr| pr.hitsound_library = Some(p));
-    }
-    open_copied_map(&mut harness, osu_path.clone());
-    super::step_until(&mut harness, std::time::Duration::from_secs(60), |n| !n.app.active_waveform().is_empty());
-    harness.state_mut().view.start_ms = at_ms;
-    harness.run_steps(6);
-
-    // Guided Tour (24 steps) -> docs/tour/ + docs/wiki/Guided-Tour.md
-    let guided_dir = repo.join("docs/tour");
-    std::fs::create_dir_all(&guided_dir).expect("docs/tour");
-    let guided = crate::tour_catalog::guided_steps(Some("3"));
-    let mut gdoc = String::from("# Guided Tour — Every Button & Mode in dawsu!\n\n");
-    gdoc.push_str("This 24-step walkthrough matches the exact in-app **Guided Tour** shown on your first map (covering Hitsounds, Drums, and Keysounds; re-openable anytime via **Help → Quick start tour**).\n\n");
-    gdoc.push_str("Want the full deep dive across every screen, tab, and workflow? See the **[32-Step Extended Deep-Dive Tour](Extended-Tour.md)**.\n\n");
-    gdoc.push_str(
-        "[← Back to README](../../README.md) · [Extended Tour (32 Steps)](Extended-Tour.md) · [First Project](First-Project.md) · [FAQ](FAQ.md)\n\n---\n\n",
-    );
-    for (idx, step_def) in guided.iter().enumerate() {
-        let n = idx + 1;
-        harness.state_mut().quick.jump_for_test(crate::tour_catalog::TourKind::Guided, n, true);
-        harness.state_mut().view.start_ms = at_ms;
-        harness.run_steps(6);
-        let filename = format!("step-{n:02}-{}.png", step_def.slug);
-        harness.render().expect("render guided step").save(guided_dir.join(&filename)).expect("save guided png");
-        gdoc.push_str(&format!("## {n}. {}\n\n", step_def.title));
-        gdoc.push_str(&format!("![Step {n}: {}](../tour/{filename})\n\n", step_def.title));
-        gdoc.push_str(&format!("{}\n\n", step_def.body));
-    }
-    std::fs::write(repo.join("docs/wiki/Guided-Tour.md"), gdoc).expect("write Guided-Tour.md");
-
-    // Extended Deep-Dive Tour (32 steps) -> docs/tour-extended/ + docs/wiki/Extended-Tour.md
-    let ext_dir = repo.join("docs/tour-extended");
-    std::fs::create_dir_all(&ext_dir).expect("docs/tour-extended");
-    let extended = crate::tour_catalog::extended_steps(Some("3"));
-    let mut edoc = String::from("# Extended Deep-Dive Tour — Every Screen & Feature in dawsu!\n\n");
-    edoc.push_str("This 32-step tutorial mirrors the skippable **Extended deep-dive tour** (**Help → Extended deep-dive tour**), organized into 8 chapters covering Mapset Overview, Hitsounds, Shared Base, Inspector, Sample Editor, Volume & Mixer, Sample Browser, Drums, and Keysounds.\n\n");
-    edoc.push_str(
-        "[← Back to README](../../README.md) · [Guided Tour (24 Steps)](Guided-Tour.md) · [First Project](First-Project.md) · [FAQ](FAQ.md)\n\n---\n\n",
-    );
-    let mut last_chapter = "";
-    for (idx, step_def) in extended.iter().enumerate() {
-        let n = idx + 1;
-        if step_def.chapter != last_chapter {
-            last_chapter = step_def.chapter;
-            edoc.push_str(&format!("## Chapter {}\n\n", step_def.chapter));
-        }
-        harness.state_mut().quick.jump_for_test(crate::tour_catalog::TourKind::Extended, n, false);
-        harness.state_mut().view.start_ms = at_ms;
-        harness.run_steps(6);
-        let filename = format!("step-{n:02}-{}.png", step_def.slug);
-        harness.render().expect("render extended step").save(ext_dir.join(&filename)).expect("save extended png");
-        edoc.push_str(&format!("### {n}. {}\n\n", step_def.title));
-        edoc.push_str(&format!("![Step {n}: {}](../tour-extended/{filename})\n\n", step_def.title));
-        edoc.push_str(&format!("{}\n\n", step_def.body));
-    }
-    std::fs::write(repo.join("docs/wiki/Extended-Tour.md"), edoc).expect("write Extended-Tour.md");
-
-    // High-resolution 1600x900 README.md screenshots on Periphery - Reptile.
-    let mut h = build_harness_with_size(&scratch, egui::vec2(1600.0, 900.0));
-    if let Some(p) = packs_opt {
-        h.state_mut().app.update_preferences(|pr| pr.hitsound_library = Some(p));
-    }
-    open_copied_map(&mut h, osu_path);
-    super::step_until(&mut h, std::time::Duration::from_secs(60), |n| !n.app.active_waveform().is_empty());
-    h.state_mut().view.start_ms = at_ms;
-    h.state_mut().app.set_workspace_preset(WorkspacePreset::Studio);
-
-    {
-        let n = h.state_mut();
-        n.overview.screen = crate::overview_screen::Screen::Editor;
-        n.keys_mode = false;
-        crate::drums::set_view(&mut n.app, &mut n.drums, true);
-        n.app.update_preferences(|p| {
-            p.show_inspector = true;
-            p.show_controller = true;
-            p.show_browser = false;
-        });
-        n.mixer.open = true;
-    }
-    h.run_steps(8);
-    h.render().expect("render drums-mixer").save(readme_dir.join("drums-mixer.png")).expect("save drums-mixer.png");
-
-    h.state_mut().drum_ui.setup = true;
-    h.run_steps(6);
-    h.render().expect("render drum-map-setup").save(readme_dir.join("drum-map-setup.png")).expect("save drum-map-setup.png");
-
-    h.get_by_label("Drum sound defaults…").click_accesskit();
-    h.run_steps(6);
-    h.render().expect("render drum-sound-defaults").save(readme_dir.join("drum-sound-defaults.png")).expect("save drum-sound-defaults.png");
-    h.key_press(egui::Key::Escape);
-    h.run_steps(3);
-    h.state_mut().drum_ui.setup = false;
-    h.run_steps(3);
-
-    {
-        let n = h.state_mut();
-        crate::drums::set_view(&mut n.app, &mut n.drums, false);
-        n.mixer.open = false;
-        n.keys_mode = true;
-        n.roll.refresh(&mut n.app);
-        n.app.update_preferences(|p| {
-            p.show_inspector = true;
-            p.show_controller = false;
-            p.show_browser = false;
-        });
-    }
-    h.run_steps(8);
-    h.render().expect("render keysounds-roll").save(readme_dir.join("keysounds-roll.png")).expect("save keysounds-roll.png");
-
-    {
-        let n = h.state_mut();
-        n.keys_mode = false;
-        n.app.update_preferences(|p| {
-            p.show_inspector = true;
-            p.show_controller = true;
-            p.show_browser = false;
-        });
-        n.shared_base.show_window();
-    }
-    h.run_steps(6);
-    h.render().expect("render shared-base").save(readme_dir.join("shared-base.png")).expect("save shared-base.png");
-    h.key_press(egui::Key::Escape);
-    h.run_steps(3);
-
-    h.state_mut().export.open = true;
-    super::step_until(&mut h, std::time::Duration::from_secs(30), |n| {
-        let status = n.app.export_status();
-        !status.running && !status.waiting && status.preview.is_some()
-    });
-    crate::export::smoke::open_first_row(&mut h);
-    h.render().expect("render export-review").save(readme_dir.join("export-review.png")).expect("save export-review.png");
 }
 
 #[test]

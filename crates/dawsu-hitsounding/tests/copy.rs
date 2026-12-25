@@ -430,38 +430,6 @@ fn a_cancel_stops_the_whole_copy() {
 
 // ---------------------------------------------------------------- timing (the plan's check before Task 4)
 
-/// Set `DAWSU_TIME_MAP` to a map's path to time Copy and Generate on it (run in release).
-#[test]
-fn timing_on_one_map() {
-    let Ok(path) = std::env::var("DAWSU_TIME_MAP") else {
-        eprintln!("skipped: DAWSU_TIME_MAP is not set");
-        return;
-    };
-    let file = read(&std::fs::read(&path).unwrap());
-    let started = std::time::Instant::now();
-    let h = dec(&file);
-    eprintln!("decompile: {:?}, {} moments", started.elapsed(), h.moments().len());
-    let started = std::time::Instant::now();
-    let p = plan(&file, &file, &CopyOptions::default());
-    eprintln!("copy onto itself: {:?} ({} changed)", started.elapsed(), p.changed);
-    let cleared = cleared(&h);
-    let started = std::time::Instant::now();
-    let cleared_file = match dawsu_hitsounding::compile(&file, &cleared, dawsu_hitsounding::Placement::OnObjects, &|| false, &mut |_, _| {}) {
-        dawsu_hitsounding::Compiled::Done { file, problems } => {
-            eprintln!("cleared-copy problems: {}, first {:?}", problems.len(), problems.first());
-            read(&file.to_bytes())
-        }
-        _ => unreachable!(),
-    };
-    eprintln!("compile of a cleared copy: {:?}", started.elapsed());
-    let started = std::time::Instant::now();
-    let p = plan(&file, &cleared_file, &CopyOptions::default());
-    eprintln!("copy onto the cleared copy: {:?} ({} changed)", started.elapsed(), p.changed);
-    let started = std::time::Instant::now();
-    let g = dawsu_hitsounding::generate::generate(&h, &file, "map.osu", &[], &|| false, &mut |_, _| {});
-    eprintln!("generate: {:?} ({})", started.elapsed(), matches!(g, dawsu_hitsounding::generate::GenerateOutcome::Planned { .. }));
-}
-
 // ---------------------------------------------------------------- the local corpus
 
 /// The local corpus (not committed): set `DAWSU_CORPUS` to its folder. Every osu!-mode map copied

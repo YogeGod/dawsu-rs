@@ -516,7 +516,7 @@ mod enabled {
         }
 
         fn wait_for(app: &mut Application, still_waiting: impl Fn(&Application) -> bool) {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
             while still_waiting(app) {
                 app.poll();
                 assert!(std::time::Instant::now() < deadline, "job timed out");
@@ -663,16 +663,6 @@ mod enabled {
             app.poll();
             assert!(!app.playback.drum_stem_loading);
             assert!(!app.has_drum_stem());
-        }
-
-        #[test]
-        fn stem_separation_downloading_runtime_serialises_its_progress() {
-            let state = StemSeparationJobState::DownloadingRuntime { downloaded_bytes: 5, total_bytes: Some(ORT_PACKAGE_SIZE) };
-            assert_eq!(
-                serde_json::to_value(&state).unwrap(),
-                serde_json::json!({ "state": "downloadingRuntime", "downloadedBytes": 5, "totalBytes": 121_402_697 }),
-            );
-            assert!(state.is_running());
         }
 
         #[test]

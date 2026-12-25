@@ -32,7 +32,7 @@ fn save_two_hitnormals(scratch: &Scratch, normal: Vec<u8>, soft: Vec<u8>) -> App
     let layers = [(hitnormal(SampleSet::Normal), 70), (hitnormal(SampleSet::Soft), 70)];
     app.doc_session.document.as_mut().unwrap().composer.apply("Hits", |hits| hits.set_moment_state(dawsu_hitsounding::MomentId(0), 70, layers.iter().cloned()));
     app.save_with_backups(scratch.path("backups"));
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);
@@ -43,7 +43,7 @@ fn save_two_hitnormals(scratch: &Scratch, normal: Vec<u8>, soft: Vec<u8>) -> App
 }
 
 fn wait_save(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);
@@ -169,7 +169,7 @@ fn rc_audit_forecasts_the_serialized_mix_without_writing() {
     let layers = [(hitnormal(SampleSet::Normal), 10), (hitnormal(SampleSet::Soft), 9)];
     app.doc_session.document.as_mut().unwrap().composer.apply("Hits", |h| h.set_moment_state(dawsu_hitsounding::MomentId(0), 10, layers.iter().cloned()));
     let mut checks = crate::rc_audit::Checks::default();
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + Duration::from_secs(60);
     let report = loop {
         if let Some(report) = checks.poll(&app) {
             break report;

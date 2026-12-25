@@ -28,13 +28,28 @@ jobs:
     strategy:
       fail-fast: false
       # The macOS step below stays for when macOS builds resume.
+      # Each system runs its tests and its other checks side by side. Windows starts every test as a
+      # program of its own, which is slow there, so its tests are split over two computers.
       matrix:
         include:
           - os: windows-latest
-            name: Tests on Windows
+            name: Tests on Windows (1 of 2)
+            part: tests
+            slice: --partition slice:1/2
+          - os: windows-latest
+            name: Tests on Windows (2 of 2)
+            part: tests
+            slice: --partition slice:2/2
+          - os: windows-latest
+            name: Checks on Windows
+            part: checks
           # The system the Linux release is built on (release.yml).
           - os: ubuntu-22.04
             name: Tests on Linux
+            part: tests
+          - os: ubuntu-22.04
+            name: Checks on Linux
+            part: checks
     env:
       CARGO_TERM_COLOR: always
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -130,31 +145,47 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           cache-on-failure: true
+          key: ${{ matrix.part }}
+
+      # The tests save thousands of small files and wait for the disk each time. This keeps them off the
+      # slow system disk: a second disk on Windows when there is one, memory on Linux.
+      - name: Put the tests' files on a fast disk
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ] && [ -d /d ]; then
+            mkdir -p /d/tmp
+            printf 'TEMP=D:\\tmp\nTMP=D:\\tmp\n' >> "$GITHUB_ENV"
+          elif [ "$RUNNER_OS" = Linux ]; then
+            mkdir -p /dev/shm/tmp
+            echo "TMPDIR=/dev/shm/tmp" >> "$GITHUB_ENV"
+          fi
+          df -h
 
       - name: Format check
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'checks' }}
         run: cargo fmt --all -- --check
 
       - name: Clippy lints
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'checks' }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Rust workspace tests
-        if: ${{ !cancelled() }}
-        run: cargo nextest run --workspace --locked --no-fail-fast
+        if: ${{ !cancelled() && matrix.part == 'tests' }}
+        run: cargo nextest run --workspace --locked --no-fail-fast ${{ matrix.slice }}
 
       - name: Editor build
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'checks' }}
         run: cargo build -p dawsu-native --locked
 
       # Builds without osu!'s CC BY-NC default sounds (assets/osu-defaults-cc-by-nc/). The workspace
       # check still gets them through apps/ui-workbench, so the editor is checked on its own too.
       - name: Feature-off check
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'checks' }}
         run: cargo check --workspace --no-default-features --locked
 
       - name: Editor without osu! default sounds
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'checks' }}
         run: cargo check -p dawsu-native --no-default-features --locked
 
       # The GUI Test Helper is built only with its feature on (test builds), so the steps above
@@ -162,18 +193,18 @@ jobs:
       # dawsu-test-helper's platform #[cfg(windows)] code is already checked in workspace
       # Clippy/nextest on Windows; apps/native/src/test_helper/ has no platform-specific #[cfg].
       - name: GUI Test Helper lints
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'checks' }}
         run: cargo clippy -p dawsu-native -p dawsu-test-helper --features dawsu-native/test-helper --all-targets --locked -- -D warnings
 
       - name: GUI Test Helper tests
-        if: ${{ !cancelled() }}
-        run: cargo nextest run -p dawsu-native -p dawsu-test-helper --features dawsu-native/test-helper --locked --no-fail-fast
+        if: ${{ !cancelled() && matrix.part == 'checks' }}
+        run: cargo nextest run -p dawsu-native --features dawsu-native/test-helper --locked --no-fail-fast helper
 
       # The tool tests; the first one also checks that --no-default-features leaves the sounds out.
       - name: Verifier tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'checks' }}
         run: node --test tools/verify-handoff.test.mjs
 
       - name: Map verifier oracle tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'checks' }}
         run: node --test tools/mv-oracle/oracle.test.mjs

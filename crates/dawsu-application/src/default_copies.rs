@@ -413,7 +413,7 @@ mod tests {
     }
 
     fn wait_main(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "main job did not finish");
@@ -435,7 +435,7 @@ mod tests {
 
     fn preview_with(app: &mut Application, options: crate::ExportOptions) -> u64 {
         let id = app.request_export_preview(options).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             app.poll();
             let status = app.export_status();

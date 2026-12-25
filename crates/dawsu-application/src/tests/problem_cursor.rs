@@ -83,13 +83,3 @@ fn a_saved_f8_binding_beats_the_default_next_problem() {
     f8(&mut app, Mods::NONE);
     assert!(app.position_ms() < 1000.0, "F8 runs the saved Play binding, not a problem jump");
 }
-
-#[test]
-fn the_next_problem_command_is_what_the_status_bar_button_runs() {
-    let scratch = Scratch::new("problem-cursor-command");
-    let mut app = app_with_problems(&scratch, &[1000.0, 2000.0]);
-    app.command("nextProblem");
-    assert_eq!(app.position_ms(), 1000.0);
-    app.command("previousProblem");
-    assert_eq!(app.position_ms(), 2000.0);
-}

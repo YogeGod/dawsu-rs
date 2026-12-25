@@ -23,7 +23,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 fn wait(app: &mut Application, done: impl Fn(&Application) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !done(app) {
         app.poll();
         assert!(Instant::now() < deadline, "timed out");

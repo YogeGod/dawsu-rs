@@ -830,7 +830,7 @@ mod review_tests {
         }
 
         fn settle(app: &mut Application) {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
             while app.is_busy() {
                 app.poll();
                 assert!(std::time::Instant::now() < deadline, "the job finishes");

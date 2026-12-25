@@ -24,7 +24,7 @@ fn held() -> Held {
     let mut app = Application::with_data_root(data.clone());
     app.clear_error();
     open(&mut app, map.clone());
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.has_active_background_jobs() {
         app.poll();
         assert!(Instant::now() < deadline);

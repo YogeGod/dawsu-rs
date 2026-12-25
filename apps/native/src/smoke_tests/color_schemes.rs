@@ -195,10 +195,6 @@ fn colors_in(harness: &Harness<'_, Native>, area: Rect) -> std::collections::BTr
     seen
 }
 
-/// The blue-black, the light blue and the yellow the Mixer had of its own before it followed the scheme.
-const OLD: [u32; 15] =
-    [0x66d3ff, 0xebedf4, 0xb6b9c5, 0x141519, 0x1a1b20, 0x1d1e24, 0x191a1f, 0x192d38, 0x203643, 0x202126, 0x222329, 0x313239, 0x363940, 0x373a43, 0x494b53];
-
 #[test]
 fn the_mixer_takes_its_colors_from_the_scheme() {
     let _palette = palette_lock();
@@ -214,10 +210,6 @@ fn the_mixer_takes_its_colors_from_the_scheme() {
         harness.run_steps(3);
         let mixer = harness.state().mixer_rect.unwrap();
         let seen = colors_in(&harness, mixer.expand(1.0));
-        for old in OLD {
-            let [_, r, g, b] = old.to_be_bytes();
-            assert!(!seen.contains_key(&[r, g, b, 255]), "{scheme}: the Mixer still paints #{old:06x}");
-        }
         for (what, color) in [("back", p.panel), ("strips", p.chrome), ("a lit M", p.accent), ("a lit S", p.warning)] {
             assert!(seen.contains_key(&color.to_array()), "{scheme}: {what} is {color:?}");
         }

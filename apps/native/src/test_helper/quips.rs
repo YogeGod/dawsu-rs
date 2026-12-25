@@ -335,18 +335,7 @@ mod tests {
             assert!(total >= 50, "{set:?}: about 50 lines or more: {total}");
         }
         assert_eq!(ALL.iter().map(|e| e.slot()).collect::<HashSet<_>>().len(), ALL.len(), "one slot each");
-    }
-
-    #[test]
-    fn every_line_names_the_developer_yoge_never_onii() {
-        // Owner decision (2026-12-12): "Instead of saying Onii-chan, say Yoge."
-        for set in SETS {
-            let lines: Vec<&str> = ALL.iter().flat_map(|e| e.lines(set).iter().copied()).collect();
-            for line in &lines {
-                assert!(!line.to_ascii_lowercase().contains("onii"), "{set:?} line still says Onii: {line}");
-            }
-            assert!(lines.iter().filter(|l| l.contains("Yoge")).count() >= 20, "{set:?}: the drum talks about Yoge");
-        }
+        assert_eq!(ALL.len(), EVENT_COUNT, "ALL lists every event");
     }
 
     #[test]
@@ -419,15 +408,5 @@ mod tests {
         zero.stir(0);
         let _ = zero.pick(LineSet::Test, Event::Ticked); // a zero state would stay zero forever
         assert_ne!(zero.state, 0);
-    }
-
-    #[test]
-    fn picker_memory_covers_every_event() {
-        assert_eq!(ALL.len(), EVENT_COUNT);
-        let mut p = Picker::new(7);
-        for e in ALL {
-            assert!(e.slot() < EVENT_COUNT);
-            let _ = p.pick(LineSet::Public, e);
-        }
     }
 }

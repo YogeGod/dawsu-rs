@@ -724,7 +724,7 @@ mod modding_timestamp_tests {
         std::fs::write(&path, MAP).unwrap();
         let mut app = Application::headless();
         app.request_open(path);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
@@ -798,7 +798,7 @@ mod hidden_hits_tests {
         std::fs::write(&path, MAP).unwrap();
         let mut app = Application::headless_persistent(scratch.path("data"));
         app.request_open(path);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
@@ -855,7 +855,7 @@ mod hidden_hits_tests {
         let mut app = Application::headless_persistent(scratch.path("data"));
         app.shell.preferences.default_samples = defaults;
         app.request_open(path);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
@@ -988,7 +988,7 @@ mod hidden_hits_tests {
         }
         let mut app = Application::headless_persistent(scratch.path("data"));
         app.request_open(path);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);

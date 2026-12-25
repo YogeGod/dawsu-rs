@@ -636,7 +636,7 @@ Version: Normal
 ";
 
     fn poll_until(app: &mut Application, done: impl Fn(&mut Application) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while Instant::now() < deadline {
             app.poll();
             if done(app) {

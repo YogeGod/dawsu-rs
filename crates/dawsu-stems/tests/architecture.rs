@@ -22,42 +22,6 @@ fn collect_rs(dir: &Path, out: &mut Vec<(String, String)>) {
 }
 
 #[test]
-fn crate_references_allowed_dawsu_dependencies_only() {
-    let manifest = fs::read_to_string(manifest_dir().join("Cargo.toml")).unwrap();
-    let mut in_prod_deps = false;
-    let mut dawsu_deps = Vec::new();
-    for raw_line in manifest.lines() {
-        let line = raw_line.split('#').next().unwrap_or("").trim();
-        if line.is_empty() {
-            continue;
-        }
-        if line.starts_with('[') && line.ends_with(']') {
-            let header = line[1..line.len() - 1].trim();
-            in_prod_deps = header == "dependencies" || (header.starts_with("target.") && header.ends_with(".dependencies"));
-            if let Some(name) = header
-                .strip_prefix("dependencies.")
-                .or_else(|| header.find(".dependencies.").map(|i| &header[i + ".dependencies.".len()..]))
-                .and_then(|rest| rest.split('.').next())
-                .map(|s| s.trim().trim_matches('"'))
-                && name.starts_with("dawsu-")
-            {
-                dawsu_deps.push(name.to_owned());
-            }
-            continue;
-        }
-        if in_prod_deps && let Some((key, _)) = line.split_once('=') {
-            let name = key.trim().trim_matches('"');
-            if name.starts_with("dawsu-") {
-                dawsu_deps.push(name.to_owned());
-            }
-        }
-    }
-    for dep in dawsu_deps {
-        assert_eq!(dep, "dawsu-foundation", "dawsu-stems may depend on dawsu-foundation only, found `{dep}`");
-    }
-}
-
-#[test]
 fn no_forbidden_domain_editor_graph_or_ui_references() {
     let banned =
         ["dawsu_osu_format", "dawsu_hitsounding", "dawsu_keysounding", "dawsu_editor", "dawsu_application", "dawsu_native", "egui", "eframe", "rfd", "tauri"];

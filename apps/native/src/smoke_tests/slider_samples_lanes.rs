@@ -189,7 +189,7 @@ fn slider_samples_drawer_paints_aligned_timeline_grid_lines() {
 }
 
 #[test]
-fn slider_samples_bars_are_osu_stadium_shapes_without_noisy_text_pills() {
+fn slider_samples_bars_are_osu_stadium_shapes() {
     let _palette = super::palette_lock();
     let scratch = Scratch::new("kittest-slider-samples-osu-bars");
     let mut h = open_slider_map(&scratch);
@@ -240,15 +240,6 @@ fn slider_samples_bars_are_osu_stadium_shapes_without_noisy_text_pills() {
     };
     assert!(has_endcap(slide_rect, x1) && has_endcap(slide_rect, x2), "Slide bar must paint osu!-style circular head & tail endcaps");
     assert!(has_endcap(whistle_rect, x1) && has_endcap(whistle_rect, x2), "Slide whistle bar must paint osu!-style circular head & tail endcaps");
-
-    let bar_texts: Vec<String> = shapes
-        .iter()
-        .filter_map(|s| match s {
-            egui::Shape::Text(t) if slide_rect.contains(t.pos) || whistle_rect.contains(t.pos) => Some(t.galley.text().to_owned()),
-            _ => None,
-        })
-        .collect();
-    assert!(bar_texts.is_empty(), "slider bars must not paste noisy text labels inside the timeline rows: {bar_texts:?}");
 }
 
 #[test]

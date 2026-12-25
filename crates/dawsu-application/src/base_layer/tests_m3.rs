@@ -26,7 +26,7 @@ fn app_with_temp_data(scratch: &Scratch) -> crate::Application {
 
 fn open_map(app: &mut crate::Application, path: &Path) {
     app.request_open(path.to_path_buf());
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);

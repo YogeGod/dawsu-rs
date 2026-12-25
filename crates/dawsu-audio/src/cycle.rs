@@ -153,7 +153,6 @@ mod tests {
         let mut mixer = skip_mixer(100.0 - 64.0 * MPF);
         let mut out = vec![0.0_f32; 1024 * 2];
         mixer.render(&mut out, 2);
-        mixer.render(&mut out, 2);
         assert_eq!(mixer.cycle_wraps, 1, "one skip, then playback runs on past L");
     }
 

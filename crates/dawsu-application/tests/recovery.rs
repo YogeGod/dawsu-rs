@@ -35,7 +35,7 @@ impl TestMap {
 }
 
 fn finish_job(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.is_busy() {
         assert!(Instant::now() < deadline, "Job did not finish: {}", app.status());
         app.poll();
@@ -183,7 +183,8 @@ fn changed_or_missing_source_keeps_the_offer_available_for_retry() {
     fs::write(&map.path, &changed).unwrap();
     restore(&mut restarted, &copy.id);
     assert!(restarted.document().is_none());
-    assert!(restarted.take_error().unwrap().contains("changed on disk"));
+    let error = restarted.take_error().unwrap();
+    assert!(error.contains("changed on disk. The recovery copy was kept. Use Discard to remove this card."), "{error}");
     assert_eq!(restarted.recovery_offers().unwrap(), std::slice::from_ref(&copy));
     assert_eq!(fs::read(&map.path).unwrap(), changed);
 
@@ -191,7 +192,8 @@ fn changed_or_missing_source_keeps_the_offer_available_for_retry() {
     fs::rename(&map.path, &moved).unwrap();
     restore(&mut restarted, &copy.id);
     assert!(restarted.document().is_none());
-    assert!(restarted.take_error().unwrap().contains("missing or moved"));
+    let missing = restarted.take_error().unwrap();
+    assert!(missing.contains("missing or moved") && missing.contains("Use Discard to remove this card."), "{missing}");
     assert_eq!(restarted.recovery_offers().unwrap(), std::slice::from_ref(&copy));
 
     fs::write(&map.path, FIXTURE).unwrap();
@@ -246,7 +248,7 @@ fn pending_files(map: &TestMap) -> Vec<String> {
 /// Polls as the editor's idle loop does until the timed recovery copy is on disk and its
 /// writer has finished.
 fn poll_until_autosaved(app: &mut Application, map: &TestMap, count: usize) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         app.poll();
         if pending_files(map).len() == count && !app.has_active_background_jobs() {
@@ -363,7 +365,7 @@ fn autosave_copy_answered_after_a_close_starts_is_removed_too() {
     change_volume(&mut editor, 63);
     editor.poll();
     // The writer finishes on its own; its answer is still unread when the map closes.
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while pending_files(&map).is_empty() {
         assert!(Instant::now() < deadline, "the writer never wrote");
         thread::sleep(Duration::from_millis(2));
@@ -408,28 +410,6 @@ fn discard_moves_a_copy_to_the_archive_and_refuses_what_restore_refuses() {
     assert!(restarted.recovery_offers().unwrap().is_empty());
     assert!(map.data.join("recovery/archive").join(&copy.id).is_file());
     assert_eq!(fs::read(&map.path).unwrap(), FIXTURE, "the map is untouched");
-}
-
-#[test]
-fn a_copy_that_cannot_be_restored_says_to_discard_it() {
-    let map = TestMap::new();
-    let mut editor = map.app();
-    open(&mut editor, &map.path);
-    change_volume(&mut editor, 63);
-    let copy = editor.write_recovery_copy().unwrap().unwrap();
-    drop(editor);
-    let mut changed = FIXTURE.to_vec();
-    changed.extend_from_slice(b"\n// external edit\n");
-    fs::write(&map.path, &changed).unwrap();
-    let mut restarted = map.app();
-    restore(&mut restarted, &copy.id);
-    let error = restarted.take_error().unwrap();
-    assert!(error.contains("changed on disk. The recovery copy was kept. Use Discard to remove this card."), "{error}");
-
-    fs::remove_file(&map.path).unwrap();
-    restore(&mut restarted, &copy.id);
-    let missing = restarted.take_error().unwrap();
-    assert!(missing.contains("missing or moved") && missing.contains("Use Discard to remove this card."), "{missing}");
 }
 
 #[test]

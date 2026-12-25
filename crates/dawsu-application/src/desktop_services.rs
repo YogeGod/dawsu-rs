@@ -512,7 +512,7 @@ mod sample_fingerprint_cache_tests {
         std::fs::create_dir_all(&lib).unwrap();
 
         assert!(cache.ensure_scan_with(lib.clone(), |_, _| panic!("simulated fp scan panic")));
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
         while cache.snapshot(&lib).1 {
             assert!(std::time::Instant::now() < deadline, "scanning flag stayed wedged after panic");
             std::thread::sleep(Duration::from_millis(5));

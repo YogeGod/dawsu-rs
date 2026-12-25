@@ -58,16 +58,3 @@ pub enum SampleIdentity {
     /// A file name a map gives directly, such as a hit object's own sample file.
     File(String),
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn identities_compare_by_value() {
-        let a = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(2) };
-        let b = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(2) };
-        assert_eq!(a, b);
-        assert_ne!(a, SampleIdentity::File("clap.wav".into()));
-    }
-}

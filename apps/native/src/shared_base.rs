@@ -924,7 +924,7 @@ mod tests {
             (window, tab)
         };
         let settle = |harness: &mut Harness<'static, crate::Native>| {
-            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            let deadline = std::time::Instant::now() + Duration::from_secs(60);
             while std::time::Instant::now() < deadline
                 && (harness.state().app.is_shared_base_scanning() || hard(harness.state()).0.is_none() || hard(harness.state()).1.is_none())
             {

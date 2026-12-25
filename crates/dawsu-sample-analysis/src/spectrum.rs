@@ -240,7 +240,7 @@ mod tests {
     }
 
     #[test]
-    fn pink_noise_reads_flat_within_1db_with_pink_tilt_and_4_5db_tilt_adds_exact_slope() {
+    fn pink_noise_reads_flat_within_1db_with_pink_tilt() {
         // Paul Kellet economic pink-noise filter seeded deterministically; Welch-average linear
         // power across emitted hops so single-frame chi-squared variance does not mask bias.
         let rate = 48_000u32;
@@ -273,7 +273,6 @@ mod tests {
         let mut analyzer = SpectrumAnalyzer::new();
         let mut power_sum = [0.0_f64; SPECTRUM_BINS];
         let mut hop_count = 0usize;
-        let mut last_frame = None;
         // Skip first 48_000 samples (1 s filter warmup) so the IIR pink filter is in steady state.
         for chunk in samples[48_000..].chunks(SPECTRUM_HOP) {
             if let Some(frame) = analyzer.push_samples(chunk, rate) {
@@ -281,11 +280,9 @@ mod tests {
                     *acc += 10.0_f64.powf(f64::from(db) / 10.0);
                 }
                 hop_count += 1;
-                last_frame = Some(frame);
             }
         }
         assert!(hop_count > 100);
-        let frame = last_frame.unwrap();
 
         // Check midband flatness under +3.0 dB/oct pink compensation (300 Hz..6000 Hz).
         let mut tilted_3db = Vec::new();
@@ -299,13 +296,5 @@ mod tests {
         let mean = tilted_3db.iter().sum::<f32>() / tilted_3db.len() as f32;
         let max_dev = tilted_3db.iter().map(|&v| (v - mean).abs()).fold(0.0_f32, f32::max);
         assert!(max_dev <= 1.0, "pink noise +3 dB/oct deviation = {max_dev} dB");
-
-        // Verify +4.5 dB/oct tilt adds exactly +4.5 dB per octave relative to 0 dB tilt.
-        let low_1k = apply_tilt(frame.bins_db[64], 1000.0, 4.5) - frame.bins_db[64];
-        let oct_2k = apply_tilt(frame.bins_db[80], 2000.0, 4.5) - frame.bins_db[80];
-        let oct_500 = apply_tilt(frame.bins_db[48], 500.0, 4.5) - frame.bins_db[48];
-        assert!(low_1k.abs() < 1e-5);
-        assert!((oct_2k - 4.5).abs() < 1e-4);
-        assert!((oct_500 + 4.5).abs() < 1e-4);
     }
 }

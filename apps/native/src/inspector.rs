@@ -849,7 +849,7 @@ pub fn history_rows(steps: &[String], position: usize) -> Vec<HistoryRow> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Tauri's inspector-v2 cases: a mixed volume sits at its middle; custom-file-only selections
@@ -877,7 +877,7 @@ mod tests {
     }
     use crate::timeline::Row;
 
-    fn row(name: &str, set: &str, volumes: &[Option<i32>], selected: &[bool]) -> Row {
+    pub(crate) fn row(name: &str, set: &str, volumes: &[Option<i32>], selected: &[bool]) -> Row {
         Row {
             scene_row: 0,
             key: String::new(),

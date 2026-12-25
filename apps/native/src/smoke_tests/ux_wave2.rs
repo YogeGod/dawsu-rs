@@ -197,7 +197,7 @@ fn export_settings_count_the_slider_ends_and_the_fold_shows_the_size_of_the_map(
 
     harness.get_by_label("What gets written").click();
     // The size of the folder comes from a worker.
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     while std::time::Instant::now() < deadline && harness.query_by_label_contains("Bancho safe").is_none() {
         harness.step();
         std::thread::sleep(Duration::from_millis(15));
@@ -233,7 +233,7 @@ fn export_osz_shows_bancho_budget_when_dirty_and_limit_in_clean_status() {
     assert!((0..lane_count).any(|row| harness.state_mut().app.toggle_step_hit(row, 1000.0)));
     harness.run_steps(2);
     click_submenu_item(&mut harness, "File", "Export more", "Export .osz…");
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     while std::time::Instant::now() < deadline {
         harness.step();
         if harness.query_by_label("Bancho safe").is_some() {

@@ -236,7 +236,7 @@ fn collision_export_plays_both_sources_once() {
     let mut app = fresh(root);
     check(&app, 40);
     app.request_export_preview(crate::ExportOptions { targets: vec![target.canonicalize().unwrap()], ..Default::default() }).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.export_status().running || app.export_status().waiting {
         app.poll();
         assert!(Instant::now() < deadline);

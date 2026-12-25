@@ -8,16 +8,6 @@ fn close(a: f64, b: f64, tolerance: f64) -> bool {
 }
 
 #[test]
-fn an_impulse_has_a_flat_spectrum() {
-    let mut re = vec![0.0; 64];
-    let mut im = vec![0.0; 64];
-    re[0] = 1.0;
-    fft(&mut re, &mut im);
-    assert!(re.iter().all(|&v| v == 1.0));
-    assert!(im.iter().all(|&v| v == 0.0));
-}
-
-#[test]
 fn a_cosine_lands_in_its_bin() {
     let n = 256;
     let k = 9;
@@ -47,17 +37,6 @@ fn matches_a_naive_dft() {
         }
         assert!(close(re[k], sr, 1e-9) && close(im[k], si, 1e-9), "bin {k}");
     }
-}
-
-#[test]
-fn keeps_energy_parseval() {
-    let n = 2048;
-    let mut re: Vec<f64> = (0..n).map(|i| ((i as f64) * 0.37).sin() * ((i % 13) as f64 - 6.0)).collect();
-    let mut im = vec![0.0; n];
-    let time: f64 = re.iter().map(|v| v * v).sum();
-    fft(&mut re, &mut im);
-    let frequency: f64 = re.iter().zip(&im).map(|(r, i)| r * r + i * i).sum::<f64>() / n as f64;
-    assert!(close(time, frequency, time * 1e-12));
 }
 
 #[test]

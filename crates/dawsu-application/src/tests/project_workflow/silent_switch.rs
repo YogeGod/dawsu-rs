@@ -281,7 +281,7 @@ fn export_follows_the_switch_and_keeps_the_choice_of_the_map() {
     let preview = |app: &mut Application, choice| {
         let targets = app.export_targets();
         app.request_export_preview(crate::ExportOptions { targets, addition_only_normal: choice, ..Default::default() }).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.export_status().running || app.export_status().waiting {
             app.poll();
             assert!(Instant::now() < deadline);

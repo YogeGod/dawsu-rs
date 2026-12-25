@@ -12,9 +12,9 @@
 //   4b. cargo check --workspace --no-default-features --locked, and
 //       cargo check -p dawsu-native --no-default-features --locked (the editor without osu!'s
 //       CC BY-NC default sounds; the workspace check alone still gets them through ui-workbench)
-//   4d. cargo clippy and cargo nextest run (or cargo test) of dawsu-native and
-//       dawsu-test-helper with --features dawsu-native/test-helper (the GUI Test Helper, test
-//       builds only; the steps above never build it)
+//   4d. cargo clippy of dawsu-native and dawsu-test-helper with --features dawsu-native/test-helper,
+//       and the helper's own tests in dawsu-native with it (the GUI Test Helper, test builds only;
+//       the steps above never build it)
 //      Steps 2-4d are skipped with --ui-only, or with --auto when no Rust/Cargo file changed.
 //      With --auto and changes inside crates/ and apps/ only, the slow steps shrink to what the change
 //      can break: step 3 tests the changed crates, every crate that uses them, and dawsu-test-support
@@ -94,7 +94,8 @@ export const FEATURE_OFF_CHECKS = [
 export function featureOnChecks({ nextest = false } = {}) {
   const scope = ["-p", "dawsu-native", "-p", "dawsu-test-helper", "--features", "dawsu-native/test-helper"];
   const clippy = ["clippy", ...scope, "--all-targets", "--locked", "--", "-D", "warnings"];
-  const tests = [...(nextest ? ["nextest", "run"] : ["test"]), ...scope, "--locked", "--no-fail-fast"];
+  // Only the helper's own tests ("helper" is in the name of each): the workspace tests above run the rest.
+  const tests = [...(nextest ? ["nextest", "run"] : ["test"]), "-p", "dawsu-native", "--features", "dawsu-native/test-helper", "--locked", "--no-fail-fast", "helper"];
   return [
     { label: `GUI Test Helper lints (cargo ${clippy.join(" ")})`, args: clippy },
     { label: `GUI Test Helper tests (cargo ${tests.join(" ")})`, args: tests },

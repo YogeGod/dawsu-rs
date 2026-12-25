@@ -89,7 +89,7 @@ fn turning_the_helper_off_removes_the_mascot_and_stops_the_thread() {
     assert!(harness.query_by_label(MASCOT_LABEL).is_none(), "off: no mascot");
     #[cfg(feature = "test-helper")]
     assert!(!with_helper(&harness, |h| h.has_worker()), "off: the worker is let go");
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while alive.load(Ordering::SeqCst) {
         assert!(Instant::now() < deadline, "the helper thread never ended");
         std::thread::sleep(Duration::from_millis(10));

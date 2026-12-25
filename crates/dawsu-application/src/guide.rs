@@ -154,7 +154,7 @@ mod tests {
 
     fn open_and_settle_scan(app: &mut Application, path: &Path) {
         app.request_open(path.to_path_buf());
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.is_busy() || app.jobs.async_jobs.shared_base_scan.is_active() {
             app.poll();
             assert!(Instant::now() < deadline, "timed out waiting for open + sibling scan");

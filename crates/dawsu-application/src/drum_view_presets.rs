@@ -332,7 +332,7 @@ impl DrumView {
     /// Imports drum file `path` on the worker and waits for it, as the UI does over frames.
     pub(crate) fn import_and_wait(&mut self, app: &mut Application, expected_map: &Path, path: &Path, into_library: bool) -> Result<(), String> {
         self.request_import(app, expected_map, path, into_library)?;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         loop {
             app.poll();
             if let Some(done) = self.finish_import(app) {
@@ -427,7 +427,7 @@ mod tests {
     }
 
     fn wait(app: &mut Application, done: impl Fn(&Application) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while !done(app) {
             app.poll();
             assert!(Instant::now() < deadline, "timed out");

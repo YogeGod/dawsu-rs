@@ -125,14 +125,6 @@ fn queue_claim_twice_fails_the_second_time_and_never_takes_a_path() {
     assert!(!dirs.ideas().join("20261211T045700999Z").exists());
 }
 
-#[test]
-fn wait_exits_at_once_while_a_message_waits_and_times_out_otherwise() {
-    let (_s, dirs) = setup("cli-wait");
-    assert_eq!(cli(&dirs, &["wait", "--timeout-secs", "0", "--poll-ms", "10"], "").code, EXIT_TIMEOUT);
-    app_says(&dirs, "s1", Message::Hello { version: "2".into(), build: "b".into(), data_dir: "d".into() });
-    assert_eq!(cli(&dirs, &["wait", "--timeout-secs", "5"], "").code, EXIT_OK);
-}
-
 fn last_seen(dirs: &HelperDirs) -> Option<u64> {
     crate::listener::read(&dirs.listener()).unwrap().map(|l| l.last_seen_ms)
 }

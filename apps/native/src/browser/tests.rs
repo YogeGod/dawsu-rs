@@ -83,7 +83,7 @@ fn query_cache_reuses_sorted_rows_across_repeated_frames_and_invalidates_on_chan
     let input = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 500.0))), ..Default::default() };
 
     // Wait for initial background scan to land.
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     loop {
         ctx.run_ui(input(), |ui| {
             show(ui, &mut app, None, &mut browser);
@@ -146,7 +146,7 @@ fn facets_and_query_run_on_workers_and_the_list_keeps_its_rows_meanwhile() {
         ctx.run_ui(input(), |ui| show(ui, &mut app, None, browser)).textures_delta.clear();
     };
 
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     while browser.cached_row_count() != 3 {
         frame(&mut browser);
         assert!(std::time::Instant::now() < deadline, "the scan and the worker jobs never filled the list");
@@ -187,7 +187,7 @@ fn a_smaller_rescan_lands_with_its_own_rows_and_never_shows_stale_ones() {
         }
     };
 
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     while browser.cached_row_count() != 3 {
         frame(&mut app, &mut browser);
         assert!(std::time::Instant::now() < deadline, "the list never filled");

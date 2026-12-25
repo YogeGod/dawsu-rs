@@ -32,20 +32,3 @@ pub fn two_hits(ui: &mut egui::Ui, salt: &str, later_wins: &mut bool) -> egui::R
         })
         .response
 }
-
-/// Labels that were replaced; no window may show them.
-#[cfg(test)]
-pub const RETIRED: [&str; 12] = [
-    "Timing tolerance (ms)",
-    "Match within",
-    "Match within (ms)",
-    "Leniency (ms)",
-    "Later moment wins",
-    "Later moment wins on nearby hits",
-    "Mute unmatched slider ends",
-    "Mute unmatched slider and spinner ends",
-    "Mute un-hit slider ends",
-    "Add timed samples at slider ticks",
-    "Add timed samples during slides",
-    "Slider slide, whistle and tick audio",
-];

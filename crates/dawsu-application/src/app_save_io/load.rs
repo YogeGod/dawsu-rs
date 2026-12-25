@@ -636,7 +636,7 @@ mod open_audit_tests {
         let mut app = Application::headless();
         app.doc_session.project_root = Some(scratch.path("projects"));
         app.request_open(path.clone());
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "open timed out");
@@ -665,7 +665,7 @@ mod open_audit_tests {
         let mut app = Application::headless();
         app.doc_session.project_root = Some(scratch.path("projects"));
         app.request_open(normal);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "open timed out");

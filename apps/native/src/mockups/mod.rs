@@ -2,8 +2,8 @@
 //! UI drawn on top with the real palette, into PNGs for plans and picture rounds (`docs/MOCKUPS.md`).
 //!
 //! Test-only (`#[cfg(test)] mod mockups;` in `lib.rs`), so no release build contains it. Off by
-//! default: every render returns at once unless `DAWSU_MOCKUP` names the mockup or is `all`:
-//! `DAWSU_MOCKUP=all cargo test -p dawsu-native --lib mockups`
+//! default (`#[ignore]`), and a render returns at once unless `DAWSU_MOCKUP` names the mockup or is `all`:
+//! `DAWSU_MOCKUP=all cargo test -p dawsu-native --lib mockups -- --ignored`
 //!
 //! PNGs land in `target/mockups/<name>.png` (gitignored). Test names start `render_mockup_` (or
 //! sit under `render_`), so nextest puts them in the serialized `gpu` group; under `cargo test`
@@ -91,66 +91,79 @@ fn render_to_gallery(mockup: &Mockup) {
 }
 
 #[test]
+#[ignore = "makes a picture, checks nothing"]
 fn render_mockup_overview() {
     render_to_gallery(&examples::OVERVIEW);
 }
 
 #[test]
+#[ignore = "makes a picture, checks nothing"]
 fn render_mockup_overview_integrity() {
     render_to_gallery(&examples::OVERVIEW_INTEGRITY);
 }
 
 #[test]
+#[ignore = "makes a picture, checks nothing"]
 fn render_mockup_overview_song() {
     render_to_gallery(&examples::OVERVIEW_SONG);
 }
 
 #[test]
+#[ignore = "makes a picture, checks nothing"]
 fn render_mockup_overview_differences() {
     render_to_gallery(&examples::OVERVIEW_DIFFERENCES);
 }
 
 #[test]
+#[ignore = "makes a picture, checks nothing"]
 fn render_mockup_overview_volume() {
     render_to_gallery(&examples::OVERVIEW_VOLUME);
 }
 
 #[test]
+#[ignore = "makes a picture, checks nothing"]
 fn render_mockup_overview_small() {
     render_to_gallery(&examples::OVERVIEW_SMALL);
 }
 
 #[test]
+#[ignore = "makes a picture, checks nothing"]
 fn render_mockup_songs() {
     render_to_gallery(&examples::SONGS);
 }
 
 #[test]
+#[ignore = "makes a picture, checks nothing"]
 fn render_mockup_songs_zoom() {
     render_to_gallery(&examples::SONGS_ZOOM);
 }
 
 #[test]
+#[ignore = "makes a picture, checks nothing"]
 fn render_mockup_editor_zoom() {
     render_to_gallery(&examples::EDITOR_ZOOM);
 }
 
 #[test]
+#[ignore = "makes a picture, checks nothing"]
 fn render_mockup_songs_starters() {
     render_to_gallery(&examples::SONGS_STARTERS);
 }
 
 #[test]
+#[ignore = "makes a picture, checks nothing"]
 fn render_mockup_songs_small() {
     render_to_gallery(&examples::SONGS_SMALL);
 }
 
 #[test]
+#[ignore = "makes a picture, checks nothing"]
 fn render_mockup_songs_empty() {
     render_to_gallery(&examples::SONGS_EMPTY);
 }
 
 #[test]
+#[ignore = "makes a picture, checks nothing"]
 fn render_mockup_drum_pieces() {
     render_to_gallery(&examples::DRUM_PIECES);
 }
@@ -193,6 +206,7 @@ mod render_checks {
     /// Renders only when `DAWSU_MOCKUP` is set (any value), like the gallery: no GPU work in a
     /// normal test run. Writes to a fresh folder, so a stale PNG can never pass it.
     #[test]
+    #[ignore = "makes a picture; run it after a change to the mockup tool"]
     fn mockup_writes_png_of_requested_size() {
         if selector().is_none() {
             return;
