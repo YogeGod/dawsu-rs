@@ -329,7 +329,7 @@ function wakeLights() { clearTimeout(lightTimer); lightFrame ||= requestAnimatio
 function addStep(step, seen) {
   if (!TASKS[step.task]) return;
   const steps = paths.get(step.agent) ?? [], last = steps.at(-1);
-  if (last?.path === step.path && last.task === step.task) { if (step.time >= last.time) { last.time = step.time; last.branch = step.branch; } } else steps.push({ ...step, seen });
+  if (last?.path === step.path && last.task === step.task) { if (step.time >= last.time) Object.assign(last, step, { seen }); } else steps.push({ ...step, seen });
   paths.set(step.agent, steps.slice(-8));
 }
 function curve(a, b) {
@@ -373,7 +373,7 @@ function tag(spot, step, taken) {
 }
 function drawLights() {
   lightFrame = 0;
-  const now = performance.now(), wall = Date.now(), newest = [], runs = [];
+  const wall = Date.now(), newest = [], runs = [];
   sky.setTransform(dpr, 0, 0, dpr, 0, 0); sky.globalAlpha = 1; sky.clearRect(0, 0, width, height);
   if (!view || boxes[0]?.to) return;
   for (const [agent, all] of paths) {
@@ -385,18 +385,18 @@ function drawLights() {
       // Work on a folder around the view covers the whole view.
       for (let g = view.parent; g; g = g.parent) if (g === node) node = view;
       const b = target.get(node), r = b && face(b), spot = b && { x: r.x + r.w / 2, y: r.y + r.h / 2 };
-      const task = TASKS[step.task], age = Math.max(0, wall - step.time), rank = steps.length - 1 - i, since = now - step.seen, busy = !rank && age < BUSY;
+      const task = TASKS[step.task], age = Math.max(0, wall - step.time), rank = steps.length - 1 - i, since = Math.max(0, wall - step.seen), busy = !rank && since < BUSY;
       const way = before && spot && curve(before, spot);
       if (way) line(way, task, (1 - age / COOL) * (rank ? 0.95 - 0.1 * rank : 1));
       if (way && (busy || since < RUN)) runs.push({ way, task, t: since % LAP / RUN });
-      if (spot && !rank) newest.push({ node, spot, step, task, age, busy });
+      if (spot && !rank) newest.push({ node, spot, step, task, since, busy });
       before = spot;
     });
   }
-  const beat = calm.matches ? 0.6 : 0.5 - 0.5 * Math.cos(now / LAP * 2 * Math.PI), working = newest.filter(n => n.busy), taken = [];
+  const beat = calm.matches ? 0.6 : 0.5 - 0.5 * Math.cos(wall / LAP * 2 * Math.PI), working = newest.filter(n => n.busy), taken = [];
   for (const n of working) pulse(n.node, n.task, beat);
   if (!calm.matches) for (const { way, task, t } of runs) if (t < 1) runner(way, task, t);
-  for (const n of newest) if (n.age < TAGGED) tag(n.spot, n.step, taken);
+  for (const n of newest) if (n.since < TAGGED) tag(n.spot, n.step, taken);
   if (!calm.matches && (runs.length || working.length)) wakeLights(); else if (paths.size) lightTimer = setTimeout(wakeLights, 1000);
 }
 for (const task of Object.values(TASKS)) {
@@ -497,7 +497,8 @@ function connect() {
   events.addEventListener("steps", e => {
     const data = JSON.parse(e.data);
     if (data.first) paths.clear();
-    for (const step of data.steps) addStep(step, data.first ? -RUN : performance.now());
+    // Some agents report late, so a live step is fresh from the moment it arrives.
+    for (const step of data.steps) addStep(step, data.first ? step.time : Date.now());
     wakeLights();
   });
 }

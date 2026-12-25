@@ -7,8 +7,9 @@ Files that git writes itself (checkouts, merges, rebases, nearly every stash) st
 
 The map also draws the path of every agent at work: a light runs from file to file, with a color and a line
 of its own for reading, searching, editing and testing. The paths come from the step logs that Claude Code,
-Codex and Antigravity (Gemini) keep on the PC. A step can come up to half a minute late, and Codex reports
-a command only when it is done. Other programs show up only when they change a file.
+Codex and Antigravity (Gemini) keep on the PC. Claude's steps show up within seconds, Gemini's up to a
+minute later, and Codex reports a command only when it is done. Other programs show up only when they
+change a file.
 
 ## On the PC with the work folders (Windows)
 
