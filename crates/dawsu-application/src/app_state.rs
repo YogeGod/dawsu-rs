@@ -226,6 +226,8 @@ pub(crate) struct PlaybackState {
     pub(crate) cached_listen_version: u64,
     pub(crate) playback_start: f64,
     pub(crate) playhead_seek_revision: u64,
+    /// Goes up with every step of the Song, Hitsounds and Master faders.
+    pub(crate) bus_gain_revision: u64,
     pub(crate) simulated_playing: Option<bool>,
     pub(crate) return_position: f64,
     pub(crate) last_endpoint_jump: Option<(bool, std::time::Instant)>,
