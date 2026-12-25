@@ -1,4 +1,4 @@
-//! The command catalogue and key resolution: Responsibilities 7-12; invariants 6-10, 11(c) and 12.
+//! The command catalogue and key resolution: Responsibilities 7-12; invariants 6-10 and 12.
 
 use dawsu_editor::commands::{
     CatalogProblem, CommandArea, CommandCatalog, CommandContributor, CommandDefinition, CommandRegistry, EditorScope, KeyMap, KeyOutcome, KeyPreset,

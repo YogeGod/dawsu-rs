@@ -1,4 +1,4 @@
-//! Edit history: Responsibilities 1, 2, 13 and 13a; invariants 1-5 and 11(b).
+//! Edit history: Responsibilities 1, 2, 13 and 13a; invariants 1-5.
 
 use dawsu_editor::{EditError, EditHistory};
 

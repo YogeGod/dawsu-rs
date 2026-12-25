@@ -1,6 +1,6 @@
 //! Headless checks for the Cubase-style corner sliders (P2-02 S3): the time-zoom strip beside the
-//! overview (`Zoom out`, `Time zoom`, `Zoom in`, `Fit`), the `Lane height` slider on the lanes'
-//! right edge, and that the status bar and the ruler row no longer carry zoom controls.
+//! overview (`Zoom out`, `Time zoom`, `Zoom in`, `Fit`), and the `Lane height` slider on the lanes'
+//! right edge.
 
 use super::fix04_follow_and_snap::write_tempo_shift_map;
 use super::{CRAMPED_SIZE, build_harness, build_harness_with_size, open_copied_map};

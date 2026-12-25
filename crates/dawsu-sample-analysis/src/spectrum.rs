@@ -296,5 +296,10 @@ mod tests {
         let mean = tilted_3db.iter().sum::<f32>() / tilted_3db.len() as f32;
         let max_dev = tilted_3db.iter().map(|&v| (v - mean).abs()).fold(0.0_f32, f32::max);
         assert!(max_dev <= 1.0, "pink noise +3 dB/oct deviation = {max_dev} dB");
+
+        // The tilt turns around 1 kHz, by its slope for each octave.
+        for (hz, db) in [(1000.0, -20.0), (2000.0, -15.5), (500.0, -24.5)] {
+            assert!((apply_tilt(-20.0, hz, 4.5) - db).abs() < 1e-4, "{hz} Hz");
+        }
     }
 }

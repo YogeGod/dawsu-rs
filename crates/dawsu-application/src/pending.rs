@@ -559,13 +559,22 @@ static NEXT_PRESENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU6
 impl Presence {
     pub(crate) fn enter(data_root: &Path, mapset: &Path) -> Result<Self, String> {
         let folder = data_root.join("sessions").join(mapset_key(mapset));
-        std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
         let n = NEXT_PRESENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let path = folder.join(format!("{}-{n}.lock", std::process::id()));
         // Made and locked under a temporary name, then renamed: another window never finds an
         // unlocked lock file of a live session and removes it as ended.
         let making = path.with_extension(format!("lock{MAKING}"));
-        let file = std::fs::File::create(&making).map_err(|e| format!("{}: {e}", making.display()))?;
+        // A window that closes this mapset removes the empty folder, maybe right now: try again.
+        let make = || std::fs::create_dir_all(&folder).and_then(|()| std::fs::File::create(&making));
+        let mut made = make();
+        for _ in 0..200 {
+            if made.is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            made = make();
+        }
+        let file = made.map_err(|e| format!("{}: {e}", making.display()))?;
         let locked = file
             .try_lock()
             .map_err(|e| format!("Locking {}: {e}", making.display()))

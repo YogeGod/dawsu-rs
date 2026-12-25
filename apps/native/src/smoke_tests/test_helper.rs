@@ -105,7 +105,7 @@ pub(super) fn outbox_files(root: &Path, kind: &str) -> Vec<PathBuf> {
 pub(super) fn wait_for_hello<S>(h: &mut Harness<'_, S>, root: &Path) -> String {
     let deadline = Instant::now() + Duration::from_secs(60);
     while outbox_files(root, "hello").is_empty() {
-        assert!(Instant::now() < deadline, "no hello within 3 s");
+        assert!(Instant::now() < deadline, "no hello within a minute");
         h.step();
         std::thread::sleep(Duration::from_millis(5));
     }

@@ -1,7 +1,5 @@
 //! What the Mapset Overview and the zoom into it cost: 8 difficulties of 5 minutes, each with 10
-//! lanes. The size limit runs in every gate. `perf_overview_8_difficulties_5min` is a benchmark to
-//! run by hand, with optimization:
-//! `cargo test -p dawsu-native --profile testbuild perf_overview_8 -- --ignored --nocapture`
+//! lanes. The size limit runs in every gate.
 
 use super::{build_harness_with_size, step_until};
 use crate::Native;

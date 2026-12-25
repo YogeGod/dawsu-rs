@@ -401,7 +401,7 @@ mod tests {
 
     /// The volume meter shows under spaced notes, and hides on crowded or too-small notes.
     #[test]
-    fn kittest_volume_meter_follows_zoom_and_lane_height_thresholds() {
+    fn volume_meter_follows_zoom_and_lane_height_thresholds() {
         let mut row = crate::inspector::tests::row("Clap", "Soft", &[Some(72); 4], &[false; 4]);
         let empty = std::collections::HashSet::new();
         let meters = |row: &crate::timeline::Row, gap_ms: f64, row_h: f32| {
