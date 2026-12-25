@@ -48,6 +48,15 @@ pub enum WriteOutcome {
     ChangedOnDisk,
 }
 
+/// Waits until `file` is on the disk, so a power cut right after a save cannot lose it.
+///
+/// Builds with debug assertions (tests, `cargo run`) skip the wait: without a power cut it changes
+/// nothing, and the tests write thousands of files. Everything that ships has them off; a test in
+/// `dawsu-test-support` keeps it that way.
+pub fn flush_to_disk(file: &File) -> std::io::Result<()> {
+    if cfg!(debug_assertions) { Ok(()) } else { file.sync_all() }
+}
+
 /// Writes a file that is new or that only dawsu! writes: temporary file first, then rename.
 pub fn write_new(target: &Path, bytes: &[u8]) -> Result<(), Error> {
     refuse_read_only(target)?;
@@ -111,7 +120,7 @@ fn create_with(target: &Path, write: impl Fn(&mut File) -> std::io::Result<()>) 
     match result {
         Ok(()) => Ok(()),
         Err(e) if hard_link_unsupported(&e) && !target.exists() => match OpenOptions::new().write(true).create_new(true).open(target) {
-            Ok(mut file) => write(&mut file).and_then(|()| file.sync_all()).map_err(|err| {
+            Ok(mut file) => write(&mut file).and_then(|()| flush_to_disk(&file)).map_err(|err| {
                 drop(file);
                 let _ = fs::remove_file(target);
                 Error::io("creating the file", target, err)
@@ -364,7 +373,7 @@ fn keep_backup_with(dir: &Path, name: &str, write: impl FnOnce(&mut File) -> std
         // create_new: a new backup never replaces an existing one (invariant 5).
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut file) => {
-                let written = write(&mut file).and_then(|()| file.sync_all());
+                let written = write(&mut file).and_then(|()| flush_to_disk(&file));
                 drop(file);
                 return match written {
                     Ok(()) => Ok(path),
@@ -405,7 +414,7 @@ fn write_temporary_with(target: &Path, write: impl Fn(&mut File) -> std::io::Res
         let temp = dir.join(format!(".{name}.{pid}.{attempt}.tmp"));
         match OpenOptions::new().write(true).create_new(true).open(&temp) {
             Ok(mut file) => {
-                let result = write(&mut file).and_then(|()| file.sync_all());
+                let result = write(&mut file).and_then(|()| flush_to_disk(&file));
                 drop(file);
                 return match result {
                     Ok(()) => Ok(temp),
