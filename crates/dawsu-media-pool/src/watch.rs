@@ -8,8 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// Folders looked at per fingerprint; a bigger library still works, its deepest folders are
-/// simply not watched. shortcut: no notify crate (owner decision); upgrade to OS events if asked.
+/// Folders looked at per fingerprint; in a bigger library the folders past this are not watched.
 pub const MAX_WATCHED_FOLDERS: usize = 4_000;
 const CHECK_EVERY: Duration = Duration::from_secs(1);
 

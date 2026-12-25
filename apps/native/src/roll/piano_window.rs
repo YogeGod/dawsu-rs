@@ -14,7 +14,6 @@ const WHITE_PCS: [u8; 7] = [0, 2, 4, 5, 7, 9, 11];
 const BLACK_SPEC: [(u8, f32); 5] = [(1, 0.68), (3, 1.72), (6, 3.68), (8, 4.70), (10, 5.72)];
 const KEYCAPS: [&str; 12] = ["A", "W", "S", "E", "D", "F", "T", "G", "Y", "H", "U", "J"];
 
-/// Active mode tab inside the compact `Alt+K` piano window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PianoTab {
     #[default]
@@ -102,7 +101,6 @@ pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing = vec2(4.0, 8.0);
 
-            // 1. Compact top bar: Play | Scale segmented pills, octave stepper, velocity, close.
             ui.horizontal(|ui| {
                 use crate::controls::{Choice, Pick};
                 let tabs = [
@@ -147,7 +145,6 @@ pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
                 });
             });
 
-            // 2. 1-octave piano canvas (7 white keys + 5 recessed black keys).
             let (canvas, resp) = ui.allocate_exact_size(vec2(304.0, 112.0), Sense::click_and_drag());
             let hover_pc = resp.hover_pos().and_then(|p| hit_key(canvas, p));
             let base = roll.typing.base_pitch;
@@ -325,7 +322,6 @@ pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
                 resp.on_hover_text(tip);
             }
 
-            // 3. Compact footer hint + Fold toggle in Scale mode.
             ui.horizontal(|ui| match roll.piano_tab {
                 PianoTab::Play => {
                     ui.label(RichText::new("A–' play · Z/X oct · C/V vel · Esc close").size(10.5).color(palette.secondary));

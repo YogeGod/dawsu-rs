@@ -1,10 +1,7 @@
-//! P3-05 S7: the volume curve controls (plan `docs/plans/2026-12-04-p3-05-volume-automation.md`
-//! § 3.7 "Header", § 8.1 M4, § 8.2 m6): Group in the volume lane, Write over the picture.
-//!
-//! `Group` (a button; `G` stays Zoom out, OD4-A), the `Absolute | Relative` switch while Group is
-//! on, and "Write volume curves…", which opens the change review. Group editing changes only the
-//! curves; nothing reaches a `.osu` file before the reviewed Write. The application words every
-//! refusal and "Nothing to write"; this module only draws and asks.
+//! The volume curve controls: `Group` in the volume lane (a button; `G` stays Zoom out) with its
+//! `Absolute | Relative` switch, and "Write volume curves…" over the picture, which opens the change
+//! review. Group editing changes only the curves; nothing reaches a `.osu` file before the reviewed
+//! Write. The application words every refusal and "Nothing to write"; this module only draws and asks.
 
 use super::button::{Button, Style};
 use dawsu_application::Application;

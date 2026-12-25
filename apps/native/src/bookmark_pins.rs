@@ -1,5 +1,5 @@
-//! FIX-08: bookmark pins on the ruler and faint guide lines behind the hits. Bookmarks are kept
-//! sorted by time, so only the visible ones are found with `partition_point`.
+//! Bookmark pins on the ruler and faint guide lines behind the hits. Bookmarks are kept sorted by
+//! time, so only the visible ones are found with `partition_point`.
 
 use dawsu_editor::transport::Bookmark;
 use eframe::egui::{self, Color32, Painter, Pos2, Rect, Shape, Stroke};
@@ -48,8 +48,7 @@ pub fn paint_pins(painter: &Painter, ruler: Rect, marks: &[Bookmark], x_of: impl
     }
 }
 
-/// The tip a pin shows on hover: its time as osu! writes it, its label if it has one, and what a
-/// click does (UX review L5: the pins could be clicked with nothing to say so).
+/// A pin's hover tip: its time as osu! writes it, its label if it has one, and what a click does.
 pub fn pin_tip(mark: &Bookmark) -> String {
     let ms = mark.time.ms().max(0.0).round() as u64;
     let time = format!("{:02}:{:02}:{:03}", ms / 60_000, ms / 1000 % 60, ms % 1000);

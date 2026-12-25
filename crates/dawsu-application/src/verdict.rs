@@ -1,5 +1,5 @@
-//! Honest per-target Export verdict (P3-01 S2): did any source moment land in this target, and
-//! did its read-back pass? The summary card is green only when every included target is `Ok`.
+//! Per-target Export verdict: did any source moment land in this target, and did its read-back
+//! pass? The summary card is green only when every included target is `Ok`.
 
 use crate::output::{FileVerificationReport, WritePlan};
 use dawsu_hitsounding::copy::{MomentOutcome, MomentReport};

@@ -1,5 +1,5 @@
-//! Keysound sample rendering, moved out of `keysound_session.rs`: the MIDI events for one
-//! sample, and the SoundFont, VST3 and built-in synth renders of the sample manifest.
+//! The MIDI events for one keysound sample, and the SoundFont, VST3 and built-in synth renders of
+//! the sample manifest.
 
 use super::{DecodedSamples, KEYSOUND_RENDER_RATE, load_cached_soundfont, render_soundfont_chord};
 use crate::Application;

@@ -38,7 +38,6 @@ pub(crate) fn load(root: &Path) -> Option<Layout> {
     layout.mascot.is_none_or(|[x, y]| x.is_finite() && y.is_finite()).then_some(layout)
 }
 
-/// Writes `panel.json` in the helper folder `root`.
 pub(crate) fn save(root: &Path, layout: &Layout) -> Result<(), String> {
     let json = serde_json::to_vec(layout).map_err(|e| e.to_string())?;
     safe_write::write_new(&root.join(FILE), &json).map_err(|e| e.to_string())

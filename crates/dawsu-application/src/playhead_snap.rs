@@ -1,5 +1,4 @@
-//! Playhead snapping (`FIX-04`), grid seeking, and timeline vs.
-//! explicit navigation seek separation.
+//! Playhead snapping, grid seeking, and timeline vs. explicit navigation seek separation.
 
 use crate::Application;
 use dawsu_editor::tempo::SnapMode;
@@ -35,9 +34,8 @@ impl Application {
         }
     }
 
-    /// Snaps a timeline ruler or song-row scrub timestamp (`raw_ms`) to the active editor grid or
-    /// object snap (`FIX-04`), returning the exact clamped timestamp when `bypass_snap`
-    /// (`Ctrl`/`Cmd`) is held or snapping is disabled.
+    /// Snaps a ruler or song-row scrub time to the active grid or object snap. The exact time,
+    /// clamped to the song, when `bypass_snap` (`Ctrl`/`Cmd`) is held or snapping is off.
     pub fn snap_playhead_ms(&self, raw_ms: f64, bypass_snap: bool) -> f64 {
         let duration = self.duration_ms();
         let clamped = if raw_ms.is_finite() { raw_ms.clamp(0.0, duration) } else { 0.0 };

@@ -12,9 +12,8 @@ use std::time::{Duration, Instant};
 /// otherwise be drawn by the processor (Mesa's software Vulkan) or not start at all.
 const BACKENDS: wgpu::Backends = if cfg!(target_os = "linux") { wgpu::Backends::PRIMARY.union(wgpu::Backends::GL) } else { wgpu::Backends::PRIMARY };
 
-/// eframe's defaults with [`BACKENDS`], `HighPerformance` (owner decision 6.1) and
-/// `MemoryHints::MemoryUsage` (8 MB / 4 MB blocks instead of 128 MB / 64 MB).
-/// `WGPU_BACKEND` and `WGPU_POWER_PREF` still override.
+/// eframe's defaults with [`BACKENDS`], `HighPerformance` and 8 MB / 4 MB memory blocks instead of
+/// 128 MB / 64 MB. `WGPU_BACKEND` and `WGPU_POWER_PREF` still override.
 pub fn wgpu_options() -> WgpuConfiguration {
     let mut options = eframe::NativeOptions::default().wgpu_options;
     if let WgpuSetup::CreateNew(create) = &mut options.wgpu_setup {

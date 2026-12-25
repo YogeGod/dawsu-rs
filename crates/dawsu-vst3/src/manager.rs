@@ -70,7 +70,6 @@ impl Vst3Manager {
         Self::with_search_dirs(default_vst3_dirs())
     }
 
-    /// Creates a manager using explicit VST3 search folders.
     pub fn with_search_dirs(dirs: Vec<PathBuf>) -> Self {
         Self {
             host_executable: None,
@@ -272,7 +271,6 @@ impl Vst3Manager {
         summary
     }
 
-    /// Loads a VST3 plug-in configured at the given `sample_rate_hz`.
     pub fn load_plugin_at_rate(
         &mut self,
         plugin_path: impl Into<PathBuf>,

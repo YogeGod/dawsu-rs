@@ -1,7 +1,6 @@
-//! The edit dialogs (Tauri `showTimelineEdit` in `editor/dialogs-edit.js`): Quantize…, Repeat…,
-//! Edit range… and Scale by volume…. The editor asks for one by name (`requested_edit`) when its
-//! command runs; Apply sends the edit (`apply_timeline_edit`), Cancel or closing drops the request
-//! (`cancel_timeline_edit`).
+//! Quantize…, Repeat…, Edit range… and Scale by volume…. The editor asks for a dialog by name
+//! (`requested_edit`) when its command runs; Apply sends the edit (`apply_timeline_edit`), Cancel or
+//! closing drops the request (`cancel_timeline_edit`).
 
 use dawsu_application::{Application, RangeOperation, TimelineEdit, VolumeScope, view::SceneSnapshot};
 use eframe::egui::{self, RichText};
@@ -10,7 +9,6 @@ use std::path::PathBuf;
 #[path = "unused_sounds.rs"]
 mod unused_sounds;
 
-/// The open dialog's fields, as Tauri's inputs start them.
 #[derive(Default)]
 pub struct EditDialog {
     kind: Option<&'static str>,

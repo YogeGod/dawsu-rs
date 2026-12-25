@@ -1,6 +1,6 @@
-//! The mascot's pink speech bubble (owner decision 2026-12-11, "Delivery"): one line from
-//! `quips.rs` beside the mascot, with a small tail pointing at it. It stays about 4 s (longer for a
-//! long line), fades out, and a click puts it away. Only one at a time: a new line replaces it.
+//! The mascot's pink speech bubble: one line from `quips.rs` beside the mascot, with a small tail
+//! pointing at it. It stays about 4 s (longer for a long line), fades out, and a click puts it away.
+//! Only one at a time: a new line replaces it.
 //! It sits left or right of the mascot inside the mascot's height, so it never covers the panel
 //! (above or below the mascot), and flips side near a window edge. It asks for frames only while
 //! it is shown: one wake at the start of the fade, then 30 per second until it is gone.

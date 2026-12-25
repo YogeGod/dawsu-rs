@@ -1,8 +1,7 @@
-//! The Overview's time view (P3-02b SCR-1b): zoom (1x to 8x), horizontal scroll, and the one
-//! mapping from song time to lane x that the lane marks, hover and clicks share. The ruler, grid,
-//! playhead and cycle draw with the editor's code through `editor_view`, the same mapping in the
-//! editor's `timeline::View` form (R-OVX-SHARED-RULER). Plus the sorted-hit lookups (`partition_point`) for hover, the visible marks and the info
-//! strip. Pure: nothing here draws or edits.
+//! The Overview's time view: zoom (1x to 8x), horizontal scroll, and the one mapping from song time
+//! to lane x that the lane marks, hover and clicks share. `editor_view` is the same mapping in the
+//! editor's `timeline::View` form, for the ruler, grid, playhead and cycle. The hit lookups for
+//! hover, the visible marks and the info strip need sorted hits. Pure: nothing here draws or edits.
 
 use crate::map_scene::layout::Window;
 use dawsu_application::mapset_overview::DiffSummary;
@@ -254,7 +253,7 @@ pub(crate) fn nearest(hits: &[(f64, u8)], ms: f64, radius: f64) -> Option<(f64, 
         .min_by(|a, b| (a.0 - ms).abs().total_cmp(&(b.0 - ms).abs()))
 }
 
-/// The volume of the last hit at or before `ms` (plan § 8.3 m1).
+/// The volume of the last hit at or before `ms`.
 pub(crate) fn volume_at(hits: &[(f64, u8)], ms: f64) -> Option<u8> {
     hits.partition_point(|h| h.0 <= ms).checked_sub(1).map(|i| hits[i].1)
 }

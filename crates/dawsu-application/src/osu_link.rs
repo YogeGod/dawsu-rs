@@ -229,7 +229,6 @@ pub fn read_dotnet_string(buf: &[u8], cursor: &mut usize) -> Option<String> {
 
 /// Parses an MTIPC `ReadBeatmap` (message 3) reply: 2 f64 + 4 f32 + folder string + osu_file string.
 pub fn parse_mtipc_beatmap(reply: &[u8]) -> Option<(String, String)> {
-    // 2 * 8 + 4 * 4 = 32 bytes header
     let mut cursor = 32;
     if reply.len() < cursor {
         return None;

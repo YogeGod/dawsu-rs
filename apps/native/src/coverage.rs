@@ -1,7 +1,6 @@
-//! The Inspector's Coverage review (MAP.md W5-1, Tauri `lib/coverageReview.js` and
-//! `CoverageReview.svelte`): every object edge with no hitsound and every hit with no object, as a
-//! list to filter and step through. Worked out from the scene's moments on every frame, as Tauri
-//! does, so it never waits on the editor.
+//! The Inspector's Coverage review: every object edge with no hitsound and every hit with no object,
+//! as a list to filter and step through. Worked out from the scene's moments on every frame, so it
+//! never waits on the editor.
 
 use dawsu_application::view::SceneSnapshot;
 use eframe::egui::{self, RichText};
@@ -31,7 +30,6 @@ pub struct Issue {
 }
 
 impl Issue {
-    /// `coverageIssueLabel`.
     pub fn label(&self) -> String {
         match (self.empty, self.hit_count) {
             (true, _) => "Empty object".into(),
@@ -72,7 +70,7 @@ pub fn analyze(moments: &[(f64, bool, usize)]) -> Summary {
             }
         }
     }
-    // A stable sort by time, as JS sorts.
+    // A stable sort: issues at the same time keep their order.
     summary.issues.sort_by(|a, b| a.time.total_cmp(&b.time));
     summary.total_objects = summary.matched + summary.empty;
     summary
@@ -91,7 +89,6 @@ pub fn normalize(counts: &dawsu_application::CoverageSummary, moments: &[(f64, b
     }
 }
 
-/// `filterCoverageIssues`.
 pub fn filter(issues: &[Issue], filter: Filter) -> Vec<Issue> {
     issues
         .iter()
@@ -187,7 +184,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut dawsu_application::Application, scene: 
             state.show_toggle_button(ui, crate::controls::fold_arrow);
             ui.spacing_mut().item_spacing.x = gap;
             ui.label("Coverage");
-            // The badge sits on the header line, as Tauri's does.
             ui.label(badge).on_hover_text(tip);
         })
         .response;

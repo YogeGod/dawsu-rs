@@ -255,7 +255,6 @@ pub fn panel_tabs(ui: &Ui, painter: &egui::Painter, area: Rect, lane: (&str, &st
     picked
 }
 
-/// One of [`panel_tabs`].
 pub fn panel_tab(ui: &Ui, painter: &egui::Painter, tab: Rect, name: &str, on: bool) -> Response {
     let p = palette();
     let response = ui.interact(tab, ui.scope_id().with(("panel-tab", name)), Sense::click());
@@ -330,7 +329,6 @@ pub(crate) fn paint_slider(painter: &egui::Painter, track: Rect, knob_x: f32, in
     painter.circle(pos2(knob_x, track.center().y), if knob == Knob::Rest { 5.5 } else { 6.5 }, ink, edge);
 }
 
-/// Where a small arrow points.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Way {
     Up,

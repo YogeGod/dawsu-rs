@@ -32,7 +32,6 @@ pub struct MidiTrackSummary {
     pub unmatched: BTreeMap<u8, usize>,
 }
 
-/// Inspection result returned before importing a MIDI file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MidiInspectResult {
@@ -44,7 +43,6 @@ pub struct MidiInspectResult {
     pub mapped_count: usize,
 }
 
-/// User-selected options for importing a MIDI file into the active document.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MidiImportOptions {
@@ -63,7 +61,6 @@ pub struct MidiImportOptions {
     pub picked_lanes: BTreeMap<u8, String>,
 }
 
-/// Result of applying a MIDI import to the active document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MidiImportOutcome {
@@ -78,7 +75,6 @@ pub fn inspect_midi_file(path: &Path, hits: &Hitsounds, drum_map: Option<&DrumMa
     inspect_midi_bytes(&path.to_string_lossy(), &name, &bytes, hits, drum_map)
 }
 
-/// Inspects raw SMF bytes against the lanes of `hits` and an optional `drum_map`.
 pub fn inspect_midi_bytes(path: &str, name: &str, bytes: &[u8], hits: &Hitsounds, drum_map: Option<&DrumMap>) -> Result<MidiInspectResult, String> {
     let midi = MidiFile::parse(bytes).map_err(|e| format!("Could not parse MIDI file: {e}"))?;
     let timed = TimedMidi::from_midi(&midi);
@@ -116,7 +112,6 @@ pub fn apply_midi_import(composer: &mut Composer, options: &MidiImportOptions, d
     apply_midi_import_bytes(composer, &bytes, options, drum_map)
 }
 
-/// Imports selected tracks from raw SMF bytes into `composer` as a single undo step (`"Import MIDI"`).
 pub fn apply_midi_import_bytes(
     composer: &mut Composer,
     bytes: &[u8],

@@ -645,7 +645,6 @@ impl Application {
         true
     }
 
-    /// Sends an explicit `NoteOff` to a track's live VST3 slot.
     pub(crate) fn live_keysound_vst_note_off(&self, track_id: u64, pitch: u8) -> bool {
         let Some(ctrl) = self.keysound.keysound_vst.tracks.get(&track_id) else {
             return false;
@@ -655,7 +654,6 @@ impl Application {
         true
     }
 
-    /// Flushes all held live notes on every live VST3 Keysounds track.
     pub(crate) fn live_keysound_vst_all_notes_off(&self) {
         for ctrl in self.keysound.keysound_vst.tracks.values() {
             let mut tx = ctrl.preview_tx.lock().unwrap_or_else(|e| e.into_inner());

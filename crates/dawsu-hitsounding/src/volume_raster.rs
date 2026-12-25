@@ -1,6 +1,5 @@
-//! The volume-curve rasterizer (plan P3-05, `docs/plans/2026-12-04-p3-05-volume-automation.md`
-//! § 3.2-3.3 and § 8): turns one difficulty's volume curve (a **level**, 6..=100 %, over the span
-//! from its first point to its last) into green-line volumes, with the fewest added lines.
+//! The volume-curve rasterizer: turns one difficulty's volume curve (a **level**, 6..=100 %, over the
+//! span from its first point to its last) into green-line volumes, with the fewest added lines.
 //!
 //! It is an encoder at the times of existing hit objects: it never reads audio and never creates,
 //! moves or deletes a hit object (osu! Ranking Criteria, AGENTS.md guardrail 2). It edits existing
@@ -332,7 +331,6 @@ fn masked(objects: &[ObjectAnswer]) -> String {
     format!("{objects:?}")
 }
 
-/// Plan § 8.3 S1a item 8.
 fn self_check(
     input: &OsuFile,
     out: &OsuFile,

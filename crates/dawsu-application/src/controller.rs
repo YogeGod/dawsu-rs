@@ -95,7 +95,7 @@ impl VolumeBar {
             if gains.is_empty() {
                 return None;
             }
-            // Mirror canvas.js primary bar height: active lane first if present, else first scoped hit.
+            // The bar's height: the active lane (or its slot) if the stroke sets it, else the first scoped hit.
             let (primary_lane, shared) = active_lane
                 .and_then(|active| gains.iter().find(|(lane, _)| lane == active || hits.lane_slot(lane).unwrap_or(lane) == active))
                 .or_else(|| gains.first())

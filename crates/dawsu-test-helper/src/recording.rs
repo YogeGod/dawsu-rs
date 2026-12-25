@@ -4,8 +4,8 @@
 //! box at once, drops the full picture and keeps only the PNG of the box.
 //!
 //! The recorder has no clock of its own: the worker passes the milliseconds since the recording
-//! started, so tests can drive it with a fake clock. There is no always-on buffer (owner decision
-//! Q-A): nothing is recorded before Record.
+//! started, so tests can drive it with a fake clock. There is no always-on buffer:
+//! nothing is recorded before Record.
 
 pub use crate::encode_png;
 use crate::protocol::Rect;
@@ -23,8 +23,8 @@ pub const MAX_FRAMES: u32 = 20;
 pub const HIDDEN_TIMEOUT_MS: u64 = 7_000;
 /// Most bytes of PNG pictures one recording keeps.
 pub const FRAME_BYTES_CAP: usize = 64 * 1024 * 1024;
-/// The largest window, in physical pixels, that may record (owner answer to the S0 question:
-/// above it one picture costs more than a frame).
+/// The largest window, in physical pixels, that may record: above it one picture costs more than
+/// a frame.
 pub const MAX_WINDOW_PIXELS: [u32; 2] = [1920, 1080];
 /// The GIF is downscaled to this width only when the box is wider.
 pub const GIF_MAX_WIDTH: u32 = 960;

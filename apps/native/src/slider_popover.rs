@@ -1,8 +1,4 @@
-//! Direct Slider Body, Whistle & Tick editor:
-//! - Shared instant controls (`show_controls`) used in BOTH the Song-bar right-click popover and
-//!   Left Inspector › Selection › Slider body sounds (zero manual "Apply body" button).
-//! - Subtle tick dot markers along zoomed-in slider spans on the Song objects bar + right-click
-//!   hit-testing (`paint_song_slider_ticks_and_hit_test`).
+//! Direct Slider Body, Whistle & Tick editor.
 
 use crate::theme;
 use crate::timeline::{Action, Song, View};
@@ -159,7 +155,6 @@ pub fn show_popover(ctx: &egui::Context, app: &mut Application, state: &mut Slid
 pub fn show_controls(ui: &mut egui::Ui, app: &mut Application, info: &SliderBodyInfo, vol_draft: &mut Option<(usize, i32)>, busy: bool) {
     let p = theme::palette();
 
-    // 1. Slide & tick sample set (segmented Normal | Soft | Drum).
     ui.horizontal(|ui| {
         ui.label(RichText::new("Slide & tick").size(11.5).color(p.secondary));
         if info.set.is_none() {
@@ -176,7 +171,7 @@ pub fn show_controls(ui: &mut egui::Ui, app: &mut Application, info: &SliderBody
 
     ui.add_space(7.0);
 
-    // 2. Slide whistle switch + whistle sample set (Auto | Normal | Soft | Drum).
+    // Slide whistle switch + whistle sample set (Auto | Normal | Soft | Drum).
     ui.horizontal(|ui| {
         ui.label(RichText::new("Slide whistle").size(11.5).color(p.secondary));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -203,7 +198,7 @@ pub fn show_controls(ui: &mut egui::Ui, app: &mut Application, info: &SliderBody
 
     ui.add_space(7.0);
 
-    // 3. Body volume (5%..=100%, live drag draft committed once on release).
+    // Body volume (5%..=100%, live drag draft committed once on release).
     let mut vol = match *vol_draft {
         Some((idx, v)) if idx == info.index => v,
         _ => info.volume.clamp(5, 100),
@@ -230,7 +225,6 @@ pub fn show_controls(ui: &mut egui::Ui, app: &mut Application, info: &SliderBody
 
     ui.add_space(6.0);
 
-    // 4. Active sample summary + tick count + instant audition buttons.
     let tick_count = info.tick_times_ms.len();
     let tick_summary = if tick_count == 0 {
         "No ticks".to_owned()
@@ -271,7 +265,6 @@ pub fn show_multi_controls(ui: &mut egui::Ui, app: &mut Application, body_indice
     }
     let p = theme::palette();
 
-    // 1. Slide & tick sample set (Normal | Soft | Drum).
     let first_set = infos[0].set;
     let mixed_set = infos.iter().any(|b| b.set != first_set);
     let uniform_set = (!mixed_set).then_some(first_set).flatten();
@@ -293,7 +286,6 @@ pub fn show_multi_controls(ui: &mut egui::Ui, app: &mut Application, body_indice
 
     ui.add_space(7.0);
 
-    // 2. Slide whistle switch + whistle sample set (Normal | Soft | Drum).
     let all_whistle = infos.iter().all(|b| b.whistle);
     let any_whistle = infos.iter().any(|b| b.whistle);
     ui.horizontal(|ui| {
@@ -327,7 +319,7 @@ pub fn show_multi_controls(ui: &mut egui::Ui, app: &mut Application, body_indice
 
     ui.add_space(7.0);
 
-    // 3. Body volume (5%..=100%, live drag draft committed once on release across all selected sliders).
+    // Body volume (5%..=100%, live drag draft committed once on release across all selected sliders).
     let lo = infos.iter().map(|b| b.volume.clamp(5, 100)).min().unwrap_or(100);
     let hi = infos.iter().map(|b| b.volume.clamp(5, 100)).max().unwrap_or(100);
     let mut vol = vol_draft.unwrap_or_else(|| if lo == hi { lo } else { (lo + hi) / 2 });

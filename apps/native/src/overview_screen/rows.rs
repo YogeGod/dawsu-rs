@@ -254,9 +254,7 @@ pub(crate) fn region_colors(tier: Tier, p: &Palette) -> (Color32, Color32) {
     }
 }
 
-/// The Master region's opaque fill and rim on the top bar (`p.ruler`): the warning gold at
-/// `MASTER_ALPHA` over the top bar shaded by `MASTER_SHADE`, a deeper gold that reads darker than
-/// the Hard tier's region; drawn with a `MASTER_RIM_W` rim in the warning gold.
+/// The Master region's opaque fill and its rim color.
 pub(crate) fn master_region_colors(p: &Palette) -> (Color32, Color32) {
     (region_fill(p.warning, MASTER_ALPHA, p.ruler.lerp_to_gamma(Color32::BLACK, MASTER_SHADE)), p.warning)
 }

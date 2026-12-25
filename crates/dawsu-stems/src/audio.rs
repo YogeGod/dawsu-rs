@@ -54,7 +54,6 @@ pub fn resample_stereo_linear(left: &[f32], right: &[f32], src_rate: u32, dst_ra
     (out_l, out_r)
 }
 
-/// Computes the chunk start offsets for a stereo buffer of length `total_frames`.
 pub fn chunk_starts(total_frames: usize, chunk_len: usize, hop: usize) -> Vec<usize> {
     if total_frames == 0 || chunk_len == 0 || hop == 0 {
         return Vec::new();

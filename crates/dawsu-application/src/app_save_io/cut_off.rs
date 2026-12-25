@@ -91,7 +91,6 @@ impl Application {
         }
     }
 
-    /// The folder of the open difficulty.
     pub(crate) fn open_folder(&self) -> Option<PathBuf> {
         self.doc_session.document.as_ref()?.path.parent().map(Path::to_path_buf)
     }

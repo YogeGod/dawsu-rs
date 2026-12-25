@@ -135,15 +135,13 @@ pub struct Preferences {
     /// is cut (owner direction 2026-12-12, default true; off keeps effect sounds' lead-in).
     #[serde(default = "default_true")]
     pub media_trim_to_attack: bool,
-    /// The sidebar's one-time "the sample browser has a folder tree" hint was closed (owner request
-    /// 2026-12-13); it never shows again.
+    /// The one-time "the sample browser has a folder tree" hint was closed; it never shows again.
     #[serde(default)]
     pub sample_browser_hint_seen: bool,
     /// Keep floating VST3 plugin editor windows always on top (`FIX-10`, default `false`).
     #[serde(default)]
     pub vst3_always_on_top: bool,
-    /// A newly opened mapset lands on the Overview screen (P3-02b SD2, default `true`); off opens
-    /// it straight in the editor.
+    /// A newly opened mapset lands on the Overview (default `true`); off: straight in the editor.
     #[serde(default = "default_true")]
     pub open_mapset_in_overview: bool,
     /// The VST3 instrument last loaded on a keysound track, with what was picked inside it. A

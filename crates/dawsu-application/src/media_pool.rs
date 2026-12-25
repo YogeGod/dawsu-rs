@@ -161,7 +161,6 @@ pub(crate) fn sample_packs_dirs_from_app_dirs(app_dirs: &[PathBuf]) -> Vec<PathB
     out
 }
 
-/// Returns prioritized existing Sample Packs directories across known app/data candidates.
 pub(crate) fn installed_sample_packs_dirs_for(extra_data_root: Option<&Path>) -> Vec<PathBuf> {
     sample_packs_dirs_from_app_dirs(&installed_app_dir_candidates_for(extra_data_root))
 }

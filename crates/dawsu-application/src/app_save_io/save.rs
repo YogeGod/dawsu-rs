@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
 impl Application {
-    /// The problems of the last check of this revision, then each moment the last Save left out
-    /// (F052), which stays listed after other edits.
+    /// The problems of the last check of this revision, then each moment the last Save left out,
+    /// which stays listed after other edits.
     pub fn output_problems(&self) -> Vec<OutputProblem> {
         let revision = self.doc_session.document.as_ref().map(|doc| (doc.composer.history.version(), doc.hs_mode));
         let mut problems = if revision == self.save_export.output_problem_revision { self.save_export.output_problems.clone() } else { Vec::new() };

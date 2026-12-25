@@ -3,14 +3,10 @@
 //! cannot encode as a save problem; the rest is written and each problem moment keeps its old line.
 //! Blocking, with a cancel check and a progress report (ADR 0035).
 //!
-//! Where a value goes follows ADR 0042 (which supersedes ADR 0041): a value the object's own line
-//! can hold (sample sets, and on circles and spinners the index and volume) is written there. A
-//! green line is added only for what the object cannot hold (a slider node's index or volume, or
-//! index 0 under a timing line with an index), and only with green-line placement; instead of
-//! emitting a `+6 ms` / `+7 ms` restore line after every edited part, restoring values are placed
-//! cleanly on the next differing object's own timestamp (or omitted when no later object before
-//! the next timing line needs them), falling back to `max_reader + 1 ms` only when the next
-//! differing lookup is within 5 ms. A slider body's volume change sets its head's volume too
+//! A value the object's own line can hold (sample sets, and on circles and spinners the index and
+//! volume) is written there (ADR 0042). A green line is added only for what the object cannot hold
+//! (a slider node's index or volume, or index 0 under a timing line with an index), and only with
+//! green-line placement; `compile_green` places it. A slider body's volume change sets its head's volume too
 //! through one shared green line; a node entry that holds its own index or volume is kept as
 //! written. On-object placement reports a moment that needs a green line as a save problem.
 
@@ -43,10 +39,10 @@ pub struct SaveProblem {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProblemKind {
-    /// The hits do not fit osu!'s native combination. The plan says which samples a mix would
-    /// hold and at which volume; M2 cannot make the mix file yet (Responsibility 11, ADR 0037).
+    /// The hits do not fit osu!'s native combination. Lists the samples a mix would hold, each
+    /// with its volume; the caller renders the mix file (ADR 0037).
     NeedsSampleMix(Vec<(SampleIdentity, i32)>),
-    /// Hits with no object: only HS mode creates objects, and M2 has no HS mode (invariant 6).
+    /// Hits with no object: only HS mode creates objects.
     NoObject,
     /// The moment needs a green line, and the placement writes values on objects only.
     NeedsGreenLine,
@@ -66,7 +62,6 @@ pub enum ProblemKind {
     SoundUnavailable(SampleIdentity),
 }
 
-/// The outcome of compile.
 #[derive(Debug, Clone)]
 pub enum Compiled {
     /// The patched difficulty, ready for the one write, and the moments it could not encode.
@@ -268,9 +263,8 @@ pub struct RoleMerge {
 }
 
 impl RoleMerge {
-    /// The hits that play the merged files once they are written at `index`.
-    /// Without a hitnormal file the object keeps `object_normal`, its normal set today, and the
-    /// player's skin plays the hitnormal (Yoge 2026-11-20).
+    /// The hits that play the merged files once they are written at `index`. Without a hitnormal
+    /// file the object keeps its normal set, `object_normal`, and the player's skin plays the hitnormal.
     pub fn hits(&self, index: u32, object_normal: SampleSet) -> Vec<SampleIdentity> {
         let index = dawsu_foundation::CustomIndex::new(index);
         let skin = (!self.has_hitnormal()).then_some(SampleIdentity::Standard { set: object_normal, sound: Sound::Hit(Hitsound::Normal), index });

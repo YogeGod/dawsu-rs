@@ -24,7 +24,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
 
     const FADES_GROUP_MIN_H: f32 = 152.0;
     ui.columns(2, |cols| {
-        // Column 1: Trim & Cleanup
         cols[0].group(|ui| {
             ui.set_min_height(FADES_GROUP_MIN_H);
             ui.label(RichText::new("Trim & Cleanup").strong().color(p.text));
@@ -62,7 +61,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
             });
         });
 
-        // Column 2: Fades
         cols[1].group(|ui| {
             ui.set_min_height(FADES_GROUP_MIN_H);
             ui.label(RichText::new("Fades").strong().color(p.text));

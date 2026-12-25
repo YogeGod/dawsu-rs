@@ -1,9 +1,6 @@
 //! Palette C mode tabs (`Hitsounds | Drums | Keysounds`) with compact inline Drum Kit actions.
 //!
-//! Uses flat tinted active fills (`0.16` alpha, `0.48` border, 2 px bottom accent bar, no outer glow)
-//! matching Palette C ("Coral · Amber · Teal") and hosts the compact `18×18` inline Kit trigger
-//! directly inside the `Drums` pill so drum kit actions stay 1-click reachable without taking an
-//! extra wide button in the scrollable instrument strip.
+//! The Kit button sits inside the `Drums` pill, so it stays reachable without widening the strip.
 
 use dawsu_application::{Application, WorkspacePreset, drum_view::DrumView, drum_view::DrumViewSnapshot};
 use eframe::egui::{self, Color32, CornerRadius, FontId, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
@@ -24,7 +21,6 @@ pub struct ModePalette {
 }
 
 impl Mode {
-    /// Exact Palette C ("Coral · Amber · Teal") colors from the approved UI mockup.
     pub const fn palette(self) -> ModePalette {
         match self {
             Mode::Hitsounds => ModePalette { accent: Color32::from_rgb(251, 113, 133), text: Color32::from_rgb(254, 205, 211) },
@@ -195,12 +191,10 @@ fn drums_with_inline_kit(
         drums_painter.galley(pos2(icon_x + ICON_PX + 6.0, drums_rect.center().y - g.size().y * 0.5), g, ink);
     }
 
-    // Vertical 1 px divider between Drums button and compact inline Kit button.
     let div_x = pill_rect.left() + left_w + 0.5;
     let div_color = if drums_on { Color32::from_rgba_unmultiplied(mode_pal.accent.r(), mode_pal.accent.g(), mode_pal.accent.b(), 90) } else { pal.border };
     ui.painter().vline(div_x, (pill_rect.center().y - 6.5)..=(pill_rect.center().y + 6.5), Stroke::new(1.0, div_color));
 
-    // Compact 18x18 Kit icon button.
     let kit_popup_id = egui::Popup::default_response_id(&kit_resp);
     let kit_open = egui::Popup::is_id_open(ui.ctx(), kit_popup_id);
     let kit_hot = (kit_resp.hovered() && open) || kit_open;

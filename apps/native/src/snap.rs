@@ -1,6 +1,5 @@
-//! Snap stops, snap groups and snap colours (MAP.md W5-1, Tauri `lib/snap.js`): the snap slider's
-//! stops, osu!lazer's Common and Triplets groups the wheel steps through, and each divisor's
-//! colour.
+//! The snap slider and its stops, osu!lazer's Common and Triplets groups the wheel steps through,
+//! and each divisor's colour.
 
 use eframe::egui;
 
@@ -120,12 +119,6 @@ fn colour(hex: &str) -> egui::Color32 {
     egui::Color32::from_hex(hex).unwrap_or(egui::Color32::WHITE)
 }
 
-/// The v3 snap slider (Tauri `SnapSlider.svelte`): a track of the eight stops, each in its lazer
-/// colour (grey outside the wheel's group), a thumb at the nearest stop (hollow when the snap has no
-/// stop of its own, as 1/5 or 4/1), then the snap as a chip. Click or drag picks a stop; with
-/// keyboard focus (Tab) the arrows step finer or coarser and Home and End jump to the ends. Returns
-/// the 1/x picked when it differs from the snap.
-/// The snap's value chip after the mode pill (Tauri `.chip`): `#3a3a41`, 4 px corners, 22 px tall.
 pub fn chip(ui: &mut egui::Ui, beats: u32, divisor: u32) {
     let p = crate::theme::palette();
     // Grayed out like the slider when its ui is disabled (Snap mode Objects).
@@ -139,13 +132,16 @@ pub fn chip(ui: &mut egui::Ui, beats: u32, divisor: u32) {
     ui.painter().galley(egui::pos2(rect.left() + 8.0, rect.center().y - g.size().y / 2.0), g, ink);
 }
 
-/// The snap slider's full width.
 pub const SLIDER_WIDTH: f32 = 174.0;
 /// The snap slider's width when the ribbon is narrow: the same eight stops, closer together.
 pub const NARROW_SLIDER_WIDTH: f32 = 70.0;
 /// Leave space for named mode and tool buttons on the smallest single-row toolbar.
 pub const COMPACT_SLIDER_WIDTH: f32 = 48.;
 
+/// A track of the eight stops, each in its lazer colour (grey outside the wheel's group), with a
+/// thumb at the nearest stop (hollow when the snap has no stop of its own, as 1/5 or 4/1). Click or
+/// drag picks a stop; with keyboard focus the arrows step finer or coarser and Home and End jump to
+/// the ends. Returns the 1/x picked when it differs from the snap.
 pub fn slider(ui: &mut egui::Ui, beats: u32, divisor: u32, on: bool, group: Group, width: f32) -> Option<u32> {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 20.0), egui::Sense::click_and_drag());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, ui.is_enabled(), "Snap divisor"));
@@ -157,7 +153,7 @@ pub fn slider(ui: &mut egui::Ui, beats: u32, divisor: u32, on: bool, group: Grou
     let mut picked = None;
     if let Some(pos) = response.interact_pointer_pos().filter(|_| response.clicked() || response.dragged()) {
         picked = Some(stop_at(f64::from(((pos.x - (rect.left() + pad)) / track_w).clamp(0.0, 1.0))));
-        // Like the Tauri slider after a mouse pick: the arrows seek again.
+        // After a mouse pick the arrows seek again.
         response.surrender_focus();
     } else if response.has_focus() {
         let keys = [

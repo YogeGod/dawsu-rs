@@ -18,7 +18,6 @@ pub(crate) struct LostSliders {
     times: Vec<f64>,
 }
 
-/// The question about them for the screen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeepEditsQuestion {
     pub sliders: usize,
@@ -29,7 +28,6 @@ pub struct KeepEditsQuestion {
 /// How many times the question names before it only counts the rest.
 const NAMED: usize = 5;
 
-/// What a merge says about itself.
 #[derive(Default)]
 pub(crate) struct Merged {
     pub(crate) both: usize,

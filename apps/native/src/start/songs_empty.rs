@@ -52,7 +52,6 @@ pub(super) fn show(ui: &mut egui::Ui, filters: &Filters, busy: bool, needs_osu_d
     !names.is_empty() && crate::chrome::secondary_button(ui, "Clear filters", !busy).clicked()
 }
 
-/// The button that picks the osu! Songs folder.
 pub(super) const CHOOSE: &str = "Choose Songs folder…";
 
 /// The Songs folder cannot be read: the error, and a button to choose another folder. `true`:

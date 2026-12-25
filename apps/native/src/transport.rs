@@ -1,6 +1,5 @@
-//! The transport bar (MAP.md W1-2): go to the first or last object, cycle, stop, play, the time
-//! readout (click it to type a time), and the bar.beat position, tempo and meter at the playhead.
-//! Its text functions are ports of `ui/src/lib/transport.js`.
+//! The transport bar: go to the first or last object, cycle, stop, play, record, the time readout
+//! (click it to type a time), the selection, and the tempo and meter at the playhead.
 
 use dawsu_application::{Application, presentation::musical_position_text};
 use eframe::egui::{self, RichText};
@@ -73,7 +72,7 @@ pub fn playhead_group_compact(ui: &mut egui::Ui, app: &mut Application, follow: 
     });
 }
 
-/// The playhead time as the Tauri readout writes it: `01:46.052` (`clock` in transport.js).
+/// The playhead time as the readout shows it: `01:46.052`.
 pub fn clock(ms: f64) -> String {
     let whole = ms.max(0.0).floor() as u64;
     format!("{:02}:{:02}.{:03}", whole / 60000, whole / 1000 % 60, whole % 1000)
@@ -128,7 +127,7 @@ pub struct Transport {
     jumped_ms: Option<f64>,
     /// Enter was pressed on a time that does not read: the field stays open and says what to type.
     invalid: bool,
-    /// The ◂ tab folded the go-to-start and go-to-end buttons away (Tauri's `collapsed`).
+    /// The ◂ tab folded the go-to-start and go-to-end buttons away.
     collapsed: bool,
     /// True on the read-only Overview screen so Record cannot be armed there.
     pub(crate) read_only: bool,
@@ -286,7 +285,6 @@ pub fn show(
                                 });
                             });
                     });
-                    // The readout: time, BPM, TIME and the selection, on black.
                     egui::Frame::new().fill(p.ruler).corner_radius(crate::theme::RADIUS_SMALL).inner_margin(egui::Margin::symmetric(0, 0)).show(ui, |ui| {
                         ui.set_height(34.0);
                         ui.spacing_mut().item_spacing.x = if narrow { 4. } else { 9. };
@@ -429,8 +427,7 @@ pub fn show(
     });
 }
 
-/// The readout's SELECTION cell: a frameless button that copies the full modding timestamp and
-/// says so in a toast (IDEA-8).
+/// The readout's SELECTION cell: a frameless button that copies the full modding timestamp.
 fn selection_cell(ui: &mut egui::Ui, stamp: &str, summary: Option<(usize, f64)>, compact: bool) {
     let p = crate::theme::palette();
     let (caption, time) = match summary {
@@ -464,7 +461,6 @@ pub(crate) fn copy_selection(ctx: &egui::Context, stamp: &str) {
     crate::toasts::show(copy_toast(stamp));
 }
 
-/// The toast after the SELECTION cell copied a modding timestamp.
 fn copy_toast(stamp: &str) -> crate::toasts::Input {
     crate::toasts::Input { tone: "success", title: format!("Copied {stamp}"), body: "Paste it into your mod post.".into(), ..Default::default() }
 }
@@ -502,8 +498,7 @@ pub fn typing(state: &Transport) -> bool {
     state.typing.is_some()
 }
 
-/// Tauri's `tapAwareRecordToast` (lib/tapRecord.js, then `recordToast` in lib/midi.js): what the
-/// record button says it did, as (tone, title, body).
+/// What the record button says it did, as (tone, title, body).
 pub fn record_toast(status: &dawsu_application::MidiRecordStatus) -> (&'static str, &'static str, String) {
     if status.armed {
         return match &status.port_name {

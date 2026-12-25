@@ -1,6 +1,6 @@
-//! The Objects overview's sibling-difficulty ribbon (MAP.md W5-1, Tauri `lib/diffRibbon.js` and
-//! `OverviewDiagnostics.svelte`): "Diffs (N)" beside the overview strip shows, for up to four
-//! other difficulties of the mapset, how many of their objects have a hit of this one within 5 ms.
+//! The Objects overview's sibling-difficulty ribbon: "Diffs (N)" beside the overview strip shows, for
+//! up to four other difficulties of the mapset, how many of their objects have a hit of this one
+//! within 5 ms.
 
 use crate::controls::{Way, paint_arrow};
 use dawsu_application::preview_diff::{DiffRibbonRow, PreviewDiffCache, PreviewDiffStatus};
@@ -11,7 +11,6 @@ use std::path::PathBuf;
 /// The width of the Previous and Next issue buttons.
 const NAV_W: f32 = 22.0;
 
-/// `RIBBON_HEIGHT_PX` and `MAX_RIBBON_ROWS`.
 pub const RIBBON_HEIGHT: f32 = 28.0;
 pub const MAX_ROWS: usize = 4;
 
@@ -33,7 +32,6 @@ fn row_at(y: f32, count: usize, total_height: f32) -> Option<usize> {
     row_rects(count, total_height).iter().position(|&(top, height)| y >= top && y <= top + height)
 }
 
-/// `ribbonRowSummary`.
 pub fn summary(row: &DiffRibbonRow) -> String {
     match &row.status {
         PreviewDiffStatus::UnsupportedMode { .. } => format!("{}: non-standard mode (preview unavailable)", row.version),
@@ -45,8 +43,7 @@ pub fn summary(row: &DiffRibbonRow) -> String {
     }
 }
 
-/// What the ribbon holds between frames: whether it is open, its rows, and what they were worked
-/// out from (Tauri asks again when the map's preview key changes).
+/// Kept between frames: whether the ribbon is open, its rows, and what they were worked out from.
 #[derive(Default)]
 pub struct Ribbon {
     open: bool,
@@ -60,7 +57,6 @@ fn siblings(scene: &SceneSnapshot) -> Vec<PathBuf> {
     scene.difficulties.iter().filter(|p| **p != scene.path).take(MAX_ROWS).cloned().collect()
 }
 
-/// Draws "Diffs (N)" in the overview row's header cell (`cell`) and, while open, the rows above it.
 /// The issue the bar's Fix mends: the one under the playhead when it can be fixed, else the first
 /// that can. `true` when it is away from the playhead, so Fix moves the playhead there first.
 pub fn fix_target(points: &[crate::problems::Point], now: f64) -> Option<(&crate::problems::Point, bool)> {
@@ -253,15 +249,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         );
         return;
     };
-    // A new difficulty closes the ribbon, as Tauri's does.
     if ribbon.made_for.as_ref().is_some_and(|(path, _)| *path != scene.path) {
         ribbon.open = false;
         ribbon.rows.clear();
         ribbon.made_for = None;
     }
     let siblings = siblings(scene);
-    // The Objects overview bar (Tauri `OverviewDiagnostics`): every issue's count, Previous and Next,
-    // a fix for the one under the playhead (or the first that has one), and Diffs.
+    // The Objects overview bar: every issue's count, Previous and Next, Fix and Diffs.
     let empty: Vec<f64> =
         crate::coverage::normalize(&scene.coverage, &crate::coverage::moments(scene)).issues.iter().filter(|i| i.empty).map(|i| i.time).collect();
     let problems: Vec<crate::problems::Problem> = app

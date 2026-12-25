@@ -77,8 +77,7 @@ pub fn paint_pixels(painter: &egui::Painter, mid: f32, half: f32, xs: &[f32], px
     painter.add(Shape::line(xs.iter().zip(&bottom).map(|(x, y)| Pos2::new(*x, *y)).collect(), edge));
 }
 
-/// Shades the silence before the attack and marks a late hit, for a waveform of `duration_ms`
-/// (only the first `shown_ms` of it drawn, for a thumbnail of a long file).
+/// Shades the silence before the attack and marks a late hit, for a waveform of `shown_ms`.
 pub fn paint_attack(painter: &egui::Painter, rect: Rect, attack: AttackTimes, shown_ms: f32) {
     if shown_ms <= 0.0 || attack.impact_ms <= LATE_IMPACT_MS {
         return;

@@ -1,7 +1,5 @@
 //! Cubase Pro 16 Drum Editor paint/insert stroke state machine.
 //!
-//! Extracted from `tools.rs` to keep `tools.rs` under its LOC ratchet while adding on-the-fly
-//! insert modifiers during a Draw stroke:
 //! - Drag horizontally -> repeat-insert hits along snapped steps on the active lane.
 //! - Drag up/down (past 18 px deadzone) -> adjust newly inserted hit(s)' volume/velocity (`5..=100%`).
 //! - Hold `Alt/Opt` + drag up/down -> move newly inserted hit(s) across lanes/rows ("pitch").
@@ -12,7 +10,6 @@ use crate::tools::{PointerInput, ToolTarget};
 use dawsu_foundation::SongTime;
 use std::hash::Hash;
 
-/// Active state of an open Draw stroke.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PaintState<I> {
     pub row: i32,
@@ -54,7 +51,6 @@ pub(crate) fn begin<I: Clone + Eq + Hash, T: ToolTarget<Item = I>>(target: &mut 
     }
 }
 
-/// Advances an open paint stroke on pointer movement.
 pub(crate) fn moved<I: Clone + Eq + Hash, T: ToolTarget<Item = I>>(state: &mut PaintState<I>, target: &mut T, e: PointerInput) {
     if !e.mods.alt() {
         state.started_with_alt = false;

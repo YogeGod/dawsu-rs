@@ -1,7 +1,6 @@
-//! Cubase-style zoom sliders (P2-02 S3, owner picture round 2026-12-03): the time zoom
-//! (`−` slider `+` `Fit`) in the timeline's bottom-right corner beside the overview strip, and the
-//! lane-height slider on the lanes' right edge below the scroll bar. They replace the status-bar
-//! zoom and the ruler row's zoom and lane-height buttons.
+//! Cubase-style zoom sliders: the time zoom (`−` slider `+` `Fit`) in the timeline's bottom-right
+//! corner beside the overview strip, and the lane-height slider on the lanes' right edge below the
+//! scroll bar.
 
 use eframe::egui::{self, Pos2, Rect, Sense, Ui, vec2};
 
@@ -14,7 +13,7 @@ pub const LANE_SLIDER: egui::Vec2 = vec2(10.0, 72.0);
 /// The lane heights `Application::set_row_height` clamps to.
 const ROW_MIN: f32 = 20.0;
 const ROW_MAX: f32 = 65.0;
-/// `−` and `+` zoom by the same step the ruler's old zoom buttons used.
+/// The `−` and `+` steps, as factors on ms per px.
 pub const STEP_OUT: f64 = 1.25;
 pub const STEP_IN: f64 = 0.8;
 

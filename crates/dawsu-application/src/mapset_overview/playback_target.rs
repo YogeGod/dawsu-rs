@@ -1,7 +1,6 @@
-//! Which difficulty playback plays (P3-04 S3a): the open difficulty, or one soloed with `S` on a
+//! Which difficulty playback plays: the open difficulty, or one soloed with `S` on a
 //! Mapset overview row. A closed difficulty is read from its saved `.osu` by a background listen
 //! job; reading it is read-only and nothing here places or edits a hit (osu! Ranking Criteria).
-//! Plan `docs/plans/2026-12-04-p3-04-audition-sections.md` § 3.1 and § 8 (MJ2, MJ3, MJ4, m4, m5).
 
 use super::{DiffSummary, RowStatus};
 use crate::app_playback::cue_schedule::build_cues;
@@ -61,7 +60,7 @@ pub(crate) struct PlaybackState {
     pub(crate) requested: Option<PathBuf>,
     /// The target whose cues are loaded. It changes only when the requested job delivers, when the
     /// requested target is the open difficulty, or when the applied closed difficulty becomes
-    /// invalid (MJ3).
+    /// invalid.
     pub(crate) applied: PlaybackTarget,
     pub(crate) closed: Option<ClosedDiffCues>,
     /// The in-flight listen job. A worker that stops or panics drops its sender (`Disconnected`),
@@ -70,7 +69,7 @@ pub(crate) struct PlaybackState {
     pub(crate) job_generation: u64,
     pub(crate) job_row_revision: u64,
     cancel: Arc<AtomicBool>,
-    /// An Export target preview plays its own cues; P3-04 reloads leave it alone (set by S3b).
+    /// An Export target preview plays its own cues; the overview's reloads leave it alone.
     pub(crate) export_preview: bool,
     /// Test gate: while set, a listen job waits before it reads anything.
     #[cfg(test)]
@@ -111,7 +110,7 @@ pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
     path_key(a) == path_key(b)
 }
 
-/// The target playback plays. Pure: changes nothing (MJ2).
+/// The target playback plays. Pure: changes nothing.
 /// - Keysounds mode or a hidden overview gives `Open`.
 /// - A solo on the open difficulty, or on a `Ready` row, gives `Soloed(path)`.
 /// - A solo on a missing or non-`Ready` row gives `Open`.
@@ -199,7 +198,7 @@ impl Application {
     }
 
     /// Solos the difficulty at `path` (`None`: back to the open difficulty). Refuses a path that
-    /// is not a `Ready` row before any read (m5). A closed difficulty loads in a background job;
+    /// is not a `Ready` row before any read. A closed difficulty loads in a background job;
     /// the previous target plays until its cues are ready.
     pub fn set_overview_solo(&mut self, path: Option<PathBuf>) -> Result<(), String> {
         let open = self.doc_session.document.as_ref().map(|d| d.path.clone());
@@ -251,7 +250,7 @@ impl Application {
     /// Starts the listen job for the closed difficulty at `path`. All file reads and decodes run
     /// on the worker; it never writes `self.samples` and never sets `busy`.
     fn start_listen_job(&mut self, path: PathBuf, row_revision: u64) {
-        // An identity the open document's pending files override is not reused (m4): the closed
+        // An identity the open document's pending files override is not reused: the closed
         // difficulty plays the saved file.
         let overridden: HashSet<SampleIdentity> = self
             .doc_session
@@ -333,7 +332,7 @@ impl Application {
         }
     }
 
-    /// The audio and drum VST MIDI cues of the applied target (MJ3, MJ4): the open difficulty's
+    /// The audio and drum VST MIDI cues of the applied target: the open difficulty's
     /// hits, listen mutes and samples, or the closed difficulty's own hits and clips.
     pub(crate) fn playback_cues(&self, d: &Document) -> (Vec<ScheduledSound>, Vec<drum_vst::DrumMidiCue>) {
         let st = &self.jobs.async_jobs.mapset_overview;
@@ -342,7 +341,7 @@ impl Application {
             pb.applied_path().is_none_or(|p| same_path(p, &d.path) || pb.closed.as_ref().is_some_and(|c| same_path(&c.path, p))),
             "a soloed closed difficulty must have its cues"
         );
-        // From `applied` only (MJ3): a soloed row briefly missing from the rows keeps playing.
+        // From `applied` only: a soloed row briefly missing from the rows keeps playing.
         if !self.keysound.keysounds_playback
             && st.visible
             && let Some(p) = pb.applied_path()
@@ -355,8 +354,7 @@ impl Application {
     }
 }
 
-/// The solo lifecycle (P3-04 S3b, plan § 8.1 MJ1 and MJ2, § 8.2 items 11 and 17): when a solo
-/// clears, when a soloed difficulty is read again, and the Export target preview guard.
+/// When a solo clears, when a soloed difficulty is read again, and the Export target preview guard.
 impl Application {
     /// An Export target preview plays its own cues (test seam for native tests).
     #[doc(hidden)]
@@ -364,7 +362,7 @@ impl Application {
         self.jobs.async_jobs.mapset_overview.playback.export_preview
     }
 
-    /// P3-04's own reloads leave an Export target preview alone (MJ1).
+    /// The overview's own reloads leave an Export target preview alone.
     fn resync_overview_playback(&mut self) {
         if !self.jobs.async_jobs.mapset_overview.playback.export_preview {
             self.sync_audio();
@@ -392,7 +390,7 @@ impl Application {
 
     /// Before an opened map replaces the document: a soloed difficulty that stops being the open
     /// one and has no closed cues (or lies in another folder) falls back to `Open`, so the open's
-    /// own resync never meets a soloed closed difficulty without cues (MJ3). The cues are the same.
+    /// own resync never meets a soloed closed difficulty without cues. The cues are the same.
     pub(super) fn overview_solo_before_open(&mut self, result: &crate::JobResult) {
         let crate::JobResult::Open(_, _, _, Ok(loaded)) = result else { return };
         let next = &loaded.document.path;
@@ -439,7 +437,7 @@ impl Application {
         }
     }
 
-    /// The publish hook (MJ2), run by `apply_overview_rows` for the current generation only.
+    /// The publish hook, run by `apply_overview_rows` for the current generation only.
     /// `dropped` holds the rows this publish removed. A soloed closed difficulty that is gone
     /// from a completed job's rows (and not the path the job skipped), or is no longer `Ready`,
     /// clears the solo with a reason. A newer row revision starts one re-run; what plays now

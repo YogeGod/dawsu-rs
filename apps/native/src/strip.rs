@@ -1,9 +1,7 @@
-//! The Base and difficulty strip above the timeline (Tauri `BaseDiffStrip.svelte`): Base, then a
-//! tab per difficulty of the mapset (the open one outlined in the accent; a click opens another),
-//! and Capture, Apply and Apply all (while the Shared Base is on) and Base Studio… at the right
-//! end. 33 px on `strip_bg()` with a crisp 1 px bottom border.
-//!
-//! Not here yet: the per-difficulty matched counts on the tabs, which read the Base file.
+//! The Base and difficulty strip above the timeline: Base, then a tab per difficulty of the mapset
+//! (the open one outlined in the accent; a click opens another), and Base Studio… at the right end.
+//! While the Shared Base is on, the tabs show their matched counts and Capture, Apply and Apply all
+//! join it. 33 px on `strip_bg()` with a crisp 1 px bottom border.
 
 use dawsu_application::view::SceneSnapshot;
 use eframe::egui::{self, Color32, CornerRadius, FontId, Sense, Stroke, vec2};
@@ -211,7 +209,6 @@ pub fn label(path: &std::path::Path) -> String {
 fn tab(ui: &mut egui::Ui, text: &str, active: bool, dot: bool, tip: &str) -> bool {
     let p = crate::theme::palette();
     let ink = if active { p.text } else { p.secondary };
-    // Tauri's active tab and Base are semibold.
     let font = if active || dot { crate::theme::semibold(11.0) } else { FontId::proportional(11.0) };
     let g = ui.painter().layout_no_wrap(text.to_string(), font, ink);
     let lead = if dot { 15.0 } else { 9.0 };

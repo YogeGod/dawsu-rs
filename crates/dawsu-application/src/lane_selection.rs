@@ -1,6 +1,5 @@
-//! Lane selection (P2-04, FEAT-02): which lanes a mapper picked on the lane headers with Click,
-//! Ctrl-click and Shift-click. It is independent of the hit selection; "Selected lanes" volume
-//! edits use the overlap of the two (plan 2026-11-18).
+//! The lanes picked on the lane headers with Click, Ctrl-click and Shift-click, independent of the
+//! hit selection. "Selected lanes" volume edits use the overlap of the two.
 //!
 //! Lanes are kept by their slot identity (as `active_lane_slot` does), so a lane stays selected
 //! when its sample is replaced. `selected_lanes` filters on read: a hidden (removed) lane drops

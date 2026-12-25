@@ -5,8 +5,6 @@
 //!    body sounds editor (`"Apply body"`).
 //! 2. **`Batch Volume & Scale`** (`id: "selection-batch-volume"`, collapsed by default) — shown
 //!    only when hits are selected or a range is marked (P2-02); supports `Set all`, `Scale %` (`TimelineEdit::Scale`), and `Relative`.
-//!
-//! Drops toolbar duplicates (`Insert volume` and `Audition`).
 
 use crate::controls::{Choice, Pick};
 use crate::dock::{Dock, Section};
@@ -563,8 +561,7 @@ pub fn show(
         },
     );
 
-    // 2. Batch Volume & Scale: shown only when hits are selected or a range is marked (P2-02, owner
-    //    decision 2026-12-03). Edit range… and Scale by volume… stay in the Edit menu either way.
+    // 2. Batch Volume & Scale. Edit range… and Scale by volume… stay in the Edit menu when it is hidden.
     if selection.is_some() || scene.range.is_some() {
         cubase_section(
             ui,

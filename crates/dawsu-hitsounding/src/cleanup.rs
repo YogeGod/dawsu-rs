@@ -1,6 +1,5 @@
-//! Green-line clean-up (hitsound domain design doc Responsibility 21), after the old app's
-//! `GreenLineCleanup` at c81774e: a green line goes when its values change nothing against the
-//! values in force before it. The values are read as lazer reads them (`lazer::control_points`):
+//! Green-line clean-up: a green line goes when its values change nothing against the values in
+//! force before it. The values are read as lazer reads them (`lazer::control_points`):
 //! the sample bank (a missing set field takes `[General] SampleSet`), the custom index, the volume
 //! (clamped to 0-100), the slider velocity (clamped to 0.1-10, with whether ticks are made) and
 //! kiai. Only its own call runs it; compile never does (invariant 5).

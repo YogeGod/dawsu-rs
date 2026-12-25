@@ -1,9 +1,7 @@
 use super::{DATE_MAX, DATE_MIN, DAY_MS, add_months, add_ms, days_in_month};
 use std::cmp::Ordering;
 
-// ---------------------------------------------------------------------------------------------
 // Criteria (FilterCriteria.cs)
-// ---------------------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Operator {
@@ -196,10 +194,6 @@ impl Default for Criteria {
         }
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// Parser (FilterQueryParser.cs)
-// ---------------------------------------------------------------------------------------------
 
 /// `FilterQueryParser.ApplyQueries` plus the `SearchText` setter, against "now" = `now_ms`.
 pub fn parse_query(query: &str, now_ms: i64) -> Criteria {

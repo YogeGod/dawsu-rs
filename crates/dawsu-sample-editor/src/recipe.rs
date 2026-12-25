@@ -196,7 +196,6 @@ fn clamp_finite(value: f32, min: f32, max: f32, fallback: f32) -> f32 {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SampleEditRecipe {
-    // Phase D1 — Trim, Cleanup, Fades, Level
     pub trim_start_ms: f32,
     pub trim_end_ms: Option<f32>,
     pub zero_cross_snap: bool,
@@ -212,7 +211,6 @@ pub struct SampleEditRecipe {
     pub normalize_target_db: f32,
     pub safety_limiter: bool,
 
-    // Phase D2 — Pitch & Time Stretch
     pub pitch_semitones: f32,
     pub pitch_cents: f32,
     pub time_stretch: f32,
@@ -227,7 +225,6 @@ pub struct SampleEditRecipe {
     pub eq_enabled: bool,
     pub eq_bands: [EqBand; 4],
 
-    // Phase D2 — Transient Punch & Compressor
     pub transient_attack: f32,
     pub transient_sustain: f32,
     pub comp_enabled: bool,
@@ -237,7 +234,6 @@ pub struct SampleEditRecipe {
     pub comp_release_ms: f32,
     pub comp_makeup_db: f32,
 
-    // Phase D3 — Two-Sample Layering
     pub layer_b: LayerBRecipe,
 }
 

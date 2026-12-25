@@ -1,7 +1,6 @@
 use super::*;
 
 impl Document {
-    /// Lightweight per-difficulty coverage counts computed in Rust.
     /// When an export Fallback sound is configured, gameplay objects with no explicit
     /// hitsounds count as `fallback_covered` (and are included in `matched`, not `empty`).
     pub fn coverage_summary(&self) -> CoverageSummary {

@@ -1,12 +1,8 @@
-//! Default sound copies (R-EXPORT-DEFAULT-COPIES, owner 2026-12-06): sample files Export would
-//! write into the mapset that hold only osu!'s default sounds (one, or a mix of them), such as
-//! `soft-hitclap3.wav` made for a hit with a custom hitnormal at index 3 and a default soft clap.
-//!
-//! A sample mix is merged per role at one shared custom index (`compile::merge_roles`). A role
-//! file whose every sound is from the skin (a default sound) at the hit's own volume is a default
-//! copy: one default sound copied, or a mix of default sounds only, such as a soft and a drum clap
-//! (owner 2026-12-06). Export never writes such a file unless the mapper chose
-//! "Write the copy" for it in the review; the default is "Leave it out".
+//! Default sound copies: sample files Export would write into the mapset that hold only osu!'s
+//! default sounds (one, or a mix of them), each at the hit's own volume. A sample mix is merged per
+//! role at one shared custom index (`compile::merge_roles`), so a hit with a custom hitnormal at
+//! index 3 and a default soft clap gives the copy `soft-hitclap3.wav`. Export writes a copy only
+//! when the mapper chose "Write the copy" in the review; the default is "Leave it out".
 //!
 //! **Leave it out (the fallback rule).** The file is not written and nothing else changes: the
 //! hits keep their custom index, so every `.osu` and every other file stays byte-identical. osu!
@@ -83,7 +79,7 @@ pub(crate) struct Mark {
     pub(crate) kind: Kind,
 }
 
-/// What plays a default copy (R-DEFAULT-COPY-MORE-CASES, owner 2026-12-06).
+/// What plays a default copy.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Kind {
     /// A hit: a role file at a custom index, or a whole-hit file under a file name (a sample mix,

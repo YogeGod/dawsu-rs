@@ -198,7 +198,6 @@ pub fn menus_row(ui: &mut egui::Ui, app: &mut Application, checks: Checks, cente
     shown.inner
 }
 
-/// The folded Menus button's icon size.
 const FOLD_ICON: f32 = 16.0;
 
 fn menus_extra_id() -> egui::Id {
@@ -252,18 +251,15 @@ pub fn header_fit_level(ctx: &egui::Context, editor: bool, overview: bool, bar_w
     crate::fit::level(ctx, header_fit_id(), key, HEADER_FIT_LEVELS, bar_w)
 }
 
-/// Records the bar width `level` needs: the transport's width more than its `slot_w` slot. The map
-/// chip and the Search button (`flex_w` together) shrink with the window on their own, so they count
-/// at the chip's floor: a wide window's long chip and full Search button do not make a narrower
-/// window collapse more than a freshly opened one. The six menus fold on their own as well, so they
-/// count at their folded width. Only a drawn transport counts (the first frame's
-/// guess would stay as the level's width).
+/// Records the bar width `level` needs, with the transport in place of its `slot_w` slot. The map chip
+/// and Search button (`flex_w` together) and the menus shrink on their own, so they count at the
+/// chip's floor and folded: else a wide window would make a narrower one collapse more than a freshly
+/// opened one. Only a drawn transport counts (the first frame's guess would stay as the level's width).
 pub fn record_header_fit(ctx: &egui::Context, level: usize, slot_w: f32, flex_w: f32, bar_w: f32, right_w: f32) {
     if let Some(transport) = last_transport_rect(ctx) {
         let search_extra = ctx.data(|d| d.get_temp::<f32>(search_extra_id())).unwrap_or(0.0).min(flex_w);
         let chip_w = (flex_w - search_extra).max(0.0);
         let flex_extra = search_extra + (chip_w - CHIP_FLOOR).max(0.0);
-        // The menus fold on their own (`fold_menus`) too: a wide window's unfolded row counts folded.
         let menus_extra = ctx.data(|d| d.get_temp::<f32>(menus_extra_id())).unwrap_or(0.0);
         let total_needed = bar_w - slot_w - flex_extra - menus_extra + transport.width();
         let center_needed = 2.0 * right_w + transport.width();

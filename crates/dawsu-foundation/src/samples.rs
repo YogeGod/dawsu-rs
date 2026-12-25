@@ -1,7 +1,6 @@
 //! The shared sample vocabulary (Responsibility 7). What a sample means when osu! plays it,
 //! and its file names, belong to the hitsound rules (ADR 0036).
 
-/// A sample set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SampleSet {
     Normal,

@@ -27,12 +27,10 @@ pub struct BatchHit {
 /// What happens to hits that land on no object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Policy {
-    /// Yoge's default (2026-11-20): an object within `object_ms`, else the hit's grid line, else
-    /// flagged and left out.
+    /// An object within `object_ms`, else the hit's grid line, else flagged and left out.
     Snap,
-    /// 3.1.4's auto-fill (`DrumAutoFillPlan.Create`), kept for parity: with `filter_grid`, hits off
-    /// the grid are dropped and the rest move to their line first; hits on no object are counted as
-    /// unmatched and added only with `include_unmatched`.
+    /// With `filter_grid`, hits off the grid are dropped and the rest move to their line first; hits
+    /// on no object are counted as unmatched and added only with `include_unmatched`.
     Classic { filter_grid: bool, include_unmatched: bool },
 }
 

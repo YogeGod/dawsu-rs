@@ -268,9 +268,7 @@ pub(crate) fn warm_up(slots: &[ActiveVstJobSlot], sample_rate: u32, cancel: &Ato
     Some(())
 }
 
-/// Runs `clip` through the active Sample Editor VST3 chain offline with silence-settle/flush,
-/// bounded latency compensation, up to +4 s reverb/delay tail capture (-60 dB trim + 3 ms tail fade),
-/// per-slot wet/dry blend, and abort-on-first-timeout dry fallback.
+/// Runs `clip` through the effects in `slots`, in order. `None` when cancelled.
 pub(crate) fn process_clip_through_vst3_chain(clip: AudioClip, slots: &[ActiveVstJobSlot], cancel: &AtomicBool) -> Option<(AudioClip, Vec<VstSlotRunReport>)> {
     if slots.is_empty() {
         return Some((clip, Vec::new()));

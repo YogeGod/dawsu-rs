@@ -152,7 +152,6 @@ fn synth_clap(duration_sec: f64) -> Vec<f32> {
     let mut seed: u32 = 1337;
     let rate = f64::from(SAMPLE_RATE);
     for i in 0..count {
-        // Explicit wrapping matches JS float-masked 31-bit LCG without debug-mode overflow panics.
         seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345) & 0x7fff_ffff;
         let rand = (f64::from(seed) / f64::from(0x7fff_ffff_u32)) * 2.0 - 1.0;
         let t = i as f64 / rate;
@@ -303,7 +302,6 @@ pub fn materialize_practice_mapset_in(root: &Path, active_folder: Option<&Path>,
     }
 }
 
-/// Materializes the bundled synthetic practice mapset inside [`practice_temp_root()`].
 pub fn materialize_practice_mapset(active_folder: Option<&Path>) -> Result<PathBuf, String> {
     materialize_practice_mapset_in(&practice_temp_root(), active_folder, PRACTICE_SESSION_MAX_AGE)
 }

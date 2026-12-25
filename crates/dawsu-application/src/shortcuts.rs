@@ -331,7 +331,6 @@ impl Application {
         Ok(())
     }
 
-    /// Takes one key off a command.
     pub fn remove_shortcut(&mut self, id: &str, key: KeyCombination) {
         let keys: Vec<_> = self.shell.keymap.keys_of(id).iter().copied().filter(|other| *other != key).collect();
         let mut map = self.shell.keymap.clone();
@@ -339,7 +338,6 @@ impl Application {
         self.install_shortcuts(map, format!("Removed {key} from {id}."));
     }
 
-    /// Whether the user changed the keys of a command.
     pub fn shortcut_is_changed(&self, id: &str) -> bool {
         self.shell.preferences.key_overrides.get(&self.shell.preferences.key_preset).is_some_and(|changed| changed.contains_key(id))
     }

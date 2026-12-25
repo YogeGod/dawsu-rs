@@ -1,6 +1,5 @@
-//! File › Import MIDI… (MAP.md W5-1, Tauri `MidiImportModal.svelte`, `lib/midi.js`): pick a
-//! `.mid`, choose its tracks and options, and the backend adds the hits to the lanes as one undo
-//! step (`apply_midi_import`), matched through the drum map when one is on.
+//! File › Import MIDI…: pick a `.mid`, choose its tracks and options, and the backend adds the hits
+//! to the lanes as one undo step (`apply_midi_import`), matched through the drum map when one is on.
 
 use dawsu_application::{Application, MidiImportOptions, MidiInspectResult, drum_view::DrumView};
 use eframe::egui::{self, RichText};

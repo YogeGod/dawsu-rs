@@ -1,4 +1,4 @@
-//! The "What to test" tab (plan 3.6, S5): the list `dawsu-helper checklist build` wrote when
+//! The "What to test" tab: the list `dawsu-helper checklist build` wrote when
 //! this test build was made, with the owner's marks. Each step has a ✓ box (it works) and a ✗ box
 //! (it is broken); a ✗ opens a small box under the step for what is broken. Plain test steps show
 //! grouped by area in the order of the steps file; developer notes (CHANGELOG, commits, run logs,
@@ -237,11 +237,10 @@ fn row(
     change
 }
 
-/// [`row`], or only its space when the whole row lies outside the visible part of the list
-/// (build-3 finding 97). A row's widgets give AccessKit nodes with unclipped bounds, so a
-/// row scrolled out of view kept a box over the "More" button and a screen-reader click
-/// there toggled the step. The height comes from the row's last drawn frame; a row never
-/// drawn yet, or with its "what is broken" box open, is always drawn.
+/// [`row`], or only its space when the whole row lies outside the visible part of the list: its
+/// AccessKit nodes have unclipped bounds, so a screen-reader click on the "More" button could
+/// toggle a step scrolled out of view. The height comes from the row's last drawn frame; a row
+/// never drawn yet, or with its "what is broken" box open, is always drawn.
 fn visible_row(
     ui: &mut egui::Ui,
     item: &Item,

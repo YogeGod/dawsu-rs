@@ -1,7 +1,5 @@
-//! Timeline UX modules extracted from `timeline.rs` (Wave 1 items 4, 5, 7, 9):
-//! - Resizable Song audio bar splitter (`44..=220 px`, persisted) and responsive Song header.
-//! - Pro Tools-style stationary blinking Return-to-Playback anchor playhead (~1.5 Hz, reduced-motion aware).
-//! - Effective active tool cursor indicator (including live `Alt` Draw/Drumstick override).
+//! Timeline parts: the Song bar's splitter and header, the Return-to-Playback anchor, the active
+//! tool's cursor and the overview strip.
 
 use crate::theme::Palette;
 use crate::timeline::{Action, View};
@@ -445,7 +443,7 @@ pub fn keysound_effective_tool(base: crate::tools::KeysoundTool, alt_draw_overri
 }
 
 /// Platform cursor icon matching the effective active tool. Draw hides it: the drumstick sprite
-/// (`paint_tool_cursor_badge`) is the cursor, so the pointer never shows twice (FIX-06).
+/// (`paint_tool_cursor_badge`) is the cursor, so the pointer never shows twice.
 pub fn tool_cursor_icon(tool: ToolKind) -> egui::CursorIcon {
     match tool {
         ToolKind::Select => egui::CursorIcon::Default,
@@ -606,7 +604,7 @@ pub fn paint_overview_strip(
     }
     let band = Rect::from_min_max(Pos2::new(strip.left(), overview.top()), Pos2::new(strip.right(), overview.bottom()));
     let band_painter = painter.with_clip_rect(band);
-    // Every overview diamond goes into one anti-aliased mesh: one shape, not one per dot (P2-05).
+    // Every overview diamond goes into one anti-aliased mesh: one shape, not one per dot.
     let feathering = 1.0 / painter.ctx().pixels_per_point();
     let (mut mesh, mut path) = (egui::Mesh::default(), egui::epaint::tessellator::Path::default());
     let mut diamond = |c: Pos2, half: f32, fill: Color32| {

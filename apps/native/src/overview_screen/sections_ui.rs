@@ -1,9 +1,7 @@
-//! Song sections on the Overview (P3-04 S5, OD3-A): bookmarks and kiai cut the song into
-//! sections, drawn as a lane at the ruler's bottom, under the editor's ruler band
-//! (R-OVX-SHARED-RULER). A click zooms to the section (the playhead stays); a double-click sets
-//! the Cycle region to the section. The lane only shows when
-//! sections exist, so without markers the ruler is the editor's alone. Viewing only: no click here
-//! edits a map or places hits.
+//! Song sections on the Overview: bookmarks and kiai cut the song into sections, drawn as a lane at
+//! the ruler's bottom, under the editor's ruler band. A click zooms to the section (the playhead
+//! stays); a double-click sets the Cycle region to the section. The lane only shows when sections
+//! exist. Viewing only: no click here edits a map or places hits.
 
 use super::Ask;
 use super::view::Mapping;
@@ -19,7 +17,6 @@ const MIN_FILL_PX: f32 = 2.0;
 const NAME_PAD: f32 = 4.0;
 /// Sets the cycle to the section under the playhead (the editor's Cycle key).
 pub(crate) const CYCLE_KEY: egui::Key = egui::Key::L;
-/// The section lane's hover text.
 pub(crate) const TOOLTIP: &str = "Click to zoom to this section · Double-click to cycle it · L cycles the section under the playhead";
 
 /// The open document's sections, read again only when the view state changes (no per-frame scan).

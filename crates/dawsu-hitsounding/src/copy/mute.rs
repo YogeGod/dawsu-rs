@@ -60,7 +60,6 @@ pub(super) fn mute_ends(
             Place::SpinnerEnd(object) => (object, true),
             _ => continue,
         };
-        // Crucial rule: never mute an end that already has a matched source hitsound.
         if matched.contains(&i) {
             continue;
         }

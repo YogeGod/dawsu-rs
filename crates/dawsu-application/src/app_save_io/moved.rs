@@ -70,7 +70,6 @@ impl Application {
         std::mem::take(&mut self.shell.notices)
     }
 
-    /// The question whether a map is a renamed or moved one, while it waits for an answer.
     pub fn moved_question(&self) -> Option<&MovedQuestion> {
         self.doc_session.moved_question.as_ref()
     }

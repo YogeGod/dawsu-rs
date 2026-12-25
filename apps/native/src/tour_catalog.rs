@@ -14,7 +14,6 @@ pub const GUIDED_STEP_COUNT: usize = 24;
 #[cfg(test)]
 pub const EXTENDED_STEP_COUNT: usize = 32;
 
-/// Which tour is active.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TourKind {
     #[default]
@@ -76,7 +75,6 @@ impl TourStage {
     }
 }
 
-/// One spotlight card definition.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TourStep {
     pub chapter: &'static str,
@@ -280,7 +278,6 @@ pub fn guided_steps(draw_key: Option<&str>) -> Vec<TourStep> {
             slug: "overview-status-bar",
             stage: TourStage::editor(false, true),
         },
-        // Drums mode (2 focused steps)
         TourStep {
             chapter: "Drums Mode",
             target: TourTarget::RibbonDrumInstrument,
@@ -299,7 +296,6 @@ pub fn guided_steps(draw_key: Option<&str>) -> Vec<TourStep> {
             slug: "drums-lanes-routing",
             stage: TourStage::drums(),
         },
-        // Keysounds mode (2 focused steps)
         TourStep {
             chapter: "Keysounds Mode",
             target: TourTarget::RibbonKeysoundInstrument,
@@ -325,7 +321,6 @@ pub fn guided_steps(draw_key: Option<&str>) -> Vec<TourStep> {
 pub fn extended_steps(draw_key: Option<&str>) -> Vec<TourStep> {
     let draw = draw_key.map_or_else(|| "Draw".to_string(), |k| format!("Draw ({k})"));
     vec![
-        // Chapter 1: Mapset Overview & Navigation
         TourStep {
             chapter: "1 · Mapset Overview",
             target: TourTarget::OverviewCanvas,
@@ -344,7 +339,6 @@ pub fn extended_steps(draw_key: Option<&str>) -> Vec<TourStep> {
             slug: "ext-02-safe-save-export",
             stage: TourStage::editor(true, true),
         },
-        // Chapter 2: Top Bar & Transport
         TourStep {
             chapter: "2 · Top Bar & Transport",
             target: TourTarget::BrandMenus,
@@ -372,7 +366,6 @@ pub fn extended_steps(draw_key: Option<&str>) -> Vec<TourStep> {
             slug: "ext-05-editing-modes",
             stage: TourStage::editor(true, true),
         },
-        // Chapter 3: Hitsounds Ribbon & Core Tools
         TourStep {
             chapter: "3 · Hitsounds Ribbon",
             target: TourTarget::RibbonModes,
@@ -436,7 +429,6 @@ pub fn extended_steps(draw_key: Option<&str>) -> Vec<TourStep> {
             slug: "ext-12-compact-zones",
             stage: TourStage::editor(true, true),
         },
-        // Chapter 4: Shared Base & Timeline Deep Dive
         TourStep {
             chapter: "4 · Timeline & Base",
             target: TourTarget::BaseDiffStrip,
@@ -482,7 +474,6 @@ pub fn extended_steps(draw_key: Option<&str>) -> Vec<TourStep> {
             slug: "ext-17-folders-grid",
             stage: TourStage::editor(false, false),
         },
-        // Chapter 5: Inspector, Sample Editor & Map Preview
         TourStep {
             chapter: "5 · Inspector & Preview",
             target: TourTarget::LeftInspector,
@@ -501,7 +492,6 @@ pub fn extended_steps(draw_key: Option<&str>) -> Vec<TourStep> {
             slug: "ext-19-sample-editor-preview",
             stage: TourStage::editor(true, true),
         },
-        // Chapter 6: Volume, Mixer, Sample Browser & Status
         TourStep {
             chapter: "6 · Mix & Media",
             target: TourTarget::BottomDrawer,
@@ -556,7 +546,6 @@ pub fn extended_steps(draw_key: Option<&str>) -> Vec<TourStep> {
             slug: "ext-25-overview-status",
             stage: TourStage::editor(false, true),
         },
-        // Chapter 7: Drums Mode Deep Dive
         TourStep {
             chapter: "7 · Drums Mode",
             target: TourTarget::RibbonDrumInstrument,
@@ -584,7 +573,6 @@ pub fn extended_steps(draw_key: Option<&str>) -> Vec<TourStep> {
             slug: "ext-28-drums-timeline",
             stage: TourStage::drums(),
         },
-        // Chapter 8: Keysounds Piano Roll Deep Dive
         TourStep {
             chapter: "8 · Keysounds Piano Roll",
             target: TourTarget::RibbonKeysoundInstrument,

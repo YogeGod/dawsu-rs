@@ -1,6 +1,4 @@
-//! Tauri's icons (`apps/tauri/ui/src/icons`, `dist/studio-assets/icons`, and inline ones from
-//! `dist/index.html`), rendered once to white 48 px PNGs by headless Edge (the SVGs as they are,
-//! stroke 2) so native needs no SVG renderer. Generated; regenerate when Tauri's icon set changes.
+//! White 48 px PNG icons (SVGs with stroke 2, rendered once), looked up by name in `chrome::icon`.
 
 pub const ICONS: [(&str, &[u8]); 81] = [
     ("AlignHorizontalJustifyCenter", include_bytes!("../assets/icons/AlignHorizontalJustifyCenter.png")),

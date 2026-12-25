@@ -195,7 +195,6 @@ const MODIFIER_KEYS: [egui::Key; 8] = [
 pub(super) fn capture(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, id: &str) {
     let pressed = ctx.input_mut(|i| {
         let found = i.events.iter().find_map(|e| match e {
-            // A modifier alone waits for the key it modifies, as the Tauri capture does.
             egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } if !MODIFIER_KEYS.contains(key) => Some((*key, *modifiers)),
             _ => None,
         });

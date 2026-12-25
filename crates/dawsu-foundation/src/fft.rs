@@ -1,7 +1,5 @@
-//! In-place iterative radix-2 FFT, a port of 3.1.4's `DrumOnsets.Fft` (ADR 0056).
-//!
-//! The arithmetic order and the twiddle recurrence are 3.1.4's, so the same input gives the same
-//! bits. f64 throughout.
+//! In-place iterative radix-2 FFT, f64 throughout. Another arithmetic order or twiddle recurrence
+//! would change the bits of the result.
 
 use std::f64::consts::PI;
 

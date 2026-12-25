@@ -360,8 +360,6 @@ pub fn duplicate_refusal(copies: usize, name: &str) -> String {
     }
 }
 
-// ---------------------------------------------------------------- linked placements (step 3)
-
 /// Where a placed set stands in the library index, for its placements.
 #[derive(Clone, Debug, PartialEq)]
 pub enum InLibrary {

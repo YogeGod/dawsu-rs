@@ -144,7 +144,6 @@ pub(super) fn show_panel_header(
                 });
             }
         }
-        // The Line mode's mouse help is the Line tab's tooltip (declutter, owner 2026-12-13).
     } else if !view.mixer && keys.is_some() {
         velocity_hints::paint(painter, seg, volume_lane.bottom(), p.muted);
     }

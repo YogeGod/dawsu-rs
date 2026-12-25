@@ -1,5 +1,3 @@
-//! Extracted command-catalogue bindings so `commands.rs` stays well below the 800 non-test LOC cap.
-//!
 //! Holds the tool-mode bindings, mouse help tables, and navigation/timestamp commands
 //! (`jumpToTime` = `Ctrl+G`, `copyOsuTimestamp` = `Ctrl+Shift+C`).
 

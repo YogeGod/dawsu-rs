@@ -1,9 +1,6 @@
-//! Placing a sound set from a `.dawsuset` file (F056-F058, slice A of the sound-sets plan). The set
-//! is copied into the hitsound library's "Sound sets" folder first, its samples are copied into the
-//! mapset as one snapshot (all files or none), and its hits are placed at the snapped playhead as
-//! one undo step, linked to the set. The domain engine (library, prompts, snapshot/D6b planning,
-//! selection validation, and link build/restore) lives in `dawsu-sound-sets`; this module is the
-//! glue to `Application` state, undo, pending files, audio decoding, and view revision.
+//! Placing a sound set from a `.dawsuset` file: its samples are copied as one snapshot (all files
+//! or none) and its hits are placed as one undo step, linked to the set. The domain engine lives in
+//! `dawsu-sound-sets`; this module connects it to `Application`.
 
 use super::{Application, layers, safe_child};
 use dawsu_audio::AudioClip;

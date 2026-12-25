@@ -1,34 +1,23 @@
-//! Cross-difficulty integrity in the Mapset Overview (P3-03 S3): which difficulty is the master,
-//! and how each other difficulty's hitsounds compare with it, as a dry run of Import
-//! (`dawsu_hitsounding::integrity::check` with `import_options()`). Read-only: nothing here writes a
-//! file or places a hit (osu! Ranking Criteria).
+//! Cross-difficulty integrity in the Mapset Overview: which difficulty is the master, and how each
+//! other difficulty's hitsounds compare with it, as a dry run of Import. Read-only: nothing here
+//! writes a file or places a hit (osu! Ranking Criteria).
 //!
-//! - **Master pick** (`pick_master`, OD1): the user's pick while its path is still a row; else the
-//!   one row that is a hitsound difficulty (`is_hs`) with at least one hit; two or more such rows
-//!   are Ambiguous and none is None. Both show no findings until the user picks. The pick lasts
-//!   for the session and is cleared when another folder opens.
-//! - **What the master is compared as.** An open master is the open document: its in-memory hits,
-//!   its file and the folder listing `Source::from_document` gives (pending samples included), as
-//!   Import's Copy uses them. A closed master is its saved file and the folder on disk, read by the
-//!   worker (owner, 2026-12-23; before that only an open master was compared, Q3 b). What dawsu!
-//!   keeps outside the `.osu` (loose hits, restored volumes) is not in the saved file, so the two
-//!   can differ; the screen says which one it is. Import stays with an open master.
-//! - **Children are read from disk**, as Copy reads its targets, the open one too. A dirty open
-//!   child is `NotChecked(SAVE_FIRST)`, worked out when it is read, with no job (M6).
-//! - **When it runs:** as a step of the overview worker job, after its rows are sent and before
-//!   the star lookup (M3); never on the UI thread (`run_step` asserts it). The worker picks the
-//!   master from the rows it just read. A change of the open master's key (document generation,
-//!   history version after the open-row debounce, folder listing) cancels the running job and asks
-//!   for a rerun; another closed master asks for a rerun.
-//! - **Cache:** per child, keyed on `(master_key, child_stamp)`, where the master key holds the
-//!   listing hash and, for a closed master, its file's stamp. It travels in the job input and comes back with the results (m8), so a job of
-//!   another folder never writes into it. Only children whose key changed are checked again.
-//! - **Sample files:** a file `sample_watch` finds added asks for a rerun (M5) and joins the
-//!   listing, so every child is checked again. A removed file stays in the open document's listing
-//!   (as Copy sees it) until the map is read again (open, reload or Save); the key changes then
-//!   and the next refresh checks every child again.
-//! - Results live in a side map, not on `DiffSummary`, so rebuilding the open row keeps them (M4).
-//!   Each entry has its own `integrity_rev`, raised only when that row's result changes.
+//! - **Master pick:** the user's pick (kept until another folder opens) while it is still a row;
+//!   else the only hitsound difficulty with hits. Several or none: no findings until the user picks.
+//! - **Open master:** the open document with its unsaved edits and pending samples, as Copy uses it.
+//!   **Closed master:** its saved file and the folder on disk, so without what dawsu! keeps outside
+//!   the `.osu` (loose hits, restored volumes). Import needs an open master.
+//! - **Children** are read from disk, as Copy reads its targets. An open child with unsaved edits is
+//!   `NotChecked(SAVE_FIRST)`.
+//! - **When it runs:** in the overview worker job, after its rows are sent and before the star
+//!   lookup. A change of the open master (after the open-row debounce) cancels the running job and
+//!   asks for a rerun; another closed master asks for a rerun.
+//! - **Cache:** it travels in the job input and comes back with the results, so a job of another
+//!   folder never writes into it.
+//! - **Sample files:** an added file asks for a rerun that checks every child again. A removed file
+//!   stays in the open document's listing (as Copy sees it) until the map is read again (open,
+//!   reload or Save); the next refresh then checks every child again.
+//! - Results live in a side map, not on `DiffSummary`, so rebuilding the open row keeps them.
 
 use super::{DiffSummary, RowStatus};
 use crate::Application;
@@ -69,7 +58,6 @@ impl MasterPick {
     }
 }
 
-/// One row's integrity state.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RowIntegrity {
     Master,
@@ -222,7 +210,6 @@ impl IntegrityState {
     }
 }
 
-/// The worker's input.
 pub(super) struct StepInput {
     /// The open difficulty, which the job's rows leave out.
     open: PathBuf,
@@ -383,7 +370,6 @@ fn check_child(master: &Master, path: &Path, cancelled: &dyn Fn() -> bool) -> Op
 }
 
 impl Application {
-    /// The master pick for the overview's rows.
     pub fn mapset_master(&self) -> MasterPick {
         let st = &self.jobs.async_jobs.mapset_overview;
         pick_master(&st.overview.rows, st.integrity.user_pick.as_deref())
@@ -507,7 +493,6 @@ impl Application {
         }
     }
 
-    /// The integrity input of a new job.
     pub(super) fn overview_integrity_input(&self) -> Option<StepInput> {
         let d = self.doc_session.document.as_ref()?;
         let st = &self.jobs.async_jobs.mapset_overview;

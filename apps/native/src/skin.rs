@@ -1,8 +1,6 @@
-//! The map preview's skin (MAP.md W5-1, Tauri `lib/previewSkin.js` and the skin half of
-//! `PreviewCanvas.svelte`): Argon (dawsu's own look, here the preview's plain shapes), osu!lazer's
+//! The map preview's skin: Argon (dawsu's own look, here the preview's plain shapes), osu!lazer's
 //! Classic, or an osu! skin folder; its hit circle tinted by the combo colour, its overlay, its
-//! number sprites and its approach circle. The pick is kept in the data folder, where Tauri keeps
-//! it in localStorage (`dawsu.previewSkin`).
+//! number sprites and its approach circle. The pick is kept in the data folder.
 
 use dawsu_application::skin_textures::{RawSkinTextures, SkinEntry};
 use eframe::egui::{self, Color32, Pos2, Rect, TextureHandle};
@@ -161,7 +159,6 @@ impl Skin {
             |e| e.name.clone(),
         );
         let mut picked = None;
-        // Tauri's skin row: 'Skin' with Browse… at the right, then the list across the panel.
         let p = crate::theme::palette();
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Skin").size(12.0).color(p.secondary));

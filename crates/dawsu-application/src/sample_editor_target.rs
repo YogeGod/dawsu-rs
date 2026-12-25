@@ -3,7 +3,6 @@
 use dawsu_foundation::SampleIdentity;
 use std::path::PathBuf;
 
-/// Origin of the sample currently loaded in the Sample Editor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SampleEditTarget {
     Lane {

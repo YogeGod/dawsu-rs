@@ -174,14 +174,12 @@ pub fn hitsound_diff_like_source(source: &OsuFile, source_file_name: &str, versi
     plan_named(source, source_file_name, version, folder, renamed_copy)
 }
 
-/// Plans Generate hitsound difficulty: the source with only its hit objects replaced, by one hit
-/// circle at the playfield centre (256,192, no new combo) per moment the source plays. A circle
-/// keeps its time and hit sample text; each slider edge (head, repeats, tail) becomes a circle at
-/// the edge time with that edge's edgeSound and edgeSet (or the slider's own sound and banks); a
-/// spinner becomes a circle at its end time with its sound and hit sample. `StackLeniency:` is set
-/// to 0 so centred circles never stack diagonally; timing points and every other line are kept byte
-/// for byte, so the circles use the source's sample files and no mix or other sample file is needed. Slider body sounds (slide, whistle) and ticks have no circle form
-/// and are left out; no hit the source does not play is added. Times are written as whole
+/// Plans Generate hitsound difficulty: the source with its hit objects replaced by one hit circle
+/// at the playfield centre (256,192, no new combo) per moment the source plays. A slider edge's
+/// circle takes that edge's edgeSound and edgeSet (or the slider's own sound and banks); a spinner's
+/// circle sits at its end time. Slider body sounds and ticks have no circle form and are left out.
+/// `StackLeniency:` is set to 0 so centred circles never stack diagonally; timing points stay as
+/// they are, so no new sample file is needed. Slider edge and spinner end times are whole
 /// milliseconds, rounded half to even with the format-version offset taken off (as [`generate`]).
 pub fn hitsound_diff_circles(source: &OsuFile, source_file_name: &str, version: &str, folder: &[(String, Option<String>)]) -> NewDiff {
     plan_named(source, source_file_name, version, folder, circles_copy)

@@ -1,12 +1,6 @@
-//! Dimmed-spotlight Guided Tour (24 steps) and separate Extended Deep-Dive Tour (32 steps).
-//!
-//! - **Guided Tour (`TourKind::Guided`):** opens automatically once on the first opened map in
-//!   mandatory (un-skippable) mode covering Hitsounds, Drums, and Keysounds. Re-opening via
-//!   **Help › Quick start tour** sets `mandatory = false` (closable with `Close` or `Esc`).
-//! - **Extended Deep-Dive Tour (`TourKind::Extended`):** opened from **Help › Extended deep-dive
-//!   tour** or from the final card of the Guided Tour. Always skippable (`Skip tour` or `Esc`),
-//!   stepping through all 8 chapters across Overview, Hitsounds, Inspector, Mix/Media, Drums, and
-//!   Keysounds.
+//! Draws the Guided Tour and the Extended Deep-Dive Tour; `tour_catalog` holds their steps. The
+//! Guided Tour opens once by itself on the first opened map and cannot be skipped then; opened from
+//! Help, both can be closed.
 
 use crate::tour_catalog::{self, CardSide, TourKind, TourStage, TourStep};
 use crate::tour_targets;

@@ -21,14 +21,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
     let mid_y = inner.center().y;
     let half_h = (inner.height() * 0.5).max(8.0);
 
-    // Subtle horizontal 0 dB center line and quarter gridlines.
     painter.line_segment([pos2(inner.left(), mid_y), pos2(inner.right(), mid_y)], Stroke::new(1.0, p.border));
     for frac in [0.25_f32, 0.5, 0.75] {
         let x = inner.left() + inner.width() * frac;
         painter.line_segment([pos2(x, inner.top()), pos2(x, inner.bottom())], Stroke::new(0.5, Color32::from_rgba_unmultiplied(120, 120, 130, 35)));
     }
 
-    // 1. Pre-edit ghost silhouette.
+    // Pre-edit ghost silhouette.
     draw_waveform_columns(&painter, inner, mid_y, half_h, &snap.source_waveform, Color32::from_rgba_unmultiplied(140, 148, 165, 65));
 
     // 1b. Optional Layer B aligned overlay when blending two samples.
@@ -36,12 +35,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
         draw_waveform_columns(&painter, inner, mid_y, half_h, &snap.layer_b_waveform, Color32::from_rgba_unmultiplied(80, 210, 195, 110));
     }
 
-    // 2. Post-edit live waveform (or source highlighted when A/B Original is active).
+    // Post-edit live waveform (or source highlighted when A/B Original is active).
     let active_wave = if snap.ab_original { &snap.source_waveform } else { &snap.edited_waveform };
     let active_color = if snap.ab_original { p.secondary } else { p.accent_text() };
     draw_waveform_columns(&painter, inner, mid_y, half_h, active_wave, active_color);
 
-    // 3. Trim handles and fade slope overlays in source-time coordinates.
+    // Trim handles and fade slope overlays in source-time coordinates.
     let dur_ms = snap.source_duration_ms.max(1.0) as f32;
     let view_s = snap.view_start_frac;
     let view_e = snap.view_end_frac;
@@ -61,7 +60,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
     let start_x = ms_to_x(trim_start_ms);
     let end_x = ms_to_x(trim_end_ms);
 
-    // Dim trimmed-out regions.
     let shade = Color32::from_rgba_unmultiplied(12, 14, 18, 135);
     if start_x > inner.left() {
         let r = Rect::from_min_max(pos2(inner.left(), inner.top()), pos2(start_x.min(inner.right()), inner.bottom()));
@@ -72,7 +70,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
         painter.rect_filled(r, CornerRadius::ZERO, shade);
     }
 
-    // Visual fade-in / fade-out slopes.
     let fade_stroke = Stroke::new(1.5, Color32::from_rgb(245, 195, 85));
     if snap.recipe.fade_in_ms > 0.1 {
         let fi_end_x = ms_to_x((trim_start_ms + snap.recipe.fade_in_ms).min(trim_end_ms));
@@ -126,7 +123,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
         );
     }
 
-    // 4. Live playhead.
     if let Some(frac) = snap.playhead_frac {
         let px = inner.left() + ((frac.clamp(0.0, 1.0) - view_s) / view_span) * inner.width();
         if px >= inner.left() && px <= inner.right() {
@@ -134,7 +130,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
         }
     }
 
-    // 5. Drag interactions for trim handles or click-to-scrub.
+    // Drag interactions for trim handles or click-to-scrub.
     if resp.drag_started()
         && let Some(pos) = resp.interact_pointer_pos()
     {
@@ -179,7 +175,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
         app.sample_editor_play_from(frac);
     }
 
-    // 6. Scroll-wheel horizontal zoom around cursor.
+    // Scroll-wheel horizontal zoom around cursor.
     if resp.hovered() {
         let scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
         if scroll_y.abs() > 1.0 {

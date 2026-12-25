@@ -39,7 +39,6 @@ impl MixerFxManager {
             return Err(format!("A mixer strip supports at most {MAX_INSERTS_PER_STRIP} insert effects."));
         }
 
-        // Strict per-instance sidecar isolation: verify load succeeds before pushing onto undo/session.
         let slot_id = self.next_slot_id();
         let display_name = default_plugin_name(&plugin_path, name);
         let config = FxSlotConfig {

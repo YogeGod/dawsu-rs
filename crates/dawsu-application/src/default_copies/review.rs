@@ -1,7 +1,5 @@
-//! Default sound copies in the output review (R-DEFAULT-COPY-COPY-GENERATE): Map > Copy
-//! hitsounds and Generate hitsound difficulty hold back the same default copies Export does
-//! (`super::hold_back`) and write one only when the mapper chose Write the copy in the review.
-//! Leave it out is the default, and leaving a copy out changes no other file.
+//! The default sound copies that Map > Copy hitsounds and Generate hitsound difficulty hold back in
+//! their output review, as Export does (`super::hold_back`).
 //!
 //! Generate's receipt lists Generate's own mixes as the first `count` of the plan's mixes
 //! (`WritePlan::generated`), so holding back and putting back keep that prefix and its count right.

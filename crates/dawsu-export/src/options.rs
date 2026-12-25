@@ -153,31 +153,22 @@ pub struct ExportChoices {
     /// Optional fallback sound for unmatched target gameplay object edges.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback_sound: Option<FallbackSound>,
-    /// Auto-fix ranking criteria issues on staged sample mixes (trim leading silence, pad <25 ms).
     #[serde(default)]
     pub auto_fix_staged_mixes: bool,
-    /// Direct mapset write or standalone hitsound-only folder export.
     #[serde(default)]
     pub write_mode: ExportWriteMode,
-    /// Pass-through unchanged single custom samples (`Source`) or match `mix_format`.
     #[serde(default)]
     pub single_format: SingleSampleFormat,
-    /// Hitnormal policy for addition-only moments.
     #[serde(default)]
     pub addition_only_normal: AdditionOnlyNormal,
-    /// Native green-line slider tick rendering policy.
     #[serde(default)]
     pub tick_policy: TickPolicy,
-    /// Allow new custom index allocation on repeat exports.
     #[serde(default = "default_true")]
     pub allow_schema_growth: bool,
-    /// Automatically archive stale dawsu!-owned sample mixes on repeat direct exports.
     #[serde(default = "default_true")]
     pub auto_cleanup_stale: bool,
-    /// Opt-in: include unused pre-existing samples in cleanup (backed up first).
     #[serde(default)]
     pub take_over_samples: bool,
-    /// Apply the green-line-only master volume curve on export.
     #[serde(default = "default_true")]
     pub apply_volume_envelope: bool,
     /// A Save by hand also runs this Export (the menu beside Save). Off for older maps.

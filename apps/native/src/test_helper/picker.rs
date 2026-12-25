@@ -164,9 +164,8 @@ impl Probe {
     }
 }
 
-/// One line for the panel: what the next message points at. The label alone, without
-/// AccessKit's raw role name (build-3 finding 46: `Unknown "Snap 1/4"`); Claude still gets the
-/// role in the message. With no label, a real role names it; else where it is.
+/// One line for the panel: what the next message points at. The label without its role name (Claude
+/// still gets the role in the message); with no label, a real role; else where it is.
 pub(crate) fn describe(element: &Element) -> String {
     let at = element.pointer.map(|[x, y]| format!("at {x:.0},{y:.0}"));
     let role = element.role.as_deref().filter(|r| *r != role_name(accesskit::Role::Unknown));

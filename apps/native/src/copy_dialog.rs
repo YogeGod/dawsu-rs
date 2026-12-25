@@ -1,6 +1,6 @@
-//! Map › Copy hitsounds… (Tauri `openCopy` in `editor/dialogs-copy.js`): copy the open difficulty's
-//! hitsounds into the mapset's other difficulties. Review output sends `copy_hitsounds`, whose plan
-//! the output review (`prompts.rs`) shows before anything is written.
+//! Map › Copy hitsounds…: copy the open difficulty's hitsounds into the mapset's other difficulties.
+//! Review output sends `copy_hitsounds`, whose plan the output review (`prompts.rs`) shows before
+//! anything is written.
 
 use dawsu_application::{Application, view::SceneSnapshot};
 use dawsu_foundation::SampleSet;
@@ -20,7 +20,6 @@ const DEFAULT_MUTED_DIVISORS: &str = "4, 3, 8, 6, 16, 12";
 const SETS: [(&str, Option<SampleSet>); 4] =
     [("Keep", None), ("Normal", Some(SampleSet::Normal)), ("Soft", Some(SampleSet::Soft)), ("Drum", Some(SampleSet::Drum))];
 
-/// The dialog's fields, as Tauri's inputs start them.
 pub struct CopyDialog {
     pub open: bool,
     open_id: u64,
@@ -47,8 +46,8 @@ pub struct CopyDialog {
     min_length: f64,
     muted_index: String,
     muted_set: usize,
-    /// Opened by the Overview's "Import master hitsounds…" (P3-03 OD5): its own title and help
-    /// line, and the Overview draws it too.
+    /// Opened by the Overview's "Import master hitsounds…": its own title and help line,
+    /// and the Overview draws it too.
     pub(crate) import_mode: bool,
     fail: String,
 }

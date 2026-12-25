@@ -70,8 +70,7 @@ pub fn is_hitsound_version(version: &str) -> bool {
     !v.is_empty() && (v.contains("hitsound") || v == "hs" || v.ends_with(" hs") || v.contains("[hs]"))
 }
 
-/// A count with thousands grouped by commas. shortcut: Tauri groups by the system locale ('.' on
-/// some); add a locale lookup when one is in the dependencies.
+/// A count with thousands grouped by commas.
 pub(crate) fn grouped(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::new();
@@ -94,7 +93,7 @@ pub fn mapset_heading(artist: &str, title: &str, folder: &str) -> String {
     }
 }
 
-/// A recovery copy's time in UTC (Tauri showed local time with `toLocaleString`).
+/// A recovery copy's time in UTC.
 fn created_text(created_ms: u64) -> String {
     let secs = created_ms / 1000;
     let (days, rest) = (secs / 86_400, secs % 86_400);
@@ -116,7 +115,7 @@ pub struct Start {
     /// The star range while a slider is dragged.
     stars_held: Option<(f64, f64)>,
     library: Library,
-    /// The recent maps, checked on a worker (R-UX-UITHREAD-2: never the disk in the frame).
+    /// The recent maps, checked on a worker (never the disk in the frame).
     recent: recent::Recent,
     /// The unsaved copies, read again every 2 s, not every frame.
     disk: Option<Disk>,

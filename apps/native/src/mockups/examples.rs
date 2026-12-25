@@ -20,8 +20,7 @@ const SIZE: egui::Vec2 = egui::vec2(1600.0, 900.0);
 /// (a) The Mapset Overview as it is, on the bundled practice mapset.
 pub(crate) const OVERVIEW: Mockup = Mockup { name: "overview", size: SIZE, setup: overview, overlay: None };
 
-/// (b) The cross-difficulty integrity UI on the Overview (count badges, missing and extra
-/// markers). P3-03 S6 has shipped, so this is the real UI, not an overlay.
+/// (b) The cross-difficulty integrity UI on the Overview (count badges, missing and extra markers).
 pub(crate) const OVERVIEW_INTEGRITY: Mockup = Mockup { name: "overview-integrity", size: SIZE, setup: overview_integrity, overlay: None };
 
 /// (c) The Overview of a full song (`lanterns`), at rest.

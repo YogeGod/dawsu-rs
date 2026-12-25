@@ -18,12 +18,12 @@ pub use kit::{KitBounce, kit_window};
 /// osu!'s ranking ceiling for a mapset's .osz.
 pub const OSZ_LIMIT_BYTES: f64 = 10.0 * 1024.0 * 1024.0;
 
-/// `formatMegabytes`: binary megabytes, two places.
+/// Binary megabytes, two places.
 pub fn format_megabytes(bytes: f64) -> String {
     format!("{} MB", crate::colour::fixed(bytes.max(0.0) / (1024.0 * 1024.0), 2))
 }
 
-/// `budgetTone`: `over` past the limit, `caution` from 85 % of it, else `safe`.
+/// `over` past the limit, `caution` from 85 % of it, else `safe`.
 pub fn budget_tone(total: f64, limit: f64) -> &'static str {
     let ratio = total / limit.max(1.0);
     if ratio > 1.0 {
@@ -35,7 +35,7 @@ pub fn budget_tone(total: f64, limit: f64) -> &'static str {
     }
 }
 
-/// `dedupPercent`: how many of the notes the unique samples saved, in whole percent.
+/// How many of the notes the unique samples saved, in whole percent.
 pub fn dedup_percent(source_notes: f64, unique: f64) -> i64 {
     let (total, unique) = (source_notes.max(0.0), unique.max(0.0));
     if total == 0.0 {
@@ -178,7 +178,7 @@ fn stale_note(ui: &mut egui::Ui) {
     ui.label(RichText::new("Settings changed: render the preview again before you commit.").small().color(crate::theme::palette().warning));
 }
 
-/// A bounce error, or a quiet note when the user cancelled it (Q-REV-1: toasts for answers).
+/// A bounce error, or a quiet note when the user cancelled it.
 fn tell_bounce_error(title: &str, error: String, cancelled: bool) {
     if cancelled {
         crate::toasts::show(crate::toasts::Input { tone: "info", title: "Bounce cancelled".into(), body: "Nothing was written.".into(), ..Default::default() });
@@ -264,7 +264,7 @@ fn keysounds_target(preview: &Value) -> Option<(String, Target)> {
 }
 
 impl KeyBounce {
-    /// Opens the dialog and renders its preview, as Tauri's `openBounceModal` does.
+    /// Opens the dialog and renders its preview.
     pub fn show(&mut self) {
         self.open = true;
         self.cancelling = false;
@@ -291,8 +291,7 @@ pub fn tell_exported_hitsounds(app: &mut Application, exported: &Value) {
     app.set_status(body);
 }
 
-/// `generateToast`'s words, for the status line.
-/// Generate's answer told as Tauri does (`generateToast` in lib/midi.js), and kept in the status.
+/// Tells Generate's answer in a toast, and keeps it in the status line.
 pub fn tell_generated(app: &mut Application, generated: &Value) {
     let (Some(text), Some(file)) = (generated_text(generated), generated["fileName"].as_str()) else { return };
     let synced = generated["syncedCount"].as_u64().unwrap_or(0);

@@ -72,8 +72,7 @@ pub(crate) const SENT_OFFLINE: &str = "Sent. Claude will see it when it connects
 pub(crate) const PANEL_WIDTH: f32 = 320.0;
 /// The page (chat, "What to test", "UI ideas") is never lower than this...
 pub(crate) const CHAT_HEIGHT: f32 = 220.0;
-/// ...and takes up to this when the window has room (build-3 finding 45: the list showed
-/// about 2 steps; the owner's mockup has a list about 440 px tall).
+/// ...and takes up to this when the window has room.
 pub(crate) const PAGE_MAX: f32 = 440.0;
 /// The panel's height without its page, before the first frame measured it (measured: about
 /// 234 points with no warning line). A close guess keeps the panel still on its first frames.

@@ -85,9 +85,8 @@ impl Application {
         }
     }
 
-    /// Puts the Drum VST3 kit's rows on their default osu! hitsound lanes (owner 2026-12-08:
-    /// no `vst-drum-*` lane is made any more), moving the notes of rows still on an old
-    /// `vst-drum-*` lane with them ([`Application::move_drum_rows_to_osu_lanes`]).
+    /// Puts the Drum VST3 kit's rows on their default osu! hitsound lanes, with the notes of rows
+    /// still on an old `vst-drum-*` lane ([`Application::move_drum_rows_to_osu_lanes`]).
     pub fn ensure_vst_kit_lanes(&mut self, kit: &mut dawsu_hitsounding::drums::DrumMap, assign_all_unassigned: bool) {
         if assign_all_unassigned {
             self.move_drum_rows_to_osu_lanes(kit, true);

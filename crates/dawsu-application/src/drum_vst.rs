@@ -1,5 +1,4 @@
-//! Real-time VST3 drum instrument playback, MIDI Channel 10 scheduling, live audition,
-//! and lane-to-MIDI routing (parity with v3.1.4 `DrumInstrumentPlayback` / `MainWindow.DrumVst`).
+//! Real-time Drum VST3 playback on MIDI channel 10, live audition and lane-to-MIDI routing.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -10,7 +9,7 @@ pub use dawsu_audio_instruments::ShmEvent;
 use dawsu_audio_instruments::{MAX_EVENTS, MidiStateTracker, ShmChannel};
 use dawsu_foundation::{Hitsound, SampleIdentity, Sound};
 
-/// Fixed MIDI Channel 10 (0-indexed 9) status bytes, matching v3.1.4 `DrumInstrumentPlayback`.
+/// Fixed MIDI Channel 10 (0-indexed 9) status bytes.
 pub const NOTE_OFF_CH10: u8 = 0x89;
 pub const NOTE_ON_CH10: u8 = 0x99;
 pub const CC_CH10: u8 = 0xB9;
@@ -209,7 +208,7 @@ pub struct DrumVstLiveSource {
     choke_groups: Arc<[AtomicU8; 128]>,
     preview_rx: SpscConsumer<(u8, u8), PREVIEW_RING_CAPACITY>,
     events: Vec<ShmEvent>,
-    /// `(midi_note, frames_remaining_until_note_off)` — 100 ms release window like v3.1.4.
+    /// `(midi_note, frames_remaining_until_note_off)` — 100 ms release window.
     active_releases: Vec<(u8, usize)>,
     midi_state: MidiStateTracker,
     was_enabled: bool,
@@ -298,7 +297,7 @@ impl LiveAudioSource for DrumVstLiveSource {
         self.was_enabled = true;
 
         self.events.clear();
-        let release_frames = ((sample_rate / 10) as usize).max(1); // 100 ms like v3.1.4
+        let release_frames = ((sample_rate / 10) as usize).max(1); // 100 ms
 
         if self.needs_reset || (!is_playing && self.last_block_end_ms.is_some()) {
             if !is_playing {
@@ -325,7 +324,7 @@ impl LiveAudioSource for DrumVstLiveSource {
             let lookahead_pos = position_ms + latency_ms;
             // A fresh window (play start, seek, cycle wrap or skip) reaches back to the play
             // position, so hits in `[position, position + latency)` fire at offset 0 instead of
-            // never (IDEA-11). A forward jump starts after what the last lookahead already fired,
+            // never. A forward jump starts after what the last lookahead already fired,
             // so no cue fires twice. Offsets stay relative to the lookahead position.
             let (window_start, offset_origin) = match self.last_block_end_ms {
                 Some(prev) if (lookahead_pos - prev).abs() <= block_ms => (prev, prev),
@@ -385,7 +384,7 @@ impl LiveAudioSource for DrumVstLiveSource {
     }
 }
 
-/// Default GM drum MIDI note for skin lanes (matching v3.1.4 `MainWindow.DrumVst.cs:39-43`).
+/// Default GM drum MIDI note for skin lanes.
 pub fn default_skin_midi_note(lane: &SampleIdentity) -> Option<u8> {
     match lane {
         SampleIdentity::Standard { sound, index, .. } if index.get() == 0 => match sound {

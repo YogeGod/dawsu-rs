@@ -1,12 +1,8 @@
-//! Colour schemes (Preferences › Colours; ported from Tauri `ui/src/lib/theme.js` and
-//! `parts/preferences/ColoursTab.svelte`): six built-in schemes, the nine Custom Colors rows on
-//! top of them, and `resolvePalette`, which turns the choice into the palette the app draws with.
-//! The choice is kept in `colour-scheme.json` in the data folder, in Tauri's `{scheme, rows}` shape.
+//! Colour schemes (Preferences › Colours): six built-in schemes and the nine Custom Colors rows on
+//! top of them, kept in `colour-scheme.json` in the data folder as `{scheme, rows}`.
 //!
-//! The native app takes the keys Tauri puts on its `--editor-*` CSS variables. The ruler and cycle
-//! rows colour the ruler's cycle strip (P2-03): `locator` for the flags and an inactive range,
-//! `cycle` for a loop, `reverse` for a skip range (it is also the error colour), and `loop` for
-//! the faint band over the lanes.
+//! The ruler's cycle strip uses `locator` for the flags and an inactive range, `cycle` for a loop
+//! and `reverse` for a skip range (also the error colour); `loop` is the faint band over the lanes.
 
 use crate::theme::{DARK, Palette};
 use eframe::egui::{self, Color32, RichText};
@@ -468,11 +464,8 @@ pub fn resolve_palette(config: &ColorConfig) -> Resolved {
     base
 }
 
-/// The native palette for `config`: maps every resolved CSS color (including `rgba(...)` grid
-/// lines, ruler, row stripes, overview, and playhead) losslessly without black fallbacks.
-/// `gridBg` overrides only timeline grid/lane/volume surfaces (`grid_bg`, `alternate_row`,
-/// `active_row`, `volume`, `grid_sub`, `grid_beat`, `grid_bar`, `playhead`), leaving all chrome
-/// surfaces, Song bar, Mixer, Preferences visuals, and UI inks intact.
+/// The native palette for `config`. The `gridBg` row changes only the timeline surfaces, so
+/// everything else is resolved without it.
 pub fn native_palette(config: &ColorConfig) -> Palette {
     let r = resolve_palette(config);
     let chrome_r = if config.rows.contains_key("gridBg") {

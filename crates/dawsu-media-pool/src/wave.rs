@@ -1,5 +1,4 @@
-//! Cubase-style waveform data: true min/max and RMS per column, so a drawing shows where the
-//! attack really starts (owner direction 2026-12-12; the old 40-bar outline made it look late).
+//! Waveform data: true min/max and RMS per column, so a drawing shows where the attack really starts.
 
 /// Columns stored per row thumbnail.
 pub const THUMB_COLUMNS: usize = 256;

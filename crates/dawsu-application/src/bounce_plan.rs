@@ -1,6 +1,4 @@
-//! Shared offline bounce planner, uniform batch peak normalization, Ogg Vorbis encoding,
-//! choke-group fade-out, waveform thumbnail peaks, and `.osz` 10 MB ranking budget math
-//! shared by Drums VST3 Bounce (D4) and Keysounding Bounce (K4).
+//! Planning, normalizing and encoding shared by the Drum VST3 bounce and the Keysounds bounce.
 
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -43,8 +41,6 @@ impl BounceAudioFormat {
     }
 }
 
-/// Result of applying ONE uniform batch gain across an entire kit or instrument so velocity
-/// dynamics (ghost notes vs. hard hits) stay intact.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchNormReport {
@@ -304,9 +300,8 @@ pub(crate) fn plan_osu_named_drum_export(
     Ok((plan, names))
 }
 
-/// The bounce summary's layer list: each file named after an osu! hitsound with the volumes of
-/// the velocity layer it holds, such as `drum-hitnormal.wav (volume 40-60), drum-hitnormal2.wav
-/// (volume 90)`. Empty when no file is named after an osu! hitsound.
+/// Each file named after an osu! hitsound with the volumes of its velocity layer, such as
+/// `drum-hitnormal.wav (volume 40-60)`. Empty when no file has such a name.
 pub fn drum_bounce_layer_summary(plan: &crate::vst3::Vst3DrumExportPlan) -> String {
     plan.jobs
         .iter()

@@ -1,7 +1,6 @@
-//! The problem map (MAP.md W5-1, Tauri `ProblemMap.svelte`, `problemStrip`,
-//! `consolidateDiagnostics` and `stepDiagnostic` in `lib/inspector.js`): Inspector › Difficulty's
-//! strip of this difficulty's Save problems and hits with no object across the song, and the
-//! Objects overview's count of every issue with Previous, Next and a fix.
+//! The problem map: Inspector › Difficulty's strip of this difficulty's Save problems and hits with
+//! no object across the song, and the Objects overview's count of every issue with Previous, Next
+//! and a fix.
 
 use dawsu_application::Application;
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Stroke};

@@ -187,8 +187,7 @@ pub(super) fn paint(
             let outline_col = crate::song_objects_ui::circle_outline_color(app, view, kind, object, time);
             objects_painter.circle(Pos2::new(x, object_y), radius, colour_of(object), Stroke::new(ring_w, outline_col));
             if shown_combo > 0 {
-                // Laid out once, painted 5 times (P2-05): the JS strokes the digits 3 px in black at
-                // 55 %; four scaled offsets stand in for it, then the white fill.
+                // Laid out once: four offset copies make the dark outline under the white digits.
                 let galley = ui.fonts_mut(|f| f.layout_no_wrap(shown_combo.to_string(), crate::theme::semibold(digit), egui::Color32::WHITE));
                 let at = Pos2::new(x, object_y) - galley.size() / 2.0;
                 let outline = obj_scale.clamp(1.0, 2.0);

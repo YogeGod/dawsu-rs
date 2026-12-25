@@ -56,7 +56,6 @@ pub fn stems_dir(data_root: &Path) -> PathBuf {
     data_root.join("stems")
 }
 
-/// Default path for the downloaded HT-Demucs ONNX model.
 pub fn default_model_path(data_root: &Path) -> PathBuf {
     models_dir(data_root).join(DEFAULT_MODEL_FILENAME)
 }

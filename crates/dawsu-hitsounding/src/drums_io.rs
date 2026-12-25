@@ -205,8 +205,6 @@ pub fn write_dawsudrum(map: &DrumMap) -> Result<String, DrumFileRefusal> {
     Ok(text)
 }
 
-// ---------------------------------------------------------------- Cubase .drm (Responsibility 20a)
-
 const DRM_MAX_BYTES: usize = 16 * 1024 * 1024;
 
 /// A child element such as `<int name="ONote" value="40"/>`.
@@ -295,8 +293,6 @@ pub fn read_drm(text: &str, fallback_name: &str, new_id: &mut dyn FnMut() -> Str
     m.validate()?;
     Ok(m)
 }
-
-// ---------------------------------------------------------------- base64 (ADR 0047: our own code)
 
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 

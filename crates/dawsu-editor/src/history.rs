@@ -1,9 +1,7 @@
-//! One edit history per document (Responsibilities 1, 2, 13, 13a; invariants 1-5).
-//!
-//! The history owns the document and gives the editor mutable access for edits inside a
-//! transaction (invariant 1). Undo steps are whole-document copies (Responsibility 13a,
-//! Yoge 2026-11-15): undo or redo swaps the step's other-side snapshot with the current
-//! document. External metadata can be refreshed across all snapshots without adding an edit.
+//! One edit history per document. It owns the document and gives the editor mutable access for edits
+//! inside a transaction. Undo steps are whole-document copies: undo or redo swaps the step's
+//! other-side snapshot with the current document. External metadata can be refreshed across all
+//! snapshots without adding an edit.
 
 use std::fmt;
 
@@ -46,7 +44,6 @@ struct OpenTransaction<D> {
 /// Maximum undo steps kept per document so long sessions stay bounded in memory.
 pub const MAX_HISTORY_STEPS: usize = 256;
 
-/// The edit history of one document.
 pub struct EditHistory<D: Clone> {
     doc: D,
     done: Vec<Step<D>>,

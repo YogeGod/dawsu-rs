@@ -1,7 +1,5 @@
-//! Default Hitsounding mode (`Application::default_hitsound_mode` / `set_default_hitsound_mode`):
-//! keeps interactive Hitsounds and Drums edits within osu!stable's 12 built-in skin lanes (zero
-//! custom sample mixes, zero per-hit volume overrides) and switches the bottom volume controller
-//! lane to Line mode while active, restoring the user's prior mode when turned off.
+//! Default Hitsounding mode: Hitsounds and Drums edits stay within osu!stable's 12 built-in skin
+//! lanes, without sample mixes or per-hit volumes.
 
 use crate::{Application, pending, sample_path};
 use dawsu_editor_composer::default_mode::canonical_default_lanes;
@@ -9,7 +7,6 @@ use dawsu_hitsounding::{Lane, LaneSource};
 use std::path::Path;
 
 impl Application {
-    /// Whether Default Hitsounding mode (osu!stable zero-mix editing) is active.
     pub fn default_hitsound_mode(&self) -> bool {
         self.shell.preferences.default_hitsound_mode
     }

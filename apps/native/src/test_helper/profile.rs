@@ -29,7 +29,6 @@ const BUILD_FILE: &str = "build.txt";
 static RESET_ERROR: OnceLock<Option<String>> = OnceLock::new();
 
 #[cfg(feature = "test-helper")]
-/// What [`prepare`] did.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Prepared {
     pub(crate) profile: PathBuf,

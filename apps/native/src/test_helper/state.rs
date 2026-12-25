@@ -24,7 +24,6 @@ pub(crate) fn basic_state(ctx: &egui::Context, last_pick: Option<Element>) -> Ap
     }
 }
 
-/// The app's state now.
 pub(crate) fn app_state(ctx: &egui::Context, native: &crate::Native, last_pick: Option<Element>) -> AppState {
     let app = &native.app;
     let document = app.document();

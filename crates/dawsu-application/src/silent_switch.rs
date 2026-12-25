@@ -1,7 +1,6 @@
-//! The Silent hitnormals switch beside Save (owner, 2026-12-22): one setting for Save, Export and
-//! Copy hitsounds. osu! always plays a hitnormal, also on a hit the mapper drew without one. With
-//! the switch on that hitnormal is a blank file, so only the drawn sounds are heard. Off, the
-//! skin's hitnormal plays under them.
+//! The Silent hitnormals switch beside Save: one setting for Save, Export and Copy hitsounds. osu!
+//! always plays a hitnormal, also on a hit drawn without one. On, that hitnormal is a blank file, so
+//! only the drawn sounds are heard. Off, the skin's hitnormal plays under them.
 
 use crate::pending::{Pending, listing};
 use crate::{AdditionOnlyNormal, Application, safe_child, sample_checks::is_blank_wav};

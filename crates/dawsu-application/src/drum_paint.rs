@@ -1,5 +1,4 @@
-//! Grouped drum-row paint-stroke and single-step toggle helpers (extracted from `drum_editing.rs`
-//! to stay under the workspace non-test LOC cap).
+//! Paint strokes and single-step toggles on grouped drum rows.
 
 use crate::drum_editing::{choose_member_lane, nearest_moment};
 use crate::drum_view::DrumRowGroups;

@@ -1,6 +1,5 @@
-//! Add lane (Tauri `openAddLane` in `editor/lanes.js`, the lane column's Add lane row and Edit ›
-//! Add lane…): pick one or more mapset samples / hidden lanes, or browse multiple external audio
-//! files to add as lanes in one undo step (`show_lanes` / `drop_samples`).
+//! Add lane (the lane column's Add lane row and Edit › Add lane…): pick mapset samples or hidden
+//! lanes, or browse for audio files, and add them in one undo step (`show_lanes` / `drop_samples`).
 
 use dawsu_application::Application;
 use dawsu_foundation::SampleIdentity;

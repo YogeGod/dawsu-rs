@@ -11,7 +11,6 @@ use dawsu_sample_editor::{finalize_post_fx, render_pre_fx, render_sample_with_la
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
-/// Destination for a Sample Editor bounce action.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SampleBounceTarget {
     ReplaceLane,
@@ -160,7 +159,6 @@ impl Application {
         Ok(())
     }
 
-    /// Takes the finished bounce of the worker.
     pub(crate) fn poll_sample_editor_bounce(&mut self) {
         let bounced = match self.editor_view.sample_editor.vst.bounce_rx.as_ref() {
             Some(rx) => match rx.try_recv() {

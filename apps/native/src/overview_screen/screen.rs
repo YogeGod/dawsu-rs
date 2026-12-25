@@ -155,7 +155,6 @@ pub(super) fn show(
     ui.painter().rect_filled(Rect::from_min_max(l.rows_view.min, pos2(l.time_left(), l.rows_view.bottom())), 0.0, p.panel);
     let cx = Cx { app, p, names_w: l.names_w, duration, playhead, anchor, stars: &ov.stars, grid: &grid, progress: &progress, stale, still: !moving };
     let mut list = egui::ScrollArea::vertical().id_salt("overview-rows").auto_shrink(false);
-    // The main row stays at the top while the others scroll under it, unless it is too high.
     let is_pinned = |row: &DiffSummary, h: f32| is_main(row) && h < l.rows_view.height() * PINNED_SHARE;
     if st.reveal
         && let Some(i) = order.iter().position(|&i| st.selected.as_ref() == Some(&ov.rows[i].path))
@@ -357,7 +356,6 @@ fn song_row(ui: &egui::Ui, app: &Application, st: &mut State, l: &Layout, m: &vi
     at.map(|at| m.ms_at(at.x))
 }
 
-/// The song row's name.
 pub(crate) const SONG: &str = "Song";
 /// The flag at the last hitsound of an unfinished mapset.
 pub(crate) const STOPPED: &str = "You stopped here";

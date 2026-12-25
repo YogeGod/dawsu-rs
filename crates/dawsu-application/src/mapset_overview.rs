@@ -1,7 +1,6 @@
-//! Mapset overview domain (P3-02): one summary row per difficulty of the open mapset, plus the
-//! pure helpers that order the rows, pick a star-rating tier and find kiai sections.
-//! Read-only: nothing here edits a map. The rows are built by a worker job; the open
-//! difficulty's row comes from the in-memory document only (plan P3-02 § 8, M3-M6).
+//! Mapset overview domain: one summary row per difficulty of the open mapset, plus the pure
+//! helpers that order the rows, pick a star-rating tier and find kiai sections. Read-only: nothing
+//! here edits a map. A worker job builds the rows; the open difficulty's row comes from memory only.
 
 use crate::Application;
 use crate::desktop_services::is_hs_version_name;
@@ -50,7 +49,6 @@ pub enum RowSource {
     Memory,
 }
 
-/// One difficulty row of the overview.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiffSummary {
     pub path: PathBuf,
@@ -572,7 +570,6 @@ struct JobInput {
     known_stars: HashSet<PathBuf>,
     songs: Option<(SongsIndexCache, PathBuf)>,
     cancel: Arc<AtomicBool>,
-    /// The integrity step's input.
     integrity: Option<integrity::StepInput>,
     #[cfg(test)]
     permits: Arc<std::sync::atomic::AtomicUsize>,

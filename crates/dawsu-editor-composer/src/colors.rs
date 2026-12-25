@@ -1,9 +1,4 @@
-//! View-only undoable color operations for [`Composer`] (`set_lanes_color`,
-//! `set_selected_hit_colors`).
-//!
-//! Color edits push onto `EditHistory<Hitsounds>` with `affects_save = false` so
-//! `Ctrl+Z` / `Ctrl+Y` undo and redo track and event colors cleanly without marking
-//! the `.osu` beatmap dirty.
+//! View-only color edits for [`Composer`]: they can be undone, but never mark the `.osu` as unsaved.
 
 use crate::Composer;
 use dawsu_foundation::SampleIdentity;

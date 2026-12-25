@@ -1,5 +1,4 @@
-//! Circles and spinners that hold their own volume (plan P3-05 § 3.2 "Own volume" row, owner
-//! decision OD2-A, with § 8.2 m4).
+//! Circles and spinners that hold their own volume.
 //!
 //! osu! plays such an object at its own volume and ignores the green line's. Inside a curve's span
 //! the rasterizer writes the curve value into that volume part, adding no green line. The field is

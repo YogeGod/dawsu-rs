@@ -32,7 +32,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// The file ending of a project file.
 pub const EXTENSION: &str = "dawsuhs";
 /// Raised whenever an older dawsu! would lose something by opening and saving the file.
 pub const FORMAT: u32 = 1;
@@ -180,7 +179,6 @@ pub fn save_id(path: &Path) -> Result<String, String> {
     Ok(ids(path)?.save)
 }
 
-/// Whether `path` is named like a project file.
 pub fn is_project_file(path: &Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION))
 }

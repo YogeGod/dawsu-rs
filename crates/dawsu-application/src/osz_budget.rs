@@ -1,5 +1,3 @@
-//! Unified Bancho `.osz` upload-size budget helper (Wave 2 Task 4).
-//!
 //! The limit is osu!lazer's: `checkPackageSize` in ppy/osu-server-beatmap-submission
 //! (`BeatmapSubmissionController.cs`), and `ABSOLUTE_REQUEST_SIZE_LIMIT_BYTES` in its `Program.cs`
 //! as the most at any length. osu!stable's wiki page names 100 MB as the most.

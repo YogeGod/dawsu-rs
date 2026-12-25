@@ -34,7 +34,6 @@ fn normalize_name(name: &str) -> String {
     without_ext.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase()
 }
 
-/// Returns `true` when a Hitsound Pack folder name corresponds to the active drum map name.
 pub fn pack_matches_drum_map_name(pack_name: &str, map_name: &str) -> bool {
     let pack = normalize_name(pack_name);
     let map = normalize_name(map_name);

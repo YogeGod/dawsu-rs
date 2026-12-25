@@ -625,7 +625,6 @@ pub(crate) fn preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&S
 }
 
 /// Compact inline confirmation bar for deleting selected sample(s) from the open mapset folder.
-/// Shared by both the docked Media tab and the wide Sample Browser window.
 pub(crate) fn show_delete_confirm_bar(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser) {
     if !matches!(state.location, MediaLocation::Mapset) || app.document().is_none() || state.editor_mode.is_keysounds() {
         state.confirm_delete_mapset = None;

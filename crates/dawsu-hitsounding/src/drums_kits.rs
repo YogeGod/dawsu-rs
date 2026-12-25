@@ -574,9 +574,8 @@ fn osu_lane_key(lane: &SampleIdentity) -> Option<String> {
 }
 
 /// Puts the rows of a saved drum map (no difficulty, no notes) on the user's default osu!
-/// hitsounds: with `replace` every row, else only the rows without an osu! hitsound (no lane, a
-/// `vst-drum-*` lane, or a lane that names no osu! hitsound is kept: only a missing or
-/// `vst-drum-*` lane counts as unassigned). The number of rows whose lane changed.
+/// hitsounds: with `replace` every row, else only the rows with no lane or a `vst-drum-*` lane.
+/// The number of rows whose lane changed.
 pub fn apply_drum_sound_defaults(map: &mut crate::drums::DrumMap, replace: bool, table: &DrumSoundTable) -> usize {
     reassign_rows(map, table, |lane| replace || lane.is_none_or(is_vst_drum_key))
 }

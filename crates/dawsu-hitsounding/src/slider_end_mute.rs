@@ -7,8 +7,6 @@
 //! - Never mutes an end with a matched source hitsound or a placed non-hitnormal addition
 //!   (when `only_unhit` is true).
 //! - Enforces `min_beats` against the active uninherited timing point and optional beat divisors.
-//! - Skips ends already muted at `MINIMUM_PLAYED_VOLUME` (5%) with the resolved hitnormal so
-//!   repeated runs are strictly idempotent.
 
 use crate::copy::SliderEndMuteOptions;
 use crate::lazer::control_points::{ControlPoints, offset_for};

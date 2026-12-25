@@ -60,10 +60,9 @@ pub(crate) fn compile_once(
                 removed.insert(id);
             }
         }
-        // Save adds the green lines a hit needs in HS mode too (Yoge 2026-11-28): under a timing line
-        // with a custom index, a skin sound (index 0) on a circle can only play through a green line
-        // of its own (lazer LegacyDecoder.cs:192-200, an object's index 0 takes the line's index).
-        // On objects only, every such hit was left out. Generate and New hitsound diff stay on objects.
+        // Save adds green lines in HS mode too: a circle's index 0 takes the timing line's index (lazer
+        // LegacyDecoder.cs:192-200), so under a custom index a skin sound needs a green line of its own.
+        // Generate and New hitsound diff stay on objects.
         match dawsu_hitsounding::hs::compile_hs(&base, hits, Placement::GreenLines, cancel, progress) {
             dawsu_hitsounding::hs::CompiledHs::Done { file, mut problems, created } => {
                 problems.retain(|problem| !matches!(problem.place, dawsu_hitsounding::Place::Circle(id) if removed.contains(&id)));
@@ -191,7 +190,6 @@ pub(crate) fn prepare_save(
     {
         return Err(gain_recovery_without_project(hits, pending));
     }
-    // Save adds the green lines a hit needs in HS mode too (Yoge 2026-11-28), as `compile_once` does.
     let placement = Placement::GreenLines;
     let mut mix_files = mixes::MixFiles::default();
     let mut final_mix_target: Option<Hitsounds> = None;

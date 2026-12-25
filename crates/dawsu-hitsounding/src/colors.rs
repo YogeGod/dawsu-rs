@@ -31,7 +31,6 @@ pub const DRUM_KIND_COLORS: [(DrumKind, &str); 17] = [
     (DrumKind::Other, "#9e9e9e"),
 ];
 
-/// The standard color of a drum row of `kind` ([`DRUM_KIND_COLORS`]).
 pub fn drum_kind_color(kind: DrumKind) -> &'static str {
     DRUM_KIND_COLORS.iter().find(|(k, _)| *k == kind).map_or("#9e9e9e", |(_, hex)| hex)
 }

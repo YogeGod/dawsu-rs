@@ -403,7 +403,6 @@ fn sound_row(
                 ui.add_space(11.0);
 
                 if state.setup_ui.show_midi_columns {
-                    // 6. In note (input MIDI note).
                     note_cell(
                         ui,
                         app,
@@ -416,7 +415,6 @@ fn sound_row(
                         false,
                     );
 
-                    // 7. Out note (output MIDI note).
                     note_cell(
                         ui,
                         app,

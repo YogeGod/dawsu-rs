@@ -1,7 +1,5 @@
-//! The Inspector (MAP.md W2-2): the selection (start, volume, sample set, additions, audition,
-//! change volume, actions, slider body sounds), the difficulty's coverage and
-//! actions, and the bookmarks. Every change goes through the same `Application` calls the Tauri
-//! Inspector's actions make.
+//! The Inspector: the selection, the lane, the difficulty's coverage and actions, the bookmarks and
+//! the history.
 
 use crate::dock::{Dock, Section};
 pub use crate::inspector_chrome::InspectorMode;
@@ -28,7 +26,6 @@ pub enum Ask {
     AssignDrumSlot { row_index: usize, set: dawsu_foundation::SampleSet, sound: dawsu_foundation::Hitsound, index: u32 },
 }
 
-/// One bookmark row (`bookmarkRows` in Tauri `lib/inspector.js`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct BookmarkRow {
     pub time: f64,
@@ -37,7 +34,6 @@ pub struct BookmarkRow {
     pub current: bool,
 }
 
-/// Builds the Bookmarks list rows with their formatted clock and active selection flag.
 pub fn bookmark_rows(marks: &[(f64, Option<String>)], picked: Option<f64>) -> Vec<BookmarkRow> {
     marks
         .iter()
@@ -462,7 +458,6 @@ pub fn field_row(ui: &mut egui::Ui, label: &str, height: f32, control: impl FnOn
         });
 }
 
-/// A 26 px Inspector button (Tauri's control-coloured buttons).
 pub fn button(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
     crate::controls::add_enabled(ui, enabled, egui::Button::new(RichText::new(text).size(12.0)).corner_radius(RADIUS_SMALL).min_size(egui::vec2(0.0, 26.0)))
 }
@@ -801,7 +796,6 @@ pub fn volume_slider_value(lo: i32, hi: i32) -> i32 {
     if lo == hi { lo.clamp(5, 100) } else { (f64::from(lo + hi) / 2.0 + 0.5).floor() as i32 }
 }
 
-/// One sample-set pill (`sampleSetPills`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SetPill {
     pub label: &'static str,
@@ -828,7 +822,6 @@ pub fn sample_set_pills(set: Option<&str>, has_custom_file: bool) -> Vec<SetPill
         .collect()
 }
 
-/// One History row (`historyRows`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct HistoryRow {
     pub label: String,

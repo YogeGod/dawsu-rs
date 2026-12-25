@@ -1,7 +1,6 @@
-//! The keysound piano roll on the timeline (MAP.md W3-2, Tauri `KeysoundRollSurface`,
-//! `KeysoundTrackList`, `KeysoundVelocitySurface` and `rollPaint.js`): the track list and the keys
-//! in the lane column, the roll under the editor's own ruler and time axis, the velocity lane in
-//! place of the volume lane. Gestures preview here and send one keysounds action on release.
+//! The keysound piano roll on the timeline: the track list and the keys in the lane column, the roll
+//! under the editor's own ruler and time axis, the velocity lane in place of the volume lane.
+//! Gestures preview here and send one keysounds action on release.
 
 use crate::keysounds::{self as ks, Note, RollAxis, SnapScene, Summary, TimeAxis};
 use crate::theme::RADIUS_SMALL;
@@ -354,7 +353,6 @@ impl Roll {
                 true
             }
             Err(error) => {
-                // Tauri `fail`: with the status row gone, a failed action says so in a toast.
                 crate::toasts::show(crate::toasts::Input { tone: "error", title: "Keysounds".into(), body: error, ..Default::default() });
                 false
             }
@@ -468,7 +466,6 @@ impl Roll {
         }
     }
 
-    /// Does what the roll asked, as the Tauri `KeysoundsModal` handlers do.
     pub fn run(&mut self, app: &mut Application, ask: Ask) {
         let track = self.track_id();
         match ask {

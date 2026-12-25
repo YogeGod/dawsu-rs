@@ -98,7 +98,6 @@ fn old_mixes(root: &Path) -> Vec<pending::PendingSample> {
 /// storyboards too (as `export_manifest::folder_keeps` reads them). A change while a cleanup
 /// runs stops it (Yoge, 2026-11-21). Sizes and times come from the file itself: on NTFS a
 /// directory entry may still hold an old size and time.
-// The whole folder, as `folder_keeps` reads it.
 #[allow(clippy::disallowed_methods)]
 pub(crate) fn map_stamps(root: &Path) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
     let mut stamps: Vec<_> = list_folder(root)

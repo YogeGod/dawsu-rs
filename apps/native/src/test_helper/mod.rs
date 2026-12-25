@@ -1,10 +1,7 @@
-//! GUI Test Helper (plan `2026-12-11-gui-test-helper`), behind the `beta-helper` feature (public
-//! beta builds) and `test-helper` (the developer's test builds; plan `2026-12-12-public-beta-helper`).
-//! `Preferences.helper` switches it on and off: off draws nothing and runs no worker thread. The channel, protocol and CLI live in `dawsu-test-helper`; this
-//! module holds the in-app parts: the `HelperPlugin` (window title, worker lifetime, input and
-//! output hooks), the mascot and chat panel, the worker thread, and the pointer tools ("Point at
-//! it", the box tool, Claude's highlights), "Record a bug" (S4), the "What to test" tab (S5) and
-//! the "UI ideas" tab (S6).
+//! The in-app parts of the GUI Test Helper, behind the `beta-helper` feature (public beta builds)
+//! and `test-helper` (the developer's test builds). `Preferences.helper` switches it on and off: off
+//! draws nothing and runs no worker thread. The channel, protocol and CLI live in
+//! `dawsu-test-helper`.
 //!
 //! The helper works in the main window only: every entry point returns early unless the pass
 //! belongs to `ViewportId::ROOT` (Map Preview opens its own viewport, and plugin hooks run there).
@@ -290,7 +287,6 @@ impl Helper {
         }
     }
 
-    /// Takes one piece of news from the worker.
     #[cfg(feature = "test-helper")]
     fn take_news(&mut self, news: worker::FromWorker) {
         match news {

@@ -1,8 +1,7 @@
 //! Cached sibling-difficulty projection for Live Preview Diff and the 28 px 4-Diff Mini-Ribbon.
 //!
-//! Caches parsed sibling `.osu` files by `(path, mtime, len)`, handles non-standard modes
-//! (taiko/catch/mania) cleanly via `PreviewDiffStatus::UnsupportedMode`, and projects up to
-//! 4 sibling difficulties into bucketed `[matched, unmatched, silent]` coverage strips.
+//! Counts matched and unmatched objects of up to 4 sibling difficulties, in time buckets. Parsed
+//! files are cached by `(path, mtime, len)`.
 
 use dawsu_osu_format::{ObjectKind, OsuFile};
 use serde::Serialize;

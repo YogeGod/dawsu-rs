@@ -2,8 +2,8 @@
 //! editor's code over the Overview's window (`view::editor_view`). Its top is the editor's cycle
 //! strip (draw, move, resize, switch on or off), under it the editor's bar numbers, beat and snap
 //! ticks and bookmark pins, where a click or drag seeks and an up or down drag zooms, as in the
-//! editor. The Overview adds kiai bands and red lines (R-OVX-REGIONS: the Song row is gone), and
-//! the song sections lane at the bottom (`sections_ui`). Middle-drag scrolls; hover shows bar:beat.
+//! editor. The Overview adds kiai bands, red lines and the song sections lane at the bottom
+//! (`sections_ui`). Middle-drag scrolls; hover shows bar:beat.
 //! After the rows, `paint_over` draws the editor's cycle band and playhead over the whole screen.
 //! Nothing here edits a map: the cycle and the playhead are session state.
 
@@ -14,7 +14,7 @@ use dawsu_application::Application;
 use dawsu_application::mapset_overview::sections::SectionKind;
 use eframe::egui::{self, Rect, Sense, pos2, vec2};
 
-/// How high the ruler is: the editor's ruler, and the sections under it when the song has any.
+/// The height of the sections lane, 0 without sections.
 pub(crate) fn sections_h(app: &Application, cache: &mut sections_ui::Cache) -> f32 {
     if cache.get(app).is_empty() { 0.0 } else { sections_ui::LANE_H }
 }
@@ -22,7 +22,7 @@ pub(crate) fn sections_h(app: &Application, cache: &mut sections_ui::Cache) -> f
 /// The ruler's screen-reader name (not under "Overview: ", which names the rows).
 pub(crate) const LABEL: &str = "Overview ruler";
 
-/// Red lines on the ruler: the old Song row's red, faint.
+/// Red lines on the ruler, faint.
 pub(crate) const RED_LINE: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(0xff, 0x4d, 0x4d, 160);
 
 /// The anchor's tempo sections `(start, beat ms, beats per bar)`.
@@ -103,7 +103,7 @@ pub(crate) fn show(
     m = view.mapping(time_left, width, duration);
     view::editor_view(&m, proxy);
     let band_painter = painter.with_clip_rect(band.intersect(painter.clip_rect()));
-    // Kiai bands (the Song texture's kiai colour) and red lines, under the editor's marks.
+    // Kiai bands and red lines, under the editor's marks.
     for section in app.overview_sections().iter().filter(|s| s.kind == SectionKind::Kiai) {
         band_painter.rect_filled(Rect::from_min_max(pos2(m.x_of(section.start), band.top()), pos2(m.x_of(section.end), band.bottom())), 0.0, super::rows::KIAI);
     }

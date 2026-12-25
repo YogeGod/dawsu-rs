@@ -1,6 +1,5 @@
-//! VST3 Settings & State (MAP.md W3-1 left it for W4-4; Tauri `lanes.js` `openDrumVstModal`):
-//! the drum VST3 instrument's picker, live or sample playback, its window, its state to a file or
-//! to the map's session, Unload, and the render plan with Render drums to WAVs.
+//! VST3 Settings & State: the drum VST3 instrument's picker, live or sample playback, its window, its
+//! state to a file or to the map's session, Unload, and the render plan with Render drums to WAVs.
 
 use crate::drums::LANE_SAMPLES;
 use dawsu_application::bounce_plan::{BounceAudioFormat, DrumBounceName, drum_bounce_layer_summary};
@@ -19,7 +18,7 @@ pub struct DrumVstWindow {
     picked: Option<PathBuf>,
     exact: bool,
     status: String,
-    /// `status` is an error (drawn in the error color, UX review M6).
+    /// `status` is an error (drawn in the error color).
     status_error: bool,
     render: String,
     render_error: bool,
@@ -54,7 +53,6 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-/// One-line status for the installed VST3 folder scan.
 /// The render plan's note on names already used: the mapset file is kept and the layer takes
 /// the next free custom index.
 fn passed_over_text(names: &[DrumBounceName]) -> String {

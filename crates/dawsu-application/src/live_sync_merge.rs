@@ -181,7 +181,6 @@ impl Application {
             let hits = doc.composer.hitsounds();
             let shown: BTreeSet<_> = hits.lanes().iter().map(|lane| &lane.identity).filter(|lane| !hits.is_lane_hidden(lane)).cloned().collect();
 
-            // Reanchor every history snapshot first so Undo/Redo always target parsed.file's LineIds.
             let reanchor = RefCell::new(reanchor);
             doc.composer.history.update_external(|h| {
                 h.take_off(&own.taken_out);

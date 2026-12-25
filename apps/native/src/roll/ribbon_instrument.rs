@@ -1,7 +1,4 @@
 //! Mode-switched top-ribbon instrument well and shared instrument picker menu for Keysounds mode.
-//!
-//! Shared by the top workspace ribbon (`ribbon::show_contents`) and the Left Inspector
-//! (`roll::inspector`) so both pickers stay identical with zero duplicated menu logic.
 
 use super::{Ask, Roll};
 use crate::keysounds::{self as ks, Summary};
@@ -208,8 +205,7 @@ pub(super) fn show_instrument_picker_menu(
     crate::menus::free_plugins::button(ui);
 }
 
-/// Top-ribbon Keysounds instrument well (`[🎹 <Instrument> ▾] [Open plugin] [Instrument ▾]`),
-/// replacing the Drums instrument well whenever `keys_mode` is active.
+/// Top-ribbon Keysounds instrument well (`[🎹 <Instrument> ▾] [Open plugin] [Instrument ▾]`).
 pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, compact: bool) {
     if roll.summary.is_none() && app.document().is_some() {
         roll.refresh(app);

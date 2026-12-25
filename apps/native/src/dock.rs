@@ -1,11 +1,9 @@
-//! The Inspector's sections in the mapper's order, and floating ones (MAP.md W5-1, Tauri
-//! `lib/inspectorDock.js` and `InspectorHead.svelte`): a section's grip drags it up or down the
-//! Inspector, or out past its edge to float over the editor; the order is kept between runs.
+//! The Inspector's sections in the mapper's order, and floating ones: a section's header drags it up
+//! or down the Inspector, or out past its edge to float over the editor; the order is kept between runs.
 
 use crate::colour::js_round;
 use eframe::egui;
 
-/// `DRAG_THRESHOLD_PX` and `DETACH_MARGIN_PX`.
 pub const DRAG_THRESHOLD: f32 = 6.0;
 pub const DETACH_MARGIN: f32 = 24.0;
 
@@ -58,7 +56,6 @@ pub fn clamp_floating(x: f64, y: f64, width: f64, viewport: (f64, f64)) -> (f64,
     (js_round(pad.max(max_left.min(nonzero(x)))), js_round(pad.max(max_top.min(nonzero(y)))))
 }
 
-/// The Inspector's sections, as Tauri names them (no map preview in native yet).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     Selection,
@@ -102,7 +99,6 @@ impl Section {
     }
 }
 
-/// Where the order is kept (Tauri keeps it in localStorage under `dawsu.inspectorOrder`).
 fn order_file() -> std::path::PathBuf {
     crate::prefs::data::folder().join("inspector-order.json")
 }

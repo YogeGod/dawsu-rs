@@ -105,9 +105,7 @@ pub(crate) struct Slot {
     /// The clean-up runs on its own worker and keeps `busy` set until it reports, as the sweep
     /// does: no job, folder watch or reload runs while it moves files.
     pub(super) cleanup_holds_busy: bool,
-    /// The sample files the running reviewed write puts in the mapset (new mixes and pending
-    /// files). A failed write that keeps some marks those as published too, so the folder watch
-    /// does not take them in as an edit.
+    /// The sample files the running reviewed write puts in the mapset (new mixes and pending files).
     pub(crate) publishing: Vec<String>,
 }
 
@@ -155,8 +153,6 @@ impl Slot {
     }
 
     /// Stops the preview and forgets the finished one, its problems and its error.
-    /// Leaves `pending_manifest` intact so an in-flight background Direct export write
-    /// still commits sample ownership when `JobResult::Output` completes.
     pub(crate) fn clear(&mut self) {
         self.stop();
         self.preview = None;

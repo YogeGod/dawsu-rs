@@ -49,9 +49,6 @@ pub enum GroupMode {
 ///   `clamp(round(row.at(t) * r), 6, 100)`. A Move moves a row's own point at `from` (even out of
 ///   its span); a row without one is treated as an Add at `to`. Remove and Toggle act only on rows
 ///   with a point at that time. Clear clears every row.
-///
-/// Relative keeps the dB offset between rows at the edited times only; ramps between points at
-/// different times are not kept.
 pub fn apply_group(edit: CurveEdit, source: &str, curves: &mut BTreeMap<String, VolumeEnvelope>, group: Option<GroupMode>) {
     match group {
         None => {

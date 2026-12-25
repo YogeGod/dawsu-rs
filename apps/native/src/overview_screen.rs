@@ -1,7 +1,6 @@
-//! The Overview screen (P3-02b SCR-1a): the open mapset with its picture, its song and every
-//! difficulty as one row of hits, shown in place of the editor body. Opening a mapset lands here
-//! (preference `open_mapset_in_overview`); double-click, Enter or "Open in editor" opens a row in
-//! the editor.
+//! The Overview screen: the open mapset with its picture, its song and every difficulty as one row
+//! of hits, shown in place of the editor body. Opening a mapset lands here (preference
+//! `open_mapset_in_overview`); double-click, Enter or "Open in editor" opens a row in the editor.
 //!
 //! Nothing here edits: the screen has its own key path (`keys`, plan § 8.1 C1) and the rows only
 //! select, open and seek. `map_scene::layout` says where everything sits. The ruler, grid lines,

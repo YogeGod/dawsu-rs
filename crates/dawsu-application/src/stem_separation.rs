@@ -351,7 +351,6 @@ mod enabled {
                 .name("dawsu-stem-separation".into())
                 .spawn(move || {
                     let run_result = (|| -> Result<PathBuf, String> {
-                        // 1. Ensure ONNX Runtime dynamic library is present.
                         let runtime_lib = ensure_onnxruntime_library(&data_root, &cancel, |downloaded_bytes, total_bytes| {
                             set_job_state(&job, StemSeparationJobState::DownloadingRuntime { downloaded_bytes, total_bytes });
                         })?;
@@ -359,7 +358,6 @@ mod enabled {
                             return Err("Cancelled".into());
                         }
 
-                        // 2. Ensure HT-Demucs ONNX model is present.
                         let model_path = match custom_model {
                             Some(p) => p,
                             None => {
@@ -385,7 +383,6 @@ mod enabled {
                             return Err("Cancelled".into());
                         }
 
-                        // 3. Resample to 44,100 Hz stereo and run chunked ONNX inference.
                         let (left, right) = audio_clip_to_stereo_44100(&song_clip);
                         let total_chunks = chunk_starts(left.len(), CHUNK_SAMPLES, HOP_SAMPLES).len();
                         set_job_state(&job, StemSeparationJobState::Separating { chunk: 0, total_chunks });
@@ -397,7 +394,6 @@ mod enabled {
                             return Err("Cancelled".into());
                         }
 
-                        // 4. Atomically write the separated drums WAV to app-data cache.
                         write_stereo_wav_atomic(&out_stem_path, &drums_l, &drums_r, TARGET_SAMPLE_RATE)?;
                         Ok(out_stem_path)
                     })();
@@ -720,7 +716,6 @@ mod disabled {
             None
         }
 
-        /// Returns stem separation status when built without the `stem-separation` feature.
         pub fn stem_separation_status(&mut self) -> StemSeparationStatus {
             StemSeparationStatus {
                 job: self.plugins.stem_separation.current_state(),
@@ -738,17 +733,14 @@ mod disabled {
             }
         }
 
-        /// Returns a plain-English error because stem separation is disabled in this build.
         pub fn stem_separation_start(&mut self, _options: StemSeparationStartOptions) -> Result<StemSeparationStatus, String> {
             Err(STEM_SEPARATION_DISABLED_MESSAGE.into())
         }
 
-        /// Returns the disabled stem separation status.
         pub fn stem_separation_cancel(&mut self) -> StemSeparationStatus {
             self.stem_separation_status()
         }
 
-        /// Returns a plain-English error because stem separation is disabled in this build.
         pub fn stem_separation_delete_cache(&mut self) -> Result<StemSeparationStatus, String> {
             Err(STEM_SEPARATION_DISABLED_MESSAGE.into())
         }

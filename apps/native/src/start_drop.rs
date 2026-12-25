@@ -1,7 +1,5 @@
-//! Non-blocking Start screen OS file drag-and-drop visual overlay (Wave 1 UX polish).
-//!
-//! Renders on the foreground painter layer whenever OS files are hovered over the Start screen
-//! so mappers see clear feedback without intercepting pointer clicks or file drops.
+//! The drop hint over the Start screen while files are dragged over it. It is only painted, in the
+//! foreground, so it takes no clicks or drops.
 
 use eframe::egui::{self, Align2, Color32, CornerRadius, Rect, Stroke, Vec2, pos2};
 

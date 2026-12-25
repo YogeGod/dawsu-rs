@@ -77,7 +77,6 @@ pub enum Basis {
     Dawsu,
 }
 
-/// One person who made a pack.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PackAuthor {
@@ -106,7 +105,6 @@ pub struct PackSample {
     pub midi_note: Option<u8>,
 }
 
-/// One built-in pack preset.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PackPreset {
