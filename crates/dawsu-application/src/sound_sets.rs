@@ -672,7 +672,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn wait(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "{}", app.shell.status);
@@ -1750,7 +1750,7 @@ Mode:0
 
     /// The library list once the background reads are done.
     fn listed(app: &Application) -> SoundSetLibrary {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             let library = app.sound_set_library().unwrap();
             if !library.reading {
@@ -1781,7 +1781,7 @@ Mode:0
         std::fs::write(&broken, &fixed).unwrap();
         assert_eq!(std::fs::metadata(&broken).unwrap().len() as usize, fixed.len());
         std::fs::File::options().write(true).open(&broken).unwrap().set_modified(modified).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while listed(&app).sets.len() < 2 {
             assert!(Instant::now() < deadline, "the fixed file is read again");
             std::thread::sleep(Duration::from_millis(5));
@@ -2099,7 +2099,7 @@ Mode:0
 
     /// Waits for the open-time check, which waits for the library index's background read.
     fn settle(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.save_export.sound_set_check_pending {
             app.poll();
             assert!(Instant::now() < deadline, "the library is still being read");

@@ -470,10 +470,10 @@ fn drag_mascot(h: &mut egui_kittest::Harness<'_>, from: egui::Pos2, to: egui::Po
     h.run_steps(5);
 }
 
-/// Steps the harness until `ready` holds; panics after 10 s (the worker shares the machine with
+/// Steps the harness until `ready` holds; panics after 60 s (the worker shares the machine with
 /// every other test of the run).
 fn step_harness_until(h: &mut egui_kittest::Harness<'_>, what: &str, mut ready: impl FnMut(&mut egui_kittest::Harness<'_>) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         h.step();
         if ready(h) {

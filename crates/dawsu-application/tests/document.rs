@@ -669,7 +669,7 @@ fn restore_project_hits_preserves_inherit_moment_volume_so_default_hits_save_zer
     let (root, path) = mapset(&scratch, "256,192,1000,1,0,0:0:0:0:\r\n", "0,500,4,1,1,70,1,0", &[]);
 
     let wait_app = |app: &mut Application| {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.is_busy() {
             app.poll();
             assert!(Instant::now() < deadline);

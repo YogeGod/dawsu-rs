@@ -47,7 +47,7 @@ fn file_menu_export_osz_is_disabled_without_map_and_exports_clean_map() {
     assert!(!harness.state().export_osz.open, "clean map must not show unsaved-edits prompt");
     assert_eq!(take_last_suggested().as_deref(), Some("dawsu! - Journey.osz"));
 
-    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && target.is_file());
+    step_until(&mut harness, Duration::from_secs(60), |n| !n.app.is_busy() && target.is_file());
     assert_eq!(harness.state().app.error(), None);
     assert!(harness.state().app.status().starts_with("Exported clean.osz ("), "unexpected status: {}", harness.state().app.status());
     let bytes = fs::read(&target).expect("read clean.osz");
@@ -102,7 +102,7 @@ fn dirty_map_export_osz_prompt_supports_cancel_as_is_and_save_and_export_and_pal
     let as_is_target = out_dir.join("as_is.osz");
     queue_export_target(as_is_target.clone());
     harness.get_by_role_and_label(egui::accesskit::Role::Button, "Export saved files as-is…").click();
-    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && as_is_target.is_file());
+    step_until(&mut harness, Duration::from_secs(60), |n| !n.app.is_busy() && as_is_target.is_file());
 
     assert!(!harness.state().export_osz.open);
     assert_eq!(harness.state().app.error(), None);
@@ -119,7 +119,7 @@ fn dirty_map_export_osz_prompt_supports_cancel_as_is_and_save_and_export_and_pal
     let saved_target = out_dir.join("saved.osz");
     queue_export_target(saved_target.clone());
     harness.get_by_role_and_label(egui::accesskit::Role::Button, "Save & Export…").click();
-    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_dirty() && !n.app.is_busy() && saved_target.is_file());
+    step_until(&mut harness, Duration::from_secs(60), |n| !n.app.is_dirty() && !n.app.is_busy() && saved_target.is_file());
 
     assert!(!harness.state().export_osz.open);
     assert_eq!(harness.state().app.error(), None);

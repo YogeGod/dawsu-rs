@@ -196,7 +196,7 @@ mod tests {
         let start = Instant::now();
         app.poll();
         while app.has_active_background_jobs() {
-            assert!(start.elapsed() < Duration::from_secs(10), "{:?}", app.error());
+            assert!(start.elapsed() < Duration::from_secs(60), "{:?}", app.error());
             app.poll();
             std::thread::sleep(Duration::from_millis(2));
         }

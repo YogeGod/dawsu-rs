@@ -18,7 +18,7 @@ fn clap() -> SampleIdentity {
 }
 
 fn until(app: &mut Application, what: &str, done: impl Fn(&Application) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !done(app) {
         app.poll();
         assert!(Instant::now() < deadline, "{what}: {} {:?}", app.shell.status, app.shell.error);

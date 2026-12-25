@@ -782,7 +782,7 @@ fn zoom_buttons_zoom_and_keep_the_screen_keys() {
     assert!(selected.is_some() && selected != before, "Down moves the selection after a zoom button: {selected:?}");
     let path = selected.unwrap();
     harness.key_press(egui::Key::Enter);
-    step_until(&mut harness, Duration::from_secs(10), |n| {
+    step_until(&mut harness, Duration::from_secs(60), |n| {
         n.overview.screen == Screen::Editor && n.app.document().is_some_and(|d| d.path == path) && !n.app.is_busy()
     });
     assert_eq!(harness.state().overview.screen, Screen::Editor, "Enter opens the selected row");

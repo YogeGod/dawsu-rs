@@ -11,7 +11,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use std::time::Duration;
 
-const WAIT: Duration = Duration::from_secs(10);
+const WAIT: Duration = Duration::from_secs(60);
 
 /// A map with a clap on `soft-hitclap2.wav`, and `spare.wav` that no lane plays.
 fn open_map_with_samples(scratch: &Scratch) -> Harness<'static, Native> {

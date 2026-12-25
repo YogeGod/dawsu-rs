@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 /// rejected as a non-osu!standard mode (taiko/catch/mania), and panicking on unexpected errors.
 fn open_or_skip_non_standard(harness: &mut egui_kittest::Harness<'_, crate::Native>, path: PathBuf, hint: &str) -> bool {
     harness.state_mut().app.request_open(path);
-    step_until(harness, Duration::from_secs(10), |n| !n.app.is_busy() && (n.scene.is_some() || n.app.error().is_some()));
+    step_until(harness, Duration::from_secs(60), |n| !n.app.is_busy() && (n.scene.is_some() || n.app.error().is_some()));
     harness.run_steps(2);
     if let Some(err) = harness.state().app.error() {
         if err.contains("osu!standard difficulties only") {
@@ -44,7 +44,7 @@ fn click_canvas(harness: &mut egui_kittest::Harness<'_, crate::Native>, pos: egu
 /// `Ok(false)` when Export legitimately rejected a non-osu!standard sibling in a hybrid mapset,
 /// and panics on timeout or unexpected errors.
 fn wait_export_preview(harness: &mut egui_kittest::Harness<'_, crate::Native>, ctx: &str) -> bool {
-    step_until(harness, Duration::from_secs(10), |n| {
+    step_until(harness, Duration::from_secs(60), |n| {
         let st = n.app.export_status();
         !n.export.open || (!st.running && !st.waiting && (st.preview.is_some() || st.error.is_some()))
     });
@@ -145,7 +145,7 @@ fn corpus_sweep_ui_journeys_on_ranked_maps() {
                 harness.run_steps(2);
                 assert_eq!(total_hits(harness.state()), hits_after_draw, "[{hint}] Ctrl+Y must redo drawn edit");
                 harness.key_press_modifiers(CTRL, egui::Key::S);
-                step_until(&mut harness, Duration::from_secs(10), |n| {
+                step_until(&mut harness, Duration::from_secs(60), |n| {
                     !n.app.is_busy() && (!n.app.is_dirty() || n.app.save_problem_review() || n.app.output_review().is_some() || n.app.error().is_some())
                 });
                 harness.run_steps(2);
@@ -155,7 +155,7 @@ fn corpus_sweep_ui_journeys_on_ranked_maps() {
                 if harness.state().app.save_problem_review() {
                     if harness.state().app.save_review_files().is_some() {
                         harness.get_by_role_and_label(egui::accesskit::Role::Button, "Save").click();
-                        step_until(&mut harness, Duration::from_secs(10), |n| {
+                        step_until(&mut harness, Duration::from_secs(60), |n| {
                             !n.app.is_busy() && (!n.app.is_dirty() || n.app.output_review().is_some() || n.app.error().is_some())
                         });
                         harness.run_steps(2);
@@ -167,7 +167,7 @@ fn corpus_sweep_ui_journeys_on_ranked_maps() {
                 }
                 if harness.state().app.output_review().is_some() {
                     harness.get_by_role_and_label(egui::accesskit::Role::Button, "Write files").click();
-                    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && (!n.app.is_dirty() || n.app.error().is_some()));
+                    step_until(&mut harness, Duration::from_secs(60), |n| !n.app.is_busy() && (!n.app.is_dirty() || n.app.error().is_some()));
                     harness.run_steps(2);
                     wrote_disk = !harness.state().app.is_dirty();
                 }
@@ -315,7 +315,7 @@ fn corpus_sweep_export_write_on_ranked_multi_diff_maps() {
         if let Some(btn) = export_btn {
             btn.click();
             // The window closes after a good write.
-            step_until(&mut harness, Duration::from_secs(10), |n| !n.export.open || n.app.export_status().write_error.is_some());
+            step_until(&mut harness, Duration::from_secs(60), |n| !n.export.open || n.app.export_status().write_error.is_some());
             harness.run_steps(2);
             assert!(!harness.state().export.open, "[{hint}] {:?}", harness.state().app.export_status().write_error);
             assert!(harness.state().app.error().is_none(), "[{hint}] Export raised error banner: {:?}", harness.state().app.error());

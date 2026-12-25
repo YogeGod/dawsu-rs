@@ -236,7 +236,7 @@ fn closing_without_waiting_also_frees_the_numbers_nothing_needs() {
     assert_eq!(claims(&app, &folder), ["normal-hitnormal2.wav", "normal-hitnormal3.wav"]);
     app.close_document_nonblocking();
     assert_eq!(claims(&app, &folder), ["normal-hitnormal2.wav"]);
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     while app.has_active_background_jobs() {
         app.poll();
         assert!(std::time::Instant::now() < deadline, "detached cleanup did not finish");

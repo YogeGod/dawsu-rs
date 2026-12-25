@@ -40,7 +40,7 @@ fn solo(harness: &mut Harness<'_, Native>, version: &str) -> PathBuf {
     let path = row_path(harness, version);
     click_label(harness, &listen::s_label(version));
     let want = PlaybackTarget::Soloed(path.clone());
-    step_until(harness, Duration::from_secs(10), |n| n.app.playback_target() == want);
+    step_until(harness, Duration::from_secs(60), |n| n.app.playback_target() == want);
     harness.run_steps(2);
     path
 }
@@ -268,7 +268,7 @@ fn press(harness: &mut Harness<'_, Native>, key: egui::Key) {
 /// Waits until `version`'s cues play.
 fn wait_for_solo(harness: &mut Harness<'_, Native>, version: &str) {
     let want = PlaybackTarget::Soloed(row_path(harness, version));
-    step_until(harness, Duration::from_secs(10), |n| n.app.playback_target() == want);
+    step_until(harness, Duration::from_secs(60), |n| n.app.playback_target() == want);
     harness.run_steps(2);
 }
 

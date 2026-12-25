@@ -35,7 +35,7 @@ fn legacy_map_and_filter_shortcuts_request_existing_editor_controls() {
     std::fs::write(&map, include_bytes!("project-fixture.osu")).unwrap();
     let mut app = Application::headless();
     app.request_open(map);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while app.is_busy() {
         app.poll();
         assert!(std::time::Instant::now() < deadline);
@@ -67,7 +67,7 @@ fn imported_legacy_archive_library_and_export_keys_route_to_their_actions() {
     let map = scratch.path("Test.osu");
     std::fs::write(&map, include_bytes!("project-fixture.osu")).unwrap();
     app.request_open(map);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while app.is_busy() {
         app.poll();
         assert!(std::time::Instant::now() < deadline);

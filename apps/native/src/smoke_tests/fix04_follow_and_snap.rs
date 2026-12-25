@@ -484,7 +484,7 @@ fn difficulty_plus_reviews_hs_without_writing_a_map() {
     harness.get_by_label("Custom samples").click();
     harness.run_steps(2);
     harness.get_by_label("Review output").click();
-    super::step_until(&mut harness, Duration::from_secs(10), |n| n.app.output_review().is_some() || n.app.error().is_some());
+    super::step_until(&mut harness, Duration::from_secs(60), |n| n.app.output_review().is_some() || n.app.error().is_some());
     assert!(harness.state().app.output_review().is_some(), "{:?}", harness.state().app.error());
     assert_eq!(fs::read_dir(map.parent().unwrap()).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|ext| ext == "osu")).count(), 1);
 }

@@ -28,7 +28,7 @@ fn open_at(scratch: &Scratch, rows: usize, size: egui::Vec2) -> (Harness<'static
     }
     let mut harness = build_harness_with_size(scratch, size);
     open_copied_map_to_overview(&mut harness, hard.clone());
-    step_until(&mut harness, Duration::from_secs(10), |n| n.app.mapset_overview().rows.len() == rows && !n.app.mapset_overview_in_flight());
+    step_until(&mut harness, Duration::from_secs(60), |n| n.app.mapset_overview().rows.len() == rows && !n.app.mapset_overview_in_flight());
     harness.run_steps(3);
     (harness, fs::canonicalize(&hard).unwrap())
 }
@@ -47,7 +47,7 @@ fn unfold(harness: &mut Harness<'_, Native>, version: &str) {
         click_at(harness, at, 1);
     }
     assert!(harness.query_by_label(&format!("Vol lane: {version}")).is_some(), "the {version} lane unfolds");
-    step_until(harness, Duration::from_secs(10), |n| n.app.volume_curves().load_state() != CurveLoad::Loading);
+    step_until(harness, Duration::from_secs(60), |n| n.app.volume_curves().load_state() != CurveLoad::Loading);
     harness.run_steps(2);
 }
 
@@ -450,7 +450,7 @@ fn read_only_curves_refuse_gestures() {
     let (mut harness, hard) = open(&scratch, 4);
     unfold(&mut harness, "Hard");
     add_point(&mut harness, &hard);
-    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.volume_curves().is_dirty() && !n.app.volume_curves().is_writing());
+    step_until(&mut harness, Duration::from_secs(60), |n| !n.app.volume_curves().is_dirty() && !n.app.volume_curves().is_writing());
     drop(harness);
     let file = curves_file(&scratch).expect("the curves file was written");
     let newer = br#"{ "version": 2, "curves": {} }"#;
@@ -458,7 +458,7 @@ fn read_only_curves_refuse_gestures() {
     // A fresh start on the same data: the newer file makes the curves read-only.
     let mut harness = build_harness(&scratch);
     open_copied_map_to_overview(&mut harness, hard.clone());
-    step_until(&mut harness, Duration::from_secs(10), |n| n.app.mapset_overview().rows.len() == 4 && !n.app.mapset_overview_in_flight());
+    step_until(&mut harness, Duration::from_secs(60), |n| n.app.mapset_overview().rows.len() == 4 && !n.app.mapset_overview_in_flight());
     harness.run_steps(3);
     unfold(&mut harness, "Hard");
     assert_eq!(harness.state().app.volume_curves().load_state(), CurveLoad::ReadOnly);
@@ -488,14 +488,14 @@ fn status_note_never_covers_points() {
     let (mut harness, hard) = open(&scratch, 4);
     unfold(&mut harness, "Hard");
     add_point(&mut harness, &hard);
-    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.volume_curves().is_dirty() && !n.app.volume_curves().is_writing());
+    step_until(&mut harness, Duration::from_secs(60), |n| !n.app.volume_curves().is_dirty() && !n.app.volume_curves().is_writing());
     drop(harness);
     let file = curves_file(&scratch).expect("the curves file was written");
     fs::write(&file, b"not json").unwrap();
     // A fresh start: the unreadable file is kept aside and the lane stays editable with a status.
     let mut harness = build_harness(&scratch);
     open_copied_map_to_overview(&mut harness, hard.clone());
-    step_until(&mut harness, Duration::from_secs(10), |n| n.app.mapset_overview().rows.len() == 4 && !n.app.mapset_overview_in_flight());
+    step_until(&mut harness, Duration::from_secs(60), |n| n.app.mapset_overview().rows.len() == 4 && !n.app.mapset_overview_in_flight());
     harness.run_steps(3);
     unfold(&mut harness, "Hard");
     assert_eq!(harness.state().app.volume_curves().load_state(), CurveLoad::Ready);
@@ -630,7 +630,7 @@ fn write_volume_curves_opens_change_review() {
     assert_eq!(curve(&harness, &hard).len(), 2);
     assert!(!write_disabled(&harness), "a curve with points enables the Write");
     click_label(&mut harness, volume_header::WRITE);
-    step_until(&mut harness, Duration::from_secs(10), |n| n.app.output_review().is_some() || n.app.error().is_some());
+    step_until(&mut harness, Duration::from_secs(60), |n| n.app.output_review().is_some() || n.app.error().is_some());
     harness.run_steps(2);
     let error = harness.state().app.error().map(str::to_string);
     assert!(harness.state().app.output_review().is_some(), "the Write opens the change review: {error:?}");

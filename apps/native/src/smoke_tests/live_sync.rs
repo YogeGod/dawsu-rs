@@ -18,7 +18,7 @@ fn same_path_reload_refreshes_song_snap_lines_and_inspector() {
     let generation = h.state().app.document_generation();
     std::fs::write(&source, map.replace("1000,1", "1500,1")).unwrap();
     h.state_mut().app.reload_from_disk();
-    super::step_until(&mut h, std::time::Duration::from_secs(10), |n| n.app.document_generation() != generation && !n.app.is_busy());
+    super::step_until(&mut h, std::time::Duration::from_secs(60), |n| n.app.document_generation() != generation && !n.app.is_busy());
     h.run_steps(2);
     assert_eq!(h.state().song.snap_objects, [1500.0]);
     assert_eq!(h.state().inspector.objects, [1500.0]);

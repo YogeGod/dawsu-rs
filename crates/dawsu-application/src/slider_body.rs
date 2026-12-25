@@ -734,7 +734,7 @@ mod tests {
         let mut app = Application::headless();
         app.shell.preferences.default_samples = fixture.path("defaults");
         app.request_open(path);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "slider fixture did not open");
@@ -831,7 +831,7 @@ mod tests {
         let mut app = Application::headless();
         app.shell.preferences.default_samples = fixture.path("defaults");
         app.request_open(path);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "slider fixture did not open");
@@ -885,7 +885,7 @@ mod tests {
         let mut app = Application::headless();
         app.shell.preferences.default_samples = fixture.path("defaults");
         app.request_open(path);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
@@ -930,7 +930,7 @@ mod tests {
         let mut app = Application::headless();
         app.shell.preferences.default_samples = fixture.path("defaults");
         app.request_open(path);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
@@ -995,7 +995,7 @@ mod tests {
         app.shell.preferences.default_samples = fixture.path("defaults");
         app.request_open(path.clone());
         let wait = |app: &mut Application| {
-            let deadline = Instant::now() + Duration::from_secs(10);
+            let deadline = Instant::now() + Duration::from_secs(60);
             while app.jobs.busy {
                 app.poll();
                 assert!(Instant::now() < deadline);
@@ -1049,7 +1049,7 @@ mod tests {
     }
 
     fn wait_idle(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);

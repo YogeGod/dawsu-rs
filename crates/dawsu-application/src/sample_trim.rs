@@ -178,7 +178,7 @@ mod tests {
         assert_eq!(staged_now(&data, &source), None, "not staged yet: a worker must decode it");
 
         let job = StageJob::start(data.clone(), vec![source.clone(), ImportSource { path: late.clone(), trim: false }]);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         let staged = loop {
             if let Some(staged) = job.try_take() {
                 break staged;

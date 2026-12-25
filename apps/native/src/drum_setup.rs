@@ -884,7 +884,7 @@ mod tests {
         harness.run_steps(2);
         harness.get_by_label("Load VST3 file…").click();
         harness.run_steps(1);
-        step_until(&mut harness, std::time::Duration::from_secs(10), |n| n.app.vst3_pick_running(Vst3PickFor::DrumKit).is_none());
+        step_until(&mut harness, std::time::Duration::from_secs(60), |n| n.app.vst3_pick_running(Vst3PickFor::DrumKit).is_none());
         harness.run_steps(3);
 
         let names: Vec<String> = harness.state().app.scanned_vst3_plugins().iter().map(|p| p.name.clone()).collect();

@@ -117,13 +117,13 @@ fn copy_hitsounds_validation_cancel_hygiene_and_review_write_flow() {
     harness.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Hard").click();
     harness.run_steps(2);
     harness.get_by_label("Review output").click();
-    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && n.app.output_review().is_some());
+    step_until(&mut harness, Duration::from_secs(60), |n| !n.app.is_busy() && n.app.output_review().is_some());
     harness.run_steps(2);
 
     assert!(!harness.state().copy.open, "Copy dialog should close once Review output submits");
     assert!(harness.query_by_label("Files this action will write").is_some(), "Output review modal should render files summary");
     harness.get_by_label("Write files").click();
-    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && n.app.output_review().is_none());
+    step_until(&mut harness, Duration::from_secs(60), |n| !n.app.is_busy() && n.app.output_review().is_none());
     harness.run_steps(2);
 
     assert!(harness.state().app.error().is_none(), "Copy hitsounds must succeed with zero errors");

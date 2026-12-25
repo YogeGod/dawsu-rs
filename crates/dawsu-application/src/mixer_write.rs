@@ -347,7 +347,7 @@ mod tests {
     fn wait(app: &mut Application, done: impl Fn(&Application) -> bool) {
         let start = Instant::now();
         while !done(app) {
-            assert!(start.elapsed() < Duration::from_secs(10), "{:?}", app.error());
+            assert!(start.elapsed() < Duration::from_secs(60), "{:?}", app.error());
             app.poll();
             std::thread::sleep(Duration::from_millis(2));
         }

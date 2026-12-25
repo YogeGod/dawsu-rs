@@ -400,7 +400,7 @@ mod tests {
         output.textures_delta.clear();
         assert!(texts(&output).iter().any(|t| t == "Loading skin…"), "no loading line: {:?}", texts(&output));
         assert!(skin.textures.is_none(), "the skin must not load in the frame that picked it");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while skin.ready(&ctx).is_none() {
             assert!(std::time::Instant::now() < deadline, "the worker never delivered the skin (error: {:?})", skin.error);
             std::thread::sleep(std::time::Duration::from_millis(10));

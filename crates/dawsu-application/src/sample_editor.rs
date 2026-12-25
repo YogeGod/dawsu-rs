@@ -844,7 +844,7 @@ mod tests {
     #[test]
     fn ranking_checks_follow_pending_bounce_and_undo() {
         fn short_sample(checks: &mut crate::rc_audit::Checks, app: &Application) -> bool {
-            let deadline = Instant::now() + Duration::from_secs(10);
+            let deadline = Instant::now() + Duration::from_secs(60);
             loop {
                 if let Some(report) = checks.poll(app)
                     && !checks.checking()

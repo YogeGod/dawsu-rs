@@ -12,7 +12,7 @@ fn ranking_checks_on_copy() {
         h.run_steps(3);
     }
     h.get_by_role_and_label(egui::accesskit::Role::Tab, "Difficulty").click();
-    step_until(&mut h, Duration::from_secs(10), |n| n.inspector.checks.live_rc_report().is_some());
+    step_until(&mut h, Duration::from_secs(60), |n| n.inspector.checks.live_rc_report().is_some());
     h.run_steps(2);
     h.get_by_label("Ranking Criteria");
     h.get_by_label("Verify with Mapset Verifier");

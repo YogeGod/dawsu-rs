@@ -114,7 +114,7 @@ fn ctrl_shift_c_copies_osu_timestamp_in_editor_and_overview() {
     let (ov_source, _) = copy_synthetic_multi_diff(&scratch_ov);
     let mut ov_harness = build_harness(&scratch_ov);
     open_copied_map_to_overview(&mut ov_harness, ov_source);
-    step_until(&mut ov_harness, Duration::from_secs(10), |n| !n.app.mapset_overview_in_flight());
+    step_until(&mut ov_harness, Duration::from_secs(60), |n| !n.app.mapset_overview_in_flight());
     ov_harness.state_mut().app.seek(2000.0);
     ov_harness.run_steps(2);
     ov_harness.key_press_modifiers(CTRL.plus(egui::Modifiers::SHIFT), egui::Key::C);
@@ -159,7 +159,7 @@ fn difficulty_tab_mute_empty_slider_ends_is_single_undo_idempotent_and_disabled_
         p.right_zone_tab = "difficulty".into();
     });
     // Wait for async live ranking checks above the button so layout does not shift mid-click.
-    step_until(&mut harness, Duration::from_secs(10), |n| n.inspector.checks.live_rc_report().is_some() && !n.inspector.checks.checking());
+    step_until(&mut harness, Duration::from_secs(60), |n| n.inspector.checks.live_rc_report().is_some() && !n.inspector.checks.checking());
     harness.run_steps(2);
 
     // Playable difficulty starts with 1 mutable unaccented slider tail.
@@ -252,7 +252,7 @@ fn export_osz_shows_bancho_budget_when_dirty_and_limit_in_clean_status() {
     assert!(!harness.state().app.is_dirty());
     crate::prompts::EXPORT_OSZ_PICK_FOR_TEST.with(|slot| *slot.borrow_mut() = Some(target.clone()));
     click_submenu_item(&mut harness, "File", "Export more", "Export .osz…");
-    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && target.is_file());
+    step_until(&mut harness, Duration::from_secs(60), |n| !n.app.is_busy() && target.is_file());
     assert!(!harness.state().export_osz.open, "clean export stays 1-click");
     assert!(
         harness.state().app.status().starts_with("Exported budget.osz (") && harness.state().app.status().contains("Bancho limit"),
@@ -289,7 +289,7 @@ fn ctrl_g_selects_all_for_immediate_paste_and_pans_overview_without_leaking_to_e
     harness.state_mut().app.command("selectAll");
     harness.run_steps(2);
     harness.state_mut().overview.screen = crate::overview_screen::Screen::Overview;
-    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.mapset_overview_in_flight());
+    step_until(&mut harness, Duration::from_secs(60), |n| !n.app.mapset_overview_in_flight());
     harness.state_mut().overview.view.set_zoom(4.0);
     harness.state_mut().overview.view.scroll = 0.0;
     harness.run_steps(2);

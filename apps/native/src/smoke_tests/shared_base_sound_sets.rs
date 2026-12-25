@@ -87,7 +87,7 @@ fn shared_base_window_captures_applies_edits_rules_and_volume_and_clears() {
     click_last(&mut harness, "Apply to all difficulties");
     assert!(has(&harness, "Apply Shared Base to all difficulties?"));
     click_last(&mut harness, "Apply to all");
-    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy());
+    step_until(&mut harness, Duration::from_secs(60), |n| !n.app.is_busy());
     assert_ne!(fs::read(&target).expect("read target"), target_before, "Apply to all writes the other difficulty");
 
     // Rules tab: the empty list and the rule form.

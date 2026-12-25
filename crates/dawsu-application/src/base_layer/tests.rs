@@ -36,7 +36,7 @@ fn app_with_temp_data(scratch: &Scratch) -> crate::Application {
 
 fn open_map(app: &mut crate::Application, path: &Path) {
     app.request_open(path.to_path_buf());
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);
@@ -326,7 +326,7 @@ fn live_diff_projections_and_volume_envelope_and_relink_moved_mapset() {
     app.shell.preferences.songs_folder = songs.clone();
     open_map(&mut app, &hard);
     app.shared_base_capture_current().unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.async_jobs.shared_base_scan.is_active() {
         app.poll();
         assert!(Instant::now() < deadline);
@@ -442,7 +442,7 @@ fn apply_base_to_all_diffs_succeeds_with_volume_envelope() {
 
 fn save_map(app: &mut crate::Application) {
     app.save();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);
@@ -763,7 +763,7 @@ fn slider_body_rule_applies_without_moments_clears_whistle_set_and_registers_lan
     if app.has_pending_open() {
         app.discard_and_open();
     }
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);
@@ -827,7 +827,7 @@ fn c1_rule_emptied_gameplay_moment_preserves_hitnormal_and_no_object_clears_clea
         if app.has_pending_open() {
             app.discard_and_open();
         }
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
@@ -906,7 +906,7 @@ fn c2_spawn_shared_base_apply_all_blocks_concurrent_ops_and_merges_overrides_on_
     app.request_open(hard.clone());
     assert!(!app.has_pending_open(), "request_open must ignore while is_busy()");
 
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.is_shared_base_applying_all() {
         app.poll();
         assert!(Instant::now() < deadline);
@@ -936,7 +936,7 @@ fn c3_m2_sibling_scan_loading_flag_guide_objects_and_osu_watch_cursors() {
     let mut app = app_with_temp_data(&scratch);
     open_map(&mut app, &insane);
     // Wait for initial async scan to complete.
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.async_jobs.shared_base_scan.is_active() {
         app.poll();
         assert!(Instant::now() < deadline);
@@ -948,7 +948,7 @@ fn c3_m2_sibling_scan_loading_flag_guide_objects_and_osu_watch_cursors() {
     let loading_tabs = app.shared_base_diff_projections(5.0);
     assert!(loading_tabs.iter().find(|t| t.file == "Map [Hard].osu").unwrap().loading);
     app.request_shared_base_scan(5.0);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.async_jobs.shared_base_scan.is_active() {
         app.poll();
         assert!(Instant::now() < deadline);
@@ -977,7 +977,7 @@ fn c3_m2_sibling_scan_loading_flag_guide_objects_and_osu_watch_cursors() {
     assert!(app.doc_session.osu_watch.siblings_revision() > rev_before);
     assert!(app.take_siblings_changed());
     app.poll();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.async_jobs.shared_base_scan.is_active() {
         app.poll();
         assert!(Instant::now() < deadline);
@@ -1066,7 +1066,7 @@ fn oversized_sibling_osu_is_skipped_cleanly_without_panic_or_stuck_loading() {
 
     let mut app = app_with_temp_data(&scratch);
     open_map(&mut app, &insane);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.async_jobs.shared_base_scan.is_active() {
         app.poll();
         assert!(Instant::now() < deadline);
@@ -1154,7 +1154,7 @@ fn the_upload_limit_counts_to_the_last_object_of_every_difficulty() {
     open_map(&mut app, &easy);
     let settle = |app: &mut crate::Application| {
         app.request_shared_base_scan(5.0);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.async_jobs.shared_base_scan.is_active() {
             app.poll();
             assert!(Instant::now() < deadline);

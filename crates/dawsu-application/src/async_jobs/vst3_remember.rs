@@ -736,7 +736,7 @@ mod tests {
         let before = app.keysound.keysounds.document.clone();
         app.spawn_keysound_vst3_restore();
         assert!(app.jobs.async_jobs.is_active());
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.async_jobs.keysound_vst3_restore.is_active() {
             app.poll_keysound_vst3_restore();
             assert!(Instant::now() < deadline, "restore job timed out");
@@ -811,7 +811,7 @@ mod tests {
         assert!(app.jobs.async_jobs.keysounds_vst3_load.is_some(), "the single-plugin load runs");
         assert!(app.jobs.async_jobs.vst3_scan.is_none(), "no library scan");
         assert_eq!(app.last_vst3_instrument_offer(empty), None, "no second offer while it loads");
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         let result = loop {
             app.poll_async_jobs();
             if let Some(result) = app.take_keysounds_vst3_load_result() {

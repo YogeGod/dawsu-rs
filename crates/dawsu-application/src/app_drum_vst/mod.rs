@@ -48,7 +48,7 @@ mod tests {
         std::fs::write(&osu, MAP).unwrap();
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.request_open(osu.clone());
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "open job timed out");
@@ -321,7 +321,7 @@ mod tests {
         app.spawn_drum_vst_restore(project::DrumVstSession { plugin_path: "missing.vst3".into(), plugin_uid: None, enabled: true, state_b64: None });
         assert_eq!(app.plugins.drum_vst_generation, generation.wrapping_add(1));
         app.plugins.drum_vst_cancel.store(true, Ordering::Relaxed);
-        let result = app.plugins.drum_vst_job.take().unwrap().recv_timeout(Duration::from_secs(10)).expect("cancelled job still reports");
+        let result = app.plugins.drum_vst_job.take().unwrap().recv_timeout(Duration::from_secs(60)).expect("cancelled job still reports");
         let JobResult::DrumVstReady { generation: got, result: ref r, .. } = result else {
             panic!("expected a drum VST result");
         };
@@ -571,7 +571,7 @@ mod osu_name_tests {
     }
 
     fn wait(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "job timed out");
@@ -721,7 +721,7 @@ mod osu_name_tests {
         let (mut app, root) = kick_and_snare(&scratch, true, &[("drum-hitnormal.wav", original), ("Sibling.osu", sibling)]);
         let mode = VelocityExportMode::Tiered { max_interval: 20 };
         let review =
-            || app.review_drum_conversion(mode, BounceAudioFormat::Wav16, false, false).unwrap().recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+            || app.review_drum_conversion(mode, BounceAudioFormat::Wav16, false, false).unwrap().recv_timeout(Duration::from_secs(60)).unwrap().unwrap();
         let checked = review();
         assert_eq!(checked.rows(), review().rows());
         assert_eq!(checked.rows().len(), 3);

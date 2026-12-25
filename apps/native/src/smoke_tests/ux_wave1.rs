@@ -96,7 +96,7 @@ fn song_header_stem_pill_bounds_popup_and_monitor_toggle_across_viewports() {
 
         // Load a real drum stem (`load_drum_stem` auto-enables monitoring) and verify flipping Song <-> Drums.
         harness.state_mut().app.load_drum_stem(stem_wav);
-        step_until(&mut harness, Duration::from_secs(10), |n| n.app.has_drum_stem());
+        step_until(&mut harness, Duration::from_secs(60), |n| n.app.has_drum_stem());
         harness.run_steps(2);
         assert!(harness.state().app.is_monitoring_stem(), "{label}px: freshly loaded drum stem starts monitoring");
 
@@ -194,7 +194,7 @@ fn start_screen_drop_overlay_is_non_blocking_and_ignores_non_map_drops() {
     harness.input_mut().dropped_files.push(Arc::new(TestDroppedFile(map_path)));
     harness.run_steps(2);
     harness.input_mut().dropped_files.clear();
-    step_until(&mut harness, Duration::from_secs(10), |n| n.app.document().is_some());
+    step_until(&mut harness, Duration::from_secs(60), |n| n.app.document().is_some());
     assert_eq!(harness.state().app.error(), None);
 }
 

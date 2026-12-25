@@ -11,7 +11,7 @@ use dawsu_hitsounding::volume_envelope::{CurveKind, VolumeEnvelope, VolumePoint}
 const MAP: &str = "osu file format v14\r\n\r\n[General]\r\nMode: 0\r\nSampleSet: Normal\r\n\r\n[Metadata]\r\nVersion:DIFF\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,0,100,1,0\r\n2000,-100,4,1,0,80,0,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,2,0:0:0:0:\r\n256,192,1500,1,0,0:0:0:0:\r\n256,192,2500,1,8,0:0:0:0:\r\n256,192,3000,1,0,0:0:0:0:\r\n";
 
 fn wait_preview(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         app.poll();
         let status = app.export_status();

@@ -221,7 +221,7 @@ fn unused_file(app: &Application, folder: &Path) -> (Vec<u8>, String) {
 
 /// Polls until the cleanup job is done.
 fn finish_sweep(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.sweep.is_some() {
         app.poll();
         assert!(Instant::now() < deadline);

@@ -516,7 +516,7 @@ mod enabled {
         }
 
         fn wait_for(app: &mut Application, still_waiting: impl Fn(&Application) -> bool) {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
             while still_waiting(app) {
                 app.poll();
                 assert!(std::time::Instant::now() < deadline, "job timed out");

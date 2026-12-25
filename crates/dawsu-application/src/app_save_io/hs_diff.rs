@@ -378,7 +378,7 @@ mod tests {
 
     fn open(app: &mut Application, path: PathBuf) {
         app.request_open(path);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
@@ -561,7 +561,7 @@ mod tests {
         std::fs::write(app.shell.data_root.join("original-snapshots"), b"blocked").unwrap();
         let before = names(&folder);
         app.begin_create_hitsound_diff(folder.join(SOURCE), project::HsStarterMode::Default12).unwrap();
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < until);

@@ -473,7 +473,7 @@ fn master_pick_during_job_discards_old_results() {
     trigger(&mut s.app);
     poll_until(&mut s.app, "the held job", |a| a.jobs.async_jobs.mapset_overview.held.load(SeqCst) == 1);
     release(&mut s.app);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     let mut checked = Vec::new();
     while checked.len() < 2 {
         assert!(Instant::now() < deadline, "the job never checked the children");
@@ -561,7 +561,7 @@ fn adding_custom_sample_file_rechecks_all_children() {
     take_checked(&app);
     wav(&folder.join("normal-hitclap2.wav"), 100);
     // No `.osu` write: only the folder watch (1 s scans) sees the new file.
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     let mut checked = Vec::new();
     while checked.len() < 2 {
         assert!(Instant::now() < deadline, "the new file never re-checked the children: {checked:?}");

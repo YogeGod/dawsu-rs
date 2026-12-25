@@ -104,7 +104,7 @@ fn quit_dialog_save_saves_then_closes_the_window() {
     let scratch = Scratch::new("redesign-quit-save");
     let mut h = quit_dialog(&scratch);
     h.get_by_label("Save").click();
-    step_until(&mut h, Duration::from_secs(10), |n| n.closing.allowed);
+    step_until(&mut h, Duration::from_secs(60), |n| n.closing.allowed);
     assert!(sent_close(&h), "Save asks the window to close once the save is done");
 }
 

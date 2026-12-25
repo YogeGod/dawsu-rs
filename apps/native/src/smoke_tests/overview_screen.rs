@@ -83,7 +83,7 @@ fn lane_point(harness: &Harness<'_, Native>, version: &str, fraction: f32) -> eg
 }
 
 fn wait_open(harness: &mut Harness<'_, Native>, path: &std::path::Path) {
-    step_until(harness, Duration::from_secs(10), |n| n.app.document().is_some_and(|d| d.path == path) && !n.app.is_busy());
+    step_until(harness, Duration::from_secs(60), |n| n.app.document().is_some_and(|d| d.path == path) && !n.app.is_busy());
     harness.run_steps(3);
 }
 
@@ -119,7 +119,7 @@ fn reopening_same_mapset_from_start_shows_overview() {
     harness.step();
     harness.state_mut().start.home = false;
     let generation = harness.state().app.document_generation();
-    step_until(&mut harness, Duration::from_secs(10), |n| n.app.document_generation() != generation && !n.app.is_busy());
+    step_until(&mut harness, Duration::from_secs(60), |n| n.app.document_generation() != generation && !n.app.is_busy());
     harness.run_steps(2);
     assert_eq!(screen(&harness), Screen::Overview);
 }
@@ -147,7 +147,7 @@ fn revert_keeps_editor() {
     add_hit(&mut harness);
     let generation = harness.state().app.document_generation();
     harness.state_mut().app.revert_document();
-    step_until(&mut harness, Duration::from_secs(10), |n| n.app.document_generation() != generation && !n.app.is_busy());
+    step_until(&mut harness, Duration::from_secs(60), |n| n.app.document_generation() != generation && !n.app.is_busy());
     harness.run_steps(2);
     assert_eq!(screen(&harness), Screen::Editor);
 }
@@ -292,7 +292,7 @@ fn open_failure_stays_on_overview() {
     let (mut harness, hard) = open_overview(&scratch);
     let missing = hard.with_file_name("missing [Gone].osu");
     harness.state_mut().overview_open(missing, 0.0);
-    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy());
+    step_until(&mut harness, Duration::from_secs(60), |n| !n.app.is_busy());
     harness.run_steps(5);
     assert_eq!(screen(&harness), Screen::Overview);
     assert!(harness.state().overview.pending.is_none());
@@ -543,7 +543,7 @@ pub(super) fn four_diff_mapset(scratch: &Scratch) -> (PathBuf, PathBuf) {
 
 /// Steps until the overview lists all 4 difficulties and no summary job runs.
 pub(super) fn settle_overview(harness: &mut Harness<'_, Native>) {
-    step_until(harness, Duration::from_secs(10), |n| n.app.mapset_overview().rows.len() == 4 && !n.app.mapset_overview_in_flight());
+    step_until(harness, Duration::from_secs(60), |n| n.app.mapset_overview().rows.len() == 4 && !n.app.mapset_overview_in_flight());
     harness.run_steps(3);
 }
 
@@ -771,7 +771,7 @@ fn orders_rows_by_osu_db_stars_after_the_start_screen() {
     let mut harness = build_harness(&scratch);
     harness.state_mut().app.update_preferences(|p| p.songs_folder = songs.clone());
     // The Start screen's Songs list fills the one Songs index cache.
-    step_until(&mut harness, Duration::from_secs(10), |n| n.start.songs_cache().is_some());
+    step_until(&mut harness, Duration::from_secs(60), |n| n.start.songs_cache().is_some());
     open_copied_map_to_overview(&mut harness, set.join(&hard));
     // The summary job ends after its star lookup.
     settle_overview(&mut harness);

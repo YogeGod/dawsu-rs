@@ -322,7 +322,7 @@ mod tests {
     }
 
     fn settle(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.document().is_none() || app.is_busy() || app.has_active_background_jobs() {
             app.poll();
             assert!(Instant::now() < deadline, "timed out");

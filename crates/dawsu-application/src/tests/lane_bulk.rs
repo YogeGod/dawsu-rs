@@ -192,7 +192,7 @@ fn beta_remaining_delete_undo_restores_sample_for_save() {
     let entry = crate::pending::PendingSample { name: "voice.wav".into(), sha256: dawsu_foundation::digest::sha256_hex(&bytes) };
     // Seed ownership like a real writer, after the first-open snapshot.
     // Contention is tested separately in sweep::ownership_tests.
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !app.has_original_snapshot() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));

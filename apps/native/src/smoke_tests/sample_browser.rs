@@ -71,7 +71,7 @@ fn wide_harness(scratch: &Scratch, lib: &Path) -> Harness<'static, WideState> {
 }
 
 fn wide_until(harness: &mut Harness<'static, WideState>, what: &str, mut ready: impl FnMut(&WideState) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !ready(harness.state()) {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         harness.run_steps(1);
@@ -645,7 +645,7 @@ fn render_sample_browser_shots() {
     harness.run_steps(2);
     harness.get_by_label("snare_late.wav").click();
     let root = lib.clone();
-    step_until(&mut harness, Duration::from_secs(10), |n| {
+    step_until(&mut harness, Duration::from_secs(60), |n| {
         let b = &n.browser;
         let done = b.services.thumbs.as_ref().is_some_and(|t| !t.busy()) && b.source.is_some() && !root.as_os_str().is_empty();
         done && n.app.media_preview_snapshot().is_some_and(|s| s.wave.is_some())

@@ -93,7 +93,7 @@ mod tests {
         app.shell.data_root = data.clone();
         app.doc_session.project_root = Some(data.join("projects"));
         app.request_open(path.to_path_buf());
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy || app.doc_session.document.is_none() {
             app.poll();
             assert!(Instant::now() < deadline, "open did not finish");

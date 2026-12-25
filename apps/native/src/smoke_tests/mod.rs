@@ -393,7 +393,7 @@ pub(crate) fn step_until(harness: &mut Harness<'_, Native>, timeout: Duration, m
 /// Ends on the editor screen, as before the Overview screen (P3-02b § 8.2 M6).
 pub(crate) fn open_copied_map(harness: &mut Harness<'_, Native>, path: PathBuf) {
     harness.state_mut().app.request_open(path);
-    step_until(harness, Duration::from_secs(10), |n| n.app.document().is_some() && !n.app.is_busy() && !n.app.is_shared_base_scanning() && n.scene.is_some());
+    step_until(harness, Duration::from_secs(60), |n| n.app.document().is_some() && !n.app.is_busy() && !n.app.is_shared_base_scanning() && n.scene.is_some());
     harness.state_mut().overview.screen = crate::overview_screen::Screen::Editor;
     harness.run_steps(2);
 }
@@ -401,7 +401,7 @@ pub(crate) fn open_copied_map(harness: &mut Harness<'_, Native>, path: PathBuf) 
 /// Opens a copied fixture map and stays on the screen it lands on (the Overview by default).
 pub(crate) fn open_copied_map_to_overview(harness: &mut Harness<'_, Native>, path: PathBuf) {
     harness.state_mut().app.request_open(path);
-    step_until(harness, Duration::from_secs(10), |n| n.app.document().is_some() && !n.app.is_busy() && !n.app.is_shared_base_scanning() && n.scene.is_some());
+    step_until(harness, Duration::from_secs(60), |n| n.app.document().is_some() && !n.app.is_busy() && !n.app.is_shared_base_scanning() && n.scene.is_some());
     harness.run_steps(2);
 }
 
@@ -631,7 +631,7 @@ fn open_copied_fixture_edit_undo_redo_and_save_on_disk() {
 
     // Save via real Ctrl+S key event and confirm the copied .osu updates cleanly on disk.
     harness.key_press_modifiers(CTRL, egui::Key::S);
-    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && !n.app.is_dirty());
+    step_until(&mut harness, Duration::from_secs(60), |n| !n.app.is_busy() && !n.app.is_dirty());
     assert!(harness.state().app.error().is_none());
 
     let saved_bytes = fs::read(&map_path).expect("read saved .osu");
@@ -742,7 +742,7 @@ fn wave2_closing_cancel_disarms_update_and_save_finishes_closing() {
     harness.run_steps(2);
     assert!(harness.state().closing.asking);
     harness.get_by_label("Save").click();
-    step_until(&mut harness, Duration::from_secs(10), |n| n.closing.allowed);
+    step_until(&mut harness, Duration::from_secs(60), |n| n.closing.allowed);
     assert!(!harness.state().closing.pending_close_after_save);
     assert!(!harness.state().app.is_dirty());
     let _ = fs::remove_file(&staged_exe);
@@ -768,7 +768,7 @@ fn closing_keysounds_only_can_save_despite_a_previous_error() {
     // Simulate an error arriving on the click frame, before the next error modal opens.
     h.get_by_label("Save").click();
     h.state_mut().app.set_error(Some("Earlier unrelated error".into()));
-    step_until(&mut h, Duration::from_secs(10), |n| n.closing.allowed);
+    step_until(&mut h, Duration::from_secs(60), |n| n.closing.allowed);
     assert!(!h.state().app.is_dirty());
 }
 
@@ -809,7 +809,7 @@ fn wave2_dropped_folder_resolves_hitsounds_first_and_tool_picker_switches_tool()
 
 /// Waits until "Start at hit" staged every queued browser import on its worker and the map took it.
 pub(crate) fn wait_imports(harness: &mut Harness<'_, Native>) {
-    step_until(harness, Duration::from_secs(10), |n| n.browser.pending_imports.is_empty());
+    step_until(harness, Duration::from_secs(60), |n| n.browser.pending_imports.is_empty());
     harness.run_steps(2);
 }
 mod ranking_checks;

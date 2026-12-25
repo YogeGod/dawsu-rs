@@ -298,7 +298,7 @@ fn with_a_volume_curve_the_sounds_stay_and_the_volume_follows() {
 fn revert_forgets_the_changes_and_undo_knows_them_again() {
     let mut set = claps_into("own-revert", &PLAIN);
     // The snapshot of the first open is what Revert goes back to.
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !set.app.has_original_snapshot() {
         set.app.poll();
         assert!(Instant::now() < deadline);

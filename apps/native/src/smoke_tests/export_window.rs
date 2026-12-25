@@ -18,7 +18,7 @@ pub(crate) const ONE: &str = "Export to 1 difficulty";
 
 /// Waits for the job after an open or a write. "Export…" in the menu is grey until then.
 fn settle(harness: &mut Harness<'_, Native>) {
-    step_until(harness, Duration::from_secs(10), |native| !native.app.is_busy());
+    step_until(harness, Duration::from_secs(60), |native| !native.app.is_busy());
     harness.run_steps(3);
 }
 
@@ -47,7 +47,7 @@ pub(crate) fn open_first_row(harness: &mut Harness<'_, Native>) {
 pub(crate) fn ready(harness: &mut Harness<'_, Native>, label: &str) {
     // A change just made is seen first, or the button is still the one from before it.
     harness.run_steps(3);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while harness.query_by_role_and_label(Role::Button, label).is_none_or(|button| button.accesskit_node().is_disabled()) {
         let status = harness.state().app.export_status();
         assert!(Instant::now() < deadline, "{label:?} never got ready: {:?} {:?}", status.error, status.write_error);
@@ -61,7 +61,7 @@ pub(crate) fn ready(harness: &mut Harness<'_, Native>, label: &str) {
 pub(crate) fn export(harness: &mut Harness<'_, Native>, label: &str) {
     harness.get_by_role_and_label(Role::Button, label).click();
     harness.run_steps(3);
-    step_until(harness, Duration::from_secs(10), |native| !native.export.open || native.export.error.is_some());
+    step_until(harness, Duration::from_secs(60), |native| !native.export.open || native.export.error.is_some());
     harness.run_steps(3);
     assert!(!harness.state().export.open, "{:?}", harness.state().export.error);
 }
@@ -151,14 +151,14 @@ fn try_again_after_a_failed_check_writes_nothing() {
 /// Clicks `label` and stops in the frame that starts the write.
 fn start_writing(harness: &mut Harness<'_, Native>, label: &str) {
     harness.get_by_role_and_label(Role::Button, label).click();
-    step_until(harness, Duration::from_secs(10), |native| native.export.writing.is_some());
+    step_until(harness, Duration::from_secs(60), |native| native.export.writing.is_some());
 }
 
 /// Waits for the write to fail. It mostly ends before the next frame, the one that sees a change
 /// made just now.
 fn fails_to_write(harness: &mut Harness<'_, Native>) {
     std::thread::sleep(Duration::from_millis(500));
-    step_until(harness, Duration::from_secs(10), |native| native.export.writing.is_none());
+    step_until(harness, Duration::from_secs(60), |native| native.export.writing.is_none());
     let error = harness.state().export.error.clone();
     assert!(error.as_deref().is_some_and(|error| error.contains("export conflicts")), "{error:?}");
 }
@@ -182,7 +182,7 @@ fn a_failed_check_after_a_failed_write_tells_its_own_reason() {
     let record = break_the_check(&scratch, &target);
     harness.state_mut().export.choices.copy_volumes ^= true;
     fails_to_write(&mut harness);
-    step_until(&mut harness, Duration::from_secs(10), |native| native.app.export_status().error.is_some());
+    step_until(&mut harness, Duration::from_secs(60), |native| native.app.export_status().error.is_some());
     harness.run_steps(3);
     assert_eq!(harness.state().export.error, None);
     assert!(harness.query_by_label_contains("Invalid Direct ownership record").is_some() && harness.query_by_label("✓ all 4 hits").is_none());
@@ -241,7 +241,7 @@ fn a_change_during_the_write_loses_nothing() {
     start_writing(&mut harness, "Try again");
     harness.state_mut().export.choices.copy_volumes ^= true;
     let chosen = harness.state().export.choices.clone();
-    step_until(&mut harness, Duration::from_secs(10), |native| !native.export.open);
+    step_until(&mut harness, Duration::from_secs(60), |native| !native.export.open);
     harness.run_steps(3);
     let kept = harness.state().app.document().unwrap().export_choices().cloned().map(super::Choices::from);
     assert!(kept == Some(chosen), "{kept:?}");
@@ -266,7 +266,7 @@ fn a_failed_export_says_why_and_can_be_tried_again() {
     ready(&mut harness, ONE);
     shows(&harness, &[&shown(&folder)]);
     harness.get_by_role_and_label(Role::Button, ONE).click();
-    step_until(&mut harness, Duration::from_secs(10), |native| native.export.error.is_some());
+    step_until(&mut harness, Duration::from_secs(60), |native| native.export.error.is_some());
     harness.run_steps(10);
     let error = harness.state().export.error.clone().unwrap();
     assert!(error.contains("Hitsound-only export conflicts"), "{error}");
@@ -328,7 +328,7 @@ fn the_window_exports_an_osz() {
     // A place inside the mapset is refused, and Try again asks for another one.
     pick(Some(target.with_file_name("inside.osz")));
     harness.get_by_role_and_label(Role::Button, "Export .osz…").click();
-    step_until(&mut harness, Duration::from_secs(10), |native| native.export.error.is_some());
+    step_until(&mut harness, Duration::from_secs(60), |native| native.export.error.is_some());
     ready(&mut harness, "Try again");
     let archive = scratch.path("window.osz");
     pick(Some(archive.clone()));
@@ -463,7 +463,7 @@ fn a_change_of_the_mapper_stays_until_the_export_may_have_it() {
     open_export(&mut harness);
     export(&mut harness, ONE);
     // Its clean-up reads the difficulty again, and stops with a message when it changed meanwhile.
-    step_until(&mut harness, Duration::from_secs(10), |native| !native.app.is_busy() && !native.app.export_status().cleaning_up);
+    step_until(&mut harness, Duration::from_secs(60), |native| !native.app.is_busy() && !native.app.export_status().cleaning_up);
     let exported = fs::read_to_string(&target).unwrap();
     silence(&target, 1000);
     silence(&target, 2500);

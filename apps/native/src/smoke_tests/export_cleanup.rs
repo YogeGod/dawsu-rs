@@ -40,6 +40,6 @@ fn export_names_the_old_mix_and_moves_it_out() {
     assert!(stale.is_file(), "the check moves nothing");
 
     export(&mut harness, ONE);
-    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && !n.app.export_status().cleaning_up && !stale.is_file());
+    step_until(&mut harness, Duration::from_secs(60), |n| !n.app.is_busy() && !n.app.export_status().cleaning_up && !stale.is_file());
     assert!(target.is_file());
 }

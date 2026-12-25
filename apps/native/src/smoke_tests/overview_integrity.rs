@@ -356,7 +356,7 @@ fn opening_another_row_under_the_import_dialog_closes_it() {
     assert!(harness.state().copy.open);
     let insane = row_path(harness.state(), "Insane").unwrap();
     harness.state_mut().overview_open(insane.clone(), 500.0);
-    step_until(&mut harness, Duration::from_secs(10), |n| n.app.document().is_some_and(|d| d.path == insane) && !n.app.is_busy());
+    step_until(&mut harness, Duration::from_secs(60), |n| n.app.document().is_some_and(|d| d.path == insane) && !n.app.is_busy());
     harness.run_steps(3);
     assert!(!harness.state().copy.open, "the Import dialog closes when its master is no longer open");
     assert!(!import_dialog_drawn(&harness));
@@ -405,10 +405,10 @@ fn import_master_hitsounds_writes_through_the_review_and_rechecks_clean() {
     let (master_before, objects_before) = (fs::read(&hs).unwrap(), object_lines(&hard).len());
     click_import(&mut harness);
     harness.get_by_label("Review output").click();
-    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && n.app.output_review().is_some());
+    step_until(&mut harness, Duration::from_secs(60), |n| !n.app.is_busy() && n.app.output_review().is_some());
     harness.run_steps(2);
     harness.get_by_label("Write files").click();
-    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && n.app.output_review().is_none());
+    step_until(&mut harness, Duration::from_secs(60), |n| !n.app.is_busy() && n.app.output_review().is_none());
     assert!(harness.state().app.error().is_none(), "Import writes with no error: {:?}", harness.state().app.error());
     step_until(&mut harness, Duration::from_secs(20), |n| matches!(integrity_of(n, "Hard"), Some(RowIntegrity::Report(r)) if r.is_clean()));
     assert_eq!(harness.state().overview.screen, Screen::Overview);

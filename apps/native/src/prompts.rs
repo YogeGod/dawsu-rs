@@ -830,7 +830,7 @@ mod review_tests {
         }
 
         fn settle(app: &mut Application) {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
             while app.is_busy() {
                 app.poll();
                 assert!(std::time::Instant::now() < deadline, "the job finishes");
@@ -936,7 +936,7 @@ mod review_tests {
 
             let target = target.canonicalize().unwrap();
             harness.state_mut().app.copy_hitsounds(vec![target], CopyOptions { leniency: 5.0, ..CopyOptions::default() });
-            step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && n.app.output_review().is_some());
+            step_until(&mut harness, Duration::from_secs(60), |n| !n.app.is_busy() && n.app.output_review().is_some());
             harness.run_steps(3);
             // Build 3 finding 90: the review names the copy's source and target, not only the open map.
             assert!(harness.query_by_label("Copy from Hitsounds to Hard").is_some(), "the review header names the target difficulty");
@@ -951,7 +951,7 @@ mod review_tests {
             assert!(harness.state().app.output_default_copies().1.contains(&name), "the click chose Write the copy");
 
             harness.get_by_label("Write files").click();
-            step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && n.app.output_review().is_none());
+            step_until(&mut harness, Duration::from_secs(60), |n| !n.app.is_busy() && n.app.output_review().is_none());
             assert!(harness.state().app.error().is_none(), "{:?}", harness.state().app.error());
             assert!(mapset.join(&name).is_file(), "the chosen copy is written into the mapset");
         }

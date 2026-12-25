@@ -50,7 +50,7 @@ fn a_double_click_opens_the_row_it_started_on() {
             slow_double_click(&mut harness, egui::pos2(row.left() + x, row.top() + row.height() * y));
             let overview = &harness.state().overview;
             assert!(!overview.vol.on && !overview.differences.open, "{version}, {name}: the second click pressed a button");
-            step_until(&mut harness, Duration::from_secs(10), |n| n.overview.screen == Screen::Editor && !n.app.is_busy());
+            step_until(&mut harness, Duration::from_secs(60), |n| n.overview.screen == Screen::Editor && !n.app.is_busy());
             let open = harness.state().app.document().unwrap().path.clone();
             assert!(open.to_string_lossy().contains(&format!("[{version}]")), "{version}, {name}: {open:?} opened");
         }

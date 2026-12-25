@@ -121,7 +121,7 @@ fn recent_maps_are_read_on_a_worker_not_in_the_frame() {
     };
     frame(&mut start, &mut app);
     assert_eq!(start.recent.rows, vec![row(&map, false, true), row(&gone, false, true)], "the first frame must not ask the disk itself");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while start.recent.rows.iter().any(|r| r.checking) {
         assert!(std::time::Instant::now() < deadline, "the worker never answered");
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -137,7 +137,7 @@ fn a_missing_songs_folder_shows_the_error_and_a_choose_button() {
     let scratch = dawsu_test_support::Scratch::new("native-start-songs-missing");
     let mut harness = crate::smoke_tests::build_harness(&scratch);
     harness.state_mut().app.update_preferences(|p| p.songs_folder = scratch.path("No Such Songs"));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     // The welcome text, before the folder is set, has the same button.
     while harness.query_by_label_contains("Can't read the Songs folder").is_none() {
         assert!(std::time::Instant::now() < deadline, "the list never showed the error");

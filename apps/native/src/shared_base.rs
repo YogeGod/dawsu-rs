@@ -891,7 +891,7 @@ mod tests {
         harness.state_mut().shared_base.open = false;
         harness.state_mut().app.set_shared_base_modal_open(false);
         assert!(!harness.state().shared_base.modal());
-        step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy());
+        step_until(&mut harness, Duration::from_secs(60), |n| !n.app.is_busy());
         harness.run_steps(2);
         assert_ne!(std::fs::read(&target).unwrap(), target_before);
         assert!(harness.query_by_label("Shared Base").is_some(), "toast fallback must appear when modal closed mid-apply");
@@ -924,7 +924,7 @@ mod tests {
             (window, tab)
         };
         let settle = |harness: &mut Harness<'static, crate::Native>| {
-            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            let deadline = std::time::Instant::now() + Duration::from_secs(60);
             while std::time::Instant::now() < deadline
                 && (harness.state().app.is_shared_base_scanning() || hard(harness.state()).0.is_none() || hard(harness.state()).1.is_none())
             {

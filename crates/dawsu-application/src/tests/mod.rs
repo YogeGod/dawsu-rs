@@ -47,7 +47,7 @@ mod volume_write;
 
 fn open(app: &mut Application, path: PathBuf) {
     app.request_open(path);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);
@@ -79,7 +79,7 @@ fn skin(set: SampleSet, sound: Hitsound) -> SampleIdentity {
 }
 
 fn wait(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);

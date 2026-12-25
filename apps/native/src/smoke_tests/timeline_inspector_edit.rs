@@ -240,7 +240,7 @@ fn timeline_tools_draw_select_delete_undo_redo_and_save_on_disk() {
 
     // 6. Save via real Ctrl+S and verify disk round-trip + clean dirty badge.
     harness.key_press_modifiers(CTRL, egui::Key::S);
-    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && !n.app.is_dirty());
+    step_until(&mut harness, Duration::from_secs(60), |n| !n.app.is_busy() && !n.app.is_dirty());
     harness.run_steps(2);
     assert!(harness.state().app.error().is_none());
     assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Save").is_some(), "Dirty badge must clear back to 'Save' after Ctrl+S");

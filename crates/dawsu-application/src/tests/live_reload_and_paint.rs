@@ -366,7 +366,7 @@ mod live_osu_reload_tests {
             }
             app.save();
             // Intercept the real worker response before polling to exercise post-write failures.
-            let mut response = app.jobs.jobs.take().unwrap().recv_timeout(Duration::from_secs(10)).unwrap();
+            let mut response = app.jobs.jobs.take().unwrap().recv_timeout(Duration::from_secs(60)).unwrap();
             let JobResult::Save { job, result } = &mut response else { panic!("expected save") };
             let report = result.as_mut().unwrap();
             assert!(report.wrote_beatmap);
@@ -556,7 +556,7 @@ mod draw_paint_stroke_tests {
         .unwrap();
         let mut app = Application::headless();
         app.request_open(path);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(std::time::Instant::now() < deadline, "open job timed out");

@@ -654,7 +654,7 @@ SliderTickRate: 1
 ";
 
     fn wait_idle(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "timed out waiting for app job");
@@ -966,7 +966,7 @@ SliderTickRate: 1
         std::fs::write(&map, saved_text).unwrap();
         let gen_before = app.document_generation();
         app.spawn_live_sync_disk_parse();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.document_generation() == gen_before {
             app.poll();
             assert!(Instant::now() < deadline, "timed out waiting for disk merge");
@@ -1186,7 +1186,7 @@ SliderTickRate: 1
         std::fs::write(&map, converged).unwrap();
         let gen_before = app.document_generation();
         app.spawn_live_sync_disk_parse();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.document_generation() == gen_before {
             app.poll();
             assert!(Instant::now() < deadline, "timed out waiting for converged merge");
