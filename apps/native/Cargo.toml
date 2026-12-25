@@ -8,7 +8,9 @@ publish.workspace = true
 description = "dawsu! with a native egui UI: the Rust frontend that replaces the Tauri/Svelte one (rust/DECISIONS.md ADR-002, ADR-003)."
 
 [features]
-default = ["bundle-osu-defaults", "stem-separation"]
+# The last one adds nothing new: its default is the same two features. Without the name, `-p dawsu-native`
+# builds a second copy of dawsu-application.
+default = ["bundle-osu-defaults", "stem-separation", "dawsu-application/default"]
 # osu!'s CC BY-NC default sounds (assets/osu-defaults-cc-by-nc/); `--no-default-features` leaves them out.
 bundle-osu-defaults = ["dawsu-application/bundle-osu-defaults"]
 stem-separation = ["dawsu-application/stem-separation"]
@@ -39,5 +41,9 @@ serde_json.workspace = true
 dawsu-test-support = { path = "../../crates/dawsu-test-support" }
 # `wgpu`: `Harness::render` for the env-gated docs screenshot harness (smoke_tests/zz_screenshot_capture.rs).
 egui_kittest = { version = "0.37.0", features = ["wgpu"] }
+# These two only turn on what the whole workspace turns on, so `-p dawsu-native` uses the same copies (see
+# the end of crates/dawsu-application/Cargo.toml). So tests can open GIF pictures; the released editor cannot.
+dawsu-vst3 = { path = "../../crates/dawsu-vst3", features = ["mock-host"] }
+image = { version = "0.25.10", default-features = false, features = ["gif"] }
 # Reads the public beta helper's report zip files back (smoke_tests/test_helper_report.rs).
 zip = { workspace = true }

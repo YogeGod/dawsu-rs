@@ -507,6 +507,41 @@ test("a default dawsu-native build never contains the GUI Test Helper", () => {
   }
 });
 
+// What cargo would compile for a test run: one key per unit (crate, features, profile and everything
+// below it). Builds nothing. The build plan is an unstable option, hence RUSTC_BOOTSTRAP.
+function buildPlan(args) {
+  const res = spawnSync("cargo", ["test", "--no-run", "--locked", "--unit-graph", "-Z", "unstable-options", ...args], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
+    env: { ...process.env, RUSTC_BOOTSTRAP: "1" },
+  });
+  assert.equal(res.status, 0, `cargo test --unit-graph failed (exit ${res.status}): ${res.stderr}`);
+  const { units } = JSON.parse(res.stdout);
+  const keys = [];
+  const key = index => {
+    const { pkg_id, target, mode, features, profile, dependencies } = units[index];
+    return (keys[index] ??= createHash("sha256")
+      .update(JSON.stringify([pkg_id, target.name, target.kind, mode, features, profile, dependencies.map(dep => key(dep.index)).sort()]))
+      .digest("hex"));
+  };
+  return units.map((unit, index) => ({ ...unit, key: key(index), below: unit.dependencies.map(dep => key(dep.index)) }));
+}
+
+// Cargo picks the features of shared crates from the crates a command names. One feature more or less,
+// and `-p dawsu-application` builds its own copy of about 100 crates next to the copies the whole
+// workspace already has. Agents work on Windows, so only the Windows features are kept in step.
+test("a test run of the big crates uses the builds of the whole workspace", { skip: process.platform !== "win32" && "needs Windows" }, () => {
+  const workspace = new Set(buildPlan(["--workspace"]).map(unit => unit.key));
+  assert.ok(workspace.size > 100, `positive control: the workspace plan has ${workspace.size} units`);
+  for (const crates of [["dawsu-application"], ["dawsu-native"], ["dawsu-application", "dawsu-native"]]) {
+    const own = buildPlan(crates.flatMap(name => ["-p", name])).filter(unit => !workspace.has(unit.key));
+    const causes = own.filter(unit => unit.below.every(key => workspace.has(key))).map(unit => `${unit.pkg_id.split(/[/\\]/).at(-1)} [${unit.features.join(", ")}]`);
+    assert.equal(own.length, 0, `-p ${crates.join(" -p ")} builds its own copy of ${own.length} units. Compare \`cargo tree -e features\` ` +
+      `with --workspace for these and name the missing features under [dev-dependencies] of that crate:\n${causes.join("\n")}`);
+  }
+});
+
 // GUI Test Helper (plan 2026-12-11-gui-test-helper, 3.6, S5): tools/make-test-build.ps1 appends to
 // builds.json only after the build and the copy both worked, refuses the inspection feature and
 // a target folder inside <repo>\target. A fake cargo stands in for the real one: it records each
