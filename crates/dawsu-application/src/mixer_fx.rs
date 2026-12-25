@@ -513,6 +513,61 @@ Version: Diff
     }
 
     #[test]
+    fn undo_and_redo_leave_the_knobs_of_a_plug_in_alone() {
+        type Steps = fn(&mut Application, &str, &dyn Fn());
+        // What the effect is after the steps: on or off, and its bank.
+        let cases: [(&str, bool, AbBank, Steps); 5] = [
+            ("bypass, Undo", true, AbBank::A, |app, id, turn| {
+                app.mixer_fx_open_editor("song", id).unwrap();
+                turn();
+                app.mixer_fx_set_bypass("song", id, true).unwrap();
+                app.mixer_fx_undo().unwrap();
+            }),
+            ("bypass, Undo, Redo", false, AbBank::A, |app, id, turn| {
+                app.mixer_fx_open_editor("song", id).unwrap();
+                turn();
+                app.mixer_fx_set_bypass("song", id, true).unwrap();
+                app.mixer_fx_undo().unwrap();
+                app.mixer_fx_redo().unwrap();
+            }),
+            ("remove, Undo", true, AbBank::A, |app, id, turn| {
+                app.mixer_fx_open_editor("song", id).unwrap();
+                turn();
+                app.mixer_fx_remove_insert("song", id).unwrap();
+                app.mixer_fx_undo().unwrap();
+            }),
+            ("bypass before the knobs, Undo", true, AbBank::A, |app, id, turn| {
+                app.mixer_fx_set_bypass("song", id, true).unwrap();
+                app.mixer_fx_open_editor("song", id).unwrap();
+                turn();
+                app.mixer_fx_close_editor("song", id).unwrap();
+                app.mixer_fx_undo().unwrap();
+            }),
+            ("switch to B, Undo", true, AbBank::A, |app, id, turn| {
+                app.mixer_fx_open_editor("song", id).unwrap();
+                turn();
+                app.mixer_fx_switch_ab("song", id).unwrap();
+                app.mixer_fx_undo().unwrap();
+            }),
+        ];
+        let (mut seen, mut expected) = (Vec::new(), Vec::new());
+        for (name, on, bank, steps) in cases {
+            let (root, osu) = make_temp_mapset("undo-knobs");
+            let mock = Arc::new(Mutex::new(MockHostState::new(0)));
+            let mut app = open_test_app(&root, &osu, Arc::clone(&mock));
+            let added = app.mixer_fx_add_insert("song", "C:/Plugins/Eq.vst3".into(), None, None).unwrap();
+            let turn = || mock.lock().unwrap().plugins.values_mut().for_each(|plugin| plugin.state = "turned".into());
+            steps(&mut app, &added.strips["song"][0].slot_id, &turn);
+            let slot = app.mixer_fx_snapshot().strips["song"][0].clone();
+            let knobs: Vec<String> = mock.lock().unwrap().plugins.values().map(|plugin| plugin.state.clone()).collect();
+            seen.push((name, !slot.bypassed, slot.active_bank, knobs));
+            expected.push((name, on, bank, vec!["turned".to_owned()]));
+            let _ = std::fs::remove_dir_all(root);
+        }
+        assert_eq!(seen, expected);
+    }
+
+    #[test]
     fn what_is_set_in_an_open_window_is_kept_by_a_save_and_by_leaving_the_map() {
         let (root, osu) = make_temp_mapset("window-save");
         let mock = Arc::new(Mutex::new(MockHostState::new(0)));

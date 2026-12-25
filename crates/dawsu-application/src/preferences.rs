@@ -1008,4 +1008,56 @@ mod tests {
         assert_eq!(reloaded2.preferences().key_preset, "osu!");
         assert_eq!(reloaded2.preferences().workspace_preset, WorkspacePreset::Focus);
     }
+
+    #[test]
+    fn a_value_this_build_does_not_know_costs_only_that_setting() {
+        let fixture = Scratch::new("prefs_odd_value");
+        let root = fixture.path("data");
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("preferences.json");
+        std::fs::write(&file, r#"{"workspace_preset":"cinema","ui_scale_pct":-5,"songs_folder":"E:/osu!/Songs","key_overrides":{"DAW":{"undo":["None+F6"]}}}"#)
+            .unwrap();
+        let mut app = crate::Application::headless_persistent(root);
+        app.save_preferences();
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(saved["songs_folder"], "E:/osu!/Songs", "the Songs folder stays");
+        assert_eq!(saved["key_overrides"]["DAW"]["undo"][0], "None+F6", "the changed shortcut stays");
+        assert_eq!((app.preferences().workspace_preset, app.preferences().ui_scale_pct), (WorkspacePreset::Studio, 100), "the odd values are the defaults");
+    }
+
+    #[test]
+    fn a_damaged_settings_file_is_kept_aside_and_named() {
+        let fixture = Scratch::new("prefs_damaged");
+        let root = fixture.path("data");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("preferences.json"), b"{ not json").unwrap();
+        let mut app = crate::Application::headless_persistent(root.clone());
+        let error = app.error().map(str::to_owned);
+        app.save_preferences();
+        let kept = std::fs::read_dir(&root).unwrap().map(|e| e.unwrap().path()).find(|p| p.is_file() && std::fs::read(p).unwrap() == b"{ not json");
+        let name = kept.expect("the old file is still in the folder").file_name().unwrap().to_string_lossy().into_owned();
+        let want = format!("Your settings file was damaged. dawsu! starts with the default settings and keeps the old file as {name}.");
+        assert_eq!(error, Some(want));
+        assert!(serde_json::from_slice::<Preferences>(&std::fs::read(root.join("preferences.json")).unwrap()).is_ok(), "the new settings are saved");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_settings_file_that_cannot_be_read_is_not_written_over() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let fixture = Scratch::new("prefs_held");
+        let root = fixture.path("data");
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("preferences.json");
+        let old = br#"{"songs_folder":"E:/osu!/Songs"}"#;
+        std::fs::write(&file, old).unwrap();
+        let holder = std::fs::OpenOptions::new().read(true).share_mode(0).open(&file).unwrap();
+        let mut app = crate::Application::headless_persistent(root);
+        drop(holder);
+        let error = app.error().unwrap_or_default().to_owned();
+        app.save_preferences();
+        assert_eq!(std::fs::read(&file).unwrap(), old, "the file stays byte for byte");
+        assert!(error.starts_with("Your settings could not be read: "), "{error}");
+        assert!(error.ends_with(" dawsu! shows the default settings and saves no settings until you start it again."), "{error}");
+    }
 }

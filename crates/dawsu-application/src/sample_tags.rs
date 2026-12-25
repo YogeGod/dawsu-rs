@@ -116,6 +116,11 @@ impl SampleTagStore {
         self.lock().state.clone().unwrap_or(TagsState::NotLoaded)
     }
 
+    /// Why the last star or tag is not in the file yet.
+    pub fn save_problem(&self) -> Option<String> {
+        None
+    }
+
     /// Changes whenever the tags change (load included): part of the browser's cache key.
     pub fn revision(&self) -> u64 {
         self.lock().revision
@@ -281,5 +286,81 @@ mod tests {
             store.wait_idle();
             assert_eq!(std::fs::read(data.join(SAMPLE_TAGS_FILE)).unwrap(), bytes, "the file stays byte for byte");
         }
+    }
+
+    #[test]
+    fn stars_that_cannot_be_saved_say_so_until_a_save_works() {
+        let scratch = Scratch::new("tags-save-fails");
+        let data = scratch.path("data");
+        let store = SampleTagStore::new(&data);
+        store.ensure_loaded();
+        store.wait_idle();
+        // A file sits where the data folder should be.
+        std::fs::write(&data, b"in the way").unwrap();
+        assert!(store.toggle_favorite("e:/lib", &rels(&["a.wav"])));
+        store.wait_idle();
+        let problem = store.save_problem().expect("the mapper is told");
+        assert!(problem.starts_with("Stars and tags could not be saved: "), "{problem}");
+        assert!(problem.ends_with(" Your next star or tag tries again."), "{problem}");
+
+        std::fs::remove_file(&data).unwrap();
+        assert!(store.toggle_favorite("e:/lib", &rels(&["b.wav"])));
+        store.wait_idle();
+        assert_eq!(store.save_problem(), None);
+        let again = SampleTagStore::new(&data);
+        again.ensure_loaded();
+        again.wait_idle();
+        let lib = again.files_for_root("e:/lib");
+        assert!(lib.len() == 2 && lib["a.wav"].favorite && lib["b.wav"].favorite, "both stars are in the file: {lib:?}");
+    }
+
+    #[test]
+    fn a_star_set_while_the_writer_ends_is_written_too() {
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+        use std::time::{Duration, Instant};
+        let scratch = Scratch::new("tags-writer-ends");
+        let store = SampleTagStore::new(&scratch.path("data"));
+        store.ensure_loaded();
+        store.wait_idle();
+        let stop = AtomicBool::new(false);
+        let mut forgotten = false;
+        std::thread::scope(|scope| {
+            // Readers fight for the lock, so the writer takes longer to end.
+            for _ in 0..3 {
+                scope.spawn(|| {
+                    while !stop.load(Relaxed) {
+                        std::hint::black_box(store.files_for_root("e:/lib"));
+                    }
+                });
+            }
+            let started = Instant::now();
+            for round in 0u64.. {
+                if forgotten || started.elapsed() > Duration::from_secs(1) {
+                    break;
+                }
+                store.toggle_favorite("e:/lib", &rels(&["a.wav"]));
+                // Until the writer has taken the edit. An edit that waits while nobody writes stays forgotten.
+                let taken = loop {
+                    let inner = store.lock();
+                    forgotten = inner.pending.is_some() && !inner.writing;
+                    if forgotten || inner.pending.is_none() {
+                        break inner;
+                    }
+                    drop(inner);
+                    std::thread::yield_now();
+                };
+                // The file is written meanwhile, and the writer waits for the lock to look for more edits.
+                std::thread::sleep(Duration::from_millis(3));
+                drop(taken);
+                // The next edit comes 0 to 0.1 ms later, so some meet the writer as it ends.
+                let next = Instant::now() + Duration::from_micros(round % 100);
+                while Instant::now() < next {
+                    std::hint::spin_loop();
+                }
+            }
+            stop.store(true, Relaxed);
+        });
+        assert!(!forgotten, "a star waits to be saved and nobody writes it");
+        store.wait_idle();
     }
 }

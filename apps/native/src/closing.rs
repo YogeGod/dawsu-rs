@@ -300,4 +300,56 @@ mod tests {
         assert!(state.asking && !state.allowed, "{:?}", app.error());
         assert!(app.is_dirty() && app.tap_recorded_count() == 0, "it is on its lane now");
     }
+
+    /// An open map whose volume curve got a point that no write has seen yet.
+    fn with_a_new_curve_point(scratch: &Scratch) -> Application {
+        use dawsu_application::mapset_overview::{RowStatus, volume_curves::CurveLoad};
+        use dawsu_hitsounding::{volume_envelope::CurveKind, volume_group::CurveEdit};
+        let map = scratch.path("Normal.osu");
+        std::fs::write(&map, MAP).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(map.clone());
+        poll_until(&mut app, |a| a.document().is_some() && !a.is_busy());
+        app.poll();
+        app.request_mapset_overview(true, None);
+        poll_until(&mut app, |a| {
+            let rows = &a.mapset_overview().rows;
+            let ready = rows.len() == 1 && rows[0].status == RowStatus::Ready && a.volume_curves().load_state() == CurveLoad::Ready;
+            ready && !a.has_active_background_jobs()
+        });
+        assert!(app.volume_curve_edit(&map, CurveEdit::Add { time_ms: 1000, volume: 37, curve: CurveKind::Linear }));
+        app
+    }
+
+    /// The last change of a volume curve is in its file before the window goes, or the mapper is told.
+    #[test]
+    fn close_saves_the_volume_curves_or_says_why_not() {
+        let ctx = egui::Context::default();
+        let scratch = Scratch::new("closing-curves-blocked");
+        let mut app = with_a_new_curve_point(&scratch);
+        // A file sits where the folder of the curves should be.
+        let projects = scratch.path("data").join("projects");
+        if projects.exists() {
+            std::fs::remove_dir_all(&projects).unwrap();
+        }
+        std::fs::write(&projects, b"in the way").unwrap();
+        let mut state = Closing::default();
+        request_close(&ctx, &mut app, &mut state);
+        assert!(!state.allowed && !state.asking, "the window stays while the curves are not saved");
+        let error = app.error().unwrap_or_default();
+        assert!(error.starts_with("Could not save volume curves: "), "{error}");
+        assert!(error.ends_with(" Close dawsu! again to quit without your last volume curve changes."), "{error}");
+        request_close(&ctx, &mut app, &mut state);
+        assert!(state.allowed, "the second close goes through");
+
+        let scratch = Scratch::new("closing-curves-saved");
+        let mut app = with_a_new_curve_point(&scratch);
+        let mut state = Closing::default();
+        request_close(&ctx, &mut app, &mut state);
+        assert!(state.allowed && app.error().is_none(), "{:?}", app.error());
+        let mut files = std::fs::read_dir(scratch.path("data").join("projects")).unwrap().map(|e| e.unwrap().path());
+        let curves = files.find(|p| p.file_name().unwrap().to_string_lossy().starts_with("volume-curves-")).expect("the curves are saved");
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(curves).unwrap()).unwrap();
+        assert_eq!(saved["curves"]["normal.osu"]["points"][0]["volume"], 37);
+    }
 }

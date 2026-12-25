@@ -839,6 +839,18 @@ mod tests {
     }
 
     #[test]
+    fn a_session_file_that_vanished_is_made_again_when_nothing_changed() {
+        let scratch = Scratch::new("project-vanished-unchanged");
+        let map = scratch.path("map.osu");
+        let mut project = Project::load(scratch.dir(), None, &map).unwrap();
+        project.save(SessionSettings { song_offset: 5.0, ..SessionSettings::default() }).unwrap();
+        fs::remove_file(project.path()).unwrap();
+        project.save(project.settings.clone()).unwrap();
+        assert!(project.path().exists(), "the session file is back");
+        assert_eq!(Project::load(scratch.dir(), None, &map).unwrap().settings.song_offset, 5.0);
+    }
+
+    #[test]
     fn stale_sessions_cannot_overwrite_current_settings() {
         let scratch = Scratch::new("project-conflict");
         let map = scratch.path("map.osu");

@@ -534,6 +534,7 @@ pub(crate) fn saved_history(root: &std::path::Path) -> Vec<ChatLine> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dawsu_test_helper::checklist::{Item, Mark};
     use dawsu_test_support::Scratch;
 
     fn line(author: Author, text: &str) -> ChatLine {
@@ -559,6 +560,46 @@ mod tests {
         assert_eq!(saved_history(&root).len(), HISTORY_KEEP);
         history.clear();
         assert!(saved_history(&root).is_empty());
+    }
+
+    /// Runs a worker to its end on this thread, with `queue` and then `Stop` waiting for it.
+    /// `stopping`: the stop flag is set before it starts. Returns what it told the panel.
+    fn run_worker(root: PathBuf, stopping: bool, queue: Vec<ToWorker>) -> Vec<FromWorker> {
+        let (to_worker, rx) = mpsc::channel();
+        let (tx, news) = mpsc::channel();
+        for message in queue.into_iter().chain([ToWorker::Stop]) {
+            to_worker.send(message).unwrap();
+        }
+        Worker { root, ctx: egui::Context::default(), rx, tx, stop: Arc::new(AtomicBool::new(stopping)) }.run();
+        news.try_iter().collect()
+    }
+
+    fn passed(item: &Item) -> ToWorker {
+        ToWorker::Tick(Change { item: item.clone(), mark: Some(Mark::Passed), note: String::new(), now: "b1".into(), new_mark: true })
+    }
+
+    #[test]
+    fn a_tick_and_the_layout_set_just_before_closing_are_saved() {
+        let scratch = Scratch::new("helper-last-tick");
+        let root = scratch.path("test-helper");
+        let step = Item::step("Editor", "Play the map", "b1");
+        let place = Layout { mascot: Some([120.0, 40.0]), open: true };
+        run_worker(root.clone(), true, vec![passed(&step), ToWorker::SaveLayout(place)]);
+        assert_eq!(layout::load(&root), Some(place));
+        assert_eq!(Ticks::load(&HelperDirs::new(&root).ticks()).mark(&step, "b1"), Some(Mark::Passed), "the tick is saved too");
+    }
+
+    #[test]
+    fn ticks_that_cannot_be_read_are_not_overwritten_by_the_next_tick() {
+        let scratch = Scratch::new("helper-broken-ticks");
+        let root = scratch.path("test-helper");
+        let dirs = HelperDirs::new(&root);
+        dirs.ensure().unwrap();
+        let typo = r#"{"v":1,"ticks":[{"build":"b1","hash":"0123456789abcdef","state":"pased"}]}"#;
+        std::fs::write(dirs.ticks(), typo).unwrap();
+        let news = run_worker(root, false, vec![passed(&Item::step("Editor", "Play the map", "b1"))]);
+        assert_eq!(std::fs::read_to_string(dirs.ticks()).unwrap(), typo, "the file stays as it was");
+        assert!(news.iter().any(|n| matches!(n, FromWorker::Notice(text) if text.starts_with("The tick could not be saved: "))), "{news:?}");
     }
 
     #[test]

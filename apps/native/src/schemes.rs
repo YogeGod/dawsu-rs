@@ -628,6 +628,20 @@ fn load_theme(path: &std::path::Path) -> Result<ColorConfig, String> {
     Ok(sanitize_config(file.colors))
 }
 
+/// The colors that "Back to my colors" brings back.
+#[derive(Clone, Default)]
+struct EarlierColors(Vec<ColorConfig>);
+
+impl EarlierColors {
+    fn load(&mut self, now: &ColorConfig, _theme: &ColorConfig) {
+        self.0 = vec![now.clone()];
+    }
+
+    fn back(&mut self) -> Option<ColorConfig> {
+        self.0.pop()
+    }
+}
+
 /// The buttons to share the colors as a file, and to get the own ones back after loading one.
 fn theme_buttons(ui: &mut egui::Ui, config: &ColorConfig) -> Option<ColorConfig> {
     let before = egui::Id::unique("colors-before-theme");
@@ -647,17 +661,16 @@ fn theme_buttons(ui: &mut egui::Ui, config: &ColorConfig) -> Option<ColorConfig>
         {
             match load_theme(&path) {
                 Ok(theme) => {
-                    ui.data_mut(|d| d.insert_temp(before, config.clone()));
+                    ui.data_mut(|d| d.get_temp_mut_or_default::<EarlierColors>(before).load(config, &theme));
                     next = Some(theme);
                 }
                 Err(why) => theme_toast("error", "Theme not loaded", why),
             }
         }
-        if let Some(mine) = ui.data(|d| d.get_temp::<ColorConfig>(before))
+        if ui.data(|d| d.get_temp::<EarlierColors>(before)).is_some_and(|earlier| !earlier.0.is_empty())
             && ui.button("Back to my colors").on_hover_text("The colors you had before you loaded the theme").clicked()
         {
-            ui.data_mut(|d| d.remove::<ColorConfig>(before));
-            next = Some(mine);
+            next = ui.data_mut(|d| d.get_temp_mut_or_default::<EarlierColors>(before).back());
         }
     });
     next
@@ -846,6 +859,33 @@ mod tests {
         {
             assert_eq!(load(other), Err("This is not a dawsu! theme.".into()));
         }
+    }
+
+    fn colors(scheme: &str) -> ColorConfig {
+        ColorConfig { scheme: scheme.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn back_to_my_colors_brings_the_own_colors_back_after_two_themes() {
+        let (own, a, b) = (colors("obsidian"), colors("slate"), colors("teal"));
+        let mut earlier = EarlierColors::default();
+        earlier.load(&own, &a);
+        earlier.load(&a, &b);
+        assert_eq!(earlier.back(), Some(own));
+        assert_eq!(earlier.back(), None, "nothing left");
+    }
+
+    #[test]
+    fn back_to_my_colors_also_keeps_a_theme_that_was_changed_by_hand() {
+        let (own, a, b) = (colors("obsidian"), colors("slate"), colors("teal"));
+        let mut changed = a.clone();
+        changed.rows.insert("accent".into(), Hsb { h: 300.0, s: 0.5, b: 0.9 });
+        let mut earlier = EarlierColors::default();
+        earlier.load(&own, &a);
+        earlier.load(&changed, &b);
+        assert_eq!(earlier.back(), Some(changed));
+        assert_eq!(earlier.back(), Some(own), "the own colors are one step further back");
+        assert_eq!(earlier.back(), None, "nothing left");
     }
 
     fn css(c: Color32) -> String {

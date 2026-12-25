@@ -342,6 +342,7 @@ mod tests {
     use dawsu_foundation::SongTime;
     use dawsu_hitsounding::compile::mix_reason;
     use dawsu_hitsounding::decompile::{Decompiled, decompile};
+    use dawsu_hitsounding::model::DrumStrike;
     use dawsu_osu_format::OsuFile;
 
     fn test_composer() -> Composer {
@@ -493,6 +494,62 @@ mod tests {
         assert!(!c.toggle_step_hit(custom_row, 4250.0));
         assert_eq!(c.hitsounds().moments().len(), moments_before);
         assert_eq!(c.history.position(), pos_before);
+    }
+
+    /// Draws a default hit on the 1000 ms moment and gives it a color and a strike.
+    fn draw_colored(c: &mut Composer, set: SampleSet, sound: Hitsound) {
+        let lane = canonical_default_lane(set, sound);
+        let row = row_of(c, set, sound);
+        c.begin("Insert");
+        c.insert(SongTime::from_ms(1000.0), row as i32).expect("placed");
+        c.commit();
+        c.apply("fixture", |h| {
+            assert!(h.set_hit_color(MomentId(0), &lane, Some("#123456")));
+            assert!(h.set_strike(MomentId(0), &lane, DrumStrike { velocity: 40, row_id: None }));
+        });
+    }
+
+    /// The color and the velocity of the default hit on the 1000 ms moment, when it is there.
+    fn look_of(c: &Composer, set: SampleSet, sound: Hitsound) -> Option<(Option<&str>, Option<u8>)> {
+        let lane = canonical_default_lane(set, sound);
+        let m = &c.hitsounds().moments()[0];
+        m.has_hit(&lane).then(|| (m.hit_color(&lane), m.strike(&lane).map(|strike| strike.velocity)))
+    }
+
+    #[test]
+    fn default_mode_changing_the_hitnormal_keeps_the_color_and_strike_of_the_clap() {
+        let mut c = test_composer();
+        draw_colored(&mut c, SampleSet::Soft, Hitsound::Clap);
+        c.selected.replace([crate::HitKey { moment: 0, lane: canonical_default_lane(SampleSet::Normal, Hitsound::Normal) }]);
+        assert!(c.set_selection_sample_set(SampleSet::Drum));
+        assert_eq!(look_of(&c, SampleSet::Drum, Hitsound::Normal), Some((None, None)), "the hitnormal is a Drum one");
+        assert_eq!(look_of(&c, SampleSet::Soft, Hitsound::Clap), Some((Some("#123456"), Some(40))));
+    }
+
+    #[test]
+    fn default_mode_a_whistle_that_changes_its_bank_keeps_its_color_and_strike() {
+        let mut c = test_composer();
+        draw_colored(&mut c, SampleSet::Drum, Hitsound::Whistle);
+        let clap = row_of(&c, SampleSet::Soft, Hitsound::Clap);
+        c.begin("Insert");
+        c.insert(SongTime::from_ms(1000.0), clap as i32).expect("placed");
+        c.commit();
+        assert_eq!(look_of(&c, SampleSet::Soft, Hitsound::Clap), Some((None, None)), "the drawn clap has no color of its own");
+        assert_eq!(look_of(&c, SampleSet::Soft, Hitsound::Whistle), Some((Some("#123456"), Some(40))));
+    }
+
+    #[test]
+    fn a_selected_hit_that_changes_its_bank_keeps_its_color_and_strike() {
+        let kept = [false, true].map(|default_mode| {
+            let mut c = test_composer();
+            c.default_hitsound_mode = default_mode;
+            draw_colored(&mut c, SampleSet::Soft, Hitsound::Clap);
+            c.selected.replace([crate::HitKey { moment: 0, lane: canonical_default_lane(SampleSet::Soft, Hitsound::Clap) }]);
+            assert!(c.set_selection_sample_set(SampleSet::Drum));
+            let look = look_of(&c, SampleSet::Drum, Hitsound::Clap).expect("the clap is a Drum one");
+            (default_mode, look.0.map(str::to_owned), look.1)
+        });
+        assert_eq!(kept, [false, true].map(|default_mode| (default_mode, Some("#123456".to_owned()), Some(40))));
     }
 
     fn normal_index(index: u32) -> SampleIdentity {

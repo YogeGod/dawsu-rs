@@ -168,6 +168,26 @@ fn send_without_an_account_goes_to_the_relay_and_the_picture_only_with_the_publi
 }
 
 #[test]
+fn text_typed_while_a_report_is_sent_stays_in_the_box() {
+    let scratch = Scratch::new("helper-send-typing");
+    let fake = Fake::answering(&[(201, r#"{"url":"https://github.com/YogeGod/dawsu-rs/issues/8","number":8}"#)]);
+    let mut h = tester(&scratch, Sender::with(cfg(false, true), fake.clone(), Arc::new(MemoryStore::default()), false));
+    write(&mut h, "The metronome clicks late");
+    // The network cannot answer while the test holds the answers.
+    let answers = fake.answers.lock().unwrap();
+    click(&mut h, NO_ACCOUNT_LABEL);
+    step_until_helper(&mut h, Duration::from_secs(20), "the send started", |p| p.panel.report.sender.sending);
+    // The form is scrolled down now, so the text goes in directly.
+    with_helper(&h, |p| p.panel.report.text.push_str(", and Undo forgets the volume"));
+    h.run_steps(2);
+    drop(answers);
+    step_until_helper(&mut h, Duration::from_secs(20), "the report sent", |p| p.panel.report.sender.sent.is_some());
+    h.run_steps(2);
+    assert!(h.query_by_label("Sent! It is issue #8 on GitHub now. Thank you!").is_some());
+    assert_eq!(with_helper(&h, |p| p.panel.report.text.clone()), "The metronome clicks late, and Undo forgets the volume");
+}
+
+#[test]
 fn the_public_upload_tick_changes_nothing_when_the_report_is_only_saved() {
     let scratch = Scratch::new("helper-send-tick-save");
     let fake = Fake::answering(&[]);
