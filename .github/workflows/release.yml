@@ -38,7 +38,10 @@ jobs:
       - name: Rust toolchain
         run: rustup toolchain install --profile minimal
 
+      # Only the same tag could read a cache that a tag saves, and it takes room from the others.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref_type != 'tag' }}
 
       - name: Cache VST 3 SDK
         id: vst3sdk-cache
@@ -126,7 +129,10 @@ jobs:
       - name: Rust toolchain
         run: rustup toolchain install --profile minimal
 
+      # Only the same tag could read a cache that a tag saves, and it takes room from the others.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref_type != 'tag' }}
 
       # package-linux.sh refuses a version that is not the one in Cargo.toml, and a test build.
       - name: Build and pack

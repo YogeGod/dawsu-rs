@@ -39,8 +39,8 @@ use dispatch_export::{export_settings_from_payload, prepare_and_write_wavs, reso
 pub use history::KeysoundUndoHistory;
 use persistence::load_cached_soundfont;
 pub(crate) use persistence::{
-    audition_soundfont_note, default_dawsuks_path_for, inspect_soundfont, load_dawsuks_from, render_soundfont_chord, reset_for_map, save_dawsuks_copy,
-    save_dawsuks_to,
+    DecodedSamples, audition_soundfont_note, default_dawsuks_path_for, inspect_soundfont, load_dawsuks_from, render_soundfont_chord, reset_for_map,
+    save_dawsuks_copy, save_dawsuks_to,
 };
 pub(crate) use render::{PreparedKeysoundRenderJob, prepare_keysound_render_job, render_manifest_clips, render_manifest_clips_standalone, synth_note_clip};
 pub(crate) use replace::restore_unsaved_keysounds;
@@ -600,6 +600,26 @@ mod tests {
 
         handle(&mut app, &json!({ "kind": "undo" })).unwrap();
         assert_eq!(app.keysound.keysounds.document.tracks.iter().find(|t| t.id == t2).unwrap().notes.len(), 0);
+    }
+
+    #[test]
+    fn notes_of_one_job_read_a_shared_sfz_sample_once() {
+        let scratch = Scratch::new("keysound-sfz-read-once");
+        let (wav, sfz) = (scratch.path("tone.wav"), scratch.path("lead.sfz"));
+        let tone: Vec<f32> = (0..9600).map(|i| (i as f32 * 0.03).sin() * 0.7).collect();
+        dawsu_audio_instruments::write_wav_i16(&wav, &tone, 48_000, None).unwrap();
+        fs::write(&sfz, "<region> lokey=36 hikey=84 pitch_keycenter=69 sample=tone.wav\n").unwrap();
+        let instrument = dawsu_audio_instruments::SampleInstrument::load(&sfz).unwrap();
+        let render = |pitch, decoded: &mut DecodedSamples| render_soundfont_chord(&instrument, 0, &[pitch], 100, 60.0, 48_000, decoded).unwrap();
+
+        let mut job = DecodedSamples::default();
+        let first = render(69, &mut job);
+        assert!(first.iter().any(|s| s.abs() > 0.05));
+        // Without the file, only a job that already read it still plays the sample.
+        fs::remove_file(&wav).unwrap();
+        assert_eq!(render(69, &mut job), first);
+        assert!(!render(72, &mut job).is_empty(), "another pitch uses the same sample");
+        assert!(render(69, &mut DecodedSamples::default()).is_empty(), "the next job reads the file again");
     }
 
     #[test]

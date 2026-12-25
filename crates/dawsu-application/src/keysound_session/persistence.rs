@@ -10,6 +10,7 @@ use dawsu_audio_instruments::{SampleInstrument, SamplerClip, SamplerNote};
 use dawsu_foundation::digest::sha256_hex;
 use dawsu_foundation::safe_write::{self, BackupPolicy, WriteOutcome, replace};
 use dawsu_keysounding::KeysoundProject;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -63,9 +64,33 @@ pub(super) fn load_cached_soundfont(app: &mut Application, path: &Path) -> Resul
     Ok(loaded)
 }
 
-fn decode_sfz_sample(path: &Path) -> Result<SamplerClip, String> {
-    let clip = dawsu_audio::decode(path)?;
-    Ok(SamplerClip { samples: clip.samples.clone(), channels: clip.channels as u16, sample_rate: clip.sample_rate })
+/// The SFZ samples one job has decoded, so notes that share a sample read its file once. A job keeps
+/// its own: the next one reads a changed file again.
+#[derive(Default)]
+pub(crate) struct DecodedSamples {
+    clips: HashMap<PathBuf, Arc<SamplerClip>>,
+    bytes: usize,
+}
+
+impl DecodedSamples {
+    /// A big library must not fill the memory: past this the job starts over with an empty store.
+    const CAP_BYTES: usize = 256 * 1024 * 1024;
+
+    fn load(&mut self, path: &Path) -> Result<Arc<SamplerClip>, String> {
+        if let Some(clip) = self.clips.get(path) {
+            return Ok(clip.clone());
+        }
+        let AudioClip { samples, channels, sample_rate } = Arc::unwrap_or_clone(dawsu_audio::decode(path)?);
+        let clip = Arc::new(SamplerClip { samples, channels: channels as u16, sample_rate });
+        let bytes = size_of_val(clip.samples.as_slice());
+        if self.bytes + bytes > Self::CAP_BYTES {
+            self.clips.clear();
+            self.bytes = 0;
+        }
+        self.bytes += bytes;
+        self.clips.insert(path.to_path_buf(), clip.clone());
+        Ok(clip)
+    }
 }
 
 pub(crate) fn render_soundfont_chord(
@@ -75,12 +100,13 @@ pub(crate) fn render_soundfont_chord(
     velocity: u8,
     duration_ms: f64,
     sample_rate: u32,
+    decoded: &mut DecodedSamples,
 ) -> Result<Vec<f32>, String> {
     let notes: Vec<SamplerNote> = pitches
         .iter()
         .map(|&pitch| SamplerNote { start_ms: 0.0, duration_ms: duration_ms.clamp(20.0, 4000.0), pitch, velocity: velocity.clamp(1, 127) })
         .collect();
-    let audio = instrument.render_notes_with(preset_index, &notes, sample_rate, decode_sfz_sample)?;
+    let audio = instrument.render_notes_with(preset_index, &notes, sample_rate, |path| decoded.load(path))?;
     Ok(audio.samples)
 }
 
@@ -98,7 +124,8 @@ pub(crate) fn audition_soundfont_note(
     duration_ms: f64,
 ) -> Result<(), String> {
     let inst = load_cached_soundfont(app, path)?;
-    let samples = render_soundfont_chord(&inst, preset_index, &[pitch.min(127)], velocity.clamp(1, 127), duration_ms, KEYSOUND_RENDER_RATE)?;
+    let samples =
+        render_soundfont_chord(&inst, preset_index, &[pitch.min(127)], velocity.clamp(1, 127), duration_ms, KEYSOUND_RENDER_RATE, &mut Default::default())?;
     if samples.is_empty() {
         return Err("No playable sample mapped to that key in this SoundFont.".into());
     }
@@ -132,6 +159,7 @@ pub(crate) fn reset_for_map(app: &mut Application, map_path: Option<&Path>) {
     let audio_hint = map_path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     app.keysound.keysounds = KeysoundProject::new(audio_hint, "Keysounds");
     app.keysound.keysound_history = KeysoundUndoHistory::default();
+    app.keysound.keysound_live.forget_samples();
 
     if let Some(path) = map_path {
         let bound = default_dawsuks_path_for(&app.shell.data_root, path);

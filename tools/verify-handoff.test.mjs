@@ -168,7 +168,7 @@ test("tools/verify-handoff.mjs --ui-only --with-everyday skips Clippy, Rust test
   assert.equal(res.status, 0, `expected exit 0, got ${res.status}: ${res.stderr}`);
   assert.match(res.stdout, /\[SKIP\] Clippy lints/);
   assert.match(res.stdout, /\[SKIP\] Rust tests/);
-  assert.match(res.stdout, /\[SKIP\] Editor build \(cargo build -p dawsu-native --locked\)/);
+  assert.match(res.stdout, /\[SKIP\] Editor build \(cargo build -p dawsu-native --profile test --locked\)/);
   assert.match(res.stdout, /\[SKIP\] Everyday check \(manual native checklist\)/);
   for (const check of [...FEATURE_OFF_CHECKS, ...featureOnChecks()]) {
     assert.ok(res.stdout.includes(`[SKIP] ${check.label}`), `expected SKIP for ${check.label}`);
@@ -196,11 +196,11 @@ test("the full gate lints and tests the GUI Test Helper with its feature on", ()
   const scope = "-p dawsu-native -p dawsu-test-helper --features dawsu-native/test-helper";
   const helperTests = "-p dawsu-native --features dawsu-native/test-helper --locked --no-fail-fast helper";
   assert.deepEqual(featureOnChecks().map(check => check.args.join(" ")), [
-    `clippy ${scope} --all-targets --locked -- -D warnings`,
+    `clippy -p dawsu-application ${scope} --all-targets --locked -- -D warnings`,
     `test ${helperTests}`,
   ]);
   assert.deepEqual(featureOnChecks({ nextest: true }).map(check => check.args.join(" ")), [
-    `clippy ${scope} --all-targets --locked -- -D warnings`,
+    `clippy -p dawsu-application ${scope} --all-targets --locked -- -D warnings`,
     `nextest run ${helperTests}`,
   ]);
   for (const check of [...featureOnChecks(), ...featureOnChecks({ nextest: true })]) {
@@ -411,7 +411,7 @@ test("rustSteps keeps every step in full mode and narrows only the slow ones", (
   const helper = featureOnChecks({ nextest: true }).map(check => check.args.join(" "));
   const off = FEATURE_OFF_CHECKS.map(check => check.args.join(" "));
   const clippy = "clippy --workspace --all-targets --locked -- -D warnings";
-  assert.deepEqual(commands({}), [clippy, "nextest run --workspace --locked --no-fail-fast", "build -p dawsu-native --locked", ...off, ...helper]);
+  assert.deepEqual(commands({}), [clippy, "nextest run --workspace --locked --no-fail-fast", "build -p dawsu-native --profile test --locked", ...off, ...helper]);
   const affected = ["dawsu-application", "dawsu-native", "dawsu-test-support"];
   const structure = "nextest run -p dawsu-test-support --locked --no-fail-fast";
   const tests = "nextest run -p dawsu-application -p dawsu-native --locked --no-fail-fast";

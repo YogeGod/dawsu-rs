@@ -164,6 +164,7 @@ impl Application {
                 cached_listen_version: 0,
                 playback_start: 0.0,
                 playhead_seek_revision: 0,
+                bus_gain_revision: 0,
                 simulated_playing: None,
                 return_position: 0.0,
                 last_endpoint_jump: None,
@@ -227,6 +228,7 @@ impl Application {
                 autosave_last: None,
                 autosave_generation: 0,
                 autosave_error_logged: false,
+                known_offers: Default::default(),
                 #[cfg(test)]
                 autosave_write_hold: None,
             },

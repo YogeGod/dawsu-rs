@@ -503,8 +503,7 @@ pub(super) fn master(ui: &mut egui::Ui, r: Rect, app: &mut Application, mixer: &
     let (next, commit) = fader_in_rect(ui, fader, ("master", "Master"), gain, (0.2, 1.), peaks, false);
     let typed = volume::readout(ui, level, ui.scope_id().with("master-db"), "Master", gain, (0.2, 1.), if wide { 12. } else { 10. });
     if let Some(g) = typed.or(next) {
-        app.update_preferences(|prefs| prefs.master_gain = g.clamp(0.2, 1.) as f32);
-        app.gains_changed();
+        app.set_bus_gain(|prefs| prefs.master_gain = g.clamp(0.2, 1.) as f32);
     }
     if commit || typed.is_some() {
         app.save_preferences();

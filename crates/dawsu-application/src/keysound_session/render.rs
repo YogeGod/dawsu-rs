@@ -1,7 +1,7 @@
 //! Keysound sample rendering, moved out of `keysound_session.rs`: the MIDI events for one
 //! sample, and the SoundFont, VST3 and built-in synth renders of the sample manifest.
 
-use super::{KEYSOUND_RENDER_RATE, load_cached_soundfont, render_soundfont_chord};
+use super::{DecodedSamples, KEYSOUND_RENDER_RATE, load_cached_soundfont, render_soundfont_chord};
 use crate::Application;
 use crate::async_jobs::vst3_remember::is_vst3_path;
 use crate::bounce_plan::BounceCancelToken;
@@ -129,6 +129,7 @@ pub(crate) type RenderedManifestClips = (Vec<Vec<f32>>, Vec<(PathBuf, Arc<Sample
 pub(crate) fn render_manifest_clips_standalone(job: &PreparedKeysoundRenderJob, cancel: &BounceCancelToken) -> Result<RenderedManifestClips, String> {
     let mut clips: Vec<Option<Vec<f32>>> = vec![None; job.manifest.len()];
     let mut newly_loaded_sf = Vec::new();
+    let mut decoded = DecodedSamples::default();
     for (indices, target) in job.track_targets.values() {
         if cancel.is_cancelled() {
             return Err("Render cancelled.".into());
@@ -148,8 +149,15 @@ pub(crate) fn render_manifest_clips_standalone(job: &PreparedKeysoundRenderJob, 
                         return Err("Render cancelled.".into());
                     }
                     let entry = &job.manifest[idx];
-                    let samples =
-                        render_soundfont_chord(&instrument, *preset_index, &entry.chord_pitches, entry.velocity, entry.duration_ms, KEYSOUND_RENDER_RATE)?;
+                    let samples = render_soundfont_chord(
+                        &instrument,
+                        *preset_index,
+                        &entry.chord_pitches,
+                        entry.velocity,
+                        entry.duration_ms,
+                        KEYSOUND_RENDER_RATE,
+                        &mut decoded,
+                    )?;
                     clips[idx] = Some(if samples.is_empty() {
                         synth_chord_clip(&entry.chord_pitches, entry.velocity, entry.duration_ms).samples.clone()
                     } else {
@@ -219,6 +227,7 @@ pub(super) fn chord_midi_events(channel: u8, pitches: &[u8], velocity: u8, durat
 /// falling back to the built-in synth only for unassigned tracks or when the sidecar is unavailable.
 pub(crate) fn render_manifest_clips(app: &mut Application, manifest: &[SampleManifestEntry], cancel: &BounceCancelToken) -> Result<Vec<Vec<f32>>, String> {
     let mut clips: Vec<Option<Vec<f32>>> = vec![None; manifest.len()];
+    let mut decoded = DecodedSamples::default();
     let mut by_track: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
     for (idx, entry) in manifest.iter().enumerate() {
         by_track.entry(entry.track_id).or_default().push(idx);
@@ -251,7 +260,15 @@ pub(crate) fn render_manifest_clips(app: &mut Application, manifest: &[SampleMan
                     return Err("Render cancelled.".into());
                 }
                 let entry = &manifest[idx];
-                let samples = render_soundfont_chord(&instrument, preset_index, &entry.chord_pitches, entry.velocity, entry.duration_ms, KEYSOUND_RENDER_RATE)?;
+                let samples = render_soundfont_chord(
+                    &instrument,
+                    preset_index,
+                    &entry.chord_pitches,
+                    entry.velocity,
+                    entry.duration_ms,
+                    KEYSOUND_RENDER_RATE,
+                    &mut decoded,
+                )?;
                 clips[idx] =
                     Some(if samples.is_empty() { synth_chord_clip(&entry.chord_pitches, entry.velocity, entry.duration_ms).samples.clone() } else { samples });
             }
