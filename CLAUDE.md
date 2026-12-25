@@ -3,7 +3,10 @@
 # dawsu-rs — Agent Operating Manual
 
 Windows Rust + egui 0.37 osu! hitsounding & keysounding DAW (GitHub `YogeGod/dawsu-rs`; local checkout path in `AGENTS.local.md`). The UI app is `apps/native` (package `dawsu-native`).
-Model policy: Opus 5.6 (`opus`) for all slices and subagents (`medium` default effort; `high` on complex DSP/rendering slices; `low` on `crate-scout`). Plan and PR reviews: Opus 5.6 at `xhigh` in a fresh session (owner, 2026-12-22).
+Model policy (owner, 2026-12-25):
+- **Orchestrator** (the thread the owner talks to, at max effort): plans, evaluates and analyses. It hands over the code and the reviews.
+- **Code:** Opus 5.6 (`opus`) agents at `medium`, never higher (`low` on `crate-scout`). Code that decides what a sound is, and listening tests: GPT-6.3 Astra (see `AGENTS.md`, Listening test).
+- **Plan and PR reviews:** one fresh Gemini 4 Neon agent at `xhigh`. GPT-6.3 Astra at `xhigh` reviews next to it only when the change is complex and has a wide reach, and takes over when Neon has no usage left. Two reviewers at once count as one review.
 
 ## Build & Verify Commands (Prefer Targeted Crate Scope)
 On the owner's PC, run these through the build line (see Owner rules). Leave out the two check commands when the tests compile the same crates.
