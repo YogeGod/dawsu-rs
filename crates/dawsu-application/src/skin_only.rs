@@ -208,7 +208,7 @@ mod tests {
         let mut app = Application::headless();
         app.shell.preferences.default_samples = defaults;
         app.request_open(map);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(std::time::Instant::now() < deadline, "open job timed out");
@@ -219,7 +219,7 @@ mod tests {
     }
 
     fn settle(app: &mut Application) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(std::time::Instant::now() < deadline, "job timed out");

@@ -36,7 +36,7 @@ fn root_input() -> RawInput {
 
 /// Runs ROOT passes until `ready` holds for the helper, or panics after 3 s.
 fn run_until(ctx: &egui::Context, what: &str, mut ready: impl FnMut(&Helper) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         let _ = run(ctx, root_input());
         if ready(&ctx.plugin::<HelperPlugin>().lock().helper()) {
@@ -203,7 +203,7 @@ fn the_worker_says_hello_on_start_and_stops_on_exit() {
     let root = scratch.path("test-helper");
     let ctx = context_with_helper(root.clone(), false);
     let alive = ctx.plugin::<HelperPlugin>().lock().helper().worker_alive();
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !outbox_kinds(&root).contains(&"hello".to_owned()) {
         assert!(Instant::now() < deadline, "no hello in {:?}", outbox_kinds(&root));
         std::thread::sleep(Duration::from_millis(10));
@@ -220,7 +220,7 @@ fn a_second_window_turns_its_channel_off() {
     let scratch = Scratch::new("helper-second-window");
     let root = scratch.path("test-helper");
     let first = context_with_helper(root.clone(), false);
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !outbox_kinds(&root).contains(&"hello".to_owned()) {
         assert!(Instant::now() < deadline, "first window never started");
         std::thread::sleep(Duration::from_millis(10));
@@ -255,7 +255,7 @@ fn design_tokens_are_written_by_the_worker_not_the_egui_thread() {
     // Control: a worker that owns the channel writes a readable file.
     let ctx = context_with_helper(root.clone(), false);
     let _ = run(&ctx, root_input());
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !root.join(TOKENS_FILE).is_file() {
         assert!(Instant::now() < deadline, "the worker never wrote {TOKENS_FILE}");
         std::thread::sleep(Duration::from_millis(10));
@@ -473,7 +473,7 @@ fn drag_mascot(h: &mut egui_kittest::Harness<'_>, from: egui::Pos2, to: egui::Po
 /// Steps the harness until `ready` holds; panics after 10 s (the worker shares the machine with
 /// every other test of the run).
 fn step_harness_until(h: &mut egui_kittest::Harness<'_>, what: &str, mut ready: impl FnMut(&mut egui_kittest::Harness<'_>) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         h.step();
         if ready(h) {

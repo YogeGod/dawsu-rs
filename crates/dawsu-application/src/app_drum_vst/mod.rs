@@ -48,7 +48,7 @@ mod tests {
         std::fs::write(&osu, MAP).unwrap();
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.request_open(osu.clone());
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "open job timed out");
@@ -571,7 +571,7 @@ mod osu_name_tests {
     }
 
     fn wait(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "job timed out");

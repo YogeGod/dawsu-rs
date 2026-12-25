@@ -835,7 +835,7 @@ SliderTickRate: 1
     }
 
     fn wait_idle(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "timed out waiting for app job");
@@ -945,7 +945,7 @@ SliderTickRate: 1
 
         // Trigger off-thread Live Sync disk parse and poll until the 3-way merge commits.
         app.spawn_live_sync_disk_parse();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.document_generation() == gen_before {
             app.poll();
             assert!(Instant::now() < deadline, "timed out waiting for live sync merge");

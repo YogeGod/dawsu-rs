@@ -10,7 +10,6 @@ mod corpus_sweep;
 mod cut_off_card;
 mod cycle_ruler;
 mod default_mode_and_sliders;
-mod design_gallery;
 mod drum_guides;
 mod drum_map_setup;
 mod drum_pieces;
@@ -90,8 +89,6 @@ mod test_helper_report;
 mod test_helper_send;
 #[cfg(feature = "beta-helper")]
 mod test_helper_settings;
-#[cfg(feature = "test-helper")]
-mod test_helper_shots;
 mod timeline_inspector_edit;
 mod to_osu;
 mod toolbar_collapse;
@@ -106,7 +103,6 @@ mod volume_line_toggle;
 mod wave1_bugs;
 mod wave2_layout;
 mod zoom_sliders;
-mod zz_redesign_fix_shots;
 mod zz_screenshot_capture;
 
 use crate::{Native, theme, updater};
@@ -366,7 +362,8 @@ SliderTickRate:1
 /// Steps `harness` frames until `ready(native)` becomes true or `timeout` elapses.
 /// Spins with `yield_now()` before backing off to `1 ms` sleeps (zero fixed sleeps).
 pub(crate) fn step_until(harness: &mut Harness<'_, Native>, timeout: Duration, mut ready: impl FnMut(&Native) -> bool) {
-    let deadline = Instant::now() + timeout;
+    // At least a minute: a busy build computer is slow, and a test that passes does not wait longer.
+    let deadline = Instant::now() + timeout.max(Duration::from_secs(60));
     let mut spins = 0u32;
     loop {
         harness.step();

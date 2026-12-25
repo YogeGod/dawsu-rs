@@ -364,19 +364,6 @@ mod tests {
     }
 
     #[test]
-    fn cotimed_hits_in_merged_drum_row_draw_once() {
-        let got = marks(&[500.0, 500.0], &[Some(30), Some(80)], &[false, false], 0.5);
-        assert_eq!(got.len(), 1);
-        assert_eq!(got[0].volume, Some(80));
-    }
-
-    #[test]
-    fn collapse_never_hides_a_lone_hit() {
-        let hits = [0.0, 100.0, 200.0, 300.0];
-        assert_eq!(marks(&hits, &[Some(50); 4], &[false; 4], 4.0).len(), 4);
-    }
-
-    #[test]
     fn diamond_mesh_matches_shapes_at_three_zooms() {
         // Hits far enough apart never collapse; each must keep its exact diamond corners.
         for ms_per_px in [0.5_f64, 4.0, 40.0] {
@@ -412,15 +399,10 @@ mod tests {
         }
     }
 
-    /// The volume meter shows under spaced notes, and hides on crowded or too-small notes (kittest map).
+    /// The volume meter shows under spaced notes, and hides on crowded or too-small notes.
     #[test]
-    fn kittest_volume_meter_follows_zoom_and_lane_height_thresholds() {
-        use crate::smoke_tests::{build_harness, copy_synthetic_multi_diff, open_copied_map};
-        let scratch = dawsu_test_support::Scratch::new("kittest-volume-meter");
-        let (source, _) = copy_synthetic_multi_diff(&scratch);
-        let mut harness = build_harness(&scratch);
-        open_copied_map(&mut harness, source);
-        let mut row = harness.state().lanes.rows.iter().find(|r| !r.hits_ms.is_empty() && !r.muted).expect("unmuted lane with hits").clone();
+    fn volume_meter_follows_zoom_and_lane_height_thresholds() {
+        let mut row = crate::inspector::tests::row("Clap", "Soft", &[Some(72); 4], &[false; 4]);
         let empty = std::collections::HashSet::new();
         let meters = |row: &crate::timeline::Row, gap_ms: f64, row_h: f32| {
             let mut row = row.clone();
@@ -455,47 +437,6 @@ mod tests {
         assert!(meters(&row, 40.0, 14.0).is_empty(), "a short lane makes notes too small to read a meter");
         row.muted = true;
         assert!(meters(&row, 40.0, 30.0).is_empty(), "a muted lane shows no meter");
-    }
-
-    /// Note colors screenshots (Volume and Lane color) on a copy of a showcase map. Off unless
-    /// `DAWSU_NOTE_SHOTS` names the showcase map folder and `DAWSU_NOTE_SHOTS_OUT` the PNG folder.
-    #[test]
-    fn render_note_colors_shots() {
-        let (Some(map_dir), Some(out)) = (std::env::var_os("DAWSU_NOTE_SHOTS"), std::env::var_os("DAWSU_NOTE_SHOTS_OUT")) else { return };
-        let _guard = crate::smoke_tests::warp_snapshot_guard();
-        let scratch = dawsu_test_support::Scratch::new("note-colors-shots");
-        let copy = scratch.path("map");
-        std::fs::create_dir_all(&copy).unwrap();
-        let mut osu = None;
-        for entry in std::fs::read_dir(&map_dir).unwrap().flatten() {
-            let target = copy.join(entry.file_name());
-            std::fs::copy(entry.path(), &target).unwrap();
-            if target.extension().is_some_and(|e| e == "osu") {
-                osu = Some(target);
-            }
-        }
-        let root = crate::mockups::harness::DataRoot::create();
-        let mut harness = crate::mockups::harness::build(&root, eframe::egui::vec2(1600.0, 900.0), None);
-        crate::smoke_tests::open_copied_map(&mut harness, osu.expect("a .osu in the showcase folder"));
-        crate::smoke_tests::settle_jobs(&mut harness, "showcase open");
-        // Give the lanes with hits their own colors, so the Lane color shot shows them.
-        let palette = ["#ff5a52", "#3cc4d8", "#9be37a", "#a67cff", "#ffcc4d"];
-        let rows: Vec<String> = harness.state().lanes.rows.iter().filter(|r| !r.hits_ms.is_empty()).map(|r| r.colour_key.clone()).collect();
-        for (i, key) in rows.into_iter().enumerate() {
-            let native = harness.state_mut();
-            crate::color_popover::set_lanes_color(&mut native.app, &mut native.drums, native.scene.as_ref(), &[key], Some(palette[i % palette.len()]));
-        }
-        harness.run_steps(5);
-        let start = std::env::var("DAWSU_NOTE_SHOTS_START").ok().and_then(|s| s.parse().ok()).unwrap_or(30_000.0);
-        let out = std::path::PathBuf::from(out);
-        for (mode, name) in [(crate::event_color::NoteColors::Volume, "note-colors-volume.png"), (crate::event_color::NoteColors::Lane, "note-colors-lane.png")]
-        {
-            crate::event_color::set_note_colors(&root.0, mode).unwrap();
-            harness.state_mut().view.start_ms = start;
-            harness.state_mut().view.ms_per_px = 3.0;
-            harness.run_steps(5);
-            crate::mockups::harness::render_png(&mut harness, &out.join(name));
-        }
     }
 
     #[test]

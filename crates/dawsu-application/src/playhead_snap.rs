@@ -179,7 +179,7 @@ ApproachRate:9
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.request_open(map.clone());
         // Poll until loaded or the deadline passes; under load 1 s was too tight.
-        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
         loop {
             app.poll();
             if (app.document().is_some() && !app.is_busy()) || std::time::Instant::now() >= deadline {

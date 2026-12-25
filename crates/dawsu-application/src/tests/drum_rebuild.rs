@@ -128,7 +128,7 @@ pub(super) fn open_vst_diff(scratch: &Scratch) -> (Application, DrumView, PathBu
     let mut app = Application::headless_with_projects(scratch.path("data"));
     let hs = app.create_hitsound_diff(&insane, false, Some(HsStarterMode::Vst3Kit)).unwrap();
     app.request_open(hs.clone());
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline, "open timed out");

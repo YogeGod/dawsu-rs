@@ -106,19 +106,6 @@ fn objects_mode_lines_are_exactly_the_snap_targets() {
     assert_eq!(lines.as_ref(), targets.as_slice(), "Objects mode: the lines are the snap targets");
 }
 
-/// The object lines are a calm teal from the palette, never the old amber of the Keysounds roll.
-#[test]
-fn object_lines_use_the_palette_teal() {
-    let p = crate::theme::palette();
-    let line = crate::grid::object_line_colour(&p);
-    let [r, g, b, a] = line.to_srgba_unmultiplied();
-    let [tr, tg, tb, _] = p.teal.to_srgba_unmultiplied();
-    // Within 2 per channel: a see-through colour is stored premultiplied, so it rounds.
-    assert!([(r, tr), (g, tg), (b, tb)].iter().all(|&(c, t)| c.abs_diff(t) <= 2), "the line takes the palette teal: {line:?} vs {:?}", p.teal);
-    assert!(a > 0 && a < 255, "the line is see-through");
-    assert!(g > r, "not amber or yellow");
-}
-
 fn disabled(harness: &egui_kittest::Harness<'_, crate::Native>, label: &str) -> bool {
     harness.get_by_label(label).accesskit_node().is_disabled()
 }

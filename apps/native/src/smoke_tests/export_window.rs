@@ -47,7 +47,7 @@ pub(crate) fn open_first_row(harness: &mut Harness<'_, Native>) {
 pub(crate) fn ready(harness: &mut Harness<'_, Native>, label: &str) {
     // A change just made is seen first, or the button is still the one from before it.
     harness.run_steps(3);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while harness.query_by_role_and_label(Role::Button, label).is_none_or(|button| button.accesskit_node().is_disabled()) {
         let status = harness.state().app.export_status();
         assert!(Instant::now() < deadline, "{label:?} never got ready: {:?} {:?}", status.error, status.write_error);

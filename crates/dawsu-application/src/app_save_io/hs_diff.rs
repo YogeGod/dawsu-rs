@@ -378,7 +378,7 @@ mod tests {
 
     fn open(app: &mut Application, path: PathBuf) {
         app.request_open(path);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
@@ -532,7 +532,7 @@ mod tests {
         assert!(app.is_busy());
         app.cancel_job();
         drop(guard);
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);

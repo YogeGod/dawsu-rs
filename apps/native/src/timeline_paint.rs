@@ -977,38 +977,4 @@ mod tests {
         assert_eq!(harness.state().app.position_ms(), position, "the control does not seek");
         assert_eq!(harness.state().view.ms_per_px, ms_per_px, "Ctrl+Alt+wheel does not zoom the time axis");
     }
-
-    /// Song-waveform shot for before/after reviews (R-SONG-WAVE-CUBASE). Off by default: set
-    /// `DAWSU_WAVE_SHOT=<out.png>` and `DAWSU_WAVE_MAP=<mapset folder>`. The mapset folder is
-    /// copied into a scratch folder first, so the original stays untouched.
-    #[test]
-    fn render_song_waveform_shot() {
-        let (Ok(out), Ok(map_dir)) = (std::env::var("DAWSU_WAVE_SHOT"), std::env::var("DAWSU_WAVE_MAP")) else {
-            return;
-        };
-        let _guard = crate::smoke_tests::warp_snapshot_guard();
-        let scratch = dawsu_test_support::Scratch::new("song-wave-shot");
-        let copy = scratch.path("mapset");
-        std::fs::create_dir_all(&copy).expect("scratch mapset");
-        let mut osu = None;
-        for entry in std::fs::read_dir(&map_dir).expect("read mapset").flatten() {
-            if !entry.file_type().is_ok_and(|t| t.is_file()) {
-                continue;
-            }
-            let dst = copy.join(entry.file_name());
-            std::fs::copy(entry.path(), &dst).expect("copy mapset file");
-            if dst.extension().is_some_and(|e| e == "osu") && osu.is_none() {
-                osu = Some(dst);
-            }
-        }
-        let mut harness = crate::smoke_tests::build_harness(&scratch);
-        crate::smoke_tests::open_copied_map(&mut harness, osu.expect("an .osu in the mapset"));
-        crate::smoke_tests::step_until(&mut harness, std::time::Duration::from_secs(60), |n| !n.app.active_waveform().is_empty());
-        if let Some(at) = std::env::var("DAWSU_WAVE_AT_MS").ok().and_then(|v| v.parse::<f64>().ok()) {
-            harness.state_mut().view.start_ms = at;
-        }
-        harness.run_steps(10);
-        let img = harness.render().expect("wgpu render");
-        img.save(&out).expect("save png");
-    }
 }

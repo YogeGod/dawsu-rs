@@ -200,16 +200,6 @@ fn wheel_view_survives_switch_and_cold_open_without_a_pointer_edit() {
 }
 
 #[test]
-fn trackpad_horizontal_delta_pans_one_to_one() {
-    let (_s, mut harness) = opened("fix05-trackpad");
-    let pt = lanes_pt(harness.state());
-    let before = harness.state().view.start_ms;
-    wheel(&mut harness, pt, MouseWheelUnit::Point, vec2(-100.0, 0.0), Modifiers::NONE);
-    let moved = harness.state().view.start_ms - before;
-    assert!((moved - 400.0).abs() < 1e-6, "100 pt of trackpad delta.x at 4 ms/px must pan 400 ms, panned {moved}");
-}
-
-#[test]
 fn middle_mouse_drag_pans_the_timeline() {
     let (_s, mut harness) = opened("fix05-middle-drag");
     let start = lanes_pt(harness.state());

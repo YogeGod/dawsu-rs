@@ -20,7 +20,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const WAIT: Duration = Duration::from_secs(3);
+const WAIT: Duration = Duration::from_secs(60);
 
 /// A small app: a counter button, 40 rows in a scroll area scrolled to the middle, an optional
 /// modal, and the helper drawn at the end of the pass as `Native::finish_frame` does.

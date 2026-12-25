@@ -43,7 +43,7 @@ fn start_with_songs(size: egui::Vec2, mapsets: usize, recent: usize) -> (Scratch
         p.songs_folder = songs;
         p.recent = gone;
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while (mapsets > 0 && song_rows(&harness).is_empty()) || (mapsets == 0 && harness.query_by_label_contains("No mapsets found").is_none()) {
         assert!(std::time::Instant::now() < deadline, "the Songs search never answered");
         harness.run_steps(2);

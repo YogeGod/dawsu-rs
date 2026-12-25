@@ -234,30 +234,6 @@ fn the_wheel_zooms_and_moves_as_in_the_main_timeline() {
     assert!(own.state().look.ms_per_px < first.ms_per_px);
 }
 
-/// How long a frame takes with 5,000 hits on 8 lines. Run it by hand on a quiet computer:
-/// `cargo test --release -p dawsu-native export_hit_timeline_frame_time -- --ignored --nocapture`.
-#[test]
-#[ignore = "a measurement, not a check"]
-fn export_hit_timeline_frame_time() {
-    let fates = [Fate::Copied, Fate::Copied, Fate::Copied, Fate::DoesNotFit, Fate::NoObject];
-    let lines: Vec<Line> = (0..8).map(|l| line(&(l..5000).step_by(8).map(|i| (i as f64 * 60.0, fates[i % 5])).collect::<Vec<_>>())).collect();
-    let state = Shown { timeline: HitTimeline { lines, first_ms: 0.0, last_ms: 300_000.0 }, look: Look::default(), wheel: preset(false), asked: Vec::new() };
-    let mut harness = in_a_window(state);
-    for zoom in [1.0, 0.1] {
-        let reach = Reach::of(&harness.state().timeline, SONG);
-        harness.state_mut().look.zoom(0.0, zoom, reach);
-        let mut times: Vec<_> = (0..200)
-            .map(|_| {
-                let start = std::time::Instant::now();
-                harness.step();
-                start.elapsed()
-            })
-            .collect();
-        times.sort();
-        println!("5,000 hits, zoom {zoom}: median {:?}, 95% {:?}", times[100], times[190]);
-    }
-}
-
 /// A click on a mark goes to its time, a click beside the marks to the time there.
 #[test]
 fn a_click_goes_to_the_time() {

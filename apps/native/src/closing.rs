@@ -171,7 +171,7 @@ mod tests {
     }
 
     fn poll_until(app: &mut Application, done: impl Fn(&Application) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while !done(app) {
             assert!(Instant::now() < deadline, "timed out polling the app");
             app.poll();

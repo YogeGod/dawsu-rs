@@ -174,7 +174,7 @@ mod tests {
         fs::remove_file(original).unwrap();
         let mut app = Application::headless_with_projects(data);
         let wait = |app: &mut Application| {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
             while app.jobs.busy {
                 app.poll();
                 assert!(std::time::Instant::now() < deadline);

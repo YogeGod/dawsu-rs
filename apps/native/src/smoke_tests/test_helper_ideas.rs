@@ -22,7 +22,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-const WAIT: Duration = Duration::from_secs(5);
+const WAIT: Duration = Duration::from_secs(60);
 
 fn panel_rect(h: &Harness<'_, Native>) -> egui::Rect {
     h.ctx.memory(|m| m.area_rect(panel_area_id())).expect("panel shown")

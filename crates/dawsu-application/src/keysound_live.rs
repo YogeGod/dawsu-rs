@@ -837,7 +837,7 @@ mod tests {
         app.live_keysound_note_off(Some(tid), 60);
 
         // Background worker populates both soundfont_cache and sfz_clip_cache during poll().
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while !app.keysound.keysound_history.soundfont_cache.contains_key(&sfz_path)
             || !app.keysound.keysound_live.sfz_clip_cache.lock().unwrap().contains_key(&wav_path)
         {

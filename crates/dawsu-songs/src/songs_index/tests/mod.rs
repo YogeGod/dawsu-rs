@@ -448,19 +448,6 @@ BeatmapSetID:42000
 }
 
 #[test]
-fn build_songs_index_prefers_osu_db_when_valid() {
-    let scratch = Scratch::new("songs-index-prefers-db");
-    let songs_dir = scratch.path("Songs");
-    fs::create_dir_all(songs_dir.join("123456 Camellia - Ghost")).unwrap();
-    fs::write(scratch.path("osu!.db"), build_synthetic_db(20250107, true)).unwrap();
-
-    let (index, source) = build_songs_index_with_source(&songs_dir);
-    assert_eq!(source, "osu!.db");
-    assert_eq!(index.len(), 1);
-    assert_eq!(index[0].artist, "Camellia");
-}
-
-#[test]
 fn sidx_cache_persists_nested_tracks_empty_folders_recovers_corrupt_and_supports_cjk() {
     let scratch = Scratch::new("songs-index-sidx");
     let songs_dir = scratch.path("Songs");

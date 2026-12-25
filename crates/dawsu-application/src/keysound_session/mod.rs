@@ -320,7 +320,7 @@ mod tests {
         app.request_open(map_path);
         poll_until_idle(&mut app);
         // Open launches a separate capture. Synchronous generation now refuses a contended lock.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while !app.has_original_snapshot() {
             assert!(std::time::Instant::now() < deadline, "opening snapshot did not finish");
             std::thread::sleep(std::time::Duration::from_millis(2));
@@ -345,7 +345,7 @@ mod tests {
         }
         assert_eq!(names(), before);
         drop(reservation);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         loop {
             app.poll();
             if let Some(result) = app.take_keysounds_bounce_result() {

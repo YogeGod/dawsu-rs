@@ -351,7 +351,7 @@ mod tests {
         start_installed_scan(&mut state, vec![dir]);
         assert!(state.scan_rx.is_some());
         assert_eq!(state.status, "Scanning VST3 folder…");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while poll_installed_scan(&mut state) {
             assert!(std::time::Instant::now() < deadline, "background scan should finish");
             std::thread::sleep(std::time::Duration::from_millis(5));

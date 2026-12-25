@@ -284,7 +284,7 @@ mod tests {
         std::fs::write(&map, raw).unwrap();
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.request_open(map.clone());
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
@@ -470,7 +470,7 @@ mod tests {
         let flattened = VolumeEnvelope::new(vec![VolumePoint { time_ms: 0, volume: 80, curve: CurveKind::Step }]);
         assert!(app.apply_editor_volume_line(flattened.clone(), "Delete volume node"));
         app.save();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
@@ -542,7 +542,7 @@ mod tests {
 
         let save_and_wait = |app: &mut Application| {
             app.save();
-            let deadline = Instant::now() + Duration::from_secs(10);
+            let deadline = Instant::now() + Duration::from_secs(60);
             while app.jobs.busy {
                 app.poll();
                 assert!(Instant::now() < deadline);

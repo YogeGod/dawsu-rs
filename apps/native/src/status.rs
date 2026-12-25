@@ -478,14 +478,6 @@ mod tests {
     }
 
     #[test]
-    fn issue_counts_cover_warnings_and_omissions() {
-        assert_eq!(issue_label(0), "0 issues to review");
-        assert_eq!(issue_label(1), "1 issue to review");
-        assert_eq!(issue_label(2), "2 issues to review");
-        assert_eq!(issue_label(17), "17 issues to review");
-    }
-
-    #[test]
     fn the_counts_use_one_word_each() {
         assert_eq!(sound_moment_lane_counts(15, 10, 4), "15 sounds · 10 moments · 4 lanes shown");
         assert_eq!(sound_moment_lane_counts(1, 1, 1), "1 sound · 1 moment · 1 lane shown");

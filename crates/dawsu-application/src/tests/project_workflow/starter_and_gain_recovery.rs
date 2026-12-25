@@ -367,7 +367,7 @@ fn recovery_copy_with_project_gain_recovery_preserves_working_edits_without_warn
     app.select_hit(HitKey { moment: 0, lane: normal.clone() }, false);
     app.selection_volume(35, false);
     app.save_with_backups(fixture.path("backups"));
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);
@@ -393,7 +393,7 @@ fn recovery_copy_with_project_gain_recovery_preserves_working_edits_without_warn
     reopened.playback.audio = None;
     reopened.doc_session.project_root = Some(sessions);
     reopened.restore_recovery(&offer.id).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while reopened.jobs.busy {
         reopened.poll();
         assert!(Instant::now() < deadline);

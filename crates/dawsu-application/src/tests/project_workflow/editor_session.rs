@@ -20,7 +20,7 @@ fn sample_added_to_open_map_is_playable_without_losing_edits_or_redo() {
     let wave = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40";
     std::fs::write(scratch.path(name), wave).unwrap();
     let lane = dawsu_hitsounding::rules::read_sample_file_name(name).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(4);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.clip_for_lane(&lane).is_none() {
         app.poll();
         assert!(Instant::now() < deadline, "new sample did not become playable");
@@ -275,7 +275,7 @@ fn new_hitsound_difficulty_opens_with_hs_mode_enabled_by_default() {
 
     app.new_diff("Hitsounds".into());
     let wait = |app: &mut Application| {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
@@ -315,7 +315,7 @@ fn reopened_hs_ownership_removes_only_created_circles_and_survives_undo() {
         app
     };
     let wait = |app: &mut Application| {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
@@ -360,7 +360,7 @@ fn reopened_hs_ownership_removes_only_created_circles_and_survives_undo() {
     let mut stale = launch();
     erase(&mut stale);
     stale.save_with_backups(scratch.path("backups"));
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while stale.jobs.busy {
         stale.poll();
         assert!(Instant::now() < deadline);
@@ -406,7 +406,7 @@ fn hs_save_mix_reopens_without_duplicate_project_hits() {
     // Save the loose hits once so the HS save must clear the now-materialised project rows.
     let save = |app: &mut Application| {
         app.save_with_backups(scratch.path("backups"));
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
@@ -516,7 +516,7 @@ fn legacy_clap_survives_edit_save_reopen_and_deletion() {
     app.selection_volume(77, false);
     app.save();
     let wait = |app: &mut Application| {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
@@ -558,7 +558,7 @@ fn session_conflict_keeps_the_outgoing_map_until_explicit_revert() {
     assert!(app.shell.error.take().unwrap().contains("changed on disk"));
     app.doc_session.revert_requested = true;
     app.confirm_revert();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);
@@ -599,7 +599,7 @@ fn reverting_reloads_disk_and_requires_an_explicit_confirm() {
     assert!(app.doc_session.revert_requested);
     assert!(app.is_dirty());
     app.confirm_revert();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);

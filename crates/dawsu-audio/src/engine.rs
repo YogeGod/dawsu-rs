@@ -776,7 +776,7 @@ mod tests {
     #[ignore = "opens Windows audio devices"]
     fn native_outputs_process_silent_transport_commands() {
         fn wait_for(condition: impl Fn() -> bool) {
-            let deadline = Instant::now() + Duration::from_secs(3);
+            let deadline = Instant::now() + Duration::from_secs(60);
             while !condition() {
                 assert!(Instant::now() < deadline, "audio worker did not process its command");
                 std::thread::sleep(Duration::from_millis(10));
@@ -814,7 +814,7 @@ mod tests {
     #[ignore = "opens Windows audio devices"]
     fn wasapi_low_latency_shared_mode_negotiates_low_latency_without_underruns() {
         fn wait_for(condition: impl Fn() -> bool) {
-            let deadline = Instant::now() + Duration::from_secs(3);
+            let deadline = Instant::now() + Duration::from_secs(60);
             while !condition() {
                 assert!(Instant::now() < deadline, "WASAPI worker did not process command");
                 std::thread::sleep(Duration::from_millis(5));

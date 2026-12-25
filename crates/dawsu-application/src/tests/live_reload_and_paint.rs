@@ -230,7 +230,8 @@ mod live_osu_reload_tests {
     fn a_folder_that_is_gone_gives_no_error_and_no_search() {
         let scratch = Scratch::new("live-osu-folder-gone");
         let (mut app, path, _) = renamed_map(&scratch);
-        std::fs::rename(path.parent().unwrap(), scratch.path("Songs/moved")).unwrap();
+        // Windows refuses while another program, such as the antivirus, still reads a file in it.
+        dawsu_foundation::safe_write::rename_waiting(path.parent().unwrap(), &scratch.path("Songs/moved")).unwrap();
         wait_until_gone_is_told(&mut app);
         assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         assert_eq!(app.shell.status, "This map's folder was moved or removed.");
@@ -556,7 +557,7 @@ mod draw_paint_stroke_tests {
         .unwrap();
         let mut app = Application::headless();
         app.request_open(path);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(std::time::Instant::now() < deadline, "open job timed out");

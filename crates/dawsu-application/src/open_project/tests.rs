@@ -948,52 +948,6 @@ fn a_plug_in_that_a_scan_finds_is_loaded_again() {
     assert!(app.plugins.drum_vst_loading, "it loads without opening the project again");
 }
 
-/// Run by hand: `cargo test -p dawsu-application --lib measure_ctrl_s_in_a_project -- --ignored --nocapture`.
-/// Shows how long Ctrl+S takes, and the longest time that it holds one frame.
-#[test]
-#[ignore = "a measurement with 300 MB of files"]
-fn measure_ctrl_s_in_a_project() {
-    for megabytes in [100_usize, 300] {
-        let desk = Desk::new("open-project-measure");
-        let folder = desk.map.parent().unwrap();
-        // Noise, the worst case for compressing, in as many files as a big mapset has.
-        let mut state = 1u64;
-        for i in 0..200 {
-            let noise: Vec<u8> = std::iter::repeat_with(|| {
-                state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-                (state >> 33) as u8
-            })
-            .take((megabytes << 20) / 200)
-            .collect();
-            std::fs::write(folder.join(format!("sound{i}.ogg")), noise).unwrap();
-        }
-        let mut app = desk.open(&desk.map);
-        let mut timed = |what: &str, run: &mut dyn FnMut(&mut Application)| {
-            let (start, mut frame) = (Instant::now(), (Duration::ZERO, String::new()));
-            let mut step = |app: &mut Application, run: &mut dyn FnMut(&mut Application)| {
-                let begin = Instant::now();
-                run(app);
-                if begin.elapsed() > frame.0 {
-                    frame = (begin.elapsed(), app.status().to_owned());
-                }
-            };
-            step(&mut app, run);
-            while app.is_mapset_busy() {
-                step(&mut app, &mut |app| app.poll());
-                std::thread::sleep(Duration::from_millis(1));
-            }
-            assert!(app.error().is_none(), "{:?}", app.error());
-            println!("{megabytes} MB, {what}: {:.1} s, longest frame {} ms ({})", start.elapsed().as_secs_f64(), frame.0.as_millis(), frame.1);
-        };
-        timed("Save project as", &mut |app| app.save_project_as(desk.target.clone()));
-        timed("Save after a change", &mut |app| {
-            add_clap(app);
-            app.save();
-        });
-        timed("the check before a close", &mut Application::check_project_now);
-    }
-}
-
 // Task 12: osu! features.
 
 #[test]

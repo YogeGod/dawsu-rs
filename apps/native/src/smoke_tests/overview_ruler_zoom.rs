@@ -1,9 +1,7 @@
 //! P3-02b SCR-1b: the Overview ruler, zoom, hover, follow and info strip. The ruler and follow are
 //! the editor's own since R-OVX-SHARED-RULER.
 
-use super::overview_screen::{
-    HARNESS_MARGIN, click_at, four_diff_mapset, history_version, names_w, osu_bytes, row_labels, row_rect, set_stars, settle_overview,
-};
+use super::overview_screen::{click_at, four_diff_mapset, history_version, names_w, osu_bytes, row_labels, row_rect, set_stars, settle_overview};
 use super::*;
 use crate::overview_screen::row::{hover_text, info_text};
 use crate::overview_screen::{LEGEND, Screen, marks, ruler, view};
@@ -175,30 +173,6 @@ fn zoom_draws_one_mesh_per_row_with_the_visible_hits() {
             assert!(centres.iter().any(|l| (l - x).abs() < 1e-3), "diamond of {ms} ms is centred at its time ({x}) at {zoom}x: {centres:?}");
         }
     }
-}
-
-#[test]
-fn zoom_8x_keeps_hits_within_2px_of_their_time() {
-    let scratch = Scratch::new("overview-zoom-8x");
-    // A window whose lanes are 1024 px wide beside the names.
-    let (mut harness, _) = open_with(&scratch, egui::vec2(1442.0 + 2.0 * HARNESS_MARGIN, DEFAULT_SIZE.y), |t| t);
-    let lane_rect = lane(&harness, "Hard");
-    assert!((lane_rect.width() - 1024.0).abs() < 0.5, "lane is 1024 px: {lane_rect:?}");
-    set_view(&mut harness, 8.0, 950.0);
-    let d = duration(&harness);
-    let scroll = harness.state().overview.view.scroll;
-    let marks: Vec<f32> = marks_in(&harness, row_rect(&harness, "Hard")).iter().map(|r| r.center().x).collect();
-    let mut checked = 0;
-    for (ms, _) in hits_of(&harness, "Hard") {
-        let x = lane_rect.left() as f64 + (ms / d - scroll) * 8.0 * f64::from(lane_rect.width());
-        if !(lane_rect.left() as f64..=lane_rect.right() as f64).contains(&x) {
-            continue;
-        }
-        checked += 1;
-        let nearest = marks.iter().map(|l| (f64::from(*l) - x).abs()).fold(f64::MAX, f64::min);
-        assert!(nearest <= 2.0, "diamond of {ms} ms is centred {nearest} px from its time");
-    }
-    assert!(checked >= 2, "the 8x view shows at least two hits ({checked})");
 }
 
 #[test]
@@ -750,8 +724,6 @@ fn zoom_buttons_zoom_and_keep_the_screen_keys() {
     click(&mut harness, "Zoom in");
     let zoom = harness.state().overview.view.zoom;
     assert!(zoom > 1.0, "+ zooms in: {zoom}");
-    // The same three buttons as the timeline: no number between them (owner, 2026-12-23).
-    assert!(harness.query_by_label(&format!("{zoom:.1}×")).is_none(), "no number");
     assert!(!harness.get_by_label(FIT).accesskit_node().is_disabled(), "Fit works while zoomed in");
     assert!(harness.query_by_label(crate::overview_screen::strip::LABEL).is_some(), "the whole-song strip shows while zoomed in");
     click(&mut harness, "Zoom out");

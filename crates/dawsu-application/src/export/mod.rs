@@ -86,7 +86,7 @@ mod tests {
     mod transaction_tests;
 
     fn wait_main(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         // A Direct write's clean-up reports after the write, from its worker.
         while app.jobs.busy || app.save_export.export.cleaning_up() {
             app.poll();
@@ -96,7 +96,7 @@ mod tests {
     }
 
     fn wait_preview(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             app.poll();
             let status = app.export_status();
@@ -112,7 +112,7 @@ mod tests {
     /// A reviewed write marks its own mixes as published, so this usually returns at once; it
     /// guards against a file the folder watch still has to take in.
     fn settle_folder_watch(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             let document = app.doc_session.document.as_ref().unwrap();
             let root = document.path.parent().unwrap();

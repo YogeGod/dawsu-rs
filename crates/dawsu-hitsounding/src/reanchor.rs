@@ -713,34 +713,6 @@ mod tests {
         assert_eq!(older.moments().iter().map(|m| m.hits().count()).collect::<Vec<_>>(), [0, 1, 1, 1]);
     }
 
-    /// Prints how long a merge of a big map takes with a full Undo list. Run it by hand, in release.
-    #[test]
-    #[ignore = "measures time"]
-    fn time_of_5000_objects_with_256_undo_steps() {
-        for sliders in [false, true] {
-            let object = |n: usize| match sliders && n.is_multiple_of(2) {
-                true => format!("100,192,{},2,0,L|240:192,1,35\r\n", 1000 + n * 200),
-                false => format!("256,192,{},1,0,0:0:0:0:\r\n", 1000 + n * 200),
-            };
-            let objects: String = (0..5000).map(object).collect();
-            let base = dec(&make_file(&objects));
-            let clap = hit(SampleSet::Normal, Hitsound::Clap);
-            let mut states = vec![base];
-            for n in 0..256 {
-                let mut next = states[n].clone();
-                next.add_hit(MomentId(n * 7), clap.clone());
-                states.push(next);
-            }
-            let incoming = dec(&make_file(&format!("256,192,500,1,0,0:0:0:0:\r\n{objects}")));
-            let start = std::time::Instant::now();
-            let mut reanchor = Reanchor::new(&incoming);
-            for state in &mut states {
-                reanchor.apply(state);
-            }
-            println!("5000 objects, sliders: {sliders}, 257 states: {:?}", start.elapsed());
-        }
-    }
-
     #[test]
     fn reanchor_remaps_object_ids_after_insertion_and_preserves_unsaved_hits() {
         let base_file = make_file("256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:\r\n");

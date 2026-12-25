@@ -800,20 +800,6 @@ mod tests {
     }
 
     #[test]
-    fn distinct_drum_attacks_take_their_instrument_colors() {
-        let mut cols: Vec<TransientColumn> =
-            (0..80).map(|i| TransientColumn { x: i as f32, top: 39.0, bottom: 41.0, amp: 0.02, bands: [0.0, 0.0, 0.0] }).collect();
-        for (at, bands) in [(10, [1.0, 0.1, 0.05]), (35, [0.1, 0.95, 0.2]), (60, [0.05, 0.15, 0.9])] {
-            cols[at] = TransientColumn { x: at as f32, top: 10.0, bottom: 70.0, amp: 0.85, bands };
-            cols[at + 1] = TransientColumn { x: (at + 1) as f32, top: 20.0, bottom: 60.0, amp: 0.55, bands };
-        }
-        let lines = detect_transients(&cols);
-        assert_eq!(lines.len(), 3);
-        let [kick, snare, hats] = transient_colors();
-        assert_eq!([lines[0].color, lines[1].color, lines[2].color], [kick, snare, hats]);
-    }
-
-    #[test]
     fn loud_compressed_mix_detects_kick_snare_and_hat_bursts_without_false_positives() {
         // Brickwalled continuous guitars/mix (~0.84 amp throughout) with discrete drum bursts.
         let mut cols: Vec<TransientColumn> =

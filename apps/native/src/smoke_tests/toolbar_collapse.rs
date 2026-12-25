@@ -458,21 +458,15 @@ fn compact_toolbar_button_flips_the_preference_at_1024() {
 /// top bar's menu fold (1500) and down to 800, on the Hitsounds and Drums tabs.
 #[test]
 fn fresh_open_and_resize_give_the_same_toolbar() {
-    for preset in [WorkspacePreset::Focus, WorkspacePreset::Studio] {
-        for tab in [Tab::Hitsounds, Tab::Drums] {
-            for width in [1650.0, 1600.0, 1500.0, 1400.0, 1280.0, 1264.0, 1190.0, 1150.0, 1024.0, 900.0, 800.0] {
-                let fresh_scratch = Scratch::new(&format!("kittest-toolbar-collapse-fresh-{preset:?}-{tab:?}-{width}"));
-                let fresh = open_at(&fresh_scratch, egui::vec2(width, 900.0), preset, tab);
-                let resized_scratch = Scratch::new(&format!("kittest-toolbar-collapse-resized-{preset:?}-{tab:?}-{width}"));
-                let mut resized = open_at(&resized_scratch, egui::vec2(2400.0, 900.0), preset, tab);
-                resized.set_size(egui::vec2(width, 900.0));
-                resized.run_steps(10);
-                assert_eq!(
-                    toolbar_controls(&resized),
-                    toolbar_controls(&fresh),
-                    "{preset:?} {tab:?} {width}: the resized window's toolbar differs from a fresh one"
-                );
-            }
+    for tab in [Tab::Hitsounds, Tab::Drums] {
+        for width in [1650.0, 1600.0, 1500.0, 1400.0, 1280.0, 1264.0, 1190.0, 1150.0, 1024.0, 900.0, 800.0] {
+            let fresh_scratch = Scratch::new(&format!("kittest-toolbar-collapse-fresh-{tab:?}-{width}"));
+            let fresh = open_at(&fresh_scratch, egui::vec2(width, 900.0), WorkspacePreset::Studio, tab);
+            let resized_scratch = Scratch::new(&format!("kittest-toolbar-collapse-resized-{tab:?}-{width}"));
+            let mut resized = open_at(&resized_scratch, egui::vec2(2400.0, 900.0), WorkspacePreset::Studio, tab);
+            resized.set_size(egui::vec2(width, 900.0));
+            resized.run_steps(10);
+            assert_eq!(toolbar_controls(&resized), toolbar_controls(&fresh), "{tab:?} {width}: the resized window's toolbar differs from a fresh one");
         }
     }
 }

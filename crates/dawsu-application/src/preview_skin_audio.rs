@@ -261,7 +261,7 @@ mod tests {
     }
 
     fn settle_preview_audio(app: &mut Application) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while app.playback.preview_skin_audio.is_active() {
             app.poll();
             assert!(std::time::Instant::now() < deadline, "preview skin audio job timed out");
@@ -270,7 +270,7 @@ mod tests {
     }
 
     fn settle_busy(app: &mut Application) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(std::time::Instant::now() < deadline, "busy job timed out");

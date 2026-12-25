@@ -336,7 +336,7 @@ mod tests {
     }
 
     fn wait_idle(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.is_busy() {
             app.poll();
             assert!(Instant::now() < deadline, "application stayed busy");
@@ -452,7 +452,7 @@ mod tests {
         assert!(!doc.composer.lanes.is_empty());
         assert!(!doc.composer.hitsounds().moments().is_empty());
 
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.is_song_loading() {
             app.poll();
             assert!(Instant::now() < deadline, "song decode did not settle");

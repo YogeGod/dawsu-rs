@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-const WAIT: Duration = Duration::from_secs(5);
+const WAIT: Duration = Duration::from_secs(60);
 
 /// Puts a fake picture source in the recorder; returns its log.
 fn install_fake<S>(h: &Harness<'_, S>, auto: bool) -> Arc<Mutex<FrameLog>> {

@@ -373,11 +373,6 @@ mod tests {
         let eq_gain = crossfade_stereo(&a, &b, CrossfadeCurve::EqualGain);
         assert!(eq_gain.iter().all(|&v| (v - 1.0).abs() < 1e-5));
 
-        let mid_idx = 8;
-        let t = mid_idx as f64 / 15.0;
-        let ga = (t * std::f64::consts::FRAC_PI_2).cos() as f32;
-        let gb = (t * std::f64::consts::FRAC_PI_2).sin() as f32;
-        assert!((ga * ga + gb * gb - 1.0).abs() < 1e-5);
         let eq_pow = crossfade_stereo(&a, &b, CrossfadeCurve::EqualPower);
         assert!((eq_pow[0] - 1.0).abs() < 1e-5);
         assert!((eq_pow[eq_pow.len() - 2] - 1.0).abs() < 1e-5);

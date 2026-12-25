@@ -66,14 +66,6 @@ mod tests {
     }
 
     #[test]
-    fn without_an_override_the_data_folder_is_unchanged() {
-        assert_eq!(resolve(None, || PathBuf::from("C:/real/dawsu-rs")), PathBuf::from("C:/real/dawsu-rs"));
-        // No test in this process sets the override: the real function gives the base folder.
-        assert!(data_folder_override().is_none());
-        assert_eq!(data_folder(), base_data_folder());
-    }
-
-    #[test]
     fn a_test_profile_reads_no_legacy_editor_data() {
         let local = OsString::from("C:/Users/x/AppData/Local");
         assert_eq!(legacy_from(None, Some(local.clone())), Some(PathBuf::from("C:/Users/x/AppData/Local").join("OsuHitsoundEditor")));

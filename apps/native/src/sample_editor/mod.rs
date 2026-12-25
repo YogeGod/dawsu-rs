@@ -577,7 +577,7 @@ mod tests {
     /// Steps frames until the background render is done and two more frames are drawn.
     fn settle(harness: &mut Harness<'static, State>) {
         harness.step();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while harness.state().0.sample_editor_snapshot().is_none_or(|s| s.rendering || s.metrics.is_none()) {
             harness.step();
             assert!(Instant::now() < deadline, "the sample render did not finish");

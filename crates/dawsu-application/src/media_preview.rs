@@ -429,7 +429,7 @@ mod tests {
     use std::time::Duration;
 
     fn wait_for_preview(app: &mut Application, expected_key: &str) -> MediaPreviewSnapshot {
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             app.poll();
             if let Some(snap) = app.media_preview_snapshot()

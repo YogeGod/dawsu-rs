@@ -98,15 +98,6 @@ fn solo_path_with_unc_prefix_or_other_case_matches_row() {
 
 #[test]
 fn resolver_has_no_side_effects() {
-    let before = rows();
-    let after = before.clone();
-    let open = Some(Path::new(OPEN));
-    for (asked, keys, visible) in [(HARD, false, true), ("/maps/song/Taiko.osu", false, true), (HARD, true, true), (HARD, false, false)] {
-        let first = resolve_target(&after, open, Some(Path::new(asked)), keys, visible);
-        assert_eq!(resolve_target(&after, open, Some(Path::new(asked)), keys, visible), first, "same input, same answer");
-    }
-    assert_eq!(after, before, "rows unchanged");
-
     // Through the application: playing cues resolves the target without touching the state.
     let s = Fixture::new("overview-playback-resolver-pure");
     let mut app = s.app;

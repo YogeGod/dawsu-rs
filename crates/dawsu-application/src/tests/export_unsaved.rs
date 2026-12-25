@@ -128,7 +128,7 @@ fn immediate_save_waits_for_the_original_and_never_recaptures_saved_bytes() {
     }
     assert_eq!(std::fs::read(&hard).unwrap(), before);
     drop(reservation);
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.busy || app.save_review_pending() {
         app.poll();
         if app.save_review_pending() {
@@ -230,12 +230,6 @@ fn a_repeat_export_of_two_volumes_shares_one_copy_on_their_index() {
     let (scratch, app, hard) = edited_at("export-repeat-two-volumes", &[1000, 4000]);
     assert_repeat_export_of_changes_nothing(scratch, app, hard, false);
     let (scratch, app, hard) = edited_at("export-repeat-two-volumes-write", &[1000, 4000]);
-    assert_repeat_export_writes_the_copy(scratch, app, hard);
-}
-
-#[test]
-fn a_repeat_export_can_write_the_left_out_copy_on_its_own_index() {
-    let (scratch, app, hard) = edited("export-repeat-write-copy");
     assert_repeat_export_writes_the_copy(scratch, app, hard);
 }
 

@@ -194,13 +194,14 @@ test("the full gate checks the workspace and the editor without default features
 // tested with its feature on, in the gate and in CI, or it is never checked.
 test("the full gate lints and tests the GUI Test Helper with its feature on", () => {
   const scope = "-p dawsu-native -p dawsu-test-helper --features dawsu-native/test-helper";
+  const helperTests = "-p dawsu-native --features dawsu-native/test-helper --locked --no-fail-fast helper";
   assert.deepEqual(featureOnChecks().map(check => check.args.join(" ")), [
     `clippy -p dawsu-application ${scope} --all-targets --locked -- -D warnings`,
-    `test ${scope} --locked --no-fail-fast`,
+    `test ${helperTests}`,
   ]);
   assert.deepEqual(featureOnChecks({ nextest: true }).map(check => check.args.join(" ")), [
     `clippy -p dawsu-application ${scope} --all-targets --locked -- -D warnings`,
-    `nextest run ${scope} --locked --no-fail-fast`,
+    `nextest run ${helperTests}`,
   ]);
   for (const check of [...featureOnChecks(), ...featureOnChecks({ nextest: true })]) {
     assert.ok(check.label.includes(`cargo ${check.args.join(" ")}`), `label names its command: ${check.label}`);
@@ -211,7 +212,7 @@ test("Windows and Linux are the active test targets while macOS is paused", () =
   const workflow = name => readFileSync(join(repoRoot, ".github", "workflows", name), "utf8");
   const checks = workflow("checks.yml");
   assert.match(checks, /^      - name: Format check\r?\n(?:        if: .+\r?\n)?        run: cargo fmt --all -- --check$/m);
-  assert.deepEqual(checks.match(/^\s*-?\s*os: .+$/gm)?.map(line => line.trim()), ["- os: windows-latest", "- os: ubuntu-22.04"]);
+  assert.deepEqual(checks.match(/^\s*-?\s*os: .+$/gm)?.map(line => line.trim()), ["- os: windows-latest", "- os: windows-latest", "- os: windows-latest", "- os: ubuntu-22.04", "- os: ubuntu-22.04"]);
   assert.deepEqual(checks.match(/runs-on: .+/g), ["runs-on: ${{ matrix.os }}"]);
   assert.doesNotMatch(checks.slice(checks.indexOf("- name: Format check")), /ubuntu-|macos-/);
 });
@@ -433,6 +434,11 @@ test("--auto stops after a failed format check, Clippy or structure test, and on
 
 test("GitHub runs every Rust step in full, so a narrowed local run is always completed there", () => {
   const checks = readFileSync(join(repoRoot, ".github", "workflows", "checks.yml"), "utf8");
+  // The two Windows computers together run every test, and each step belongs to a part that a computer has.
+  assert.deepEqual(checks.match(/slice: --partition .+/g), ["slice: --partition slice:1/2", "slice: --partition slice:2/2"]);
+  assert.deepEqual(new Set(checks.match(/(?<=matrix\.part == ')\w+/g)), new Set(["tests", "checks"]));
+  for (const os of ["windows-latest", "ubuntu-22.04"])
+    for (const part of ["tests", "checks"]) assert.match(checks, new RegExp(`- os: ${os}\\r?\\n            name: .+\\r?\\n            part: ${part}\\b`));
   for (const step of rustSteps({ nextest: true })) {
     assert.ok(checks.includes(`run: cargo ${step.args.join(" ")}`), `checks.yml has no step for ${step.label}`);
   }

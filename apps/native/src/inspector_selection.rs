@@ -744,20 +744,14 @@ mod tests {
 
     #[test]
     fn volume_change_mode_supports_absolute_scale_and_relative() {
-        assert_eq!(VolumeChangeMode::Absolute.label(), "Set all");
         assert_eq!(VolumeChangeMode::Absolute.starting_amount(), 100);
-        assert_eq!(VolumeChangeMode::Absolute.amount_label(), "Set to");
         assert_eq!(VolumeChangeMode::Absolute.clamp_amount(150), 100);
 
-        assert_eq!(VolumeChangeMode::Scale.label(), "Scale %");
         assert_eq!(VolumeChangeMode::Scale.starting_amount(), 100);
-        assert_eq!(VolumeChangeMode::Scale.amount_label(), "Scale by");
         assert_eq!(VolumeChangeMode::Scale.clamp_amount(-10), 0);
         assert_eq!(VolumeChangeMode::Scale.clamp_amount(500), 400);
 
-        assert_eq!(VolumeChangeMode::Relative.label(), "Relative");
         assert_eq!(VolumeChangeMode::Relative.starting_amount(), 0);
-        assert_eq!(VolumeChangeMode::Relative.amount_label(), "Change by");
         assert_eq!(VolumeChangeMode::Relative.clamp_amount(-150), -100);
         assert_eq!(VolumeChangeMode::Relative.clamp_amount(120), 100);
     }

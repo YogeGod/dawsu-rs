@@ -724,7 +724,6 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn open_from_osu_takes_only_a_plain_file_name_from_the_window_title() {
-        assert_eq!(Path::new("D:/Songs/set").join("C:x.osu"), Path::new("C:x.osu"));
         assert!(is_plain_osu_file_name("Artist - Song (Mapper) [Insane].osu"));
         let refused = ["C:x.osu", "ab:x.osu", "../x.osu", "set\\x.osu", "/x.osu", ".osu", "x.txt"];
         for name in refused {

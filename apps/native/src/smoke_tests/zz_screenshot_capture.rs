@@ -1,7 +1,7 @@
 //! Retakes the README and wiki screenshots (`docs/screenshots/*.png`) headless (STUDIO-SHOTS-1).
 //!
-//! Off by default: every test returns at once unless `DAWSU_SHOTS=1`. Retake all of them:
-//! `DAWSU_SHOTS=1 cargo test -p dawsu-native --lib zz_screenshot_capture`
+//! Off by default (`#[ignore]`), and every test returns at once unless `DAWSU_SHOTS=1`. Retake all:
+//! `DAWSU_SHOTS=1 cargo test -p dawsu-native --lib zz_screenshot_capture -- --ignored`
 //!
 //! Each test renders the real `Native::draw_ui` with `egui_kittest`'s `wgpu` feature
 //! (`Harness::render`), on the bundled practice mapset, and crops the 8 px outer margin of the
@@ -53,6 +53,7 @@ fn to_editor(harness: &mut Harness<'_, Native>) {
 }
 
 #[test]
+#[ignore = "makes a picture, checks nothing"]
 fn render_start_screen() {
     if !enabled() {
         return;
@@ -67,6 +68,7 @@ fn render_start_screen() {
 /// The README's song list: the ranked mapsets of a real Songs folder, which is only read. Set
 /// `DAWSU_SHOTS_SONGS` to that folder; without it the picture stays as it is.
 #[test]
+#[ignore = "makes a picture, checks nothing"]
 fn render_readme_song_list() {
     let Ok(songs) = std::env::var("DAWSU_SHOTS_SONGS") else { return };
     if !enabled() {
@@ -103,6 +105,7 @@ fn render_readme_song_list() {
 
 /// The README's Overview, with a made-up song of the gallery.
 #[test]
+#[ignore = "makes a picture, checks nothing"]
 fn render_readme_overview() {
     if !enabled() {
         return;
@@ -115,6 +118,7 @@ fn render_readme_overview() {
 }
 
 #[test]
+#[ignore = "makes a picture, checks nothing"]
 fn render_timeline_editor() {
     if !enabled() {
         return;
@@ -128,6 +132,7 @@ fn render_timeline_editor() {
 }
 
 #[test]
+#[ignore = "makes a picture, checks nothing"]
 fn render_export_review() {
     if !enabled() {
         return;
@@ -143,6 +148,7 @@ fn render_export_review() {
 }
 
 #[test]
+#[ignore = "makes a picture, checks nothing"]
 fn render_shared_base() {
     if !enabled() {
         return;
@@ -158,6 +164,7 @@ fn render_shared_base() {
 }
 
 #[test]
+#[ignore = "makes a picture, checks nothing"]
 fn render_keysounds() {
     if !enabled() {
         return;
@@ -188,6 +195,7 @@ fn render_keysounds() {
 }
 
 #[test]
+#[ignore = "makes a picture, checks nothing"]
 fn render_sample_editor() {
     if !enabled() {
         return;
@@ -222,6 +230,7 @@ fn render_sample_editor() {
 }
 
 #[test]
+#[ignore = "makes a picture, checks nothing"]
 fn render_readme_shots() {
     if !enabled() {
         return;

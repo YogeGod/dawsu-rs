@@ -46,7 +46,7 @@ fn selected_lane_volume_and_shortcut_leave_other_voices_at_the_moment() {
     app.command("redo");
     let save = |app: &mut Application| {
         app.save_with_backups(fixture.path("backups"));
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
@@ -85,7 +85,7 @@ fn selected_lane_volume_and_shortcut_leave_other_voices_at_the_moment() {
     let blocked_backup = fixture.path("blocked");
     std::fs::write(&blocked_backup, b"not a backup directory").unwrap();
     reopened.save_with_backups(blocked_backup);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while reopened.jobs.busy {
         reopened.poll();
         assert!(Instant::now() < deadline);

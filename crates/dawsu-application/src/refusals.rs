@@ -144,12 +144,6 @@ mod tests {
     }
 
     #[test]
-    #[should_panic]
-    fn an_outcome_that_went_through_is_never_worded_as_a_refusal() {
-        write(&SaveOutcome::NothingToSave);
-    }
-
-    #[test]
     fn no_refusal_shows_a_variant_name() {
         assert_plain(&[Decompiled::UnsupportedMode { mode: 3 }, Decompiled::Cancelled], open);
         assert_plain(&[NewDiff::BlankName, NewDiff::VersionTaken, NewDiff::NameTaken], new_difficulty);

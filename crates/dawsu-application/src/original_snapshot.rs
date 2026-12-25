@@ -793,7 +793,7 @@ mod tests {
 
         let mut app = Application::create(Preferences::default(), false, None, None, false, data_root.clone());
         app.request_open(map.clone());
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy || !app.has_original_snapshot() {
             app.poll();
             assert!(Instant::now() < deadline, "timed out waiting for open & snapshot");
@@ -819,7 +819,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         app.begin_revert_mapset(&[]).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "timed out waiting for revert reopen & sweep");
