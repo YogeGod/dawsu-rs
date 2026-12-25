@@ -394,6 +394,18 @@ impl KeysoundLiveHandle {
         SamplerSynthLiveSource { cmd_rx, retire_tx, voices }
     }
 
+    /// Lets go of the decoded samples of the difficulty that closes. What a worker still loads for it
+    /// goes nowhere: its channel is gone. A note that still sounds keeps its own sample.
+    pub(crate) fn forget_samples(&mut self) {
+        (self.asset_tx, self.asset_rx) = (None, None);
+        self.sfz_clip_cache = Mutex::default();
+        self.sf2_clips_cache = Mutex::default();
+        self.loading_instruments = Mutex::default();
+        self.failed_instruments = Mutex::default();
+        self.loading_sf2_clips = Mutex::default();
+        self.loading_sfz_clips = Mutex::default();
+    }
+
     pub(crate) fn drain_retired(&self) {
         let Some(rx_lock) = &self.retire_rx else { return };
         let mut rx = rx_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -825,7 +837,7 @@ mod tests {
         app.live_keysound_note_off(Some(tid), 60);
 
         // Background worker populates both soundfont_cache and sfz_clip_cache during poll().
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while !app.keysound.keysound_history.soundfont_cache.contains_key(&sfz_path)
             || !app.keysound.keysound_live.sfz_clip_cache.lock().unwrap().contains_key(&wav_path)
         {
@@ -839,5 +851,13 @@ mod tests {
         let (l, _r, held2) = app.keysound.keysound_live.render_headless_block(512);
         assert_eq!(held2, 1);
         assert!(l.iter().fold(0.0_f32, |m, &s| m.max(s.abs())) > 0.01);
+
+        // Closing the difficulty frees the samples, also one that a worker still loads.
+        let late = app.live_asset_sender();
+        crate::keysound_session::reset_for_map(&mut app, None);
+        assert!(late.send(LoadedLiveAsset::SfzClip { path: wav_path, clip: None }).is_err());
+        app.poll_keysound_live_assets();
+        assert!(app.keysound.keysound_live.sfz_clip_cache.lock().unwrap().is_empty());
+        assert!(app.keysound.keysound_live.sf2_clips_cache.lock().unwrap().is_empty());
     }
 }

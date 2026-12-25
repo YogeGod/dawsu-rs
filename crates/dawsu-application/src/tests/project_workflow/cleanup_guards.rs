@@ -377,3 +377,16 @@ fn the_written_file_check_refuses_a_pending_file_the_save_missed() {
     let error = pending::check_written(&out, &folder, &[], &editor, &document.pending).unwrap_err();
     assert!(error.contains("normal-hitnormal2.wav"), "{error}");
 }
+
+/// Closing a map removes the folder of its marks when it is empty. A map that opens at that moment
+/// makes the same folder, and "nothing was opened" was the answer now and then.
+#[test]
+fn a_map_opens_while_another_window_closes_it() {
+    let scratch = Scratch::new("open-while-closing");
+    let (data, mapset) = (scratch.path("data"), scratch.path("mapset"));
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| (0..300).for_each(|_| drop(pending::Presence::enter(&data, &mapset).unwrap())));
+        }
+    });
+}

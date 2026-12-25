@@ -45,7 +45,7 @@ fn generation_blocks_close_and_competing_writers_until_polled() {
     app.close_document();
     assert!(app.document().is_some());
     assert!(handle(&mut app, &json!({"kind":"generate_keysounds"})).is_err());
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
         app.poll();
         if let Some(result) = app.take_keysounds_bounce_result() {
@@ -72,7 +72,7 @@ fn generation_stale_or_cancelled_while_locked_publishes_nothing() {
             assert!(app.keysound.bounce_cancel.is_cancelled());
         }
         drop(reservation);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         loop {
             app.poll();
             if let Some(result) = app.take_keysounds_bounce_result() {
@@ -151,7 +151,7 @@ fn publisher_keysounds_reconciles_ghost_and_restores_ledger_absence_on_failure()
             assert!(ledger.scoped(original_snapshot::recovery_set::optional).unwrap().is_none());
         } else {
             result.unwrap();
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
             while app.jobs.busy {
                 assert!(std::time::Instant::now() < deadline);
                 app.poll();

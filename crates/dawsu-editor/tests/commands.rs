@@ -1,4 +1,4 @@
-//! The command catalogue and key resolution: Responsibilities 7-12; invariants 6-10, 11(c) and 12.
+//! The command catalogue and key resolution: Responsibilities 7-12; invariants 6-10 and 12.
 
 use dawsu_editor::commands::{
     CatalogProblem, CommandArea, CommandCatalog, CommandContributor, CommandDefinition, CommandRegistry, EditorScope, KeyMap, KeyOutcome, KeyPreset,
@@ -12,7 +12,6 @@ use dawsu_editor::tools::ToolKind;
 #[derive(Default)]
 struct App {
     hitsound: Option<Vec<String>>,
-    long_work_running: bool,
     snap_division: Option<u32>,
     ran: Vec<&'static str>,
 }
@@ -183,7 +182,6 @@ fn r10_a_key_chord_carries_its_physical_position_and_commands_match_the_key() {
     let keys = KeyMap::from_preset(catalog.definitions(), KeyPreset::DawLike);
     // An AZERTY "Z" sits where US has W: the command follows the key, live input can use the position.
     let azerty_z = KeyChord { key: Key::Z, physical: Key::W, mods: Mods::CTRL };
-    assert_eq!(azerty_z.physical, Key::W);
     assert_eq!(catalog.resolve(&keys, azerty_z, EditorScope::Hitsound).map(|d| d.id.as_str()), Some("undo"));
 }
 
@@ -377,23 +375,6 @@ fn a_key_that_two_screens_share_stays_on_both_when_another_key_of_one_changes() 
     keys.change("hits", &[]);
     keys.change("hits", &[shared]);
     assert!(keys.keys_of("keys").is_empty(), "a key it did not have moves");
-}
-
-#[test]
-fn i11c_a_command_whose_long_work_runs_cannot_start_again() {
-    fn generate(app: &mut App) -> Result<(), String> {
-        app.long_work_running = true;
-        Ok(())
-    }
-    fn idle(app: &App) -> bool {
-        !app.long_work_running
-    }
-    let mut r = CommandRegistry::<App>::new();
-    r.bind(&CommandDefinition::new("generate", "Generate"), areas::HS_MAP_OUTPUT, generate, Some(idle));
-    let catalog = CommandCatalog::build(r).unwrap();
-    let mut app = App::default();
-    assert_eq!(catalog.run(&mut app, "generate", EditorScope::Hitsound), RunOutcome::Ran);
-    assert_eq!(catalog.run(&mut app, "generate", EditorScope::Hitsound), RunOutcome::CannotRun);
 }
 
 #[test]

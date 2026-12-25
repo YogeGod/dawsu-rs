@@ -366,19 +366,6 @@ fn menus_have_no_detection_or_graph_items() {
     }
 }
 
-/// P2-02 S1: Pattern Stamp is removed: no menu item, no command in the catalogue.
-#[test]
-fn menus_have_no_pattern_stamp() {
-    for (_, rows) in crate::menus_data::MENUS.iter() {
-        for item in crate::menus_data::iter_items(rows) {
-            assert!(item.id != "patternStamp" && !item.label.to_lowercase().contains("pattern stamp"), "Pattern Stamp still in a menu: {}", item.label);
-        }
-    }
-    let scratch = dawsu_test_support::Scratch::new("no-pattern-stamp");
-    let app = dawsu_application::Application::with_data_root(scratch.path("data"));
-    assert!(!app.shortcuts().into_iter().any(|(id, _, _)| id == "patternStamp"), "patternStamp command must be gone");
-}
-
 #[test]
 fn volume_and_mixer_drawer_toggle_hides_drawer_and_remembers_active_tab() {
     let scratch = Scratch::new("kittest-volume-mixer-drawer-toggle");

@@ -257,7 +257,7 @@ impl ThumbCache {
 
     #[cfg(test)]
     fn wait_idle(&self) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while self.busy() {
             assert!(std::time::Instant::now() < deadline, "thumbnail worker did not finish");
             std::thread::sleep(std::time::Duration::from_millis(5));

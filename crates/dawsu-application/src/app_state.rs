@@ -226,6 +226,8 @@ pub(crate) struct PlaybackState {
     pub(crate) cached_listen_version: u64,
     pub(crate) playback_start: f64,
     pub(crate) playhead_seek_revision: u64,
+    /// Goes up with every step of the Song, Hitsounds and Master faders.
+    pub(crate) bus_gain_revision: u64,
     pub(crate) simulated_playing: Option<bool>,
     pub(crate) return_position: f64,
     pub(crate) last_endpoint_jump: Option<(bool, std::time::Instant)>,
@@ -305,6 +307,8 @@ pub(crate) struct RecoveryState {
     pub(crate) autosave_last: Option<std::time::Instant>,
     pub(crate) autosave_generation: u64,
     pub(crate) autosave_error_logged: bool,
+    /// The copies the start screen already read.
+    pub(crate) known_offers: std::sync::Mutex<recovery::KnownOffers>,
     #[cfg(test)]
     pub(crate) autosave_write_hold: Option<Arc<AtomicBool>>,
 }

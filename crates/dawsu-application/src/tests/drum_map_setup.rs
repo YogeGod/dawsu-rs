@@ -563,7 +563,7 @@ fn drums_mode_assign_and_save_overwrites_slot_without_duplicating_files() {
     drums.sync_on_document_open(&mut app);
     let active_after_1 = app.document().unwrap().composer.lanes[app.active_lane()].clone();
     app.command("save");
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);
@@ -576,7 +576,7 @@ fn drums_mode_assign_and_save_overwrites_slot_without_duplicating_files() {
     app.replace_lane_sample(&canonical, &active_after_1, &ext_2).unwrap();
     assert!(app.is_dirty(), "in-place slot replacement must mark beatmap dirty for Save");
     app.command("save");
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);
@@ -626,7 +626,7 @@ fn drums_mode_in_place_overwrite_undo_and_save_leaves_disk_untouched() {
     drums.sync_on_document_open(&mut app);
     let active_after_1 = app.document().unwrap().composer.lanes[app.active_lane()].clone();
     app.command("save");
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);
@@ -640,7 +640,7 @@ fn drums_mode_in_place_overwrite_undo_and_save_leaves_disk_untouched() {
     app.command("undo");
     assert!(app.document().unwrap().pending.get("drum-hitnormal.wav").is_none(), "Undo must release pending overwrite");
     app.command("save");
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);
@@ -652,7 +652,7 @@ fn drums_mode_in_place_overwrite_undo_and_save_leaves_disk_untouched() {
     app.command("redo");
     assert!(app.document().unwrap().pending.get("drum-hitnormal.wav").is_some_and(|p| p.overwrite));
     app.command("save");
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);

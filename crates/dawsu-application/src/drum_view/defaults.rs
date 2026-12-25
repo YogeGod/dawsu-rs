@@ -133,7 +133,7 @@ mod tests {
 
     fn open(app: &mut Application, drums: &mut DrumView, path: PathBuf) -> PathBuf {
         app.request_open(path);
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "timed out");

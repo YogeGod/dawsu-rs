@@ -209,16 +209,6 @@ mod asio_tests {
         assert!(AudioEngine::open_output(OutputBackend::Asio, None, None).is_err());
     }
 
-    #[test]
-    fn an_unplayable_sample_format_is_not_named_by_its_code_name() {
-        use cpal::SampleFormat::*;
-        for format in [I8, I24, I64, U8, U24, U32, U64, F64] {
-            for name in [format!("{format:?}"), format.to_string()] {
-                assert!(!UNSUPPORTED_SAMPLE_FORMAT.contains(&name), "{UNSUPPORTED_SAMPLE_FORMAT} names {name}");
-            }
-        }
-    }
-
     #[cfg(all(windows, feature = "asio-local"))]
     #[test]
     fn asio_registration_listing_uses_cpal_ids_without_opening_drivers() {

@@ -40,7 +40,6 @@ fn transport_centered_at_1280_and_1920() {
 fn long_diff_name_truncates_without_overlap() {
     let scratch = Scratch::new("kittest-fix09-long-name");
     let name = "An Extremely Long Song Title Name That Keeps Going On And On";
-    assert_eq!(name.chars().count(), 60);
     let map = scratch.path("Artist - Song (Me) [Hard].osu");
     std::fs::write(&map, format!(
         "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nTitle:{name}\nArtist:Artist\nCreator:Me\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n"

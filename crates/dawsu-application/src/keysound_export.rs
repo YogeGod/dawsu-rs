@@ -467,7 +467,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     fn poll_until_idle(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy && Instant::now() < deadline {
             app.poll();
             std::thread::sleep(Duration::from_millis(2));

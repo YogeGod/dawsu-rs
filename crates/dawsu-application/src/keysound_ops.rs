@@ -220,6 +220,7 @@ impl CueClipCache {
         let (tx, rx) = mpsc::channel();
         let work = keys.clone();
         let spawned = std::thread::Builder::new().name("keysound-cue-synth".into()).spawn(move || {
+            let mut decoded = crate::keysound_session::DecodedSamples::default();
             for key in work {
                 let clip = match &key.source {
                     ClipSource::Synth => crate::keysound_session::synth_note_clip(key.pitch, 127, f64::from(key.len_ms)),
@@ -232,7 +233,8 @@ impl CueClipCache {
                             })
                         });
                         inst.and_then(|i| {
-                            crate::keysound_session::render_soundfont_chord(&i, *preset_index, &[key.pitch], 127, f64::from(key.len_ms), 48_000).ok()
+                            crate::keysound_session::render_soundfont_chord(&i, *preset_index, &[key.pitch], 127, f64::from(key.len_ms), 48_000, &mut decoded)
+                                .ok()
                         })
                         .filter(|samples| !samples.is_empty())
                         .map(|samples| Arc::new(AudioClip { samples, channels: 2, sample_rate: 48_000 }))
@@ -347,7 +349,7 @@ pub(crate) fn scheduled_keysound_cues(app: &Application) -> Vec<ScheduledSound> 
 #[cfg(test)]
 pub(crate) fn settle_cue_clips(app: &Application) {
     let _ = scheduled_keysound_cues(app);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
         {
             let mut cache = app.keysound.keysound_cue_clips.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -727,7 +729,7 @@ mod tests {
             .unwrap();
         }
         let wait_for_resync = |app: &mut Application| {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
             while !app.poll_keysound_cue_clips() {
                 assert!(std::time::Instant::now() < deadline, "the worker never finished");
                 std::thread::sleep(std::time::Duration::from_millis(1));

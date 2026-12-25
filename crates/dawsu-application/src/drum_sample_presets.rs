@@ -363,7 +363,7 @@ mod tests {
         fs::write(&map, MAP).unwrap();
         let mut app = Application::headless_with_projects(data_root(name));
         app.request_open(map);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 const MAP: &str = "Artist - Song (Tester) [Normal].osu";
 
 fn poll_until_idle(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.is_busy() {
         assert!(Instant::now() < deadline, "timed out waiting for background job: {}", app.status());
         app.poll();

@@ -448,7 +448,7 @@ Version: Diff
         let mut app = Application::headless_with_projects(root.join("data"));
         app.install_mock_fx_host(Box::new(MockHostHandle { inner: Arc::clone(&mock) }));
         app.open_now(crate::OpenSource::Map(osu.to_path_buf()));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while app.is_busy() && std::time::Instant::now() < deadline {
             app.poll();
             std::thread::sleep(std::time::Duration::from_millis(2));

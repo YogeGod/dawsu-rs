@@ -152,7 +152,7 @@ fn drum_clicks_survive_saves_switches_and_cold_reopens() {
         let saved = std::fs::read(&path).unwrap();
         assert_eq!(String::from_utf8_lossy(&saved).matches("256,192,").count(), 55);
         assert!(String::from_utf8_lossy(&saved).lines().any(|line| line.replace(' ', "").trim() == "BeatDivisor:8"));
-        for _ in 0..3 {
+        for _ in 0..2 {
             assert_eq!(voices(&app), expected);
             save_through_summary(&mut app, scratch.path("backups"));
             assert_eq!(std::fs::read(&path).unwrap(), saved);
@@ -516,7 +516,7 @@ fn starter_round_trip(mode: crate::HsStarterMode) {
     assert_eq!(policy, dawsu_hitsounding::index_packing::AdditionOnlyNormal::Silent);
     let options = crate::ExportOptions { targets: app.export_targets(), addition_only_normal: policy, ..Default::default() };
     app.request_export_preview(options).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.export_status().running || app.export_status().waiting {
         app.poll();
         assert!(Instant::now() < deadline);

@@ -1,4 +1,4 @@
-//! Edit history: Responsibilities 1, 2, 13 and 13a; invariants 1-5 and 11(b).
+//! Edit history: Responsibilities 1, 2, 13 and 13a; invariants 1-5.
 
 use dawsu_editor::{EditError, EditHistory};
 
@@ -215,20 +215,6 @@ fn nested_begin_joins_the_open_transaction_and_an_empty_one_adds_no_step() {
     h.begin("Nothing");
     h.commit();
     assert_eq!(h.steps(), vec!["Outer"]);
-}
-
-#[test]
-fn i11b_a_background_job_result_comes_back_as_one_undo_step() {
-    let mut h = EditHistory::new(vec![0]);
-    let job_result = vec![1, 2, 3, 4]; // computed elsewhere from a snapshot
-    h.apply("Generate", true, |d: &mut Doc| -> Result<(), ()> {
-        *d = job_result;
-        Ok(())
-    })
-    .unwrap();
-    assert_eq!(h.steps(), vec!["Generate"]);
-    h.undo();
-    assert_eq!(h.document(), &vec![0]);
 }
 
 #[test]

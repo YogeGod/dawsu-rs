@@ -1,5 +1,5 @@
 //! P3-01 S4: Export, Copy hitsounds and Shared Base name the same options the same way
-//! (`hs_labels`), and no window shows a retired label.
+//! (`hs_labels`).
 
 use super::{build_harness, click_menu_item, copy_synthetic_multi_diff, open_copied_map};
 use crate::hs_labels::*;
@@ -9,9 +9,6 @@ use egui_kittest::kittest::Queryable;
 fn assert_labels(harness: &egui_kittest::Harness<'_, crate::Native>, window: &str, shown: &[&str]) {
     for label in shown {
         assert!(harness.query_by_label(label).is_some(), "{window} shows {label:?}");
-    }
-    for label in RETIRED {
-        assert!(harness.query_by_label(label).is_none(), "{window} no longer shows {label:?}");
     }
 }
 

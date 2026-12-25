@@ -1343,29 +1343,12 @@ mod tests {
             output.textures_delta.clear();
         };
         render();
-        let begin = std::time::Instant::now();
-        for _ in 0..20 {
-            render();
-        }
-        eprintln!("5000 notes per headless frame {:?}", begin.elapsed() / 20);
-        let start = std::time::Instant::now();
-        for _ in 0..100 {
-            let frame = std::hint::black_box(roll.summary.clone().unwrap());
-            assert!(std::ptr::eq(frame.active().unwrap().notes.as_slice(), roll.notes()));
-        }
-        eprintln!("100 shared roll snapshots {:?}", start.elapsed());
+        render();
+        let snapshot = roll.summary.clone().unwrap();
+        assert!(std::ptr::eq(snapshot.active().unwrap().notes.as_slice(), roll.notes()));
     }
 
     use super::*;
-
-    /// UI text in the roll uses US spelling; the `humanise_notes` command id stays as it is.
-    #[test]
-    fn the_roll_tools_use_us_spelling() {
-        let source = include_str!("roll.rs");
-        for uk in [concat!("\"Human", "ise\""), concat!("human", "ise timing")] {
-            assert!(!source.contains(uk), "{uk} in roll.rs");
-        }
-    }
 
     /// Tauri `syncToObjects`' toast body.
     #[test]

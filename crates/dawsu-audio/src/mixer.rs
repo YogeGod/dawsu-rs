@@ -755,7 +755,6 @@ fn still_plays(cue: &ScheduledSound, active: &ActiveCue, position: f64) -> bool 
 mod tests {
     use super::*;
     use crate::fx_graph::{AudioEffectProcessor, FxInsertSpec, FxStripSpec, STRIP_DRY, STRIP_HITSOUNDS, STRIP_MASTER, STRIP_SONG};
-    use std::sync::OnceLock;
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
     fn clip(value: f32, frames: usize) -> Arc<AudioClip> {
@@ -790,44 +789,6 @@ mod tests {
             let found_indices: Vec<usize> = found.iter().map(|c| c.index).collect();
             assert_eq!(found_indices, expected, "seek to {time}");
         }
-    }
-
-    #[test]
-    #[ignore = "explicit offline callback timing measurement"]
-    fn dense_late_loop() {
-        let clip = Arc::new(AudioClip { samples: vec![0.1; 48], channels: 1, sample_rate: 48_000 });
-        let mut mixer = Mixer::new(48_000);
-        mixer.cues = (0..100_000)
-            .map(|i| ScheduledSound { at_ms: i as f64, end_ms: None, clip: clip.clone(), gain: 1.0, strip_id: 0, shape: Default::default() })
-            .collect();
-        let cues = std::mem::take(&mut mixer.cues);
-        let mut replacement = Schedule::prepare(None, cues.clone(), 1.0);
-        Schedule::prepare(None, cues, 1.0).swap_into(&mut mixer);
-        mixer.cycle = Some((99_990.0, 99_991.0));
-        mixer.playing = true;
-        let mut buffer = [0.0; 128];
-        let mut times = Vec::new();
-        for _ in 0..200 {
-            mixer.seek(99_990.0);
-            let start = std::time::Instant::now();
-            mixer.render(&mut buffer, 2);
-            times.push(start.elapsed());
-            assert!(buffer[0] > 0.0);
-        }
-        times.sort();
-        eprintln!("100k cues, 64 frames at 48 kHz, 200 callbacks: median {:?}, max {:?}", times[100], times[199]);
-        times.clear();
-        for _ in 0..200 {
-            let slot = OnceLock::new();
-            mixer.seek(99_990.0);
-            let start = std::time::Instant::now();
-            let _ = slot.set(replacement.swap_into(&mut mixer));
-            mixer.render(&mut buffer, 2);
-            times.push(start.elapsed());
-            replacement = slot.into_inner().unwrap();
-        }
-        times.sort();
-        eprintln!("Same callback with a prepared schedule replacement: median {:?}, max {:?}", times[100], times[199]);
     }
 
     #[test]

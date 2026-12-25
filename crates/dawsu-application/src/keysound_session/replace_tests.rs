@@ -8,7 +8,7 @@ use dawsu_test_support::Scratch;
 const PLUGIN: &str = "C:/VST3/Vital.vst3";
 
 fn wait(app: &mut Application) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while app.jobs.busy {
         app.poll();
         assert!(std::time::Instant::now() < deadline, "{}", app.status());

@@ -313,7 +313,7 @@ mod tests {
         let path = scratch.path("Private map.osu");
         std::fs::write(&path, "osu file format v14\n[Metadata]\nTitle:Private map\nVersion:Hard\n[HitObjects]\n64,64,1000,1,0,0:0:0:0:\n").unwrap();
         app.request_open(path);
-        let deadline = Instant::now() + Duration::from_secs(8);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);

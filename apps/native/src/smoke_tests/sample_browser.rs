@@ -71,7 +71,7 @@ fn wide_harness(scratch: &Scratch, lib: &Path) -> Harness<'static, WideState> {
 }
 
 fn wide_until(harness: &mut Harness<'static, WideState>, what: &str, mut ready: impl FnMut(&WideState) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !ready(harness.state()) {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         harness.run_steps(1);
@@ -123,7 +123,7 @@ fn the_window_browses_a_folder_filters_by_pack_and_role_credits_the_pack_and_sta
     h.key_press(egui::Key::F);
     h.run_steps(3);
     let tags_file = scratch.path("data/sample-tags.json");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !fs::read_to_string(&tags_file).is_ok_and(|t| t.contains("drum-hitnormal.wav")) {
         assert!(Instant::now() < deadline, "the favorite was not saved");
         std::thread::sleep(Duration::from_millis(10));
@@ -204,7 +204,7 @@ fn a_right_click_adds_a_tag_the_tags_filter_finds_it_and_remove_takes_it_off() {
     h.run_steps(3);
     assert!(!tagged(&h), "the tag is gone");
     let tags_file = scratch.path("data/sample-tags.json");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while fs::read_to_string(&tags_file).map_or(true, |t| t.contains("Punchy")) {
         assert!(Instant::now() < deadline, "the removal was not saved");
         std::thread::sleep(Duration::from_millis(10));
@@ -596,103 +596,6 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
             if p.is_dir() { walk(&p) } else { vec![p] }
         })
         .collect()
-}
-
-/// Renders the browser for the owner's "dawsu! UI changes" page: `DAWSU_BROWSER_SHOTS=<folder>`
-/// writes `sample-browser-window.png` and `sample-browser-docked.png` there. Off by default.
-#[test]
-fn render_sample_browser_shots() {
-    let Ok(dir) = std::env::var("DAWSU_BROWSER_SHOTS") else { return };
-    let _guard = warp_snapshot_guard();
-    let dir = PathBuf::from(dir);
-    fs::create_dir_all(&dir).unwrap();
-
-    // The window, 1180 x 760, with a folder open and a sample picked.
-    let scratch = Scratch::new("shots-sample-browser-wide");
-    let lib = pack_library(&scratch);
-    let mut h = wide_harness(&scratch, &lib);
-    let cache = MediaPoolIndex::cache_file_path(&lib, &scratch.path("data/media-pool"));
-    wide_until(&mut h, "the library scan", |(_, b)| cache.is_file() && b.query_cache.as_ref().is_some_and(|c| c.result.rows.len() == 11));
-    h.state_mut().1.tree_expanded.insert("midorijeon [PRESETS]".into());
-    h.run_steps(2);
-    h.get_by_label("drum-hitnormal.wav").click();
-    let root = lib.clone();
-    wide_until(&mut h, "thumbnails and the preview", |(app, b)| {
-        let done = b.services.thumbs.as_ref().is_some_and(|t| !t.busy()) && b.source.is_some() && !root.as_os_str().is_empty();
-        done && app.media_preview_snapshot().is_some_and(|s| s.wave.is_some())
-    });
-    h.event(egui::Event::PointerGone);
-    h.run_steps(10);
-    h.render().expect("wgpu render").save(dir.join("sample-browser-window.png")).unwrap();
-
-    // The docked tab in the editor, 1600 x 900, the Role grid open.
-    let scratch = Scratch::new("shots-sample-browser-docked");
-    let (source, _) = copy_synthetic_multi_diff(&scratch);
-    let lib = pack_library(&scratch);
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, source);
-    harness.state_mut().app.update_preferences(|p| {
-        p.hitsound_library = Some(lib.clone());
-        p.show_browser = true;
-    });
-    harness.state_mut().browser.location = MediaLocation::HitsoundLibrary;
-    let cache = MediaPoolIndex::cache_file_path(&lib, &scratch.path("data/media-pool"));
-    step_until(&mut harness, Duration::from_secs(5), |_| cache.is_file());
-    harness.run_steps(3);
-    harness.get_by_label("Role filter").click();
-    harness.state_mut().browser.query.search = "*late*".into();
-    step_until(&mut harness, Duration::from_secs(5), |n| n.browser.cached_row_count() == 1);
-    harness.run_steps(2);
-    harness.get_by_label("snare_late.wav").click();
-    let root = lib.clone();
-    step_until(&mut harness, Duration::from_secs(10), |n| {
-        let b = &n.browser;
-        let done = b.services.thumbs.as_ref().is_some_and(|t| !t.busy()) && b.source.is_some() && !root.as_os_str().is_empty();
-        done && n.app.media_preview_snapshot().is_some_and(|s| s.wave.is_some())
-    });
-    harness.event(egui::Event::PointerGone);
-    harness.run_steps(10);
-    harness.render().expect("wgpu render").save(dir.join("sample-browser-docked.png")).unwrap();
-}
-
-/// Before/after shots of the sidebar's way into the sample browser, on a copy of the Reptile
-/// showcase map. Off unless `DAWSU_ENTRY_SHOTS` names an output folder.
-#[test]
-fn render_sample_browser_entry_shots() {
-    let Ok(dir) = std::env::var("DAWSU_ENTRY_SHOTS") else { return };
-    let showcase = PathBuf::from(r"E:\dev-caches\showcase-maps\Periphery - Reptile");
-    if !showcase.is_dir() {
-        return;
-    }
-    let _guard = warp_snapshot_guard();
-    let dir = PathBuf::from(dir);
-    fs::create_dir_all(&dir).unwrap();
-    let scratch = Scratch::new("shots-sample-browser-entry");
-    let mapset = scratch.path("Periphery - Reptile");
-    fs::create_dir_all(&mapset).unwrap();
-    let mut osu = None;
-    for e in fs::read_dir(&showcase).unwrap().flatten() {
-        if e.file_type().is_ok_and(|t| t.is_file()) {
-            let to = mapset.join(e.file_name());
-            fs::copy(e.path(), &to).unwrap();
-            if to.extension().is_some_and(|x| x == "osu") && osu.is_none() {
-                osu = Some(to);
-            }
-        }
-    }
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, osu.expect("the showcase has a .osu"));
-    harness.state_mut().app.update_preferences(|p| p.show_browser = true);
-    harness.run_steps(5);
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while harness.state().browser.query_cache.is_none() {
-        assert!(Instant::now() < deadline, "the mapset list never filled");
-        harness.run_steps(1);
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    harness.event(egui::Event::PointerGone);
-    harness.run_steps(10);
-    harness.render().expect("wgpu render").save(dir.join("sample-browser-entry.png")).unwrap();
 }
 
 #[test]

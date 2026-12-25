@@ -26,7 +26,7 @@ fn unpadded(path: &Path, frames: usize) -> Vec<f32> {
 }
 
 fn wait(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);

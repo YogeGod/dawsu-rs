@@ -104,7 +104,7 @@ impl Desk {
     }
 
     fn until(&mut self, what: &str, done: impl Fn(&Application) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(14);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while !done(&self.app) {
             self.app.poll();
             assert!(Instant::now() < deadline, "{what}: {} {:?}", self.app.status(), self.app.error());

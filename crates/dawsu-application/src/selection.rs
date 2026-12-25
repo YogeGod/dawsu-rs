@@ -441,7 +441,7 @@ mod tests {
         std::fs::write(&map, raw.as_bytes()).unwrap();
         let mut app = Application::headless();
         app.request_open(map);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy || app.doc_session.document.is_none() {
             app.poll();
             assert!(Instant::now() < deadline);

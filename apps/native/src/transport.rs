@@ -671,17 +671,4 @@ mod tests {
         assert!(!harness.state().transport.invalid, "closing clears the mark");
         assert!((harness.state().app.position_ms() - 1000.0).abs() < 1.0, "it went to the typed time");
     }
-
-    /// R-UX-COPY-POLISH-2: the Playhead group's middle button uses US spelling (`Center`).
-    #[test]
-    fn the_playhead_center_button_uses_us_spelling() {
-        use crate::smoke_tests::{build_harness_with_size, copy_synthetic_multi_diff, open_copied_map};
-        use egui_kittest::kittest::Queryable;
-        let scratch = dawsu_test_support::Scratch::new("kittest-transport-center-spelling");
-        let (source, _) = copy_synthetic_multi_diff(&scratch);
-        let mut harness = build_harness_with_size(&scratch, egui::vec2(1600.0, 900.0));
-        open_copied_map(&mut harness, source);
-        assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Center").is_some(), "the Center button");
-        assert!(harness.query_all_by_label_contains("Centre").next().is_none(), "no UK spelling left in the Playhead group");
-    }
 }

@@ -941,8 +941,13 @@ CLASS\tAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1\tHybridBox\tAcme\tInstrument|Fx|Sampler\
         {
             let root = make_temp_dir("pipe-drain");
             let script = root.join("noisy_scan.cmd");
-            let body = "@echo off\r\n\
-                powershell -NoProfile -Command \"for ($i=0; $i -lt 300; $i++) { [Console]::Out.WriteLine(('NOISE ' * 40)); [Console]::Error.WriteLine(('ERR ' * 40)) }; [Console]::Out.WriteLine('CLASS\t0123456789ABCDEF0123456789ABCDEF\tNoisySynth\tAcme\tInstrument|Synth')\"\r\n";
+            // Plain cmd: starting PowerShell alone can take longer than the scan's 10 seconds on a busy computer.
+            let body = format!(
+                "@echo off\r\nfor /L %%i in (1,1,400) do (\r\necho {}\r\necho {} 1>&2\r\n)\r\n\
+                 echo CLASS\t0123456789ABCDEF0123456789ABCDEF\tNoisySynth\tAcme\tInstrument^|Synth\r\n",
+                "NOISE ".repeat(40),
+                "ERR ".repeat(40)
+            );
             fs::write(&script, body).unwrap();
             let plugins = scan_plugin(&script, Path::new("Noisy.vst3")).unwrap();
             let _ = fs::remove_dir_all(&root);

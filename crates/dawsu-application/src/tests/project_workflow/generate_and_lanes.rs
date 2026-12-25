@@ -63,7 +63,7 @@ fn regenerate_checks_owned_output_reuses_mix_and_backs_up_replacement() {
         std::fs::write(fixture.path(name), wav).unwrap();
     }
     let wait = |app: &mut Application| {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
@@ -149,7 +149,7 @@ fn generate_uses_legacy_rule_to_pair_incompatible_roles_after_reopen() {
         d.composer.add(1000.0, SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: dawsu_foundation::CustomIndex::new(index) }, 50, 1.0);
     }
     app.generate();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);
@@ -415,7 +415,7 @@ fn deleting_a_lane_preserves_its_file_and_supports_undo_reopen_and_add() {
     assert!(hidden(&app) && !has_hit(&app));
 
     app.save_with_backups(fixture.path("backups"));
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);
@@ -558,7 +558,7 @@ fn replacing_a_lane_keeps_the_slot_and_saves_a_playable_new_backing_sample() {
     assert_eq!(app.document().unwrap().composer.lanes[app.editor_view.active_lane], new);
 
     app.save_with_backups(scratch.path("backups"));
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline);

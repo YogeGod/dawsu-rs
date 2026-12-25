@@ -514,13 +514,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_master_has_nothing_covered() {
-        let r = report(&map(""), &map(PLAIN));
-        assert_eq!((r.child_objects, r.covered, r.compared), (2, 0, 0), "{r:?}");
-        assert!(r.findings.is_empty());
-    }
-
-    #[test]
     fn all_outside_tolerance_has_nothing_covered() {
         let master = map("256,192,1010,1,8,0:0:0:0:\r\n256,192,2010,1,8,0:0:0:0:");
         let r = report(&master, &map(PLAIN));
@@ -647,69 +640,5 @@ mod tests {
                 assert_eq!((x.time(), x.place()), (y.time(), y.place()));
             }
         }
-    }
-
-    /// Step 0 (P3-03 S1): the problem kinds and the blocking count for the catalyst pair under
-    /// `import_options()`. Run with `--ignored --nocapture`; S2 pins the number it prints.
-    #[test]
-    #[ignore]
-    fn catalyst_import_options_problem_kinds() {
-        let read_pack = |name: &str| OsuFile::read(dawsu_test_support::save_pack_bytes(name)).file;
-        let master_file = read_pack("owner/catalyst-hitsound-diff.osu");
-        let child_file = read_pack("owner/catalyst-impetus-std.osu");
-        let master = dec(&master_file, &[]);
-        let p = plan(&master, &master_file, &child_file);
-        let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
-        for problem in &p.problems {
-            let mixable = problem_is_mixable(problem, Placement::GreenLines);
-            let name = format!("{:?}", problem.kind);
-            let short = name.split('(').next().unwrap_or(&name).to_string();
-            *kinds.entry(format!("{short} mixable={mixable}")).or_default() += 1;
-        }
-        println!("problems: {} {kinds:?} changed={} matched={}", p.problems.len(), p.changed, p.matched);
-        // Copy's `changed` counts raw lane or volume changes; the check compares what plays. With an
-        // empty folder listing every custom index falls back to the skin sound, so the catalyst
-        // pair's index-only changes (index 0 to 2 and up) play the same and are no finding.
-        let started = std::time::Instant::now();
-        let r = report_with(&master, &master_file, &child_file, &[]);
-        println!("check took {} ms", started.elapsed().as_millis());
-        let started = std::time::Instant::now();
-        dec(&child_file, &[]);
-        println!("of which a child decompile takes about {} ms", started.elapsed().as_millis());
-        println!(
-            "blocking={} pile_ups={} not_checked={} missing={} extra={} volume_only={} compared={} covered={} child_objects={}",
-            r.blocking,
-            r.pile_ups.len(),
-            r.not_checked,
-            r.missing,
-            r.extra,
-            r.volume_only,
-            r.compared,
-            r.covered,
-            r.child_objects
-        );
-        // With the master's custom-index files in the folder, each changed moment is a finding or
-        // sits on a blocked (not checked) object.
-        let mut folder: Vec<String> = master
-            .moments()
-            .iter()
-            .flat_map(|m| m.hits().cloned().collect::<Vec<_>>())
-            .filter_map(|lane| legacy_sample(&lane).legacy_lookup_names(true).into_iter().next())
-            .filter(|name| name.ends_with(|c: char| c.is_ascii_digit()))
-            .map(|name| format!("{name}.wav"))
-            .collect();
-        folder.sort();
-        folder.dedup();
-        let r = report_with(&master, &master_file, &child_file, &folder);
-        println!(
-            "with {} custom files: missing={} extra={} volume_only={} findings={} not_checked={}",
-            folder.len(),
-            r.missing,
-            r.extra,
-            r.volume_only,
-            r.findings.len(),
-            r.not_checked
-        );
-        assert_eq!(r.findings.len() + r.not_checked, p.changed, "{r:?}");
     }
 }

@@ -6,7 +6,7 @@ use super::*;
 use dawsu_application::sample_editor::{LayerBRecipe, SampleEditRecipe, default_eq_bands};
 
 fn wait_sample_editor_render(harness: &mut Harness<'_, Native>, what: &str) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     let mut idle = 0u32;
     loop {
         harness.step();

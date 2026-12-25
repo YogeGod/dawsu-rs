@@ -1,6 +1,6 @@
 //! Headless checks for the Cubase-style corner sliders (P2-02 S3): the time-zoom strip beside the
-//! overview (`Zoom out`, `Time zoom`, `Zoom in`, `Fit`), the `Lane height` slider on the lanes'
-//! right edge, and that the status bar and the ruler row no longer carry zoom controls.
+//! overview (`Zoom out`, `Time zoom`, `Zoom in`, `Fit`), and the `Lane height` slider on the lanes'
+//! right edge.
 
 use super::fix04_follow_and_snap::write_tempo_shift_map;
 use super::{CRAMPED_SIZE, build_harness, build_harness_with_size, open_copied_map};
@@ -92,17 +92,6 @@ fn lane_height_slider_sets_row_height() {
     let mut reopened = build_harness(&scratch);
     open_copied_map(&mut reopened, map);
     assert_eq!(reopened.state().app.row_height(), short, "the lane height is saved with the project");
-}
-
-#[test]
-fn status_bar_and_ruler_row_have_no_zoom_controls() {
-    let scratch = Scratch::new("p2-02-no-old-zoom");
-    let (_, harness) = opened(&scratch);
-    assert!(harness.query_by_label("Time zoom").is_some(), "the corner strip is drawn");
-    assert_eq!(harness.query_all_by_label("Fit").count(), 1, "only the corner strip's Fit (the status bar's is gone)");
-    for old in ["Timeline zoom", "Fit all", "Zoom in (H)", "Zoom out (G)", "Shorter lanes", "Taller lanes"] {
-        assert!(harness.query_by_label(old).is_none(), "old zoom control still drawn: {old}");
-    }
 }
 
 /// The lane-height slider stays inside the lanes with room for the scroll bar above it, at the

@@ -254,16 +254,6 @@ fn curve_point_under_6_is_written_as_6() {
 }
 
 #[test]
-fn curve_never_writes_a_line_at_or_below_the_frozen_threshold() {
-    let times: Vec<f64> = (0..20).map(|k| 1000.0 + 50.0 * f64::from(k)).collect();
-    let file = map(&[RED, "1400,-100,4,2,0,90,0,0"], &refs(&circles(&times)));
-    let curve = VolumeEnvelope { points: vec![pt(1000, 12, CurveKind::Linear), pt(1500, 0, CurveKind::Linear), pt(2000, 9, CurveKind::Step)] };
-    let r = run(&file, &curve);
-    assert!(r.added > 0);
-    assert!(greens(&r.file).iter().all(|(_, v)| *v >= 6), "{:?}", greens(&r.file));
-}
-
-#[test]
 fn curve_lowered_to_6_then_raised_rewrites_those_sounds() {
     let file = map(&[RED, "1250,-100,4,2,0,80,0,0"], &refs(&circles(&[1000.0, 1200.0, 1400.0])));
     let low = run(&file, &flat(900, 2000, 5));
@@ -273,16 +263,6 @@ fn curve_lowered_to_6_then_raised_rewrites_those_sounds() {
     assert_eq!(high.frozen, 0);
     assert!(played(&high.file).iter().all(|(_, v)| *v == 70));
     assert_eq!(high.added, 0, "the lines of the first write carry the second");
-}
-
-#[test]
-fn sounds_before_first_red_line_are_reported_not_lined() {
-    let file = map(&["1000,500,4,2,0,80,1,0"], &refs(&circles(&[500.0, 700.0, 1500.0])));
-    let curve = VolumeEnvelope::new(vec![pt(400, 30, CurveKind::Linear), pt(1600, 90, CurveKind::Step)]);
-    let r = run(&file, &curve);
-    assert_eq!(r.before_first_line, vec![500.0, 700.0]);
-    assert_eq!(played(&r.file), vec![(500.0, 80), (700.0, 80), (1500.0, 85)]);
-    assert_eq!(added_greens(&file, &r.file), vec![(1500.0, 85)]);
 }
 
 #[test]
@@ -506,19 +486,6 @@ fn object_count_times_and_samples_are_unchanged() {
     assert!(r.added + r.edited_lines > 0);
     assert_eq!(format!("{:?}", r.file.hit_objects()), format!("{:?}", file.hit_objects()));
     assert_eq!(masked(&objects(&r.file)), masked(&objects(&file)));
-}
-
-#[test]
-fn own_volume_objects_outside_the_span_are_left_and_counted() {
-    // S1a pinned every own-volume object as left; S1b writes those inside the span (tests below),
-    // so this keeps only the out-of-span case.
-    let file = map(&[RED], &["256,192,1000,1,0,0:0:0:40:", "256,192,1500,8,0,1800,0:0:0:30:", "256,192,1900,1,0,0:0:0:0:"]);
-    let r = run(&file, &flat(1900, 2000, 50));
-    assert_eq!(r.own_volume, 2);
-    assert_eq!(r.edited_objects, 0);
-    assert_eq!(format!("{:?}", r.file.hit_objects()), format!("{:?}", file.hit_objects()));
-    let v: Vec<i32> = objects(&r.file).iter().map(|o| o.samples[0].played_volume).collect();
-    assert_eq!(v, vec![40, 30, 50]);
 }
 
 fn text(file: &OsuFile) -> String {

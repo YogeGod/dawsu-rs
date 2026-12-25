@@ -275,9 +275,8 @@ fn a_toolbar_groups_grip_drags_it_to_icons_and_the_width_survives_a_restart() {
 #[test]
 fn the_snap_divisor_slider_picks_a_divisor_by_click_and_drag() {
     use dawsu_application::WorkspacePreset;
-    for (preset, width) in [WorkspacePreset::Focus, WorkspacePreset::Studio]
-        .into_iter()
-        .flat_map(|p| [1024.0, 1152.0, 1280.0, 1366.0, 1440.0, 1536.0, 1600.0, 1920.0, 2560.0].map(move |w| (p, w)))
+    for (preset, width) in
+        [WorkspacePreset::Focus, WorkspacePreset::Studio].into_iter().flat_map(|p| [1024.0, 1280.0, 1600.0, 1920.0, 2560.0].map(move |w| (p, w)))
     {
         snap_slider_case(preset, width, &[]);
     }

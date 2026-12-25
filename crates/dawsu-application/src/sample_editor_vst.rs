@@ -691,7 +691,7 @@ mod tests {
         std::fs::write(&osu_path, osu).unwrap();
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.open_now(crate::OpenSource::Map(osu_path.clone()));
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.document().is_none() || app.has_active_background_jobs() {
             app.poll();
             assert!(Instant::now() < deadline);
@@ -701,7 +701,7 @@ mod tests {
     }
 
     fn settle(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.has_active_background_jobs() {
             app.poll();
             assert!(Instant::now() < deadline, "timed out settling jobs");

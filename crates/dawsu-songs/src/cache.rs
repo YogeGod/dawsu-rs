@@ -235,7 +235,7 @@ impl SongsIndexCache {
 #[cfg(test)]
 mod songs_index_cache_tests {
     use super::*;
-    use crate::songs_index::{SongDiffEntry, SongMapsetEntry, SongsIndex, build_songs_index_from_cache, load_or_build_songs_index};
+    use crate::songs_index::{SongsIndex, build_songs_index_from_cache, load_or_build_songs_index};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Barrier, mpsc};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -440,19 +440,6 @@ mod songs_index_cache_tests {
         std::fs::write(added.join("Another.osu"), "[Metadata]\nArtist:Another\nTitle:Song\nVersion:Normal\n").unwrap();
         let reloaded = cache.search(&songs, "", 50, false, &SongsFilterOptions::default());
         assert_eq!(reloaded.total_mapsets, 2);
-
-        let _: fn(&[SongMapsetEntry], &Path) -> Option<PathBuf> = crate::songs_index::find_relink_candidate;
-        let _ = SongDiffEntry { version: String::new(), path: String::new(), mode: 0, stars: 0.0, matched: true };
-        let _ = SongMapsetEntry {
-            set_id: -1,
-            artist: String::new(),
-            title: String::new(),
-            creator: String::new(),
-            tags: String::new(),
-            folder: String::new(),
-            diffs: Vec::new(),
-            ranked: false,
-        };
 
         let _ = std::fs::remove_dir_all(&root);
     }

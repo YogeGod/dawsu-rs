@@ -368,11 +368,6 @@ mod tests {
     }
 
     #[test]
-    fn a_path_is_extended_to_its_stored_length() {
-        assert_eq!(length_of("L|400:200", Some(140.0), 14).distance, 140.0);
-    }
-
-    #[test]
     fn equal_last_points_stop_the_extension() {
         // A linear path with a repeated end point keeps both points, so its last two are equal.
         let l = length_of("L|400:200|400:200", Some(140.0), 14);

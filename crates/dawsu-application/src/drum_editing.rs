@@ -1078,8 +1078,6 @@ mod tests {
         let key = HitKey { moment: m, lane: snare() };
         assert_eq!(target.snap(SongTime::from_ms(1010.0)).ms(), 1000.0);
         assert!(!target.snap_steps(SongTime::from_ms(0.0), SongTime::from_ms(500.0)).is_empty());
-        let _ = target.snap_offset(SongTime::from_ms(1000.0), 130.0);
-        let _ = target.snap_offset_relative(SongTime::from_ms(1000.0), 130.0);
         assert_eq!(target.insert_value(), 100);
         target.selection().replace([key.clone()]);
         assert!(target.composer.selected.contains(&key));
@@ -1093,12 +1091,8 @@ mod tests {
         target.cancel();
         assert!(!target.composer.history.is_transaction_open());
 
-        target.audition(&key);
-        target.pan(10.0, 0.0);
-        target.set_range(None);
         target.open_tool_picker(&PointerInput::at(0.0, 0));
         assert!(target.composer.picker_requested);
-        target.show_preview(ToolPreview::None);
     }
 
     #[test]

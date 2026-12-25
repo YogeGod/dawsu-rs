@@ -8,13 +8,13 @@
 //   1b. cargo fmt --all -- --check (also runs under --auto when no Rust file changed; skipped with --ui-only)
 //   2. cargo clippy --workspace --all-targets --locked -- -D warnings
 //   3. cargo nextest run --workspace --locked --no-fail-fast (auto-detected; falls back to cargo test or --no-nextest)
-//   4. cargo build -p dawsu-native --locked (the editor binary)
+//   4. cargo build -p dawsu-native --profile test --locked (the editor binary)
 //   4b. cargo check --workspace --no-default-features --locked, and
 //       cargo check -p dawsu-native --no-default-features --locked (the editor without osu!'s
 //       CC BY-NC default sounds; the workspace check alone still gets them through ui-workbench)
-//   4d. cargo clippy and cargo nextest run (or cargo test) of dawsu-native and
-//       dawsu-test-helper with --features dawsu-native/test-helper (the GUI Test Helper, test
-//       builds only; the steps above never build it)
+//   4d. cargo clippy of dawsu-native and dawsu-test-helper with --features dawsu-native/test-helper,
+//       and the helper's own tests in dawsu-native with it (the GUI Test Helper, test builds only;
+//       the steps above never build it)
 //      Steps 2-4d are skipped with --ui-only, or with --auto when no Rust/Cargo file changed.
 //      With --auto and changes inside crates/ and apps/ only, the slow steps shrink to what the change
 //      can break: step 3 tests the changed crates, every crate that uses them, and dawsu-test-support
@@ -93,8 +93,11 @@ export const FEATURE_OFF_CHECKS = [
 // 2026-12-11-gui-test-helper, 3.9 item 6. checks.yml runs the `cargo nextest run` form.
 export function featureOnChecks({ nextest = false } = {}) {
   const scope = ["-p", "dawsu-native", "-p", "dawsu-test-helper", "--features", "dawsu-native/test-helper"];
-  const clippy = ["clippy", ...scope, "--all-targets", "--locked", "--", "-D", "warnings"];
-  const tests = [...(nextest ? ["nextest", "run"] : ["test"]), ...scope, "--locked", "--no-fail-fast"];
+  // With dawsu-application named too, Cargo picks the same features for it as in the workspace Clippy
+  // and uses that result again instead of checking the biggest crate a second time.
+  const clippy = ["clippy", "-p", "dawsu-application", ...scope, "--all-targets", "--locked", "--", "-D", "warnings"];
+  // Only the helper's own tests ("helper" is in the name of each): the workspace tests above run the rest.
+  const tests = [...(nextest ? ["nextest", "run"] : ["test"]), "-p", "dawsu-native", "--features", "dawsu-native/test-helper", "--locked", "--no-fail-fast", "helper"];
   return [
     { label: `GUI Test Helper lints (cargo ${clippy.join(" ")})`, args: clippy },
     { label: `GUI Test Helper tests (cargo ${tests.join(" ")})`, args: tests },
@@ -107,7 +110,11 @@ export const FMT_CHECK = {
   args: ["fmt", "--all", "--", "--check"],
 };
 
-const EDITOR_BUILD = { label: "Editor build (cargo build -p dawsu-native --locked)", args: ["build", "-p", "dawsu-native", "--locked"] };
+// The test profile: the tests just built the libraries that way, so only what differs is compiled.
+const EDITOR_BUILD = {
+  label: "Editor build (cargo build -p dawsu-native --profile test --locked)",
+  args: ["build", "-p", "dawsu-native", "--profile", "test", "--locked"],
+};
 
 // The tool tests (step 4c), run with `node --test <file>` from the repo root.
 export const NODE_TEST_FILES = ["tools/verify-handoff.test.mjs", "tools/mv-oracle/oracle.test.mjs"];

@@ -118,7 +118,7 @@ mod drum_stem_monitor {
     }
 
     fn wait_open(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "open job timed out");
@@ -128,7 +128,7 @@ mod drum_stem_monitor {
     }
 
     fn wait_audio(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.song_loading || app.playback.drum_stem_loading {
             app.poll();
             assert!(Instant::now() < deadline, "audio decode job timed out");

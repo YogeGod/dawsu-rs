@@ -392,7 +392,7 @@ fn silent_normal_sits_beside_a_mix_of_skin_and_custom_additions() {
 /// sounds it asks about, or what went wrong.
 pub(super) fn export(app: &mut Application, scratch: &Scratch, options: crate::ExportOptions) -> Result<(usize, usize), String> {
     let id = app.request_export_preview(options)?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
         app.poll();
         let status = app.export_status();

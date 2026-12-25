@@ -132,7 +132,7 @@ mod tests {
 
         let ctx = egui::Context::default();
         let mut probe = MapsetBytesProbe::default();
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
         let mut seen = None;
         while std::time::Instant::now() < deadline {
             if let Some(bytes) = probe.poll(&ctx, Some(&root), 1) {

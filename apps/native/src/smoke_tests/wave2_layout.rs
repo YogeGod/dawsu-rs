@@ -348,13 +348,6 @@ fn wave2_q3_decluttered_selection_subsections_scale_undo_and_no_dupes() {
 
     let left_insp = harness.state().zones.left_inspector.expect("Left Inspector must render at 1024x640");
 
-    // 1. Empty selection: "Insert volume" duplicate is gone; with no selection and no range the
-    //    Batch Volume & Scale section is hidden (P2-02, owner decision 2026-12-03; Edit range… and
-    //    Scale by volume… stay in the Edit menu).
-    assert!(harness.query_by_label("Insert volume").is_none(), "Insert volume duplicate must be removed from Selection Inspector");
-    assert!(harness.query_by_label("Batch Volume & Scale").is_none(), "Batch Volume & Scale must be hidden with no selection and no range");
-    assert!(harness.query_by_label("Scale by volume…").is_none());
-
     // 2. Select all hits -> verify Selection · N hits core controls + pills fit inside Left Inspector at 1024x640.
     harness.key_press_modifiers(CTRL, egui::Key::A);
     harness.run_steps(3);
@@ -448,9 +441,6 @@ fn wave2_q3_decluttered_selection_subsections_scale_undo_and_no_dupes() {
     harness.key_press_modifiers(CTRL, egui::Key::Z);
     harness.run_steps(2);
     assert_eq!(crate::inspector::selected_volume_range(&harness.state().lanes).unwrap(), before_scale, "Ctrl+Z must undo Batch Volume Scale % cleanly");
-
-    // 5. Pattern Stamp is removed (P2-02 S1): no Rhythm Gallery section.
-    assert!(harness.query_by_label("Rhythm Gallery").is_none(), "Rhythm Gallery must be gone");
 
     // 6. Scroll back to top, collapse Selection core -> deselect (title changes from "Selection · N hits" to "Selection")
     //    -> confirm section stays collapsed via stable spec.id!

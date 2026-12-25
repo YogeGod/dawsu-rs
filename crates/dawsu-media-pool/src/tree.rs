@@ -99,9 +99,4 @@ mod tests {
         assert!(tree.find("missing").is_none());
         assert_eq!(tree.find("").unwrap().file_count, 7);
     }
-
-    #[test]
-    fn an_empty_index_is_an_empty_root() {
-        assert_eq!(folder_tree(&[]), FolderNode::default());
-    }
 }

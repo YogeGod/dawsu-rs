@@ -473,7 +473,7 @@ fn master_pick_during_job_discards_old_results() {
     trigger(&mut s.app);
     poll_until(&mut s.app, "the held job", |a| a.jobs.async_jobs.mapset_overview.held.load(SeqCst) == 1);
     release(&mut s.app);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     let mut checked = Vec::new();
     while checked.len() < 2 {
         assert!(Instant::now() < deadline, "the job never checked the children");
@@ -561,7 +561,7 @@ fn adding_custom_sample_file_rechecks_all_children() {
     take_checked(&app);
     wav(&folder.join("normal-hitclap2.wav"), 100);
     // No `.osu` write: only the folder watch (1 s scans) sees the new file.
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     let mut checked = Vec::new();
     while checked.len() < 2 {
         assert!(Instant::now() < deadline, "the new file never re-checked the children: {checked:?}");
@@ -578,45 +578,6 @@ fn adding_custom_sample_file_rechecks_all_children() {
     assert_eq!(checked, expected);
     assert!(app.doc_session.document.as_ref().unwrap().files.iter().any(|f| f == "normal-hitclap2.wav"));
     assert!(report(&app, "Hard").is_clean());
-}
-
-/// m2/m9: the integrity step's time on the save-pack catalyst pair, copied into a scratch folder
-/// as 1 master + N children. Run with `--ignored --nocapture`.
-#[test]
-#[ignore]
-fn catalyst_integrity_step_timing() {
-    const CHILDREN: usize = 6;
-    let scratch = Scratch::new("integrity-catalyst-timing");
-    let folder = scratch.path("Songs/Catalyst");
-    std::fs::create_dir_all(&folder).unwrap();
-    let master = folder.join("Arch Echo - Catalyst (Yoge God) [Hitsounds].osu");
-    std::fs::write(&master, dawsu_test_support::save_pack_bytes("owner/catalyst-hitsound-diff.osu")).unwrap();
-    let child = dawsu_test_support::save_pack_bytes("owner/catalyst-impetus-std.osu");
-    for i in 0..CHILDREN {
-        std::fs::write(folder.join(format!("Arch Echo - Catalyst (Yoge God) [Impetus {i}].osu")), &child).unwrap();
-    }
-    let mut app = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
-    app.open_now(OpenSource::Map(master));
-    poll_until(&mut app, "the open", |a| !a.jobs.busy);
-    app.request_mapset_overview(true, None);
-    let started = Instant::now();
-    poll_until(&mut app, "every child's result", |a| {
-        a.mapset_overview().rows.len() == CHILDREN + 1
-            && a.mapset_overview().rows.iter().all(|r| !matches!(a.mapset_row_integrity(&r.path), RowIntegrity::Pending | RowIntegrity::NoMaster))
-    });
-    let wall = started.elapsed().as_millis();
-    let timing = app.mapset_integrity_timing().expect("timing");
-    let some = app.mapset_overview().rows.iter().find_map(|r| app.mapset_row_integrity(&r.path).report().cloned());
-    eprintln!(
-        "catalyst integrity step: {} ms for {} children ({} checked, {} reused); first result after {wall} ms; blocking={:?} discrepancies={:?}",
-        timing.ms,
-        CHILDREN,
-        timing.checked,
-        timing.reused,
-        some.as_ref().map(|r| r.blocking),
-        some.as_ref().map(|r| r.discrepancies())
-    );
-    assert_eq!(timing.checked + timing.reused, CHILDREN);
 }
 
 /// S6: after a master edit the old reports stay shown until the new ones arrive; the overview

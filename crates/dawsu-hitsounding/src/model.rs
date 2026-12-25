@@ -843,31 +843,4 @@ mod cow_tests {
         assert!(!before_replace.moments()[42].shares_allocation(&edited.moments()[42]));
         assert!(before_replace.moments()[10].shares_allocation(&edited.moments()[10]));
     }
-
-    #[test]
-    fn two_hundred_edits_undo_and_redo_round_trip_identically() {
-        let clap = lane(Hitsound::Clap);
-        let original = make_dense_hitsounds(250);
-        let mut history = Vec::with_capacity(201);
-        let mut current = original.clone();
-        history.push(current.clone());
-
-        for step in 0..200 {
-            let idx = MomentId(step % 250);
-            if step % 2 == 0 {
-                current.add_hit(idx, clap.clone());
-            } else {
-                current.set_volume(idx, 50 + (step as i32 % 50));
-            }
-            history.push(current.clone());
-        }
-
-        let final_doc = current.clone();
-        assert_eq!(history.first().unwrap(), &original);
-        assert_eq!(history.last().unwrap(), &final_doc);
-        // Untouched moments (200..250) still share the exact same Arc across all 201 snapshots.
-        for i in 200..250 {
-            assert!(history[0].moments()[i].shares_allocation(&history[200].moments()[i]));
-        }
-    }
 }

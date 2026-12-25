@@ -9,14 +9,14 @@ The code is in `apps/native/src/mockups/` and is test-only (`#[cfg(test)]`): no 
 ## Run it
 
 ```sh
-DAWSU_MOCKUP=all cargo test -p dawsu-native --lib mockups -- --nocapture       # every mockup
-DAWSU_MOCKUP=overview cargo test -p dawsu-native --lib mockups -- --nocapture  # one mockup by name
-DAWSU_MOCKUP=overview,overview-integrity cargo test -p dawsu-native --lib mockups -- --nocapture
+DAWSU_MOCKUP=all cargo test -p dawsu-native --lib mockups -- --ignored --nocapture       # every mockup
+DAWSU_MOCKUP=overview cargo test -p dawsu-native --lib mockups -- --ignored --nocapture  # one mockup by name
+DAWSU_MOCKUP=overview,overview-integrity cargo test -p dawsu-native --lib mockups -- --ignored --nocapture
 ```
 
-PowerShell: `$env:DAWSU_MOCKUP = "all"; cargo test -p dawsu-native --lib mockups -- --nocapture; Remove-Item Env:DAWSU_MOCKUP`.
+PowerShell: `$env:DAWSU_MOCKUP = "all"; cargo test -p dawsu-native --lib mockups -- --ignored --nocapture; Remove-Item Env:DAWSU_MOCKUP`.
 `--nocapture` shows the `saved <path> 1600x900` line for each PNG.
-Without `DAWSU_MOCKUP`, every mockup test returns at once and writes nothing.
+A normal test run leaves the mockup tests out (`#[ignore]`). Without `DAWSU_MOCKUP` they write nothing.
 A name that matches no mockup (a typo) fails the run and lists the valid names.
 
 The PNGs go to `target/mockups/<name>.png` in the workspace (gitignored).
@@ -35,9 +35,9 @@ The PNGs go to `target/mockups/<name>.png` in the workspace (gitignored).
    `examples::overlay_area(ui, "id", rect, |ui| ...)` (`rect` in PNG pixels) and use `theme::palette()` colors and
    `theme::semibold` fonts. Leave `overlay: None` to show the app as it is.
 4. In `apps/native/src/mockups/mod.rs`, add
-   `#[test] fn render_mockup_my_thing() { render_to_gallery(&examples::MY_THING); }`.
+   `#[test] #[ignore = "makes a picture, checks nothing"] fn render_mockup_my_thing() { render_to_gallery(&examples::MY_THING); }`.
    The `render_` name keeps it in the serialized nextest `gpu` group.
-5. Run `DAWSU_MOCKUP=my-thing cargo test -p dawsu-native --lib mockups -- --nocapture` and open
+5. Run `DAWSU_MOCKUP=my-thing cargo test -p dawsu-native --lib mockups -- --ignored --nocapture` and open
    `target/mockups/my-thing.png`.
 
 ## Use the PNG in a plan

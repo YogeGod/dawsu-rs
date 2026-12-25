@@ -223,7 +223,6 @@ pub(crate) fn save(root: &Path, json: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dawsu_test_support::Scratch;
 
     fn ctx() -> egui::Context {
         let ctx = egui::Context::default();
@@ -334,21 +333,6 @@ mod tests {
         assert_eq!(files, ["Lato-Regular.ttf", "Lato-Semibold.ttf", "Inter-Variable.ttf", "RobotoMono-Regular.ttf"]);
         for file in files {
             assert!(Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts").join(file).is_file(), "{file} is a real font file");
-        }
-    }
-
-    /// Writes the file the CLI reads. With `DAWSU_TOKENS_OUT` set, also writes a copy there (to
-    /// try `dawsu-helper tokens-css` and a mockup render without starting the app).
-    #[test]
-    fn write_puts_a_readable_design_tokens_json_in_the_helper_folder() {
-        let scratch = Scratch::new("helper-tokens");
-        let root = scratch.path("test-helper");
-        save(&root, &json(&ctx()).unwrap()).unwrap();
-        let bytes = std::fs::read(root.join(TOKENS_FILE)).unwrap();
-        let tokens = dawsu_test_helper::tokens::read_tokens(&bytes).unwrap();
-        assert_eq!(tokens.default_palette.len(), 44);
-        if let Some(out) = std::env::var_os("DAWSU_TOKENS_OUT") {
-            save(Path::new(&out), &json(&ctx()).unwrap()).unwrap();
         }
     }
 }

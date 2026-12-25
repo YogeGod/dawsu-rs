@@ -54,6 +54,14 @@ fn view_state_token_without_transport_ignores_playing_toggle_only() {
     assert_ne!(t_stopped, t_playing);
     assert_eq!(s_stopped, t_playing.without_transport(), "playing toggle alone must not invalidate scene cache");
 
+    // Neither do the Song, Hitsounds and Master faders: no lane or hit shows them.
+    for step in 0..60 {
+        app.set_bus_gain(|p| (p.song_gain, p.hitsound_gain, p.master_gain) = (step as f32 / 60.0, step as f32 / 30.0, 0.5));
+    }
+    assert_ne!(t_playing, app.view_state_token());
+    assert_eq!(s_stopped, app.view_state_token().without_transport(), "a fader drag must not invalidate scene cache");
+    assert_eq!(app.playback_hitsound_gain(), 59.0 / 30.0);
+
     // Non-transport mutations (e.g., view_revision bump) still invalidate scene token.
     app.bump_view_revision();
     assert_ne!(s_stopped, app.view_state_token().without_transport());

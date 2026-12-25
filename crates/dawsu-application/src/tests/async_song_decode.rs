@@ -16,7 +16,7 @@ fn test_wav(frames: u32) -> Vec<u8> {
 }
 
 fn wait_open(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.busy {
         app.poll();
         assert!(Instant::now() < deadline, "open job timed out");
@@ -26,7 +26,7 @@ fn wait_open(app: &mut Application) {
 }
 
 fn wait_song(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.song_loading {
         app.poll();
         assert!(Instant::now() < deadline, "song decode job timed out");
@@ -214,7 +214,7 @@ fn stored(app: &Application) -> project::SessionSettings {
 }
 
 fn wait_drum_vst(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.plugins.drum_vst_loading {
         app.poll();
         assert!(Instant::now() < deadline, "drum VST3 restore job timed out");

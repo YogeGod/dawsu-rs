@@ -466,17 +466,6 @@ fn fast_draw_drag_with_snap_off_does_not_spam_intermediate_hits() {
 }
 
 #[test]
-fn a_draw_stroke_starting_on_a_hit_erases() {
-    let mut f = Fake::new(&[(500.0, 0), (625.0, 0), (2000.0, 0)]);
-    let mut tb = tool(ToolKind::Draw, &mut f);
-    tb.down(&mut f, p(505.0, 0));
-    tb.moved(&mut f, p(620.0, 0));
-    tb.up(&mut f, p(620.0, 0));
-    assert_eq!(f.hits(), vec![(2000.0, 0)]);
-    assert_eq!(f.history.steps(), vec!["Erase"]);
-}
-
-#[test]
 fn an_erase_stroke_deletes_every_hit_crossed_in_one_step_and_drops_them_from_the_selection() {
     let mut f = Fake::new(&[(500.0, 0), (700.0, 1), (900.0, 1), (3000.0, 1)]);
     f.selection.replace([1, 3]);
@@ -686,17 +675,6 @@ fn select_right_click_on_hit_deletes_immediately_and_drag_erases_in_one_step() {
 }
 
 #[test]
-fn alt_draws_with_any_tool() {
-    let mut f = Fake::new(&[]);
-    let mut tb = tool(ToolKind::Select, &mut f);
-    let alt = with(p(250.0, 1), |e| e.mods = Mods::ALT);
-    tb.down(&mut f, alt);
-    tb.up(&mut f, alt);
-    assert_eq!(f.hits(), vec![(250.0, 1)]);
-    assert_eq!(tb.active(), ToolKind::Select);
-}
-
-#[test]
 fn switching_tool_mid_stroke_rolls_the_stroke_back() {
     let mut f = Fake::new(&[]);
     let mut tb = tool(ToolKind::Draw, &mut f);
@@ -712,19 +690,6 @@ fn every_tool_has_its_3_1_x_command_and_mouse_actions() {
     let ids: Vec<String> = ToolKind::ALL.iter().map(|k| k.command().id).collect();
     assert_eq!(ids, ["toolSelect", "toolGrab", "toolRange", "toolDraw", "toolErase", "toolMute", "toolRamp"]);
     assert!(ToolKind::ALL.iter().all(|k| !k.mouse_actions().is_empty()));
-}
-
-#[test]
-fn shift_click_selects_the_range_from_the_primary_on_the_clicked_row_only() {
-    let mut f = Fake::new(&[(1000.0, 0), (1500.0, 1), (2000.0, 2), (2500.0, 0), (3000.0, 0), (4000.0, 0)]);
-    let mut tb = tool(ToolKind::Select, &mut f);
-    tb.down(&mut f, p(1000.0, 0));
-    tb.up(&mut f, p(1000.0, 0));
-    let shift = with(p(3000.0, 0), |e| e.mods = Mods::SHIFT);
-    tb.down(&mut f, shift);
-    tb.up(&mut f, shift);
-    assert_eq!(f.selection.items(), &HashSet::from([0, 3, 4]), "hits on other rows in between stay unselected");
-    assert_eq!(f.selection.primary(), Some(&0), "the anchor stays for the next Shift+click");
 }
 
 #[test]

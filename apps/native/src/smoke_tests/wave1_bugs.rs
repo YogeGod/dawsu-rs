@@ -586,7 +586,7 @@ fn wave1_item5_slider_ends_and_overview_clipping() {
     //    (and never produce negative/non-positive stroke widths at small preview sizes).
     let mut app = dawsu_application::Application::headless_with_projects(scratch.path("data"));
     app.request_open(map.clone());
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while app.is_busy() && std::time::Instant::now() < deadline {
         app.poll();
         std::thread::sleep(std::time::Duration::from_millis(2));

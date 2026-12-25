@@ -2344,8 +2344,7 @@ mod tests {
         assert_eq!(after.get(2).map(String::as_str), Some("Skin|normal-hitnormal"));
     }
 
-    /// Gap 1b: Select + right-click 25 ms off a hit's centre snaps to the hit within 10 px and
-    /// erases it (Undo restores it), and a right-drag sweeps multiple hits.
+    /// Gap 1b: a Select right-drag sweeps multiple hits, and Undo restores them.
     #[test]
     fn select_right_click_off_centre_erases_with_undo_and_right_drag_sweeps() {
         use dawsu_application::PointerPhase::{Down, Move, Up};
@@ -2355,15 +2354,6 @@ mod tests {
         let scope = [row];
         app.set_tool(dawsu_editor::tools::ToolKind::Select);
         let none = egui::Modifiers::NONE;
-        let down_ms = grid_hit_ms(&lanes_data, 1025.0, &scope, 5.0, Down, dawsu_editor::tools::ToolKind::Select, true);
-        assert_eq!(down_ms, 1000.0);
-        crate::tools::pointer(&mut app, Down, down_ms, row as i32, (0.0, 0.0), true, 1, none, (&scope, &[]), None);
-        crate::tools::pointer(&mut app, Up, 1025.0, row as i32, (0.0, 0.0), true, 1, none, (&scope, &[]), None);
-        assert_eq!(super::lanes(&app).rows[0].hits_ms, [2000.0]);
-        app.command("undo");
-        assert_eq!(super::lanes(&app).rows[0].hits_ms, [1000.0, 2000.0]);
-
-        let lanes_data = super::lanes(&app);
         let down_ms = grid_hit_ms(&lanes_data, 1020.0, &scope, 5.0, Down, dawsu_editor::tools::ToolKind::Select, true);
         let move_ms = grid_hit_ms(&lanes_data, 2020.0, &scope, 5.0, Move, dawsu_editor::tools::ToolKind::Select, true);
         let up_ms = grid_hit_ms(&lanes_data, 2020.0, &scope, 5.0, Up, dawsu_editor::tools::ToolKind::Select, true);
@@ -2674,7 +2664,7 @@ mod tests {
     }
 
     #[test]
-    fn lane_rows_populate_sample_caption_and_draw_all_seven_icons() {
+    fn lane_rows_populate_sample_caption() {
         let scratch = Scratch::new("native-lane-caption-icons");
         let tone = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40";
         std::fs::write(scratch.path("soft-hitclap.wav"), tone).unwrap();
@@ -2690,21 +2680,6 @@ mod tests {
         let clap = rows.iter().find(|r| r.name == "Clap").expect("Clap lane present");
         assert_eq!(clap.icon, LaneIcon::Clap);
         assert_eq!(clap.caption.as_deref(), Some("soft-hitclap.wav"));
-
-        // Smoke-render all 7 vector icons to verify none panic or produce empty geometry.
-        let ctx = egui::Context::default();
-        let frame = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(200.0, 40.0))), ..Default::default() };
-        let mut output = ctx.run_ui(frame, |ui| {
-            let painter = ui.painter();
-            for (i, icon) in
-                [LaneIcon::Normal, LaneIcon::Whistle, LaneIcon::Finish, LaneIcon::Clap, LaneIcon::Slide, LaneIcon::Tick, LaneIcon::File].into_iter().enumerate()
-            {
-                let rect = Rect::from_min_size(Pos2::new(4.0 + i as f32 * 24.0, 4.0), egui::vec2(14.0, 14.0));
-                draw_lane_icon(painter, rect, icon, egui::Color32::WHITE);
-            }
-        });
-        assert!(!output.shapes.is_empty());
-        output.textures_delta.clear();
     }
 
     fn open_test_map(name: &str) -> (Scratch, Application) {

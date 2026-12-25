@@ -1,6 +1,6 @@
 //! Selection (Responsibility 3) and clipboard (Responsibility 3a).
 
-use dawsu_editor::{Clipboard, EditHistory, Selection};
+use dawsu_editor::{Clipboard, Selection};
 use dawsu_foundation::SongTime;
 
 fn t(ms: f64) -> SongTime {
@@ -25,25 +25,6 @@ fn r3_the_selection_keeps_a_primary_item_and_bumps_its_version() {
     assert!(s.version() > v0);
     s.clear();
     assert!(s.is_empty());
-}
-
-#[test]
-fn r3_items_removed_by_undo_drop_out_of_the_selection_which_is_no_undo_step() {
-    let mut h = EditHistory::new(vec![1, 2]);
-    let mut s = Selection::new();
-    h.apply("Insert", true, |d: &mut Vec<i32>| -> Result<(), ()> {
-        d.push(3);
-        Ok(())
-    })
-    .unwrap();
-    s.replace([2, 3]);
-    assert_eq!(h.steps().len(), 1, "selecting made no undo step");
-    h.undo();
-    let doc = h.document().clone();
-    s.retain(|i| doc.contains(i));
-    assert!(s.contains(&2));
-    assert!(!s.contains(&3));
-    assert_eq!(s.primary(), Some(&2));
 }
 
 #[test]

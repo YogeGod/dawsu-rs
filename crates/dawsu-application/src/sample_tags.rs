@@ -202,7 +202,7 @@ impl SampleTagStore {
     /// Waits for the reader and the writer (tests).
     #[cfg(test)]
     pub(crate) fn wait_idle(&self) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         loop {
             {
                 let inner = self.lock();

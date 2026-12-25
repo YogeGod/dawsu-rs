@@ -21,14 +21,6 @@ fn t12_extreme_tempo_editor_frame() {
     let mut h = build_harness(&scratch);
     open_copied_map(&mut h, map);
     h.run_steps(3);
-    let mut frames = [std::time::Duration::ZERO; 9];
-    for frame in &mut frames {
-        let now = std::time::Instant::now();
-        h.step();
-        *frame = now.elapsed();
-    }
-    frames.sort();
-    eprintln!("1e-13 editor frame median {:?}, max {:?}", frames[4], frames[8]);
     assert_eq!(h.state().app.document().unwrap().file.to_bytes(), text.as_bytes());
 }
 

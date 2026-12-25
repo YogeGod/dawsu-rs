@@ -160,16 +160,3 @@ fn map(objects: &str) -> Vec<u8> {
     format!("osu file format v14\r\n\r\n[General]\r\nSampleSet: Soft\r\nMode: 0\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[Events]\r\n\r\n[TimingPoints]\r\n0,500,4,2,1,60,1,0\r\n\r\n[HitObjects]\r\n{objects}\r\n")
         .into_bytes()
 }
-
-/// m9: one check on the catalyst pair, timed. Run with `--ignored --nocapture`.
-#[test]
-#[ignore]
-fn catalyst_check_timing() {
-    let master_file = pack("owner/catalyst-hitsound-diff.osu");
-    let child_file = pack("owner/catalyst-impetus-std.osu");
-    let folder = custom_files(&dec(&master_file, &[]));
-    let master = dec(&master_file, &folder);
-    let started = std::time::Instant::now();
-    let r = report(&master, &master_file, &child_file, &folder);
-    eprintln!("catalyst check took {} ms (blocking={})", started.elapsed().as_millis(), r.blocking);
-}

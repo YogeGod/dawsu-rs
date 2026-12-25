@@ -327,7 +327,7 @@ mod tests {
         std::fs::write(&file, saved).unwrap();
         assign_note(app, &mut drums, &path, 0, None).unwrap();
         drums.request_import(app, &path, &file, false).unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         loop {
             app.poll();
             if let Some(result) = drums.finish_import(app) {

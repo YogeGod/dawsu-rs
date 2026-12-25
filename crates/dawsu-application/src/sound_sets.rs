@@ -672,7 +672,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn wait(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline, "{}", app.shell.status);
@@ -1750,7 +1750,7 @@ Mode:0
 
     /// The library list once the background reads are done.
     fn listed(app: &Application) -> SoundSetLibrary {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             let library = app.sound_set_library().unwrap();
             if !library.reading {
@@ -1781,7 +1781,7 @@ Mode:0
         std::fs::write(&broken, &fixed).unwrap();
         assert_eq!(std::fs::metadata(&broken).unwrap().len() as usize, fixed.len());
         std::fs::File::options().write(true).open(&broken).unwrap().set_modified(modified).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while listed(&app).sets.len() < 2 {
             assert!(Instant::now() < deadline, "the fixed file is read again");
             std::thread::sleep(Duration::from_millis(5));
@@ -2099,7 +2099,7 @@ Mode:0
 
     /// Waits for the open-time check, which waits for the library index's background read.
     fn settle(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.save_export.sound_set_check_pending {
             app.poll();
             assert!(Instant::now() < deadline, "the library is still being read");
@@ -2161,7 +2161,11 @@ Mode:0
         let (files, osu) = (mapset_files(&f), std::fs::read(&f.map).unwrap());
         let mut app = reopen(&f);
         assert!(prompt(&mut app).is_some());
+        app.poll();
+        let version = app.document().unwrap().composer.history.version();
         app.answer_sound_set_prompt(SET_ID, false).unwrap();
+        app.poll();
+        assert_eq!(app.document().unwrap().composer.history.version(), version, "Keep leaves the document alone");
         assert!(app.sound_set_prompts().is_empty());
         assert!(!app.is_dirty(), "Keep is no edit");
         assert_eq!((mapset_files(&f), std::fs::read(&f.map).unwrap()), (files.clone(), osu), "Keep writes no mapset file");
@@ -2326,19 +2330,6 @@ Mode:0
         app.set_sound_set_placement_gain(id, 5).unwrap();
         assert_eq!(sounds_at(&app, 0).iter().map(|s| s.1).collect::<Vec<_>>(), [5, 5], "60% of 5 is 3, played at 5");
         assert_eq!(app.shell.status, "Kick and clap set to 5%.");
-    }
-
-    #[test]
-    fn keep_is_no_edit_and_no_new_recovery_revision() {
-        let f = placed_then_changed("keep-quiet", Some(louder()));
-        let mut app = reopen(&f);
-        assert!(prompt(&mut app).is_some());
-        app.poll();
-        let version = app.document().unwrap().composer.history.version();
-        app.answer_sound_set_prompt(SET_ID, false).unwrap();
-        app.poll();
-        assert_eq!(app.document().unwrap().composer.history.version(), version, "Keep leaves the document alone");
-        assert!(!app.is_dirty());
     }
 
     #[test]
