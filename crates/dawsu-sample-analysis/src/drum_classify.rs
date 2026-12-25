@@ -3,7 +3,7 @@
 //! `dawsu-application` builds the auto-detected Drum Map from these roles; the Sample Browser
 //! tags samples with [`classify_sample_tag`].
 use dawsu_audio::AudioClip;
-use dawsu_foundation::SampleIdentity;
+use dawsu_foundation::{SampleIdentity, drum_kind::DrumKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DrumRole {
@@ -128,13 +128,22 @@ fn hint_for_name(raw: &str, ignore_osu_names: bool) -> Option<ClassifiedRole> {
         return None;
     }
 
-    use dawsu_foundation::drum_kind::DrumKind;
-    let role = match DrumKind::from_sample_name(&stem) {
+    role_hint(&stem, DrumKind::from_sample_name(&stem))
+}
+
+/// A dawsu! WAV title is a complete drum row name, including fractions and drum sizes.
+pub fn title_hint(title: &str) -> Option<ClassifiedRole> {
+    role_hint(&title.to_ascii_lowercase(), DrumKind::from_name(title))
+}
+
+fn role_hint(name: &str, kind: DrumKind) -> Option<ClassifiedRole> {
+    let role = match kind {
         DrumKind::Other | DrumKind::Fx => return None,
-        DrumKind::MidTom
-            if stem.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w.trim_end_matches(|c: char| c.is_ascii_digit()) == "tom")
-                && !stem.contains("mid")
-                && !stem.contains("rack") =>
+        DrumKind::HighTom if name.contains("rack") && name.split(|c: char| !c.is_ascii_digit()).any(|n| matches!(n, "2" | "3")) => DrumRole::MidTom,
+        DrumKind::HighTom | DrumKind::MidTom
+            if name.split(|c: char| !c.is_ascii_alphanumeric()).any(|s| s.trim_end_matches(|c: char| c.is_ascii_digit()) == "tom")
+                && !["rack", "high", "mid"].iter().any(|w| name.contains(w))
+                && !name.split(|c: char| !c.is_ascii_alphanumeric()).any(|s| s == "hi") =>
         {
             return Some(ClassifiedRole::GenericTom { pitch_hz: 160.0 });
         }
@@ -521,7 +530,7 @@ pub fn classify_sample_tag(filename: &str, features: Option<AcousticFeatures>) -
 }
 
 pub(crate) fn sample_tag(title: Option<&str>, filename: &str, features: Option<AcousticFeatures>) -> &'static str {
-    let role = title.and_then(name_hint).or_else(|| hint_for_name(filename, features.is_some())).or_else(|| features.map(classify_audio));
+    let role = title.and_then(title_hint).or_else(|| hint_for_name(filename, features.is_some())).or_else(|| features.map(classify_audio));
     match role {
         Some(ClassifiedRole::Fixed(DrumRole::Kick)) => "Kick",
         Some(ClassifiedRole::Fixed(DrumRole::Snare | DrumRole::Rim)) => "Snare",
@@ -636,5 +645,28 @@ mod tests {
         assert_eq!(sample_tag(Some("Take 1"), "kick.wav", None), "Kick");
         assert_eq!(sample_tag(None, "soft-hitclap2.wav", None), "Clap");
         assert_eq!(sample_tag(None, "custom.wav", None), "Other");
+    }
+
+    #[test]
+    fn titles_are_whole_row_names() {
+        for (title, tag) in [("Open 1", "Hat"), ("Hi-Hat 1/2 Open", "Hat"), ("14.5\" Snare", "Snare")] {
+            assert_eq!(sample_tag(Some(title), "kick.wav", None), tag, "{title}");
+        }
+    }
+
+    #[test]
+    fn only_drum_filenames_give_hints() {
+        for name in ["synth_stack", "flame_01", "triangle_C4", "chord_block", "sustainpedal", "cc_01", "t1_piano", "ruff", "wires"] {
+            assert!(name_hint(name).is_none(), "{name}");
+        }
+        for (name, role) in [
+            ("rim_shot", DrumRole::Snare),
+            ("rim-shot", DrumRole::Snare),
+            ("T1-01", DrumRole::HighTom),
+            ("Tom Low-Mid", DrumRole::MidTom),
+            ("Rack Tom 3", DrumRole::MidTom),
+        ] {
+            assert!(matches!(name_hint(name), Some(ClassifiedRole::Fixed(r)) if r == role), "{name}");
+        }
     }
 }

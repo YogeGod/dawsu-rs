@@ -203,20 +203,25 @@ impl DrumView {
         let folder = current_mapset(app, expected_map)?;
         let doc = app.document().ok_or("Open a difficulty first.")?;
         let lanes = visible_lanes(app);
+        let prepared = |lane: &dawsu_hitsounding::Lane| {
+            let key = lane.plays_as();
+            let clip = app.playback.samples.get(&key)?;
+            app.playback.drum_sounds.get(&key).filter(|s| s.matches(clip))
+        };
         let preset = crate::drum_classify::auto_detect_drum_map_with_counts(
             &lanes,
             |id| app.lane_clip(id),
             &hit_counts_for(doc),
-            |lane, clip| {
-                let Some(clip) = clip else { return (None, None) };
-                if let Some(sound) = app.playback.drum_sounds.get(&lane.plays_as()).filter(|s| s.matches(clip)) {
-                    return (sound.title.clone(), sound.features);
+            |lane| {
+                if let Some(sound) = prepared(lane) {
+                    return sound.title.clone();
                 }
-                // Only a new or replaced sound needs a fresh title and analysis.
+                app.playback.samples.get(&lane.plays_as())?;
                 let defaults = &app.shell.preferences.default_samples;
-                let path = crate::skin_only::sample_path(lane, folder, &doc.pending, defaults, &[]);
-                (path.ok().and_then(|p| dawsu_audio::read_wav_title(&p)), dawsu_sample_analysis::drum_classify::extract_features(clip))
+                let path = crate::skin_only::sample_path(lane, folder, &doc.pending, defaults, &[]).ok()?;
+                dawsu_audio::read_wav_title(&path)
             },
+            |lane, clip| prepared(lane).map_or_else(|| dawsu_sample_analysis::drum_classify::extract_features(clip), |s| s.features),
         );
         self.per_diff.insert(expected_map.to_path_buf(), Kit { preset, enabled: true, auto_detected: true });
         self.bump_revision();

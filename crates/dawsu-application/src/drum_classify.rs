@@ -8,7 +8,7 @@ use dawsu_hitsounding::{
 };
 pub(crate) use dawsu_sample_analysis::drum_classify::classify_sample_tag;
 use dawsu_sample_analysis::drum_classify::{
-    AcousticFeatures, CORE_SLOTS, ClassifiedRole, DrumRole, classify_audio, extract_features, filename_hint, name_hint, standard_fallback_role,
+    AcousticFeatures, CORE_SLOTS, ClassifiedRole, DrumRole, classify_audio, extract_features, filename_hint, standard_fallback_role, title_hint,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -36,14 +36,15 @@ pub(crate) type PreparedSounds = HashMap<SampleIdentity, PreparedSound>;
 /// inspecting custom filenames, and analyzing each unique sound's primary lane audio clip.
 /// Silent samples and slider sounds are left unassigned.
 pub fn auto_detect_drum_map(lanes: &[Lane], clip_for: impl Fn(&SampleIdentity) -> Option<Arc<AudioClip>>) -> DrumMap {
-    auto_detect_drum_map_with_counts(lanes, clip_for, &HashMap::new(), |_, clip| (None, clip.and_then(|c| extract_features(c))))
+    auto_detect_drum_map_with_counts(lanes, clip_for, &HashMap::new(), |_| None, |_, clip| extract_features(clip))
 }
 
 pub(crate) fn auto_detect_drum_map_with_counts(
     lanes: &[Lane],
     clip_for: impl Fn(&SampleIdentity) -> Option<Arc<AudioClip>>,
     hit_counts: &HashMap<SampleIdentity, usize>,
-    analyze: impl Fn(&Lane, Option<&Arc<AudioClip>>) -> (Option<String>, Option<AcousticFeatures>),
+    title_for: impl Fn(&Lane) -> Option<String>,
+    features_for: impl Fn(&Lane, &AudioClip) -> Option<AcousticFeatures>,
 ) -> DrumMap {
     let lane_refs: Vec<&Lane> = lanes.iter().collect();
     let (groups, _) = crate::sound_groups::group_lanes_by_sound(&lane_refs, &clip_for, hit_counts, false);
@@ -54,17 +55,13 @@ pub(crate) fn auto_detect_drum_map_with_counts(
     for group in groups {
         let lane = lane_refs[group.primary_index];
         let clip = clip_for(&lane.identity);
-        let (title, features) = analyze(lane, clip.as_ref());
+        let features = clip.as_deref().and_then(|c| features_for(lane, c));
         if clip.is_some() && features.is_none() {
             continue;
         }
         // Identical copies share a row. Check their titles before any filename.
         let mut members = group.member_indices.iter().map(|&i| lane_refs[i]);
-        let hint = title
-            .as_deref()
-            .and_then(name_hint)
-            .or_else(|| members.clone().skip(1).find_map(|l| analyze(l, clip_for(&l.identity).as_ref()).0.as_deref().and_then(name_hint)))
-            .or_else(|| members.find_map(|l| filename_hint(&l.plays_as())));
+        let hint = members.clone().find_map(|l| title_for(l).as_deref().and_then(title_hint)).or_else(|| members.find_map(|l| filename_hint(&l.plays_as())));
         if let Some(ClassifiedRole::Fixed(role)) = hint {
             fixed_buckets.push((role, lane));
             continue;
@@ -87,25 +84,22 @@ pub(crate) fn auto_detect_drum_map_with_counts(
 
     // Sort toms from highest fundamental pitch to lowest so High/Mid/Floor Tom order matches.
     toms.sort_by(|a, b| b.0.total_cmp(&a.0));
-    match toms.len() {
-        0 => {}
-        1 => fixed_buckets.push((DrumRole::MidTom, toms[0].1)),
-        2 => {
-            fixed_buckets.push((DrumRole::HighTom, toms[0].1));
-            fixed_buckets.push((DrumRole::FloorTom, toms[1].1));
-        }
-        _ => {
-            for (idx, &(_, lane)) in toms.iter().enumerate() {
-                let role = if idx == 0 {
-                    DrumRole::HighTom
-                } else if idx + 1 == toms.len() {
-                    DrumRole::FloorTom
-                } else {
-                    DrumRole::MidTom
-                };
-                fixed_buckets.push((role, lane));
-            }
-        }
+    // Keep a lone tom in the middle of an empty kit. Otherwise fill the extremes
+    // first, with any remaining pitches between them.
+    let open = |role| !fixed_buckets.iter().any(|(r, _)| *r == role);
+    let (high, mid, floor) = (open(HighTom), open(MidTom), open(FloorTom));
+    let count = toms.len();
+    for (i, (_, lane)) in toms.into_iter().enumerate() {
+        let role = if count == 1 && high && mid && floor {
+            MidTom
+        } else if i == 0 && high {
+            HighTom
+        } else if i + 1 == count && floor {
+            FloorTom
+        } else {
+            MidTom
+        };
+        fixed_buckets.push((role, lane));
     }
 
     let mut rows = Vec::new();
@@ -568,7 +562,8 @@ mod tests {
             &lanes,
             |id| (id == &lanes[4].identity).then(kick_clip),
             &HashMap::new(),
-            |l, clip| (Some(if l.identity == lanes[0].identity { "China" } else { "Take 3" }.into()), clip.and_then(|c| extract_features(c))),
+            |l| Some(if l.identity == lanes[0].identity { "China" } else { "Take 3" }.into()),
+            |_, clip| extract_features(clip),
         );
         let rows: Vec<_> = map.rows.iter().filter(|r| r.lane.is_some()).map(|r| (r.kind, r.midi_note.unwrap())).collect();
         assert_eq!(rows, [(DrumKind::Kick, 36), (DrumKind::Rim, 37), (DrumKind::PedalHat, 44), (DrumKind::China, 52), (DrumKind::Splash, 55)]);
@@ -579,24 +574,82 @@ mod tests {
     #[ignore = "prints what dawsu! calls each sound of a list, checks nothing"]
     fn label_drum_sounds() {
         let list = std::fs::read_to_string(std::env::var_os("DAWSU_DRUM_SOUNDS").unwrap()).unwrap();
+        let mut folders = std::collections::BTreeMap::new();
         for path in list.trim_start_matches('\u{feff}').lines().filter(|p| !p.is_empty()) {
             let file = std::path::Path::new(path);
-            let clip = dawsu_audio::decode(file).ok();
-            let audio = match clip.as_deref().and_then(extract_features).map(classify_audio) {
-                Some(ClassifiedRole::Fixed(role)) => Some(role),
-                Some(ClassifiedRole::GenericTom { .. }) => Some(DrumRole::MidTom),
-                None => None,
-            };
-            let audio = audio.map_or("None", |r| dawsu_hitsounding::drums::DrumKind::from_name(r.label()).as_str());
-            let lane = file_lane(&file.file_name().unwrap().to_string_lossy());
+            folders.entry(file.parent().unwrap()).or_insert_with(Vec::new).push(file);
+        }
+        for (folder, files) in folders {
+            let lanes: Vec<_> = files.iter().map(|file| file_lane(&file.file_name().unwrap().to_string_lossy())).collect();
+            let clips: HashMap<_, _> = lanes.iter().zip(&files).filter_map(|(l, file)| Some((l.identity.clone(), dawsu_audio::decode(file).ok()?))).collect();
             let map = auto_detect_drum_map_with_counts(
-                &[lane],
-                |_| clip.clone(),
+                &lanes,
+                |id| clips.get(id).cloned(),
                 &HashMap::new(),
-                |_, clip| (dawsu_audio::read_wav_title(file), clip.and_then(|c| extract_features(c))),
+                |l| match &l.source {
+                    LaneSource::File(name) => dawsu_audio::read_wav_title(&folder.join(name)),
+                    LaneSource::Skin => None,
+                },
+                |_, clip| extract_features(clip),
             );
-            let mapped = map.rows.iter().find(|r| r.lane.is_some()).map_or("None", |r| r.kind.as_str());
-            println!("LABEL\t{path}\t{audio}\t{mapped}");
+            for (file, lane) in files.iter().zip(&lanes) {
+                let audio = match clips.get(&lane.identity).and_then(|c| extract_features(c)).map(classify_audio) {
+                    Some(ClassifiedRole::Fixed(role)) => dawsu_hitsounding::drums::DrumKind::from_name(role.label()).as_str(),
+                    Some(ClassifiedRole::GenericTom { .. }) => "MidTom",
+                    None => "None",
+                };
+                let key = lane_key(lane);
+                let mapped = map.rows.iter().find(|r| r.lane.as_deref() == Some(key.as_str())).map_or("None", |r| r.kind.as_str());
+                println!("LABEL\t{}\t{audio}\t{mapped}", file.display());
+            }
+        }
+    }
+
+    #[test]
+    fn copies_contribute_titles_without_another_analysis() {
+        let lanes = ["first.wav", "copy.wav"].map(file_lane);
+        let clip = kick_clip();
+        let calls = std::cell::Cell::new(0);
+        let map = auto_detect_drum_map_with_counts(
+            &lanes,
+            |_| Some(clip.clone()),
+            &HashMap::new(),
+            |l| (l.identity == lanes[1].identity).then(|| "Open 1".into()),
+            |_, c| {
+                calls.set(calls.get() + 1);
+                extract_features(c)
+            },
+        );
+        assert_eq!(calls.get(), 1);
+        assert_eq!(map.rows.iter().find(|r| r.lane.is_some()).unwrap().name, "Open Hat");
+    }
+
+    #[test]
+    fn numbered_toms_sort_by_pitch_and_use_the_remaining_rows() {
+        for (names, expected) in [
+            (vec!["Tom 1", "Tom 2", "Tom 3"], vec!["Floor Tom", "High Tom", "Mid Tom"]),
+            (vec!["low", "Rack Tom 1", "Rack Tom 2"], vec!["Floor Tom", "High Tom", "Mid Tom"]),
+            (vec!["low", "High Tom"], vec!["Floor Tom", "High Tom"]),
+            (vec!["Floor Tom", "high"], vec!["Floor Tom", "High Tom"]),
+            (vec!["low", "Rack Tom 1", "Rack Tom 3"], vec!["Floor Tom", "High Tom", "Mid Tom"]),
+            (vec!["low", "High Tom", "Tom Low-Mid"], vec!["Floor Tom", "High Tom", "Mid Tom"]),
+        ] {
+            for titled in [true, false] {
+                let lanes: Vec<_> =
+                    names.iter().enumerate().map(|(i, n)| file_lane(&if titled { format!("sound{i}.wav") } else { format!("{n}.wav") })).collect();
+                let index = |id: &SampleIdentity| lanes.iter().position(|l| &l.identity == id).unwrap();
+                let map = auto_detect_drum_map_with_counts(
+                    &lanes,
+                    |id| Some(tom_clip([100., 260., 175.][index(id)])),
+                    &HashMap::new(),
+                    |l| titled.then(|| names[index(&l.identity)].into()),
+                    |_, c| extract_features(c),
+                );
+                for (lane, want) in lanes.iter().zip(&expected) {
+                    let row = map.rows.iter().find(|r| r.lane.as_deref() == Some(&lane_key(lane))).unwrap();
+                    assert_eq!(&row.name, want, "{names:?} titled={titled}");
+                }
+            }
         }
     }
 }

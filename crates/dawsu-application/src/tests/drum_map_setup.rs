@@ -723,17 +723,13 @@ fn auto_detect_uses_prepared_sounds_and_reads_replacements_immediately() {
     let path = app.document().unwrap().path.clone();
     let mut drums = DrumView::for_editor();
     drums.sync_on_document_open(&mut app);
-    let start = Instant::now();
     drums.auto_detect_now(&app, &path).unwrap();
-    eprintln!("60 samples prepared: {:?}", start.elapsed());
     let rows = &drums.active_map(&app).unwrap().rows;
     assert!(rows.iter().filter(|r| r.lane.as_deref().is_some_and(|s| s.starts_with("BeatmapFile|"))).count() >= 60);
     assert!(rows.iter().any(|r| r.name == "China" && r.lane.as_deref() == Some("BeatmapFile|kick.wav")));
     let prepared = drums.active_map(&app).unwrap().clone();
     let sounds = std::mem::take(&mut app.playback.drum_sounds);
-    let start = Instant::now();
     drums.auto_detect_now(&app, &path).unwrap();
-    eprintln!("60 samples unprepared: {:?}", start.elapsed());
     assert_eq!(drums.active_map(&app).unwrap(), &prepared);
     app.playback.drum_sounds = sounds;
     // A replacement clip invalidates the prepared answer, even for the same path.
