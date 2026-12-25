@@ -167,7 +167,7 @@ impl Palette {
         if self.is_obsidian_chrome() { hex(0x2c2c32) } else { self.border.lerp_to_gamma(self.major, 0.35) }
     }
 
-    /// The difficulty strip's buttons, and the back toolbar text is made readable on.
+    /// The difficulty strip's buttons, and the background that toolbar text is made readable on.
     pub fn toolbar_bg(&self) -> Color32 {
         if self.is_obsidian_chrome() {
             hex(0x1e1e24)

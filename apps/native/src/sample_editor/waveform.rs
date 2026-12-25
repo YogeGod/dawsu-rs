@@ -30,7 +30,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
     // Pre-edit ghost silhouette.
     draw_waveform_columns(&painter, inner, mid_y, half_h, &snap.source_waveform, Color32::from_rgba_unmultiplied(140, 148, 165, 65));
 
-    // 1b. Optional Layer B aligned overlay when blending two samples.
+    // Optional Layer B aligned overlay when blending two samples.
     if !snap.ab_original && !snap.layer_b_waveform.columns.is_empty() {
         draw_waveform_columns(&painter, inner, mid_y, half_h, &snap.layer_b_waveform, Color32::from_rgba_unmultiplied(80, 210, 195, 110));
     }

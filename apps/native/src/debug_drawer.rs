@@ -16,7 +16,7 @@ pub struct DebugDrawer {
     was_focused: Option<bool>,
 }
 
-/// Startup hook: binds the main window and, in test builds, adds the GUI Test Helper plugin.
+/// Startup hook: binds the main window and, in beta and test builds, adds the GUI Test Helper plugin.
 pub(crate) fn bind_main_window_hwnd(cc: &eframe::CreationContext<'_>, app: &mut dawsu_application::Application) {
     #[cfg(feature = "beta-helper")]
     test_helper::install(&cc.egui_ctx, &test_helper::profile::helper_data_root(app.data_root()), app.preferences().helper);

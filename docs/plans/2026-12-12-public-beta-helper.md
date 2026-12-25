@@ -33,9 +33,9 @@ The worker thread (Claude mailbox, checklist, ideas files) runs only when `enabl
 - Save writes `%LOCALAPPDATA%\dawsu-rs\reports\<time>-bug.zip` on a short-lived thread (never on the egui thread). Then: Copy report, Open GitHub issue (prefilled `https://github.com/YogeGod/dawsu-rs/issues/new` URL, no paths, 8,000-byte cap with a short body fallback), Show the zip.
 - Zip: the workspace `zip` crate (already used by `dawsu-osu-format`), no new dependency.
 
-## 5. Open question (owner)
+## 5. Release tags (settled by the owner, 2026-12-17)
 
-- Which tags count as GitHub pre-releases. Recommended: the `-beta` tags too, so a beta does not show as "Latest".
+- `-alpha` tags are GitHub pre-releases. `-beta`, `-rc` and stable tags are published as official releases (`.agents/skills/release-dawsu/SKILL.md`).
 
 ## 6. Checks
 
