@@ -145,7 +145,7 @@ jobs:
 
       - name: Editor build
         if: ${{ !cancelled() }}
-        run: cargo build -p dawsu-native --locked
+        run: cargo build -p dawsu-native --profile test --locked
 
       # Builds without osu!'s CC BY-NC default sounds (assets/osu-defaults-cc-by-nc/). The workspace
       # check still gets them through apps/ui-workbench, so the editor is checked on its own too.
@@ -163,7 +163,7 @@ jobs:
       # Clippy/nextest on Windows; apps/native/src/test_helper/ has no platform-specific #[cfg].
       - name: GUI Test Helper lints
         if: ${{ !cancelled() }}
-        run: cargo clippy -p dawsu-native -p dawsu-test-helper --features dawsu-native/test-helper --all-targets --locked -- -D warnings
+        run: cargo clippy -p dawsu-application -p dawsu-native -p dawsu-test-helper --features dawsu-native/test-helper --all-targets --locked -- -D warnings
 
       - name: GUI Test Helper tests
         if: ${{ !cancelled() }}

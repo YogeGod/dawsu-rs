@@ -67,7 +67,7 @@ node tools/verify-handoff.mjs --auto
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cargo build -p dawsu-native --locked
+cargo build -p dawsu-native --profile test --locked
 cargo check --workspace --no-default-features --locked
 cargo check -p dawsu-native --no-default-features --locked
 node --test tools/verify-handoff.test.mjs
@@ -95,7 +95,7 @@ Headless UI smoke tests (`egui_kittest`) run inside `cargo test` (`apps/native/s
 
 - **Demo mapset (`tools/make-demo-mapset.mjs`):** generates a licence-free 2-difficulty synthetic mapset for QA and screenshots.
 - **osu!lazer oracle (`tools/lazer-oracle/`):** run `dotnet run -c Release --project tools/lazer-oracle -- tests/fixtures/lazer-oracle tests/fixtures/save-pack tests/fixtures/oracle-cases` when format/timing fixtures change (see [tools/lazer-oracle/README.md](../tools/lazer-oracle/README.md)).
-- [checks.yml](../.github/workflows/checks.yml) — runs formatting (`rustfmt`), Clippy (`-D warnings`), `cargo nextest run --workspace --locked`, `cargo build -p dawsu-native --locked`, `--no-default-features` checks, and Node tool tests on Windows and Linux (macOS is paused) on PRs touching non-Markdown files and on pushes to `main`.
+- [checks.yml](../.github/workflows/checks.yml) — runs formatting (`rustfmt`), Clippy (`-D warnings`), `cargo nextest run --workspace --locked`, `cargo build -p dawsu-native --profile test --locked`, `--no-default-features` checks, and Node tool tests on Windows and Linux (macOS is paused) on PRs touching non-Markdown files and on pushes to `main`.
 - [release.yml](../.github/workflows/release.yml) — on `v*` tags or manual dispatch: checks that the Windows portable package (`x64`, including `dawsu_vst3_host.exe`) builds, and makes the Linux package (`x64`) on Ubuntu 22.04, so it runs on glibc 2.35 and newer. It starts the packed Linux program once on a virtual screen and keeps the package and a picture of the window in the run (`dawsu-linux-x64`). It publishes nothing; the Windows release files are made with `tools/package-release.ps1`.
 - [application-size.yml](../.github/workflows/application-size.yml) — runs `tools/report-application-loc.rs` on changes to `crates/dawsu-application/src/**`.
 - [security-check.yml](../.github/workflows/security-check.yml) — compares `Cargo.lock` with the public list of known security problems (RustSec). It warns on PRs that change `Cargo.lock` and fails in its weekly run.
