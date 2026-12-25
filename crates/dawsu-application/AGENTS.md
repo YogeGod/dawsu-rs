@@ -12,3 +12,7 @@ Thin use-case orchestrator (Layer 6): owns `Application` session state (9 cohesi
 - A map that was renamed or moved (`project_file/moved`): each open looks for its earlier records on the worker and renames them before `load`. A new store also gets its place in `places_of_mapset` or `places_of_map` in `project_file/stores.rs`, and in `rename_rows` when it has rows per difficulty.
 - An open project (`open_project`) is a normal map in a working folder, so other code needs no special case. A new session field also gets a decision in `open_project/content.rs`: work or view. Anything that writes the osu! folder, or tells osu! to reload, checks `project_file()` first. `ProjectSave` is the whole Save sequence: a new step after Save goes in it, and `is_busy` stays true until the file is written. Only Export to osu! (`project_file/to_osu`) writes the osu! folder for a project: `plan` reads and lists, `write` does exactly that plan under the journal.
 - Persist user/project files via `dawsu_foundation::safe_write`; guard background in-flight flags with drop guards; never use `OnceLock<Result<...>>`.
+
+## Tests
+
+- **One program for the integration tests:** put a new file in `tests/it/` and add it to `tests/it/main.rs`. Every other file directly in `tests/` becomes a program of its own that links the whole application again.

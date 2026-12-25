@@ -12,7 +12,7 @@ This tool checks that dawsu! output never adds a [Mapset Verifier](https://githu
    `node tools/mv-oracle/build.mjs`
    This reads `E:/dawsu-source-cache/Naxesss-MapsetVerifier-7a4c18d` and writes `E:/dawsu-build/mv-oracle/7a4c18d/MapsetVerifier.exe` (the owner's machine defaults). Set `MV_SOURCE_DIR` to read the MV source from another folder; set `MV_ORACLE_EXE` to point `server.mjs` at another build. The temp folder (`E:/dawsu-build/tmp`) has no override yet.
 2. Write the cases (about 1 min):
-   `cargo test -p dawsu-application --locked --test mv_cases -- --ignored --nocapture`
+   `cargo test -p dawsu-application --locked --test it -- mv_cases --ignored --nocapture`
 3. Check the cases (about 30 s):
    `node tools/mv-oracle/run.mjs`
 
@@ -22,7 +22,7 @@ The run prints one line per case and ends with `mv oracle: N of M cases passed`.
 
 ## Cases
 
-`crates/dawsu-application/tests/mv_cases.rs` copies each input set twice, into `before/` and `after/`, then runs one dawsu! write path on `after/`.
+`crates/dawsu-application/tests/it/mv_cases.rs` copies each input set twice, into `before/` and `after/`, then runs one dawsu! write path on `after/`.
 
 - **Inputs:**
   - each `.osu` from `tests/fixtures/save-pack` and `tests/fixtures/oracle-cases`, each in its own folder;

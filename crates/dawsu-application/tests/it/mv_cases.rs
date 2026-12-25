@@ -2,7 +2,7 @@
 //! (`node tools/mv-oracle/run.mjs`). Each case copies an input set twice and runs one dawsu!
 //! write path on the `after` copy. Inputs are never touched in place.
 //!
-//! Run: `cargo test -p dawsu-application --test mv_cases -- --ignored --nocapture`
+//! Run: `cargo test -p dawsu-application --test it -- mv_cases --ignored --nocapture`
 //! Env: `MV_CASES_DIR` (default `<repo>/target/mv-oracle/cases`), `MV_SONGS_DIR`
 //! (default `%LOCALAPPDATA%/osu!/Songs`, read-only), `MV_SONGS_LIMIT` (default 20).
 
