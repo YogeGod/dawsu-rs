@@ -4,6 +4,9 @@ target/
 /tools/lazer-oracle/bin/
 /tools/lazer-oracle/obj/
 
+# Audit findings for the code map: this repo is public
+/tools/code-map/audit.json
+
 # Local scratchpads & machine-specific agent state
 AGENTS.local.md
 CLAUDE.local.md
