@@ -1,2 +1,6 @@
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "linker=rust-lld"]
+
+[env]
+# Tests and `cargo run` do not wait until every file is physically on the disk (dawsu_foundation::safe_write).
+DAWSU_SKIP_DISK_FLUSH = "1"

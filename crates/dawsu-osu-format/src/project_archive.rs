@@ -5,6 +5,7 @@
 use crate::Error;
 use crate::osz::{OszLimits, collect, decode_entry_name, safe_name};
 use dawsu_foundation::digest::Sha256;
+use dawsu_foundation::safe_write::flush_to_disk;
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::fs;
@@ -171,7 +172,7 @@ impl ArchiveWriter {
     /// Completes the file and waits until it is on disk.
     pub fn finish(mut self) -> Result<(), ArchiveError> {
         let done = self.zip.take().expect("the writer is open until finish").finish();
-        let synced = done.map_err(|e| self.failed(e)).and_then(|file| file.sync_all().map_err(|e| self.failed(e)));
+        let synced = done.map_err(|e| self.failed(e)).and_then(|file| flush_to_disk(&file).map_err(|e| self.failed(e)));
         if synced.is_err() {
             let _ = fs::remove_file(&self.path);
         }

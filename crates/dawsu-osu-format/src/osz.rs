@@ -394,7 +394,7 @@ fn write_zip(
     }
     let mut file = w.finish().map_err(zip_err)?;
     file.flush().map_err(|e| Error::io("writing the archive", temp, e))?;
-    file.sync_all().map_err(|e| Error::io("writing the archive", temp, e))?;
+    dawsu_foundation::safe_write::flush_to_disk(&file).map_err(|e| Error::io("writing the archive", temp, e))?;
     Ok(true)
 }
 
