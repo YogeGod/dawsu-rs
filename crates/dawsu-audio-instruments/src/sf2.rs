@@ -509,9 +509,9 @@ fn apply_gen(acc: &mut ZoneAccum, item: RawGen) {
     }
 }
 
-/// Calls `on_zone` with the id and the settings of every bag that names a sample or an instrument
-/// (`id_oper`). The settings lie over those of the global zone: a first bag without an id.
-fn for_each_zone(bag_start: usize, bag_end: usize, bags: &[usize], gens: &[RawGen], id_oper: u16, mut on_zone: impl FnMut(usize, ZoneAccum)) {
+/// Calls `on_zone` with the id and the settings of every bag that names one of the `id_count` samples or
+/// instruments (`id_oper`). The settings lie over those of the global zone: a first bag without an id.
+fn for_each_zone(bag_start: usize, bag_end: usize, bags: &[usize], gens: &[RawGen], id_oper: u16, id_count: usize, mut on_zone: impl FnMut(usize, ZoneAccum)) {
     let mut global = ZoneAccum::default();
     for bag_idx in bag_start..bag_end {
         let Some(&raw_start) = bags.get(bag_idx) else {
@@ -523,25 +523,26 @@ fn for_each_zone(bag_start: usize, bag_end: usize, bags: &[usize], gens: &[RawGe
         let Some(slice) = gens.get(g_start..g_end) else {
             continue;
         };
+        let id = slice.iter().rev().find(|g| g.oper == id_oper).map(|g| usize::from(g.amount));
+        // Skipped before its settings are worked out: a damaged bank can list the same long bag many times.
+        if id.map_or(bag_idx != bag_start, |id| id >= id_count) {
+            continue;
+        }
         let mut acc = global;
         for &g in slice {
             apply_gen(&mut acc, g);
         }
-        match slice.iter().rev().find(|g| g.oper == id_oper) {
-            Some(id) => on_zone(usize::from(id.amount), acc),
-            None if bag_idx == bag_start => global = acc,
-            None => {}
+        match id {
+            Some(id) => on_zone(id, acc),
+            None => global = acc,
         }
     }
 }
 
 fn resolve_instrument_zones(bag_start: usize, bag_end: usize, ibags: &[usize], igens: &[RawGen], shdr: &[Sf2SampleHeader]) -> Vec<Sf2Zone> {
     let mut out = Vec::new();
-    for_each_zone(bag_start, bag_end, ibags, igens, GEN_SAMPLE_ID, |sid, acc| {
-        let Some(sample_hdr) = shdr.get(sid) else {
-            return;
-        };
-        let root_key = acc.overriding_root.unwrap_or(sample_hdr.original_pitch).min(127);
+    for_each_zone(bag_start, bag_end, ibags, igens, GEN_SAMPLE_ID, shdr.len(), |sid, acc| {
+        let root_key = acc.overriding_root.unwrap_or(shdr[sid].original_pitch).min(127);
         out.push(Sf2Zone {
             sample_index: sid,
             lokey: acc.lokey.min(acc.hikey),
@@ -562,11 +563,8 @@ fn resolve_instrument_zones(bag_start: usize, bag_end: usize, ibags: &[usize], i
 
 fn resolve_preset_zones(bag_start: usize, bag_end: usize, pbags: &[usize], pgens: &[RawGen], inst_zones: &[Vec<Sf2Zone>]) -> Vec<Sf2Zone> {
     let mut out = Vec::new();
-    for_each_zone(bag_start, bag_end, pbags, pgens, GEN_INSTRUMENT, |iid, p_acc| {
-        let Some(base_zones) = inst_zones.get(iid) else {
-            return;
-        };
-        for z in base_zones {
+    for_each_zone(bag_start, bag_end, pbags, pgens, GEN_INSTRUMENT, inst_zones.len(), |iid, p_acc| {
+        for z in &inst_zones[iid] {
             let lokey = z.lokey.max(p_acc.lokey);
             let hikey = z.hikey.min(p_acc.hikey);
             let lovel = z.lovel.max(p_acc.lovel);

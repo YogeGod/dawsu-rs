@@ -269,7 +269,7 @@ impl Application {
         self.drop_autosave();
     }
 
-    /// Last part of a close, after the cleanup of unused samples: no map is open any more.
+    /// Last part of a close: no map is open any more. The cleanup of unused samples may still run.
     fn forget_open_map(&mut self) {
         self.close_project();
         self.doc_session.document = None;

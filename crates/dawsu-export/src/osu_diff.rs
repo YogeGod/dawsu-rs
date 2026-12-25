@@ -301,7 +301,7 @@ fn push_myers_or_fallback(a: &[String], b: &[String], offset_a: usize, offset_b:
 }
 
 /// Skips equal lines at both ends, splits the rest at lines whose key occurs once on each side,
-/// and diffs the gaps between them the same way. Below `MAX_ANCHOR_DEPTH` a gap is compared directly.
+/// and diffs the gaps between them the same way. Deeper than `MAX_ANCHOR_DEPTH` a gap is compared directly.
 fn diff_with_patience<'a, F>(a: &'a [String], b: &'a [String], offset_a: usize, offset_b: usize, depth: u8, key: F, out: &mut Vec<RawEdit>)
 where
     F: Copy + Fn(&'a str) -> &'a str,

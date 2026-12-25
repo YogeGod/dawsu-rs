@@ -231,25 +231,34 @@ impl DrumView {
 
     pub fn apply_action_and_sync(&mut self, app: &mut Application, expected_map: &Path, action: DrumMapAction) -> Result<(), String> {
         self.library.ensure_loaded(app.data_root());
-        let is_row_edit = matches!(
-            action,
+        // A row edit is also saved into the library.
+        let is_row_edit = match action {
             DrumMapAction::AssignRow { .. }
-                | DrumMapAction::AssignRows { .. }
-                | DrumMapAction::SetMidiNote { .. }
-                | DrumMapAction::MoveRow { .. }
-                | DrumMapAction::AddRow
-                | DrumMapAction::RemoveRows { .. }
-                | DrumMapAction::RenameRow { .. }
-                | DrumMapAction::SetInputNote { .. }
-                | DrumMapAction::SetMidiChannel { .. }
-                | DrumMapAction::SetSnapDivisor { .. }
-                | DrumMapAction::ToggleRowMute { .. }
-                | DrumMapAction::SetRowColor { .. }
-                | DrumMapAction::MoveRows { .. }
-                | DrumMapAction::GroupRows { .. }
-                | DrumMapAction::UngroupRow { .. }
-                | DrumMapAction::MakeMainRow { .. }
-        );
+            | DrumMapAction::AssignRows { .. }
+            | DrumMapAction::SetMidiNote { .. }
+            | DrumMapAction::MoveRow { .. }
+            | DrumMapAction::AddRow
+            | DrumMapAction::RemoveRows { .. }
+            | DrumMapAction::RenameRow { .. }
+            | DrumMapAction::SetInputNote { .. }
+            | DrumMapAction::SetMidiChannel { .. }
+            | DrumMapAction::SetSnapDivisor { .. }
+            | DrumMapAction::ToggleRowMute { .. }
+            | DrumMapAction::SetRowColor { .. }
+            | DrumMapAction::MoveRows { .. }
+            | DrumMapAction::GroupRows { .. }
+            | DrumMapAction::UngroupRow { .. }
+            | DrumMapAction::MakeMainRow { .. } => true,
+            DrumMapAction::LoadBuiltin { .. }
+            | DrumMapAction::SelectMap { .. }
+            | DrumMapAction::NewMap
+            | DrumMapAction::CopyActiveMap
+            | DrumMapAction::RemoveMap { .. }
+            | DrumMapAction::AutoDetect
+            | DrumMapAction::SetAutoDetect { .. }
+            | DrumMapAction::SetHideUnassigned { .. }
+            | DrumMapAction::Preset(_) => false,
+        };
         let before = if is_row_edit { None } else { self.map_before(app) };
         let outcome: Result<(), String> = (|| match action {
             DrumMapAction::LoadBuiltin { name } => {

@@ -69,7 +69,15 @@ pub struct LayerBRecipe {
 
 impl LayerBRecipe {
     pub fn sanitized(&self) -> Self {
-        Self { gain_db: clamp_finite(self.gain_db, -24.0, 12.0, 0.0), offset_ms: clamp_finite(self.offset_ms, -100.0, 100.0, 0.0), ..*self }
+        Self {
+            gain_db: clamp_finite(self.gain_db, -24.0, 12.0, 0.0),
+            offset_ms: clamp_finite(self.offset_ms, -100.0, 100.0, 0.0),
+            invert_polarity: self.invert_polarity,
+            mute: self.mute,
+            solo: self.solo,
+            layer_a_mute: self.layer_a_mute,
+            layer_a_solo: self.layer_a_solo,
+        }
     }
 }
 
@@ -155,10 +163,11 @@ impl Default for EqBand {
 impl EqBand {
     pub fn sanitized(self) -> Self {
         Self {
+            enabled: self.enabled,
+            kind: self.kind,
             freq_hz: clamp_finite(self.freq_hz, 20.0, 20_000.0, 1_000.0),
             gain_db: clamp_finite(self.gain_db, -24.0, 24.0, 0.0),
             q: clamp_finite(self.q, 0.1, 16.0, 0.707),
-            ..self
         }
     }
 }
@@ -273,21 +282,35 @@ impl SampleEditRecipe {
         Self {
             trim_start_ms: if self.trim_start_ms.is_finite() { self.trim_start_ms.max(0.0) } else { 0.0 },
             trim_end_ms: self.trim_end_ms.filter(|v| v.is_finite() && *v > 0.0),
+            zero_cross_snap: self.zero_cross_snap,
+            remove_leading_silence: self.remove_leading_silence,
+            reverse: self.reverse,
+            dc_remove: self.dc_remove,
             fade_in_ms: clamp_finite(self.fade_in_ms, 0.0, 5_000.0, 0.0),
+            fade_in_curve: self.fade_in_curve,
             fade_out_ms: clamp_finite(self.fade_out_ms, 0.0, 5_000.0, 0.0),
+            fade_out_curve: self.fade_out_curve,
             gain_db: clamp_finite(self.gain_db, -24.0, 24.0, 0.0),
+            normalize_mode: self.normalize_mode,
             normalize_target_db: clamp_finite(self.normalize_target_db, -18.0, 0.0, -0.3),
+            safety_limiter: self.safety_limiter,
 
             pitch_semitones: clamp_finite(self.pitch_semitones, -24.0, 24.0, 0.0),
             pitch_cents: clamp_finite(self.pitch_cents, -100.0, 100.0, 0.0),
             time_stretch: clamp_finite(self.time_stretch, 0.25, 4.0, 1.0),
 
+            pre_hp_enabled: self.pre_hp_enabled,
             pre_hp_freq_hz: clamp_finite(self.pre_hp_freq_hz, 20.0, 2_000.0, 80.0),
+            pre_hp_slope: self.pre_hp_slope,
+            pre_lp_enabled: self.pre_lp_enabled,
             pre_lp_freq_hz: clamp_finite(self.pre_lp_freq_hz, 500.0, 20_000.0, 16_000.0),
+            pre_lp_slope: self.pre_lp_slope,
+            eq_enabled: self.eq_enabled,
             eq_bands: self.eq_bands.map(EqBand::sanitized),
 
             transient_attack: clamp_finite(self.transient_attack, -1.0, 1.0, 0.0),
             transient_sustain: clamp_finite(self.transient_sustain, -1.0, 1.0, 0.0),
+            comp_enabled: self.comp_enabled,
             comp_threshold_db: clamp_finite(self.comp_threshold_db, -48.0, 0.0, -12.0),
             comp_ratio: clamp_finite(self.comp_ratio, 1.0, 20.0, 4.0),
             comp_attack_ms: clamp_finite(self.comp_attack_ms, 0.5, 100.0, 5.0),
@@ -295,7 +318,6 @@ impl SampleEditRecipe {
             comp_makeup_db: clamp_finite(self.comp_makeup_db, 0.0, 24.0, 0.0),
 
             layer_b: self.layer_b.sanitized(),
-            ..*self
         }
     }
 
