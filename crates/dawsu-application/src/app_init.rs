@@ -227,6 +227,7 @@ impl Application {
                 autosave_last: None,
                 autosave_generation: 0,
                 autosave_error_logged: false,
+                known_offers: Default::default(),
                 #[cfg(test)]
                 autosave_write_hold: None,
             },

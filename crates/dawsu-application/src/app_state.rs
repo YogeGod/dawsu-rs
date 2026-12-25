@@ -305,6 +305,8 @@ pub(crate) struct RecoveryState {
     pub(crate) autosave_last: Option<std::time::Instant>,
     pub(crate) autosave_generation: u64,
     pub(crate) autosave_error_logged: bool,
+    /// The copies the start screen already read.
+    pub(crate) known_offers: std::sync::Mutex<recovery::KnownOffers>,
     #[cfg(test)]
     pub(crate) autosave_write_hold: Option<Arc<AtomicBool>>,
 }
