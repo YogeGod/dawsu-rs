@@ -38,11 +38,14 @@ const CLOSE_AGAIN: &str = "Close dawsu! again to quit without your last volume c
 /// Writes the volume curves that are not on disk yet. False when that fails: the window stays open and says why. Only
 /// once (`told`), so the next close goes through.
 fn curves_are_safe(app: &mut Application, told: &mut bool) -> bool {
-    if let Err(error) = app.save_volume_curves_now()
-        && !std::mem::replace(told, true)
-    {
-        app.set_error(Some(format!("{error} {CLOSE_AGAIN}")));
-        return false;
+    match app.save_volume_curves_now() {
+        Ok(()) => *told = false,
+        Err(_) if *told => {}
+        Err(error) => {
+            *told = true;
+            app.set_error(Some(format!("{error} {CLOSE_AGAIN}")));
+            return false;
+        }
     }
     // This close answers the warning. Left on the screen, it would hold the window open after a Save or an Export.
     if app.error().is_some_and(|error| error.ends_with(CLOSE_AGAIN)) {
@@ -53,6 +56,8 @@ fn curves_are_safe(app: &mut Application, told: &mut bool) -> bool {
 
 /// Holds a close the app is not ready for, and asks about unsaved changes. True while asking.
 pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, update_state: &crate::updater::StagedUpdate, update_armed: &mut bool) -> bool {
+    // Once the curves are saved after all, a later failure is told again.
+    state.curves_not_saved &= app.volume_curves().is_dirty();
     if state.pending_close_after_save && !state.allowed {
         if app.save_problem_review() || app.save_review_files().is_some() {
             // The Save asks something itself. Cancelling that is no reason for the question here.
@@ -78,12 +83,13 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
             }
         }
     }
-    // Once the curves are saved after all, a later failure is told again.
-    state.curves_not_saved &= app.volume_curves().is_dirty();
     if ctx.input(|i| i.viewport().close_requested()) && !state.allowed {
         let curves = curves_are_safe(app, &mut state.curves_not_saved);
         let unsaved = !app.is_busy() && app.would_lose_work();
         if !curves {
+            // The message asks for another click. A close that already waits must not answer it.
+            state.pending_close_after_save = false;
+            state.waits_for_export = false;
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             update_state.clear();
             *update_armed = false;
@@ -435,36 +441,84 @@ mod tests {
         assert!(state.allowed, "the second close goes through");
     }
 
-    /// The second close after that message waits for a running Export as usual, and needs no third one.
-    #[test]
-    fn close_again_while_an_export_runs_closes_when_it_is_done() {
-        let ctx = egui::Context::default();
-        let scratch = Scratch::new("closing-again-during-export");
-        let (mut app, _) = exporting_after_a_save(&scratch);
+    /// As `exporting_after_a_save`, with the volume curves loaded and their file on disk.
+    fn exporting_with_curves(scratch: &Scratch) -> (Application, std::path::PathBuf) {
+        let (mut app, _) = exporting_after_a_save(scratch);
         poll_until(&mut app, |a| !a.is_busy() && !a.exports_after_save());
         add_curve_point(&mut app);
         app.save_volume_curves_now().unwrap();
         let mut files = std::fs::read_dir(scratch.path("data").join("projects")).unwrap().map(|e| e.unwrap().path());
         let curves = files.find(|p| p.file_name().unwrap().to_string_lossy().starts_with("volume-curves-")).unwrap();
-        let read_only = |on: bool| {
-            let mut rights = std::fs::metadata(&curves).unwrap().permissions();
-            rights.set_readonly(on);
-            std::fs::set_permissions(&curves, rights).unwrap();
-        };
         assert!(app.toggle_selection_addition(dawsu_foundation::Hitsound::Whistle));
         app.save();
         poll_until(&mut app, |a| !a.is_busy());
         assert!(app.exports_after_save());
-        edit_loaded_curve(&mut app, 2000);
-        read_only(true);
+        (app, curves)
+    }
+
+    /// A write over a read-only file fails.
+    fn read_only(file: &std::path::Path, on: bool) {
+        let mut rights = std::fs::metadata(file).unwrap().permissions();
+        rights.set_readonly(on);
+        std::fs::set_permissions(file, rights).unwrap();
+    }
+
+    fn warned(app: &Application) -> bool {
+        app.error().is_some_and(|e| e.starts_with("Could not save volume curves: ") && e.ends_with("without your last volume curve changes."))
+    }
+
+    /// The second close after that message waits for a running Export as usual, and needs no third one.
+    #[test]
+    fn close_again_while_an_export_runs_closes_when_it_is_done() {
+        let ctx = egui::Context::default();
+        let scratch = Scratch::new("closing-again-during-export");
+        let (mut app, curves) = exporting_with_curves(&scratch);
         let mut state = Closing::default();
+        edit_loaded_curve(&mut app, 2000);
+        read_only(&curves, true);
         request_close(&ctx, &mut app, &mut state);
-        read_only(false);
-        assert!(!state.allowed && app.error().is_some_and(|e| e.starts_with("Could not save volume curves: ")), "{:?}", app.error());
+        read_only(&curves, false);
+        assert!(!state.allowed && warned(&app), "{:?}", app.error());
         request_close(&ctx, &mut app, &mut state);
         assert!(!state.allowed, "it waits for the Export");
         frame_after_the_export(&ctx, &mut app, &mut state);
         assert!(state.allowed, "{:?}", app.error());
+    }
+
+    /// A close that waits for the Export already does not answer the message by itself.
+    #[test]
+    fn a_waiting_close_stays_open_after_the_message_about_the_curves() {
+        let ctx = egui::Context::default();
+        let scratch = Scratch::new("closing-waits-then-warns");
+        let (mut app, curves) = exporting_with_curves(&scratch);
+        let mut state = Closing::default();
+        request_close(&ctx, &mut app, &mut state);
+        assert!(!state.allowed && app.error().is_none(), "it waits for the Export: {:?}", app.error());
+        edit_loaded_curve(&mut app, 2000);
+        read_only(&curves, true);
+        request_close(&ctx, &mut app, &mut state);
+        assert!(!state.allowed && warned(&app), "{:?}", app.error());
+        frame_after_the_export(&ctx, &mut app, &mut state);
+        read_only(&curves, false);
+        assert!(!state.allowed && warned(&app), "nobody clicked X again: allowed {}, {:?}", state.allowed, app.error());
+    }
+
+    /// Once a close has saved the curves, a later point that cannot be saved is named again.
+    #[test]
+    fn a_waiting_close_names_a_later_curve_point_again() {
+        let ctx = egui::Context::default();
+        let scratch = Scratch::new("closing-warns-again");
+        let (mut app, curves) = exporting_with_curves(&scratch);
+        let mut state = Closing { curves_not_saved: true, ..Default::default() };
+        edit_loaded_curve(&mut app, 2000);
+        request_close(&ctx, &mut app, &mut state);
+        assert!(!state.allowed && !app.volume_curves().is_dirty(), "this one saves the point and waits for the Export");
+        poll_until(&mut app, |a| !a.is_busy() && !a.exports_after_save());
+        edit_loaded_curve(&mut app, 3000);
+        read_only(&curves, true);
+        frame_after_the_export(&ctx, &mut app, &mut state);
+        read_only(&curves, false);
+        assert!(!state.allowed && warned(&app), "allowed {}, {:?}", state.allowed, app.error());
     }
 
     /// In a project, a curve point set right before the X is unsaved work like any other.
