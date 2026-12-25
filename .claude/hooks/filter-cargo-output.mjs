@@ -1,3 +1,6 @@
+// Shortens the output of plain cargo commands and blocks commands that wipe the build folder.
+// settings.json starts it only for commands that run `cargo` or `rm`: starting Node takes 30 ms, 180 ms
+// on a busy PC, and 97 of 100 shell commands run neither. The deny list there stops force pushes.
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

@@ -8,6 +8,9 @@
       "Write(./assets/osu-defaults-cc-by-nc/**/*)",
       "Bash(rm -rf /*)",
       "Bash(git push --force*)",
+      "Bash(git push -f*)",
+      "PowerShell(git push --force*)",
+      "PowerShell(git push -f*)",
       "Bash(git reset --hard origin/*)"
     ],
     "denyInsteadOfPrompting": true
@@ -34,6 +37,34 @@
         "hooks": [
           {
             "type": "command",
+            "if": "Bash(cargo *)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/filter-cargo-output.mjs"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(rm *)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/filter-cargo-output.mjs"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(cargo *)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/filter-cargo-output.mjs"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "PowerShell(rm *)",
             "command": "node",
             "args": [
               "${CLAUDE_PROJECT_DIR}/.claude/hooks/filter-cargo-output.mjs"
