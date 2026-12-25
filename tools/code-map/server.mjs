@@ -265,7 +265,7 @@ export async function startServer({
   /** The files somebody edited between two snapshots. */
   async function editedFiles(tree, last, now) {
     const edited = new Map();
-    const moved = last.commit === now.commit ? new Map() : await changedBetween(tree.folder, last.commit, now.commit);
+    const moved = last.commit === now.commit ? new Map() : await changedBetween(commonDir, last.commit, now.commit);
     const leftByGit = now.markers.some((time, i) => time && time !== last.markers[i]);
     for (const [path, file] of now.files) {
       const before = last.files.get(path);
@@ -281,8 +281,8 @@ export async function startServer({
       const [, from, to] = /^(\w+) (\w+) [^\t]*\tcommit(?! \(merge\))/.exec(line) ?? [];
       if (!to) continue;
       // Older commits joined into one (`git reset --soft`, then a commit) hold nothing new since the last look.
-      const sinceLast = await changedBetween(tree.folder, last.commit, to);
-      for (const [path, { id }] of await changedBetween(tree.folder, from, to)) {
+      const sinceLast = await changedBetween(commonDir, last.commit, to);
+      for (const [path, { id }] of await changedBetween(commonDir, from, to)) {
         if (id !== (last.files.get(path)?.id ?? sinceLast.get(path)?.old ?? id)) edited.set(path, id);
       }
     }
@@ -458,8 +458,8 @@ export async function startServer({
   const stopLogs = followLogs(logs, {
     trees,
     known: () => main.known,
-    // Right after the start a worktree may still wait for its first look.
-    branch: (tree) => (tree.last ? tree.last.branch : branchOf(tree, readFileSync(join(tree.gitDir, "HEAD"), "utf8"))),
+    // The last look can be old: `git switch -c` changes no file.
+    branch: (tree) => branchOf(tree, readFileSync(join(tree.gitDir, "HEAD"), "utf8")),
     report: addSteps,
   });
   const timers = [setInterval(poll, 2000), setInterval(() => visitors.forEach((visitor) => visitor.write(": ping\n\n")), 25_000)];

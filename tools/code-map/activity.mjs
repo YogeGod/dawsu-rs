@@ -37,6 +37,16 @@ const toolCall = (name, input) => {
   return { task, text: input?.[key] };
 };
 
+/** Gemini writes each value as JSON inside the JSON, and cuts a long one off. */
+function unquote(text) {
+  if (!String(text).startsWith('"')) return text;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text.slice(1);
+  }
+}
+
 /** The calls in one line of a log: { task, text }, where text is a path or a whole command. */
 const CALLS = {
   claude: (line) => (line.type === "assistant" ? line.message.content : [])
@@ -47,15 +57,14 @@ const CALLS = {
     if (payload.item.type === "FileChange") return Object.keys(payload.item.changes).map((text) => ({ task: "edit", text }));
     return [];
   },
-  // Gemini writes each value as JSON inside the JSON.
   gemini: (line) => line.tool_calls.map(({ name, args }) => toolCall(name, args))
-    .map(({ task, text }) => ({ task, text: text?.startsWith('"') ? JSON.parse(text) : text })),
+    .map(({ task, text }) => ({ task, text: unquote(text) })),
 };
 
 const fold = (path) => (process.platform === "win32" ? path.toLowerCase() : path);
 /** One way to write a path: C:/x/y, also for C:\x\y, /c/x/y and file:///C:/x/y. */
 function tidy(path) {
-  if (path.startsWith("file:")) path = fileURLToPath(path);
+  if (path.startsWith("file://")) path = fileURLToPath(path);
   if (process.platform === "win32") path = path.replace(/^\/([a-z])(?=\/|$)/i, "$1:");
   return posix.normalize(path.replaceAll("\\", "/")).replace(/(?<=.)\/$/, "");
 }
@@ -133,7 +142,7 @@ export function followLogs(logs, { trees, known, branch, report }) {
           const path = tidy(piece);
           const goesThere = /^(cd|pushd|set-location)$/.test(verb);
           // A single word such as "native" is mostly just a word, not the folder of that name.
-          if (!goesThere && !/[/.]/.test(path)) continue;
+          if (goesThere ? path.startsWith("-") : !/[/.]/.test(path)) continue;
           if (isAbsolute(path)) {
             const at = locate(path);
             if (goesThere) log.dir = path;
@@ -161,7 +170,13 @@ export function followLogs(logs, { trees, known, branch, report }) {
     const cwd = line.cwd ?? line.payload?.item?.cwd;
     if (cwd) log.dir = tidy(cwd); // only Gemini names none: then it is still where it was
     const steps = calls.filter(({ text: value }) => typeof value === "string")
-      .flatMap(({ task, text: value }) => (task === "command" ? stepsOfCommand(log, value) : stepsOfPath(log, task, value)));
+      .flatMap(({ task, text: value }) => {
+        try {
+          return task === "command" ? stepsOfCommand(log, value) : stepsOfPath(log, task, value);
+        } catch {
+          return []; // the other calls on this line still count
+        }
+      });
     if (!locate(log.dir)) log.dir = last;
     return steps.filter((step) => step.path).map(({ task, tree, path }) => {
       log.agent ??= (agents += 1);

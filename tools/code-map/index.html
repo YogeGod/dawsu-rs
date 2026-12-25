@@ -187,7 +187,7 @@ function relayout() {
   sky.canvas.width = canvas.width; sky.canvas.height = canvas.height;
   if (!view || !width || !height) return;
   target = layout(view, width, height); boxes = [...target.values()]; glideStart = -Infinity;
-  hover(); wake(); wakeLights();
+  legend(); hover(); wake(); wakeLights();
 }
 const moved = (r, from, to) => { const sx = to.w / from.w, sy = to.h / from.h; return { x: to.x + (r.x - from.x) * sx, y: to.y + (r.y - from.y) * sy, w: r.w * sx, h: r.h * sy }; };
 function show(node, glide) {
@@ -213,7 +213,6 @@ function describe() {
   if (hadFocus) nav.lastChild.focus();
   $("#size").textContent = `${plural(view.count, "file")}, ${plural(view.lines, "line")} in view`;
   canvas.setAttribute("aria-label", `Map of ${view.name}: ${plural(view.count, "file")}, ${plural(view.lines, "line")}. A bigger box has more lines.`);
-  legend();
 }
 function legend() {
   if (!view) return;
@@ -330,7 +329,7 @@ function wakeLights() { clearTimeout(lightTimer); lightFrame ||= requestAnimatio
 function addStep(step, seen) {
   if (!TASKS[step.task]) return;
   const steps = paths.get(step.agent) ?? [], last = steps.at(-1);
-  if (last?.path === step.path && last.task === step.task) last.time = step.time; else steps.push({ ...step, seen });
+  if (last?.path === step.path && last.task === step.task) { if (step.time >= last.time) { last.time = step.time; last.branch = step.branch; } } else steps.push({ ...step, seen });
   paths.set(step.agent, steps.slice(-8));
 }
 function curve(a, b) {
@@ -382,7 +381,10 @@ function drawLights() {
     if (steps.length) paths.set(agent, steps); else paths.delete(agent);
     let before = null;
     steps.forEach((step, i) => {
-      const node = nodeOf(step.path), b = target.get(node), r = b && face(b), spot = b && { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+      let node = nodeOf(step.path);
+      // Work on a folder around the view covers the whole view.
+      for (let g = view.parent; g; g = g.parent) if (g === node) node = view;
+      const b = target.get(node), r = b && face(b), spot = b && { x: r.x + r.w / 2, y: r.y + r.h / 2 };
       const task = TASKS[step.task], age = Math.max(0, wall - step.time), rank = steps.length - 1 - i, since = now - step.seen, busy = !rank && age < BUSY;
       const way = before && spot && curve(before, spot);
       if (way) line(way, task, (1 - age / COOL) * (rank ? 0.95 - 0.1 * rank : 1));
@@ -495,7 +497,7 @@ function connect() {
   events.addEventListener("steps", e => {
     const data = JSON.parse(e.data);
     if (data.first) paths.clear();
-    for (const step of data.steps) addStep(step, data.first ? 0 : performance.now());
+    for (const step of data.steps) addStep(step, data.first ? -RUN : performance.now());
     wakeLights();
   });
 }

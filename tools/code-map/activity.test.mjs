@@ -180,3 +180,24 @@ test("a log line that comes after the change still makes it an edit", async () =
   assert.deepEqual(steps.map((step) => step.time), [changed + 1, changed - 1, changed]);
   assert.equal(new Set(steps.map((step) => step.agent)).size, 1);
 });
+
+test("odd calls do not hide the others", async () => {
+  const cutOff = JSON.parse(gemini(["read_file", { Path: join(work, TWO) }], ["run_command", { CommandLine: `cat ${ONE} && echo and much more` }]));
+  cutOff.tool_calls[1].args.CommandLine = cutOff.tool_calls[1].args.CommandLine.slice(0, -10);
+  assert.deepEqual(await stepsOf("gemini", "chat/transcript.jsonl", `${JSON.stringify(cutOff)}\n`), [`feat/work read ${TWO}`, `feat/work read ${ONE}`]);
+
+  const line = JSON.parse(claude(work, "Bash", { command: `echo xx:file:bar && cat ${ONE}` }));
+  line.message.content.push({ type: "tool_use", id: "y", name: "Read", input: { file_path: "file://%" } },
+    { type: "tool_use", id: "z", name: "Read", input: { file_path: join(work, TWO) } });
+  assert.deepEqual(await stepsOf("claude", "odd.jsonl", `${JSON.stringify(line)}\n`), [`feat/work read ${ONE}`, `feat/work read ${TWO}`]);
+
+  for (const command of ["Set-Location -Path crates/a/src; cat one.rs", "cd -P crates/a/src && cat one.rs"]) {
+    assert.deepEqual(await stepsOf("claude", "odd.jsonl", claude(work, "PowerShell", { command })), [`feat/work read ${ONE}`], command);
+  }
+});
+
+test("a new branch on the same commit counts at once", async () => {
+  await server.settle();
+  git(work, "switch", "-qc", "feat/fresh");
+  assert.deepEqual(await stepsOf("claude", "fresh.jsonl", claude(work, "Read", { file_path: join(work, ONE) })), [`feat/fresh read ${ONE}`]);
+});
