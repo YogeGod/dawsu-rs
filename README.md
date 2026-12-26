@@ -44,7 +44,7 @@ Put your samples on a real timeline, right under your circles and waveform. Draw
 <br>
 
 > [!NOTE]
-> **2.5 Beta (`v2.5.0-beta.2`) for Windows (x64) and Linux (x64).** It edits osu!standard and osu!catch diffs, and imports hitsounds from osu!mania diffs. VST3 plugins and everything that talks to osu!stable work on Windows only. macOS is paused; its last build is [`v2.1.0-beta.1`](https://github.com/YogeGod/dawsu-rs/releases/tag/v2.1.0-beta.1). Try it on the built-in practice mapset or a copy of your map first, and [report anything odd](docs/wiki/Reporting-Bugs.md).
+> **2.5 Beta (`v2.5.0-beta.3`) for Windows (x64) and Linux (x64).** It edits osu!standard and osu!catch diffs, and imports hitsounds from osu!mania diffs. VST3 plugins and everything that talks to osu!stable work on Windows only. macOS is paused; its last build is [`v2.1.0-beta.1`](https://github.com/YogeGod/dawsu-rs/releases/tag/v2.1.0-beta.1). Try it on the built-in practice mapset or a copy of your map first, and [report anything odd](docs/wiki/Reporting-Bugs.md).
 
 ---
 
@@ -300,7 +300,7 @@ Grab the latest **Windows** or **Linux** build from the [**Releases page**](http
 | :--- | :--- | :--- |
 | **Windows Setup installer** *(recommended)* | `*-windows-x64-setup.exe` | Most Windows mappers — per-user install, optional desktop shortcut and `.osu`/`.osz` associations |
 | **Windows Portable ZIP** | `*-windows-x64-portable.zip` | Unzip anywhere and run `dawsu.exe` with no install |
-| **Linux bundle** *(x64)* | `*-linux-x64.tar.gz` | Ubuntu 22.04, Debian 12, Fedora 36 or newer. Extract it and run `dawsu`, or run `install-desktop.sh` to add it to your app menu. In versions after 2.5.0-beta.2, run `dawsu-install.sh` instead |
+| **Linux bundle** *(x64)* | `*-linux-x64.tar.gz` | Ubuntu 22.04, Debian 12, Fedora 36 or newer. Extract it and run `dawsu-install.sh`, then open dawsu! from your app menu |
 | **macOS `.app` bundle** *(ARM64 & Intel, 2.1 only)* | `*-macos-arm64.tar.gz`, `*-macos-x64.tar.gz` | Extract `dawsu!.app` into `/Applications` |
 
 1. **Run it.** Beta builds aren't code-signed yet — check `SHA256SUMS.txt` on the Releases page if you want to verify the download first. On Windows SmartScreen, click **More info → Run anyway**; on macOS Gatekeeper, allow it in **System Settings → Privacy & Security** (or clear quarantine with `xattr -cr dawsu!.app`). If nothing opens on Linux, see [Setting Up](docs/wiki/Setting-Up.md).

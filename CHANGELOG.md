@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+Nothing yet.
+
+## 2.5.0-beta.3 (2026-12-26)
+
 - **The start screen shows your newest songs first.** The list is sorted by **Date added** instead of by artist. **Sort by** still has the other orders.
 - **The Master fader in the Mixer goes down to silence.** Before, it stopped at −13.98 dB. A new install still starts there.
 - **Drum Map Setup understands names like `Kick2`, `SD1` and `Tom3`.** A drum without a note of its own shows the note that fits its name. Before, a number right behind the name gave every such drum the same note.
