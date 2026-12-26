@@ -66,6 +66,17 @@ fn a_change_by_hand_stays_when_the_base_file_was_held_for_a_while() {
 }
 
 #[test]
+fn a_change_by_hand_stays_when_the_base_file_could_not_even_be_read() {
+    let scratch = Scratch::new("shared-base-held-unread");
+    let mut app = hard_with_a_base(&scratch);
+    let holder = fs::OpenOptions::new().read(true).share_mode(0).open(base_file(&scratch)).unwrap();
+    add_whistle(&mut app, 1000.0);
+    app.refresh_recovery_edit();
+    drop(holder);
+    assert_eq!(written_overrides(&scratch), [1000]);
+}
+
+#[test]
 fn apply_works_while_the_base_file_is_held_and_keeps_the_change_by_hand() {
     let scratch = Scratch::new("shared-base-held-apply");
     let (mut app, holder) = hard_with_a_held_base(&scratch);
@@ -184,6 +195,25 @@ fn a_change_by_hand_keeps_what_another_window_wrote_since() {
     let layer = load_base(&base_file(&scratch)).unwrap().unwrap();
     let changed: Vec<(&str, Vec<i64>)> = layer.overrides_by_diff.iter().map(|(name, times)| (name.as_str(), times.iter().copied().collect())).collect();
     assert_eq!(changed, [("song [hard].osu", vec![1000, 1500]), ("song [insane].osu", vec![2000])]);
+}
+
+#[test]
+fn a_layer_that_waited_never_replaces_what_an_older_dawsu_saved_since() {
+    let scratch = Scratch::new("shared-base-held-older");
+    let (mut app, holder) = hard_with_a_held_base(&scratch);
+    add_whistle(&mut app, 1000.0);
+    app.refresh_recovery_edit();
+    drop((app, holder));
+    // An older dawsu! does not know that a layer waits, and saves its own.
+    let path = base_file(&scratch);
+    let mut layer = parse_base(&fs::read(&path).unwrap()).unwrap();
+    layer.overrides_by_diff.insert("song [hard].osu".into(), [2000].into());
+    std::thread::sleep(Duration::from_millis(30));
+    fs::write(&path, serde_json::to_vec(&layer).unwrap()).unwrap();
+
+    assert_eq!(written_overrides(&scratch), [2000], "the newer Shared Base was replaced");
+    let waiting = folder_entries(path.parent().unwrap()).into_iter().filter(|name| name.ends_with(".waiting"));
+    assert_eq!(waiting.count(), 1, "the older one is still there");
 }
 
 #[test]

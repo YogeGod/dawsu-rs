@@ -75,9 +75,12 @@ pub(crate) fn folder_storage_path(projects_root: &Path, folder: &Path) -> PathBu
     projects_root.join(format!("base-{}.json", mapset_base_digest(folder)))
 }
 
-/// Where the layer waits while another program holds its file. While it is there, it is the newer one.
+/// Where the layer waits while another program holds its file. The name has the date of that file:
+/// the layer replaces it as it is now, and never one that an older dawsu! saves there meanwhile.
 fn waiting_file(path: &Path) -> PathBuf {
-    path.with_extension("waiting")
+    let saved = fs::metadata(path).and_then(|meta| meta.modified()).ok();
+    let date = saved.and_then(|time| time.duration_since(SystemTime::UNIX_EPOCH).ok()).unwrap_or_default();
+    path.with_extension(format!("{}.waiting", date.as_nanos()))
 }
 
 /// The file with the newest layer. One that waits goes to its place as soon as nothing holds that.
@@ -184,8 +187,9 @@ pub(super) fn save_base(path: &Path, layer: &SharedBaseLayer) -> Result<(), Stri
 /// Never waits for a program that holds the file: the layer then waits beside it.
 pub(super) fn keep_base(path: &Path, layer: &SharedBaseLayer) -> Result<(), String> {
     let bytes = encode(path, layer)?;
-    safe_write::write_new_at_once(&waiting_file(path), &bytes).map_err(could_not_save)?;
-    settle(path);
+    let waiting = waiting_file(path);
+    safe_write::write_new_at_once(&waiting, &bytes).map_err(could_not_save)?;
+    let _ = fs::rename(waiting, path);
     Ok(())
 }
 
