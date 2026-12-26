@@ -1,6 +1,7 @@
 use super::{BaseRule, RelinkMapsetResult, SHARED_BASE_VERSION, SharedBaseLayer, canonical_mapset_folder, mapset_base_digest};
 use crate::project_file::{moved::difficulty_name, rename_row};
 use crate::{Application, songs_index};
+use dawsu_foundation::safe_write;
 use dawsu_hitsounding::volume_envelope::VolumeEnvelope;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -74,8 +75,31 @@ pub(crate) fn folder_storage_path(projects_root: &Path, folder: &Path) -> PathBu
     projects_root.join(format!("base-{}.json", mapset_base_digest(folder)))
 }
 
+/// Where the layer waits while another program holds its file. While it is there, it is the newer one.
+fn waiting_file(path: &Path) -> PathBuf {
+    path.with_extension("waiting")
+}
+
+/// The file with the newest layer. One that waits goes to its place as soon as nothing holds that.
+pub(crate) fn settle(path: &Path) -> PathBuf {
+    let waiting = waiting_file(path);
+    match fs::rename(&waiting, path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound && waiting.exists() => waiting,
+        _ => path.to_path_buf(),
+    }
+}
+
+/// Reads the newest layer, also when it goes to its place meanwhile.
+fn read_newest<T>(path: &Path, read: impl Fn(&Path) -> io::Result<T>) -> io::Result<T> {
+    let newest = settle(path);
+    match read(&newest) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound && newest != path => read(path),
+        done => done,
+    }
+}
+
 pub(super) fn read_mtime(path: &Path) -> Result<Option<SystemTime>, String> {
-    match fs::metadata(path) {
+    match read_newest(path, |file| fs::metadata(file)) {
         Ok(meta) => Ok(meta.modified().ok()),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(format!("Could not inspect Shared Base file: {err}")),
@@ -111,7 +135,7 @@ pub(super) fn normalize_layer_keys(layer: &mut SharedBaseLayer) {
 }
 
 pub(super) fn load_base(path: &Path) -> Result<Option<SharedBaseLayer>, String> {
-    let bytes = match fs::read(path) {
+    let bytes = match read_newest(path, |file| fs::read(file)) {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(format!("Could not read Shared Base file: {err}")),
@@ -140,36 +164,45 @@ pub(crate) fn rename_difficulty(bytes: &[u8], old: &str, new: &str) -> Option<Ve
     if renamed.contains(&true) { serde_json::to_vec_pretty(&layer).ok() } else { None }
 }
 
+fn could_not_save(error: impl std::fmt::Display) -> String {
+    format!("Could not save Shared Base file: {error}")
+}
+
+/// Waits a while for a program that holds the file, and fails when that goes on.
 pub(super) fn save_base(path: &Path, layer: &SharedBaseLayer) -> Result<(), String> {
+    let bytes = encode(path, layer)?;
+    let newest = settle(path);
+    if newest != path {
+        safe_write::rename_waiting(&newest, path).map_err(could_not_save)?;
+    }
+    safe_write::write_new(path, &bytes).map_err(could_not_save)
+}
+
+/// Never waits for a program that holds the file: the layer then waits beside it.
+pub(super) fn keep_base(path: &Path, layer: &SharedBaseLayer) -> Result<(), String> {
+    let bytes = encode(path, layer)?;
+    safe_write::write_new_at_once(&waiting_file(path), &bytes).map_err(could_not_save)?;
+    settle(path);
+    Ok(())
+}
+
+/// The bytes of the file at `path`, whose folder is there then.
+fn encode(path: &Path, layer: &SharedBaseLayer) -> Result<Vec<u8>, String> {
     let Some(parent) = path.parent() else {
         return Err("Invalid Shared Base storage path.".into());
     };
     fs::create_dir_all(parent).map_err(|err| format!("Could not create Shared Base folder: {err}"))?;
-    let bytes = serde_json::to_vec_pretty(layer).map_err(|err| format!("Could not encode Shared Base data: {err}"))?;
-    dawsu_foundation::safe_write::write_new(path, &bytes).map_err(|err| format!("Could not save Shared Base file: {err}"))
+    serde_json::to_vec_pretty(layer).map_err(|err| format!("Could not encode Shared Base data: {err}"))
 }
 
 pub(super) fn delete_base(path: &Path) -> Result<(), String> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(format!("Could not remove Shared Base file: {err}")),
+    for file in [path.to_path_buf(), waiting_file(path)] {
+        match fs::remove_file(file) {
+            Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(format!("Could not remove Shared Base file: {err}")),
+            _ => {}
+        }
     }
-}
-
-/// Whether another program keeps the file from being replaced. A write would wait for it.
-fn is_held(path: &Path) -> bool {
-    let mut options = fs::OpenOptions::new();
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        // Replacing a file also needs the right to delete it.
-        const GENERIC_WRITE_AND_DELETE: u32 = 0x4001_0000;
-        options.access_mode(GENERIC_WRITE_AND_DELETE);
-    }
-    #[cfg(not(windows))]
-    options.write(true);
-    options.open(path).is_err_and(|error| error.kind() != io::ErrorKind::NotFound)
+    Ok(())
 }
 
 impl Application {
@@ -184,71 +217,40 @@ impl Application {
         Ok((folder, self.shared_base_projects_root().join(format!("base-{hash}.json"))))
     }
 
-    /// The layer that counts for this file: the one in memory while the file lacks it, or while
-    /// another program keeps the file from being read.
-    pub(super) fn read_layer(&self, base_path: &Path) -> Result<Option<SharedBaseLayer>, String> {
-        let base = &self.doc_session.base_layer;
-        if let Some((_, layer)) = base.unwritten.get(base_path) {
-            return Ok(Some(layer.clone()));
-        }
-        load_base(base_path).or_else(|error| {
-            let unreadable = base.cache.base_path.as_deref() == Some(base_path) && fs::File::open(base_path).is_err();
-            if unreadable { Ok(base.cache.cached_layer.clone()) } else { Err(error) }
-        })
-    }
-
-    pub(super) fn refresh_base_layer_cache_from_disk(&mut self) -> Result<(PathBuf, PathBuf), String> {
-        let (mapset_root, base_path) = self.shared_base_location()?;
-        let mtime = read_mtime(&base_path)?;
-        let layer = self.read_layer(&base_path)?;
-        self.doc_session.base_layer.cache.record_loaded(mapset_root.clone(), base_path.clone(), mtime, layer);
-        Ok((mapset_root, base_path))
-    }
-
     pub(super) fn load_base_for_write(&mut self) -> Result<(PathBuf, PathBuf, Option<SharedBaseLayer>), String> {
         let (mapset_root, base_path) = self.shared_base_location()?;
         let mtime = read_mtime(&base_path)?;
-        let base = &self.doc_session.base_layer;
-        if !base.unwritten.contains_key(&base_path) && base.cache.matches(&mapset_root, &base_path) && mtime.is_none() && base.cache.disk_mtime.is_none() {
+        let cache = &self.doc_session.base_layer.cache;
+        let is_as_read = cache.matches(&mapset_root, &base_path) && cache.disk_mtime == mtime;
+        if is_as_read && mtime.is_none() {
             return Ok((mapset_root, base_path, None));
         }
-        let layer = self.read_layer(&base_path)?;
+        let layer = match load_base(&base_path) {
+            // Another program can keep the file from being read.
+            Err(_) if is_as_read => cache.cached_layer.clone(),
+            read => read?,
+        };
         self.doc_session.base_layer.cache.record_loaded(mapset_root.clone(), base_path.clone(), mtime, layer.clone());
         Ok((mapset_root, base_path, layer))
     }
 
     pub(super) fn save_base_and_update_cache(&mut self, mapset_root: PathBuf, base_path: PathBuf, layer: SharedBaseLayer) -> Result<(), String> {
         save_base(&base_path, &layer)?;
-        self.doc_session.base_layer.unwritten.remove(&base_path);
         let mtime = read_mtime(&base_path).unwrap_or(None);
         self.doc_session.base_layer.cache.record_saved(mapset_root, base_path, mtime, layer);
         Ok(())
     }
 
-    /// Takes the layer over at once. A file that can't be written now follows in [`Self::write_shared_bases`].
-    pub(super) fn keep_base(&mut self, mapset_root: PathBuf, base_path: PathBuf, layer: SharedBaseLayer) {
-        let written = !is_held(&base_path) && save_base(&base_path, &layer).is_ok();
+    /// The same for what follows from an edit, with [`keep_base`].
+    pub(super) fn keep_base_and_update_cache(&mut self, mapset_root: PathBuf, base_path: PathBuf, layer: SharedBaseLayer) -> Result<(), String> {
+        keep_base(&base_path, &layer)?;
         let mtime = read_mtime(&base_path).unwrap_or(None);
-        let base = &mut self.doc_session.base_layer;
-        if written {
-            base.unwritten.remove(&base_path);
-        } else {
-            base.unwritten.insert(base_path.clone(), (mapset_root.clone(), layer.clone()));
-        }
-        base.cache.record_saved(mapset_root, base_path, mtime, layer);
-    }
-
-    /// Writes every Shared Base that its file lacks. Without `wait` it skips files that another program holds.
-    pub fn write_shared_bases(&mut self, wait: bool) {
-        self.doc_session.base_layer.unwritten.retain(|base_path, (mapset_root, layer)| {
-            // Without its mapset folder (a closed project) nothing reads the file any more.
-            mapset_root.is_dir() && ((!wait && is_held(base_path)) || save_base(base_path, layer).is_err())
-        });
+        self.doc_session.base_layer.cache.record_saved(mapset_root, base_path, mtime, layer);
+        Ok(())
     }
 
     pub(super) fn delete_base_and_update_cache(&mut self, mapset_root: PathBuf, base_path: PathBuf) -> Result<(), String> {
         delete_base(&base_path)?;
-        self.doc_session.base_layer.unwritten.remove(&base_path);
         self.doc_session.base_layer.cache.record_deleted(mapset_root, base_path);
         Ok(())
     }

@@ -133,7 +133,11 @@ impl Application {
         self.sync_colors_after_history_step(colors_before);
         self.restore_active_lane(slot);
         self.sync_document_volume_line();
-        self.resync_shared_base_track_snapshot();
+        if jump.is_some_and(|(from, to)| to > from) {
+            self.record_shared_base_overrides_if_needed();
+        } else {
+            self.resync_shared_base_track_snapshot();
+        }
         self.refresh_recovery_edit();
         self.bump_view_revision();
     }

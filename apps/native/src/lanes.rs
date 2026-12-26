@@ -173,6 +173,16 @@ impl crate::timeline::Lanes {
         self.shown_at().map(|i| self.rows[i].scene_row).collect()
     }
 
+    /// The layers of the folded families, each with the main lane that shows its hits, as scene rows.
+    pub(crate) fn folded(&self, scene: &SceneSnapshot) -> Vec<(usize, usize)> {
+        let mut folded = Vec::new();
+        for main in self.rows.iter().filter(|row| row.family_head) {
+            let layers = scene.lanes.iter().enumerate().filter(|(row, lane)| *row != main.scene_row && main.member_colour_keys.contains(&lane.colour_key));
+            folded.extend(layers.map(|(row, _)| (row, main.scene_row)));
+        }
+        folded
+    }
+
     /// The scene row of the lane shown right under `rows[row]`.
     pub(crate) fn below(&self, row: usize) -> Option<usize> {
         self.shown_at().skip_while(|&i| i != row).nth(1).map(|i| self.rows[i].scene_row)

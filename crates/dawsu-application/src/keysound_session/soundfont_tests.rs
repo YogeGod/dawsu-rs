@@ -93,6 +93,15 @@ fn an_export_finds_samples_that_were_added_after_loading_the_sfz() {
 
 #[test]
 fn samples_added_to_an_sfz_are_heard_after_loading_it_again() {
+    add_a_sample_and_load_again(false);
+}
+
+#[test]
+fn samples_added_to_an_sfz_are_heard_after_opening_the_map_and_loading_it_again() {
+    add_a_sample_and_load_again(true);
+}
+
+fn add_a_sample_and_load_again(reopened: bool) {
     let scratch = Scratch::new("soundfont-heard");
     let path = piano(&scratch, &[]);
     fs::write(&path, "<region> key=60 sample=a.wav\n").unwrap();
@@ -120,6 +129,10 @@ fn samples_added_to_an_sfz_are_heard_after_loading_it_again() {
     };
     let (roll, key) = load_and_play(&mut app);
     assert!(roll < 0.3 && key < 0.3, "without the sample both play the synth: {roll} in the roll, {key} on a key");
+    if reopened {
+        // Then the roll and the keys have read the SFZ by themselves.
+        app.keysound.keysound_history.soundfont_cache.clear();
+    }
     fs::copy(scratch.path("tone.wav"), scratch.path("a.wav")).unwrap();
     let (roll, key) = load_and_play(&mut app);
     assert!(roll > 0.5 && key > 0.5, "with the sample both play it: {roll} in the roll, {key} on a key");

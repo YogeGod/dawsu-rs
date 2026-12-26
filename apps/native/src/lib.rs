@@ -453,7 +453,6 @@ impl eframe::App for Native {
     }
 
     fn on_exit(&mut self) {
-        self.app.write_shared_bases(true);
         self.update_state.launch_if_staged(&dawsu_application::data_folder());
     }
 }
@@ -507,6 +506,7 @@ impl Native {
                 (Some(scene), None) => timeline::lanes_with(scene, &self.lane_options),
                 _ => timeline::Lanes::default(),
             };
+            self.app.set_folded_lanes(&self.scene.as_ref().map_or_else(Vec::new, |scene| self.lanes.folded(scene)));
             self.view.clear_cache();
         }
         perf_probe::probe!(view_sync = "view_sync");

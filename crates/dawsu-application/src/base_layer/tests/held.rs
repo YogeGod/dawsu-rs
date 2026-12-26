@@ -58,7 +58,7 @@ fn a_change_by_hand_stays_when_the_base_file_was_held_for_a_while() {
     let (mut app, holder) = hard_with_a_held_base(&scratch);
     add_whistle(&mut app, 1000.0);
     app.refresh_recovery_edit();
-    assert!(written_overrides(&scratch).is_empty(), "the file could not be written");
+    assert_eq!(written_overrides(&scratch), [1000], "noted while the file is held");
     drop(holder);
     let result = app.shared_base_apply_to_current(5.0, false).unwrap();
     assert!(has_whistle(&app), "Apply took the whistle back: {result:?}");
@@ -106,7 +106,6 @@ fn a_change_survives_save_and_another_difficulty_while_the_base_file_is_held() {
     drop(holder);
     let result = app.shared_base_apply_to_current(5.0, false).unwrap();
     assert!(has_whistle(&app), "Apply took the saved whistle back: {result:?}");
-    app.write_shared_bases(false);
     assert_eq!(written_overrides(&scratch), [1000]);
 }
 
@@ -152,19 +151,71 @@ fn hits_of_an_undone_apply_are_no_change_by_hand_while_the_base_file_is_held() {
 }
 
 #[test]
-fn a_change_made_while_the_base_file_was_held_is_there_after_a_restart() {
+fn a_change_is_there_after_a_restart_when_the_base_file_was_held_until_then() {
     let scratch = Scratch::new("shared-base-held-restart");
     let (mut app, holder) = hard_with_a_held_base(&scratch);
     add_whistle(&mut app, 1000.0);
     app.refresh_recovery_edit();
     save_map(&mut app);
-    drop(holder);
-    app.write_shared_bases(true);
     drop(app);
 
     let mut app = app_with_temp_data(&scratch);
     open_map(&mut app, &map_file(&scratch, "Hard"));
+    drop(holder);
     let result = app.shared_base_apply_to_current(5.0, false).unwrap();
     assert!(has_whistle(&app), "Apply took the saved whistle back: {result:?}");
     assert_eq!(written_overrides(&scratch), [1000]);
+}
+
+#[test]
+fn a_change_by_hand_keeps_what_another_window_wrote_since() {
+    let scratch = Scratch::new("shared-base-held-window");
+    let (mut app, holder) = hard_with_a_held_base(&scratch);
+    add_whistle(&mut app, 1000.0);
+    app.refresh_recovery_edit();
+    drop(holder);
+    let mut other = app_with_temp_data(&scratch);
+    open_map(&mut other, &map_file(&scratch, "Insane"));
+    add_whistle(&mut other, 2000.0);
+    other.refresh_recovery_edit();
+
+    add_whistle(&mut app, 1500.0);
+    app.refresh_recovery_edit();
+    let layer = load_base(&base_file(&scratch)).unwrap().unwrap();
+    let changed: Vec<(&str, Vec<i64>)> = layer.overrides_by_diff.iter().map(|(name, times)| (name.as_str(), times.iter().copied().collect())).collect();
+    assert_eq!(changed, [("song [hard].osu", vec![1000, 1500]), ("song [insane].osu", vec![2000])]);
+}
+
+#[test]
+fn a_project_gets_the_change_while_the_base_file_is_held() {
+    let scratch = Scratch::new("shared-base-held-project");
+    let (mut app, _holder) = hard_with_a_held_base(&scratch);
+    add_whistle(&mut app, 1000.0);
+    app.refresh_recovery_edit();
+    let data = scratch.path("appdata");
+    let roots = crate::project_file::DataRoots { data: &data, projects: &data.join("projects"), legacy: None };
+    let folder = canonical_mapset_folder(&map_file(&scratch, "Hard")).unwrap();
+    let records = crate::project_file::records_of_mapset(&roots, &folder);
+    let (_, base) = records.iter().find(|(name, _)| *name == "data/base.json").unwrap();
+    let layer = parse_base(&fs::read(base).unwrap()).unwrap();
+    assert!(layer.overrides_by_diff.contains_key("song [hard].osu"), "the project would get the old Shared Base");
+}
+
+#[test]
+fn a_change_that_waited_stays_when_the_base_is_switched_and_goes_when_it_is_cleared() {
+    let scratch = Scratch::new("shared-base-held-commands");
+    let (mut app, holder) = hard_with_a_held_base(&scratch);
+    add_whistle(&mut app, 1000.0);
+    app.refresh_recovery_edit();
+    drop(holder);
+    app.shared_base_set_enabled(false).unwrap();
+    app.shared_base_set_enabled(true).unwrap();
+    assert_eq!(written_overrides(&scratch), [1000]);
+
+    let holder = hold(&scratch);
+    add_whistle(&mut app, 1500.0);
+    app.refresh_recovery_edit();
+    drop(holder);
+    app.shared_base_clear().unwrap();
+    assert_eq!(load_base(&base_file(&scratch)).unwrap(), None);
 }

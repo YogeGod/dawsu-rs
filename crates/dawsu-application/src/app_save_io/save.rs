@@ -160,7 +160,6 @@ impl Application {
             return;
         }
         self.record_shared_base_overrides_if_needed();
-        self.write_shared_bases(by_hand);
         let done = self.start_save(backups, review, by_hand);
         self.project_save_started(done);
     }

@@ -373,6 +373,30 @@ fn the_down_key_moves_a_hit_to_the_lane_shown_below_after_a_reorder() {
 }
 
 #[test]
+fn the_down_key_takes_a_hit_of_a_folded_layer_to_the_lane_shown_below() {
+    let (_s, mut h) = setup("kittest-down-folded");
+    let native = h.state_mut();
+    let before = native.app.document().unwrap().composer.lanes.len();
+    let main = native.lanes.rows.iter().find(|row| row.family.is_some() && row.can_add_layer).expect("a lane that takes layers").scene_row;
+    native.app.set_active_lane(main);
+    native.app.command("addNumberedLayer");
+    h.run_steps(3);
+    let native = h.state_mut();
+    let layer = native.lanes.rows.iter().find(|row| row.layer).expect("the new layer").clone();
+    assert_eq!(native.app.document().unwrap().composer.lanes.len(), before + 1);
+    assert_eq!(native.app.paint_hits_on_lane(layer.scene_row, 3000.0, 3000.0), 1);
+    native.app.select_box(2900.0, 3100.0, &[layer.scene_row], false, None);
+    native.edit_layout(|layout| assert!(layout.collapsed_families.insert(layer.family.unwrap())));
+    h.run_steps(3);
+    let lanes = &h.state().lanes;
+    let head = lanes.rows.iter().position(|row| row.family_head && row.selected.contains(&true)).expect("the main lane shows the selected hit");
+    let below = lanes.below(head).expect("a lane under it");
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(2);
+    assert_eq!(rows_hit_at(&h, 3000.0), [below], "the hit is on the lane shown below");
+}
+
+#[test]
 fn shift_down_adds_the_nearest_hit_in_the_lane_shown_below() {
     let (_s, mut h) = setup("kittest-shift-down-reordered");
     let (a, c) = move_a_lane_under_another(&mut h);

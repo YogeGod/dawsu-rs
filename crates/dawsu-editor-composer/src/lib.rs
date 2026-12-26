@@ -6,7 +6,7 @@ use dawsu_editor::{Clipboard, EditHistory, Selection};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SongTime, Sound};
 use dawsu_hitsounding::{Hitsounds, MomentId, Place};
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     convert::Infallible,
 };
 
@@ -36,6 +36,8 @@ pub struct Composer {
     pub history: EditHistory<Hitsounds>,
     pub selected: Selection<HitKey>,
     pub lanes: Vec<SampleIdentity>,
+    /// The folded layers, each with the lane whose row shows its hits.
+    pub folded: HashMap<SampleIdentity, SampleIdentity>,
     pub tempo: TempoMap,
     pub spacing: SnapSpacing,
     pub snap_enabled: bool,
@@ -91,6 +93,7 @@ impl Composer {
             history: EditHistory::new(hitsounds),
             selected: Selection::new(),
             lanes,
+            folded: HashMap::new(),
             tempo: TempoMap::default(),
             spacing: SnapSpacing::fraction(4).expect("1/4 beat is a valid snap spacing"),
             snap_enabled: true,

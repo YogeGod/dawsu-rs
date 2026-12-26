@@ -70,8 +70,8 @@ pub(crate) fn same_file_name(a: &std::path::Path, b: &std::path::Path) -> bool {
 /// How loud a note plays, 0 to 1. An SF2 or SFZ file answers the velocity with a curve, the built-in
 /// synth and plug-ins answer it evenly.
 pub(crate) fn note_loudness(velocity: u8, soundfont: bool) -> f32 {
-    let even = f32::from(velocity) / 127.0;
-    (if soundfont { even.powf(1.5) } else { even }).clamp(0.05, 1.0)
+    let even = f32::from(velocity.clamp(1, 127)) / 127.0;
+    if soundfont { even.powf(1.5) } else { even.max(0.05) }
 }
 
 /// Longest live cue, as the bounce's clamp (`keysound_session/render.rs`), so a long pedal
@@ -169,6 +169,12 @@ impl CueClipCache {
         self.misses.clear();
         self.batches.clear();
         self.unsynced = false;
+    }
+
+    /// Whether there are clips of the SF2 or SFZ file at `path`.
+    pub(crate) fn plays(&self, path: &std::path::Path) -> bool {
+        let mut keys = self.clips.keys().chain(self.pending.keys());
+        keys.any(|key| matches!(&key.source, ClipSource::SoundFont { path: own, .. } if own == path))
     }
 
     /// Drops every clip, and the next poll asks for them again.

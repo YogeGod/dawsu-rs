@@ -31,9 +31,11 @@ impl DragIndex {
 
 impl Composer {
     /// Shared lane/time move implementation supporting raw or explicit visual lane order.
-    /// A hit whose lane is not in `visible_rows` keeps its lane and moves in time only.
+    /// A hit whose lane is not in `visible_rows` keeps its lane and moves in time only, unless it is
+    /// in a folded layer: that one starts from the row that shows it.
     pub fn move_by_in_view(&mut self, items: &[HitKey], delta: f64, rows: i32, visible_rows: Option<&[usize]>) {
         let lanes = self.lanes.clone();
+        let folded = self.folded.clone();
         if items.is_empty() || lanes.is_empty() {
             return;
         }
@@ -81,13 +83,10 @@ impl Composer {
             let mut items = Vec::with_capacity(values.len());
             for (k, t, v, color) in values.iter() {
                 let lane = if let Some(vis) = valid_vis.as_deref() {
-                    vis.iter().position(|&r| lanes[r] == k.lane).map_or_else(
-                        || k.lane.clone(),
-                        |old_vis| {
-                            let new_vis = (old_vis as i32 + applied_rows).clamp(0, vis.len() as i32 - 1) as usize;
-                            lanes[vis[new_vis]].clone()
-                        },
-                    )
+                    let shown = folded.get(&k.lane).unwrap_or(&k.lane);
+                    let old_vis = vis.iter().position(|&r| lanes[r] == *shown);
+                    let new_vis = old_vis.map(|old| (old as i32 + applied_rows).clamp(0, vis.len() as i32 - 1) as usize);
+                    new_vis.filter(|_| new_vis != old_vis).map_or_else(|| k.lane.clone(), |new| lanes[vis[new]].clone())
                 } else {
                     let old = lanes.iter().position(|l| *l == k.lane).unwrap_or(0) as i32;
                     let mut row = (old + applied_rows).clamp(0, lanes.len() as i32 - 1);

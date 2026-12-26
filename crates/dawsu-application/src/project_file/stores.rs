@@ -61,12 +61,19 @@ impl MapsetStore {
     /// Its place in the data folder for the canonical mapset folder `folder`.
     pub(super) fn path(self, roots: &DataRoots<'_>, folder: &Path) -> PathBuf {
         match self {
-            Self::SharedBase => base_layer::folder_storage_path(roots.projects, folder),
+            Self::SharedBase => base_layer::settle(&base_layer::folder_storage_path(roots.projects, folder)),
             Self::VolumeCurves => volume_curves::storage_path(roots.projects, folder),
             Self::CreatedSamples => pending::ledger_path(roots.data, folder),
             Self::ExportManifest => export_manifest::manifest_path(roots.data, folder),
             Self::SavedHits => dawsu_sound_sets::snapshot::record_path(roots.data, folder),
         }
+    }
+
+    /// The record's bytes, or `None` when there is none.
+    pub(super) fn read(self, roots: &DataRoots<'_>, folder: &Path) -> Result<Option<Vec<u8>>, String> {
+        let bytes = read(&self.path(roots, folder))?;
+        // A Shared Base that waits beside its file can go to its place between the two steps.
+        if bytes.is_none() { read(&self.path(roots, folder)) } else { Ok(bytes) }
     }
 
     /// As [`Self::path`], for a folder that is gone: nothing can tell its spelling any more.

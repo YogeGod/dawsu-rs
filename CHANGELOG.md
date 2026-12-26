@@ -24,7 +24,7 @@
 - **Closing dawsu! saves your last change to a volume curve first.** When that fails, dawsu! says why and asks before it closes.
 - **Media tells you when a star or tag could not be saved.** Before, it was gone at the next start.
 - A Save that fails no longer pushes out an older backup. When something deleted the file with your lane names and faders, the next Save makes it again, also when you changed nothing.
-- **Up, Down and "Alternate selected hits with next lane" follow the lanes as you see them**, also after you moved lanes, and also from the command list (Ctrl+K). Before, a hit could land on a lane that stood somewhere else or was hidden. Hits in lanes that do not show stay where they are. **Shift+Up** and **Shift+Down** now add the hit in the lane above or below to your selection.
+- **Up, Down and "Alternate selected hits with next lane" follow the lanes as you see them**, also after you moved lanes, and also from the command list (Ctrl+K). Before, a hit could land on a lane that stood somewhere else or was hidden. Hits in lanes that do not show stay where they are, and the hits of a folded layer move from the row that shows them. **Shift+Up** and **Shift+Down** now add the hit in the lane above or below to your selection.
 - **A sample you drag from Media onto a drum without a sound starts at its hit** when **Start at hit** is on. Before, it could play late.
 - When you drop two samples on a lane and dawsu! cannot read the first one, the lane keeps its sound. Before, the second one took its place.
 - **Mute all** in Drum Map Setup works for drums that share a lane. The **M** of one selected drum gives all selected drums the same state.
@@ -48,7 +48,7 @@
 - **The Sample Editor still puts its sound into the lane** after a Save and after a change from osu!. Before, it said that the difficulty had changed.
 - **Cancel** stops only the job that runs. Before, a song that was still loading was gone too.
 - **Save** asks you to review again when a sound was replaced while its summary was open. Before, it wrote a mix with the old sound.
-- **Apply Shared Base leaves the hits alone that you changed by hand**, also when another program held its file when you changed them.
+- **Apply Shared Base leaves the hits alone that you changed by hand**, also when you undid and redid the change, and when another program held the file of the Shared Base. An edit no longer freezes dawsu! for a moment while that file is held.
 - **Export to osu!** forgets a quick off and on. When dawsu! cannot tell later which hitsounds are newer, that difficulty stays as it is until you switch it on.
 - When several tosu folders lie next to each other, for example in Downloads, dawsu! starts the one with the highest version.
 

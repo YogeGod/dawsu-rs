@@ -55,15 +55,17 @@ pub(super) fn default_dawsuks_path(app: &Application) -> Option<PathBuf> {
     Some(path)
 }
 
-/// Forgets the instruments that lack samples, or only the one at `only`: the mapper may have added
-/// the samples since. The keys and the roll then read them again too.
-pub(super) fn forget_instruments_that_lack_samples(app: &mut Application, only: Option<&Path>) {
+/// Forgets the instruments that lack samples, or only the one at `loaded`, which the mapper loads
+/// now: they may have added the samples since. The keys and the roll then read them again too.
+pub(super) fn forget_instruments_that_lack_samples(app: &mut Application, loaded: Option<&Path>) {
     let instruments = &mut app.keysound.keysound_history.soundfont_cache;
     let before = instruments.len();
-    instruments.retain(|path, instrument| only.is_some_and(|only| path != only) || instrument.missing_samples().is_empty());
-    if instruments.len() < before {
+    instruments.retain(|path, instrument| loaded.is_some_and(|loaded| path != loaded) || instrument.missing_samples().is_empty());
+    let mut clips = app.keysound.keysound_cue_clips.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // After opening a map, the roll has read the instrument by itself.
+    if instruments.len() < before || loaded.is_some_and(|loaded| clips.plays(loaded)) {
         app.keysound.keysound_live.forget_missing_samples();
-        app.keysound.keysound_cue_clips.lock().unwrap_or_else(std::sync::PoisonError::into_inner).make_again();
+        clips.make_again();
     }
 }
 

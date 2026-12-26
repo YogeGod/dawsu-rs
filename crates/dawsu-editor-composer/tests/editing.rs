@@ -860,6 +860,24 @@ fn alternate_keeps_the_recorded_strike_without_its_drum_row() {
 }
 
 #[test]
+fn a_hit_of_a_folded_layer_moves_from_the_row_that_shows_it() {
+    use dawsu_editor::tools::ToolTarget;
+    // Row 1 shows the hits of layer 2 too. Past the last row, and when it moves in time only, a hit stays in its layer.
+    let cases: [(&[usize], i32, f64, usize); 5] =
+        [(&[3, 1, 0], 1, 0.0, 0), (&[3, 1, 0], -1, 0.0, 3), (&[3, 1, 0], 5, 0.0, 0), (&[3, 1], 1, 0.0, 2), (&[3, 1, 0], 0, 500.0, 2)];
+    for (shown, rows, ms, lane) in cases {
+        let mut c = composer();
+        c.folded.insert(c.lanes[2].clone(), c.lanes[1].clone());
+        c.add(1250.0, c.lanes[2].clone(), 80, 0.0);
+        let hit = c.selected.primary().unwrap().clone();
+        ToolTarget::begin(&mut c, "Move hits");
+        c.move_by_in_view(&[hit], ms, rows, Some(shown));
+        ToolTarget::commit(&mut c);
+        assert_eq!(c.selected.primary().map(|hit| &hit.lane), Some(&c.lanes[lane]), "{rows} rows and {ms} ms over {shown:?}");
+    }
+}
+
+#[test]
 fn fix_moves_a_hit_to_its_object_with_the_recorded_strike() {
     use dawsu_hitsounding::{MomentId, Place, model::DrumStrike};
 

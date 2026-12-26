@@ -597,10 +597,11 @@ mod tests {
 
     #[test]
     fn a_quiet_note_of_an_sfz_is_as_quiet_in_the_hitsounds_as_in_the_roll() {
-        // What a key of a MIDI keyboard plays at velocity 64.
-        let on_a_key = (64.0f32 / 127.0).powf(1.5);
         let peak = |clip: &AudioClip| clip.samples.iter().fold(0.0f32, |peak, s| peak.max(s.abs()));
-        for buckets in [16, 1] {
+        // Not velocity 8 with one bucket: osu! has no hits below 5 %.
+        for (buckets, low) in [(16, 64), (1, 64), (16, 8)] {
+            // What a key of a MIDI keyboard plays at this velocity.
+            let on_a_key = (low as f32 / 127.0).powf(1.5);
             let scratch = Scratch::new("ks-export-quiet-sfz");
             let map_dir = scratch.path("mapset");
             fs::create_dir_all(&map_dir).unwrap();
@@ -617,7 +618,7 @@ mod tests {
             app.set_keysounds_playback(true);
             let tid = app.keysounds_add_track("Piano", None);
             app.keysounds_action(&json!({ "kind": "load_soundfont", "trackId": tid, "path": sfz.to_string_lossy() })).unwrap();
-            for (start, velocity) in [(1000.0, 127), (2250.0, 64)] {
+            for (start, velocity) in [(1000.0, 127), (2250.0, low)] {
                 let note = json!({ "kind": "add_note", "trackId": tid, "startMs": start, "endMs": start + 250.0, "pitch": 60, "velocity": velocity });
                 app.keysounds_action(&note).unwrap();
             }
@@ -640,7 +641,7 @@ mod tests {
             let hitsounds = quiet / loud;
             assert!(
                 (roll - on_a_key).abs() < 0.01 && (hitsounds - on_a_key).abs() < 0.01,
-                "with {buckets} buckets the quiet note plays at {roll} of the loud one in the roll and at {hitsounds} in the hitsounds, on a key at {on_a_key}"
+                "with {buckets} buckets a note of velocity {low} plays at {roll} of the loud one in the roll and at {hitsounds} in the hitsounds, on a key at {on_a_key}"
             );
         }
     }
