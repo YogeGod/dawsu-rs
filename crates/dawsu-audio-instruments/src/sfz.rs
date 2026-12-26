@@ -83,6 +83,8 @@ pub struct SfzInstrument {
     pub name: String,
     pub source_path: PathBuf,
     pub regions: Vec<SfzRegion>,
+    /// The sample files that are not there, each once, as the file writes them.
+    pub missing_samples: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -460,7 +462,7 @@ impl SfzInstrument {
         if regions.is_empty() {
             return Err("No playable <region> entries found in SFZ file.".into());
         }
-        Ok(Self { name: name.into(), source_path: base_dir.to_path_buf(), regions })
+        Ok(Self { name: name.into(), source_path: base_dir.to_path_buf(), regions, missing_samples: Vec::new() })
     }
 
     pub fn summary(&self) -> SamplerSummary {
@@ -926,5 +928,33 @@ lokey=c4 hikey=c5 pitch_keycenter=a4
         assert!(extreme > over && extreme <= 1.0, "extreme={extreme}");
         assert_eq!(soft_clip_sample(-1.2), -over);
         assert_eq!(soft_clip_sample(f32::NAN), 0.0);
+    }
+
+    #[test]
+    fn an_octave_out_of_range_is_no_note() {
+        assert_eq!(parse_sfz_note("c4"), Some(60));
+        assert_eq!(parse_sfz_note("c2147483647"), None);
+        assert_eq!(parse_sfz_note("c-2147483648"), None);
+    }
+
+    #[test]
+    fn an_sfz_names_each_missing_sample_once() {
+        let scratch = dawsu_test_support::Scratch::new("sfz-missing");
+        fs::write(scratch.path("here.wav"), b"here").unwrap();
+        let text = "<region> key=60 sample=here.wav\n<region> key=61 sample=soft\\a.wav\n<region> key=62 sample=soft\\a.wav\n<region> key=63 sample=b.wav\n";
+        let missing = |text: &str| SfzInstrument::parse(text, scratch.dir(), "Piano").unwrap().missing_samples;
+        assert_eq!(missing(text), ["soft\\a.wav", "b.wav"]);
+        assert!(missing("<region> key=60 sample=here.wav\n").is_empty());
+    }
+
+    #[test]
+    fn the_last_frame_of_a_loop_leads_into_its_first() {
+        let clip = SamplerClip { samples: vec![0.0, 0.0, 0.2, 0.0, 0.0, 0.6, -1.0, -1.0], channels: 1, sample_rate: 48_000 };
+        let mut out = vec![0.0; 16 * 2];
+        let params =
+            VoiceParams { start_frame: 0, end_frame: 16, pitch_ratio: 0.5, gain: 1.0, pan: 0.0, attack_frames: 0, release_frames: 0, loop_range: Some((2, 6)) };
+        mix_voice_into_stereo(&mut out, 48_000, &clip, params);
+        // Half a sample per frame: frame 11 is at 5.5, between 0.6 and 0.2.
+        assert!((out[11 * 2] - 0.4).abs() < 1e-4, "{}", out[11 * 2]);
     }
 }

@@ -1,0 +1,72 @@
+use super::*;
+use dawsu_test_support::Scratch;
+use std::fs;
+
+/// `Piano.sfz` with one sample that is there and the `missing` ones that are not, all on the same key.
+fn piano(scratch: &Scratch, missing: &[&str]) -> PathBuf {
+    let tone: Vec<f32> = (0..9600).map(|i| (i as f32 * 0.03).sin() * 0.7).collect();
+    dawsu_audio_instruments::write_wav_i16(&scratch.path("tone.wav"), &tone, 48_000, None).unwrap();
+    let regions: String = ["tone.wav"].iter().chain(missing).map(|sample| format!("<region> key=60 sample={sample}\n")).collect();
+    let path = scratch.path("Piano.sfz");
+    fs::write(&path, regions).unwrap();
+    path
+}
+
+#[test]
+fn loading_an_sfz_names_its_missing_samples() {
+    let cases: [(&[&str], &str); 3] = [
+        (&[], "Loaded SoundFont Piano (1 regions)."),
+        (&["a.wav"], "Loaded SoundFont Piano (2 regions). 1 sample is missing: a.wav."),
+        (&["a.wav", "b.wav", "c.wav"], "Loaded SoundFont Piano (4 regions). 3 samples are missing: a.wav, b.wav, …"),
+    ];
+    for (missing, status) in cases {
+        let scratch = Scratch::new("soundfont-status");
+        let path = piano(&scratch, missing);
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        let track = app.keysounds_add_track("Piano", None);
+        handle(&mut app, &json!({ "kind": "load_soundfont", "trackId": track, "path": path.to_string_lossy() })).unwrap();
+        assert_eq!(app.shell.status, status);
+    }
+}
+
+#[test]
+fn an_export_warns_once_about_an_sfz_with_missing_samples() {
+    let cases: [(&[&str], Option<&str>); 3] = [
+        (&[], None),
+        (&["a.wav"], Some("Piano.sfz lacks a.wav. Notes that need it sound thinner or play the built-in synth.")),
+        (
+            &["a.wav", "b.wav", "c.wav"],
+            Some("Piano.sfz lacks 3 of its samples (a.wav, b.wav, …). Notes that need them sound thinner or play the built-in synth."),
+        ),
+    ];
+    for kind in ["generate_keysounds", "export_keysounds_to_hitsounds"] {
+        for (missing, warning) in cases {
+            let objects = "256,192,1000,1,0,0:0:0:0:\r\n256,192,1500,1,0,0:0:0:0:\r\n";
+            let (scratch, _folder, mut app) =
+                super::tests::setup_fixture("soundfont-export", "0,500,4,1,0,100,1,0", objects, Application::headless_with_projects);
+            let path = piano(&scratch, missing);
+            // Two tracks with the same file, as they come back with the map: nothing has loaded it yet.
+            for start in [1000.0, 1500.0] {
+                let id = app.keysounds_add_track("Piano", None);
+                handle(&mut app, &json!({ "kind": "add_note", "trackId": id, "startMs": start, "endMs": start + 200.0, "pitch": 60, "velocity": 100 }))
+                    .unwrap();
+                let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).unwrap();
+                track.instrument.soundfont_path = Some(path.to_string_lossy().into_owned());
+            }
+
+            app.spawn_keysounds_bounce(json!({ "kind": kind }), false).unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            loop {
+                app.poll();
+                if let Some(result) = app.take_keysounds_bounce_result() {
+                    result.unwrap();
+                    break;
+                }
+                assert!(std::time::Instant::now() < deadline, "{kind} did not finish");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            let found: Vec<&str> = app.shell.warnings.iter().map(String::as_str).filter(|w| w.contains("Piano.sfz")).collect();
+            assert_eq!(found, Vec::from_iter(warning), "{kind}");
+        }
+    }
+}

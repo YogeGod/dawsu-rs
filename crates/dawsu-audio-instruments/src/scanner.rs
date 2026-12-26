@@ -1072,4 +1072,28 @@ CLASS\tAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1\tHybridBox\tAcme\tInstrument|Fx|Sampler\
         assert_eq!(cache.entries.len(), 1);
         let _ = fs::remove_dir_all(&root);
     }
+
+    /// The helper writes nothing, but it has the output of the scanner open for five seconds.
+    #[cfg(windows)]
+    #[test]
+    fn a_helper_that_outlives_the_scanner_does_not_hold_up_the_scan() {
+        use std::time::{Duration, Instant};
+        let scratch = dawsu_test_support::Scratch::new("scan-helper");
+        let scan = |name: &str, then: &str, limit: Duration| {
+            let script = scratch.path(name);
+            fs::write(&script, format!("@echo off\r\nstart \"\" /b cmd /c \"ping -n 6 127.0.0.1 >nul\"\r\n{then}\r\n")).unwrap();
+            let start = Instant::now();
+            (scan_plugin_with_timeout(&script, Path::new("Synth.vst3"), limit), start.elapsed())
+        };
+        let (hung, hung_for) = scan("hangs.cmd", "ping -n 6 127.0.0.1 >nul", Duration::from_secs(1));
+        let class = "echo CLASS\t0123456789ABCDEF0123456789ABCDEF\tSynth\tAcme\tInstrument^|Synth";
+        let (done, done_for) = scan("ends.cmd", class, Duration::from_secs(10));
+
+        assert!(matches!(&hung, Err(ScanError::HostReported(why)) if why.contains("timed out")), "{hung:?}");
+        let names: Vec<String> = done.unwrap().into_iter().map(|plugin| plugin.name).collect();
+        assert_eq!(names, ["Synth"]);
+        // The helper lives for five seconds, so the bound leaves room for a busy computer.
+        let bound = Duration::from_millis(3500);
+        assert!(hung_for < bound && done_for < bound, "the scan that hangs took {hung_for:?}, the one that ends {done_for:?}");
+    }
 }

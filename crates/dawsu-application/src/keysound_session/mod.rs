@@ -16,6 +16,8 @@ mod render;
 mod replace;
 #[cfg(test)]
 mod replace_tests;
+#[cfg(test)]
+mod soundfont_tests;
 mod staged;
 
 use crate::Application;

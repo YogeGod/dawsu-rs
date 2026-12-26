@@ -914,4 +914,25 @@ mod tests {
         app.live_keysound_note_off(Some(first), 60);
         assert_eq!(app.keysound.keysound_live.render_headless_block(512).2, 0, "the late key up ended the note on the active track");
     }
+
+    #[test]
+    fn a_held_loop_leads_from_its_last_frame_into_its_first() {
+        let mut live = KeysoundLiveHandle::default();
+        live.ensure_headless_source();
+        live.push_cmd(LiveNoteCmd::SamplerNoteOn {
+            track_id: 1,
+            pitch: 60,
+            clip: Arc::new(SamplerClip { samples: vec![0.0, 0.0, 0.2, 0.0, 0.0, 0.6, -1.0, -1.0], channels: 1, sample_rate: 48_000 }),
+            pitch_ratio: 0.5,
+            gain: 1.0,
+            pan: 0.0,
+            attack_sec: 0.0,
+            release_sec: 0.1,
+            loop_range: Some((2, 6)),
+            clear_prior: true,
+        });
+        // Half a sample per frame: frame 11 is at 5.5, between 0.6 and 0.2.
+        let (left, _, _) = live.render_headless_block(16);
+        assert!((left[11] - 0.4).abs() < 1e-4, "{}", left[11]);
+    }
 }
